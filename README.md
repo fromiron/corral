@@ -44,11 +44,11 @@ The conversation list marks unsent drafts on this device. Pin conversations acro
 
 ## Follow the work
 
-Keep an editor, a terminal or a browser beside the conversation. Open **Trace** to follow executions and tool calls on a timeline. Select a call to inspect the recorded inputs, results and file changes. For supported runs, use **Run controls** to steer, pause, resume or stop work. While an answer is in progress, choose **Join**, **Interrupt** or **Next request** to control when a message takes effect.
+Keep an editor, a terminal or a browser beside the conversation. While work is in progress, send a message to change direction. To save it for later, press **Alt+Enter**. The activity line shows current work and lets you stop it.
 
 ### Compare approaches
 
-Before sending, choose **Compare models** and select two or more models. Each gets the same request in its own conversation. In a Git project, each starts in a separate worktree from the same starting point. Compare the answers, settings, diffs, checks and reported usage side by side. You can also compare existing runs or fork from a retained step.
+Before sending, choose **Compare models** and select two or more models. Each gets the same request in its own conversation. In a Git project, each starts in a separate worktree from the same starting point. Compare the answers, settings, diffs, checks and reported usage side by side.
 
 ### Check the result
 
@@ -64,15 +64,15 @@ With GitHub CLI (`gh`) signed in, open **Issues** or **Pull requests** to search
 
 Open a linked PR from **Session details**. **Brief** shows evidence for the comparison, **Summary** shows the description and reviewers, **Timeline** follows the discussion, and **Code** opens file diffs. Corral checks both the base and head trees before attributing local evidence to a PR. You can still review a complete text file when the same PR includes a binary file.
 
-## Playbooks and meetings
+## Plans, advice and meetings
 
 In a **New meeting**, use **Blind round** to collect independent answers. Compare proposals and dissent on the whiteboard, adopt a decision and hand its criteria to a conversation as a draft or start work immediately.
 
-In the composer, open **+ → Playbooks** or type `/playbook`. Choose **Fix a bug**, **Review changes** or **Investigate a cause** for one request. To keep using it, select its name and choose **Pin to this conversation**.
+Ask for the outcome in your own words. The agent decides which steps and tools to use. To discuss the approach first, start the message with `/plan`. To have the agent work through implementation and verification for this request, use `/persistent`.
 
-Open **Improve playbook** on the result to adjust instructions, skills and completion conditions. Choose **Preview changes** and save it for this project or all your projects. If you share a file in the repository, review it in the working copy where you want to use it.
+With **Advisor** on, the agent can ask another model for a second opinion when needed. **Review once** lets you choose a model to check an existing answer. Its feedback appears below the original. Both can incur charges.
 
-Add a registered check or independent review to see what was verified and what remains. Accepting a result leaves file approval in **Changes** up to you.
+Choose **Use this answer** to show a suggested answer on this device. **Show original** restores the original text. **Apply advice in a new request** prepares a draft that you can edit before sending. Review file changes separately in **Changes**.
 
 ## What Corral can see
 
@@ -86,13 +86,13 @@ The desktop app runs a local server and stores conversation and run history in S
 
 A Git worktree separates working copies without providing an OS sandbox. External agents run under your account and may access files outside the worktree without asking Corral.
 
-Use **Export replay** to inspect recorded events offline without running the agent again. The public replay omits user messages, request bodies, credentials and local paths. Review it before sharing.
+Open **Trace → Request history** to inspect an earlier request. In **Events**, select a row and choose **View the run at this step**. Your draft and the work in progress stay as they are.
 
 ## Terms
 
 - **Run** is one execution of a request. A conversation can contain many runs.
 - **Brief** brings together completion criteria, checks, visual comparisons and their sources.
-- A **Playbook** stores instructions, skills and completion conditions for reuse.
+- **Trace** shows the observed actions and evidence behind a conversation’s requests.
 - **Harness** defines the tools, skills and extensions available to an execution.
 
 See the [Glossary](docs/specs/glossary.md).
@@ -168,8 +168,8 @@ The [specifications](docs/specs/README.md) define current behavior. Most are in 
 | --- | --- |
 | Getting started | [Quickstart](docs/guides/quickstart.md) · [Model connections](docs/guides/models.md) · [Desktop](apps/desktop/README.md) |
 | Product | [Vision](VISION.md) · [Scope](docs/specs/product.md) · [Constitution](docs/specs/constitution.md) |
-| Workbench | [Workbench](docs/specs/workbench.md) · [Session panel](docs/specs/features/session-panel.md) · [Run controls](docs/specs/features/reins.md) |
-| Collaboration | [Meetings](docs/specs/features/meeting-whiteboard-plan.md) · [Run comparison](docs/specs/features/compare.md) · [Advisor](docs/specs/features/advisor.md) |
+| Workbench | [Workbench](docs/specs/workbench.md) · [Session panel](docs/specs/features/session-panel.md) · [Steering](docs/specs/features/steering.md) |
+| Collaboration | [Meetings](docs/specs/features/meeting-whiteboard-plan.md) · [Comparing attempts](docs/specs/features/compare.md) · [Advisor](docs/specs/features/advisor.md) |
 | Review | [Brief](docs/specs/features/proof-brief.md) · [GitHub work](docs/specs/features/github-work.md) · [Pull requests](docs/specs/features/pull-requests.md) |
 | Execution | [Architecture](docs/specs/architecture.md) · [Execution and safety](docs/specs/execution-and-safety.md) · [Harness](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Testing](docs/guides/testing.md) · [Release](docs/guides/release.md) |
@@ -178,7 +178,7 @@ The [specifications](docs/specs/README.md) define current behavior. Most are in 
 
 | Path | Role |
 | --- | --- |
-| `apps/studio`, `packages/react` | Workbench, conversations, meetings, Playbooks, comparison and review |
+| `apps/studio`, `packages/react` | Workbench, conversations, meetings, comparison and review |
 | `apps/desktop` | Electron shell and packaged local runtime |
 | `apps/server`, `packages/client` | Local service, REST/SSE and client |
 | `packages/core`, `packages/contracts` | Coordinator, request and execution contracts, run controls |

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openBrowserRun } from './playbook.ts';
+import { openBrowserRun } from './run-fixtures.ts';
 
 // The Run page on a phone-width screen: one primary area at a time, nothing off-screen.
 

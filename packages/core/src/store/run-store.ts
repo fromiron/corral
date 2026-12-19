@@ -1,5 +1,4 @@
 import type {
-  AdvisorReview,
   AgentConfig,
   BranchedFrom,
   ContinuedConversation,
@@ -46,7 +45,6 @@ export interface RunSnapshot {
   input: RunInput;
   main: AgentConfig;
   advisor?: AgentConfig;
-  advisorReview?: AdvisorReview;
   reviewer?: ModelChoice;
   limits: RunLimits;
   specHash: string;
@@ -124,6 +122,7 @@ export interface RunSummary {
   sessionId: string | null;
   aside?: true;
   hasPendingInteractions?: true;
+  manualReviewCount?: number;
 }
 
 export interface StoredConversationTurn extends ConversationTurn {

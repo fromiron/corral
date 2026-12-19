@@ -49,6 +49,7 @@ import {
   measurementWord,
   RunLink,
 } from './ChatWidgets.tsx';
+import { SessionStats } from './SessionStats.tsx';
 import {
   actionCopy,
   actionTone,
@@ -60,17 +61,17 @@ import { type ChatWidgetModel, useChatWidget } from './useChatWidgets.tsx';
 
 /** Supporting run information stays available on demand at every conversation width. */
 export function OverviewAccess({
-  withoutRun = false,
+  toolbar = false,
   compact = false,
 }: {
-  withoutRun?: boolean;
+  toolbar?: boolean;
   compact?: boolean;
 }) {
   const model = useChatWidget();
   const previews = useLivePreviews();
   if (!model) return null;
   const showsPreview = Boolean(previews?.leases.length || previews?.state === 'failed');
-  return (withoutRun ? !model.runId && showsPreview : Boolean(model.runId)) ? (
+  return (toolbar ? (model.runId ? !model.live : showsPreview) : Boolean(model.runId)) ? (
     <OverviewPopover model={model} compact={compact} />
   ) : null;
 }
@@ -496,6 +497,7 @@ function UsageDetail({ model, usage }: { model: ChatWidgetModel; usage: UsageSum
           </div>
         ))}
       </dl>
+      {model.runIds?.length ? <SessionStats runIds={model.runIds} /> : null}
       {usage.inputUnreported > 0 ? (
         <p className="text-caption text-muted-foreground">
           {tb('inputUnreported', { count: usage.inputUnreported })}

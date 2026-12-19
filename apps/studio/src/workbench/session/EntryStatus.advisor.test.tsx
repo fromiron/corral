@@ -56,7 +56,6 @@ it("a refused request's meta line opens the advisor control", async () => {
           steer={null}
           canResend={false}
           onResend={() => {}}
-          onPanel={() => {}}
         />
       </IntlProvider>,
     ),
@@ -105,7 +104,6 @@ it('a started PR wake says the PR watch sent it', async () => {
             steer={null}
             canResend={false}
             onResend={() => {}}
-            onPanel={() => {}}
           />
         </IntlProvider>,
       ),

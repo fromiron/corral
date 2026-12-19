@@ -1,4 +1,4 @@
-import type { ModelChoice, PlaybookPreference } from '@corral/contracts';
+import type { ModelChoice } from '@corral/contracts';
 import type { SessionAdvisor, WorkSession } from '@corral/core';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -32,10 +32,9 @@ export function useSessionSettings({
   const [confirmed, setConfirmed] = useState<WorkSession | null>(null);
   const saved = confirmed && confirmed.revision > session.revision ? confirmed : session;
   const choice = modelChoiceFor(saved.choice, profiles);
-  const pinned = saved.playbook ?? null;
   const autoStart = saved.autoStart;
 
-  const save = async (patch: Partial<Pick<WorkSession, 'choice' | 'playbook' | 'autoStart'>>) => {
+  const save = async (patch: Partial<Pick<WorkSession, 'choice' | 'autoStart'>>) => {
     if (settingsSaving.current || busy) return false;
     settingsSaving.current = true;
     setBusy(true);
@@ -160,8 +159,6 @@ export function useSessionSettings({
   return {
     choice,
     updateChoice: (choice: ModelChoice) => save({ choice }),
-    pinned,
-    pin: (playbook: PlaybookPreference | null) => save({ playbook }),
     autoStart,
     updateAutoStart: (autoStart: boolean) => save({ autoStart }),
     advisor,

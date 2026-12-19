@@ -1,7 +1,6 @@
 {
   "react": {
-    "packages/react/src/components/ActivityBar.tsx": 6,
-    "packages/react/src/components/AdviceLine.tsx": 2,
+    "packages/react/src/components/ActivityBar.tsx": 4,
     "packages/react/src/components/ApprovalPanel.tsx": 4,
     "packages/react/src/components/ArtifactViewer.tsx": 1,
     "packages/react/src/components/CommandReceipts.tsx": 1,
@@ -11,12 +10,9 @@
     "packages/react/src/components/GraphViewport.tsx": 2,
     "packages/react/src/components/InteractionPanel.tsx": 2,
     "packages/react/src/components/ModelPicker.stories.tsx": 1,
-    "packages/react/src/components/ReinsPanel.tsx": 3,
-    "packages/react/src/components/RunActions.tsx": 1,
     "packages/react/src/components/RunCanvas.tsx": 1,
     "packages/react/src/components/RunResults.tsx": 1,
     "packages/react/src/components/RunView.tsx": 1,
-    "packages/react/src/components/SettingsPatchPanel.tsx": 1,
     "packages/react/src/components/Timeline.tsx": 2,
     "packages/react/src/components/agent/agent-lanes.tsx": 2,
     "packages/react/src/components/agent/agent-primitives.tsx": 2,
@@ -97,7 +93,7 @@
     "apps/studio/src/pages/performance/PerformancePage.tsx": 1,
     "apps/studio/src/pages/projects/ProjectsPage.tsx": 1,
     "apps/studio/src/pages/projects/WorkspacePage.tsx": 5,
-    "apps/studio/src/pages/run/RunPage.tsx": 10,
+    "apps/studio/src/pages/run/RunPage.tsx": 6,
     "apps/studio/src/pages/run/RunTimePoint.tsx": 1,
     "apps/studio/src/pages/session/SessionPage.tsx": 8,
     "apps/studio/src/pages/settings/AppearanceSettings.tsx": 1,
@@ -217,7 +213,6 @@
     "apps/studio/src/workbench/useSettledPresence.ts": 3,
     "apps/studio/src/workbench/useSkillLabel.ts": 2,
     "apps/studio/src/workbench/useWorkspaceFiles.ts": 2,
-    "apps/studio/src/workbench/widgets/ComposerStats.tsx": 1,
     "apps/studio/src/workbench/widgets/OverviewWidgets.tsx": 1,
     "apps/studio/src/workbench/widgets/RunStatusAnnouncement.tsx": 1,
     "apps/studio/src/workbench/widgets/useChatWidgets.tsx": 4

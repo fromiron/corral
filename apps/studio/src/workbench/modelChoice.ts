@@ -1,7 +1,6 @@
 import {
   inheritsProviderReasoning,
   type ModelChoice,
-  type PlaybookSelection,
   ReasoningLevel,
   type ReasoningPolicy,
   type RunReference,
@@ -47,10 +46,9 @@ export function requestCommandSeed(
   text: string,
   references: RunReference[],
   choice: ModelChoice,
-  playbook?: PlaybookSelection,
   tools?: import('./sessionDraft.ts').ToolSettings,
 ): string {
-  return `request\u0000${text}\u0000${JSON.stringify([references, choice, playbook, tools])}`;
+  return `request\u0000${text}\u0000${JSON.stringify([references, choice, tools])}`;
 }
 
 export function reasoningValue(policy: ReasoningPolicy | undefined): string {

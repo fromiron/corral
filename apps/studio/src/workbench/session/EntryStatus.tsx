@@ -10,8 +10,6 @@ import {
 } from '@corral/react/components';
 import { isValidElement, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import type { SessionPanel } from '../panels/registry.ts';
-import type { SessionSearch } from '../panels/routes.ts';
 import { editRequest, RefusalActions, RefusalOwner } from '../RefusalHelp.tsx';
 import { refusalKind } from '../refusal.ts';
 import { openAdvisorControl } from './composer/AdvisorControl.tsx';
@@ -36,33 +34,26 @@ const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1 [&_span]:min-w-0 [&_spa
 
 export function EntryStatus({
   sessionId,
-  playbookName,
   entry,
   steer,
-  destinationNumber = 0,
   sourceShown = false,
   resendDropped,
   canResend,
   onResend,
-  onPanel,
 }: {
   sessionId: string;
   entry: SessionEntry;
-  playbookName?: string | undefined;
   /** An instruction's line; null for a new or next request. */
   steer: SteerMeta | null;
-  destinationNumber?: number;
   /** A carried request's source message is in the conversation and says it was carried. */
   sourceShown?: boolean;
   resendDropped?: SessionEntryDismissal | undefined;
   canResend: boolean;
   onResend: () => void;
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
 }) {
   const t = useTranslations('Sessions');
   const status = useTranslations('Status');
   const kind = entryKind(entry);
-  const destination = destinationNumber > 0 ? t('runNumber', { number: destinationNumber }) : null;
   const label = kind
     ? kind === 'scheduled'
       ? t('scheduledRequest')
@@ -83,8 +74,6 @@ export function EntryStatus({
   ) {
     const receipt = entry.steering;
     parts.push(<Text key="queue-delivery">{status(receipt.status)}</Text>);
-    if (destination)
-      parts.push(deliveryTarget(t, onPanel, receipt.runId, receipt.executionId, destination));
   } else if (refused)
     parts.push(
       <RefusalLine
@@ -101,7 +90,7 @@ export function EntryStatus({
       </Text>,
     );
   else if (steer) {
-    const line = steerLine(steer, t, sessionId, onPanel, entry, canResend, onResend, destination);
+    const line = steerLine(steer, t, sessionId, canResend, onResend);
     if (line) parts.push(line);
   } else if (resendDropped)
     parts.push(
@@ -122,17 +111,6 @@ export function EntryStatus({
   else if (entry.carriedFrom && entry.state === 'started' && !sourceShown)
     // Carried over from an instruction sent from the run record: no source message here.
     parts.push(<Text key="carried">{t('meta.carriedStarted')}</Text>);
-  if (playbookName)
-    parts.push(
-      <span
-        key="playbook"
-        data-testid="entry-playbook"
-        className="min-w-0 truncate"
-        title={playbookName}
-      >
-        {playbookName}
-      </span>,
-    );
   return (
     <SizeScope size="compact">
       <span data-testid="entry-status" className="flex min-w-0 flex-nowrap items-center gap-1.5">
@@ -146,52 +124,19 @@ export function EntryStatus({
   );
 }
 
-function deliveryTarget(
-  t: ReturnType<typeof useTranslations<'Sessions'>>,
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void,
-  run: string | null,
-  execution: string,
-  destination: string | null,
-  role?: string,
-) {
-  const name = destination && role ? `${destination} · ${role}` : (destination ?? role);
-  if (!name) return null;
-  return (
-    <Button
-      key="delivery-target"
-      variant="ghost"
-      className={SHRINKS}
-      title={name}
-      aria-label={t(destination ? 'meta.openDeliveryTarget' : 'meta.openTarget', { name })}
-      onClick={() => onPanel('run', { run: run ?? undefined, view: 'run', execution })}
-    >
-      <span className="block">{name}</span>
-    </Button>
-  );
-}
-
 function steerLine(
   meta: SteerMeta,
   t: ReturnType<typeof useTranslations<'Sessions'>>,
   sessionId: string,
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void,
-  entry: SessionEntry,
   canResend: boolean,
   onResend: () => void,
-  destination: string | null,
 ): ReactNode {
   switch (meta.kind) {
     case 'unread':
       return null;
     case 'read':
     case 'interrupted':
-      return (
-        <span key="steer" className="flex min-w-0 flex-nowrap items-center gap-1.5">
-          <Text>{t(meta.kind === 'read' ? 'meta.read' : 'meta.interrupted')}</Text>
-          <MetaDot />
-          {deliveryTarget(t, onPanel, entry.runId, meta.executionId, destination, meta.target)}
-        </span>
-      );
+      return <Text key="steer">{t(meta.kind === 'read' ? 'meta.read' : 'meta.interrupted')}</Text>;
     case 'carriedRefused':
       return <RefusalLine key="steer" sessionId={sessionId} entry={meta.carried} edit />;
     case 'notDelivered':

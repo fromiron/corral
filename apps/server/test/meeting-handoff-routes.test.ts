@@ -135,7 +135,9 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       sourceSessionId: session.sessionId,
       criteriaItemMap: handoff.criteriaItemMap,
     });
-    const exported = await (await call('GET', `/api/v1/runs/${handoff.runId}/export`)).json();
+    const archive = `/api/v1/runs/${handoff.runId}/export`;
+    expect((await call('GET', archive)).status).toBe(404);
+    const exported = await (await call('POST', archive, {})).json();
     expect(exported.meetingDecision).toMatchObject({ linkedCriteria: 1, leftOut: 0 });
     expect(JSON.stringify(exported)).not.toContain(content.goal);
     expect(handoff.execution.choice.modelProfile).toBe('model-a');

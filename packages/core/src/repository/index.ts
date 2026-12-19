@@ -133,7 +133,7 @@ export interface SessionEntry {
   /** Why it was refused or not delivered, in the runtime's words. */
   detail: string | null;
   refusal?: CommandError | null;
-  /** The command it was sent as, so its receipt and Reins delivery can be looked up. */
+  /** The command it was sent as, so its receipt and message delivery can be looked up. */
   commandId?: string | null;
   /**
    * The start request of a new or next request. The server starts only an entry still

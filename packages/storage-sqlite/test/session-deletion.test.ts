@@ -127,7 +127,6 @@ async function seed() {
     db.prepare(
       'INSERT INTO comparison_members VALUES (?, 1, \'model\', ?, \'{"code":"CAPABILITY_DENIED"}\')',
     ).run(`compare_${mark}`, sessionId);
-    db.prepare('INSERT INTO execution_views VALUES (?, ?, ?)').run(runId, `exec_${mark}`, now);
     db.prepare(
       `INSERT INTO commands
          (scope, command_id, run_id, payload_hash, receipt_json, directive_id, original_request_hash)
@@ -316,7 +315,6 @@ it('removes one session’s rows and leaves the other session, its runs and the 
     ['generated_media', 'run_id'],
     ['conversation_turns', 'run_id'],
     ['commands', 'run_id'],
-    ['execution_views', 'run_id'],
     ['run_tool_args', 'run_id'],
     ['run_file_reads', 'run_id'],
     ['run_observations', 'run_id'],

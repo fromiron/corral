@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, loadTools, test } from '../server/harness.ts';
+import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
 import { commandSession } from './command-session.ts';
 import {
@@ -115,7 +115,7 @@ test.describe('conversation', () => {
     };
     corral.fake?.setResponses([
       fauxAssistantMessage('A first short answer, so the timeline has items.'),
-      loadTools('update_plan'),
+
       // The second run's reply streams and then calls a tool, so the run stays open (held at
       // the next response) until the run-end interval releases it.
       async () => {
@@ -123,7 +123,7 @@ test.describe('conversation', () => {
         await reply.opened;
         const run = runs()[1];
         if (!run) throw new Error('missing second run');
-        const { projection } = corral.server.coordinator.getSnapshot(run.runId);
+
         return fauxAssistantMessage(
           [
             {
@@ -131,10 +131,7 @@ test.describe('conversation', () => {
               text: `${'The reply keeps growing while it streams in. '.repeat(12)}${ending}`,
             },
             fauxToolCall('update_plan', {
-              scope: 'execution',
-              expectedRevision: 0,
-              criteriaVersionId: projection.currentCriteriaVersionId,
-              items: [{ id: 'answer', title: 'Answer the request', status: 'completed' }],
+              items: [{ title: 'Answer the request', status: 'completed' }],
             }),
           ],
           { stopReason: 'toolUse' },

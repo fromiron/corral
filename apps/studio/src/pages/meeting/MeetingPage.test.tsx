@@ -760,9 +760,6 @@ it('the add menu attaches images, files and a result each in one step, and image
   };
   writeComposerDraft('session_1', {
     text: '',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
     images: [image],
   });
@@ -2030,9 +2027,6 @@ it('a kept draft forgets recipients the meeting no longer has', async () => {
   const kept = (text: string, meetingMentions: string[]) => ({
     text,
     meetingMentions,
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
   });
   writeComposerDraft('session_1', kept('Still for Builder', ['gone', 'p2']));

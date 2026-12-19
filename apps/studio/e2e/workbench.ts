@@ -20,7 +20,7 @@ type SearchLabels = {
  * person moving around does (a browser demo's runs and its `?delay` last until a reload); a
  * window without the sidebar loads the view's address instead.
  */
-export async function openLibrary(page: Page, view: 'Playbooks' | 'Resources' | 'Skills') {
+export async function openLibrary(page: Page, view: 'Resources' | 'Skills') {
   const link = page.getByTestId('app-sidebar').getByRole('link', { name: 'Library', exact: true });
   const opener = page.getByRole('button', { name: 'Show the sidebar', exact: true });
   await expect(link.or(opener).first()).toBeVisible({ timeout: 20_000 });
@@ -247,35 +247,6 @@ export async function closeSettings(page: Page) {
   await expect(dialog).toBeHidden();
 }
 
-/**
- * On a project page: opens the dialog that sets a new conversation's name, purpose and criteria
- * before it starts (the header's New conversation menu), and returns it.
- */
-export async function openConversationDetails(page: Page) {
-  await page.getByRole('button', { name: 'More ways to start a conversation' }).click();
-  await page.getByRole('menuitem', { name: /^Set name, purpose and criteria first/ }).click();
-  const dialog = page.getByRole('dialog', { name: 'New conversation', exact: true });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-
-/** On a project page: starts a session with this purpose. */
-export async function startSession(page: Page, purpose: string) {
-  await openConversationDetails(page);
-  await page.getByRole('textbox', { name: 'Purpose' }).fill(purpose);
-  await page.getByRole('button', { name: 'Start chat' }).click();
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-}
-
-export async function selectPlaybook(page: Page, name: string) {
-  const request = page.getByRole('region', { name: 'Request', exact: true });
-  await request.getByRole('button', { name: 'Attachments', exact: true }).click();
-  await page.getByRole('menuitem', { name: /Playbooks/ }).click();
-  const dialog = page.getByRole('dialog', { name: 'Playbooks' });
-  await dialog.getByRole('button', { name: new RegExp(`^${name}`) }).click();
-  await expect(page.getByTestId('playbook-selection')).toContainText(name);
-}
-
 /** The mounted request box; hidden views are included for draft-preservation assertions. */
 export const requestBox = (page: Page) =>
   page.getByRole('combobox', { name: 'Request', exact: true, includeHidden: true });
@@ -289,7 +260,7 @@ export async function slash(page: Page, command: string) {
 }
 
 // The session screen (features/session-panel.md): the conversation is always on screen, and the
-// panel beside it holds closable tabs (Files, Changes, Run #n, Results) with a "+" list. The
+// panel beside it holds closable tabs (Files, Changes, Trace, Results) with a "+" list. The
 // panel is closed, beside, maximized, a drawer (no room) or withdrawn.
 
 /** The panel beside the conversation: a region named Panel while it is on screen. */
@@ -300,7 +271,7 @@ export const sessionPanel = (page: Page) =>
 const panelStrip = (page: Page) =>
   sessionPanel(page).getByRole('tablist', { name: 'Panel tabs', exact: true });
 
-/** One open tab of the panel by its name: Files, Changes, Results, Run #n (Run until known). */
+/** One open tab of the panel by its name: Files, Changes, Results, Trace (one per conversation). */
 export const panelTabNamed = (page: Page, name: string | RegExp) =>
   panelStrip(page).getByRole('tab', typeof name === 'string' ? { name, exact: true } : { name });
 
@@ -315,48 +286,26 @@ export const panelContent = (page: Page, name: string | RegExp) =>
 export const panelToggle = (page: Page) =>
   page.getByRole('banner').getByRole('button', { name: 'Show or hide the panel', exact: true });
 
-const RUN_TAB = /^Run( #\d+)?$/;
+const RUN_TAB = /^Trace$/;
 /** The tab each item of the "+" list opens. */
-const PLUS_TAB = { Files: 'Files', Changes: 'Changes', Runs: RUN_TAB, Results: 'Results' };
+const PLUS_TAB = { Files: 'Files', Changes: 'Changes', Trace: RUN_TAB, Results: 'Results' };
 
 /** Waits until the panel's selected tab is the one named. */
 async function tabSelected(page: Page, name: string | RegExp) {
   await expect(panelStrip(page).getByRole('tab', { selected: true })).toHaveAccessibleName(name);
 }
 
-/** A row of the run history: `#n · request`, or `Run #n` without one, then the run's state. */
-const historyRow = (number: number) => new RegExp(`^(?:#${number} · |Run #${number}(?:, |$))`);
-
-/**
- * Chooses from the "+" list's Runs (features/session-panel.md "+" 목록). With one run it opens
- * that run's tab. With more it lists every run, newest first, each named by its number and
- * request and its state, and the row chosen opens or selects that run's tab; without a number
- * the newest is chosen, the first row, numbered by how many runs there are.
- */
-async function chooseFromRuns(page: Page, entry: Locator, run?: number) {
-  await expect(entry).toBeVisible();
-  const listed = (await entry.getAttribute('aria-haspopup')) !== null;
-  await entry.click();
-  let number = 1;
-  if (listed) {
-    const history = page.getByRole('menu', { name: 'Runs', exact: true });
-    const rows = history.getByRole('menuitem');
-    await expect(rows.first()).toBeVisible();
-    const count = await rows.count();
-    expect(count, 'a run history lists more than one run').toBeGreaterThan(1);
-    await expect(rows.first()).toHaveAccessibleName(historyRow(count));
-    number = run ?? count;
-    await history.getByRole('menuitem', { name: historyRow(number) }).click();
-  } else if (run !== undefined && run !== 1)
-    throw new Error(`Run #${run} asked for, and the conversation has one run`);
-  await tabSelected(page, `Run #${number}`);
+export async function selectTraceRequest(page: Page, index?: number) {
+  await tabSelected(page, 'Trace');
+  if (index === undefined) return;
+  const history = page.locator('[data-trace-requests]');
+  if (index === 1 && !(await history.count())) return;
+  await history.click();
+  const rows = page.getByRole('menu', { name: 'Request history' }).getByRole('menuitem');
+  await expect(rows.first()).toBeVisible();
+  await rows.nth((await rows.count()) - index).click();
 }
 
-/**
- * Opens a tab from the panel's "+" list: Files, Changes, Runs (one run's tab: `run` names it, the
- * newest without) or Results. A tab open already is selected. A panel not on screen is opened by
- * its toggle first; an open panel without tabs offers the same list in its body.
- */
 export async function openPanelTab(
   page: Page,
   item: keyof typeof PLUS_TAB,
@@ -374,6 +323,10 @@ export async function openPanelTab(
     .filter({ has: page.getByRole('tablist', { name: 'Panel tabs', exact: true }) });
   const empty = panel.getByText('Nothing is open beside the conversation', { exact: true });
   await expect(head.or(empty)).toBeVisible();
+  if (item === 'Trace' && (await panelTabNamed(page, 'Trace').count())) {
+    await panelTabNamed(page, 'Trace').click();
+    return selectTraceRequest(page, run);
+  }
   let entry: Locator;
   if (await head.isVisible()) {
     await head
@@ -383,7 +336,10 @@ export async function openPanelTab(
     entry = page.getByRole('menuitem', { name: item, exact: true });
   } else
     entry = empty.locator('..').getByRole('list').getByRole('button', { name: item, exact: true });
-  if (item === 'Runs') return chooseFromRuns(page, entry, run);
+  if (item === 'Trace') {
+    await entry.click();
+    return selectTraceRequest(page, run);
+  }
   await entry.click();
   await tabSelected(page, PLUS_TAB[item]);
 }
@@ -482,7 +438,7 @@ const PANE_TAB: Record<string, string | RegExp> = {
   Checks: 'Changes',
   Problems: 'Changes',
   Results: 'Results',
-  Run: RUN_TAB,
+  Trace: RUN_TAB,
 };
 
 /**
@@ -613,19 +569,12 @@ export const activityLine = (page: Page) =>
 /** The session's run is going: the activity bar speaks of a live run. */
 export const runGoing = (page: Page) => page.locator('[data-testid="activity-bar"][data-live]');
 
-/** Opens the activity bar's panel, where the agents, the Todo and the run controls are. */
+/** Opens the activity bar's panel, to inspect activity and reported plans. */
 export async function openActivity(page: Page) {
   const toggle = activityBar(page).locator('[data-activity-toggle]');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
-
-/**
- * The run controls of the open activity bar, named Run controls: on the bar's line when it has nothing
- * else to say, else the panel's last row.
- */
-export const runControls = (page: Page) =>
-  activityBar(page).getByRole('region', { name: 'Run controls', exact: true });
 
 // The same Stop control stays in the panel header, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
@@ -676,9 +625,11 @@ export async function earlierRequests(page: Page, sessionId: string, count: numb
   );
 }
 
-/** The newest turn's run has succeeded and nothing runs: the activity bar's idle summary. */
+/** A visible composer after the latest request succeeds, including when no summary is needed. */
 export function lastRunSucceeded(page: Page) {
-  return page.locator('[data-testid="activity-bar"][data-run="succeeded"]:not([data-live])');
+  return page.getByTestId('chat-composer').filter({
+    has: page.locator('[data-testid="activity-bar"][data-run="succeeded"]:not([data-live])'),
+  });
 }
 
 // Playwright's own dispatchEvent crashes Firefox on Studio's text fields; the same event built in the page does not.

@@ -1039,7 +1039,7 @@ it('keeps earlier ACP v2 messages only in run-scoped Trace detail across restart
   await f.restart();
   expect(await f.transport().getArtifactText(p.runId, call.progressRef)).toBe('Checked the files.');
   expect(await f.transport().getArtifactText('run_other', call.progressRef)).toBeNull();
-  expect(JSON.stringify(await f.files().exportRunArchive(p.runId))).not.toContain(
+  expect(JSON.stringify(await f.transport().exportRun(p.runId))).not.toContain(
     'Checked the files.',
   );
   const archive = await f.request(`/runs/${p.runId}/export`, {
@@ -1079,7 +1079,7 @@ it('keeps raw tool input and output, thought text and absolute paths out of the 
       (event) => event.type === 'tool.started' && event.payload.management === 'driver_reported',
     ),
   ).toMatchObject([{ payload: { toolCallId: driverCalls[0]?.payload.toolCallId } }]);
-  const exported = await f.files().exportRunArchive(p.runId);
+  const exported = await f.transport().exportRun(p.runId);
   expect(
     exported.events.some(
       (event) =>

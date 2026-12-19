@@ -1,8 +1,8 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, loadTools, test } from '../server/harness.ts';
+import { expect, test } from '../server/harness.ts';
 import {
-  activityLine,
+  activityBar,
   earlierRequests,
   newConversation,
   requestBox,
@@ -15,8 +15,7 @@ import { checkChrome, checkLabels, hold, measure, note, nothingWaiting, shot } f
 // runs to its end; then, in the session with one finished run, a request is sent by the keyboard,
 // its run starts, its reply streams and it ends. No item or session row already on screen moves,
 // the tail gap holds while the conversation follows its end, the input line does not move, and
-// no target's state name is on screen twice. The activity bar keeps one height before, during
-// and after a run, in the light and the dark theme; the fixed areas keep their bounds.
+// no target's state name is on screen twice. The idle activity bar takes up no space.
 
 // A second run of the scene first adds requests that never ran, so the conversation is taller
 // than its view and follows its end: there the tail gap holds as well.
@@ -34,7 +33,9 @@ async function barHeights(page: Page) {
       .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
       .toBe(scheme === 'dark');
     await waitForStill(page, { stillMs: 600 });
-    heights[scheme] = (await activityLine(page).boundingBox())?.height ?? 0;
+    heights[scheme] = await activityBar(page).evaluate(
+      (element) => element.getBoundingClientRect().height,
+    );
   }
   await page.emulateMedia({ colorScheme: 'light' });
   await waitForStill(page, { stillMs: 400 });
@@ -59,7 +60,7 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
     };
     corral.fake?.setResponses([
       fauxAssistantMessage('A first short answer, so the timeline has items.'),
-      loadTools('update_plan'),
+
       // The second run's reply streams and then calls a tool, so the run stays open (held at the
       // next response) until the run-end interval releases it.
       async () => {
@@ -67,7 +68,7 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
         await reply.opened;
         const run = runs()[1];
         if (!run) throw new Error('missing second run');
-        const { projection } = corral.server.coordinator.getSnapshot(run.runId);
+
         return fauxAssistantMessage(
           [
             {
@@ -75,10 +76,7 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
               text: `${'The reply keeps growing while it streams in. '.repeat(12)}${ending}`,
             },
             fauxToolCall('update_plan', {
-              scope: 'execution',
-              expectedRevision: 0,
-              criteriaVersionId: projection.currentCriteriaVersionId,
-              items: [{ id: 'answer', title: 'Answer the request', status: 'completed' }],
+              items: [{ title: 'Answer the request', status: 'completed' }],
             }),
           ],
           { stopReason: 'toolUse' },
@@ -167,15 +165,13 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
     const ended = await barHeights(page);
     await checkLabels(page, SCENE, 'ended');
     note(SCENE, 'bar heights', { empty, idle, running, ended });
-    // Once the conversation has started the bar holds one height; before that it takes no line
-    // while it says nothing (composer-flow.md "화면 틀").
-    expect(idle.light).toBeGreaterThan(0);
-    for (const [name, heights] of Object.entries({ running, ended }))
-      expect.soft(heights, `${SCENE} ${name}: activity bar height`).toEqual(idle);
-    for (const scheme of ['light', 'dark'] as const)
-      expect
-        .soft(empty[scheme], `${SCENE} empty: no line (${scheme})`)
-        .toBeLessThan(idle[scheme] ?? 0);
+    for (const scheme of ['light', 'dark'] as const) {
+      expect.soft(empty[scheme], `empty ${scheme}`).toBe(0);
+      expect.soft(idle[scheme], `idle ${scheme}`).toBe(0);
+      expect.soft(running[scheme], `working ${scheme}`).toBeGreaterThan(0);
+      expect.soft(ended[scheme], `ended ${scheme}`).toBe(0);
+    }
+    expect(running.light).toEqual(running.dark);
     await checkChrome(page, SCENE, 'end');
     await shot(page, SCENE, 'end');
     nothingWaiting(corral.server.coordinator, SCENE);

@@ -4,7 +4,6 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
-import { investigation } from '../playbook.ts';
 import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
@@ -68,7 +67,9 @@ async function barHeights(page: Page) {
       .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
       .toBe(scheme === 'dark');
     await waitForStill(page, { stillMs: 600 });
-    heights[scheme] = (await activityLine(page).boundingBox())?.height ?? 0;
+    heights[scheme] = await activityBar(page).evaluate(
+      (element) => element.getBoundingClientRect().height,
+    );
   }
   await page.emulateMedia({ colorScheme: 'light' });
   return heights;
@@ -138,7 +139,7 @@ async function steady(page: Page, name: string, happen: () => Promise<void>) {
 
 test.use({ live: true, codexLogin: true });
 
-test('① the bar keeps one height with and without a run, in both themes, and moves nothing', async ({
+test('① the bar takes space only when working or attention is needed, in both themes, and moves nothing', async ({
   page,
   corral,
 }) => {
@@ -211,13 +212,13 @@ test('① the bar keeps one height with and without a run, in both themes, and m
   const ended = await barHeights(page);
   await noDuplicates(page, 'ended');
   record('heights', { empty, idle, running, ended });
-  // Once the conversation has started the bar holds one height; before that it takes no line
-  // while it says nothing (composer-flow.md "화면 틀").
-  for (const [name, heights] of Object.entries({ running, ended }))
-    expect.soft(heights, `${name}: bar height`).toEqual(idle);
-  expect(idle.light).toBeGreaterThan(0);
-  for (const scheme of ['light', 'dark'] as const)
-    expect.soft(empty[scheme], `empty: no line (${scheme})`).toBeLessThan(idle[scheme] ?? 0);
+  for (const scheme of ['light', 'dark'] as const) {
+    expect.soft(empty[scheme], `empty ${scheme}`).toBe(0);
+    expect.soft(idle[scheme], `idle ${scheme}`).toBe(0);
+    expect.soft(running[scheme], `working ${scheme}`).toBeGreaterThan(0);
+    expect.soft(ended[scheme], `ended ${scheme}`).toBe(0);
+  }
+  expect(running.light).toEqual(running.dark);
   expect(corral.errors).toEqual([]);
 });
 
@@ -272,27 +273,23 @@ function investigationResponses(children: Promise<void>) {
 
 async function investigationSession(page: Page, corral: Harness) {
   await corral.open('/');
-  const sessionId = await page.evaluate(
-    async ({ playbook }) => {
-      const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      const call = async (path: string, body: unknown) => {
-        const response = await fetch(`/api/v1${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify(body),
-        });
-        if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
-        return response.json();
-      };
-      const { session } = await call('/sessions', {
-        projectId: 'default',
-        title: 'Fix the slow login',
-        playbook,
+  const sessionId = await page.evaluate(async () => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const call = async (path: string, body: unknown) => {
+      const response = await fetch(`/api/v1${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
       });
-      return session.sessionId as string;
-    },
-    { playbook: investigation },
-  );
+      if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
+      return response.json();
+    };
+    const { session } = await call('/sessions', {
+      projectId: 'default',
+      title: 'Fix the slow login',
+    });
+    return session.sessionId as string;
+  });
   await corral.open(`/sessions/${sessionId}`);
   return sessionId;
 }
@@ -301,47 +298,36 @@ for (const [locale, labels] of [
   ['en', en.Composer],
   ['ko', ko.Composer],
 ] as const) {
-  test(`names each send destination in the visible order in ${locale}`, async ({
-    page,
-    corral,
-  }) => {
+  test(`ordinary messages go to the active main agent in ${locale}`, async ({ page, corral }) => {
     const children = hold();
     corral.fake?.setResponses(investigationResponses(children.opened) as never);
     try {
       await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
       await investigationSession(page, corral);
       const input = page.locator('[data-composer-input]:visible');
-      const send = page.getByRole('button', { name: labels.sendAs.new, exact: true });
+      const send = page.getByRole('button', {
+        name: locale === 'en' ? 'Send' : '보내기',
+        exact: true,
+      });
       const target = page.locator('button[data-slot="composer-target"]');
       const change = page.locator('[data-slot="composer-send-menu"]');
       await input.fill('Find why login is slow and fix it.');
       await expect(send).toBeEnabled();
       await expect(change).toHaveCount(0);
       await send.click();
-      await expect(target).toBeVisible({ timeout: 30000 });
-      await target.click();
-      await page.getByRole('menuitemradio', { checked: false }).first().click();
+      await expect
+        .poll(() => {
+          const run = corral.server.coordinator.listRuns()[0];
+          return run
+            ? Object.keys(corral.server.coordinator.getSnapshot(run.runId).projection.executions)
+                .length
+            : 0;
+        })
+        .toBeGreaterThanOrEqual(3);
       await input.fill('Keep this draft');
-      await expect(change).toHaveAccessibleDescription(
-        new RegExp('Alt\\+Shift\\+↵ ' + labels.keyHint.join),
-      );
-      for (const kind of ['join', 'interrupt', 'queue'] as const) {
-        await change.click();
-        await page.getByRole('menuitemradio', { name: new RegExp(labels.sendAs[kind]) }).click();
-        await expect(send).toHaveAccessibleName(labels.sendAs.new);
-        if (kind === 'queue') {
-          await expect(target).toHaveCount(0);
-          await expect(page.locator('[data-slot="composer-route"]')).toContainText(
-            labels.queueDestination,
-          );
-          await expect(send).toHaveAttribute('aria-description', labels.sendAs.queue);
-        } else {
-          await expect(target).toContainText(labels.sendAs[kind] + ' · ');
-          const visible = (await target.innerText()).trim();
-          await expect(target).toHaveAccessibleName(visible);
-          await expect(send).toHaveAttribute('aria-description', visible);
-        }
-      }
+      await expect(target).toHaveCount(0);
+      await expect(change).toHaveCount(0);
+      await expect(send).toHaveAccessibleDescription(labels.activeMessage);
       await expect(input).toHaveValue('Keep this draft');
       expect(corral.errors).toEqual([]);
     } finally {
@@ -350,7 +336,7 @@ for (const [locale, labels] of [
   });
 }
 
-test('② parallel investigations: the bar names no role whose row is on screen, and joins from its panel', async ({
+test('② parallel investigations: the bar names no role whose row is on screen, and leaves steering on the main agent', async ({
   page,
   corral,
 }) => {
@@ -381,10 +367,7 @@ test('② parallel investigations: the bar names no role whose row is on screen,
       .toBeGreaterThanOrEqual(3);
     await waitForStill(page);
     await noDuplicates(page, 'team');
-    const snapshot = page.locator('[data-run-snapshot-row]');
-    const workingMark = snapshot.getByRole('img', { name: 'Working', exact: true });
-    await expect(workingMark).toBeVisible();
-    await expect(snapshot).not.toContainText('Working');
+    await expect(page.getByTestId('run-monitor')).toHaveCount(0);
     // The work log open, its role rows say what each role waits for beside its state; the
     // line does not say it again (presence.md "한 화면에 한 번").
     const head = page.locator('[data-chat-part="head"] button[aria-expanded]').last();
@@ -427,17 +410,10 @@ test('② parallel investigations: the bar names no role whose row is on screen,
     }
     await noDuplicates(page, 'team panel');
 
-    // Join another role from its row: the tool line's target follows.
     const other = roles.find((role) => role.id !== lead);
     if (!other) throw new Error('A second role is missing');
-    await activityBar(page)
-      .getByRole('button', { name: `Join ${other.name}`, exact: true })
-      .click();
-    await expect(page.locator('[data-slot="composer-target"]').first()).toContainText(other.name);
-    await expect(activityBar(page).locator(`[data-activity-role="${other.id}"]`)).toContainText(
-      'Join target',
-    );
-    await expect(requestBox(page)).toBeFocused();
+    await expect(activityBar(page).getByRole('button', { name: /^Join / })).toHaveCount(0);
+    await expect(requestBox(page)).toHaveAccessibleDescription(en.Composer.activeMessage);
 
     // The rows scrolled far away, the panel open: what its rows say, the line does not say again.
     const timeline = page.getByTestId('chat-timeline');
@@ -457,7 +433,6 @@ test('② parallel investigations: the bar names no role whose row is on screen,
     for (const [label, { count }] of Object.entries(open))
       expect.soft(count, `${label} on screen ${count} times`).toBe(1);
     await noDuplicates(page, 'panel open, rows away');
-    await expect(workingMark).toBeVisible();
     // A working role's spinner says it works: the bar writes the word once, not once a row.
     // (The run's work flow beside the conversation has a card for each role, with its own state.)
     const working = await writtenInBar(page, 'Working');
@@ -921,7 +896,7 @@ for (const reduced of [false, true])
       await expect(card).toHaveAttribute('data-approval', approvalId);
       const spot = await allow.boundingBox();
       if (!spot) throw new Error('Missing approval');
-      const turn = page.getByTestId('turn-run').last();
+      const turn = page.locator('[data-testid^="run-card-"]').last();
       await expect(turn).toBeInViewport();
       const traverse = async (dy: number, returning: boolean) => {
         await timeline.hover({ position: { x: 16, y: 120 } });
@@ -1171,19 +1146,12 @@ test('⑩ open, the work plan keeps its height as its steps go from waiting to w
 }) => {
   test.setTimeout(240_000);
   const gates = [hold(), hold(), hold(), hold()];
-  const projection = () => {
-    const run = corral.server.coordinator.listRuns()[0];
-    return run ? corral.server.coordinator.getSnapshot(run.runId).projection : null;
-  };
   type Step = 'pending' | 'in_progress' | 'completed';
-  const plan = (revision: number, look: Step, fix: Step) =>
+  const plan = (look: Step, fix: Step) =>
     fauxToolCall('update_plan', {
-      scope: 'execution',
-      expectedRevision: revision,
-      criteriaVersionId: projection()?.currentCriteriaVersionId ?? null,
       items: [
-        { id: 'look', title: 'Look at the login path', status: look },
-        { id: 'fix', title: 'Fix the slow call', status: fix },
+        { title: 'Look at the login path', status: look },
+        { title: 'Fix the slow call', status: fix },
       ],
     });
   const states: [Step, Step][] = [
@@ -1194,13 +1162,12 @@ test('⑩ open, the work plan keeps its height as its steps go from waiting to w
   ];
   // Each request writes the plan's next state, then the next request is held until it is let go.
   corral.fake?.setResponses([
-    loadTools('update_plan'),
     ...states.map(([look, fix], index) => async () => {
       if (index > 0) {
         gates[index - 1]?.reach();
         await gates[index - 1]?.opened;
       }
-      return fauxAssistantMessage([plan(index, look, fix)], { stopReason: 'toolUse' });
+      return fauxAssistantMessage([plan(look, fix)], { stopReason: 'toolUse' });
     }),
     async () => {
       gates[3]?.reach();

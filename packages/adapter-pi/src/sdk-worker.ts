@@ -172,7 +172,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
   };
   // Set once a turn ended in an error or abort without a cut, or a request could not be
   // prepared: the execution fails, and no waiting directive or manual compaction may start
-  // another turn (reins §2).
+  // another turn (steering §2).
   let endedUnfinished = false;
   const endUnfinished = () => {
     endedUnfinished = true;

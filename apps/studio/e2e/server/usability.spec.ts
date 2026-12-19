@@ -1,20 +1,15 @@
 import { defaultReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { prepareInvestigation } from '../playbook.ts';
 import {
   closePanel,
   maximizePanel,
   newConversationFromShortcut,
-  openActivity,
-  openConversationDetails,
   openLibrary,
   openPanelTab,
   openProject,
   panelContent,
   requestBox,
   restorePanel,
-  runControls,
-  selectPanelTab,
   showResults,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -31,90 +26,24 @@ async function session(page: Page, corral: Harness) {
   await corral.open('/');
   await newConversationFromShortcut(page);
 }
-test('UX-015-01 new-session drafts survive a library visit and become an editable first request', async ({
+test('the first request survives a library visit and stays editable in a new conversation', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
-  const project = page.url();
-  const details = await openConversationDetails(page);
-  await details
-    .getByRole('textbox', { name: 'Purpose', exact: true })
-    .fill('Keep this purpose through a library visit');
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
-  await openLibrary(page, 'Playbooks');
+  const starter = page.getByRole('textbox', { name: 'First request', exact: true });
+  await starter.fill('Keep this request through a library visit');
+  await openLibrary(page, 'Skills');
   await openProject(page, 'My project');
-  await expect(page).toHaveURL(project);
-  await openConversationDetails(page);
-  await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep this purpose through a library visit',
-  );
-  await page.keyboard.press('Escape');
-  let release!: () => void,
-    entered!: () => void,
-    creates = 0;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const committed = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  await page.route('**/api/v1/sessions', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    creates++;
-    const response = await route.fetch();
-    entered();
-    await held;
-    await route.fulfill({ response });
-  });
-  const finished = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/api/v1/sessions') && response.request().method() === 'POST',
-  );
-  // With saved details the sidebar's New conversation shows them before starting.
-  await page
-    .getByTestId('app-sidebar')
-    .getByRole('link', { name: 'New conversation', exact: true })
-    .click();
-  await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep this purpose through a library visit',
-  );
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
-  await committed;
-  await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toBeDisabled();
-  await expect(details.getByRole('button', { name: 'Start chat', exact: true })).toBeDisabled();
-  // The details dialog is modal, so settings opens from its shortcut while the start is pending.
-  await page.keyboard.press('Control+,');
-  await page
-    .getByRole('dialog', { name: 'Settings', exact: true })
-    .getByRole('link', { name: 'Shortcuts', exact: true })
-    .click();
-  release();
-  await finished;
-  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await expect(page).toHaveURL(/\/projects\/default$/);
-  expect(creates).toBe(1);
-  await expect(
-    page
-      .getByTestId('app-sidebar')
-      .getByRole('link', { name: /^Keep this purpose through a library visit/ }),
-  ).toHaveCount(1);
-  await page
-    .getByTestId('app-sidebar')
-    .getByRole('link', { name: /^Keep this purpose through a library visit/ })
-    .click();
-  await expect(request(page)).toHaveValue('Keep this purpose through a library visit');
-  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
-  await expect(page.locator('[data-slot="composer-send-menu"]')).toHaveCount(0);
+  await expect(starter).toHaveValue('Keep this request through a library visit');
+  await newConversationFromShortcut(page);
+  await expect(request(page)).toHaveValue('Keep this request through a library visit');
   await request(page).fill('');
   await page.reload();
   await expect(request(page)).toHaveValue('');
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
 });
 
-// The first reply waits until Pause is pressed, so the run pauses at the boundary after
-// it with its next request still to come, however long the steps to Pause take.
 const firstReply = { open: () => {}, opened: Promise.resolve(), used: false };
 
 test.describe('instruction delivery', () => {
@@ -134,6 +63,7 @@ test.describe('instruction delivery', () => {
       firstReply.open = resolve;
     });
   });
+  test.afterEach(() => firstReply.open());
   test('UX-015-02 a queued instruction updates to delivered without leaving the conversation', async ({
     page,
     corral,
@@ -141,20 +71,9 @@ test.describe('instruction delivery', () => {
     await session(page, corral);
     await request(page).fill('Draft a release plan');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    // The run's controls are in the activity bar's panel.
-    await openActivity(page);
-    await runControls(page).getByRole('button', { name: 'Pause', exact: true }).click();
-    firstReply.open();
-    await expect(
-      runControls(page).getByRole('button', { name: 'Resume', exact: true }),
-    ).toBeVisible();
-    await expect(timeline(page).getByText('Working…', { exact: true })).toHaveCount(0);
-    // The sidebar row names its latest run's state through its mark.
-    await expect(
-      page.getByTestId('app-sidebar').getByRole('link', { name: /^Draft a release plan Paused/ }),
-    ).toBeVisible();
-    // While a run is active Send joins it: the instruction is read at its next model request
-    // (composer-flow.md "전송").
+    await expect(request(page)).toHaveAccessibleDescription(
+      'Message the agent working on this request',
+    );
     await request(page).fill('Separate verified facts from remaining checks.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const runId = corral.server.coordinator.listRuns()[0]?.runId;
@@ -163,12 +82,9 @@ test.describe('instruction delivery', () => {
       Object.values(corral.server.coordinator.getSnapshot(runId as string).projection.directives)[0]
         ?.status;
     await expect.poll(status).toBe('queued');
-    // The message's meta line says it waits before the run resumes (the reproduced stale-state
-    // bug), then follows the run's record to read. Resume is in the activity bar's panel.
     const line = page.getByTestId('entry-status').last();
-    await expect(line).toContainText('Waiting to join');
-    await openActivity(page);
-    await runControls(page).getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(line).toContainText('Waiting for the next step');
+    firstReply.open();
     await expect.poll(status).toBe('delivered');
     await expect(line).toContainText(/^Read/);
     expect(
@@ -179,6 +95,7 @@ test.describe('instruction delivery', () => {
 
 test.describe('long multi-agent output', () => {
   test.use({
+    investigations: true,
     agentReply: {
       reply: () =>
         `# Release plan\n\n${'long-reference-'.repeat(250)}\n\n${'A recorded result.\n\n'.repeat(80)}`,
@@ -195,7 +112,6 @@ test.describe('long multi-agent output', () => {
     // Every version of the run is checked in its Results view, which takes longer.
     test.setTimeout(60_000);
     await session(page, corral);
-    await prepareInvestigation(page);
     await request(page).fill('Investigate the release plan.');
     await request(page).press('Enter');
     await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('failed');
@@ -222,7 +138,6 @@ test.describe('long multi-agent output', () => {
     await expect(panel.getByText('No results yet.')).toHaveCount(0);
     const partial = panel.getByRole('button', { name: /^Partial results / });
     const artifacts = Object.values(projection.artifacts);
-    // Each partial result the session lists is named `{name} vN · Run #1 · {step} · execution N`.
     const listed = (
       await partial.evaluateAll((buttons) =>
         buttons.map((button) => button.getAttribute('aria-label') ?? ''),
@@ -308,7 +223,7 @@ test.describe('long multi-agent output', () => {
   });
 });
 
-test('UX-015-04 older results remain reachable after ten runs', async ({ page, corral }) => {
+test('the first reply can be read in Trace after ten more messages', async ({ page, corral }) => {
   test.setTimeout(60000);
   await session(page, corral);
   let firstResult: { runId: string; versionId: string; body: string } | undefined;
@@ -334,39 +249,25 @@ test('UX-015-04 older results remain reachable after ten runs', async ({ page, c
     }
     // Wait for this run in the UI before composing again; a backend completion alone can
     // still leave the composer observing the previous active run and queue the request.
-    // Run cards are named by their number in the session; a new run is said only in the
-    // request box's description.
-    await expect(
-      timeline(page).getByRole('region', { name: `Run #${index + 1}`, exact: true }),
-    ).toContainText('Completed');
+    await expect(timeline(page).getByTestId('run-card-' + completed.runId)).toContainText(
+      'Completed',
+    );
     await expect(request(page)).toHaveAccessibleDescription(
       'Send to: new run in this conversation · new request',
     );
   }
-  const panel = await openResultsList(page);
-  const first = panel.getByRole('region', { name: 'Run #1', exact: true });
-  await expect(first).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Show 1 earlier runs' }).click();
-  if (!firstResult) throw new Error('Expected the first run result to be recorded');
-  await first.getByRole('button', { name: 'Run #1', exact: true }).click();
+  await openPanelTab(page, 'Trace');
+  await page.locator('[data-trace-requests]').click();
+  const history = page.getByRole('menu', { name: 'Request history' }).getByRole('menuitem');
+  await expect(history).toHaveCount(11);
+  await expect(history.last()).toContainText('Result 1');
+  if (!firstResult) throw new Error('Expected the initial answer');
+  await history.last().click();
   await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(firstResult.runId);
-
-  await selectPanelTab(page, 'Results');
-  await first
-    .getByRole('button', {
-      name: 'Final results answer v1 · Run #1 · Assistant · execution 1',
-      exact: true,
-    })
-    .click();
-  await expect
-    .poll(() => {
-      const { searchParams } = new URL(page.url());
-      return { run: searchParams.get('run'), result: searchParams.get('result') };
-    })
-    .toEqual({ run: firstResult.runId, result: firstResult.versionId });
-  const reader = panelContent(page, 'Run #1').getByTestId('run-document');
-  await reader.getByRole('tab', { name: 'Source', exact: true }).click();
-  await expect
-    .poll(() => reader.getByTestId('result-body').locator('pre').textContent())
-    .toBe(firstResult.body);
+  const trace = panelContent(page, 'Trace');
+  await trace.getByRole('button', { name: 'answer v1', exact: true }).click();
+  await expect(trace.getByTestId('run-document')).toBeVisible();
+  await trace.getByRole('tab', { name: 'Source', exact: true }).click();
+  await expect(trace.getByTestId('result-body').locator('pre')).toHaveText(firstResult.body);
+  await expect(page.getByRole('tab', { name: 'Trace', exact: true })).toHaveCount(1);
 });

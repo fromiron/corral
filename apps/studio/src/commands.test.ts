@@ -4,8 +4,8 @@ import { type Command, rankCommands } from './commands.ts';
 const commands: Command[] = [
   { id: 'new', title: 'New conversation', group: 'Create', run: () => {} },
   {
-    id: 'use-playbook',
-    title: 'New conversation with Research playbook',
+    id: 'research',
+    title: 'New conversation with Research skill',
     group: 'Create',
     run: () => {},
   },
@@ -23,12 +23,12 @@ describe('command ranking (UX-A5)', () => {
   it('matches words in any order, prefers title starts, and keeps all commands for an empty query', () => {
     expect(rankCommands('', commands).map((c) => c.id)).toEqual([
       'new',
-      'use-playbook',
+      'research',
       'models',
       'run-1',
     ]);
-    expect(rankCommands('playbook research', commands).map((c) => c.id)).toEqual(['use-playbook']);
-    expect(rankCommands('new', commands).map((c) => c.id)).toEqual(['new', 'use-playbook']);
+    expect(rankCommands('skill research', commands).map((c) => c.id)).toEqual(['research']);
+    expect(rankCommands('new', commands).map((c) => c.id)).toEqual(['new', 'research']);
     expect(rankCommands('succ', commands).map((c) => c.id)).toEqual(['run-1']);
   });
 

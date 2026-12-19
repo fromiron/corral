@@ -23,7 +23,7 @@ async function collaborationEvents() {
     new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      agents: new ScriptedAgentAdapter({ collaborate: true, turns: 1 }),
     }),
   );
   const { runId } = await transport.startRun({

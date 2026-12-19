@@ -75,8 +75,6 @@ export class PiAgentAdapter implements AgentAdapter {
       (binding || input.harness || input.agent.mcpTools !== undefined)
     )
       throw new Error('an advisor runs without a work style');
-    if (input.assignment.kind === 'advisor' && !host.nextReview)
-      throw new Error('the host gives this advisor no reviews');
     if (binding || input.agent.mcpTools?.length) {
       if (
         !binding ||
@@ -244,14 +242,6 @@ class WorkerExecution {
         if (this.state === 'running' && !this.pendingSettlement)
           this.send({ type: 'interrupt', ...directive });
       },
-      ...(input.assignment.kind === 'advisor'
-        ? {
-            endReview: (reviewId: string) => {
-              if (this.state === 'running' && !this.pendingSettlement)
-                this.send({ type: 'end_review', reviewId });
-            },
-          }
-        : {}),
     };
   }
 
@@ -328,28 +318,6 @@ class WorkerExecution {
     }
   }
 
-  private async nextReview(requestId: string) {
-    const live = () => !this.transportExited && this.state === 'running' && !this.pendingSettlement;
-    try {
-      const review = (await this.host.nextReview?.()) ?? null;
-      if (!live()) return;
-      this.send({
-        type: 'review',
-        requestId,
-        review: review
-          ? {
-              reviewId: review.reviewId,
-              targetExecutionId: review.targetExecutionId,
-              text: review.text,
-              maxRequests: review.maxRequests,
-            }
-          : null,
-      });
-    } catch (error) {
-      if (live()) this.send({ type: 'refused', requestId, reason: reasonOf(error) });
-    }
-  }
-
   private async receive(raw: unknown) {
     if (this.state === 'done' || this.pendingSettlement) return;
     const parsed = (this.resources ? SdkWorkerFrame : WorkerFrame).safeParse(raw);
@@ -389,8 +357,6 @@ class WorkerExecution {
             }
           : {}),
         criteriaVersionId: this.input.criteriaVersionId,
-        // An advisor reads only its review input (features/advisor.md, 계약): the run's images,
-        // the earlier conversation and a resumed context are the watched agent's, not its own.
         ...(this.input.resumeContext && !advisor
           ? { resumeContext: this.input.resumeContext }
           : {}),
@@ -411,7 +377,7 @@ class WorkerExecution {
                   body: this.input.assignment.body,
                 }
               : this.input.assignment.kind === 'advisor'
-                ? { kind: 'advisor', watches: this.input.assignment.watches }
+                ? { kind: 'advisor' }
                 : { kind: 'main' },
         ...(this.input.item ? { item: this.input.item } : {}),
         ...(this.input.canDelegate ? { canDelegate: true } : {}),
@@ -738,13 +704,6 @@ class WorkerExecution {
         }
         return;
       }
-      case 'next_review': {
-        if (this.resources || this.input.assignment.kind !== 'advisor' || !this.host.nextReview)
-          return this.violation();
-        // The wait for the next review must not block the queue that carries the worker's exit.
-        void this.nextReview(frame.requestId);
-        return;
-      }
       case 'execute_tool': {
         // Invoke after earlier observations/authorization, but let exit/settled frames pass
         // while ask or await_tasks is pending. The Coordinator owns effect cancellation.
@@ -834,17 +793,13 @@ const ADVISOR_READ_TOOLS: readonly WorkerTool[] = [
   'read_file',
 ];
 
-/**
- * An advisor's tools are what its agent was given (the Coordinator's advisor agent): its read tools,
- * `read_artifact` and `advise`. No working tool is offered, whatever else the agent lists.
- */
 function advisorTools(input: AgentStartInput): WorkerTool[] {
   const { agent } = input;
   return [
     ...ADVISOR_READ_TOOLS.filter((tool) =>
       (agent.allowedWorkTools as readonly string[]).includes(tool),
     ),
-    ...(['read_artifact', 'advise'] as const).filter((tool) =>
+    ...(['read_artifact'] as const).filter((tool) =>
       (agent.allowedCollaborationTools as readonly string[]).includes(tool),
     ),
   ];

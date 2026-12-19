@@ -15,9 +15,9 @@ async function open(entries: string[]) {
   return { router, history };
 }
 
-it('opens Playbooks for /library, keeping its search', async () => {
+it('opens Skills for /library, keeping its search', async () => {
   const { router, history } = await open(['/inbox', '/library?project=project_a']);
-  expect(router.state.location.pathname).toBe('/library/playbooks');
+  expect(router.state.location.pathname).toBe('/library/skills');
   expect(router.state.location.search).toEqual({ project: 'project_a' });
   expect(history.length).toBe(2);
   history.back();

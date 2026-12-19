@@ -404,7 +404,7 @@ it('distinguishes tied demo completions from attention for the same run and skip
       startedAt: clock.nowIso(),
     });
   add('old', 'succeeded');
-  const shell = await open(world, '/library/playbooks');
+  const shell = await open(world, '/library/skills');
   const alerts = () =>
     [...document.querySelectorAll('[role="group"][data-type]:not([hidden])')]
       .map((node) => node.getAttribute('data-type'))
@@ -449,5 +449,5 @@ it('distinguishes tied demo completions from attention for the same run and skip
   });
   await settle();
   expect(alerts()).toEqual(['attention', 'error']);
-  expect(shell.router.state.location.pathname).toBe('/library/playbooks');
+  expect(shell.router.state.location.pathname).toBe('/library/skills');
 });

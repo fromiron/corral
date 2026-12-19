@@ -1057,7 +1057,11 @@ it('shares only the requested lines and files actually read by the writer, froze
 
 it('reviews a fixed result once per operation without reopening or changing the work', async () => {
   const s = await setup({
-    review: (p, n) => submitReview(p, 'revise', n === 2 ? { evidenceRefs: ['unknown'] } : {}),
+    review: (p, n) =>
+      submitReview(p, 'revise', {
+        suggestedAnswer: 'A complete example.',
+        ...(n === 2 ? { evidenceRefs: ['unknown'] } : {}),
+      }),
   });
   const id = await s.session();
   const started = await s.work(id, 'just_write', 'Add an example.');
@@ -1095,12 +1099,18 @@ it('reviews a fixed result once per operation without reopening or changing the 
     sameModel: false,
     status: 'submitted',
     submission: { verdict: 'revise' },
+    suggestedAnswer: 'A complete example.',
+    operationId: input.operationId,
   });
   expect(replay).toEqual(result);
   expect(await post()).toEqual(result);
   expect((await post({ profileId: 'model-a' })).status).toBe(409);
   expect(s.calls).toHaveLength(1);
   expect(s.calls[0]).toMatchObject({ tools: ['submit_review'], model: 'gpt-test-b' });
+  expect(s.calls[0]?.text).toContain('suggestedAnswer');
+  expect(
+    (await s.transport().listRuns()).find((r) => r.runId === original.currentRunId),
+  ).toMatchObject({ manualReviewCount: 1 });
   const invalid = await post({ operationId: 'different_review', profileId: 'model-a' });
   expect(invalid.body).toMatchObject({
     status: 'invalid',
@@ -1108,6 +1118,7 @@ it('reviews a fixed result once per operation without reopening or changing the 
     sameModel: true,
   });
   expect(invalid.body.submission).toBeUndefined();
+  expect(invalid.body.suggestedAnswer).toBeUndefined();
   expect((await s.send('GET', path)).body.reviews).toEqual([result.body, invalid.body]);
   expect(s.calls).toHaveLength(2);
   expect(s.runs(id)).toHaveLength(1);
@@ -1157,7 +1168,7 @@ it('keeps a late one-time verdict cancelled and never launches a revision', asyn
     lateResponse: true,
     review: async (p) => {
       await waitReview.wait();
-      return submitReview(p, 'revise');
+      return submitReview(p, 'revise', { suggestedAnswer: 'Cancelled suggestion.' });
     },
   });
   const id = await s.session();
@@ -1186,6 +1197,7 @@ it('keeps a late one-time verdict cancelled and never launches a revision', asyn
   waitReview.open();
   const receipt = await s.send('POST', path, input);
   expect(receipt.body).toMatchObject({ status: 'cancelled' });
+  expect(receipt.body.suggestedAnswer).toBeUndefined();
   expect((await s.send('GET', path)).body.reviews).toEqual([receipt.body]);
   expect(s.calls).toHaveLength(1);
   expect(read()).toEqual(original);
@@ -1292,6 +1304,7 @@ it('reviews a pinned version in a fresh context, revises once, and judges the go
     ['gpt-test-b', ['submit_review']],
     ['gpt-test-a', []],
   ]);
+  expect(s.calls[0]!.text).not.toContain('suggestedAnswer');
   expect(s.calls[0]!.text).toContain(criteria[0]);
   expect(s.calls[0]!.text).not.toContain(s.inputs[0]!.agent.prompt);
   expect(s.calls[1]!.text).not.toContain('Include the missing example');

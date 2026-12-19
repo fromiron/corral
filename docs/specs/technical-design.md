@@ -174,7 +174,7 @@ WaitingOn에는 `kind, targetIds, reasonCode, since, deadline, required`를 둔�
 
 ### 6.3 Task
 
-Task는 수행할 업무와 부모 관계를 고정한다. `activeExecutionId`는 시도마다 바뀔 수 있다. 작업을 취소하면 현재 시도와 소유한 후손을 취소한다. [범위 취소](features/reins.md#필수-작업의-범위-취소)를 확정한 뒤에 부모의 대기를 푼다.
+Task는 수행할 업무와 부모 관계를 고정한다. `activeExecutionId`는 시도마다 바뀔 수 있다. 작업을 취소하면 현재 시도와 소유한 후손을 취소한다. [범위 취소](features/steering.md#필수-작업의-범위-취소)를 확정한 뒤에 부모의 대기를 푼다.
 
 ## 7. Pi Adapter와 worker 프로토콜
 
@@ -211,7 +211,7 @@ interface AgentHost {
 }
 ```
 
-정본은 `packages/contracts/src/ports.ts`다. 일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([실행 제어](features/reins.md)).
+정본은 `packages/contracts/src/ports.ts`다. 일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([실행 제어](features/steering.md)).
 
 지시 큐는 worker 내부의 유일한 비가시 상태로 두지 않는다. Coordinator가 directive 상태를 보관하고 request permit을 발급할 때 실제 요청 snapshot을 확정한다. Pi의 steering hook은 이 확정된 지시를 전달하는 수단이지 command 성공의 근거 자체가 아니다.
 
@@ -279,7 +279,7 @@ directive 내용은 snapshot에서 역추적 가능해야 한다. 스냅샷은 �
 
 접수한 입력과 지시, 명시적으로 허용한 자료, 확정된 자식 작업의 제출과 답변만 각각의 입력 경계에서 해석한다. 읽은 버전은 해당 실행 시도와 함께 기록한다. ‘최신’으로 조회했더라도 다음 호출에서 같은 버전을 가정하지 않는다. 보완은 직전 회차에서 확정한 버전과 실패 근거를 읽는다.
 
-산출물 초안은 제출과 구별한다. [최종 답변](llm-runtime.md#publication)은 Coordinator가 원래 호출을 참조하는 불변 결과로 확정한다. 그 뒤 필요한 [독립 검토](llm-runtime.md#독립-검토)와 [결과 채택](features/reins.md#요청-제어와-결과-채택)은 해당 버전과 그 기준에만 귀속된다.
+산출물 초안은 제출과 구별한다. [최종 답변](llm-runtime.md#publication)은 Coordinator가 원래 호출을 참조하는 불변 결과로 확정한다. 그 뒤 필요한 [독립 검토](llm-runtime.md#독립-검토)와 [결과 채택](features/steering.md#요청-제어와-결과-채택)은 해당 버전과 그 기준에만 귀속된다.
 
 ## 10. 사용량·patch·경합
 
@@ -320,7 +320,7 @@ DB는 로컬 디스크에 둔다. 네트워크 파일시스템의 WAL 지원을 
 
 ### 12.1 전송과 적용
 
-경로, 스키마와 영수증은 [API 계약](api-contract.md)을 따른다. UI는 명령을 보낸 뒤 대기 표시를 하고 [실행 제어](features/reins.md)의 확정 사실을 읽어 일시정지·취소·완료 상태를 갱신한다.
+경로, 스키마와 영수증은 [API 계약](api-contract.md)을 따른다. UI는 명령을 보낸 뒤 대기 표시를 하고 [실행 제어](features/steering.md)의 확정 사실을 읽어 일시정지·취소·완료 상태를 갱신한다.
 
 ### 12.2 SSE 재연결
 
@@ -358,7 +358,7 @@ MVP 자료는 등록한 text/Markdown와 안전하게 추출한 HTML text다. PD
 
 ## 15. 모델과 도구의 적용 경계
 
-`AgentAdapter`는 모델·도구 관측을 [실행 제어](features/reins.md)에 연결한다. [ACP](features/acp-adapter.md)의 내부 작업처럼 볼 수 없는 값은 미확인으로 남긴다.
+`AgentAdapter`는 모델·도구 관측을 [실행 제어](features/steering.md)에 연결한다. [ACP](features/acp-adapter.md)의 내부 작업처럼 볼 수 없는 값은 미확인으로 남긴다.
 
 비동기 준비와 마지막 동기 검증·커밋을 분리한다. 관찰자는 요청을 변경하지 않는다. 고정된 모델 기능과 실행 목적별 권한을 요청 permit, 두 Pi worker와 최종 payload 검증까지 전달한다.
 

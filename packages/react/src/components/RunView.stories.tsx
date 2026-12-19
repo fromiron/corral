@@ -55,7 +55,7 @@ export const WaitingReasons: Story = {
       snapshot: runSnapshot(),
       projection: projectionWith({ executions, executionOrder: Object.keys(executions) }),
     }),
-    onSteer: () => {},
+    onInspect: () => {},
   },
   play: async ({ canvasElement }) => {
     // Waiting has explicit text, independent of its status color.
@@ -69,7 +69,7 @@ export const Disconnected: Story = {
       streamError: 'Connection lost; reconnecting from the last committed event.',
       projection: projectionWith({ status: 'paused' }),
     }),
-    onSteer: () => {},
+    onInspect: () => {},
   },
   play: async ({ canvasElement }) => {
     expect(within(canvasElement).getByRole('alert')).toHaveTextContent('Connection lost');

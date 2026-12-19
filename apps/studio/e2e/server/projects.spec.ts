@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { newConversation, projectTab, requestBox, selectPlaybook } from '../workbench.ts';
+import { newConversation, projectTab, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 for (const locale of ['en', 'ko'] as const) {
@@ -75,7 +75,7 @@ for (const locale of ['en', 'ko'] as const) {
 // Projects against the local server: saved in the
 // workspace database, so they survive reloads, and a run stays where it started.
 
-test('a playbook run stays in its project after reloading and switching projects', async ({
+test('a request stays in its project after reloading and switching projects', async ({
   page,
   corral,
 }) => {
@@ -89,12 +89,9 @@ test('a playbook run stays in its project after reloading and switching projects
   const projectPath = new URL(page.url()).pathname;
 
   await newConversation(page);
-  await selectPlaybook(page, 'Fix a bug');
   await requestBox(page).fill('Investigate the problem.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByTestId('chat-timeline').getByTestId('entry-playbook')).toHaveText(
-    /Fix a bug/,
-  );
+  await expect(page.getByTestId('chat-timeline')).toContainText('Investigate the problem.');
   await page.goto(corral.server.url + projectPath);
   const runs = page.getByRole('region', { name: 'Runs' });
   await projectTab(page, 'Runs');

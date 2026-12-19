@@ -141,41 +141,16 @@ const input = (overrides: Partial<SendInput> = {}): SendInput => ({
 });
 
 describe('composer send paths', () => {
-  it.each(['next', 'queue'] as const)(
-    'keeps the local reviewer on the %s request without writing it into the playbook',
-    async (intent) => {
-      const reviewer = { modelProfile: 'review-only' };
-      const playbook = {
-        kind: 'saved' as const,
-        ref: { scope: 'project' as const, id: 'release', hash: 'b'.repeat(64) },
-      };
-      const h = harness({ playbook: { ...playbook, reviewer } });
-      expect((await sendRequest(h.deps, input({ intent }))).sent).toBe(true);
-      const entry = h.addSessionEntry.mock.calls[0]?.[1];
-      expect(entry).toMatchObject({ start: { reviewer, playbook } });
-      expect((entry as { start?: { playbook: unknown } })?.start?.playbook).toEqual(playbook);
-      if (intent === 'next')
-        expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({ reviewer, playbook });
-    },
-  );
-  it.each(['next', 'queue'] as const)(
-    'pins the chosen playbook and model on the %s request',
-    async (intent) => {
-      const playbook = {
-        kind: 'saved' as const,
-        ref: { scope: 'builtin' as const, id: 'fix-bug', hash: '1'.repeat(64) },
-      };
-      const choice = { modelProfile: 'custom-only' };
-      const h = harness({ playbook, choice });
-      const outcome = await sendRequest(h.deps, input({ intent }));
-      expect(outcome.sent).toBe(true);
-      const entry = h.addSessionEntry.mock.calls[0]?.[1];
-      expect(entry).toMatchObject({ start: { playbook, choice } });
-      if (intent === 'next')
-        expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({ playbook, choice });
-      else expect(h.startRun).not.toHaveBeenCalled();
-    },
-  );
+  it.each(['next', 'queue'] as const)('pins the chosen model on the %s request', async (intent) => {
+    const choice = { modelProfile: 'custom-only' };
+    const h = harness({ choice });
+    const outcome = await sendRequest(h.deps, input({ intent }));
+    expect(outcome.sent).toBe(true);
+    const entry = h.addSessionEntry.mock.calls[0]?.[1];
+    expect(entry).toMatchObject({ start: { choice } });
+    if (intent === 'next') expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({ choice });
+    else expect(h.startRun).not.toHaveBeenCalled();
+  });
   it.each(['next', 'queue'] as const)(
     'keeps one-time tool settings with the %s request',
     async (intent) => {
@@ -325,12 +300,8 @@ describe('composer send paths', () => {
     expect(h.deps.setBusy).toHaveBeenLastCalledWith(false);
   });
 
-  it('carries the permission mode, a playbook and the attachments of a new request', async () => {
-    const playbook = {
-      kind: 'saved' as const,
-      ref: { scope: 'builtin' as const, id: 'investigate', hash: 'a'.repeat(64) },
-    };
-    const h = harness({ playbook });
+  it('carries the permission mode and the attachments of a new request', async () => {
+    const h = harness();
     await sendRequest(h.deps, input({ attachments: [attachment], permissionMode: 'accept_edits' }));
 
     expect(h.startRun.mock.calls[0]?.[0]).toEqual({
@@ -341,7 +312,6 @@ describe('composer send paths', () => {
       choice: { modelProfile: 'model-a' },
       references: [attachment],
       sessionId: 'session',
-      playbook,
       mode: 'live',
       conversation: { throughRunId: 'run_old' },
     });
@@ -358,7 +328,6 @@ describe('composer send paths', () => {
       start: {
         permissionMode: 'accept_edits',
         choice: { modelProfile: 'model-a' },
-        playbook,
         mode: 'live',
       },
     });

@@ -33,7 +33,7 @@ interface NewNoteRequest {
   noteId: string;
   material: AnnotationMaterial;
   /** The key that sent it, or the note's button. */
-  via: 'send' | 'interrupt' | 'queue' | 'button';
+  via: 'send' | 'queue' | 'button';
   again: false;
 }
 
@@ -42,7 +42,6 @@ export type NoteSendRequest = NewNoteRequest | { noteId: string; again: true };
 
 export interface OwnSendDeps {
   sessionId: string;
-  /** The composer's send deps now: settings, playbook, run; its slot and draft are not used. */
   sendDeps: () => Omit<
     SendDeps,
     | 'commands'
@@ -212,7 +211,6 @@ export function createOwnSender(read: () => OwnSendDeps) {
     const pendingStart: { current: PendingStart | null } = { current: null };
     const outcome = await sendRequest(
       {
-        // The settings it first went with: a changed playbook or model is not a new command.
         ...held.settings,
         commands: held.slot,
         pendingStart,

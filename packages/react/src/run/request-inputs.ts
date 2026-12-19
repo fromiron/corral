@@ -29,12 +29,11 @@ export interface RequestInputs {
   instructions: {
     request: { text: string; bytes: number } | null;
     role: { text: string; bytes: number } | null;
-    step: { text: string | null; bytes: number } | null;
     criteria: { lines: string[]; changed: boolean } | null;
     directives: {
       directiveId: string;
       text: string;
-      origin: 'user' | 'advice' | 'corral';
+      origin: 'user' | 'corral';
       state: DirectiveState;
       since: number;
     }[];
@@ -66,7 +65,7 @@ type Prepared = EventPayload<'model.request_prepared'>;
 
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 
-const OWN_SECTIONS = new Set(['corral_identity', 'corral_step_instruction']);
+const OWN_SECTIONS = new Set(['corral_identity']);
 
 export function externalTurnsOf(
   projection: RunProjection | null | undefined,
@@ -105,7 +104,7 @@ export function requestInputs(
 ): RequestInputs[] {
   let started: EventPayload<'run.started'> | null = null;
   let created: EventPayload<'execution.created'> | null = null;
-  const directives = new Map<string, { text: string; origin: 'user' | 'advice' | 'corral' }>();
+  const directives = new Map<string, { text: string; origin: 'user' | 'corral' }>();
   const patches = new Map<string, EventPayload<'patch.committed'>>();
   const applied: string[] = [];
   const recorded = new Map<string, Recorded>();
@@ -175,7 +174,6 @@ export function requestInputs(
     .find((value): value is string => typeof value === 'string');
   const prompt = patchedPrompt ?? role?.prompt ?? null;
   const readsBrief = created.purpose === 'main';
-  const stepText = readsBrief ? (snapshot?.playbook?.content.instructions ?? null) : null;
   const skillRefs = (started?.harnesses?.[created.purpose]?.resources ?? []).filter(
     (resource) => resource.kind === 'skill' && resource.skillName,
   );
@@ -259,9 +257,6 @@ export function requestInputs(
           prompt === null || !section('corral_identity')
             ? null
             : { text: prompt, bytes: bytesOf(prompt) },
-        step: section('corral_step_instruction')
-          ? { text: stepText, bytes: stepText === null ? 0 : bytesOf(stepText) }
-          : null,
         criteria:
           created?.criteriaVersionId && snapshot && section('corral_state')
             ? created.criteriaVersionId === started?.criteriaVersionId

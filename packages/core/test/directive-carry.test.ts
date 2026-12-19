@@ -26,7 +26,7 @@ import {
 } from '../src/index.ts';
 
 // A user directive its target never read is carried into the session's queue only when the
-// target succeeded (features/reins.md, "읽히지 못한 지시의 넘겨받기").
+// target succeeded (features/steering.md, "읽히지 못한 지시의 넘겨받기").
 
 const later = (globalThis as unknown as { setTimeout(fn: () => void, ms: number): unknown })
   .setTimeout;
@@ -212,7 +212,7 @@ it('does not carry a directive from advice', async () => {
         [directiveId ?? '']: { ...projection.directives[directiveId ?? ''], origin },
       },
     }) as RunProjection;
-  expect(carriedDirectives(withOrigin('advice'))).toEqual([]);
+  expect(carriedDirectives(withOrigin('corral'))).toEqual([]);
   expect(carriedDirectives(withOrigin('user'))).toHaveLength(1);
 });
 

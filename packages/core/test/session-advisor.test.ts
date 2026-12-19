@@ -1,5 +1,7 @@
 import type {
   AgentAdapter,
+  AgentHost,
+  AgentStartInput,
   CreateRunRequest,
   DeliveredDirective,
   EffectiveHarnessSnapshot,
@@ -20,6 +22,7 @@ import {
   Coordinator,
   canonicalJson,
   createWorkStarter,
+  exportRunArchive,
   type HarnessResolver,
   InMemoryRunStore,
   SESSION_ADVISOR_NAME,
@@ -41,8 +44,8 @@ describe('session advisor selection', () => {
       prompt: SESSION_ADVISOR_PROMPT,
       modelProfile: 'model-b',
       allowedWorkTools: [],
-      allowedCollaborationTools: ['read_artifact', 'advise'],
-      outputContract: 'notes',
+      allowedCollaborationTools: ['read_artifact'],
+      outputContract: 'text',
     });
     const copy = buildRunRequest(body, {
       advisor: ON,
@@ -65,7 +68,7 @@ describe('session advisor selection', () => {
       'read_file',
       'search',
     ]);
-    expect(copy.advisor?.allowedCollaborationTools).toEqual(['read_artifact', 'advise']);
+    expect(copy.advisor?.allowedCollaborationTools).toEqual(['read_artifact']);
   });
 
   it.each([
@@ -125,6 +128,7 @@ interface Run {
   files?: ConstructorParameters<typeof Coordinator>[0]['files'];
   harness?: CreateRunRequest['harness'];
   advisorOn?: boolean;
+  act?: (input: AgentStartInput, host: AgentHost) => Promise<void>;
   tools?: ConstructorParameters<typeof Coordinator>[0]['tools'];
   /** The conversation's roles read and write files. */
   fileTools?: boolean;
@@ -139,6 +143,7 @@ async function conversation(options: Run = {}) {
     script: async (input, host) => {
       // A bound work style is simulated in mock mode, as the pi worker does.
       if (input.harness) await host.simulateHarness?.();
+      await options.act?.(input, host);
       let last = '';
       for (let turn = 1; turn <= (options.lead?.turns ?? 1); turn++) {
         await options.lead?.before?.(turn);
@@ -201,83 +206,123 @@ async function conversation(options: Run = {}) {
   return { coordinator, store, runId, projection, ended, permits };
 }
 
-describe('an advisor on a meeting handoff', () => {
-  it('reviews the main response and names the exact criterion from the decision', async () => {
-    let reviews = 0;
-    const advisorAgent = new ScriptedAgentAdapter({
-      turns: 1,
-      advise: () =>
-        ++reviews === 1
-          ? [{ severity: 'concern', note: 'No source for the claim.', criterion: 'c1' }]
-          : [],
-    });
-    const workers = new ScriptedAgentAdapter({ turns: 3 });
-    const store = new InMemoryRunStore();
-    const coordinator = new Coordinator({
-      store,
-      clock: new FakeClock(),
-      ids: new SequentialIdFactory(),
-      agents: {
-        start: (input, host) =>
-          (input.assignment.kind === 'advisor' ? advisorAgent : workers).start(input, host),
-      },
-    });
-    const handoff = {
-      sourceSessionId: 'meeting_source',
-      targetSessionId: 'session_target',
-      commandId: 'cmd_handoff',
-      decisionVersionId: 'version_1',
-      criteriaItemMap: [{ position: 1, itemId: 'item_1' }],
-    };
-    const starter = createWorkStarter({
-      startRun: (body) => coordinator.startRun(body, undefined, { meetingHandoff: handoff }),
-    });
-    const result = await starter.start(
-      request({
-        commandId: 'cmd_handoff',
-        sessionId: 'session_target',
-        brief: 'Ship the guide',
-        choice,
-      }),
-      { sessionCriteria: ['Cites sources.', 'One page.'], sessionAdvisor: ON },
-    );
-    const runId = result.runId ?? '';
-    const projection = () => coordinator.getSnapshot(runId).projection;
-    await until(
-      () => ['succeeded', 'failed', 'cancelled'].includes(projection().status),
-      'the run to end',
-    );
-    expect(projection().status).toBe('succeeded');
-    const admitted = store
-      .readEvents(runId, 0)
-      .flatMap((event) => (event.type === 'advice.admitted' ? [event.payload] : []));
-    expect(admitted).toHaveLength(1);
-    expect(admitted[0]?.criterion).toEqual({
-      criterionId: 'c1',
-      criteriaVersionId: projection().currentCriteriaVersionId,
-    });
-    const target = projection().executions[admitted[0]?.targetExecutionId ?? ''];
-    expect(target?.purpose).toBe('main');
-    expect(coordinator.getRunSnapshot(runId)?.meetingHandoff).toEqual(handoff);
-    expect(coordinator.getRunSnapshot(runId)?.input.criteria).toEqual([
-      'Cites sources.',
-      'One page.',
-    ]);
+const question = 'Which error explains this timeout? The socket opens, then stalls.';
+const ask = (host: AgentHost, body = question) =>
+  host.invokeTool({ name: 'ask_advisor', args: { question: body } });
+const consult = async (_input: AgentStartInput, host: AgentHost) => {
+  await ask(host);
+};
+const advisors = (c: Awaited<ReturnType<typeof conversation>>) =>
+  Object.values(c.projection().executions).filter((e) => e.purpose === 'advisor');
+describe('on-demand consultation', () => {
+  it('keeps a selected model idle through multiple turns and the end of a request', async () => {
+    const c = await conversation({ lead: { turns: 7 } });
+    await c.ended();
+    expect(c.coordinator.getRunSnapshot(c.runId)?.advisor?.modelProfile).toBe(ON.modelProfile);
+    expect(c.projection().status).toBe('succeeded');
+    expect(advisors(c)).toEqual([]);
+    expect(Object.keys(c.projection().modelCalls)).toHaveLength(7);
   });
-});
+  it.each(['main', 'inspect'])(
+    'returns advice just to the asking %s execution',
+    async (purpose) => {
+      const replies: ToolOutcome[] = [];
+      const starts: AgentStartInput[] = [];
+      const nested: ToolOutcome[] = [];
+      const c = await conversation({
+        act: async (input, host) => {
+          if (input.purpose === purpose) {
+            replies.push(await ask(host));
+            return;
+          }
+          const child = await host.invokeTool({
+            name: 'spawn_subagents',
+            args: { tasks: [{ title: 'Read', brief: 'Find the source of the timeout.' }] },
+          });
+          if (child.ok)
+            await host.invokeTool({ name: 'await_tasks', args: { taskIds: child.result.taskIds } });
+        },
+        advisor: {
+          script: async (input, host) => {
+            starts.push(input);
+            nested.push(await ask(host));
+            nested.push(
+              await host.invokeTool({ name: 'run_command', args: { command: 'echo no' } }),
+            );
+            return null;
+          },
+          reply: () => 'Check the read timeout.',
+        },
+      });
+      await c.ended();
+      expect(replies).toMatchObject([{ ok: true, result: { answer: 'Check the read timeout.' } }]);
+      expect(nested.map((r) => r.ok)).toEqual([false, false]);
+      expect(starts).toHaveLength(1);
+      expect(starts[0]?.inputs.map((x) => x.text)).toEqual([question]);
+      expect(starts[0]?.conversation).toBeUndefined();
+      const parent = advisors(c)[0]?.parentExecutionId;
+      expect(parent && c.projection().executions[parent]?.purpose).toBe(purpose);
+      expect(c.projection().status).toBe('succeeded');
+      expect(c.permits.flat()).toEqual([]);
+      const final = c.projection().output?.artifactVersionIds ?? [];
+      expect(final).toHaveLength(1);
+      expect(c.store.getArtifactText(c.runId, final[0]!)).toBe('answer 1');
+      const record = JSON.stringify(exportRunArchive(c.store, c.runId));
+      expect(record).not.toContain(question);
+      expect(record).not.toContain('Check the read timeout.');
+    },
+  );
+  it.each([true, false])(
+    'refuses invalid consultations without calling a model (enabled=%s)',
+    async (enabled) => {
+      const replies: ToolOutcome[] = [];
+      const c = await conversation({
+        advisorOn: enabled,
+        act: async (_, host) => {
+          replies.push(await ask(host, enabled ? '   ' : question));
+        },
+      });
+      await c.ended();
+      expect(replies).toMatchObject([{ ok: false }]);
+      expect(advisors(c)).toEqual([]);
+      expect(c.projection().status).toBe('succeeded');
+    },
+  );
+  it('reports a failed consultation once and lets the assistant finish', async () => {
+    const replies: ToolOutcome[] = [];
+    const c = await conversation({
+      act: async (_, host) => {
+        replies.push(await ask(host));
+      },
+      advisor: { script: async () => ({ outcome: 'failed', error: 'unavailable' }) },
+    });
+    await c.ended();
+    expect(replies).toMatchObject([{ ok: false }]);
+    expect(advisors(c)).toMatchObject([{ status: 'failed' }]);
+    expect(c.projection().status).toBe('succeeded');
+  });
+  it('stops an active consultation with its caller and does not publish a late answer', async () => {
+    const hold = new Gate();
+    const c = await conversation({ act: consult, advisor: { beforeReply: () => hold.wait() } });
+    await until(() => advisors(c).length > 0);
+    c.coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'stop_consultation',
+      runId: c.runId,
+      type: 'cancel',
+      expectedControlRevision: c.projection().controlRevision,
+      payload: { scope: { kind: 'run' }, reason: 'stop' },
+    });
+    hold.open();
+    await c.ended();
+    expect(c.projection().status).toBe('cancelled');
+    expect(advisors(c)).toMatchObject([{ status: 'cancelled' }]);
+    expect(c.projection().output).toBeFalsy();
+  });
 
-describe('a conversation with the session advisor on a Coordinator', () => {
   it('a steer to the conversation’s advisor is refused and makes no directive', async () => {
     const hold = new Gate();
-    // The review falls due after three requests; the fourth waits while it is steered.
-    const c = await conversation({
-      lead: {
-        turns: 4,
-        before: async (turn) => {
-          if (turn === 4) await hold.wait();
-        },
-      },
-    });
+    const c = await conversation({ act: consult, advisor: { beforeReply: () => hold.wait() } });
     const advisorOf = () =>
       Object.values(c.projection().executions).find((e) => e.purpose === 'advisor');
     await until(() => advisorOf() !== undefined, 'the advisor to start');
@@ -301,74 +346,6 @@ describe('a conversation with the session advisor on a Coordinator', () => {
     await c.ended();
   });
 
-  it('pins the advisor in the run’s snapshot; a run started without it has none', async () => {
-    const on = await conversation();
-    const off = await conversation({ advisorOn: false });
-    await on.ended();
-    await off.ended();
-    const enabled = on.coordinator.getRunSnapshot(on.runId)!;
-    expect(enabled.advisor).toMatchObject({ modelProfile: ON.modelProfile, name: 'Advisor' });
-    expect(enabled.advisorReview).toEqual({ interval: 3, maxRequestsPerReview: 8 });
-    expect(off.coordinator.getRunSnapshot(off.runId)?.advisor).toBeUndefined();
-    expect(Object.values(off.projection().executions).map((entry) => entry.purpose)).toEqual([
-      'main',
-    ]);
-    expect(on.projection().status).toBe('succeeded');
-  });
-
-  it('a concern from the advisor reaches the main agent’s next request', async () => {
-    const given = new Gate();
-    const outcomes: ToolOutcome[] = [];
-    const c = await conversation({
-      lead: {
-        turns: 4,
-        // The review falls due after three requests; the fourth waits for its advice.
-        before: async (turn) => {
-          if (turn === 4) await given.wait();
-        },
-      },
-      advisor: {
-        advise: () =>
-          outcomes.length === 0 ? [{ severity: 'concern', note: 'The test was not run.' }] : [],
-        onAdvised: (outcome) => {
-          outcomes.push(outcome);
-          given.open();
-        },
-      },
-    });
-    await c.ended();
-    expect(c.projection().status).toBe('succeeded');
-    expect(outcomes[0]?.ok && outcomes[0].result.advice).toMatchObject({
-      outcome: 'admitted',
-      delivery: 'next_request',
-    });
-    expect(c.permits.flat()).toEqual([
-      {
-        directiveId: expect.any(String),
-        text: 'The test was not run.',
-        origin: 'advice',
-        advice: { severity: 'concern', from: 'Advisor' },
-      },
-    ]);
-  });
-
-  it('an advisor that fails leaves the conversation’s answer as it was', async () => {
-    const c = await conversation({
-      lead: { turns: 4 },
-      advisor: { script: async () => ({ outcome: 'failed', error: 'advisor broke' }) },
-    });
-    await c.ended();
-    const plain = await conversation({ lead: { turns: 4 }, advisorOn: false });
-    await plain.ended();
-    expect(c.projection().status).toBe('succeeded');
-    const advisor = Object.values(c.projection().executions).find((e) => e.purpose === 'advisor');
-    expect(advisor?.status).toBe('failed');
-    const answer = (x: typeof c) =>
-      x.store.getArtifactText(x.runId, x.projection().output?.artifactVersionIds[0] ?? '');
-    expect(answer(c)).toBe(answer(plain));
-    expect(answer(c)).toBe('answer 4');
-  });
-
   it('a search the session agents do not have is refused and reaches no provider', async () => {
     const reached: unknown[] = [];
     const results: string[] = [];
@@ -379,31 +356,27 @@ describe('a conversation with the session advisor on a Coordinator', () => {
           return { results: [] };
         },
       },
-      lead: { turns: 3 },
+      act: consult,
       advisor: {
         script: async (_input, host) => {
-          for (;;) {
-            const review = await host.nextReview?.();
-            if (!review) return { outcome: 'succeeded' };
-            if (results.length > 0) continue;
-            const permit = await host.prepareModelRequest();
-            await host.modelRequestDispatched?.(permit.modelCallId);
-            await host.observe({
-              kind: 'model_completed',
-              modelCallId: permit.modelCallId,
-              text: 'reviewing',
-              usage: { inputTokens: 1, outputTokens: 1 },
-            });
-            for (const args of [{ query: 'x' }, { query: 'x', provider: 'web' }]) {
-              const outcome = await host.invokeTool({ name: 'search', args });
-              results.push(outcome.ok ? 'ok' : outcome.error.code);
-            }
-            const document = await host.invokeTool({
-              name: 'read_document',
-              args: { documentId: 'doc_1' },
-            });
-            results.push(document.ok ? 'ok' : document.error.code);
+          const permit = await host.prepareModelRequest();
+          await host.modelRequestDispatched?.(permit.modelCallId);
+          await host.observe({
+            kind: 'model_completed',
+            modelCallId: permit.modelCallId,
+            text: 'reviewing',
+            usage: { inputTokens: 1, outputTokens: 1 },
+          });
+          for (const args of [{ query: 'x' }, { query: 'x', provider: 'web' }]) {
+            const outcome = await host.invokeTool({ name: 'search', args });
+            results.push(outcome.ok ? 'ok' : outcome.error.code);
           }
+          const document = await host.invokeTool({
+            name: 'read_document',
+            args: { documentId: 'doc_1' },
+          });
+          results.push(document.ok ? 'ok' : document.error.code);
+          return { outcome: 'succeeded', finalTextModelCallId: permit.modelCallId };
         },
       },
     });
@@ -422,7 +395,9 @@ describe('a conversation with the session advisor on a Coordinator', () => {
       sideEffect: 'none',
       annotations: { readOnlyHint: true },
     };
-    const readFileHash = bytesToHex(sha256(utf8ToBytes(canonicalJson(readFile))));
+    const askAdvisor = { ...readFile, name: 'ask_advisor' };
+    const descriptorHash = (descriptor: unknown) =>
+      bytesToHex(sha256(utf8ToBytes(canonicalJson(descriptor))));
     const style = {
       binding: { profileId: 'writing', revision: 1 },
       snapshotHash: 'a'.repeat(64),
@@ -430,20 +405,22 @@ describe('a conversation with the session advisor on a Coordinator', () => {
       policyRevision: 1,
       policy: 'trusted-native',
       resources: [],
-      allowedTools: ['read_file'],
-      tools: [readFile],
+      allowedTools: ['read_file', 'ask_advisor'],
+      tools: [readFile, askAdvisor],
       diagnostics: [],
       permissionPolicies: [
         {
           default: 'ask',
           rules: [
             { tool: 'read_file', action: 'deny', path: { argument: 'path', prefix: 'secrets' } },
-            { tool: 'read_file', action: 'allow', descriptorHash: readFileHash },
+            { tool: 'read_file', action: 'allow', descriptorHash: descriptorHash(readFile) },
+            { tool: 'ask_advisor', action: 'ask' },
           ],
         },
       ],
     } as unknown as EffectiveHarnessSnapshot;
     const executed: unknown[] = [];
+    const questions: ToolOutcome[] = [];
     const results: string[] = [];
     const c = await conversation({
       fileTools: true,
@@ -459,30 +436,48 @@ describe('a conversation with the session advisor on a Coordinator', () => {
           return { text: 'one line' };
         },
       },
-      lead: { turns: 3 },
+      act: async (_, host) => {
+        questions.push(await ask(host));
+      },
       advisor: {
         script: async (_input, host) => {
-          for (;;) {
-            const review = await host.nextReview?.();
-            if (!review) return { outcome: 'succeeded' };
-            if (results.length > 0) continue;
-            const permit = await host.prepareModelRequest();
-            await host.modelRequestDispatched?.(permit.modelCallId);
-            await host.observe({
-              kind: 'model_completed',
-              modelCallId: permit.modelCallId,
-              text: 'reviewing',
-              usage: { inputTokens: 1, outputTokens: 1 },
-            });
-            for (const path of ['secrets/key.txt', 'notes/a.txt']) {
-              const outcome = await host.invokeTool({ name: 'read_file', args: { path } });
-              results.push(outcome.ok ? 'ok' : outcome.error.code);
-            }
+          const permit = await host.prepareModelRequest();
+          await host.modelRequestDispatched?.(permit.modelCallId);
+          await host.observe({
+            kind: 'model_completed',
+            modelCallId: permit.modelCallId,
+            text: 'reviewing',
+            usage: { inputTokens: 1, outputTokens: 1 },
+          });
+          for (const path of ['secrets/key.txt', 'notes/a.txt']) {
+            const outcome = await host.invokeTool({ name: 'read_file', args: { path } });
+            results.push(outcome.ok ? 'ok' : outcome.error.code);
           }
+          return { outcome: 'succeeded', finalTextModelCallId: permit.modelCallId };
         },
       },
     });
-    await until(() => results.length === 2, 'the advisor’s reads');
+    const pending = () =>
+      c.store.readEvents(c.runId, 0).find((e) => e.type === 'approval.requested')?.payload;
+    await until(() => !!pending());
+    expect(executed).toEqual([]);
+    const approval = pending()!;
+    expect(
+      c.coordinator.submit({
+        schemaVersion: '0.1',
+        runId: c.runId,
+        commandId: 'approve_question',
+        type: 'resolve_approval',
+        expectedControlRevision: c.projection().controlRevision,
+        payload: {
+          approvalId: approval.approvalId,
+          subjectVersionId: approval.subjectVersionIds[0]!,
+          decision: 'approve',
+        },
+      }).status,
+    ).toBe('applied');
+    await c.ended();
+    expect(questions).toMatchObject([{ ok: true }]);
     const snapshot = c.coordinator.getRunSnapshot(c.runId);
     expect(snapshot?.harnesses?.main?.binding).toEqual(style.binding);
     expect(snapshot?.advisor?.harness).toBeUndefined();

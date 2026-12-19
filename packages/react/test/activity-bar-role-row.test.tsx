@@ -21,9 +21,7 @@ function role(overrides: Partial<ActivityBarRole>): ActivityBarRole {
     working: true,
     activity: 'Reading the diff',
     startedAt: 0,
-    target: false,
     onShow: vi.fn(),
-    onJoin: vi.fn(),
     ...overrides,
   };
 }
@@ -40,7 +38,7 @@ it.each(['en', 'ko'] as const)(
   'a long role name truncates with its whole name as the tooltip; the buttons keep it (%s)',
   (locale) => {
     const messages = locale === 'en' ? en : ko;
-    show([role({}), role({ id: 'role_2', name: `${LONG} two`, target: true })], locale);
+    show([role({}), role({ id: 'role_2', name: `${LONG} two` })], locale);
     const list = screen.getByRole('list', { name: messages.Activity.roles });
     const [first, second] = within(list).getAllByRole('listitem');
     if (!first || !second) throw new Error('two rows expected');
@@ -56,18 +54,10 @@ it.each(['en', 'ko'] as const)(
         name: messages.Activity.viewRole.replace('{name}', LONG),
       }),
     ).toHaveTextContent(messages.Activity.view);
-    expect(
-      within(first).getByRole('button', {
-        name: messages.Activity.joinRole.replace('{name}', LONG),
-      }),
-    ).toHaveTextContent(messages.Activity.join);
-
-    // The join target's mark stays whole in its row too.
     expect(within(second).getByText(`${LONG} two`, { exact: true })).toHaveAttribute(
       'title',
       `${LONG} two`,
     );
-    expect(within(second).getByText(messages.Activity.joinTarget)).toBeInTheDocument();
     expect(within(second).queryByRole('button', { name: /join|합류/i })).toBeNull();
   },
 );
@@ -103,69 +93,17 @@ it.each(['en', 'ko'] as const)(
           name: messages.Activity.viewRole.replace('{name}', full),
         }),
       ).toBeInTheDocument();
-      expect(
-        within(row).getByRole('button', {
-          name: messages.Activity.joinRole.replace('{name}', full),
-        }),
-      ).toBeInTheDocument();
     }
   },
 );
 
-const joinColumn = (row: HTMLElement) => row.querySelector<HTMLElement>('[data-activity-join]');
-
-// A list where no row can be joined (a meeting) keeps no join place: View stands at the right end.
-it('keeps no join place when no row can be joined', () => {
-  show(
-    [
-      role({ id: 'a', name: 'Participant 1', onJoin: undefined }),
-      role({ id: 'b', name: 'Participant 2', onJoin: undefined }),
-    ],
-    'en',
-  );
+it('leaves only the view action at the end of each row', () => {
+  show([role({ id: 'a', name: 'Participant 1' }), role({ id: 'b', name: 'Participant 2' })], 'en');
   for (const row of screen.getAllByRole('listitem')) {
-    expect(joinColumn(row)).toBeNull();
     expect(row.lastElementChild).toContainElement(
       within(row).getByRole('button', { name: /^View / }),
     );
   }
-  // The list has no column for it either.
-  expect(screen.getByRole('list').className).not.toMatch(/7rem/);
-});
-
-// Where any row can be joined, every row keeps the join place, an Advisor's too: the rows share
-// the list's columns, so View and the join place stand at the same spot in each.
-it('gives every row the same join place when one row can be joined, the Advisor included', () => {
-  show(
-    [
-      role({ id: 'a', name: 'Writer', target: true }),
-      role({ id: 'b', name: 'Reviewer' }),
-      role({ id: 'c', name: 'Advisor', onJoin: undefined }),
-    ],
-    'en',
-  );
-  const list = screen.getByRole('list');
-  const rows = within(list).getAllByRole('listitem');
-  // The rows are the list's own columns: one for the role, View and the join place.
-  expect(list).toHaveClass('grid');
-  for (const row of rows) {
-    expect(row).toHaveClass('grid-cols-subgrid', 'col-span-full');
-    expect(row.children).toHaveLength(3);
-    expect(row.lastElementChild).toBe(joinColumn(row));
-  }
-  const [target, joinable, outrider] = rows as [HTMLElement, HTMLElement, HTMLElement];
-  expect(joinColumn(target)).toHaveTextContent(en.Activity.joinTarget);
-  expect(within(target).queryByRole('button', { name: 'Join Writer' })).toBeNull();
-  expect(
-    within(joinColumn(joinable) as HTMLElement).getByRole('button', { name: 'Join Reviewer' }),
-  ).toBeInTheDocument();
-  expect(joinColumn(outrider)).toBeEmptyDOMElement();
-  expect(within(outrider).queryByRole('button', { name: /^Join / })).toBeNull();
-  expect(
-    within(outrider)
-      .getAllByRole('button')
-      .map((b) => b.textContent),
-  ).toEqual([en.Activity.view]);
 });
 
 // A row that writes its state in words: the words shorten with the name, never over the place
@@ -243,19 +181,4 @@ it('keeps the activity for assistive technology', () => {
   const activity = screen.getByText('Reading the diff');
   expect(activity.closest('[aria-hidden="true"]')).toBeNull();
   expect(activity).toHaveAttribute('title', 'Reading the diff');
-});
-
-it('keeps an end place only where a row has something for it, after View and the join place', () => {
-  show(
-    [
-      role({ id: 'a', name: 'Writer', target: true }),
-      role({ id: 'b', name: 'Helper', end: <button type="button">End</button> }),
-    ],
-    'en',
-  );
-  const [lead, helper] = screen.getAllByRole('listitem') as [HTMLElement, HTMLElement];
-  expect(lead.children).toHaveLength(4);
-  expect(lead.lastElementChild).toBeEmptyDOMElement();
-  expect(helper.lastElementChild).toContainElement(screen.getByRole('button', { name: 'End' }));
-  expect(joinColumn(helper)?.nextElementSibling).toBe(helper.lastElementChild);
 });

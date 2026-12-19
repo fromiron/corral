@@ -1,6 +1,5 @@
 import { defaultReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { investigation } from '../playbook.ts';
 import { expect, test } from '../server/harness.ts';
 import { activityBar, activityLine, requestBox } from '../workbench.ts';
 import { countVisibleLabels, waitForStill } from './probe.ts';
@@ -24,7 +23,7 @@ const BRANCHES = [
 let gates = new Map<string, ReturnType<typeof hold>>();
 
 async function startInvestigation(page: Page) {
-  return page.evaluate(async (playbook) => {
+  return page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
       const response = await fetch(`/api/v1${path}`, {
@@ -45,14 +44,14 @@ async function startInvestigation(page: Page) {
       sessionId: session.sessionId,
       mode: 'mock',
       choice: { modelProfile: 'model-a' },
-      playbook,
       brief: 'Check the two sources.',
     });
     return { sessionId: session.sessionId as string, runId: started.runId as string };
-  }, investigation);
+  });
 }
 
 test.use({
+  investigations: true,
   agentReply: {
     reply: defaultReply,
     beforeReply: async (turn, input) => {
@@ -69,7 +68,7 @@ test.use({
 
 for (const reduced of [false, true]) {
   const SCENE = reduced ? 'multi-agent-reduced-motion' : 'multi-agent';
-  test(`② two investigators at once: the bar names none on screen, joins in two presses, and each finishing moves nothing${reduced ? ', reduced motion' : ''}`, async ({
+  test(`② two investigators at once: the bar keeps steering on the main agent, and each finishing moves nothing${reduced ? ', reduced motion' : ''}`, async ({
     page,
     corral,
   }) => {
@@ -129,7 +128,6 @@ for (const reduced of [false, true]) {
       await checkLabels(page, SCENE, 'log open');
       await shot(page, SCENE, 'log-open');
 
-      // Join a role from the bar in two presses: open the panel, then its Join.
       const bar = activityBar(page);
       const toggle = bar.locator('[data-activity-toggle]');
       await toggle.focus();
@@ -139,22 +137,11 @@ for (const reduced of [false, true]) {
       await expect(bar.locator('[data-activity-role]')).toHaveCount(BRANCHES.length + 1);
       await checkLabels(page, SCENE, 'panel open');
       const target = BRANCHES[1];
-      const join = bar
-        .locator(`[data-activity-role="${executionOf(target.label)}"]`)
-        .getByRole('button', {
-          name: msg('Activity.joinRole', { name: `${target.name} · ${target.label}` }),
-          exact: true,
-        });
-      await join.focus();
-      await page.keyboard.press('Enter');
-      await expect(page.locator('[data-slot="composer-target"]').first()).toContainText(
-        target.name,
-      );
-      await expect(
-        bar.locator(`[data-activity-role="${executionOf(target.label)}"]`),
-      ).toContainText(msg('Activity.joinTarget'));
-      await expect(requestBox(page)).toBeFocused();
-      await shot(page, SCENE, 'joined');
+      const branch = bar.locator(`[data-activity-role="${executionOf(target.label)}"]`);
+      await expect(branch).toContainText(target.label);
+      await expect(branch.getByRole('button', { name: /Join/ })).toHaveCount(0);
+      await expect(requestBox(page)).toHaveAccessibleDescription(msg('Composer.activeMessage'));
+      await shot(page, SCENE, 'investigating');
       // The panel closes again before the roles finish.
       await toggle.focus();
       await page.keyboard.press('Enter');

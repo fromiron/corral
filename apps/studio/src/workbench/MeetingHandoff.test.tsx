@@ -6,12 +6,11 @@ import {
   MeetingHandoffRequest,
   type MeetingView,
 } from '@corral/contracts';
-import { builtinPlaybooks, playbookSnapshot, type WorkSession } from '@corral/core';
+import type { WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
-import { bookKey, saveReviewer, selectionOf } from './playbook.ts';
 import { readDraft, writeDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as any }));
@@ -321,7 +320,7 @@ it.each(['paused', 'awaiting_user'] as const)(
   },
 );
 
-it('a handoff without a playbook sends only the chosen model', async () => {
+it('a handoff sends only the chosen model', async () => {
   const f = await mount();
   await act(async () => f.button('open').click());
   expect(f.container.querySelector('select[aria-label="qualityPreset"]')).toBeNull();
@@ -402,47 +401,4 @@ it('reopening an uncertain handoff shows its frozen target instead of new-reques
   const target = second.container.querySelector('select[aria-label="target"]') as HTMLSelectElement;
   expect(target.value).toBe('work');
   expect(target.disabled).toBe(true);
-});
-
-it('offers trusted playbooks in the target conversation and carries the exact selected version and review model', async () => {
-  const f = await mount();
-  const book = playbookSnapshot('project', {
-    ...builtinPlaybooks()[0]!.content,
-    id: 'account',
-    name: 'Project account checks',
-    checkIds: ['login-flow'],
-    independentReview: true,
-  });
-  saveReviewer(book, { modelProfile: 'model-b' });
-  const file = { trusted: true, snapshot: book, missing: { skills: [], checkIds: [] } };
-  const load = vi.fn(async () => ({
-    files: [
-      file,
-      {
-        ...file,
-        trusted: false,
-        snapshot: {
-          ...book,
-          id: 'untrusted',
-          content: { ...book.content, name: 'Untrusted instructions' },
-        },
-      },
-    ],
-    issues: [],
-  }));
-  fixture.services.transport = { playbookCatalog: load };
-  await act(async () => f.button('open').click());
-  await f.select('target', 'work');
-  expect(load).toHaveBeenLastCalledWith('project', 'work');
-  expect(f.container.textContent).toContain('Project account checks');
-  expect(f.container.textContent).not.toContain('Untrusted instructions');
-  await f.select('title', bookKey(book));
-  expect(f.container.textContent).toContain('login-flow');
-  expect(f.container.textContent).toContain('model-b');
-  await act(async () => f.button('start').click());
-  const sent = MeetingHandoffRequest.parse(f.api.send.mock.calls[0]?.[1]);
-  expect(sent.execution).toMatchObject({
-    playbook: selectionOf(book),
-    reviewer: { modelProfile: 'model-b' },
-  });
 });

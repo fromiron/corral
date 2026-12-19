@@ -71,9 +71,8 @@ async function render(props: Partial<ComponentProps<typeof TopbarPath>>) {
 
 it.each([
   ['/inbox', 'Needs you'],
-  ['/library/playbooks', 'Library'],
+  ['/library/skills', 'Library'],
   ['/projects', 'All projects'],
-  ['/replay', 'Replay'],
   ['/review/session_1', 'Brief'],
 ])(
   'starts the path on %s with the page name instead of the project placeholder',
@@ -214,9 +213,8 @@ it('shows the project sidebar only for one project and conversation routes', () 
     '/issues',
     '/pulls',
     '/library',
-    '/library/playbooks',
+    '/library/skills',
     '/compare',
-    '/replay',
     '/demo',
     '/review/one',
     '/runs/one',

@@ -7,9 +7,7 @@ describe('settings navigation boundaries', () => {
     expect(
       validateSettingsSearch({ projectId: 'project_a', returnTo, section: 'general' }),
     ).toEqual({ projectId: 'project_a', returnTo });
-    expect(workHref('/library/playbooks?project=project_a')).toBe(
-      '/library/playbooks?project=project_a',
-    );
+    expect(workHref('/library/skills?project=project_a')).toBe('/library/skills?project=project_a');
     expect(workHref('/projects/a?newSession=true&draft=true#sessions')).toBe(
       '/projects/a#sessions',
     );
@@ -68,7 +66,7 @@ describe('list screens outside a project', () => {
   it('host the settings dialog and can be returned to, without matching lookalike paths', () => {
     expect(workHref('/inbox?settings=models&settingsProject=a')).toBe('/inbox');
     expect(workHref('/schedules?settings=general')).toBeUndefined();
-    for (const view of ['', '/playbooks', '/skills', '/resources'])
+    for (const view of ['', '/skills', '/resources'])
       expect(workHref(`/library${view}?project=a#list`)).toBe(`/library${view}?project=a#list`);
     expect(workHref('/preview')).toBeUndefined();
     expect(workHref('/preview/pr-review?newSession=true')).toBeUndefined();
@@ -81,7 +79,7 @@ describe('list screens outside a project', () => {
       '/schedules/a',
       '/inbox/a',
       '/library/unknown',
-      '/library/playbooks/a',
+      '/library/skills/a',
       '/libraries',
       '/preview/a/b',
       '/previews',

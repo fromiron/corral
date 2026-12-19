@@ -36,7 +36,7 @@ import {
   Terminal,
 } from '@corral/react/icons';
 import { type ReactNode, type Ref, useState } from 'react';
-import { useFormatter, useTranslations } from 'use-intl';
+import { useTranslations } from 'use-intl';
 import { useBrowserPages } from '../browser/browserTabs.tsx';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
 import {
@@ -100,16 +100,8 @@ const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
   browser: Globe,
 };
 
-/**
- * A tab's name: 실행 #n once the run's number is known, 실행 until then; 터미널 n by the order the
- * conversation's terminals were made in.
- */
-export function usePanelTabName(
-  runIds: readonly string[] | null,
-  terminalIds?: readonly string[] | null,
-) {
+export function usePanelTabName(terminalIds?: readonly string[] | null) {
   const t = useTranslations('Docking');
-  const tw = useTranslations('Workbench');
   const tp = useTranslations('SessionPanel');
   return (tab: PanelTab): { label: string; shortLabel?: string } => {
     if (tab.kind === 'pr') return { label: `PR #${tab.number}`, shortLabel: `#${tab.number}` };
@@ -119,13 +111,7 @@ export function usePanelTabName(
       if (index < 0) return { label: t('terminal') };
       return { label: tp('terminalTab', { number: index + 1 }), shortLabel: String(index + 1) };
     }
-    if (tab.kind !== 'run') return { label: t(tab.kind) };
-    const index = runIds?.indexOf(tab.runId) ?? -1;
-    if (index < 0) return { label: t('run') };
-    return {
-      label: tw('runNumber', { number: index + 1 }),
-      shortLabel: tp('runShort', { number: index + 1 }),
-    };
+    return { label: tab.kind === 'run' ? tp('trace') : t(tab.kind) };
   };
 }
 
@@ -178,49 +164,7 @@ function useBrowserTabName() {
 export function usePlusLabel(pr?: PanelContext['linkedPr']) {
   const t = useTranslations('Docking');
   return (item: PlusItem) =>
-    item === 'pr' ? `PR #${pr?.number}` : t(item === 'run-history' ? 'history' : item);
-}
-
-/** One run of the "+" list's run history: its state's mark, its number and its request. */
-interface HistoryRun {
-  runId: string;
-  /** The run's state (`useRunPresences`); null if nothing says it yet. */
-  presence: Presence | null;
-  /** `#n · request`, or `Run #n` without a request. */
-  name: string;
-}
-
-/**
- * The conversation's runs as the run history lists them, newest first: each row names the run by
- * its number and request (`#n · request`, or `Run #n` without one), its mark showing the state,
- * which the row's name says in words. The rows are the menu's own children, so the kit numbers
- * them.
- */
-function useRunHistoryRows(runs: readonly HistoryRun[], onOpenRun: (runId: string) => void) {
-  const presenceText = useTranslations('Presence');
-  const format = useFormatter();
-  return [...runs].reverse().map((run) => {
-    const { presence } = run;
-    return (
-      <MenuItem
-        key={run.runId}
-        label={
-          presence
-            ? format.list([run.name, presenceText(presence.labelKey)], { type: 'unit' })
-            : run.name
-        }
-        onClick={() => onOpenRun(run.runId)}
-      >
-        <span
-          data-run-history-row=""
-          className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2"
-        >
-          <PresenceMark presence={presence} />
-          <span className="truncate">{run.name}</span>
-        </span>
-      </MenuItem>
-    );
-  });
+    item === 'pr' ? `PR #${pr?.number}` : t(item === 'run-history' ? 'run' : item);
 }
 
 /**
@@ -238,35 +182,13 @@ function useRunPresences(runIds: readonly string[] | null, runs: readonly RunSum
   };
 }
 
-/** The run history's rows, numbered by the run list's order, named as the tabs are. */
-function useHistoryRuns(
-  ctx: PanelContext,
-  presenceOf: (runId: string) => Presence | null,
-  names: Readonly<Record<string, string | null | undefined>>,
-): HistoryRun[] {
-  const tw = useTranslations('Workbench');
-  const tr = useTranslations('RunPage');
-  return (ctx.runIds ?? []).map((runId, index) => {
-    const number = index + 1;
-    const name = names[runId];
-    return {
-      runId,
-      presence: presenceOf(runId),
-      name: name ? tr('runName', { number, name }) : tw('runNumber', { number }),
-    };
-  });
-}
-
-/** The cap on the run history's height: a long history scrolls inside its list. */
 const HISTORY_LIST = 'max-h-[min(320px,var(--available-height))]';
-
 export function SessionPanelSide({
   sessionId,
   state,
   ctx,
   strip,
   runs,
-  runNames,
   onSelect,
   onClose,
   onCloseMany,
@@ -278,7 +200,6 @@ export function SessionPanelSide({
   terminalRow,
   terminals,
   onTerminal,
-  onOpenRun,
   onMaximize,
   renderTab,
   unsaved = {},
@@ -290,8 +211,6 @@ export function SessionPanelSide({
   ctx: PanelContext;
   /** The session's runs as its run list says them: their states. */
   runs: readonly RunSummary[];
-  /** Each run's request summary, or its playbook when nothing was requested. */
-  runNames: Readonly<Record<string, string | null | undefined>>;
   strip: Ref<TabsClosableHandle>;
   onSelect: (key: TabKey) => void;
   onClose: (key: TabKey) => void;
@@ -310,8 +229,6 @@ export function SessionPanelSide({
   terminals: readonly TerminalView[];
   /** "+" → 터미널: the shell chosen in its submenu, or none. */
   onTerminal: (shellId?: string) => void;
-  /** A run chosen in the run history: its tab opens or is selected. */
-  onOpenRun: (runId: string) => void;
   onMaximize: () => void;
   /** A tab's content; `column` asks for 파일 as the tree column beside a document. */
   renderTab: (tab: OpenTab, column?: boolean) => ReactNode;
@@ -331,7 +248,7 @@ export function SessionPanelSide({
   const candidateOwner = useCandidateOwner();
   const openCandidate = previews?.openCandidate;
   const candidates = openCandidate && previews ? shownCandidates(previews) : [];
-  const name = usePanelTabName(ctx.runIds, ctx.terminalIds);
+  const name = usePanelTabName(ctx.terminalIds);
   const documentNames = documentTabNames(state.tabs);
   const [menu, setMenu] = useState(false);
   const readPr =
@@ -350,10 +267,6 @@ export function SessionPanelSide({
   const items = plusItems({ ...ctx, linkedPr });
   const presenceOf = useRunPresences(ctx.runIds, runs);
   const terminalState = useTerminalTabState(terminals);
-  const history = useHistoryRuns(ctx, presenceOf, runNames);
-  const historyRows = useRunHistoryRows(history, onOpenRun);
-  // With one run, the run history opens it; with more, it lists them.
-  const listed = history.length > 1;
   if (state.tabs.length === 0)
     return (
       // The body's first action is this list: no strip, no "+", no maximize.
@@ -380,22 +293,6 @@ export function SessionPanelSide({
                     terminalRow ? (
                       <TerminalListRow row={terminalRow} onTerminal={onTerminal} />
                     ) : null
-                  ) : item === 'run-history' && listed ? (
-                    // The same list as "+"'s, in place on its row.
-                    <Menu>
-                      <MenuTrigger
-                        render={<Button variant="ghost" className="w-full justify-start gap-2" />}
-                      >
-                        {content}
-                      </MenuTrigger>
-                      <MenuPopup
-                        align="start"
-                        aria-label={plusLabel(item)}
-                        className={`w-[min(320px,var(--available-width))] ${HISTORY_LIST}`}
-                      >
-                        {historyRows}
-                      </MenuPopup>
-                    </Menu>
                   ) : (
                     <Button
                       variant="ghost"
@@ -516,17 +413,7 @@ export function SessionPanelSide({
                     const Icon = PLUS_ICONS[item];
                     if (item === 'terminal')
                       return terminalRow ? terminalPlusRow(terminalRow, onTerminal) : null;
-                    return item === 'run-history' && listed ? (
-                      <MenuSub key={item}>
-                        <MenuSubTrigger icon={Icon}>{plusLabel(item)}</MenuSubTrigger>
-                        <MenuSubPopup
-                          aria-label={plusLabel(item)}
-                          className={`w-[min(320px,var(--available-width))] ${HISTORY_LIST}`}
-                        >
-                          {historyRows}
-                        </MenuSubPopup>
-                      </MenuSub>
-                    ) : (
+                    return (
                       <MenuItem key={item} icon={Icon} onClick={() => choose(item)}>
                         {plusLabel(item)}
                       </MenuItem>

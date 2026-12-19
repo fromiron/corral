@@ -50,7 +50,7 @@ import {
 import { runSdkWorker } from '../src/sdk-worker.ts';
 import { runWorker } from '../src/worker.ts';
 import {
-  ADVICE_DIRECTIVE_PREFIX,
+  CORRAL_DIRECTIVE_PREFIX,
   SDK_DIRECTIVE_PREFIX,
   sdkDirectiveText,
 } from '../src/worker-tools.ts';
@@ -546,11 +546,11 @@ describe('role MCP snapshots at the SDK boundary', () => {
   it.each([[], [docsEcho]].map((picks) => ({ picks })))(
     'refuses advisor MCP selection $picks even without any snapshot',
     async ({ picks }) => {
-      const run = runtime([], '', { nextReview: async () => null });
+      const run = runtime([], '', {});
       delete run.input.agent.harness;
       delete run.input.harness;
       run.input.agent.mcpTools = picks;
-      run.input.assignment = { kind: 'advisor', watches: ['writer'] };
+      run.input.assignment = { kind: 'advisor' };
       await expect(run.adapter.start(run.input, run.host)).rejects.toThrow(
         'an advisor runs without a work style',
       );
@@ -870,11 +870,11 @@ describe('role skill snapshots at the SDK boundary', () => {
   });
 
   it('refuses role skills on an advisor even without a snapshot', async () => {
-    const run = runtime([], '', { nextReview: async () => null });
+    const run = runtime([], '', {});
     delete run.input.agent.harness;
     delete run.input.harness;
     run.input.agent.skills = [];
-    run.input.assignment = { kind: 'advisor', watches: ['writer'] };
+    run.input.assignment = { kind: 'advisor' };
     await expect(run.adapter.start(run.input, run.host)).rejects.toThrow(
       'an advisor runs without a work style',
     );
@@ -3089,13 +3089,13 @@ it('two directives steered during one SDK response both lead the next turn, each
   );
 });
 
-it("an advice steered beside a person's directive keeps its own heading and the order", async () => {
+it("a Corral note steered beside a person's directive keeps its own heading and the order", async () => {
   const entered = new Gate(),
     release = new Gate();
   let seen: string[] = [];
   const directives = [
     { directiveId: 'dir_user', text: 'Keep sources.', origin: 'user' as const },
-    { directiveId: 'dir_adv', text: 'Check the dates.', origin: 'advice' as const },
+    { directiveId: 'dir_note', text: 'Check the dates.', origin: 'corral' as const },
   ];
   const run = runtime([
     async () => {
@@ -3120,15 +3120,15 @@ it("an advice steered beside a person's directive keeps its own heading and the 
   await handle.waitForSettlement();
   expect(run.requests).toMatchObject([
     { directiveIds: [] },
-    { directiveIds: ['dir_user', 'dir_adv'] },
+    { directiveIds: ['dir_user', 'dir_note'] },
   ]);
   expect(
     seen.filter(
-      (text) => text.startsWith(SDK_DIRECTIVE_PREFIX) || text.startsWith(ADVICE_DIRECTIVE_PREFIX),
+      (text) => text.startsWith(SDK_DIRECTIVE_PREFIX) || text.startsWith(CORRAL_DIRECTIVE_PREFIX),
     ),
   ).toEqual([
     `${SDK_DIRECTIVE_PREFIX}dir_user):\nKeep sources.`,
-    `${ADVICE_DIRECTIVE_PREFIX}dir_adv):\n> Check the dates.`,
+    `${CORRAL_DIRECTIVE_PREFIX}dir_note):\n> Check the dates.`,
   ]);
 });
 

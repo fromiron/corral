@@ -245,8 +245,6 @@ export class SessionSearch {
             ref = event.payload.answerRef;
           else if (event.type === 'directive.accepted') {
             body = event.payload.text;
-            // An advisor's advice is model text, not the person's message.
-            if (event.payload.origin === 'advice') kind = 'response';
             if (event.payload.origin === 'corral') continue;
           } else continue;
           if (ref) {

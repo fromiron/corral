@@ -518,7 +518,7 @@ function DecisionResponse({
   onHandled: () => void;
 }) {
   const t = useTranslations('Inbox');
-  const tr = useTranslations('Reins');
+  const tr = useTranslations('RunCommands');
   const navigate = useNavigate();
   const { runFor, retainRun } = useServices();
   const session = runFor(runId);

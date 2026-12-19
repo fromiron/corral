@@ -6,7 +6,6 @@ import type {
   ImageAttachment,
   ModelChoice,
   PermissionMode,
-  PlaybookPreference,
   RunReadiness,
   RunReference,
   SkillRef,
@@ -92,7 +91,6 @@ export interface StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'transport'>;
   session: WorkSession;
   choice: ModelChoice;
-  playbook?: PlaybookPreference | undefined;
   tools?: import('../../sessionDraft.ts').ToolSettings | undefined;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
@@ -132,7 +130,7 @@ export function entryStart(request: CreateRunRequest): SessionEntryStart {
 
 /** The start a next request is saved with: the server starts it with this once the run ends. */
 export function queuedStart(
-  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'playbook' | 'tools'>,
+  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'tools'>,
   brief: string,
   permissionMode?: PermissionMode,
 ): SessionEntryStart {
@@ -143,7 +141,6 @@ export function queuedStart(
       brief,
       choice: deps.choice,
       ...deps.tools,
-      ...(deps.playbook ? { playbook: deps.playbook } : {}),
     }),
   );
 }
@@ -231,7 +228,6 @@ export async function startNext(
         brief,
         choice: deps.choice,
         ...deps.tools,
-        ...(deps.playbook ? { playbook: deps.playbook } : {}),
         ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
         ...(refs.length ? { references: refs } : {}),
       });
@@ -387,7 +383,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   });
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
   const seed =
-    requestCommandSeed(body, refs, deps.choice, deps.playbook, deps.tools) +
+    requestCommandSeed(body, refs, deps.choice, deps.tools) +
     (permissionMode ? `\u0000permission:${permissionMode}` : '') +
     (input.invokedSkill
       ? `\u0000skill:${input.invokedSkill.resourceHash}:${input.invokedSkill.entry}`
@@ -561,7 +557,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         return outcome;
       }
       // An interrupt the target cannot take is lowered to the next request by the runtime
-      // (features/reins.md "전달 방식"); the receipt's boundary says so.
+      // (features/steering.md "전달 방식"); the receipt's boundary says so.
       outcome.lowered = delivery === 'interrupt' && receipt.requestedBoundary === 'next_request';
     } else {
       return outcome;

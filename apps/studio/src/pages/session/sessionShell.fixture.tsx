@@ -1,10 +1,9 @@
 import { ApiError } from '@corral/client';
-import {
-  BUILTIN_PLAYBOOKS,
-  type CreateRunRequest,
-  type FileDocument,
-  type StartRunRequest,
-  type TerminalView,
+import type {
+  CreateRunRequest,
+  FileDocument,
+  StartRunRequest,
+  TerminalView,
 } from '@corral/contracts';
 import {
   Coordinator,
@@ -167,6 +166,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
   const files = new DemoWorkspace(store);
   let replies = new Gate();
   let ask = false;
+  let investigate = false;
   const coordinator = new Coordinator({
     store,
     files,
@@ -180,6 +180,9 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     },
     agents: new ScriptedAgentAdapter({
       turns: 1,
+      get collaborate() {
+        return investigate;
+      },
       script: async (_input, host) => {
         if (ask)
           await host.invokeTool({
@@ -225,7 +228,6 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     getWorkRequest: (...args) => inner.getWorkRequest(...args),
     prepareRun: (request) => inner.prepareRun(request),
     cancelStart: (request) => inner.cancelStart(request),
-    getRunStats: (...args) => inner.getRunStats(...args),
     subscribe: (...args) => inner.subscribe(...args),
   };
   const clock = { nowIso: () => new Date().toISOString(), monotonicMs: () => performance.now() };
@@ -324,6 +326,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     server: server?.parts ?? null,
     async startRun(options = {}) {
       ask = Boolean(options.ask);
+      investigate = Boolean(options.investigate);
       started += 1;
       const result = await transport.startRun({
         schemaVersion: '0.1',
@@ -332,14 +335,6 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
         sessionId,
         brief: `Request ${started}`,
         choice: { modelProfile: 'model-a' },
-        ...(options.investigate
-          ? {
-              playbook: {
-                kind: 'draft' as const,
-                content: { ...BUILTIN_PLAYBOOKS[2]!, parallelInvestigation: true },
-              },
-            }
-          : {}),
       });
       if (!result.runId) throw new Error('run not started');
       // The request that started it, as the composer records it: the conversation's answer row.

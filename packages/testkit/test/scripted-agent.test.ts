@@ -160,7 +160,7 @@ describe('ScriptedAgentAdapter', () => {
   it('settles as failed when the host refuses a tool', async () => {
     const host = new RecordingHost();
     host.denyTool = 'spawn_subagents';
-    const handle = await new ScriptedAgentAdapter({ turns: 1 }).start(
+    const handle = await new ScriptedAgentAdapter({ turns: 1, collaborate: true }).start(
       {
         ...input,
         canDelegate: true,

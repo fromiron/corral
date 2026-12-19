@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { modelSettingsTab, openSettings, requestBox } from '../workbench.ts';
+import { modelSettingsTab, openPanelTab, openSettings, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -100,10 +100,7 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   await expect(page).toHaveURL(/message=imported-history/);
   await expect(inspector).toBeHidden();
   await expect(history).toBeInViewport({ ratio: 0.15 });
-  await page
-    .getByRole('region', { name: 'Run #1' })
-    .getByRole('button', { name: 'Run #1', exact: true })
-    .click();
+  await openPanelTab(page, 'Trace');
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   const overview = page.getByRole('tabpanel', { name: 'Overview', exact: true });
   const record = overview.getByRole('region', { name: 'Provider Handoff' });

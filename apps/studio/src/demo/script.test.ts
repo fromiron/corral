@@ -241,10 +241,13 @@ describe('demo replies', () => {
         );
         expect(projection.status).toBe('succeeded');
         const updates = events.filter((event) => event.type === 'work_plan.updated');
-        // Plan payloads are consumed while their owner runs; completed Runs retain the
-        // sequence/revision metadata, not a body archive of each intermediate plan.
-        for (const event of updates)
-          expect(coordinator.getArtifactText(runId, event.payload.bodyRef)).toBeNull();
+        expect(
+          updates.map((event) =>
+            WorkPlan.parse(
+              JSON.parse(coordinator.getArtifactText(runId, event.payload.bodyRef) ?? 'null'),
+            ),
+          ),
+        ).toEqual(plans);
         expect(
           plans.map((plan) => plan.items.filter((item) => item.status === 'completed').length),
         ).toEqual(completed);

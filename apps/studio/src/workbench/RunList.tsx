@@ -1,7 +1,6 @@
 import type { RunSummary, WorkSession } from '@corral/core';
 
-import { usePlaybookName } from '@corral/react';
-import { CheckboxGroup, CheckboxItem, PresenceBadge } from '@corral/react/components';
+import { PresenceBadge } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -15,66 +14,36 @@ import {
 import { listedRunPresence } from './sessionList.ts';
 
 /** Mounted only while the project's Runs tab is open. */
-export function RunList({
-  runs,
-  sessions,
-  picked,
-  onPick,
-}: {
-  runs: RunSummary[];
-  sessions: WorkSession[];
-  picked: string[];
-  onPick(runId: string, selected: boolean): void;
-}) {
+export function RunList({ runs, sessions }: { runs: RunSummary[]; sessions: WorkSession[] }) {
   const t = useTranslations('RunIdentity');
   const format = useFormatter();
-  const playbookName = usePlaybookName();
   const { transport } = useServices();
   const [identities, setIdentities] = useState<Record<string, RunIdentity>>({});
   useEffect(() => {
     let current = true;
-    void loadRunIdentities(
-      runs,
-      runs,
-      sessions,
-      (id) => transport.getRunSnapshot(id),
-      true,
-      playbookName,
-    ).then((next) => {
-      if (current) setIdentities(next);
-    });
+    void loadRunIdentities(runs, runs, sessions, (id) => transport.getRunSnapshot(id), true).then(
+      (next) => {
+        if (current) setIdentities(next);
+      },
+    );
     return () => {
       current = false;
     };
-  }, [runs, sessions, transport, playbookName]);
+  }, [runs, sessions, transport]);
   return (
-    // Checkbox, status and run share columns across the rows (subgrid), so every run's name
-    // starts at one x whatever its status badge says.
-    <ul className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3" aria-labelledby="runs-heading">
+    <ul className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3" aria-labelledby="runs-heading">
       {runs.map((run) => {
         const name = runIdentityText(
-          identities[run.runId] ?? runIdentity(run, runs, sessions, null, true, playbookName),
+          identities[run.runId] ?? runIdentity(run, runs, sessions, null, true),
           t('unnamed'),
-          (number) => t('number', { number }),
+          () => '',
         );
         const presence = listedRunPresence(run);
         return (
           <li
             key={run.runId}
-            className="col-span-3 grid grid-cols-subgrid items-start border-b border-border/50 py-2 text-body last:border-b-0"
+            className="col-span-2 grid grid-cols-subgrid items-start border-b border-border/50 py-2 text-body last:border-b-0"
           >
-            <CheckboxGroup
-              checkedIndices={new Set(picked.includes(run.runId) ? [0] : [])}
-              className="w-fit"
-            >
-              <CheckboxItem
-                index={0}
-                label=""
-                aria-label={t('select', { name })}
-                checked={picked.includes(run.runId)}
-                onToggle={() => onPick(run.runId, !picked.includes(run.runId))}
-              />
-            </CheckboxGroup>
             <span className="justify-self-start">
               <PresenceBadge presence={presence} target={`run:${run.runId}`} />
             </span>

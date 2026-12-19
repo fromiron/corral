@@ -4,7 +4,7 @@ import { Type } from 'typebox';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sdkSession } from './sdk-session.ts';
 
-// S3: a Reins directive reaches the model as a Pi steer message, and the
+// S3: a steering message reaches the model as a Pi steer message, and the
 // Corral provider can tell which directives each request carries, because each
 // directive text carries its id.
 

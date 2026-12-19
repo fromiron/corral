@@ -147,8 +147,8 @@ for (const language of ['en', 'ko'] as const) {
       await corral.open(path);
       await expect(question).toContainText(prompt);
       await expect(box).toHaveValue(draft);
-      const review = dock.locator(`[data-panel-link="${runId}"]`);
-      await expect(review).toHaveText(ko ? '실행 #1 확인' : 'Review run #1');
+      const review = dock.getByRole('button', { name: ko ? '영향 확인' : 'Inspect effects' });
+      await expect(review).toBeVisible();
       const warning = dock.locator(`[data-recovery-warning="${runId}"]`);
       await expect(warning).toContainText(ko ? '확인하지 못한 작업' : 'unconfirmed outcome');
       if (route === 'answer') {
@@ -170,9 +170,9 @@ for (const language of ['en', 'ko'] as const) {
           ? '다른 요청이 접수되면 이 질문은 닫힙니다'
           : 'Another accepted request closes this question',
       );
-      await expect(
-        page.getByTestId('chat-timeline').getByTestId('run-result-line'),
-      ).not.toContainText(ko ? '검사 미설정' : 'Checks not configured');
+      await expect(page.getByTestId('chat-timeline')).not.toContainText(
+        ko ? '검사 미설정' : 'Checks not configured',
+      );
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         390,
       );

@@ -1,6 +1,6 @@
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { newConversation, openAllProjects, requestBox, selectPlaybook } from '../workbench.ts';
+import { newConversation, openAllProjects, requestBox } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 async function write(page: Page, path: string, method: string, body?: unknown) {
@@ -32,7 +32,7 @@ async function openSession(page: Page, corral: Harness) {
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
 
-test('Start now shows a disconnected model on the queued request and keeps the current playbook draft', async ({
+test('Start now shows a disconnected model on the queued request and keeps the current draft', async ({
   page,
   corral,
 }) => {
@@ -52,7 +52,6 @@ test('Start now shows a disconnected model on the queued request and keeps the c
   await page.reload();
   const draft = 'A different request';
   await requestBox(page).fill(draft);
-  await selectPlaybook(page, 'Fix a bug');
   await page.getByRole('button', { name: 'Start now', exact: true }).click();
   const refused = page
     .locator('[data-chat-item]')
@@ -63,7 +62,6 @@ test('Start now shows a disconnected model on the queued request and keeps the c
   await page.reload();
   await expect(connect).toBeVisible();
   await expect(requestBox(page)).toHaveValue(draft);
-  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(corral.fake?.seen.tokens).toHaveLength(0);
   expect(corral.errors).toEqual([]);

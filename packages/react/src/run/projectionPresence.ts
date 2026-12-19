@@ -51,7 +51,6 @@ export function executionAwaits(
   return 'nothing';
 }
 
-/** An execution's presence from its view: an advisor waiting for a message is watching. */
 export function executionViewPresence(
   execution: Pick<ExecutionView, 'status' | 'purpose'> & Partial<Pick<ExecutionView, 'waitingOn'>>,
   projection?: Pick<RunProjection, 'status' | 'executions' | 'tasks'> | null,
@@ -64,7 +63,6 @@ export function executionViewPresence(
     : undefined;
   return executionPresence({
     status: execution.status,
-    observer: execution.purpose === 'advisor',
     ...(awaits ? { awaits } : {}),
   });
 }

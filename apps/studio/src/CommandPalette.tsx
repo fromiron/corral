@@ -1,5 +1,5 @@
 import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
-import { useFailureText, usePlaybookName } from '@corral/react';
+import { useFailureText } from '@corral/react';
 
 import {
   Button,
@@ -461,7 +461,6 @@ export function Palette({
   const tp = useTranslations('Projects');
   const ts = useTranslations('SessionSearch');
   const ti = useTranslations('RunIdentity');
-  const playbookName = usePlaybookName();
   const status = usePresenceWord();
   const format = useFormatter();
   const navigate = useNavigate();
@@ -505,7 +504,6 @@ export function Palette({
           projectSessions,
           (id) => services.transport.getRunSnapshot(id),
           false,
-          playbookName,
         );
         if (!live) return;
         setRunDetails(Object.fromEntries(shownRuns.map((run) => [`run:${run.runId}`, run])));
@@ -528,8 +526,7 @@ export function Palette({
               id: `run:${r.runId}`,
               title: ti('open', {
                 name: runIdentityText(
-                  identities[r.runId] ??
-                    runIdentity(r, runs, projectSessions, null, false, playbookName),
+                  identities[r.runId] ?? runIdentity(r, runs, projectSessions, null, false),
                   ti('unnamed'),
                   (number) => ti('number', { number }),
                 ),
@@ -546,7 +543,7 @@ export function Palette({
     return () => {
       live = false;
     };
-  }, [services, navigate, t, tp, ti, here, playbookName]);
+  }, [services, navigate, t, tp, ti, here]);
 
   // Session search matches titles and purposes (keywords) in the chosen scope.
   const names = useMemo(
@@ -624,8 +621,8 @@ export function Palette({
         id: 'go:library',
         title: t('library'),
         group: t('groups.go'),
-        keywords: ['playbooks', 'resources', '작업 방식'],
-        run: () => navigate({ to: '/library/playbooks' }),
+        keywords: ['skills', 'resources', '스킬', '리소스'],
+        run: () => navigate({ to: '/library/skills' }),
       },
       {
         id: 'go:workspace',
@@ -648,13 +645,6 @@ export function Palette({
           if (services.mode === 'server') rememberDemoOrigin();
           window.location.assign('/demo');
         },
-      },
-      {
-        id: 'go:replay',
-        title: t('goReplay'),
-        group: t('groups.go'),
-        keywords: ['replay', 'archive', 'record', '리플레이', '기록'],
-        run: () => navigate({ to: '/replay' }),
       },
       ...(services.mode === 'server'
         ? [
@@ -1014,17 +1004,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
     { id: 'session', rows: commands(true) },
     {
       id: 'composer',
-      rows: local([
-        'send',
-        'interrupt',
-        'joinRun',
-        'queueNext',
-        'newline',
-        'recall',
-        'mention',
-        'slash',
-        'stash',
-      ]),
+      rows: local(['send', 'queueNext', 'newline', 'recall', 'mention', 'slash', 'stash']),
     },
   ] as const;
   return (

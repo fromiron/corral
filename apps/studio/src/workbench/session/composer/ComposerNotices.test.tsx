@@ -54,8 +54,6 @@ it('opens the simulation demo in this window, not a new one', async () => {
       <ComposerNotices
         sessionId="session_1"
         intent="next"
-        blocked={null}
-        onChooseIntent={() => {}}
         blockedModel="model-a"
         refusal={null}
         onRetry={() => {}}

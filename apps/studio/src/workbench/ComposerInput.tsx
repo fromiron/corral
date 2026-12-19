@@ -117,7 +117,7 @@ export function ComposerInput({
   /** The send key the person chose (Settings › General). */
   sendKey: Preferences['sendKey'];
   /** One of the three send keys was pressed (features/composer-flow.md "전송"). */
-  onSend: (role: 'send' | 'interrupt' | 'queue' | 'join') => void;
+  onSend: (role: 'send' | 'queue') => void;
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   sources?: ComposerSources | undefined;
@@ -268,6 +268,8 @@ export function ComposerInput({
   const count = rows.length + (retry ? 1 : 0);
   const open = kind !== null && (kind !== 'mention' || Boolean(mentions));
   const typedCommand = menus ? valueCommand(value, commands) : null;
+  const canSubmitCommand =
+    typedCommand && (typedCommand.command.takesValue !== 'required' || typedCommand.value);
   const selected = Math.min(index, Math.max(0, count - 1));
   const anchor = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
@@ -564,7 +566,7 @@ export function ComposerInput({
               (e.key === 'Enter' || e.key === 'Tab') &&
               !e.shiftKey &&
               count &&
-              !(e.key === 'Enter' && typedCommand && sendKeyRole(e, sendKey))
+              !(e.key === 'Enter' && canSubmitCommand && sendKeyRole(e, sendKey))
             ) {
               e.preventDefault();
               choose(ordered[selected]);

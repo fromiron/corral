@@ -54,6 +54,10 @@ export const ReviewDecision = z.strictObject({
     )
     .max(32),
 });
+const SuggestedAnswer = z.string().trim().min(1).max(24000);
+export const AnswerReviewDecision = ReviewDecision.extend({
+  suggestedAnswer: SuggestedAnswer.optional(),
+});
 const submitted = ReviewDecision.extend({
   attemptId: Identifier,
   artifactVersionId: Identifier,
@@ -71,6 +75,7 @@ export const ReviewSubmission = z.discriminatedUnion('verdict', [
 export type ReviewSubmission = z.infer<typeof ReviewSubmission>;
 
 export const WorkReview = z.strictObject({
+  operationId: Identifier.optional(),
   attemptId: Identifier,
   target: WorkTarget,
   criteriaVersionId: Identifier,
@@ -80,6 +85,7 @@ export const WorkReview = z.strictObject({
   sameModel: z.boolean().optional(),
   status: z.enum(['running', 'submitted', 'invalid', 'unavailable', 'cancelled']),
   submission: ReviewSubmission.optional(),
+  suggestedAnswer: SuggestedAnswer.optional(),
   reason: z.string().optional(),
   inputTokens: z.int().nonnegative().nullable().optional(),
   outputTokens: z.int().nonnegative().nullable().optional(),

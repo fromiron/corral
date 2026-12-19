@@ -16,7 +16,6 @@ import { useSettingsNavigation } from './navigation.ts';
 import { ProfileContextDetails } from './ProfileContextDetails.tsx';
 import { RunChanges } from './RunChanges.tsx';
 import { RecoveryRunLink } from './RunRecoveryRecord.tsx';
-import { RuntimeRecovery } from './RuntimeRecovery.tsx';
 import { useSkillLabel } from './useSkillLabel.ts';
 
 /**
@@ -167,13 +166,6 @@ export function RunStatusCards({
                 {record.contextBytes.toLocaleString()} B ·{' '}
                 <code>{record.contextHash.slice(0, 12)}</code>
               </p>
-            ) : null}
-            {['failed', 'cancelled'].includes(projection.status) && projection.mode === 'live' ? (
-              <RuntimeRecovery
-                key={`${projection.runId}:${projection.lastSeq}`}
-                runId={projection.runId}
-                sessionId={sessionId}
-              />
             ) : null}
           </div>
         </AccordionContent>

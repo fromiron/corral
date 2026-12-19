@@ -28,8 +28,8 @@ import {
   activityBar,
   closePanel,
   closeSettings,
+  newConversation,
   openChangesView,
-  openConversationDetails,
   openFolderSettings,
   openPane,
   openPanelTab,
@@ -204,9 +204,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture, useTool
   expect(profile.policy).toBe('trusted-native');
 
   await page.goto(`${capability.server.url}/projects/default`);
-  const details = await openConversationDetails(page);
-  await details.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Native integration');
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/').at(-1);
   if (!sessionId) throw new Error('The UI did not create a session');
@@ -597,9 +595,7 @@ test('a session writer and another session’s writer keep separate controls', a
   );
 
   await page.goto(`${capability.server.url}/projects/default`);
-  const details = await openConversationDetails(page);
-  await details.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Independent writer C');
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await openPanelTab(page, 'Changes');
   await page.getByRole('button', { name: /Make a worktree from/ }).click();

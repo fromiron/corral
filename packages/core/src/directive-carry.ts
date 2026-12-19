@@ -3,7 +3,7 @@ import type { RunProjection } from './projection.ts';
 import type { NewSessionEntry, WorkSession } from './repository/index.ts';
 
 // A person's directive its target never read, because the target succeeded first, is carried
-// into the session's queue as a request of its own (features/reins.md, "읽히지 못한 지시의
+// into the session's queue as a request of its own (features/steering.md, "읽히지 못한 지시의
 // 넘겨받기"). The directive's own record stays expired; only the session gains an entry.
 
 export interface CarriedDirective {

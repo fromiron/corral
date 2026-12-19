@@ -5,7 +5,6 @@ import {
   openProject,
   projectTab,
   requestBox,
-  selectPlaybook,
 } from './workbench.ts';
 
 const switcher = (page: Page) =>
@@ -26,7 +25,6 @@ async function singleAgentRun(page: Page) {
     .getByRole('navigation', { name: 'Current location' })
     .innerText();
   await newConversation(page);
-  await selectPlaybook(page, 'Fix a bug');
   await requestBox(page).fill('Fix the Docs project.');
   await requestBox(page).press('Enter');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });

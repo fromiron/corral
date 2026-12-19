@@ -1,14 +1,14 @@
-import { openExecutionTrace, prepareInvestigation } from '../playbook.ts';
+import { openExecutionTrace } from '../run-fixtures.ts';
 import { lastRunSucceeded, newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
+test.use({ investigations: true });
 test('two investigators ask the main agent and record their submitted results', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
   await newConversation(page);
-  await prepareInvestigation(page);
   await requestBox(page).fill('Investigate two sources.');
   await requestBox(page).press('Enter');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15000 });

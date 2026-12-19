@@ -135,7 +135,7 @@ it('a fixed library resolves to one recorded snapshot', async () => {
     'ask',
     'reply',
     'read_artifact',
-    'advise',
+    'ask_advisor',
     'read',
     'code_graph',
     'read_batch',
@@ -143,7 +143,7 @@ it('a fixed library resolves to one recorded snapshot', async () => {
   ];
   const digest = (data: unknown) => createHash('sha256').update(canonicalJson(data)).digest('hex');
   const tools = staticToolDescriptors(allowedTools);
-  expect(digest(tools)).toBe('7faa9f80c36b53870f571832f024d8d9e4d328a114dbdd5358fa5deed898a2a9');
+  expect(digest(tools)).toBe('7d26f6abea7befa7a62bbf2b54eac0c3a4adb1fc34aff311dc4a4709abfa1f0b');
   const expected = {
     binding,
     policy: 'strict',

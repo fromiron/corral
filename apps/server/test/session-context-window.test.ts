@@ -439,7 +439,7 @@ it.each(['meeting', 'chat'] as const)(
       );
       const initial = meeting
         ? ['list_files', 'load_tools', 'read_file']
-        : ['load_tools', 'run_command'];
+        : ['load_tools', 'run_command', 'update_plan'];
       expect(offered[0]).toEqual(initial);
       expect(descriptions[0]).toContain('"search"');
       expect(descriptions[0]).not.toMatch(/Ketch|Brave|sourceId|"provider"/i);
@@ -532,8 +532,13 @@ it('can seek from a literal file search to a late Unicode range in a managed con
     const p = await waitForProjection(client.transport, start.runId, (p) =>
       ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
     );
-    const active = ['list_files', 'load_tools', 'read_file', 'run_command'];
-    expect(declarations).toEqual([['load_tools', 'run_command'], active, active, active]);
+    const active = ['list_files', 'load_tools', 'read_file', 'run_command', 'update_plan'];
+    expect(declarations).toEqual([
+      ['load_tools', 'run_command', 'update_plan'],
+      active,
+      active,
+      active,
+    ]);
     expect(protectedPrompts[0]).toHaveLength(1);
     expect(protectedPrompts.slice(1)).toEqual(Array(3).fill(protectedPrompts[0]));
     expect(menu).toContain('"list_files"');
@@ -622,8 +627,8 @@ it('loads editing tools only for the working turn and reviews the same copy with
     ]);
     const work = await run('work');
     expect(work.status).toBe('succeeded');
-    const editing = ['edit', 'load_tools', 'read', 'run_command'];
-    expect(views).toEqual([['load_tools', 'run_command'], editing, editing]);
+    const editing = ['edit', 'load_tools', 'read', 'run_command', 'update_plan'];
+    expect(views).toEqual([['load_tools', 'run_command', 'update_plan'], editing, editing]);
     const copies = join(root, 'copies');
     const [workspaceId] = readdirSync(copies);
     if (!workspaceId) throw new Error('Missing working copy');
@@ -654,8 +659,8 @@ it('loads editing tools only for the working turn and reviews the same copy with
     const review = await run('review_only');
     expect(review.status).toBe('succeeded');
     expect(views.slice(3)).toEqual([
-      ['load_tools', 'read_file'],
-      ['load_tools', 'read_file'],
+      ['load_tools', 'read_file', 'update_plan'],
+      ['load_tools', 'read_file', 'update_plan'],
     ]);
     expect(reviewTools).toContain('"list_files"');
     expect(reviewTools).not.toMatch(/"(edit|write_file|write|run_command|delete_file|move_file)"/);

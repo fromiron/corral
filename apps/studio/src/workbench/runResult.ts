@@ -149,17 +149,33 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
 }
 
 export function hasResult(bundle: RunResultBundle): boolean {
+  const { changes, verdict } = bundle;
+  const changed =
+    changes.kind === 'snapshot'
+      ? changes.files.length > 0 ||
+        !!changes.partial?.length ||
+        changes.from !== changes.to ||
+        verdict?.runStatus !== 'succeeded' ||
+        verdict.nextAction !== 'none' ||
+        verdict.checks.kind !== 'unconfigured'
+      : changes.reason !== 'no_workspace' && changes.reason !== 'no_command';
   return (
+    changed ||
+    bundle.ownerUnconfirmed ||
+    bundle.checkQueue.length > 0 ||
+    !!bundle.criteria.latestVerdict ||
     Boolean(
       bundle.verdict &&
         (bundle.verdict.unresolvedToolFailures ||
           bundle.verdict.retriedBeforeSuccess ||
           bundle.verdict.usageCompleteness === 'partial_unreported'),
     ) ||
-    bundle.changes.kind !== 'unavailable' ||
-    (bundle.changes.reason !== 'no_workspace' && bundle.changes.reason !== 'no_command') ||
     bundle.checks.length > 0 ||
-    bundle.criteria.rows.length > 0 ||
+    !!bundle.criteria.source ||
+    !!bundle.criteria.reviewPending ||
+    bundle.criteria.rows.some(
+      (row) => row.reviewFindings.length || row.counterFindings.length || row.linkedChecks.length,
+    ) ||
     bundle.captures.length > 0 ||
     bundle.integrations.length > 0 ||
     bundle.proposals.length > 0 ||

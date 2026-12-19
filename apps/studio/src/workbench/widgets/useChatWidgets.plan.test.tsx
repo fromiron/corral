@@ -66,7 +66,7 @@ async function projection(status: RunProjection['status']): Promise<RunProjectio
     modelCallIds: [],
   } as unknown as RunProjection['executions'][string];
   value.workPlans = {
-    plan: {
+    exec_plan: {
       scope: 'execution',
       executionId: 'exec_plan',
       attemptNo: 1,
@@ -113,18 +113,7 @@ async function settle(done: () => boolean) {
 function Probe({ detail }: { detail: boolean }) {
   seen = useChatWidget();
   if (detail && seen) return <ContextDetail model={seen} />;
-  return (
-    <ComposerActivity
-      sessionId="session_plan"
-      ownActive={null}
-      target={null}
-      targets={[]}
-      onJoin={vi.fn()}
-      onStop={vi.fn()}
-      onPause={vi.fn()}
-      onResume={vi.fn()}
-    />
-  );
+  return <ComposerActivity sessionId="session_plan" ownActive={null} onResume={vi.fn()} />;
 }
 
 async function mount(live: boolean, detail = false) {
@@ -189,21 +178,22 @@ it('reads a stale manual compaction from the live receipt as guidance within the
   );
 });
 
-it('shows no plan chip, and never a load error, for an ended run whose plan body was released', async () => {
+it('never requests a historical plan body in the composer', async () => {
   fixture.archived = await projection('succeeded');
   // The session's store holds another run, so this ended run is read from its archive.
   fixture.services = services(runStore({ runId: 'run_other' }));
   const view = await mount(false);
   await settle(() => seen?.readState === 'ready');
-  // The archived body read fails, as a released body does; give it time to.
-  await settle(() => false);
   expect(seen?.readState).toBe('ready');
   expect(seen?.plan.status.state).toBe('hidden');
   expect(view.container.querySelector('[data-testid="activity-plan"]')).toBeNull();
   expect(view.container.textContent).not.toContain(messages.Widgets.planError);
+  expect(
+    (fixture.services.transport as { getArtifactText: unknown }).getArtifactText,
+  ).not.toHaveBeenCalled();
 });
 
-it('keeps the last known done count once the run ends and its plan body is released', async () => {
+it('shows the active step and drops the whole plan once the work ends', async () => {
   const running = await projection('running');
   const store = runStore({
     runId: 'run_plan',
@@ -214,20 +204,21 @@ it('keeps the last known done count once the run ends and its plan body is relea
   const view = await mount(true);
   await settle(() => seen?.plan.status.state === 'ready');
   expect(seen?.plan.status.state).toBe('ready');
-  // The run ends and the store moves on; the archive no longer holds the plan body.
+  expect(view.container.querySelector('[data-testid="activity-step"]')?.textContent).toBe(
+    'Write the change',
+  );
   fixture.archived = await projection('succeeded');
   await act(async () => store.setState({ runId: 'run_next', projection: null }));
   await view.repaint(false);
-  // The activity bar's idle summary keeps the plan's count.
   const planCount = () => view.container.querySelector('[data-testid="activity-plan"]');
   await settle(() => seen?.readState === 'ready');
-  await settle(() => false);
   expect(seen?.readState).toBe('ready');
-  expect(planCount()?.textContent).toBe('Plan 1/2');
+  expect(planCount()).toBeNull();
+  expect(view.container.textContent).not.toContain('Write the change');
   expect(view.container.textContent).not.toContain(messages.Widgets.planError);
 });
 
-it('keeps the plan it read while a newer revision of it loads, and says the first load', async () => {
+it('never claims an old step is current while the latest plan loads', async () => {
   const running = await projection('running');
   // Bodies are read slowly: each read waits until its text is in the store.
   const store = runStore({
@@ -259,18 +250,16 @@ it('keeps the plan it read while a newer revision of it loads, and says the firs
   };
   const revised = structuredClone(running);
   revised.workPlans = {
-    plan: {
-      ...(running.workPlans?.plan as NonNullable<RunProjection['workPlans']>[string]),
+    exec_plan: {
+      ...(running.workPlans?.exec_plan as NonNullable<RunProjection['workPlans']>[string]),
       revision: 2,
       bodyRef: 'body_plan_2',
       bodyHash: await hashOf(next),
     },
   };
   await act(async () => store.setState({ projection: revised }));
-  await settle(() => false);
-  // Still the plan it read, in place: never a loading line between.
-  expect(seen?.plan.status.state).toBe('ready');
-  expect(revision()).toBe(1);
+  expect(seen?.plan.status.state).toBe('loading');
+  expect(revision()).toBeNull();
   await act(async () =>
     store.setState({
       artifactTexts: { body_plan: JSON.stringify(plan), body_plan_2: JSON.stringify(next) },
@@ -296,8 +285,8 @@ it('says another plan is loading rather than show the one before in its place', 
   const retried = structuredClone(running);
   (retried.executions.exec_plan as { attemptNo: number }).attemptNo = 2;
   retried.workPlans = {
-    plan: {
-      ...(running.workPlans?.plan as NonNullable<RunProjection['workPlans']>[string]),
+    exec_plan: {
+      ...(running.workPlans?.exec_plan as NonNullable<RunProjection['workPlans']>[string]),
       attemptNo: 2,
       bodyRef: 'body_plan_attempt_2',
       bodyHash: await hashOf({ ...plan, attemptNo: 2 }),

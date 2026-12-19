@@ -8,9 +8,6 @@ import { appendComposerAttachment, beginAttachmentCapture } from './bridge.ts';
 const target = (sessionId: string) => ({ hostId: 'host', projectId: 'project', sessionId });
 const draft = (text: string) => ({
   text,
-  intent: null,
-  target: null,
-  targetLabel: null,
   references: [],
 });
 const item = createTextAttachment('selection.txt', 'text/plain', 'captured code');

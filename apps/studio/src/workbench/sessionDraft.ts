@@ -2,26 +2,20 @@ import {
   canonicalJson,
   type ImageAttachment,
   ImageAttachments,
-  PlaybookPreference,
   SkillRef,
   type TextAttachment,
   textAttachmentKey,
   WorkOptions,
 } from '@corral/contracts';
-import type { SessionIntent } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
 import { onUnsentAnswer } from '@corral/react';
 import { useSyncExternalStore } from 'react';
-import type { SendChoice } from './composerIntent.ts';
+import type { SteeringDraft } from './composerIntent.ts';
 import type { ComposerSkill, MentionItem } from './composerMenu.ts';
-
-// A session's unsent request, kept in this browser: the text, what it is for (intent
-// and instruction target), and the exact references it carries. Older drafts were text only.
 
 const draftPrefix = 'corral:session-draft:';
 const key = (sessionId: string) => draftPrefix + sessionId;
 const revisionKey = (sessionId: string) => `corral:session-draft-revision:${sessionId}`;
-const INTENTS: readonly SessionIntent[] = ['next', 'queue', 'steer', 'explain'];
 const KINDS = ['file', 'folder', 'result', 'run'];
 export const COMPOSER_DRAFT_SENT = 'corral:composer-draft-sent';
 export const CARRY_ANSWER = 'corral:carry-answer';
@@ -51,7 +45,6 @@ export function requestTools(value: unknown): ToolSettings | undefined {
 }
 
 export interface ComposerDraft extends ToolSettings {
-  playbook?: PlaybookPreference | null;
   skill?: ComposerSkill;
   meetingMentions?: string[];
   images?: ImageAttachment[];
@@ -60,20 +53,13 @@ export interface ComposerDraft extends ToolSettings {
   attachments?: TextAttachment[];
   pinTokens?: Record<string, string>;
   text: string;
-  intent: SessionIntent | null;
-  joinRunId?: string;
-  sendChoice?: SendChoice;
-  target: string | null;
-  /** The target's name when it was chosen ("Research · #1"), shown even after it ends. */
-  targetLabel: string | null;
+  steering?: SteeringDraft;
+  queue?: true;
   references: MentionItem[];
 }
 
 const empty = (text = ''): ComposerDraft => ({
   text,
-  intent: null,
-  target: null,
-  targetLabel: null,
   references: [],
 });
 
@@ -116,7 +102,6 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
   if (!raw.startsWith('{"v":2')) return empty(raw);
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
-    const playbook = PlaybookPreference.nullable().safeParse(value.playbook);
     const selected = value.skill as Partial<ComposerSkill> | null | undefined;
     const skill = SkillRef.safeParse({
       resourceHash: selected?.resourceHash,
@@ -138,7 +123,6 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
         : undefined;
     const pinTokens = rawPinTokens ? migratePinTokens(attachments, rawPinTokens) : undefined;
     return {
-      ...(playbook.success ? { playbook: playbook.data } : {}),
       ...(skill.success && typeof selected?.name === 'string'
         ? { skill: { ...skill.data, name: selected.name } }
         : {}),
@@ -158,19 +142,15 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
       ...(value.verificationScope === 'release' ? { verificationScope: 'release' as const } : {}),
       ...(attachments !== undefined ? { attachments } : {}),
       ...(pinTokens && Object.keys(pinTokens).length ? { pinTokens } : {}),
-      intent: INTENTS.includes(value.intent as SessionIntent)
-        ? (value.intent as SessionIntent)
-        : null,
-      ...(value.sendChoice === 'join' ||
-      value.sendChoice === 'interrupt' ||
-      value.sendChoice === 'queue'
-        ? { sendChoice: value.sendChoice }
+      ...(value.queue === true ? { queue: true as const } : {}),
+      ...(value.steering &&
+      typeof value.steering === 'object' &&
+      'runId' in value.steering &&
+      typeof value.steering.runId === 'string' &&
+      'executionId' in value.steering &&
+      (value.steering.executionId === null || typeof value.steering.executionId === 'string')
+        ? { steering: { runId: value.steering.runId, executionId: value.steering.executionId } }
         : {}),
-      ...(typeof value.joinRunId === 'string' && value.joinRunId
-        ? { joinRunId: value.joinRunId }
-        : {}),
-      target: typeof value.target === 'string' ? value.target : null,
-      targetLabel: typeof value.targetLabel === 'string' ? value.targetLabel : null,
       references: Array.isArray(value.references) ? value.references.filter(isMention) : [],
     };
   } catch {
@@ -185,7 +165,6 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
     !draft.references.length &&
     !draft.attachments?.length &&
     !draft.images?.length &&
-    draft.playbook === undefined &&
     !draft.skill &&
     !draft.imageProfile &&
     !draft.editingMode &&
@@ -231,8 +210,7 @@ export function initializeComposerDraft(sessionId: string, draft: ComposerDraft)
 
 export function hasDraftContent(draft: ComposerDraft) {
   return Boolean(
-    draft.playbook !== undefined ||
-      draft.imageProfile ||
+    draft.imageProfile ||
       draft.harness ||
       draft.mcpTools?.length ||
       draft.editingMode ||
@@ -420,9 +398,7 @@ export function clearSentComposerDraft(
       ...empty(),
       ...(preserveAttachments ? { attachments: previous.attachments } : {}),
       ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
-      ...(preserveImages
-        ? { images: previous.images, playbook: previous.playbook, ...requestTools(previous) }
-        : {}),
+      ...(preserveImages ? { images: previous.images, ...requestTools(previous) } : {}),
     },
     { onChanged: null },
   );

@@ -400,7 +400,7 @@ it('keeps global navigation outside the scrolling projects and creates chats in 
     ['Needs you', '/inbox'],
     ['Issues', '/issues'],
     ['Pull requests', '/pulls'],
-    ['Library', '/library/playbooks'],
+    ['Library', '/library/skills'],
   ]);
   expect(global?.querySelector('[aria-current="page"]')).toBe(links[1]);
   expect(global?.closest('[data-sidebar="content"]')).toBeNull();
@@ -444,9 +444,9 @@ it('keeps Needs you without a number when it holds nothing, whatever the runs', 
 it('marks the primary entry for the path active', async () => {
   fixture.pathname = '/library/resources';
   const container = await mount();
-  expect(
-    container.querySelector('a[href="/library/playbooks"]')?.getAttribute('aria-current'),
-  ).toBe('page');
+  expect(container.querySelector('a[href="/library/skills"]')?.getAttribute('aria-current')).toBe(
+    'page',
+  );
   expect(container.querySelector('a[href="/inbox"]')?.getAttribute('aria-current')).toBeNull();
 });
 

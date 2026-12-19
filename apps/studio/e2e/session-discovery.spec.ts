@@ -1,46 +1,35 @@
 import { expect, test } from '@playwright/test';
-import { newConversation, requestBox } from './workbench.ts';
+import { newConversation, newConversationFromShortcut, requestBox } from './workbench.ts';
 
-test('saved details are shown again before a quick new conversation starts', async ({ page }) => {
-  await page.goto('/');
-  // Name and purpose are set in the header menu's dialog; closing it keeps them as a draft.
-  await page.getByRole('button', { name: 'More ways to start a conversation' }).click();
-  await page.getByRole('menuitem', { name: /^Set name, purpose and criteria first/ }).click();
-  const details = page.getByRole('dialog', { name: 'New conversation', exact: true });
-  await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Visible name');
-  await details.getByRole('textbox', { name: 'Purpose' }).fill('Visible purpose');
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
-  // The quick ways to start show the saved details first instead of starting with them.
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
-  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-    'Visible name',
+test('the new conversation shortcut opens one request box without a setup dialog', async ({
+  page,
+}) => {
+  await page.goto('/projects/default');
+  await newConversationFromShortcut(page);
+  await expect(requestBox(page)).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More ways to start a conversation' })).toHaveCount(
+    0,
   );
-  await expect(details.getByRole('textbox', { name: 'Purpose' })).toHaveValue('Visible purpose');
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
-  await page
-    .getByTestId('app-sidebar')
-    .getByRole('link', { name: 'New conversation', exact: true })
-    .click();
-  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-    'Visible name',
-  );
-  await expect(page).not.toHaveURL(/\/sessions\//);
 });
 
-// workbench.md (세션 목록과 검색): saved name, purpose and criteria are disclosed even while the details
-// are closed. They live in a dialog; the menu item that opens it again carries what is saved.
-test('closed saved details still show that a name or purpose is saved', async ({ page }) => {
+test('a draft belongs to its conversation when starting the next one', async ({ page }) => {
   await page.goto('/');
-  const more = page.getByRole('button', { name: 'More ways to start a conversation' });
-  const details = page.getByRole('menuitem', { name: /^Set name, purpose and criteria first/ });
-  await more.click();
-  await details.click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Visible name');
-  await page.keyboard.press('Escape');
-  await more.click();
-  await expect(details).toContainText('Visible name');
+  await newConversation(page);
+  const request = requestBox(page);
+  const first = page.url();
+  await request.fill('Unsent instructions for this request');
+  await page.reload();
+  await expect(request).toHaveValue('Unsent instructions for this request');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await request.press('Enter');
+  await expect(page.getByTestId('chat-result')).toBeVisible({ timeout: 20000 });
+  await newConversationFromShortcut(page);
+  await expect(page).not.toHaveURL(first);
+  await expect(request).toHaveValue('');
+  await expect(page.getByTestId('chat-timeline')).not.toContainText(
+    'Unsent instructions for this request',
+  );
 });
 
 test('archiving keeps the draft and explains that explicit sending keeps the archive', async ({

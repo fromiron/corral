@@ -78,7 +78,6 @@ export function WorkTab({
   onReferenceUsed,
   onPanel,
   onPlace,
-  onRunStarted,
   seenAtEntry,
 }: {
   aside?: ReactNode;
@@ -105,7 +104,6 @@ export function WorkTab({
    * `undefined` lets the place go. Nothing else on the page changes.
    */
   onPlace?: (message: string | undefined) => void;
-  onRunStarted?: (runId: string) => void;
 }) {
   const t = useTranslations('Sessions');
   const turn = useTranslations('Turn');
@@ -235,7 +233,6 @@ export function WorkTab({
       <RunCard
         resultRef={resultRef}
         run={run}
-        number={runs.findIndex((item) => item.runId === run.runId) + 1}
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
@@ -440,7 +437,6 @@ export function WorkTab({
                   onChange={onChange}
                   onSent={() => setSent((count) => count + 1)}
                   onGoalShown={() => setGoalOpen(true)}
-                  onRunStarted={onRunStarted}
                   reference={reference}
                   onReferenceUsed={onReferenceUsed}
                   folder={folder}

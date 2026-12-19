@@ -6,7 +6,6 @@ import {
   TEXT_ATTACHMENT_MAX_COUNT,
 } from '@corral/contracts';
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
-import { adviceResultText } from './worker-tools.ts';
 
 const AnswerTextFiles = QuestionTextAttachment.safeExtend({ questionId: Identifier })
   .array()
@@ -78,7 +77,6 @@ export function corralToolResultContent(
     content.push({ type: 'text', text: JSON.stringify(observed) });
     return { content, details: result };
   }
-  const advice = name === 'advise' ? adviceResultText(result) : null;
-  content.push({ type: 'text', text: advice ?? JSON.stringify(result) });
+  content.push({ type: 'text', text: JSON.stringify(result) });
   return { content, details: result };
 }

@@ -732,7 +732,6 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await page.getByRole('button', { name: 'Hand off and start', exact: true }).click();
   await expect.poll(async () => (await handoffs())[0]?.state).toBe('drafted');
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
-  expect((await session(page, targetId)).playbook).toBeNull();
   await page.goto(`${corral.server.url}/sessions/${targetId}`);
   await expect(requestBox(page)).toHaveValue('Keep my unsent request');
   await expect(
@@ -765,7 +764,6 @@ test('handoffs preserve existing input and start work only when requested', asyn
   const started = (await handoffs()).find((receipt) => receipt.state === 'started');
   if (!started) throw new Error('The handoff must start a work session Run.');
   expect(started.runId).toBeTruthy();
-  expect((await session(page, started.targetSessionId)).playbook).toBeNull();
   expect((await session(page, started.targetSessionId)).entries).toContainEqual(
     expect.objectContaining({ runId: started.runId, state: 'started' }),
   );

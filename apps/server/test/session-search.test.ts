@@ -304,12 +304,12 @@ it('keeps ordinary runs whose request id starts with aside_ visible and numbered
   }
 });
 
-it('finds an advisor’s advice as model text, never as the person’s message', () => {
+it('indexes steering as a user message and excludes internal context from session search', () => {
   const { db, search } = transcriptFixture();
   try {
     for (const [seq, origin, text] of [
       [3, 'user', 'personsteertoken'],
-      [4, 'advice', 'advisoradvicetoken'],
+      [4, 'corral', 'internalcontexttoken'],
     ] as const) {
       const event = {
         type: 'directive.accepted',
@@ -334,9 +334,9 @@ it('finds an advisor’s advice as model text, never as the person’s message',
     expect(search.search({ query: 'personsteertoken', includeTranscript: true }).hits).toEqual([
       expect.objectContaining({ kind: 'interaction' }),
     ]);
-    expect(search.search({ query: 'advisoradvicetoken', includeTranscript: true }).hits).toEqual([
-      expect.objectContaining({ kind: 'response' }),
-    ]);
+    expect(search.search({ query: 'internalcontexttoken', includeTranscript: true }).hits).toEqual(
+      [],
+    );
   } finally {
     db.close();
   }

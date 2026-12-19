@@ -8,7 +8,6 @@ import type {
 import {
   type ApprovalView,
   applyEvent,
-  builtinPlaybooks,
   Coordinator,
   emptyProjection,
   InProcessTransport,
@@ -264,14 +263,10 @@ describe('initial run replay readiness', () => {
 });
 
 describe('run session', () => {
-  it('keeps the exact playbook snapshot only for the active run', async () => {
+  it('keeps the active request snapshot until another run is opened', async () => {
     const store = session();
-    const book = builtinPlaybooks()[0]!;
-    const { scope, id, hash } = book;
-    await store
-      .getState()
-      .start({ ...work, playbook: { kind: 'saved', ref: { scope, id, hash } } });
-    expect(store.getState().snapshot?.playbook).toEqual(book);
+    await store.getState().start(work);
+    expect(store.getState().snapshot?.input.brief).toBe(work.brief);
     await store.getState().open('run_missing');
     expect(store.getState().snapshot).toBeNull();
     store.getState().dispose();
@@ -593,22 +588,16 @@ describe('run session', () => {
     expect(missing.getState().missingRunId).toBe('run_gone');
   });
 
-  it.each([true, false])(
-    'pins the chosen permissions on a standalone start (playbook=%s)',
-    async (withBook) => {
-      const store = session();
-      const book = builtinPlaybooks()[0]!;
-      await store.getState().start({
-        ...work,
-        permissionMode: 'accept_checks',
-        ...(withBook ? { playbook: { kind: 'draft' as const, content: book.content } } : {}),
-      });
-      expect(store.getState().runId).toMatch(/^run_/);
-      expect(store.getState().snapshot?.permissionMode).toBe('accept_checks');
-      expect(store.getState().snapshot?.playbook?.scope).toBe(withBook ? 'draft' : undefined);
-      store.getState().dispose();
-    },
-  );
+  it('pins the chosen permissions on a standalone start', async () => {
+    const store = session();
+    await store.getState().start({
+      ...work,
+      permissionMode: 'accept_checks',
+    });
+    expect(store.getState().runId).toMatch(/^run_/);
+    expect(store.getState().snapshot?.permissionMode).toBe('accept_checks');
+    store.getState().dispose();
+  });
 
   it('keeps every committed event, in order, next to the projection they build', async () => {
     const store = session();
@@ -657,10 +646,10 @@ describe('run session', () => {
     const store = session();
     await store.getState().start({
       ...work,
-      playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: '0'.repeat(64) } },
+      checkIds: ['missing'],
     });
     expect(store.getState().runId).toBeNull();
-    expect(store.getState().startError?.code).toBe('REVISION_CONFLICT');
+    expect(store.getState().startError?.code).toBe('CAPABILITY_DENIED');
   });
 });
 

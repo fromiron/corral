@@ -299,13 +299,7 @@ async function show(
             items={runIds.map((runId) => ({
               id: `entry_${runId}`,
               content: (
-                <RunMessage
-                  runId={runId}
-                  sessionId={SESSION}
-                  live
-                  onOpenArtifact={vi.fn()}
-                  runLine={<button type="button">{runId}</button>}
-                />
+                <RunMessage runId={runId} sessionId={SESSION} live onOpenArtifact={vi.fn()} />
               ),
             }))}
             tray={

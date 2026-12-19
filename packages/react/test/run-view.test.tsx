@@ -96,7 +96,7 @@ function renderView(shown: RunProjection = projection()) {
   });
   return render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
-      <RunView session={session} onSteer={vi.fn()} />
+      <RunView session={session} onInspect={vi.fn()} />
     </IntlProvider>,
   );
 }
@@ -207,7 +207,7 @@ describe('RunView execution tree', () => {
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunView session={session} onSteer={vi.fn()} />
+        <RunView session={session} onInspect={vi.fn()} />
       </IntlProvider>,
     );
     expect(
@@ -247,7 +247,7 @@ describe('RunView execution tree', () => {
       });
       const view = render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <RunView session={session} onSteer={vi.fn()} />
+          <RunView session={session} onInspect={vi.fn()} />
         </IntlProvider>,
       );
       const text = view.container.textContent ?? '';

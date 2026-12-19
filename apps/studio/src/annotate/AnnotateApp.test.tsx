@@ -710,7 +710,7 @@ describe('바로 보내기', () => {
     expect(view.container.querySelector('[data-annotate="sent"]')).toBeNull();
   });
 
-  it('보내기 키 설정을 따르고, 끼어들기로 보낼 때는 스크린샷을 찍지 않는다', async () => {
+  it('보내기 키 설정을 따르고 새 요청에는 스크린샷을 포함한다', async () => {
     const view = await mount();
     await view.start({ sendKey: 'mod-enter' });
     await view.open();
@@ -718,7 +718,7 @@ describe('바로 보내기', () => {
     await view.key(view.textarea(), { key: 'Enter' });
     expect(view.submitted()).toHaveLength(0);
     await view.key(view.textarea(), { key: 'Enter', ctrlKey: true, shiftKey: true });
-    expect(view.submitted()).toMatchObject([{ screenshot: false, extra: { via: 'interrupt' } }]);
+    expect(view.submitted()).toMatchObject([{ screenshot: true, extra: { via: 'send' } }]);
   });
 
   it('보내기는 글이 있어야 하고, 칸의 글이 요청의 글이다', async () => {
@@ -833,7 +833,7 @@ describe('스크린샷과 콘솔', () => {
     expect(view.submitted()[0]).toMatchObject({ screenshot: false });
   });
 
-  it('지금 보내면 합류나 끼어들기가 되면 스크린샷은 새 요청에만 적용된다', async () => {
+  it('진행 중인 작업으로 메시지를 보낼 때는 스크린샷을 포함하지 않는다', async () => {
     const view = await mount();
     await view.start({ imagesNow: false });
     await view.open();

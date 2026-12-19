@@ -12,7 +12,7 @@ export interface SettingsSearch {
 export function workHref(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 2048 || /[\\\r\n]/.test(value)) return;
   if (
-    !/^\/(?:projects(?:\/[^/?#]+)?|sessions\/[^/?#]+(?:\/review)?|runs\/[^/?#]+|demo|compare|inbox|issues|pulls|library(?:\/(?:playbooks|skills|resources))?)(?:[?#]|$)/.test(
+    !/^\/(?:projects(?:\/[^/?#]+)?|sessions\/[^/?#]+(?:\/review)?|runs\/[^/?#]+|demo|compare|inbox|issues|pulls|library(?:\/(?:skills|resources))?)(?:[?#]|$)/.test(
       value,
     )
   )

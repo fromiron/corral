@@ -16,7 +16,7 @@ import { runWorker } from '../src/worker.ts';
 import { DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
 import { ACCESS_TOKEN, liveRuntime, recordingHost } from './harness.ts';
 
-// Interrupt delivery (docs/specs/features/reins.md, delivery `interrupt`): the worker cuts only a
+// Interrupt delivery (docs/specs/features/steering.md, delivery `interrupt`): the worker cuts only a
 // model response in flight, carries the directive into the next request and goes on with the
 // same execution. A running tool is never cut.
 

@@ -176,9 +176,6 @@ export function MeetingSend({
       meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
       images,
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
     }),
     [text, recipients, attachments, images],
@@ -321,8 +318,8 @@ export function MeetingSend({
     meaning: t('send'),
     menu: null,
     sendDisabled: held || !text.trim(),
-    send: (role) => {
-      if (role !== 'join') void submit();
+    send: () => {
+      void submit();
     },
   };
   return (

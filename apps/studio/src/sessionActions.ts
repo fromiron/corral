@@ -1,14 +1,12 @@
-import {
-  type CreateRunRequest,
-  type ModelChoice,
-  type PermissionMode,
-  type PlaybookPreference,
-  type RunReference,
-  TERMINAL_EXECUTION_STATUSES,
+import type {
+  CreateRunRequest,
+  ModelChoice,
+  PermissionMode,
+  RunReference,
 } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import { takesInstruction } from '@corral/react';
 import type { StudioServices } from './services.tsx';
+import { mainReceiver } from './workbench/composerIntent.ts';
 import { sessionRunMode } from './workbench/modelChoice.ts';
 
 export const newCommandId = () => `cmd_${globalThis.crypto.randomUUID()}`;
@@ -21,43 +19,32 @@ export function conversationRequest(
     commandId: string;
     brief: string;
     choice: ModelChoice;
-    playbook?: PlaybookPreference;
     throughRunId?: string;
     permissionMode?: PermissionMode;
     references?: RunReference[];
   },
 ): CreateRunRequest {
-  const { throughRunId, playbook, ...request } = input;
-  const { reviewer, ...selection } = playbook ?? {};
+  const { throughRunId, ...request } = input;
   return {
     schemaVersion: '0.1',
     ...request,
-    ...('kind' in selection ? { playbook: selection } : {}),
-    ...(reviewer ? { reviewer } : {}),
     sessionId: session.sessionId,
     mode: sessionRunMode(services.mode, services.live),
     ...(throughRunId ? { conversation: { throughRunId } } : {}),
   };
 }
 
-export async function steerTargets(
-  services: Pick<StudioServices, 'transport'>,
-  runId: string,
-): Promise<{ id: string; label: string }[]> {
+export async function steerReceiver(services: Pick<StudioServices, 'transport'>, runId: string) {
   const { projection } = await services.transport.getSnapshot(runId);
-  return projection.executionOrder.flatMap((id) => {
-    const e = projection.executions[id];
-    if (!takesInstruction(e) || TERMINAL_EXECUTION_STATUSES.has(e.status)) return [];
-    return [{ id, label: `${e.name} · ${id}` }];
-  });
+  return mainReceiver(projection);
 }
 
-/** Sends an instruction through Reins; the receipt says whether it was taken. */
 export async function steer(
   services: Pick<StudioServices, 'transport'>,
   runId: string,
   executionId: string,
   text: string,
+  interruptible: boolean,
 ): Promise<{ sent: boolean; detail: string | null; commandId: string }> {
   const commandId = newCommandId();
   const receipt = await services.transport.sendCommand({
@@ -65,7 +52,11 @@ export async function steer(
     commandId,
     runId,
     type: 'steer',
-    payload: { targetExecutionId: executionId, text, delivery: 'next_request' },
+    payload: {
+      targetExecutionId: executionId,
+      text,
+      delivery: interruptible ? 'interrupt' : 'next_request',
+    },
   });
   return { sent: !receipt.error, detail: receipt.error?.message ?? null, commandId };
 }

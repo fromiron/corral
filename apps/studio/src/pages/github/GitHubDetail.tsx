@@ -31,9 +31,6 @@ function prepareDraft(id: string, attachment: TextAttachment) {
   if (hasComposerDraftHistory(id)) return false;
   writeComposerDraft(id, {
     text: '',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
     attachments: [attachment],
   });

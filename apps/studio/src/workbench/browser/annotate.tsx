@@ -228,7 +228,7 @@ function noteIn(notes: OpenNotes, tabId: string, noteId: string) {
 /** A submit's `extra`, as the overlay says how it was asked for. */
 function submitExtra(extra: unknown): AnnotateSubmitExtra {
   const value = (extra && typeof extra === 'object' ? extra : {}) as Record<string, unknown>;
-  const via = ['send', 'interrupt', 'queue', 'button'].includes(value.via as string)
+  const via = ['send', 'queue', 'button'].includes(value.via as string)
     ? (value.via as AnnotateSubmitExtra['via'])
     : 'send';
   return { via };

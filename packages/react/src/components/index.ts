@@ -11,14 +11,12 @@ export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';
 export {
   ActivityBar,
-  type ActivityBarControls,
   type ActivityBarLine,
   type ActivityBarProps,
   type ActivityBarRole,
   type ActivityState,
   type ActivityTarget,
 } from './ActivityBar.tsx';
-export { AdviceSummary, AdviceText } from './AdviceLine.tsx';
 export {
   AnnotationContents,
   type AnnotationContentsProps,
@@ -188,8 +186,6 @@ export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
 export { chipClass } from './chip.ts';
 export { EmptyView, type EmptyViewAction } from './EmptyView.tsx';
-export { CancelExecutionButton } from './ExecutionCancel.tsx';
-export { ExecutionSteering, type ExecutionSteeringProps } from './ExecutionSteering.tsx';
 export {
   ExecutionToolGroup,
   ExecutionTranscript,
@@ -232,7 +228,6 @@ export {
 export { QuestionsPanel } from './QuestionsPanel.tsx';
 export { ReasoningSelect } from './ReasoningSelect.tsx';
 export { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
-export { ReinsPanel, type SteerTarget } from './ReinsPanel.tsx';
 export {
   clipToCodePoints,
   RequestAreaContext,
@@ -241,7 +236,6 @@ export {
   RequestRunContext,
 } from './RequestCard.tsx';
 export { ExternalTurns } from './RequestInputs.tsx';
-export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
 export {
   type ComparedRun,
@@ -268,7 +262,6 @@ export {
 export { nextResponseTarget } from './responseFocus.ts';
 export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
-export { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
 export { SidebarSearchField } from './sidebar-app/search-field.tsx';
 export {

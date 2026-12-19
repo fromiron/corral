@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import {
+  HttpSseTransport,
+  ProjectAutomationApi,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
 import {
   CommandError,
   DEFAULT_PR_BODY_SETTINGS,
@@ -343,7 +348,8 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   );
   assert(recording.runId);
   const captured = await workspaces.proofBrief(sessionId);
-  const exported = await workspaces.exportRunArchive(recording.runId);
+  const exported = await new HttpSseTransport(options).exportRun(recording.runId);
+  if (exported.visibility !== 'public') throw new Error('Expected a redacted public record');
   expect(exported.proofBrief).toMatchObject({
     headTree: captured.headTree,
     baseTree: captured.baseTree,

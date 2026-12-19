@@ -106,6 +106,7 @@ async function serve(
   agentReply: AgentReply,
   meetingScores: readonly number[] | null,
   providers: ProviderTestOptions,
+  investigations: boolean,
   port = 0,
 ) {
   if (!existsSync(join(STUDIO, 'index.html'))) {
@@ -145,6 +146,7 @@ async function serve(
     ...(fake ? { live: fake.live } : {}),
     ...(meetingScores ? { localIntelligence: scriptedLocalAi(meetingScores) } : {}),
     agents: new ScriptedAgentAdapter({
+      collaborate: investigations,
       turns: 2,
       beforeReply:
         (typeof agentReply === 'object' && agentReply?.beforeReply) ||
@@ -193,6 +195,7 @@ export function watchErrors(page: Page): string[] {
 
 export const test = base.extend<{
   replyDelayMs: number;
+  investigations: boolean;
   streamTokensPerSecond: number;
   live: boolean;
   codexLogin: boolean;
@@ -205,6 +208,7 @@ export const test = base.extend<{
   corral: Harness;
 }>({
   replyDelayMs: [50, { option: true }],
+  investigations: [false, { option: true }],
   streamTokensPerSecond: [0, { option: true }],
   live: [false, { option: true }],
   /** Lay a Codex CLI login for the fake OpenAI to borrow. */
@@ -229,6 +233,7 @@ export const test = base.extend<{
       imageInput,
       compatibleEndpoint,
       agentReply,
+      investigations,
       meetingScores,
       providerOptions,
     },
@@ -261,6 +266,7 @@ export const test = base.extend<{
       agentReply,
       meetingScores,
       providers,
+      investigations,
     );
     const harness: Harness = {
       get server() {
@@ -291,6 +297,7 @@ export const test = base.extend<{
           agentReply,
           meetingScores,
           providers,
+          investigations,
           port,
         );
       },

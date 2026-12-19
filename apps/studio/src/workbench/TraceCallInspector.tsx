@@ -100,7 +100,6 @@ function Fact({ name, value }: { name: string; value: ReactNode }) {
 export function TraceCallInspector({
   call,
   trace,
-  onSteer,
   projection,
   events,
   snapshot,
@@ -112,7 +111,6 @@ export function TraceCallInspector({
 }: {
   call: TraceCall;
   trace: RunTrace | null;
-  onSteer?: (() => void) | undefined;
   projection: RunProjection;
   events: readonly RunEvent[];
   snapshot: RunSnapshot;
@@ -123,7 +121,6 @@ export function TraceCallInspector({
   changes: EvidenceAction | null;
 }) {
   const t = useTranslations('RunSummary');
-  const m = useTranslations('RunMonitor');
   const artifact = useTranslations('Artifact');
   const outputLink = useTranslations('Composer.workPlace');
   const tools = useTranslations('Transcript.tools');
@@ -327,11 +324,6 @@ export function TraceCallInspector({
         </section>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {onSteer ? (
-          <Button variant="primary" onClick={onSteer}>
-            {m('steer')}
-          </Button>
-        ) : null}
         <Button variant="secondary" onClick={onOpenExecution}>
           {t('call.openExecution')}
         </Button>

@@ -6,4 +6,4 @@
 
 `technical-2.mmd`: Run의 주요 상태 전이. crash→interrupted는 본문 규칙에 별도 설명.
 
-`reins.mmd`: 지시 접수와 실제 요청 전달, 산출물 연결을 구별하는 시퀀스.
+`steering.mmd`: 지시 접수와 실제 요청 전달, 산출물 연결을 구별하는 시퀀스.

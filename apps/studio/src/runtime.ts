@@ -132,7 +132,6 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getSessio
     getMeetingAnswer: (...args) => request('getMeetingAnswer', args),
     listRuns: () => request('listRuns', []),
     getRunSnapshot: (...args) => request('getRunSnapshot', args),
-    getRunStats: (...args) => request('getRunStats', args),
     subscribe(runId, afterSeq, handlers) {
       const id = ++nextId;
       if (failure) {

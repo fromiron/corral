@@ -89,15 +89,8 @@ describe('Korean messages (UX-A5)', () => {
     );
   });
 
-  it('names each built-in playbook and its selection controls in both languages', () => {
-    const keys = [
-      'Playbooks.names.fix-bug',
-      'Playbooks.names.review-changes',
-      'Playbooks.names.investigate',
-      'Playbooks.pin',
-      'Playbooks.skip',
-      'Playbooks.missing',
-    ];
+  it('names the on-demand tools in both languages', () => {
+    const keys = ['Turn.tool.ask_advisor', 'Turn.tool.update_plan', 'Turn.tool.spawn_subagents'];
     expect(keys.filter((key) => !enLeaves.has(key))).toEqual([]);
     expect(keys.filter((key) => !koLeaves.has(key))).toEqual([]);
   });

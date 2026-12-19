@@ -1,4 +1,3 @@
-import type { PlaybookRef, PlaybookSnapshot } from '@corral/contracts';
 import type { RunSnapshot, RunSummary, WorkSession } from '@corral/core';
 
 export interface RunIdentity {
@@ -22,7 +21,6 @@ export function runIdentity(
   sessions: readonly WorkSession[],
   snapshot?: RunSnapshot | null,
   includeRequest = true,
-  playbookName?: (book: PlaybookRef | PlaybookSnapshot) => string,
 ): RunIdentity {
   const session = sessionFor(run, sessions);
   const siblings = run.sessionId
@@ -31,18 +29,13 @@ export function runIdentity(
         .toReversed()
         .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
     : [];
-  const book = snapshot?.playbook ?? run.playbook;
   const number = siblings.findIndex((item) => item.runId === run.runId) + 1;
   return {
     name:
       (includeRequest
         ? (summary(requestFor(run, session)?.text) ??
           summary(snapshot?.authoredRequest ?? snapshot?.input.brief))
-        : summary(session?.title)) ??
-      (book
-        ? summary(playbookName?.(book) ?? snapshot?.playbook?.content.name ?? book.id)
-        : null) ??
-      summary(session?.title),
+        : summary(session?.title)) ?? summary(session?.title),
     sessionName: summary(session?.title),
     number: number || null,
   };
@@ -69,7 +62,6 @@ export async function loadRunIdentities(
   sessions: readonly WorkSession[],
   getSnapshot: (runId: string) => Promise<RunSnapshot | null>,
   includeRequest = true,
-  playbookName?: (book: PlaybookRef | PlaybookSnapshot) => string,
 ): Promise<Record<string, RunIdentity>> {
   return Object.fromEntries(
     await Promise.all(
@@ -79,7 +71,7 @@ export async function loadRunIdentities(
           ? summary(requestFor(run, session)?.text)
           : summary(session?.title);
         const snapshot = knownName ? null : await getSnapshot(run.runId).catch(() => null);
-        return [run.runId, runIdentity(run, all, sessions, snapshot, includeRequest, playbookName)];
+        return [run.runId, runIdentity(run, all, sessions, snapshot, includeRequest)];
       }),
     ),
   );

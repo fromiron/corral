@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { RestorePointUnavailable } from './checkpoints.ts';
-import { AdviceCriterionId, AdviceSeverity, CancelScope, StartFrom } from './commands.ts';
+import { CancelScope, StartFrom } from './commands.ts';
 import { ExecutionPurpose, InputSource, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
 import {
@@ -383,8 +383,8 @@ export const OutputFinalized = event(
   }),
 );
 
-// ── Reins ────────────────────────────────────────────────────────────────────
-export const DirectiveOrigin = z.enum(['user', 'advice', 'corral']);
+// ── Steering ────────────────────────────────────────────────────────────────────
+export const DirectiveOrigin = z.enum(['user', 'corral']);
 export type DirectiveOrigin = z.infer<typeof DirectiveOrigin>;
 export const DirectiveAccepted = event(
   'directive.accepted',
@@ -394,7 +394,6 @@ export const DirectiveAccepted = event(
     text: z.string().min(1).max(12000),
     /** The delivery actually used: an interrupt the target cannot take is next_request. */
     delivery: z.enum(['next_request', 'interrupt']),
-    /** Who made it: the person or an accepted advice (features/reins.md). */
     origin: DirectiveOrigin,
     queueEntry: QueuedDirectiveSource.optional(),
     attachments: TextAttachments.optional(),
@@ -430,44 +429,6 @@ export const DirectiveUndelivered = event(
     directiveId: Identifier,
     status: z.enum(['not_delivered', 'expired', 'delivery_unknown']),
     reason: z.string().min(1),
-  }),
-);
-const AdmittedAdvice = {
-  adviceId: Identifier,
-  observerExecutionId: Identifier,
-  targetExecutionId: Identifier,
-  severity: AdviceSeverity,
-  criterion: z
-    .strictObject({ criterionId: AdviceCriterionId, criteriaVersionId: Identifier })
-    .optional(),
-};
-/**
- * A delivered advice's text is in its `advice` directive; a preserved one (its target had ended)
- * is kept for the person in `note`, with no directive.
- */
-export const AdviceAdmitted = event(
-  'advice.admitted',
-  z.discriminatedUnion('delivery', [
-    z.strictObject({
-      ...AdmittedAdvice,
-      delivery: z.enum(['next_request', 'interrupt']),
-      directiveId: Identifier,
-    }),
-    z.strictObject({
-      ...AdmittedAdvice,
-      delivery: z.literal('preserve'),
-      note: z.string().min(1).max(1000),
-    }),
-  ]),
-);
-/** A gatekept advice. It never carries the advice's text. */
-export const AdviceSuppressed = event(
-  'advice.suppressed',
-  z.strictObject({
-    observerExecutionId: Identifier,
-    targetExecutionId: Identifier,
-    severity: AdviceSeverity,
-    reason: z.enum(['noise', 'duplicate', 'over_budget', 'target_terminal']),
   }),
 );
 export const PatchCommitted = event(
@@ -972,8 +933,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   DirectiveRequeued,
   DirectiveDispatched,
   DirectiveUndelivered,
-  AdviceAdmitted,
-  AdviceSuppressed,
   PatchCommitted,
   PatchActivated,
   EffectAdmitted,

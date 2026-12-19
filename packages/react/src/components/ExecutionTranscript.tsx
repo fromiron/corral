@@ -2,21 +2,13 @@ import { canReadArtifactBody } from '@corral/core';
 import { type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import {
-  type AdviceEntry,
-  type DeliveredAdvice,
-  deliveredAdvice,
-  unreadAdviceOf,
-  useAgentName,
-} from '../run/advisor.ts';
-import { criteriaVersions } from '../run/criteria.ts';
+import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
-import { AdviceBlock } from './AdviceLine.tsx';
 import { FailureNotice } from './FailureNotice.tsx';
 import {
   Accordion,
@@ -110,32 +102,6 @@ export function ExecutionTranscript({
         : canReadArtifactBody(current, ref, currentEvents)
           ? null
           : undefined;
-  const criteria = useMemo(() => criteriaVersions(projection, snapshot), [projection, snapshot]);
-  const tm = useTranslations('Sessions.meta');
-  const ta = useTranslations('Advice');
-  // The advice this execution was given: delivered or on its way, by its directive, and what it
-  // never read, which its record keeps at its end (execution-monitor.md).
-  const delivered = useMemo(
-    () =>
-      new Map(
-        (projection ? deliveredAdvice(projection, executionId) : []).flatMap((item) => {
-          const directiveId = projection?.advice?.[item.adviceId]?.directiveId;
-          return directiveId ? [[directiveId, item] as const] : [];
-        }),
-      ),
-    [projection, executionId],
-  );
-  const unread = useMemo(
-    () =>
-      projection
-        ? unreadAdviceOf(projection).filter((item) => item.targetExecutionId === executionId)
-        : [],
-    [projection, executionId],
-  );
-  const adviserOf = (item: AdviceEntry) => {
-    const observer = projection?.executions[item.observerExecutionId];
-    return observer ? labelOf(observer.purpose) : item.observerExecutionId;
-  };
 
   // Follow new entries unless the reader scrolled up to look at something earlier.
   const box = useRef<HTMLDivElement>(null);
@@ -167,20 +133,7 @@ export function ExecutionTranscript({
         <p className="text-muted-foreground">{t('empty')}</p>
       ) : null}
       {groupTools(entries).map((entry) =>
-        !Array.isArray(entry) && entry.kind === 'advice' ? (
-          // An advice's line where it was accepted; one its target never read is at the end.
-          delivered.get(entry.directiveId) ? (
-            <AdviceBlock
-              key={`advice-${entry.seq}`}
-              runId={projection?.runId ?? ''}
-              items={[delivered.get(entry.directiveId) as DeliveredAdvice]}
-              name={adviserOf(delivered.get(entry.directiveId) as DeliveredAdvice)}
-              nameOf={adviserOf}
-              criteria={criteria}
-              status={tm((delivered.get(entry.directiveId) as DeliveredAdvice).state)}
-            />
-          ) : null
-        ) : Array.isArray(entry) ? (
+        Array.isArray(entry) ? (
           <ExecutionToolGroup
             key={`tools-${entry[0]?.seq}`}
             tools={entry}
@@ -205,22 +158,6 @@ export function ExecutionTranscript({
           />
         ),
       )}
-      {unread.length ? (
-        <AdviceBlock
-          runId={projection?.runId ?? ''}
-          items={unread}
-          name={
-            new Set(unread.map((item) => item.observerExecutionId)).size > 1
-              ? ta('advisors', {
-                  count: new Set(unread.map((item) => item.observerExecutionId)).size,
-                })
-              : adviserOf(unread[0] as AdviceEntry)
-          }
-          nameOf={adviserOf}
-          criteria={criteria}
-          unread
-        />
-      ) : null}
     </div>
   );
 }
@@ -479,9 +416,6 @@ function Entry({
           <p className="text-muted-foreground">{t(`instruction.${entry.status}`)}</p>
         </ChatMessage>
       );
-    case 'advice':
-      // An advisor's advice is not the person's message; its own line is drawn with advice.
-      return null;
     case 'note':
       return <p className="text-caption text-muted-foreground">{t('corralNote')}</p>;
     case 'request':

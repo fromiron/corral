@@ -1,4 +1,4 @@
-import type { AdviceSeverity, ReviewSubmission } from '@corral/contracts';
+import type { ReviewSubmission } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
 import { currentReview } from './results.ts';
 
@@ -22,15 +22,6 @@ export interface BoardIssue {
   criterionId: string;
 }
 
-export interface BoardAdvice {
-  adviceId: string;
-  observerExecutionId: string;
-  targetExecutionId: string;
-  severity: AdviceSeverity;
-  text: string;
-  criterionId: string;
-}
-
 export interface HandoffCriteria {
   sourceSessionId: string;
   sourceTitle?: string | undefined;
@@ -39,9 +30,8 @@ export interface HandoffCriteria {
 }
 
 export interface CriteriaBoard {
-  lines: { no: number; text: string; issues: BoardIssue[]; advice: BoardAdvice[] }[];
+  lines: { no: number; text: string; issues: BoardIssue[] }[];
   outside: BoardIssue[];
-  outsideAdvice: BoardAdvice[];
   last: { artifactVersionId: string; verdict: string; round: number | null } | null;
   earlier: number;
   changed: boolean;
@@ -127,7 +117,6 @@ export function criteriaBoard(
     no: index + 1,
     text,
     issues: [] as BoardIssue[],
-    advice: [] as BoardAdvice[],
   }));
   const outside: BoardIssue[] = [];
   const last = currentReview(projection, submission);
@@ -145,28 +134,6 @@ export function criteriaBoard(
       (ref.kind === 'line' ? (lines[ref.no - 1]?.issues ?? outside) : outside).push(placed);
     }
   }
-  const outsideAdvice: BoardAdvice[] = [];
-  const given = Object.values(projection.advice ?? {}).sort(
-    (a, b) => a.acceptedSeq - b.acceptedSeq,
-  );
-  for (const item of given) {
-    if (item.criterion?.criteriaVersionId !== current.criteriaVersionId) continue;
-    const directive = item.directiveId ? projection.directives[item.directiveId] : undefined;
-    const text = directive ? (directive.status === 'rejected' ? null : directive.text) : item.note;
-    if (text === null) continue;
-    const ref = criterionRef(versions, current.criteriaVersionId, item.criterion.criterionId);
-    const placed: BoardAdvice = {
-      adviceId: item.adviceId,
-      observerExecutionId: item.observerExecutionId,
-      targetExecutionId: item.targetExecutionId,
-      severity: item.severity,
-      text,
-      criterionId: item.criterion.criterionId,
-    };
-    (ref.kind === 'line' ? (lines[ref.no - 1]?.advice ?? outsideAdvice) : outsideAdvice).push(
-      placed,
-    );
-  }
   const same =
     handoff?.criteria &&
     start &&
@@ -175,7 +142,6 @@ export function criteriaBoard(
   return {
     lines,
     outside,
-    outsideAdvice,
     last:
       last?.criteriaVersionId === current.criteriaVersionId
         ? {
@@ -187,7 +153,7 @@ export function criteriaBoard(
     earlier,
     changed: current.criteriaVersionId !== startId,
     pending: projection.currentCriteriaVersionId !== current.criteriaVersionId,
-    judged: snapshot.playbook?.content.independentReview === true,
+    judged: Boolean(snapshot.reviewer),
     decision:
       handoff && same
         ? {

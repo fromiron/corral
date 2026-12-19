@@ -18,16 +18,14 @@ const issue = (artifactVersionId: string, round: number, reason: string, criteri
 
 const board = (more: Partial<Board> = {}): Board => ({
   lines: [
-    { no: 1, text: 'Names its sources.', issues: [], advice: [] },
+    { no: 1, text: 'Names its sources.', issues: [] },
     {
       no: 2,
       text: 'Fits one page.',
       issues: [issue('rev_2', 2, 'Still two pages.', 'c2'), issue('rev_1', 1, 'Two pages.', 'c2')],
-      advice: [],
     },
   ],
   outside: [issue('rev_2', 2, 'Typos.', 'general')],
-  outsideAdvice: [],
   last: { artifactVersionId: 'rev_2', verdict: 'revise', round: 2 },
   earlier: 0,
   changed: false,
@@ -70,89 +68,6 @@ describe('CriteriaBoard', () => {
     expect(open).toHaveBeenCalledWith('rev_1');
   });
 
-  it('lists an advice under the criterion it named, by its adviser and severity, and opens its target', async () => {
-    const openAdvice = vi.fn();
-    const base = board();
-    render(
-      <IntlProvider locale="en" messages={messages}>
-        <CriteriaBoard
-          board={{
-            ...base,
-            lines: base.lines.map((line) =>
-              line.no === 1
-                ? {
-                    ...line,
-                    advice: [
-                      {
-                        adviceId: 'adv_1',
-                        observerExecutionId: 'exec_outrider',
-                        targetExecutionId: 'exec_writer',
-                        severity: 'concern' as const,
-                        text: 'The second source is a blog.\nSee the list.',
-                        criterionId: 'c1',
-                      },
-                    ],
-                  }
-                : line,
-            ),
-          }}
-          adviser={() => 'Advisor'}
-          onOpenAdvice={openAdvice}
-        />
-      </IntlProvider>,
-    );
-    const first = within(document.querySelector('[data-criterion="1"]') as HTMLElement);
-    await userEvent.click(
-      first.getByRole('button', { name: 'Advisor · Concern · The second source is a blog.' }),
-    );
-    expect(openAdvice).toHaveBeenCalledWith('exec_writer');
-  });
-
-  it('names an adviser once for several advice on one criterion, and opens to each', async () => {
-    const openAdvice = vi.fn();
-    const base = board();
-    const advice = (adviceId: string, severity: 'concern' | 'blocker', text: string) => ({
-      adviceId,
-      observerExecutionId: 'exec_outrider',
-      targetExecutionId: `exec_${adviceId}`,
-      severity,
-      text,
-      criterionId: 'c1',
-    });
-    render(
-      <IntlProvider locale="en" messages={messages}>
-        <CriteriaBoard
-          board={{
-            ...base,
-            lines: base.lines.map((line) =>
-              line.no === 1
-                ? {
-                    ...line,
-                    advice: [
-                      advice('adv_1', 'concern', 'A blog is no source.'),
-                      advice('adv_2', 'blocker', 'Stop: nothing is cited.'),
-                      advice('adv_3', 'concern', 'Still no source.'),
-                    ],
-                  }
-                : line,
-            ),
-          }}
-          adviser={() => 'Advisor'}
-          onOpenAdvice={openAdvice}
-        />
-      </IntlProvider>,
-    );
-    const first = within(document.querySelector('[data-criterion="1"]') as HTMLElement);
-    const group = first.getByRole('button', { name: 'Advisor · Blocker · 3 pieces of advice' });
-    expect(group).toHaveAttribute('aria-expanded', 'false');
-    expect(first.queryByRole('button', { name: /A blog is no source/ })).toBeNull();
-    await userEvent.click(group);
-    expect(group).toHaveAttribute('aria-expanded', 'true');
-    expect(first.getAllByText(/Advisor/)).toHaveLength(1);
-    await userEvent.click(first.getByRole('button', { name: 'Blocker · Stop: nothing is cited.' }));
-    expect(openAdvice).toHaveBeenCalledWith('exec_adv_2');
-  });
-
   it('says changed criteria wait for the next round while the board stays on the ones in force', () => {
     show(board({ pending: true }));
     expect(screen.getByText('Changed criteria apply from the next round')).toBeVisible();
@@ -164,7 +79,7 @@ describe('CriteriaBoard', () => {
         judged: false,
         last: null,
         outside: [],
-        lines: [{ no: 1, text: 'A', issues: [], advice: [] }],
+        lines: [{ no: 1, text: 'A', issues: [] }],
       }),
     );
     expect(screen.getByText('No review was requested for these criteria.')).toBeVisible();

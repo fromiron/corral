@@ -68,7 +68,6 @@ export function Timeline({
   const directives = useRunDisplay(session, (s) => s.projection?.directives);
   const context = {
     directiveOrigin: (directiveId: string) => directives?.[directiveId]?.origin,
-    advisor: (executionId: string) => executionViews?.[executionId]?.purpose === 'advisor',
   };
   const snapshot = useStore(session, (s) => s.snapshot);
   // A conversation's advisor is called "advisor", in the reader's language.

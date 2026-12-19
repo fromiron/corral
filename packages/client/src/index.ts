@@ -3068,9 +3068,6 @@ export class WorkspacesApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
-  exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
-    return this.send(`/runs/${encodeURIComponent(runId)}/export`);
-  }
   registerInteractiveCanvas(registration: {
     html: string;
   }): Promise<import('@corral/contracts').InteractiveCanvas> {
@@ -4153,12 +4150,6 @@ export class WorkspacesApi {
   }
   allInbox?(): Promise<NeedsYouItem[]> {
     return this.send('/inbox');
-  }
-  async executionOpened(runId: string, executionId: string): Promise<void> {
-    await this.send(
-      `/runs/${encodeURIComponent(runId)}/executions/${encodeURIComponent(executionId)}/opened`,
-      'POST',
-    );
   }
   /** Each unarchived session's latest recorded check, decision and applying; read only. */
   sessionEvidence(projectId: string): Promise<SessionEvidenceView[]> {

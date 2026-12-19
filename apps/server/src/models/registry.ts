@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   ContextMeter,
   type EndpointSpec,
@@ -18,7 +18,7 @@ import type {
   ReasoningCapabilities,
   ReasoningPolicy,
 } from '@corral/contracts';
-import { canonicalJson, ReviewDecision } from '@corral/contracts';
+import { AnswerReviewDecision, canonicalJson, ReviewDecision } from '@corral/contracts';
 import {
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
@@ -729,7 +729,7 @@ export class ModelRegistry implements ModelResolver {
       sessionId?: string;
       goalRunId?: string;
       pinned?: ModelProfileSnapshot;
-      review?: { runId: string; round: number };
+      review?: { runId: string; round: number; answer?: boolean };
       onDispatch?: () => (() => void) | null;
       maxTokens?: number;
     },
@@ -805,7 +805,10 @@ export class ModelRegistry implements ModelResolver {
                     name: 'submit_review',
                     description:
                       'Submit one verdict. Cite evidence IDs from this packet. Number criteria starting at 1.',
-                    parameters: z.toJSONSchema(ReviewDecision, { target: 'draft-7' }),
+                    parameters: z.toJSONSchema(
+                      review.answer ? AnswerReviewDecision : ReviewDecision,
+                      { target: 'draft-7' },
+                    ),
                   },
                 ],
               }

@@ -221,7 +221,6 @@ async function show(
               live={live}
               onOpenArtifact={vi.fn()}
               endActions={endActions}
-              runLine={<button type="button">Run #1</button>}
               {...props}
             />,
           )}
@@ -259,10 +258,10 @@ it('keeps the same parts from before the record is read to the working run', asy
   const f = await show(null);
   expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
   // The run's number keeps its place in the head while the record loads.
-  expect(part(f.container, 'head')?.textContent).toContain('Run #1');
+  expect(part(f.container, 'head')?.textContent).not.toContain('Run #1');
   await f.set(running());
   expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
-  expect(part(f.container, 'head')?.textContent).toContain('Run #1');
+  expect(part(f.container, 'head')?.textContent).not.toContain('Run #1');
 });
 
 it('marks its head as the run’s place before its record is read, once, as after', async () => {
@@ -678,22 +677,12 @@ it('the one answer’s icon actions sit in the tail, after its values', async ()
   expect(
     actions?.querySelector(`button[aria-label="${messages.MessageBody.copyMessage}"]`),
   ).not.toBeNull();
-  expect(actions?.querySelector(`a[aria-label="${messages.Results.openResults}"]`)).not.toBeNull();
+  expect(actions?.querySelector('a[href*="results"]')).toBeNull();
+  expect(actions?.querySelector(`a[aria-label="${messages.Results.openResults}"]`)).toBeNull();
   expect(
     f.container.querySelector('[data-testid="chat-result"] [data-testid="turn-actions"]'),
   ).toBeNull();
   expect(f.container.querySelectorAll('[data-testid="turn-actions"]')).toHaveLength(1);
-});
-
-it('the answer’s result link wears the document mark, not the mark that opens the run record', async () => {
-  const f = await show(answered(running()));
-  const link = part(f.container, 'tail')?.querySelector<HTMLAnchorElement>(
-    `a[aria-label="${messages.Results.openResults}"]`,
-  );
-  expect(link).not.toBeNull();
-  const mark = link?.querySelector('svg')?.getAttribute('class') ?? '';
-  expect(mark).toMatch(/\blucide-file-text\b/);
-  expect(mark).not.toMatch(/\blucide-panel-right\b/);
 });
 
 it('an interrupted output’s copy sits in the tail', async () => {
@@ -1539,31 +1528,18 @@ it('keeps five lines and one more for the rest on a folded finished turn read wi
     );
 });
 
-it('a working delegation’s line ends with Cancel, outside its link: one press sends that execution’s cancel and asks nothing', async () => {
+it('opens a delegation for inspection without a separate stop command', async () => {
   const projection = running();
   delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1' });
   delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2', status: 'succeeded' });
   const f = await show(projection);
-  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
-  act(() => fixture.store?.setState({ sendCommand }));
   const [first, second] = delegationLines(f.container);
   const cancel = first?.querySelector<HTMLButtonElement>(
     'button[aria-label="Cancel: Helper · Sources for part 1"]',
   );
-  expect(cancel).toBeTruthy();
-  expect(cancel?.closest('a')).toBeNull();
+  expect(cancel).toBeNull();
+  expect(first?.querySelector('a')).not.toBeNull();
   expect(second?.querySelector('button')).toBeNull();
-  await act(async () => cancel?.click());
-  await act(async () => cancel?.click());
-  expect(sendCommand).toHaveBeenCalledTimes(1);
-  expect(sendCommand).toHaveBeenCalledWith({
-    type: 'cancel',
-    payload: {
-      scope: { kind: 'execution', executionId: 'd1' },
-      reason: 'User cancelled the selected execution',
-    },
-  });
-  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
 });
 
 it('a line the person cancelled writes Cancelling and then Cancelled at its end; a run stopped as a whole writes neither', async () => {
@@ -1782,7 +1758,7 @@ it('summarizes the completed work and opens Trace for this specific run without 
   const trace = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(
     (b) => b.textContent === 'Trace',
   );
-  expect(head?.textContent).toContain('Run #1');
+  expect(head?.textContent).not.toContain('Run #1');
   expect(trace).toHaveLength(1);
   await act(async () => trace[0]?.click());
   expect(onPanel).toHaveBeenCalledWith('run', { run: RUN, trace: true });

@@ -686,6 +686,10 @@
       "items": {
         "type": "object",
         "properties": {
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          },
           "attemptId": {
             "type": "string",
             "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -980,6 +984,11 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "suggestedAnswer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24000
           },
           "reason": {
             "type": "string"

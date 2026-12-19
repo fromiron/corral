@@ -80,7 +80,7 @@ function renderTree(
   titled = true,
   locale: 'en' | 'ko' = 'en',
 ) {
-  const onSteer = vi.fn();
+  const onInspect = vi.fn();
   const session = sessionStore({
     runId: 'run_tree',
     snapshot: runSnapshot(),
@@ -90,13 +90,13 @@ function renderTree(
     <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
       <ExecutionTree
         session={session}
-        onSteer={onSteer}
+        onInspect={onInspect}
         selectedExecutionId={selectedExecutionId}
         titled={titled}
       />
     </IntlProvider>,
   );
-  return onSteer;
+  return onInspect;
 }
 
 /** The list item of an execution's card: the card, and the cards under it. */
@@ -119,11 +119,11 @@ describe('execution card tree', () => {
   });
 
   it('selecting a card chooses that execution and marks it selected', () => {
-    const onSteer = renderTree('exec_retry');
+    const onInspect = renderTree('exec_retry');
     expect(document.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
     expect(itemOf('exec_retry')).toHaveAttribute('aria-current', 'true');
     fireEvent.click(screen.getByRole('button', { name: /^writer · exec_first/ }));
-    expect(onSteer).toHaveBeenCalledWith('exec_first');
+    expect(onInspect).toHaveBeenCalledWith('exec_first');
   });
 
   // The tree's count of working executions uses Presence's word for that state.
@@ -212,7 +212,7 @@ describe('execution card tree', () => {
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ExecutionTree session={session} onSteer={() => {}} />
+        <ExecutionTree session={session} onInspect={() => {}} />
       </IntlProvider>,
     );
     const sent = (id: string) =>
@@ -344,7 +344,7 @@ describe('delegated task names', () => {
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ExecutionTree session={session} onSteer={vi.fn()} />
+        <ExecutionTree session={session} onInspect={vi.fn()} />
       </IntlProvider>,
     );
     const labelled = within(screen.getByTestId('execution-exec_other')).getByText(name);

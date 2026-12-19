@@ -2,7 +2,6 @@ import type { ModelChoice } from '@corral/contracts';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
-import { usePlaybookText } from '../../../../apps/studio/src/workbench/playbook.ts';
 import { AdvisorControl } from '../../../../apps/studio/src/workbench/session/composer/AdvisorControl.tsx';
 import {
   ComposerCard,
@@ -12,7 +11,6 @@ import {
   AttachMenu,
   RequestTools,
 } from '../../../../apps/studio/src/workbench/session/composer/ComposerTools.tsx';
-import { usePlaybookPicker } from '../../../../apps/studio/src/workbench/session/composer/PlaybookPicker.tsx';
 import type { ProfileInfo } from '../../../../apps/studio/src/workbench/useModels.ts';
 import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widgets/OverviewWidgets.story-fixture.tsx';
 
@@ -44,31 +42,16 @@ const target: SendTarget = {
 function ToolLine({
   width,
   name,
-  playbook,
   policy,
 }: {
   width: number;
   name: string;
-  playbook?: string;
   policy?: 'accept_edits';
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState('');
   const [choice, setChoice] = useState<ModelChoice>({ modelProfile: 'first' });
   const profiles = profilesNamed(name);
-  const book = usePlaybookText().builtinChoices[0];
-  const picker = usePlaybookPicker({
-    draft:
-      playbook && book
-        ? { kind: 'draft', content: { ...book.content, name: playbook } }
-        : undefined,
-    pinned: null,
-    setDraft: fn(),
-    disabled: false,
-    returnTo: inputRef,
-    onChoose: fn(),
-    error: null,
-  });
   return (
     <OverviewStoryRouter>
       <div style={{ width }} data-testid="column">
@@ -82,12 +65,10 @@ function ToolLine({
           sendLabel="Send"
           target={target}
           menus={null}
-          above={picker.chip}
           attach={
             <AttachMenu
               onAddReference={fn()}
-              onPlaybook={picker.open}
-              playbookDisabled={false}
+              toolsDisabled={false}
               serverMode
               imagesDisabled={false}
               textDisabled={false}
@@ -223,14 +204,12 @@ export const ChosenPolicyKeepsItsName: Story = {
       lineEnd(canvasElement) + 0.5,
     );
     const canvas = within(canvasElement);
-    expect(canvas.queryByTestId('playbook-selection')).not.toBeInTheDocument();
     const attachments = canvas.getByRole('button', { name: 'Attachments' });
     attachments.focus();
     await userEvent.keyboard('{Enter}');
     const popup = within(canvasElement.ownerDocument.body);
-    const menuItem = await popup.findByRole('menuitem', { name: /Playbooks/ });
+    const menuItem = await popup.findByRole('menuitem', { name: /Reference a file/ });
     expect(menuItem).toBeVisible();
-    expect(menuItem).toHaveTextContent('/playbook');
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(menuItem).not.toBeInTheDocument());
     expect(attachments).toHaveFocus();
@@ -263,7 +242,7 @@ export const ShortNameShowsTheHint: Story = {
 };
 
 export const ChipCutToAStub: Story = {
-  args: { width: 282, policy: 'accept_edits', playbook: 'Release review' },
+  args: { width: 282, policy: 'accept_edits' },
   play: async ({ canvasElement }) => {
     const trigger = within(canvasElement).getByRole('button', { name: /^Model(: .+)?$/ });
     const permission = permissionSelect(canvasElement);
@@ -282,12 +261,9 @@ export const ChipCutToAStub: Story = {
   },
 };
 
-const PLAYBOOK =
-  'Release review for the October branch with independent checks and follow-up changes';
-
 // A 516px column gives the 464px left slot of a 632px conversation column in the app.
-export const LongPlaybookAndModelNames: Story = {
-  args: { width: 516, playbook: PLAYBOOK },
+export const LongModelName: Story = {
+  args: { width: 516 },
   play: async ({ canvasElement }) => {
     expect(window.matchMedia('(min-width: 40rem)').matches).toBe(true);
     const canvas = within(canvasElement);
@@ -306,14 +282,6 @@ export const LongPlaybookAndModelNames: Story = {
       permission.top + permission.height / 2,
     );
     expect(selects[selects.length - 1]?.contains(atPermission)).toBe(true);
-    const book = canvas.getByTestId('playbook-selection');
-    expect(book).toHaveAccessibleName(expect.stringContaining(PLAYBOOK));
-    const column = canvas.getByTestId('column').getBoundingClientRect();
-    expect(book.getBoundingClientRect().left).toBeGreaterThanOrEqual(column.left - 0.5);
-    expect(book.getBoundingClientRect().right).toBeLessThanOrEqual(column.right + 0.5);
-    expect(book.getBoundingClientRect().bottom).toBeLessThanOrEqual(permission.top);
-    const label = within(book).getByText(PLAYBOOK);
-    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
     // The model chip still shows its marks.
     const model = canvas.getByRole('button', { name: /^Model(: .+)?$/ }).getBoundingClientRect();
     expect(model.width).toBeGreaterThanOrEqual(56);

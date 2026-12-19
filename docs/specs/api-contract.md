@@ -41,7 +41,7 @@
 |---|---|---|
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사를 확인한다. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다. 각 문제는 입력 항목 `field`와 시작 거절과 같은 `code`, `message`, 선택적 `reason`을 갖는다. [조언 모델](features/advisor.md) 문제는 준비와 시작 모두 `reason: advisor_model`로 구별한다. |
 | GET /work-requests/:id | — | 요청 revision, 시작 조건, 회차별 Run, 남은 조건과 결과 |
-| GET /work-requests/:id/reviews | — | [종료 후 한 번 검토](llm-runtime.md#독립-검토)의 대상 요청과 기준 버전, 별도 시도 기록. 모델을 호출하지 않는다. |
+| GET /work-requests/:id/reviews | — | [종료 후 한 번 검토](llm-runtime.md#독립-검토)의 대상 요청과 기준 버전, 별도 시도 기록. 각 시도의 `operationId`로 응답을 놓친 요청과 대조한다. 모델을 호출하지 않는다. |
 | POST /work-requests/:id/reviews | `ReviewOnce` | 요청 revision과 대상 결과·기준 버전이 일치할 때 지정한 모델로 한 번 검토한다. 같은 작업 ID와 입력에는 기존 검토 기록을 반환한다. |
 | POST /work-requests/:id/reviews/cancel | `ReviewOnce` | 원래 요청과 결과, 기준, 검토 작업 ID를 대조한 뒤 [중지](llm-runtime.md#request-ownership-and-transport) |
 | POST /work-requests/:id/commands | 명령 ID, 요청과 최신 Run의 ID, 요청 revision, 동작. 채택과 반려는 승인 시도 ID와 대상 버전도 필요하다 | 일시정지·재개·중지·결과 채택·반려의 접수와 실제 처리를 구분한다. 같은 요청과 명령 ID로 같은 내용을 다시 보내면 처음 영수증을 돌려준다 |
@@ -54,7 +54,6 @@
 | GET /runs/:id/artifact-versions/:versionId | — | 현재 조회 가능한 본문은 `{text}`. 끝난 Run의 모델 응답과 도구 결과도 조회할 수 있는 ID다. 기록된 ID지만 본문 수명이 끝났거나 본문이 남지 않아 조회할 수 없으면 HTTP 200 `{text:null, bodyAvailable:false}`를 반환한다. 실행 중 발견한 참조가 조회 전에 해제돼도 정상적인 부재로 처리하며, 없는 Run·다른 Run·알 수 없는 ID는 404다 |
 | GET /runs/:id/runtime-checkpoints/:checkpointId/context | — | 그 체크포인트의 조립한 맥락을 읽기 전용으로 돌려준다: `{checkpointId, executionId, attemptNo, contextBytes, bodyAvailable:true, eventSeq, createdAt, context:{messages, role, criteria, protectedContext, sources?}}`. 본문이 해제됐으면 `{checkpointId, executionId, attemptNo, contextBytes, bodyAvailable:false}`. 없는 Run·체크포인트는 404 |
 | POST /runs/:id/commands | `packages/contracts/generated/command.schema.json` | accepted receipt 또는 4xx; HTTP202는 적용 완료가 아님 |
-| POST /runs/:id/executions/:executionId/opened | — | 204. 실행 행에서 사람이 조언을 읽은 시각을 기록한다. 결과 묶음의 personRead에 반영하며 모르는 실행 단위는 404다 |
 | GET /runs/:id/commands/:commandId | — | command 상태·관련 events·적용 scope |
 | GET /runs/:id/artifacts/:artifactId/versions/:version | — | 현재 보관 중인 본문·생성/읽기/지시/검토 경로. 해제된 본문은 조회 불가 |
 | GET /model-profiles | — | public profileId·지원 capability·keyConfigured, secret 없음 |
@@ -75,7 +74,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /health | — | `ok`, schemaVersion, version, backendSessionId, workspaceId(작업공간의 고정 ID), agents(`mock`), `pathEngine: {engine: 'fff'｜'builtIn', reason?: 'loadFailed'｜'noBinary'｜'indexCap'｜'callFailed'｜'timeBudget'}`([파일 경로 검색](features/file-search.md)), `sharedDevelopment`(이 host가 워크트리를 공유하는가: 로컬 host는 true, [공유 개발 모드](workbench.md#공유-개발-모드)). 읽기만 하며 secret·경로 없음 |
 | POST /session | `{token}` | 서버 실행 중 유효한 bootstrap token을 교환해 HttpOnly·SameSite=Strict 세션 cookie. 잘못된 token은 401 |
 | GET /session | — | 세션 cookie가 유효하면 `{ok:true,csrfToken}`. 모든 변경 요청은 `x-corral-csrf` 헤더로 이 값을 보낸다 |
-| GET /runs | — | 최신 실행부터 runId, status, requestId, round, startedAt, projectId(시작할 때의 프로젝트), sessionId. 완료 조건이나 대화 목표가 있는 마지막 회차에는 요청의 단계, 일시정지 여부, revision을 `work`로 보낸다. 결과 본문은 포함하지 않는다. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
+| GET /runs | — | 최신 실행부터 runId, status, requestId, round, startedAt, projectId(시작할 때의 프로젝트), sessionId. 완료 조건이나 대화 목표가 있는 마지막 회차에는 요청의 단계, 일시정지 여부, revision을 `work`로 보낸다. 해당 실행을 대상으로 끝난 일회 검토가 있으면 `manualReviewCount`를 포함한다. 결과와 검토 본문은 포함하지 않는다. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
 | GET /model-catalog | — | 내장 provider·엔드포인트와 모델 목록, provider별 연결 방법(`oauth`·`apiKey`). 엔드포인트의 모델은 `limits`(contextWindow·maxOutput·reasoning·imageInput 각각 `{value, source}`; source는 `config`·`known`·`response`·`catalog`·`default`)를 가진다. 자격 증명·상태 없음 |
 | GET /model-config | — | `modelProfiles`, `modelProviders`, `modelContextWindows`, `usingDefaults`, `revision`(설정 파일 내용 해시) |
 | PUT /model-config | revision, modelProfiles, modelProviders | 두 키만 교체해 저장·즉시 반영. 검사 실패 `SCHEMA_INVALID`(필드 이름만), 다른 revision `REVISION_CONFLICT` |
@@ -90,7 +89,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /sessions?view=navigation | — | 활성 프로젝트의 보관하지 않은 대화를 한 번에 조회한다. 제목·목적·고정·읽음·정리·위임 계층과 실행 대기 상태 등 탐색용 정보만 포함한다. 요청 본문·첨부·회의록·실행 인자는 제외한다. |
 | GET /sessions?view=inventory | — | 임시 보관함의 생존 확인과 실행 귀속을 위한 `{sessionId, projectId}[]`. 보관된 항목도 남기며 제거된 프로젝트와 아직 공개되지 않은 분기 초안은 두 목록 모두에서 제외한다. |
 | POST /sessions | `{operationId?, projectId, title, objective?, criteria?, autoTitle?, meeting?:MeetingConfig}` | 새 세션. 제목은 앞뒤 공백을 뺀 1~120자이고(`SESSION_TITLE_MAX`), 넘으면 400과 그 한도를 말하는 메시지다. `meeting`이 있으면 회의, 없으면 기존 work 세션이며 이후 종류 변환은 하지 않는다. 제목이 비면 목적 첫 줄. `autoTitle:true`는 표시용 임시 제목을 첫 저장된 next/queue 요청으로 한 번 확정하며 수동 제목 저장 시 해제한다. 기본 false로 기존 호출을 보존한다. `operationId`를 보내면 세션과 생성 결과를 함께 저장한다. 같은 키와 같은 생성 입력으로 재시도하면 같은 세션의 최신 상태를 돌려준다. 같은 키에 다른 입력을 쓰면 409, 이미 삭제한 세션이면 404로 거절한다. 키가 없으면 매번 새로 만든다. |
-| GET·PATCH /sessions/:id | `{title?, objective?, criteria?, choice?, pinned?, archived?, autoStart?, advisor?, expectedRevision}` | 세션 읽기·수정(revision 검사). `pinned`와 정리 상태는 [대화 정리](#대화-정리검색과-작업공간-조회) 규칙에 따라 함께 바뀐다. `autoStart`(기본 true)는 요청 전체가 끝나면 서버가 맨 앞 대기 요청을 시작할지다([대화 입력 흐름](features/composer-flow.md#대기-요청과-넘겨받기)). `advisor`는 `{modelProfile}` 또는 null이며 다음 요청부터 대화에 [Outrider](features/advisor.md)를 붙인다. `criteria`는 0~20줄(줄마다 1~200자)의 [세션 완료 기준](workbench.md#세션-완료-기준)이다. 빈 목록은 기준 없음이고, 회의 세션에 비어 있지 않은 기준을 주면 400이다. |
+| GET·PATCH /sessions/:id | `{title?, objective?, criteria?, choice?, pinned?, archived?, autoStart?, advisor?, expectedRevision}` | 세션 읽기·수정(revision 검사). `pinned`와 정리 상태는 [대화 정리](#대화-정리검색과-작업공간-조회) 규칙에 따라 함께 바뀐다. `autoStart`(기본 true)는 요청 전체가 끝나면 서버가 맨 앞 대기 요청을 시작할지다([대화 입력 흐름](features/composer-flow.md#대기-요청과-넘겨받기)). `advisor`는 `{modelProfile}` 또는 null이며 다음 요청부터 모델이 [어드바이저](features/advisor.md)를 호출할 수 있게 한다. `criteria`는 0~20줄(줄마다 1~200자)의 [세션 완료 기준](workbench.md#세션-완료-기준)이다. 빈 목록은 기준 없음이고, 회의 세션에 비어 있지 않은 기준을 주면 400이다. |
 | GET /sessions/:id/goals/:goalId · POST /sessions/:id/goal/commands | 이력 조회 또는 중지·지움 | [대화 목표](features/conversation-goal.md)의 머리·회차 기록·명령. 세션 조회에 goalRevision과 goal이 실리고, /runs의 명시적 goal 필드가 첫 회차를 시작한다. |
 | POST /sessions/:id/sub-sessions | `SubSessionRequest` `{commandId, title, delegationOrigin?}` | 그 세션의 워크트리에서 서브세션을 열고 201(같은 명령의 재전송은 200)과 `{sessionId}`를 돌려준다. 시작 상태·출처·멱등성은 [서브세션](features/sub-sessions.md#계약) |
 | POST /sessions/:id/compare-launch | `CompareLaunchRequest` `{commandId, prompt, mode, permissionMode?, references?}`와 `modelProfiles` 또는 `choices` | 같은 요청을 시작한 형제 서브세션의 결과 `{ sides }`. `modelProfiles`는 Pi 프로필 ID, `choices`는 ACP를 함께 선택할 수 있는 `AutoModelChoice`의 배열이다. 선택은 둘 이상이고 `sides`는 같은 순서다. 참조·시작·재전송은 [실행 비교](features/compare.md#계약)를 따른다. |
@@ -345,7 +344,7 @@ Worktree Git 상태의 `commitMessageModelReady`는 보관하지 않은 대화�
 
 receipt는 commandId, runId, status, acceptedSeq, target, requestedBoundary, relatedEventIds, error를 갖는다. status는 `accepted / queued / applied / rejected / superseded / expired / cancelled`다. 일부 target에만 적용하는 다중 대상 steer는 MVP에 제공하지 않아 부분 적용 모델을 미룬다.
 
-`steer` 명령의 payload는 `targetExecutionId`, `text`, `delivery`(`next_request` 또는 `interrupt`), 선택적 `attachments`(텍스트 첨부만)다. 대상의 어댑터가 끼어들기를 받지 못하거나 Coordinator가 그 실행 단위의 worker를 아직 넘겨받지 못했으면 Coordinator가 `next_request`로 낮추고 receipt의 `requestedBoundary`와 `directive.accepted`의 `delivery`에 실제 방식을 남긴다. 대상이 [Outrider](features/advisor.md)의 실행 단위이면 `CAPABILITY_DENIED`로 거절한다. `submit_advice` 명령은 Outrider 실행 단위의 `advise` 도구만 보내며 사람의 화면은 보내지 않는다([Outrider](features/advisor.md)). 사람이 보낸 `submit_advice`는 저장하지 않고 거절한다(HTTP 403). Outrider의 `submit_advice` receipt는 `advice`에 접수 결과(`admitted`와 `adviceId`·`delivery`) 또는 버린 이유(`suppressed`와 `reason`)를 싣는다. 버려진 조언의 receipt는 오류 없는 `rejected`다. 의미는 [실행 제어](features/reins.md)가 정한다.
+`steer` 명령의 payload는 `targetExecutionId`, `text`, `delivery`(`next_request` 또는 `interrupt`), 선택적 `attachments`(텍스트 첨부만)다. 대상의 어댑터가 끼어들기를 받지 못하거나 Coordinator가 그 실행 단위의 worker를 아직 넘겨받지 못했으면 Coordinator가 `next_request`로 낮추고 receipt의 `requestedBoundary`와 `directive.accepted`의 `delivery`에 실제 방식을 남긴다. [어드바이저](features/advisor.md)의 자문 실행을 대상으로 지정하면 `CAPABILITY_DENIED`로 거절한다. [메시지 전달 계약](features/steering.md)을 따른다.
 
 steer receipt의 applied는 입력 dispatch 확인을 의미한다. 품질 준수 여부는 review로 별도 표시한다. 설정 patch의 applied는 policy commit이며, 미래 execution이 실제 사용한 patch.activated와 구분한다.
 
@@ -408,13 +407,11 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `artifact.read` | requestedRef,resolvedVersionId,consumerExecutionId |
 | `approval.requested` | approvalId, kind, subjectVersions, criteriaVersion |
 | `approval.resolved` | decision, actor, subjectVersions. 허용 범위와 이미 기다리던 호출을 닫는 이유는 [도구 승인의 범위](#도구-승인의-범위)를 따른다. 취소·만료·시도 종료는 runtime actor와 cancelled/timeout/execution_ended를 남긴다 |
-| `directive.accepted` | directiveId,targetExecutionId,text,delivery(`next_request`·`interrupt`),origin(`user`·`advice`),attachments(선택, 텍스트 첨부 전체). 명령 ID는 envelope에 있다 |
+| `directive.accepted` | directiveId,targetExecutionId,text,delivery(`next_request`·`interrupt`),origin(`user`·`corral`),attachments(선택, 텍스트 첨부 전체). 명령 ID는 envelope에 있다 |
 | `directive.attached` | contextSnapshotId,modelCallId |
 | `directive.requeued` | directiveId,modelCallId,interruptDirectiveId. 미전송이 확인된 물리 요청에서 다음 요청으로 같은 지시를 넘긴다. 원래 접수와 시도는 보존된다 |
 | `directive.dispatched` | modelCallId,executionEpoch |
 | `directive.undelivered` | reason |
-| `advice.admitted` | adviceId,observerExecutionId,targetExecutionId,severity,delivery(`next_request`·`interrupt`·`preserve`),directiveId(전달될 때),note(`preserve`일 때의 조언 글),criterion(조언이 밝힌 기준 번호와 그때 읽은 기준 버전, 밝혔을 때만) |
-| `advice.suppressed` | observerExecutionId,targetExecutionId,severity,reason(`noise`·`duplicate`·`over_budget`·`target_terminal`). 조언의 글은 싣지 않는다 |
 | `context.compaction_changed` | executionId,attemptNo,phase,beforeHash,afterHash,modelCallIds,trigger(`manual`·`automatic`). 수동은 명령 ID를, 자동은 worker가 만든 식별자를 갖는다 |
 | `patch.committed` | patchId,scope,before,after,controlRevision |
 | `patch.activated` | patchId,executionId|iterationId |

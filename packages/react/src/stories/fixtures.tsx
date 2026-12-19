@@ -1,5 +1,5 @@
 import type { Receipt } from '@corral/contracts';
-import { builtinPlaybooks, emptyProjection, type RunProjection } from '@corral/core';
+import { emptyProjection, type RunProjection } from '@corral/core';
 import { createStore } from 'zustand/vanilla';
 import type { RunSessionState, RunSessionStore } from '../run/session.ts';
 
@@ -42,12 +42,9 @@ export function projectionWith(change: Partial<RunProjection>): RunProjection {
 }
 
 export function parallelInvestigation() {
-  const book = builtinPlaybooks().find((book) => book.id === 'investigate');
-  if (!book) throw new Error('Missing investigation playbook');
   return {
     brief: 'Investigate two cases separately and summarize the findings.',
     choice: { modelProfile: 'model-a' },
     mode: 'mock' as const,
-    playbook: { kind: 'draft' as const, content: { ...book.content, parallelInvestigation: true } },
   };
 }

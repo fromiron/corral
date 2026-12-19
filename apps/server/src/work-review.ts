@@ -1,4 +1,5 @@
 import {
+  AnswerReviewDecision,
   type ModelAttemptStore,
   type ModelProfileSnapshot,
   ReviewDecision,
@@ -74,6 +75,13 @@ export async function reviewOnce(
     if (signal.aborted) {
       record.status = 'cancelled';
       record.reason = 'user';
+    } else if (
+      record.status === 'submitted' &&
+      record.submission?.verdict !== 'inconclusive' &&
+      'suggestedAnswer' in result &&
+      result.suggestedAnswer
+    ) {
+      record.suggestedAnswer = result.suggestedAnswer;
     }
     return record;
   } finally {
@@ -223,6 +231,7 @@ async function assess(
       });
   }
   if (signal.aborted) return { reason: 'review_cancelled' };
+  const answer = !!oneTime && evidence.some((item) => item.kind === 'result');
   const response = await registry.requestOneText(
     {
       profileId: attempt.modelProfile,
@@ -230,8 +239,11 @@ async function assess(
       pinned,
       operationId: attemptId,
       sessionId,
-      review: { runId, round: work.round },
-      systemPrompt: prompt,
+      review: { runId, round: work.round, answer },
+      systemPrompt: answer
+        ? prompt +
+          ' If the answer needs improvement and the evidence supports a correction, also supply suggestedAnswer: a complete standalone replacement in the same language, addressed to the user. Omit this field if the original is satisfactory or the evidence is insufficient. Do not put a critique or a list of suggestions in it.'
+        : prompt,
       content: JSON.stringify({
         criteria,
         task: work.input.brief,
@@ -244,10 +256,15 @@ async function assess(
   );
   if (signal.reason === 'review_timeout') return { reason: 'review_timeout' };
   if (!response.ok) return { reason: signal.aborted ? 'review_cancelled' : response.code };
-  const decision = ReviewDecision.safeParse(response.reviewSubmission).data;
+  const parsed = answer
+    ? AnswerReviewDecision.safeParse(response.reviewSubmission).data
+    : undefined;
+  const { suggestedAnswer, ...correction } = parsed ?? {};
+  const decision = ReviewDecision.safeParse(answer ? correction : response.reviewSubmission).data;
   const ids = new Map(evidence.map((entry, i) => ['e' + (i + 1), entry.id]));
   const restore = (name: string) => ids.get(name);
   return {
+    suggestedAnswer,
     raw: decision && {
       ...decision,
       attemptId,

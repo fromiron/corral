@@ -341,7 +341,7 @@
     "heading": "What would you like to work on?",
     "placeholder": "Describe a task for this project.",
     "open": "Open in conversation",
-    "openHint": "Open the composer to attach files or choose a playbook before sending.",
+    "openHint": "Open the composer to attach files or edit your request.",
     "hold": "The request has changed or its destination is unavailable. Review the draft before sending.",
     "failed": "Could not open the conversation. Review the draft and try again.",
     "storage": "Could not move the draft. Your request is still here.",
@@ -520,131 +520,8 @@
       }
     },
     "snapshotUnavailable": "Run settings are unavailable. Status updates remain connected.",
-    "retrySnapshot": "Reload settings"
-  },
-  "Reins": {
-    "executionNumber": "Agent execution {number}",
-    "noTarget": "Start a run and choose an execution to give an instruction.",
-    "target": "Target",
-    "delivery": "Delivery",
-    "deliveryValue": "next model request",
-    "scope": "Scope",
-    "scopeValue": "this execution only",
-    "instruction": "Instruction",
-    "send": "Send",
-    "sending": "Sending…",
-    "history": "Instructions for this execution",
-    "noHistory": "No instructions yet.",
-    "deliveredNote": "Delivered means the instruction was included in a model request. It does not mean the model followed it.",
-    "receipt": {
-      "accepted": "Accepted",
-      "queued": "Waiting for the next model request",
-      "applied": "Included in a model request",
-      "rejected": "Rejected: {message}",
-      "superseded": "Superseded",
-      "expired": "Not delivered: the execution finished first",
-      "cancelled": "Not delivered: cancelled"
-    },
-    "finished": "This execution has finished. New instructions can no longer be delivered.",
-    "runControls": "Run controls",
-    "runScope": "Target: Run {runId} · Scope: the whole run",
-    "safeBoundary": "Pause closes new admissions, then waits for active requests and tools to settle. Resume keeps pending approvals.",
-    "pause": "Pause run",
-    "resume": "Resume run",
-    "cancelRun": "Stop the run",
-    "cancelRunQuestion": "Stop this run?",
-    "cancelRunExplain": "Stops all executions and their owned work. The stop is confirmed only after cleanup; remote processing and charges may continue.",
-    "confirmCancelRun": "Stop the run",
-    "keepRunning": "Keep running",
-    "receipts": "Command receipts",
-    "command": "Command",
-    "commands": {
-      "cancel": "Cancel",
-      "steer": "Instruction",
-      "compact_context": "Compaction",
-      "resolve_approval": "Approval decision",
-      "answer_user": "Answer",
-      "answer_extension_ui": "Extension answer",
-      "patch": "Settings change",
-      "set_breakpoints": "Pause before steps",
-      "submit_advice": "Advice"
-    },
-    "receiptUnconfirmed": "Receipt not confirmed. Check the run before retrying.",
-    "retrySameCommand": "Check receipt and retry safely",
-    "draftTargetChanged": "This draft belongs to {target}. Choose that execution or explicitly move the draft before sending.",
-    "useDraftHere": "Use draft for this execution",
-    "boundary": {
-      "immediate": "Boundary: future admissions immediately",
-      "next_request": "Boundary: next model request",
-      "next_activation": "Boundary: future activation",
-      "safe_boundary": "Boundary: after active work is settled"
-    },
-    "cancelExecution": "Cancel",
-    "cancelExecutionNamed": "Cancel: {name}",
-    "requestLink": "Request {request} · Snapshot {snapshot}",
-    "produced": "Produced: {versions}",
-    "cancelNotSent": "The stop has not been sent. Confirm below to stop this run.",
-    "steering": {
-      "pause": "Pause the run",
-      "resume": "Resume the run",
-      "now": "Interrupt",
-      "remove": "Remove “{text}”",
-      "steps": "Step {current} of {total}",
-      "instruction": "Give instruction",
-      "placeholder": "Give instruction…",
-      "send": "Send instruction",
-      "nextHint": "next request",
-      "interruptHint": "interrupt now",
-      "steered": "Instruction given",
-      "interrupted": "Interrupted",
-      "queuedAnnouncement": "Waiting for the next request: {text}",
-      "interruptAnnouncement": "Interrupting now: {text}"
-    }
-  },
-  "ReplayArchive": {
-    "title": "Replay",
-    "openFile": "Open a replay file",
-    "empty": "Open a run record exported from Corral.",
-    "sampleBadge": "Recorded sample",
-    "sampleTitle": "Meeting decision to Brief",
-    "sampleNote": "A scripted run recorded without a model. Not a live run.",
-    "sampleEntry": "Explore a recorded sample",
-    "position": "Event {seq} of {total}",
-    "slider": "Point in the record",
-    "previous": "Previous event",
-    "next": "Next event",
-    "steps": "Executions",
-    "step": "Execution {number}",
-    "results": "Results",
-    "noResults": "No results yet at this point.",
-    "version": "v{version}",
-    "result": "Execution {number} · v{version}",
-    "body": {
-      "cleared": "Body cleared",
-      "redacted": "Body not in this file"
-    },
-    "requests": "{count, plural, one {# model request} other {# model requests}}",
-    "forked": "Forked from an earlier run{round, select, none {} other { at round {round}}}",
-    "meeting": "Meeting decision",
-    "meetingLine": "Decision {hash} · {linked, plural, one {# criterion} other {# criteria}} linked · {leftOut} left out",
-    "proof": "Brief",
-    "verdict": {
-      "pass": "Latest review: pass",
-      "revise": "Latest review: revise",
-      "inconclusive": "Latest review: inconclusive",
-      "none": "No review yet"
-    },
-    "checks": "Checks: {newlyFailing} newly failing · {fixed} fixed · {unchanged} unchanged",
-    "criteria": "{count, plural, one {# criterion} other {# criteria}} · {findings, plural, one {# required finding} other {# required findings}}",
-    "captures": "{count, plural, =0 {No visual comparison} one {# visual comparison} other {# visual comparisons}}",
-    "export": "Export replay",
-    "exportFailed": "Couldn’t export this run.",
-    "errors": {
-      "unsupportedVersion": "This file uses replay format {version}, which this Corral can’t open.",
-      "private": "This is a private record. Replays open public records only.",
-      "invalid": "This file isn’t a Corral replay.",
-      "timelineOnly": "This file holds event names only, so there is nothing to step through."
-    }
+    "retrySnapshot": "Reload settings",
+    "conversation": "Conversation"
   },
   "Status": {
     "running": "Running",
@@ -681,8 +558,6 @@
     "readOnly": "Read-only",
     "startChat": "Start chat",
     "newConversation": "New conversation",
-    "newConversationMenu": "More ways to start a conversation",
-    "detailsFirst": "Set name, purpose and criteria first…",
     "pending": "{count, plural, one {# pending} other {# pending}}",
     "folder": {
       "loading": "Checking the source folder…",
@@ -1108,10 +983,11 @@
     "purpose": "Purpose"
   },
   "Demo": {
-    "title": "Try a playbook",
+    "title": "Start with a message",
     "simulation": "This demo uses a simulated model and an example workspace. Your files and model connections stay untouched.",
-    "example": "Choose Fix a bug to try a simulated login check. It fails once, then passes after one revision. You can edit the instructions from the result.",
-    "request": "Fix sign-in after logout and verify it with the login check."
+    "example": "Follow a request to fix a sign-in bug and see the changes and checks in the conversation.",
+    "request": "Fix sign-in after logout and verify it with the login check.",
+    "start": "Run example"
   },
   "RunCanvas": {
     "display": {
@@ -1168,7 +1044,6 @@
     },
     "request": "Request {no}",
     "withInstructions": "{count, plural, one {with your instruction} other {with # instructions}}",
-    "withAdvice": "{count, plural, one {with advice} other {with # pieces of advice}}",
     "corralNote": "Corral noted a repeated tool call",
     "effort": "Effort {level} · {provider}",
     "waiting": "Waiting for the model…",
@@ -1226,7 +1101,7 @@
     "runState": "Run is now {to, select, running {working} pausing {pausing} paused {paused} awaiting_user {waiting for you} cancelling {stopping} succeeded {completed} failed {failed} cancelled {cancelled} interrupted {interrupted} validating {starting} other {{to}}}",
     "runInterrupted": "Run interrupted",
     "executionCreated": "{node} started",
-    "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} watching {watching} other {{to}}}",
+    "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} other {{to}}}",
     "executionSettled": "{node} {outcome, select, succeeded {finished} failed {failed} cancelled {was cancelled} other {ended ({outcome})}}",
     "taskCreated": "Task for {node} created",
     "taskAssigned": "{node} took its task",
@@ -1269,13 +1144,7 @@
     "previewControlReturned": "Preview control returned to the agent",
     "previewControlEnded": "Human control ended when the preview closed",
     "outputFinalized": "Final output ready",
-    "adviceAdmitted": "<isolate>{advisor}</isolate> advised <isolate>{node}</isolate> ({severity, select, nit {Note} concern {Concern} blocker {Blocker} other {{severity}}}), {delivery, select, next_request {for its next request} interrupt {interrupting its response} preserve {kept on record} other {{delivery}}}",
-    "adviceSuppressed": "Advice from <isolate>{advisor}</isolate> dropped ({severity, select, nit {Note} concern {Concern} blocker {Blocker} other {{severity}}}): {reason, select, noise {nothing to act on} duplicate {already given} over_budget {too many in one review} target_terminal {the target had finished} other {{reason}}}",
-    "adviceDirectiveAccepted": "Advice for {node} was accepted",
     "corralDirectiveAccepted": "Corral sent {node} a note about a repeated tool call",
-    "adviceDirectiveAttached": "Advice was attached to a request",
-    "adviceDirectiveDispatched": "Advice was sent",
-    "adviceDirectiveUndelivered": "Advice was not delivered ({status})",
     "corralDirectiveAttached": "Corral's note was attached to a request",
     "corralDirectiveDispatched": "Corral's note was sent",
     "corralDirectiveUndelivered": "Corral's note was not delivered ({status})",
@@ -1314,7 +1183,6 @@
     "none": "No matching commands.",
     "openRun": "Open run {runId}",
     "goDemo": "Open the public demo",
-    "goReplay": "Open a replay file",
     "goModels": "Go to model settings",
     "shortcuts": "Keyboard shortcuts",
     "button": "Commands and global search",
@@ -1409,8 +1277,6 @@
       "session": "Conversations and runs",
       "composer": "Request input"
     },
-    "interrupt": "Interrupt the running response with a request",
-    "joinRun": "Join the current run without interrupting",
     "queueNext": "Send a request for after the run"
   },
   "Compare": {
@@ -1490,10 +1356,8 @@
     },
     "fromTo": "{field}: {before} → {after}",
     "field": {
-      "instructions": "Playbook instructions",
       "model": "model",
       "reasoning": "reasoning",
-      "playbook": "Playbook",
       "prompt": "Agent instructions",
       "criteria": "Criteria",
       "checks": "Checks",
@@ -1674,9 +1538,6 @@
     "notFound": "This conversation is no longer available.",
     "heading": "Conversations",
     "new": "New conversation",
-    "titleLabel": "Title (optional)",
-    "nameLabel": "Name",
-    "objectiveLabel": "Purpose",
     "create": "Start conversation",
     "search": "Project conversation search",
     "pinned": "Pinned",
@@ -1719,7 +1580,7 @@
     "intent": {
       "next": "New request",
       "queue": "Next request, after the current run",
-      "steer": "Join the running run",
+      "steer": "Message during work",
       "explain": "Question about the result"
     },
     "intentHint": {
@@ -1846,11 +1707,11 @@
     },
     "neededNow": "Needed now",
     "meta": {
-      "waiting": "Waiting to join · read at the next step",
+      "waiting": "Waiting for the next step",
       "afterDecision": "Read after the decision",
       "delivering": "Delivering",
       "read": "Read",
-      "interrupted": "Interrupted · delivered by cutting the reply",
+      "interrupted": "Delivered during work",
       "carriedWaiting": "Ended first · waiting as the next request",
       "carriedStarted": "Ended first · started as a new request",
       "resentStarted": "Resent after the usage limit reset",
@@ -1869,7 +1730,8 @@
     "subSession": "Sub-session",
     "unread": "Unread",
     "cancelStart": "Cancel request",
-    "modelNotReady": "{model} is not connected"
+    "modelNotReady": "{model} is not connected",
+    "replyLabel": "Assistant reply"
   },
   "Files": {
     "folderHeading": "Project source folder",
@@ -2476,10 +2338,6 @@
     "resultUnavailable": "This result could not be read.",
     "retryResult": "Try again",
     "moreResults": "Show {count} earlier runs",
-    "followUp": "When a run is active",
-    "followUpJoin": "Join current run",
-    "followUpQueue": "Queue for next run",
-    "followUpHint": "For new drafts. Join {join} · Queue {queue} · Interrupt {interrupt}",
     "sendKey": "Send with",
     "sendEnter": "Enter",
     "sendModEnter": "Ctrl/⌘ + Enter",
@@ -2525,8 +2383,8 @@
   },
   "Composer": {
     "branchInputsUnavailable": "Some inputs are unavailable.",
-    "joinTargetChecking": "Checking the run you were joining…",
-    "joinTargetChanged": "The run you were joining is no longer the current run.",
+    "joinTargetChecking": "Checking whether the work is still active…",
+    "joinTargetChanged": "The work you were responding to has ended.",
     "sendJoinAsNew": "Send as new request",
     "advisor": {
       "name": "Advisor",
@@ -2545,9 +2403,6 @@
     "destination": {
       "next": "Send to: new run in this conversation · new request",
       "queue": "Send to: after the current run in this conversation · next request",
-      "steer": "Send to: Run #{number} · {name} · Join",
-      "interrupt": "Send to: Run #{number} · {name} · Interrupt",
-      "steerUnavailable": "Join {name} · target unavailable",
       "explain": "Send to: new run about the latest result · question"
     },
     "modelPicker": {
@@ -2603,12 +2458,8 @@
     "focus": "Focus the request box",
     "ended": "{name} (ended)",
     "blocked": {
-      "target": "This role has ended and can no longer be joined. Pick another role, or send this as a next request.",
-      "run": "This run has ended, so the message cannot join it. Send it as a next request."
-    },
-    "switchTo": {
-      "next": "Send as a next request",
-      "steer": "Send as a Join"
+      "target": "This message can’t be delivered right now. You can send it as the next request.",
+      "run": "The work you were responding to has ended."
     },
     "missingReferences": "{count, plural, one {A reference no longer exists.} other {# references no longer exist.}} Remove it before sending.",
     "tooManyItems": "A request carries up to {max} references, text attachments and images in all. Remove {over} before sending.",
@@ -2773,35 +2624,19 @@
       "sendDirect": "Send to the source folder"
     },
     "attachmentHash": "Content hash (SHA-256)",
-    "sendAs": {
-      "new": "Send",
-      "join": "Join",
-      "interrupt": "Interrupt",
-      "queue": "Next request"
-    },
-    "keyHint": {
-      "new": "Send",
-      "join": "Join",
-      "interrupt": "Interrupt",
-      "queue": "Next",
-      "meeting": "Send"
-    },
     "changeSend": "Change",
     "changeSendLabel": "Change how to send this draft",
     "thisMessage": "This message only",
     "queueOptions": "Next request settings",
     "queueDestination": "Queue for next run",
-    "interruptUnavailable": "Can’t interrupt right now. Your draft wasn’t sent.",
     "sendMenu": "Send as",
     "needsRunning": "Only a running request can be paused.",
     "needsPaused": "Only a paused request can be resumed.",
     "needsActive": "There is no active request to stop.",
-    "needsJoinTarget": "No role can be joined now.",
-    "needsInterruptTarget": "No role can be interrupted now.",
     "readAfterDecision": "Read after decision",
     "targetAwaiting": "{name} · read after the decision",
-    "targetNone": "No role can be joined now",
-    "lowered": "This role cannot be interrupted now; the message is read at its next request.",
+    "targetNone": "This message can’t be delivered right now. You can send it as the next request.",
+    "lowered": "The agent will read this message at the next step.",
     "autocompaction": {
       "title": "Set the context window",
       "current": "{model}: context window {value, number} ({source})",
@@ -2869,7 +2704,19 @@
     "aside": {
       "command": "Ask aside",
       "unavailable": "An aside needs a server connection."
-    }
+    },
+    "actions": {
+      "plan": "Propose a plan",
+      "persistent": "Work through to completion",
+      "next": "Send as the next request"
+    },
+    "modes": {
+      "plan": "Plan",
+      "persistent": "Persistent"
+    },
+    "activeMessage": "Message the agent working on this request",
+    "nextBadge": "Next request",
+    "writeRequest": "Write your request after the command."
   },
   "Commands": {
     "changeTheme": "Change theme",
@@ -3014,7 +2861,7 @@
     "answerRequestNotice": "The agent’s question and your answer will be saved in this conversation as a new request.",
     "sendRecoveryAnswer": "Send this answer as a new request",
     "sendRecoveryDraft": "Send the draft below as a new request",
-    "reviewRecoveryRun": "Review run #{number}",
+    "reviewRecoveryRun": "Inspect effects",
     "recoveryChoice": "The question and answer are saved as a new request. Another accepted request closes this question.",
     "sendAnswerAsRequest": "Send answer as a new request",
     "answerCheckReceipt": "Check answer receipt",
@@ -3556,7 +3403,6 @@
     "title": "Library",
     "views": "Library views",
     "view": {
-      "playbooks": "Playbooks",
       "skills": "Skills",
       "resources": "Resources"
     },
@@ -3565,10 +3411,7 @@
     "loadFailed": "Could not load the library.",
     "retry": "Try again",
     "skills": {
-      "policiesFailed": "Could not check the execution policies.",
-      "playbooks": "Playbooks",
-      "playbooksFailed": "Could not check the playbooks for this project.",
-      "noPlaybooks": "No playbooks use this version."
+      "policiesFailed": "Could not check the execution policies."
     },
     "resources": {
       "openSkills": "Open skills",
@@ -3649,10 +3492,9 @@
     "runDetails": "Run details",
     "compare": "Compare runs",
     "demo": "Demo",
-    "replay": "Replay",
     "openRunDetails": "Open run details",
     "closeControls": "Close controls",
-    "firstRequestHint": "Write a request in the conversation. Choose a playbook if you want one.",
+    "firstRequestHint": "Describe what you need in the conversation.",
     "addToWorkStyle": "Connect in Harnesses",
     "connectWorkStyle": "Connect a Harness",
     "finishConnecting": "Done configuring usage",
@@ -4790,7 +4632,7 @@
     "artifacts": "Results",
     "checks": "Checks",
     "problems": "Problems",
-    "run": "Run",
+    "run": "Trace",
     "terminal": "Terminal",
     "tools": "Tasks",
     "preview": "Preview",
@@ -5026,8 +4868,6 @@
     "label": "Panel",
     "sourceFolderSuffix": "project source folder",
     "opened": "Opened {name}",
-    "selfOpened": "Run #{number} opened beside the conversation",
-    "selfOpenedUnnumbered": "Run opened beside the conversation",
     "tabs": "Panel tabs",
     "toggle": "Show or hide the panel",
     "add": "Open in panel",
@@ -5039,7 +4879,6 @@
     "closeRight": "Close to the right",
     "width": "Panel width",
     "empty": "Nothing is open beside the conversation",
-    "runShort": "#{number}",
     "dock": "Bottom dock",
     "dockToggle": "Toggle bottom dock",
     "tabPosition": "{label}: {n} of {count}",
@@ -5050,10 +4889,13 @@
     "chat": "Chat",
     "trace": "Trace",
     "openTrace": "Open trace",
-    "viewingRun": "Viewing run #{number, number}",
-    "viewCurrentRun": "View current run #{number, number}",
+    "viewCurrentRun": "Back to current work",
     "noRuns": "No runs yet",
-    "writeRequest": "Write a request"
+    "writeRequest": "Write a request",
+    "requests": "Request history",
+    "untitledRequest": "Request unavailable",
+    "viewLatest": "Latest request",
+    "revisionRound": "Round {round}"
   },
   "Context": {
     "previewSource": "Preview capture",
@@ -6005,7 +5847,7 @@
     "reload": "Reload handoffs",
     "open": "Hand off to work",
     "serverRequired": "Work handoff is available when connected to the Corral server.",
-    "scopeHint": "The adopted decision and selected evidence go with this request. Your playbook choice applies only to this request.",
+    "scopeHint": "The adopted decision and selected evidence go with this request.",
     "target": "Target conversation",
     "newSession": "Create new conversation",
     "title": "New conversation name",
@@ -6275,7 +6117,8 @@
       "spawn_subagents": "Subagents",
       "await_tasks": "Wait",
       "ask": "Ask",
-      "reply": "Reply"
+      "reply": "Reply",
+      "ask_advisor": "Consult the advisor"
     },
     "statRuns": "{count, plural, one {# run} other {# runs}}",
     "statSteps": "{count, plural, one {# tool or agent step} other {# tool and agent steps}}",
@@ -6317,7 +6160,8 @@
     "results": "{count, plural, one {# result} other {# results}}",
     "resultKind": "{count, plural, one {Result} other {Results}}",
     "partialKind": "{count, plural, one {Partial result} other {Partial results}}",
-    "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}."
+    "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}.",
+    "statReadFailed": "Could not load usage for every request."
   },
   "RunMonitor": {
     "waterfall": "Waterfall",
@@ -6343,7 +6187,7 @@
     "previous": "Previous",
     "next": "Next",
     "latest": "Latest",
-    "historical": "Viewing record #{seq} · reconstructed through #{visible} · {newer} newer records. Current run controls are unavailable.",
+    "historical": "Record #{seq} · showing through #{visible} · {newer} newer records",
     "historyLoading": "Record #{seq} is not available yet. Showing the contiguous history through #{visible}.",
     "historyGap": "Record #{expected} is missing. Only the history through #{visible} can be reconstructed.",
     "readOnly": "Historical view is read-only. Return to Latest to control the current run.",
@@ -6420,7 +6264,8 @@
       "replay": "Replay run",
       "play": "Play replay",
       "pause": "Pause replay",
-      "live": "Back to live"
+      "live": "Back to live",
+      "currentStatus": "Current status"
     },
     "summary": "Summary"
   },
@@ -6767,20 +6612,11 @@
     },
     "detail": {
       "waiting_agents": "Waiting for agents",
-      "waiting_reply": "Waiting for a reply",
-      "watching": "Watching"
+      "waiting_reply": "Waiting for a reply"
     }
   },
   "Advice": {
     "advisor": "Advisor",
-    "severity": {
-      "nit": "Note",
-      "concern": "Concern",
-      "blocker": "Blocker"
-    },
-    "from": "<isolate>{advisor}</isolate> · {severity}",
-    "count": "{count, plural, one {# piece of advice} other {# pieces of advice}}",
-    "advisors": "{count, plural, one {# Advisor} other {# Advisors}}",
     "purpose": {
       "main": "Assistant",
       "inspect": "Investigator",
@@ -6808,9 +6644,7 @@
     "recordLost": "Run record unavailable",
     "retry": "Retry",
     "commandUnconfirmed": "Not confirmed: press again to check",
-    "reviewing": "Reviewing",
-    "adviceDelivered": "{count, plural, one {# piece of advice delivered} other {# pieces of advice delivered}}",
-    "finalReview": "{name}: final review"
+    "reviewing": "Reviewing"
   },
   "Terms": {
     "about": "About {term}",
@@ -6822,17 +6656,13 @@
       "name": "Harness",
       "meaning": "A saved set of skills, extensions and tools an agent can use."
     },
-    "reins": {
-      "name": "Run controls",
-      "meaning": "Send instructions, pause, resume or stop a run in progress."
-    },
     "paddock": {
       "name": "Worktree",
       "meaning": "A separate Git worktree for this conversation, so runs never touch the project source folder."
     },
     "outrider": {
       "name": "Advisor",
-      "meaning": "An Advisor watches the work and offers suggestions. Independent review gives a separate verdict."
+      "meaning": "The assistant and investigators can ask this model for advice when needed. Each consultation uses an extra model call."
     }
   },
   "PrPanel": {
@@ -7218,7 +7048,6 @@
     "step": "Step instruction",
     "criteria": "{count, plural, one {# completion criterion} other {# completion criteria}}",
     "criteriaChanged": "Completion criteria, changed during the run",
-    "advice": "Advice",
     "directive": {
       "first": "first carried in this request",
       "carried": "carried since request {no}",
@@ -7400,9 +7229,7 @@
     "redraft": "Draft again from the current version",
     "same": "This is already in {target}.",
     "noWorktree": "No worktree in this conversation.",
-    "sharedTarget": "{target} comes from shared config and is read-only here. Apply to the worktree instead.",
-    "playbookTarget": "Playbook · {name}",
-    "appliedPlaybook": "Saved a new version of {name}."
+    "sharedTarget": "{target} comes from shared config and is read-only here. Apply to the worktree instead."
   },
   "Evals": {
     "title": "Regression eval",
@@ -7937,7 +7764,6 @@
     "git": "Git",
     "commit": "Commit",
     "branch": "Branch vs base",
-    "otherRun": "Other run",
     "noFileCompare": "No file comparison · {reason}",
     "reason": {
       "other_project": "another project",
@@ -7945,7 +7771,7 @@
       "no_end_snapshot": "no end snapshot"
     },
     "hashOnly": "No snapshot for this write · {hash}",
-    "compareOther": "Compare with another run"
+    "comparedFiles": "Candidate file differences"
   },
   "DirectSnapshot": {
     "outside": "Outside the snapshots",
@@ -8125,189 +7951,6 @@
     "loading": "Loading connections…",
     "noTools": "The connection provides no tools."
   },
-  "Playbooks": {
-    "title": "Playbooks",
-    "conversation": "Conversation",
-    "group": "Request",
-    "choose": "Choose a playbook for this request. Select its name in the composer to change instructions or pin it.",
-    "once": "This request",
-    "pinned": "Pinned to this conversation",
-    "pin": "Pin to this conversation",
-    "unpin": "Unpin",
-    "skip": "Skip once",
-    "skipped": "Skipped once",
-    "skipHint": "The pinned playbook will apply again after this request.",
-    "restore": "Use this time",
-    "remove": "Remove",
-    "change": "Choose another",
-    "missing": "This version is unavailable. Choose another playbook or remove it before sending.",
-    "unavailable": "Unavailable playbook",
-    "instructions": "Instructions",
-    "skills": "Skills",
-    "conditions": "Completion criteria",
-    "review": "Independent review",
-    "approval": "User approval",
-    "continuations": "Revisions",
-    "calls": "Extra model calls",
-    "possible": "Possible",
-    "none": "None",
-    "max": "{count, plural, =0 {None} one {Up to # revision} other {Up to # revisions}}",
-    "apply": "Use once",
-    "names": {
-      "fix-bug": "Fix a bug",
-      "review-changes": "Review changes",
-      "investigate": "Investigate a cause"
-    },
-    "summaries": {
-      "fix-bug": "Reproduce the issue, fix the cause, and check the result.",
-      "review-changes": "Check the diff and report findings with locations and evidence.",
-      "investigate": "Compare possible causes against the evidence and suggest the next check."
-    },
-    "libraryHint": "Start a conversation with a playbook. You can change its instructions before sending.",
-    "storage": "The draft could not be saved. Check browser storage and try again.",
-    "archived": "Select an active project to start a conversation.",
-    "useNamed": "Use {name} in a new conversation",
-    "use": "New conversation",
-    "reviewer": "Review model",
-    "selectReviewer": "Choose a review model",
-    "sameWriter": "Current model in a new context",
-    "reviewHint": "Each review uses a separate model call for the request, criteria, changes or result, and checks. For read-only work, the reviewer also sees the files you referenced with @ and the writer read, within the selected lines.",
-    "reviewUnavailable": "Choose a connected model that supports read-only review.",
-    "noChecks": "No checks registered for this project.",
-    "checkMissing": "{id} · Unavailable",
-    "checksFailed": "Could not load registered checks. Reopen to try again.",
-    "checkCopy": "Prepare a worktree and review the check command and its inputs.",
-    "approvalHint": "Adoption accepts this result only. File changes need a separate decision.",
-    "automatic": "Default · {limit}",
-    "investigations": "Allow parallel investigation",
-    "investigationHint": "The agent can delegate up to two independent read-only tasks.",
-    "limit": "Up to {count} automatic revisions",
-    "makeCopy": "Prepare worktree",
-    "editSelection": "Edit playbook",
-    "scope": {
-      "builtin": "Built-in",
-      "project": "This project only",
-      "personal": "All my projects",
-      "repository": "Share in repository",
-      "draft": "Draft"
-    },
-    "origin": {
-      "project": "Project",
-      "personal": "Personal",
-      "repository": "Repository",
-      "builtin": "Built-in",
-      "draft": "Draft"
-    },
-    "create": "New playbook",
-    "saveFromAnswer": "Save as a playbook",
-    "improve": "Improve playbook",
-    "saveCopy": "Save a copy",
-    "editBook": "Edit playbook",
-    "editNamed": "Edit {name}",
-    "editHint": "Write instructions for future requests. Your conversation and attachments stay out of the file.",
-    "copyHint": "Saving creates a copy. The built-in playbook stays available.",
-    "bookName": "Playbook name",
-    "bookPath": "File name",
-    "fileIdHint": "Start with a letter. Use English letters, numbers, underscores and hyphens.",
-    "location": "Save to",
-    "sharedHint": "Saves only in this worktree. Review the file before use. Corral won’t commit or push it.",
-    "feedback": "Add feedback to the instructions",
-    "feedbackHint": "The preview appends your words to the instructions. Select a registered check to run it.",
-    "preview": "Preview changes",
-    "save": "Save playbook",
-    "saved": "Saved {name}",
-    "back": "Back to edit",
-    "cancel": "Cancel",
-    "done": "Done",
-    "savedHint": "Use it for the next request or choose it later from Playbooks.",
-    "sharedSaved": "Saved to the worktree. Review this file to allow its use here.",
-    "raw": "View Markdown",
-    "noChanges": "This version already contains these changes.",
-    "stale": "The file changed. Your edits are kept. Review the latest version before saving.",
-    "asNew": "Save a separate copy",
-    "unavailableFile": "This file could not be opened. Check its location and try again.",
-    "failedSave": "Could not confirm the save. Retry to check the same request.",
-    "failedPreview": "Check the file name and fields, then preview again.",
-    "retry": "Try again",
-    "loadingLibrary": "Loading playbooks…",
-    "loadFailed": "Could not load saved playbooks.",
-    "reviewBook": "Review {name}",
-    "trustBook": "Use reviewed version",
-    "revokeBook": "Revoke trust",
-    "reviewScope": "This decision applies to this file and working location only. Checks and skills have separate permissions.",
-    "reviewed": "Reviewed",
-    "needsReview": "Review required",
-    "history": "Previous versions",
-    "version": "Version {n} · {hash}",
-    "restoreVersion": "Restore version {n}",
-    "versionChanged": "This result used an earlier version. Saving will create a separate copy.",
-    "inspection": "Files that need attention",
-    "issue": {
-      "invalid": "Invalid fields or instructions",
-      "mismatch": "File name and ID differ",
-      "unsafe": "Cannot read this path safely",
-      "limit": "Too many files",
-      "duplicate": "Duplicate ID"
-    },
-    "missingRefs": "Missing checks or skills · {names}",
-    "skillsSelect": "Add skill",
-    "skillsSearch": "Find a skill",
-    "skillsMissing": "Could not load installed skills.",
-    "emptySkills": "No matching skills",
-    "removeSkill": "Remove {name}",
-    "edited": "Edited",
-    "on": "On",
-    "off": "Off",
-    "modelDevice": "The review model is kept on this device and omitted from the file.",
-    "search": "Search playbooks",
-    "noResults": "No matching playbooks",
-    "edit": "Edit",
-    "usage": "Usage history",
-    "chooseVersion": "Playbook version",
-    "requests": "{n, plural, one {# request} other {# requests}} · latest 20",
-    "roundCount": "{n, plural, one {# round} other {# rounds}}",
-    "checkCount": "{n, plural, one {# required check} other {# required checks}}",
-    "noCheckSelected": "Checks not configured",
-    "checksPassed": "Checks passed {n}/{total}",
-    "historyFailed": "Could not load usage history.",
-    "loadingHistory": "Loading usage…",
-    "emptyHistory": "No completed live requests for this version.",
-    "unknownTokens": "Output tokens unreported",
-    "tokens": "{n, number} output tokens",
-    "partialTokens": "{n, number} output tokens · partial reporting",
-    "decision": {
-      "adopt": "Result adopted",
-      "reject": "Result rejected",
-      "unconfirmed": "Adoption unconfirmed"
-    },
-    "judgement": {
-      "met": "Goal met",
-      "unmet": "Goal unmet",
-      "undetermined": "Goal unconfirmed"
-    },
-    "demoInstructions": "Try your changes on the next simulated request. The original playbook stays the same.",
-    "tryInstructions": "Try instructions",
-    "suggestModel": "Suggestion model",
-    "suggestOnly": "Only the instructions and feedback will be sent to {model}. One model call may incur a charge.",
-    "suggest": "Suggest wording",
-    "suggestStop": "Stop suggestion",
-    "suggestFailed": "Couldn’t get a suggestion. You can still edit the instructions.",
-    "suggestUnknown": "The response is unconfirmed. Check it without sending a new request.",
-    "suggestRecover": "Check for suggestion",
-    "useSuggestion": "Use suggestion",
-    "discardSuggestion": "Keep original",
-    "suggestOriginal": "Current instructions",
-    "suggestNew": "Suggested instructions",
-    "suggestDraft": "Using this suggestion only updates this draft.",
-    "existingDraft": "Send or clear this draft before addressing findings.",
-    "busyDraft": "Finish the current request before addressing findings.",
-    "findingDraft": "Check the following feedback on the linked run and address the issues that apply.\n\n{feedback}",
-    "registeredChecks": "Required checks",
-    "saveReviewer": "Save review model",
-    "reviewerSaved": "Saved the review model on this device.",
-    "reviewerStorage": "Could not save the review model on this device. Check browser storage and try again.",
-    "skipChecks": "Skip checks this time"
-  },
   "WorkResult": {
     "conditions": "Completion conditions",
     "working": "Working",
@@ -8395,6 +8038,60 @@
     "checkReview": "Check for review",
     "oneTimeLost": "The response was lost. Check the outcome without starting another review.",
     "reviewFailure": "Couldn’t start the review. Check the selected model and reopen the result.",
-    "reviewAgain": "Review again"
+    "reviewAgain": "Review again",
+    "advisorReview": "Advisor review",
+    "proposedAnswer": "Suggested answer",
+    "usingAnswer": "Answer by {model} · Only shown on this device",
+    "useAnswer": "Use this answer",
+    "showOriginal": "Show original",
+    "applyAdvice": "Apply advice in a new request",
+    "earlierReviews": "Earlier reviews ({count})",
+    "reviewingNow": "Reviewing…",
+    "stoppingReview": "Stopping…"
+  },
+  "FeedbackDraft": {
+    "busyDraft": "Finish the current request before addressing findings.",
+    "existingDraft": "Send or clear this draft before addressing findings.",
+    "findingDraft": "Check the following feedback on the linked run and address the issues that apply.\n\n{feedback}",
+    "limit": "Up to {count} automatic revisions",
+    "makeCopy": "Prepare worktree",
+    "reviewer": "Review model",
+    "reviewUnavailable": "Choose a connected model that supports read-only review.",
+    "done": "Done"
+  },
+  "RunCommands": {
+    "executionNumber": "Agent execution {number}",
+    "runControls": "Run controls",
+    "pause": "Pause run",
+    "resume": "Resume run",
+    "cancelRun": "Stop the run",
+    "cancelRunQuestion": "Stop this run?",
+    "cancelRunExplain": "Stops all executions and their owned work. The stop is confirmed only after cleanup; remote processing and charges may continue.",
+    "confirmCancelRun": "Stop the run",
+    "keepRunning": "Keep running",
+    "receipts": "Command receipts",
+    "command": "Command",
+    "commands": {
+      "cancel": "Cancel",
+      "steer": "Instruction",
+      "compact_context": "Compaction",
+      "resolve_approval": "Approval decision",
+      "answer_user": "Answer",
+      "answer_extension_ui": "Extension answer",
+      "patch": "Settings change",
+      "set_breakpoints": "Pause before steps",
+      "ask_advisor": "Consult the advisor"
+    },
+    "receiptUnconfirmed": "Receipt not confirmed. Check the run before retrying.",
+    "retrySameCommand": "Check receipt and retry safely",
+    "boundary": {
+      "immediate": "Boundary: future admissions immediately",
+      "next_request": "Boundary: next model request",
+      "next_activation": "Boundary: future activation",
+      "safe_boundary": "Boundary: after active work is settled"
+    },
+    "cancelExecution": "Cancel",
+    "cancelExecutionNamed": "Cancel: {name}",
+    "cancelNotSent": "The stop has not been sent. Confirm below to stop this run."
   }
 }

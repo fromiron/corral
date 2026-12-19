@@ -23,7 +23,6 @@ import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { modelChoiceFor, sessionRunMode } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
-import { usePlaybookSelect } from '../../workbench/PlaybookSelect.tsx';
 import { useScheduleOccurrences, useSchedules } from '../../workbench/scheduleData.ts';
 import { useModelProfiles } from '../../workbench/useModels.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
@@ -610,25 +609,16 @@ function ScheduleDialog({
   const rule = ruleOf(form);
   const fresh = !form.where.startsWith('session:');
   const format = useFormatter();
-  const books = usePlaybookSelect({
-    projectId,
-    sessionId: fresh ? undefined : form.where.slice('session:'.length),
-    active: true,
-    initial: schedule?.request,
-    profiles,
-    disabled: busy,
-    freshCopy: form.where === 'worktree',
-  });
   const model = form.model || modelChoiceFor(null, profiles).modelProfile;
   const submit = async () => {
-    if (!rule || books.unavailable) return;
+    if (!rule) return;
     setBusy(true);
     setProblem(null);
     const choice =
       schedule && schedule.request.choice.modelProfile === model
         ? schedule.request.choice
         : { modelProfile: model };
-    const { playbook: _previous, reviewer: _model, ...settings } = schedule?.request ?? {};
+    const settings = schedule?.request ?? {};
     const draft: ScheduleDraft = {
       title: form.title.trim(),
       projectId,
@@ -639,7 +629,6 @@ function ScheduleDialog({
       rule,
       request: {
         ...settings,
-        ...books.execution,
         brief: form.brief.trim(),
         choice,
         mode: runMode,
@@ -669,7 +658,7 @@ function ScheduleDialog({
       error={problem ? t(`problem.${problem}`) : ''}
       cancelLabel={t('cancel')}
       submitLabel={schedule ? t('save') : t('create')}
-      submitDisabled={!form.title.trim() || !form.brief.trim() || !rule || books.unavailable}
+      submitDisabled={!form.title.trim() || !form.brief.trim() || !rule}
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -794,7 +783,6 @@ function ScheduleDialog({
           />
         </div>
       ) : null}
-      {books.control}
     </SettingsFormDialog>
   );
 }

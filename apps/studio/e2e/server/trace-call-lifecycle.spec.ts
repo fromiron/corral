@@ -1,4 +1,3 @@
-import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
 import { Gate } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { expect, type Harness, test } from './harness.ts';
@@ -42,39 +41,33 @@ test.use({
   },
 });
 
-async function startTrace(page: Page, corral: Harness, parallel = false) {
+async function startTrace(page: Page, corral: Harness) {
   await corral.open('/');
-  const content = BUILTIN_PLAYBOOKS.find((book) => book.id === 'investigate');
-  if (!content) throw new Error('Missing investigation playbook');
-  return page.evaluate(
-    async (playbook) => {
-      const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      const create = async (path: string, body: object) => {
-        const res = await fetch(`/api/v1${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) throw new Error(`setup ${path}: ${res.status}`);
-        return res.json();
-      };
-      const { session } = await create('/sessions', {
-        projectId: 'default',
-        title: 'Review the release',
+  return page.evaluate(async () => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const create = async (path: string, body: object) => {
+      const res = await fetch(`/api/v1${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
       });
-      const { runId } = await create('/runs', {
-        schemaVersion: '0.1',
-        commandId: 'start-trace-gate',
-        sessionId: session.sessionId,
-        brief: 'Verify the release.',
-        choice: { modelProfile: 'model-a' },
-        ...(playbook ? { playbook } : {}),
-        mode: 'mock',
-      });
-      return { runId: runId as string, sessionId: session.sessionId as string };
-    },
-    parallel ? { kind: 'draft', content: { ...content, parallelInvestigation: true } } : null,
-  );
+      if (!res.ok) throw new Error(`setup ${path}: ${res.status}`);
+      return res.json();
+    };
+    const { session } = await create('/sessions', {
+      projectId: 'default',
+      title: 'Review the release',
+    });
+    const { runId } = await create('/runs', {
+      schemaVersion: '0.1',
+      commandId: 'start-trace-gate',
+      sessionId: session.sessionId,
+      brief: 'Verify the release.',
+      choice: { modelProfile: 'model-a' },
+      mode: 'mock',
+    });
+    return { runId: runId as string, sessionId: session.sessionId as string };
+  });
 }
 
 test('a dispatched call is selectable before completion and its Replay position never reads the next event', async ({
@@ -178,7 +171,7 @@ for (const locale of ['en', 'ko'] as const) {
         ? '모바일 화면 성능 검증 담당자 (최종 확인)'
         : 'Performance verification (mobile)';
       lateTitle = name;
-      const { runId } = await startTrace(page, corral, true);
+      const { runId } = await startTrace(page, corral);
       await page.evaluate((l) => localStorage.setItem('corral:locale', l), locale);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.setViewportSize({ width: 390, height: 844 });

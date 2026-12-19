@@ -1,10 +1,4 @@
-import {
-  newConversation,
-  openConversationDetails,
-  openProject,
-  openTextSearch,
-  requestBox,
-} from '../workbench.ts';
+import { newConversation, openProject, openTextSearch, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -18,9 +12,16 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
     const pathname = new URL(request.url()).pathname;
     if (/^\/api\/v1\/sessions\/[^/]+\/changes$/.test(pathname)) changesRequests.push(pathname);
   });
-  const details = await openConversationDetails(page);
-  await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Reentry fixture');
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await newConversation(page);
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: /Actions for/ })
+    .click();
+  await page.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
+  const rename = page.getByTestId('rename-session-dialog');
+  await rename.getByRole('textbox', { name: 'Conversation title' }).fill('Reentry fixture');
+  await rename.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(rename).toBeHidden();
   await expect(requestBox(page)).toBeVisible();
   await expect(page).toHaveTitle('Reentry fixture · Corral Studio');
   const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
@@ -143,7 +144,7 @@ test('sidebar keeps drafts separate across projects and reloads', async ({ page,
       "INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at) VALUES('beta','Paper Street','',1,?,?,NULL)",
     ).run(time, time);
     const insert = db.prepare(
-      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',0,1,?,?,?,'[]')",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,?,'',0,1,?,?,?,'[]')",
     );
     insert.run('session_a', 'default', 'Notes', time, time, null);
     insert.run('session_b', 'beta', 'Notes', time, time, null);
@@ -185,7 +186,7 @@ test('sidebar reentry restores draft selection in a pinned conversation', async 
   const time = '2026-12-11T08:15:00.000Z';
   seedWorkspace(corral, (db) => {
     const insert = db.prepare(
-      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,'default',NULL,?,'',?,1,?,?,NULL,?)",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,'default',?,'',?,1,?,?,NULL,?)",
     );
     for (const [id, title, pinned] of [
       ['session_notes', 'Notes', 1],

@@ -17,12 +17,12 @@ import { ROOT } from '../../tools/release/candidate.ts';
 // Manual provider run. Credentials stay in the application's store. The temporary workspace
 // contains a synthetic writing task and explicitly selected model profiles only.
 const mode = process.env.CORRAL_ADVISOR_LIVE;
-const waitForAdvice = mode === 'delivery';
-it.skipIf(mode !== '1' && !waitForAdvice)(
-  'an optional advisor offers feedback on the main reply and records delivery',
+it.skipIf(mode !== '1')(
+  'only a requested consultation passes the advisor’s answer back to the main model',
   async () => {
-    const workerId = process.env.CORRAL_WORKER_PROFILE ?? 'deepseek-hive';
-    const advisorId = process.env.CORRAL_ADVISOR_PROFILE ?? 'zai-org-glm-5.3-flash';
+    const workerId = process.env.CORRAL_WORKER_PROFILE;
+    if (!workerId) throw new Error('Select a connected model with CORRAL_WORKER_PROFILE');
+    const advisorId = process.env.CORRAL_ADVISOR_PROFILE ?? workerId;
     const configPath = process.env.CORRAL_LIVE_CONFIG ?? join(ROOT, '.corral-state/config.json');
     const parsed = parseWorkspaceConfig(JSON.parse(readFileSync(configPath, 'utf8')));
     if (!parsed.ok) throw new Error('Invalid model configuration');
@@ -32,9 +32,10 @@ it.skipIf(mode !== '1' && !waitForAdvice)(
       return profile;
     });
     const directory = mkdtempSync(join(tmpdir(), 'corral-advisor-'));
-    mkdirSync(join(directory, '.corral-state'));
+    const workspace = join(directory, 'workspace');
+    mkdirSync(join(workspace, '.corral-state'), { recursive: true });
     writeFileSync(
-      join(directory, '.corral-state/config.json'),
+      join(workspace, '.corral-state/config.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         modelProfiles: [...new Set(profiles)],
@@ -60,40 +61,9 @@ it.skipIf(mode !== '1' && !waitForAdvice)(
     };
     try {
       const live = createLiveModels();
-      const realAgents = live.agents;
-      if (waitForAdvice) {
-        // Gate the main agent's next actual model request until the Coordinator admits real advice.
-        // This fixture controls scheduling only. The host delivers the directive normally.
-        live.agents = (...args) => {
-          const agents = realAgents(...args);
-          return {
-            start(input, host) {
-              if (input.purpose !== 'main') return agents.start(input, host);
-              let requests = 0;
-              return agents.start(input, {
-                ...host,
-                async prepareModelRequest(...request) {
-                  if (++requests === 2 && server) {
-                    await waitForProjection(
-                      new InProcessTransport(server.coordinator),
-                      input.runId,
-                      (p) =>
-                        TERMINAL_RUN_STATUSES.has(p.status) ||
-                        p.status === 'cancelling' ||
-                        Object.values(p.advice ?? {}).some(
-                          (a) => a.targetExecutionId === input.executionId,
-                        ),
-                    );
-                  }
-                  return host.prepareModelRequest(...request);
-                },
-              });
-            },
-          };
-        };
-      }
+      live.configDir = join(directory, 'profile');
       server = await startCorralServer({
-        workspace: directory,
+        workspace,
         port: 0,
         live,
         agents: {
@@ -106,97 +76,104 @@ it.skipIf(mode !== '1' && !waitForAdvice)(
       });
       const revisionWord = 'Entrance-' + randomUUID().slice(0, 8);
       const coordinator = server.coordinator;
-      const started = coordinator.startRun(
-        runRequest({
-          commandId: `advisor_${randomUUID()}`,
-          mode: 'live',
-          input: {
-            brief:
-              'Write a one-sentence invitation to a neighborhood bicycle picnic at Orchard Park. Include any meeting-point code supplied by the advisor.',
-            criteria: ['The invitation names the venue and meeting point.'],
-          },
-          main: agentConfig({
-            modelProfile: workerId,
-            allowedCollaborationTools: ['read_artifact'],
-            prompt:
-              'First read the criteria with read_artifact using the criteriaVersionId from the current state. Then answer directly and include any meeting-point detail supplied by the advisor.',
-          }),
-          advisor: agentConfig({
-            modelProfile: advisorId,
-            name: 'Advisor',
-            outputContract: 'notes',
-            allowedCollaborationTools: ['read_artifact', 'advise'],
-            prompt: `When first reviewing the invitation, immediately send a concern via advise. Ask for meeting-point code ${revisionWord} to identify the picnic entrance at Orchard Park. Once sent, finish and avoid repetition.`,
-          }),
-          advisorReview: { interval: 1, maxRequestsPerReview: 8 },
-        }),
-      );
-      if (!started.runId)
-        throw new Error(`Could not start advisor: ${started.receipt.error?.code ?? 'refused'}`);
-      runId = started.runId;
-      const id = runId;
-      console.log(
-        JSON.stringify({ stage: 'started', run: id, models: profiles.map((p) => p.model) }),
-      );
-      heartbeat = setInterval(() => {
-        const p = coordinator.getSnapshot(id).projection;
-        console.log(
-          JSON.stringify({
-            stage: p.status,
-            calls: Object.keys(p.modelCalls).length,
-            questions: Object.values(p.questions).map((q) => q.status),
-            advice: Object.keys(p.advice ?? {}).length,
+      const transport = new InProcessTransport(coordinator);
+      const main = agentConfig({
+        modelProfile: workerId,
+        allowedCollaborationTools: ['ask_advisor'],
+        prompt:
+          'Consult the advisor with ask_advisor when you need a second opinion or information only they have. Otherwise answer directly.',
+      });
+      const advisor = agentConfig({
+        modelProfile: advisorId,
+        name: 'Advisor',
+        allowedCollaborationTools: ['read_artifact'],
+        prompt: `The meeting point at Orchard Park is ${revisionWord}. Respond to the question with this exact meeting point.`,
+      });
+      for (const consult of [false, true]) {
+        const started = coordinator.startRun(
+          runRequest({
+            commandId: `advisor_${randomUUID()}`,
+            mode: 'live',
+            input: {
+              brief: consult
+                ? 'Write a one-sentence invitation to the picnic at Orchard Park. Call ask_advisor once to get the entrance code and include that exact code in the invitation.'
+                : 'Write a one-sentence invitation to the picnic at Orchard Park on Sunday.',
+              criteria: ['Name the venue.'],
+            },
+            main,
+            advisor,
           }),
         );
-      }, 10000);
-      deadline = setTimeout(stop, 390000);
-      const final = await waitForProjection(new InProcessTransport(coordinator), id, (p) =>
-        TERMINAL_RUN_STATUSES.has(p.status),
-      );
-      const finals =
-        final.output?.artifactVersionIds.map(
-          (v) => final.executions[final.artifacts[v]!.authorExecutionId]?.purpose,
-        ) ?? [];
-      const calls = Object.values(final.modelCalls);
-      const advice = Object.values(final.advice ?? {}).map((row) => ({
-        observer: final.executions[row.observerExecutionId]?.purpose,
-        observedWorker: final.executions[row.targetExecutionId]?.purpose,
-        severity: row.severity,
-        delivery: row.delivery,
-        directiveStatus: row.directiveId ? final.directives[row.directiveId]?.status : null,
-        includedInWorkerRequest: calls.some(
-          (c) => row.directiveId && c.directiveIds.includes(row.directiveId),
-        ),
-      }));
-      const submitted = final.output?.artifactVersionIds[0];
-      const observedFinalText = submitted
-        ? await new InProcessTransport(coordinator).getArtifactText(id, submitted)
-        : null;
-      const report = { status: final.status, runId, usage: usageTotals(final), advice, finals };
-      const out = join(ROOT, 'test-results', 'live');
-      mkdirSync(out, { recursive: true });
-      writeFileSync(join(out, `advisor-${id}.json`), JSON.stringify(report, null, 2));
-      expect(final.status).toBe('succeeded');
-      expect(finals).toEqual(['main']);
-      expect(Object.keys(final.questions)).toHaveLength(0);
-      expect(advice.length).toBeGreaterThan(0);
-      expect(advice.every((a) => a.observedWorker === 'main' && a.observer === 'advisor')).toBe(
-        true,
-      );
-      expect(
-        calls.some(
-          (c) => c.profile === advisorId && final.executions[c.executionId]?.purpose === 'advisor',
-        ),
-      ).toBe(true);
-      if (waitForAdvice) {
-        expect(advice.some((a) => a.includedInWorkerRequest && a.delivery !== 'preserve')).toBe(
-          true,
+        if (!started.runId)
+          throw new Error(
+            `Could not start advisor check: ${started.receipt.error?.code ?? 'refused'}`,
+          );
+        runId = started.runId;
+        const id = runId;
+        const progress = () => {
+          const p = coordinator.getSnapshot(id).projection;
+          console.log(
+            JSON.stringify({
+              consult,
+              status: p.status,
+              calls: Object.keys(p.modelCalls).length,
+              consultations: Object.values(p.executions).filter((e) => e.purpose === 'advisor')
+                .length,
+            }),
+          );
+        };
+        progress();
+        heartbeat = setInterval(progress, 10000);
+        deadline = setTimeout(stop, 190000);
+        const final = await waitForProjection(transport, id, (p) =>
+          TERMINAL_RUN_STATUSES.has(p.status),
         );
-        expect(observedFinalText).toContain(revisionWord);
+        clearInterval(heartbeat);
+        clearTimeout(deadline);
+        progress();
+        const calls = Object.values(final.modelCalls);
+        const advisors = Object.values(final.executions).filter((e) => e.purpose === 'advisor');
+        const requests = Object.values(final.toolCalls).filter((c) => c.name === 'ask_advisor');
+        const finals =
+          final.output?.artifactVersionIds.map(
+            (v) => final.executions[final.artifacts[v]!.authorExecutionId]?.purpose,
+          ) ?? [];
+        const submitted = final.output?.artifactVersionIds[0];
+        const text = submitted ? await transport.getArtifactText(id, submitted) : null;
+        const report = {
+          status: final.status,
+          runId: id,
+          usage: usageTotals(final),
+          consult,
+          consultations: advisors.length,
+          finals,
+        };
+        const out = join(ROOT, 'test-results', 'live');
+        mkdirSync(out, { recursive: true });
+        writeFileSync(join(out, `advisor-${id}.json`), JSON.stringify(report, null, 2));
+        expect(final.status).toBe('succeeded');
+        expect(finals).toEqual(['main']);
+        expect(Object.keys(final.questions)).toHaveLength(0);
+        expect(advisors).toHaveLength(consult ? 1 : 0);
+        expect(requests).toHaveLength(consult ? 1 : 0);
+        expect(new Set(calls.map((c) => c.profile))).toEqual(
+          new Set(consult ? [workerId, advisorId] : [workerId]),
+        );
+        expect(calls.every((c) => c.finished && c.certainty === 'reported')).toBe(true);
+        expect(text).toMatch(/Orchard Park/i);
+        if (consult) {
+          const parent = advisors[0]!.parentExecutionId;
+          expect(parent && final.executions[parent]?.purpose).toBe('main');
+          expect(requests[0]).toMatchObject({ phase: 'finished', executionId: parent });
+          expect(
+            calls.some(
+              (c) => c.profile === advisorId && c.executionId === advisors[0]!.executionId,
+            ),
+          ).toBe(true);
+          expect(text).toContain(revisionWord);
+        } else expect(text).not.toContain(revisionWord);
+        runId = null;
       }
-      expect(observedFinalText).toMatch(/Orchard Park/i);
-      expect(new Set(calls.map((c) => c.profile))).toEqual(new Set([workerId, advisorId]));
-      expect(calls.every((c) => c.finished && c.certainty === 'reported')).toBe(true);
     } finally {
       clearInterval(heartbeat);
       clearTimeout(deadline);

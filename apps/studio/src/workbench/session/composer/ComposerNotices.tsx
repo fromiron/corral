@@ -8,7 +8,6 @@ import { useTranslations } from 'use-intl';
 import { rememberDemoOrigin } from '../../../demo/navigation.ts';
 import { NoteChips } from '../../browser/NoteChips.tsx';
 import { isNote, noteImages } from '../../browser/noteChips.ts';
-import type { Blocked, SendChoice } from '../../composerIntent.ts';
 import { type MentionItem, mentionLabel } from '../../composerMenu.ts';
 import { SourceAttachments } from '../../context/SourceAttachments.tsx';
 import type { Intake } from '../../fileDrop.ts';
@@ -69,8 +68,6 @@ function ConnectModels({
 export function ComposerNotices({
   sessionId,
   intent,
-  blocked,
-  onChooseIntent,
   blockedModel,
   connectRef,
   refusal,
@@ -92,8 +89,6 @@ export function ComposerNotices({
 }: {
   sessionId: string;
   intent: SessionIntent;
-  blocked: Blocked;
-  onChooseIntent: (value: SendChoice) => void;
   /** The auto model that is not connected; null when it is. */
   blockedModel: string | null;
   connectRef?: RefObject<HTMLButtonElement | null>;
@@ -157,18 +152,6 @@ export function ComposerNotices({
   return (
     <>
       {intent !== 'steer' ? <TerminalWriterNotice sessionId={sessionId} /> : null}
-      {blocked ? (
-        // A fixed target that cannot take its instruction: the person picks another target in
-        // the tool line, or sends this as a next request; it never goes elsewhere by itself.
-        <Banner data-testid="intent-blocked" status="warning" contrast="high">
-          <BannerTitle>{tc(`blocked.${blocked}`)}</BannerTitle>
-          <BannerActions>
-            <Button variant="secondary" onClick={() => onChooseIntent('queue')}>
-              {tc('switchTo.next')}
-            </Button>
-          </BannerActions>
-        </Banner>
-      ) : null}
       {blockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"

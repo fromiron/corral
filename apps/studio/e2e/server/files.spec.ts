@@ -6,7 +6,6 @@ import {
   closePanel,
   closeSettings,
   newConversation,
-  openConversationDetails,
   openFolderSettings,
   openPanelTab,
   panelToggle,
@@ -49,9 +48,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await folder.getByRole('button', { name: 'Save checks' }).click();
     await closeSettings(page);
 
-    const details = await openConversationDetails(page);
-    await details.getByLabel('Purpose').fill('Keep notes in the repository');
-    await details.getByRole('button', { name: 'Start chat' }).click();
+    await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const sessionPath = new URL(page.url()).pathname;
 
@@ -79,7 +76,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // The main agent records notes/main.md after listing the new notes folder.
     const card = page
       .getByTestId('chat-timeline')
-      .getByRole('region', { name: 'Run #1', exact: true });
+      .getByRole('region', { name: 'Assistant reply', exact: true });
     await expect(card).toContainText(/^Assistant·Completed·/, { timeout: 20_000 });
     // The finished run says its result in one closed line; opened, it lists the file, which
     // opens this run's review.

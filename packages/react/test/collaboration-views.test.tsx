@@ -18,7 +18,7 @@ async function finishedRun() {
       clock,
       ids: new SequentialIdFactory(),
       timers: clock,
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      agents: new ScriptedAgentAdapter({ collaborate: true, turns: 1 }),
     }),
   );
   const session = createRunSession(transport);

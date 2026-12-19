@@ -1,6 +1,5 @@
 import { type ModelChoice, STEER_TEXT_MAX } from '@corral/contracts';
 import { REQUEST_TEXT_MAX, type SessionIntent } from '@corral/core';
-import type { Blocked } from '../../composerIntent.ts';
 import { modelNotReady, reasoningUnsupported } from '../../modelChoice.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 
@@ -45,7 +44,6 @@ export function composerAvailability({
   profiles,
   choice,
   draft,
-  blocked,
   steerTarget,
   loading,
 }: {
@@ -64,7 +62,6 @@ export function composerAvailability({
     missingChips: readonly unknown[];
     text: string;
   };
-  blocked: Blocked;
   steerTarget: string;
   /** The run's record is not read yet, so where Send goes is not known. */
   loading: boolean;
@@ -85,7 +82,6 @@ export function composerAvailability({
     loading ||
     modelBlocked ||
     reasoningBlocked ||
-    blocked !== null ||
     missingChipCount > 0 ||
     startItemsOver(intent, draft) > 0 ||
     (requestTextCount(intent, draft.text)?.over ?? 0) > 0 ||

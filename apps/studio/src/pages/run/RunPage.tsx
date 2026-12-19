@@ -14,12 +14,9 @@ import {
   type RunTrace,
   runTrace,
   type TraceCall,
-  takesInstruction,
   useAgentName,
-  usePlaybookName,
   useRunDisplay,
   useRunPast,
-  useSteerTarget,
 } from '@corral/react';
 import {
   Accordion,
@@ -27,9 +24,7 @@ import {
   AccordionItem,
   AccordionTrigger,
   ArtifactViewer,
-  answeredExtensionNotices,
   Button,
-  cn,
   EmptyView,
   ExecutionTranscript,
   ExecutionTree,
@@ -44,13 +39,10 @@ import {
   PresenceBadge,
   primaryWorkPlan,
   QuestionsPanel,
-  ReinsPanel,
-  RunActions,
   RunCanvas,
   RunPermission,
   RunReason,
   RunResults,
-  SettingsPatchPanel,
   sharedObservation,
   TabItem,
   TabPanel,
@@ -61,7 +53,6 @@ import {
   ToolStack,
   UsageInspector,
   useNow,
-  useOpenReceipts,
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
@@ -87,11 +78,8 @@ import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { callChanges, commandCall } from '../../workbench/callChanges.ts';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
-import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
 import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
-import { MessageBranch } from '../../workbench/MessageBranch.tsx';
 import { ProviderHandoff } from '../../workbench/ProviderHandoff.tsx';
-import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 import { reviewSessionSearch } from '../../workbench/panels/routes.ts';
@@ -99,12 +87,10 @@ import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
 import { RunCounts } from '../../workbench/RunCounts.tsx';
 import { RunCriteria } from '../../workbench/RunCriteria.tsx';
 import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
-import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
 import { RunSummary, SnapshotRunPresence } from '../../workbench/RunSummary.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
-import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
 import { useRunEvidence } from '../../workbench/runEvidence.ts';
 import { useRunResultBundle } from '../../workbench/runResultData.ts';
@@ -115,7 +101,6 @@ import {
   traceOutputRef,
   traceProgressRef,
 } from '../../workbench/TraceCallInspector.tsx';
-import { TraceCompare } from '../../workbench/TraceCompare.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useTraceCallName } from '../../workbench/trace-call-text.ts';
 import {
@@ -128,7 +113,6 @@ import { selectedTraceCall, type TraceCallKey } from '../../workbench/traceSelec
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
-import { ExecutionControls } from './ExecutionControls.tsx';
 import { RunForkOrigin } from './RunForkOrigin.tsx';
 import { RunTimePoint } from './RunTimePoint.tsx';
 
@@ -150,7 +134,6 @@ export function NoRunsPage() {
   );
 }
 
-/** One run: observed work flow, execution details and Reins. */
 export function RunPage() {
   const services = useServices();
   const { runId } = runRoute.useParams();
@@ -211,8 +194,6 @@ export function RunDetail({
   const missing = useStore(session, (s) => s.missingRunId === runId);
   const error = useStore(session, (s) => s.streamError ?? s.snapshotError);
   const snapshot = useStore(session, (s) => s.snapshot);
-  // Beside an operable conversation a run tab's head has no controls: the composer has them.
-  const carriesControls = useRunHeadCarriesControls();
   const [recordSession, setRecordSession] = useState<{
     runId: string;
     sessionId: string | null;
@@ -256,9 +237,6 @@ export function RunDetail({
         <p role="status" className="text-body text-muted-foreground">
           {error ?? (missing ? t(mode === 'server' ? 'missingServer' : 'missing') : t('loading'))}
         </p>
-        {activeRunId === runId ? (
-          <RunActions session={session} receiptsOnly={!carriesControls} />
-        ) : null}
         {error ? (
           <Button variant="tertiary" onClick={() => void session.getState().open(runId)}>
             {t('retry')}
@@ -336,17 +314,18 @@ function RunWorkspace({
   const summary = useTranslations('RunSummary');
   const nameCall = useTraceCallName();
   const recovery = useTranslations('RuntimeRecovery');
-  const tp = useTranslations('Presence');
-  const harness = useTranslations('Harness');
   const nameOf = useAgentName(snapshot);
   const { execution, artifact, result } = search;
   const resultOpen = search.view === 'results' || result !== undefined;
   const documentOpen = resultOpen || artifact !== undefined;
   const Main = embedded ? 'div' : 'main';
-  // Beside its session's conversation, the run record only shows what waits: the conversation's
-  // needed-now tray is the one place it is answered, and Respond goes there (workbench.md).
   const conversationResponds = useRespondInConversation();
-  const respondElsewhere = embedded && (sessionId || conversation) ? conversationResponds : null;
+  const navigate = useNavigate();
+  const respond = useCallback(() => {
+    if (embedded && conversationResponds) conversationResponds();
+    else if (sessionId) void navigate({ to: '/sessions/$sessionId', params: { sessionId } });
+    else void navigate({ to: '/inbox' });
+  }, [embedded, conversationResponds, navigate, sessionId]);
   const { previewUrl, workspaces, harnesses } = useServices();
   const projection = useStore(session, (s) => s.projection);
   const streamError = useStore(session, (s) => s.streamError);
@@ -401,7 +380,7 @@ function RunWorkspace({
     (zoom: number) => setFittedDisplay(zoom < READABLE_MAP_ZOOM ? 'list' : 'map'),
     [],
   );
-  const [panel, setPanel] = useState<'closed' | 'selection' | 'approval' | 'run' | 'call'>(
+  const [panel, setPanel] = useState<'closed' | 'selection' | 'run' | 'call'>(
     execution ? 'selection' : 'closed',
   );
   const [pickedCall, setCall] = useState<TraceCallKey | null>(null);
@@ -413,13 +392,6 @@ function RunWorkspace({
     };
   }, [shown, shownEvents]);
   const call = panel === 'call' && pickedCall ? selectedTraceCall(readTrace(), pickedCall) : null;
-  const owner = call ? projection?.executions[call.executionId] : undefined;
-  const canSteerCall =
-    search.atSeq === undefined &&
-    projection &&
-    !TERMINAL_RUN_STATUSES.has(projection.status) &&
-    takesInstruction(owner) &&
-    !TERMINAL_EXECUTION_STATUSES.has(owner.status);
   const outputRef = traceOutputRef(shown, call);
   const progressRef = traceProgressRef(shown, call);
   const readableOutput = (id: string) =>
@@ -447,14 +419,11 @@ function RunWorkspace({
   const progressText = useStore(session, (state) =>
     progressRef && readableOutput(progressRef) ? state.artifactTexts[progressRef] : undefined,
   );
-  const [steeringId, setSteeringId] = useState<string | null>(null);
-  const [steeringOpen, setSteeringOpen] = useState(false);
   if (search.event !== addressedEvent) {
     setAddressedEvent(search.event);
     if (search.event) {
       setView('events');
       setPanel('closed');
-      setSteeringOpen(false);
     }
   }
   const eventSeq = search.event
@@ -464,7 +433,6 @@ function RunWorkspace({
     setView(trace ? 'summary' : 'flow');
     setSearch({ atSeq, event: undefined }, past ? { replace: true } : undefined);
   };
-  const navigate = useNavigate();
   const reviewChanges = sessionId
     ? () =>
         void navigate({
@@ -510,9 +478,7 @@ function RunWorkspace({
       result: undefined,
       view: undefined,
     });
-  const [steeringTargets, setSteeringTargets] = useState<Set<string>>(() => new Set());
   const documentTrigger = useRef<HTMLElement | null>(null);
-  const steeringTrigger = useRef<HTMLElement | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const wide = useContainerAtLeast(body, 640 + 360);
   const [detail, setDetail] = useState('overview');
@@ -527,54 +493,12 @@ function RunWorkspace({
     panel: typeof panel;
   } | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
-  const response = useRef<HTMLDivElement>(null);
   const detailPane = useRef<HTMLElement>(null);
   const documentPane = useRef<HTMLElement>(null);
-  const steeringPane = useRef<HTMLElement>(null);
   const hasOutput = useStore(session, (s) => s.outputText !== null);
-  const workPlan = useRunWorkPlan(session, primaryWorkPlan(projection?.workPlans));
-  const plan = 'plan' in workPlan.status ? workPlan.status.plan : null;
   const interactions = projection ? pendingInteractions(events, projection) : [];
-  const pending = interactions.length;
-  const waitingKey = interactions
-    .map((item) =>
-      item.kind === 'approval' ? item.approval.approvalId : item.event.payload.requestId,
-    )
-    .join('|');
-  // An extension can answer back after its prompt: what it says shows in the response area
-  // under the prompt that was answered, so the area stays while the live run may still reply,
-  // and holds the extension's notices while their text is kept (it is released with the run's
-  // other working bodies when the run ends; api-contract.md, 산출물 본문 수명).
-  const extensionSaid = useStore(session, (s) =>
-    s.events.some(
-      (event) =>
-        event.type === 'extension.ui_notified' &&
-        canReadArtifactBody(s.projection, event.payload.bodyRef),
-    ),
-  );
-  const extensionReplying = useStore(
-    session,
-    (s) =>
-      Boolean(s.projection && !TERMINAL_RUN_STATUSES.has(s.projection.status)) &&
-      s.events.findLast(
-        (event) =>
-          event.type === 'extension.ui_requested' || event.type === 'extension.ui_answered',
-      )?.type === 'extension.ui_answered',
-  );
-  // In a session's run tab a new notice left after an answered extension request counts as a new
-  // item for the response area, as a question or an approval does (the conversation says it; over
-  // the conversation the area shows it once). The run's own page keeps opening only for what waits.
-  const noticeKey = useStore(session, (s) =>
-    answeredExtensionNotices(s.events, s.projection)
-      .map((event) => event.eventId)
-      .join('|'),
-  );
-  const announcedKey = conversation
-    ? [waitingKey, noticeKey].filter(Boolean).join('|')
-    : waitingKey;
-  const responding = pending > 0 || extensionSaid || extensionReplying;
-  // Beside an operable conversation the response area never shows: the conversation's needed-now
-  // tray answers there (features/execution-monitor.md).
+  const pending = search.atSeq === undefined ? interactions.length : 0;
+  const responding = pending > 0;
   const operable = conversation === 'operable';
   const showSummary =
     !trace && operable && !viewsBeside && search.atSeq === undefined && !search.event;
@@ -582,15 +506,7 @@ function RunWorkspace({
     setView(id);
     if (operable && !trace) setViewsBeside(true);
   };
-  const sideShown =
-    !documentOpen &&
-    !steeringOpen &&
-    panel !== 'closed' &&
-    (panel !== 'call' || call !== null) &&
-    (panel !== 'approval' || (responding && !operable));
-  // The response area beside the run is on screen: it is the one way to respond there, so the
-  // header's state names the wait without a second Respond.
-  const responseShown = tabSelected && sideShown && panel === 'approval' && responding;
+  const sideShown = !documentOpen && panel !== 'closed' && (panel !== 'call' || call !== null);
   useEffect(() => {
     if (hasOutput) markRunReviewed();
   }, [hasOutput]);
@@ -607,12 +523,6 @@ function RunWorkspace({
       setPanel((current) => (current === 'selection' ? 'closed' : current));
     }
   }
-  useEffect(() => {
-    if (panel === 'approval' && !responding) setPanel('closed');
-  }, [panel, responding]);
-  // The response area (or the head's Respond) leaves with the last answer; focus that was in it
-  // goes to this record's title, or to its chosen view when the head has none, instead of falling
-  // to the page. Other run tabs' records are mounted too: only this one is looked in.
   const root = useRef<HTMLDivElement>(null);
   const wasResponding = useRef(responding);
   useEffect(() => {
@@ -632,40 +542,7 @@ function RunWorkspace({
     });
     return () => cancelAnimationFrame(frame);
   }, [responding]);
-  // A new question or approval opens the response area once, only into free space: on the run's
-  // own page when it is wide, in a run tab over the conversation at any width (narrow, the detail
-  // area takes the view row's place), and never beside an operable conversation. An item counts as
-  // announced only once the area has actually shown it, so one first seen behind a document, an
-  // inspector, a narrow page or an operable conversation still opens it when the space frees up.
-  const announced = useRef(new Set<string>());
-  useEffect(() => {
-    const waitingIds = announcedKey.split('|').filter(Boolean);
-    if (operable) return;
-    if (panel === 'approval' && sideShown) {
-      for (const id of waitingIds) announced.current.add(id);
-      return;
-    }
-    if (
-      waitingIds.some((id) => !announced.current.has(id)) &&
-      (wide || conversation === 'covered') &&
-      panel === 'closed' &&
-      !documentOpen &&
-      !steeringOpen
-    )
-      setPanel('approval');
-  }, [announcedKey, wide, panel, sideShown, documentOpen, steeringOpen, operable, conversation]);
-  // The conversation becoming operable closes the response area. That close is not the person's:
-  // what it showed opens it again once the conversation is covered.
-  useEffect(() => {
-    if (!operable || panel !== 'approval') return;
-    for (const id of announcedKey.split('|')) announced.current.delete(id);
-    setPanel('closed');
-  }, [operable, panel, announcedKey]);
-  // An explicit request to respond opens the response area whatever the width and moves focus
-  // there. It waits until the history says whether anything waits, and is consumed once.
   const historyRead = useStore(session, (s) => s.initialLoadSeq === undefined);
-  const focusResponse = useRef(false);
-  const [respondRequests, setRespondRequests] = useState(0);
   const respondHandled = useRef(false);
   useEffect(() => {
     if (!search.respond) {
@@ -673,43 +550,10 @@ function RunWorkspace({
       return;
     }
     if (respondHandled.current || (pending === 0 && !historyRead)) return;
-    // Remembering the view can render the parent before the router commits this patch.
     respondHandled.current = true;
-    if (pending > 0) {
-      trigger.current = null;
-      focusResponse.current = true;
-      setRespondRequests((count) => count + 1);
-      setSteeringOpen(false);
-      setPanel('approval');
-    }
-    setSearch(
-      {
-        respond: undefined,
-        ...(documentOpen ? { artifact: undefined, result: undefined, view: undefined } : {}),
-      },
-      { replace: true },
-    );
-  }, [search.respond, pending, historyRead, documentOpen, setSearch]);
-  useEffect(() => {
-    void respondRequests;
-    if (!focusResponse.current || panel !== 'approval' || !sideShown) return;
-    focusResponse.current = false;
-    let frame = 0;
-    let tries = 0;
-    // The run view may still be coming into view in its dock; focus once it can be seen.
-    const attempt = () => {
-      const target = response.current;
-      if (!target) return;
-      if (typeof target.checkVisibility === 'function' && !target.checkVisibility() && tries < 10) {
-        tries++;
-        frame = requestAnimationFrame(attempt);
-        return;
-      }
-      target.focus({ preventScroll: true });
-    };
-    attempt();
-    return () => cancelAnimationFrame(frame);
-  }, [panel, sideShown, respondRequests]);
+    setSearch({ respond: undefined }, { replace: true });
+    if (pending > 0) respond();
+  }, [search.respond, pending, historyRead, setSearch, respond]);
   const activeElement = () =>
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const rememberTrigger = (origin = activeElement()) => {
@@ -738,7 +582,6 @@ function RunWorkspace({
   };
   const chooseCall = (chosen: TraceCall, origin = activeElement()) => {
     rememberTrigger(origin);
-    setSteeringOpen(false);
     setCall({ executionId: chosen.executionId, kind: chosen.kind, callId: chosen.callId });
     setListedNodeId(null);
     setSelectedNodeId(null);
@@ -753,33 +596,6 @@ function RunWorkspace({
       if (documentTrigger.current?.isConnected) documentTrigger.current.focus();
       else detailsButton.current?.focus();
     });
-  };
-  const openSteering = (id: string, origin = activeElement()) => {
-    if (!projection?.executions[id]) return;
-    steeringTrigger.current = origin;
-    setSteeringId(id);
-    setSteeringTargets((previous) => new Set(previous).add(id));
-    setSteeringOpen(true);
-    // Opening it is asking to type: the instruction box takes focus, or the pane when the
-    // execution takes no instruction any more.
-    requestAnimationFrame(() =>
-      (
-        steeringPane.current?.querySelector<HTMLElement>(
-          '[data-steering-target]:not([hidden]) textarea:not([disabled])',
-        ) ?? steeringPane.current
-      )?.focus({ preventScroll: true }),
-    );
-  };
-  const closeSteering = () => {
-    setSteeringOpen(false);
-    requestAnimationFrame(() =>
-      (steeringTrigger.current?.isConnected
-        ? steeringTrigger.current
-        : panel === 'call' && call
-          ? detailPane.current
-          : detailsButton.current
-      )?.focus(),
-    );
   };
   const closeDetail = () => {
     setListedNodeId(null);
@@ -829,7 +645,6 @@ function RunWorkspace({
       aria-pressed={panel === 'run' && sideShown}
       onClick={() => {
         rememberTrigger();
-        setSteeringOpen(false);
         setSearch({ artifact: undefined, result: undefined, view: undefined });
         setDetail('overview');
         setPanel(panel === 'run' && sideShown ? 'closed' : 'run');
@@ -841,7 +656,6 @@ function RunWorkspace({
   );
   const openInfo = (section: ObservationSection) => {
     rememberTrigger();
-    setSteeringOpen(false);
     setSearch({ artifact: undefined, result: undefined, view: undefined });
     setPanel('run');
     setDetail(section === 'usage' ? 'usage' : 'overview');
@@ -855,17 +669,6 @@ function RunWorkspace({
       target?.scrollIntoView({ block: 'nearest' });
       (target ?? detailPane.current)?.focus({ preventScroll: true });
     });
-  };
-  const respond = () => {
-    if (respondElsewhere) {
-      respondElsewhere();
-      return;
-    }
-    rememberTrigger();
-    setSteeringOpen(false);
-    setSearch({ artifact: undefined, result: undefined, view: undefined });
-    setPanel('approval');
-    requestAnimationFrame(() => response.current?.focus({ preventScroll: true }));
   };
   const recoveryRecord = useRecoveryRecord(
     tabSelected
@@ -894,7 +697,6 @@ function RunWorkspace({
           replayFocus.current = 'entering';
           replayOrigin.current = { runId, search, panel };
           setPanel('closed');
-          setSteeringOpen(false);
           setSearch({
             atSeq: 0,
             event: undefined,
@@ -921,16 +723,16 @@ function RunWorkspace({
         </div>
       ) : null}
       <RunHeader
+        viewingPast={search.atSeq !== undefined}
         recoveryLine={recoveryRecord.line}
         session={session}
         snapshot={snapshot}
         request={request}
         lead={lead}
         operable={operable}
-        waiting={responseShown ? 0 : pending}
+        waiting={pending}
         onRespond={respond}
         onOpenExecution={(id) => {
-          setSteeringOpen(false);
           chooseExecution(id);
         }}
       />
@@ -944,8 +746,6 @@ function RunWorkspace({
       ) : null}
       {projection?.branchedFrom?.artifactVersionId === null ? (
         <RunForkOrigin
-          sessionId={sessionId}
-          runId={projection.runId}
           originRunId={projection.branchedFrom.runId}
           filesFromThen={projection.branchedFrom.kind === 'checkpoint'}
         />
@@ -980,37 +780,7 @@ function RunWorkspace({
           hidden={!wide && sideShown}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          <Main
-            data-testid="run-column-scroll"
-            hidden={steeringOpen && !documentOpen}
-            className="min-h-0 flex-1"
-          >
-            {projection?.status === 'interrupted' &&
-            !recoveryRecord.continued &&
-            projection.mode === 'live' &&
-            workspaces &&
-            !past ? (
-              <div className="px-4 py-2 text-caption">
-                <RuntimeRecovery
-                  runId={runId}
-                  sessionId={sessionId}
-                  onReviewEffects={() => {
-                    showView('events');
-                    setSearch({
-                      view: undefined,
-                      execution: undefined,
-                      artifact: undefined,
-                      result: undefined,
-                    });
-                  }}
-                  uncertainEffects={Object.values(projection.effects).some(
-                    (effect) =>
-                      effect.outcome === 'unknown' ||
-                      (effect.dispatched && effect.status !== 'settled'),
-                  )}
-                />
-              </div>
-            ) : null}
+          <Main data-testid="run-column-scroll" className="min-h-0 flex-1">
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}
@@ -1037,7 +807,7 @@ function RunWorkspace({
                   if (search.event && id !== 'events')
                     setSearch({ event: undefined }, { replace: true });
                 }}
-                visible={!showSummary && !documentOpen && !steeringOpen && (wide || !sideShown)}
+                visible={!showSummary && !documentOpen && (wide || !sideShown)}
                 cover={
                   showSummary
                     ? {
@@ -1087,21 +857,6 @@ function RunWorkspace({
                                 return null;
                               return (
                                 <>
-                                  {!TERMINAL_EXECUTION_STATUSES.has(task.status) ? (
-                                    <ExecutionControls
-                                      session={session}
-                                      executionId={id}
-                                      name={[
-                                        nameOf(task.purpose, task.name),
-                                        projection.tasks[task.taskId]?.label,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                      steer={takesInstruction(task)}
-                                      cancel={takesInstruction(task)}
-                                      onSteer={() => openSteering(id)}
-                                    />
-                                  ) : null}
                                   {sessionId ? (
                                     <ExecutionEvidence
                                       key={projection.endedAt ?? id}
@@ -1125,6 +880,7 @@ function RunWorkspace({
                             onSelectCall={chooseCall}
                             onOpenUsage={() => openInfo('usage')}
                           >
+                            <RecordedPlan session={session} />
                             <RunResultVersions
                               bare
                               session={session}
@@ -1235,12 +991,9 @@ function RunWorkspace({
                         onSelectExecution={chooseExecution}
                         onSelectCall={chooseCall}
                         onOpenUsage={() => openInfo('usage')}
-                        actions={
-                          trace && sessionId && !past ? (
-                            <TraceCompare sessionId={sessionId} runId={runId} />
-                          ) : null
-                        }
-                      />
+                      >
+                        <RecordedPlan session={session} />
+                      </RunSummary>
                     ),
                   },
                   {
@@ -1273,17 +1026,10 @@ function RunWorkspace({
                         data-testid="run-work-flow"
                         className="mx-auto grid w-full max-w-[1040px] gap-4 px-6 py-5"
                       >
-                        {projection && !past ? (
-                          <RunPlanStrip
-                            projection={projection}
-                            plan={plan}
-                            planCount={Object.keys(projection.workPlans ?? {}).length}
-                            allPlans={<WorkPlanPanel session={session} />}
-                          />
-                        ) : null}
+                        <RecordedPlan session={session} />
                         <ExecutionTree
                           session={session}
-                          onSteer={chooseExecution}
+                          onInspect={chooseExecution}
                           selectedExecutionId={execution ?? null}
                           compact
                           wideCards
@@ -1318,10 +1064,6 @@ function RunWorkspace({
                               onOpenArtifact={(id) => {
                                 close();
                                 openArtifact(id, origin);
-                              }}
-                              onSteer={(id) => {
-                                close();
-                                openSteering(id, origin);
                               }}
                               onShowAll={() => {
                                 close();
@@ -1397,24 +1139,6 @@ function RunWorkspace({
               />
             </RunDisplayProvider>
           </Main>
-          <section
-            ref={steeringPane}
-            tabIndex={-1}
-            hidden={!steeringOpen || documentOpen}
-            className="min-h-0 flex-1 overflow-auto p-6 outline-none"
-            data-testid="run-instructions"
-          >
-            <div className="mx-auto grid w-full max-w-[760px] gap-4">
-              <Button variant="ghost" className="justify-self-start" onClick={closeSteering}>
-                {m('backToWork')}
-              </Button>
-              {[...steeringTargets].map((id) => (
-                <div key={id} data-steering-target={id} hidden={id !== steeringId}>
-                  <RunInstructions session={session} executionId={id} />
-                </div>
-              ))}
-            </div>
-          </section>
         </div>
         <aside
           ref={detailPane}
@@ -1429,61 +1153,41 @@ function RunWorkspace({
         >
           {/* One column the panel's width: an open part wraps or scrolls in it, never widens it. */}
           <div className="grid grid-cols-1 gap-4">
-            {panel === 'approval' ? (
-              // The response area's state is the header's status: its heading stays unseen, and
-              // the close sits on the area's first row instead of a row of its own.
-              <h2 className="sr-only">
-                {pending > 0 ? tp('state.awaiting_user') : harness('extensionNotice')}
-              </h2>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2
-                    className="truncate text-subtitle"
-                    style={{ fontVariationSettings: fontWeights.semibold }}
-                  >
-                    {panel === 'run'
-                      ? m('runInfo')
-                      : panel === 'call' && call
-                        ? nameCall(call)
-                        : (selected?.nodeLabel ?? listedLabel ?? m('details'))}
-                  </h2>
-                  {panel === 'selection' && execution && shown?.executions[execution] ? (
-                    <div className="text-caption text-muted-foreground">
-                      <ExecutionIdentity projection={shown} executionId={execution} />
-                    </div>
-                  ) : null}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {showSummary && onOpenTrace && (panel === 'call' || panel === 'selection') ? (
-                    <Button
-                      variant="tertiary"
-                      onClick={() => {
-                        setView(panel === 'call' ? 'waterfall' : 'summary');
-                        onOpenTrace();
-                      }}
-                    >
-                      {summary('openTrace')}
-                    </Button>
-                  ) : null}
-                  {!wide && sideShown ? replay : null}
-                  {closeDetails}
-                </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2
+                  className="truncate text-subtitle"
+                  style={{ fontVariationSettings: fontWeights.semibold }}
+                >
+                  {panel === 'run'
+                    ? m('runInfo')
+                    : panel === 'call' && call
+                      ? nameCall(call)
+                      : (selected?.nodeLabel ?? listedLabel ?? m('details'))}
+                </h2>
+                {panel === 'selection' && execution && shown?.executions[execution] ? (
+                  <div className="text-caption text-muted-foreground">
+                    <ExecutionIdentity projection={shown} executionId={execution} />
+                  </div>
+                ) : null}
               </div>
-            )}
-            <div hidden={panel !== 'approval'}>
-              {responding ? (
-                <RunResponseArea
-                  session={session}
-                  focusRef={response}
-                  secretsShown={responseShown}
-                  onOpenArtifact={openArtifact}
-                  {...(panel === 'approval' ? { action: closeDetails } : {})}
-                  {...(respondElsewhere ? { onRespond: respondElsewhere } : {})}
-                />
-              ) : null}
+              <div className="flex shrink-0 items-center gap-1">
+                {showSummary && onOpenTrace && (panel === 'call' || panel === 'selection') ? (
+                  <Button
+                    variant="tertiary"
+                    onClick={() => {
+                      setView(panel === 'call' ? 'waterfall' : 'summary');
+                      onOpenTrace();
+                    }}
+                  >
+                    {summary('openTrace')}
+                  </Button>
+                ) : null}
+                {!wide && sideShown ? replay : null}
+                {closeDetails}
+              </div>
             </div>
-            <div hidden={panel === 'approval'}>
+            <div>
               <RunDisplayProvider snapshot={past?.snapshot ?? null}>
                 {execution && shown && !shown.executions[execution] ? (
                   past && projection?.executions[execution] ? (
@@ -1501,21 +1205,6 @@ function RunWorkspace({
                     onChoose={(id) => chooseExecution(id, trigger.current)}
                   />
                 ) : null}
-                {selected && !past && panel === 'selection' ? (
-                  <ExecutionControls
-                    session={session}
-                    executionId={selected.executionId}
-                    name={[
-                      selected.nodeLabel,
-                      selectedExecution && shown?.tasks[selectedExecution.taskId]?.label,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    steer={!selected.finished && takesInstruction(selectedExecution)}
-                    cancel={takesInstruction(selectedExecution)}
-                    onSteer={() => openSteering(selected.executionId)}
-                  />
-                ) : null}
                 {panel === 'run' ? (
                   <Tabs value={detail} onValueChange={setDetail} className="mt-3">
                     <div className="overflow-x-auto">
@@ -1531,9 +1220,6 @@ function RunWorkspace({
                         snapshot={snapshot}
                         request={request}
                         beside={operable}
-                        canRerun={Boolean(
-                          sessionId && !past && !snapshot.aside && !snapshot.meeting,
-                        )}
                         modelRequestsUnobserved={
                           evidence?.levels.modelRequests.level === 'unobserved'
                         }
@@ -1554,7 +1240,6 @@ function RunWorkspace({
                           session={session}
                           sessionId={sessionId}
                           onOpenArtifact={openArtifact}
-                          onOpenExecution={(id) => chooseExecution(id)}
                         />
                         <AccordionItem value="tasks">
                           <AccordionTrigger>{t('tabs.tasks')}</AccordionTrigger>
@@ -1605,12 +1290,6 @@ function RunWorkspace({
                         )}
                         {past ? null : (
                           <>
-                            <AccordionItem value="settings">
-                              <AccordionTrigger>{m('settings')}</AccordionTrigger>
-                              <AccordionContent>
-                                <SettingsPatchPanel session={session} />
-                              </AccordionContent>
-                            </AccordionItem>
                             <RunStatusCards
                               session={session}
                               sessionId={sessionId}
@@ -1671,7 +1350,6 @@ function RunWorkspace({
                           }
                         : null
                     }
-                    onSteer={canSteerCall ? () => openSteering(call.executionId) : undefined}
                     onOpenExecution={() => chooseExecution(call.executionId)}
                     onOpenRecord={
                       call.eventId ? () => openRecord(call.eventId as string) : undefined
@@ -1758,20 +1436,9 @@ function RunWorkspace({
  */
 const READABLE_MAP_ZOOM = 10 / 12;
 
-/** A draft belongs to its explicitly opened execution, independently of inspected nodes. */
-function RunInstructions({
-  session,
-  executionId,
-}: {
-  session: RunSessionStore;
-  executionId: string;
-}) {
-  const target = useSteerTarget(session, executionId);
-  return <ReinsPanel session={session} target={target} compact />;
-}
-
 /** A compact, bounded run heading; optional diagnostics belong to the run inspector. */
 function RunHeader({
+  viewingPast,
   recoveryLine,
   session,
   snapshot,
@@ -1782,6 +1449,7 @@ function RunHeader({
   onRespond,
   onOpenExecution,
 }: {
+  viewingPast: boolean;
   recoveryLine: ReactNode;
   session: RunSessionStore;
   snapshot: RunSnapshot;
@@ -1790,7 +1458,7 @@ function RunHeader({
   lead?: ReactNode;
   /**
    * Beside an operable conversation: the head keeps only what the conversation does not say
-   * (Respond, open receipts, a failed run's reason and entry), and is not there
+   * (an open question or the reason a run failed), and is not there
    * without any (features/execution-monitor.md).
    */
   operable?: boolean;
@@ -1806,12 +1474,7 @@ function RunHeader({
   const nameOf = useAgentName(snapshot);
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
-  const carriesControls = useRunHeadCarriesControls();
-  const receiptsOpen = useOpenReceipts(session, `run:${projection?.runId ?? ''}`);
   if (!projection) return null;
-  // A head without the controls (a run in progress while the conversation is operable, or a
-  // finished run) keeps only the run's receipts that still need confirming.
-  const receiptsOnly = !carriesControls;
   // The run's state, as every screen says it (docs/specs/features/presence.md): every open
   // request once, by the order the record holds them.
   const presence = projectionPresence(projection, events);
@@ -1831,7 +1494,6 @@ function RunHeader({
       ? projection.statusReason
       : null;
   const labelOf = nameOf;
-  // The path bar names the run by its number; the header is its request.
   const title = request ?? snapshot.authoredRequest ?? snapshot.input.brief;
   const failure =
     failed && (endReason || (failedExecution && onOpenExecution)) ? (
@@ -1879,25 +1541,18 @@ function RunHeader({
   if (operable) {
     // What the conversation's answer row and activity bar say (the request, the state, the clock)
     // is not said again.
-    if (!respond && !failure && !receiptsOpen && !recoveryLine) return null;
+    if (!respond && !failure && !recoveryLine) return null;
     return (
       <section
         data-testid="run-header"
         aria-label={t('summary')}
         className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
       >
-        {respond || failure || receiptsOpen || recoveryLine ? (
+        {respond || failure || recoveryLine ? (
           <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             {respond}
             {recoveryLine}
             {failure}
-            {receiptsOpen ? (
-              // Alone on the row they start at the left; after Respond or the failure they follow
-              // it, and take the next line, cut to its width, when they do not fit beside it.
-              <div className={cn('flex min-w-0 max-w-full items-center gap-1', HEAD_ACTIONS)}>
-                <RunActions session={session} compact narrowIcons receiptsOnly receiptLines />
-              </div>
-            ) : null}
           </div>
         ) : null}
       </section>
@@ -1910,10 +1565,8 @@ function RunHeader({
       className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
     >
       {lead}
-      {/* One line on a wide header. On a narrow one the title, its state and clock keep the
-          first line and the controls take the next, instead of leaving the screen. */}
       <div className="flex min-h-9 min-w-0 items-center gap-x-3 gap-y-1 @max-[44rem]/run-head:flex-wrap">
-        <div className="flex items-center gap-3 @max-[44rem]/run-head:basis-full">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @max-[44rem]/run-head:basis-full">
           <h2
             title={title}
             tabIndex={-1}
@@ -1923,8 +1576,11 @@ function RunHeader({
           >
             {title}
           </h2>
-          <span aria-live="polite" data-testid="run-status" className="shrink-0">
-            {respond ?? <PresenceBadge presence={presence} target={`run:${projection.runId}`} />}
+          <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
+            {viewingPast ? m('timePoint.currentStatus') : null}
+            <span aria-live="polite" data-testid="run-status" className="shrink-0">
+              {respond ?? <PresenceBadge presence={presence} target={`run:${projection.runId}`} />}
+            </span>
           </span>
           <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
             <RunElapsed
@@ -1936,59 +1592,41 @@ function RunHeader({
         </div>
         {recoveryLine}
         {failure}
-        <div
-          className={cn(
-            'ml-auto flex shrink-0 items-center gap-1 [&>section>div:not([aria-live])]:justify-end',
-            NARROW_HEAD_RECEIPTS,
-            HEAD_ACTIONS,
-          )}
-        >
-          {TERMINAL_RUN_STATUSES.has(projection.status) ? (
-            <ExportReplayButton runId={projection.runId} size="compact" />
-          ) : null}
-          <RunActions session={session} compact narrowIcons receiptsOnly={receiptsOnly} />
-        </div>
       </div>
     </section>
   );
 }
 
-/**
- * In a narrow run header the whole-run controls give up their words before the title gives up
- * its first sixteen characters: Pause/Resume and Cancel show the icons RunActions carries for a
- * narrow window, and their words stay their accessible names.
- */
-const HEAD_ACTIONS = [
-  // The controls' receipts live region stays mounted; empty, it must not lift the buttons.
-  '[&>section]:gap-0 [&>section>[aria-live]:not(:empty)]:mt-2',
-  '@max-[44rem]/run-head:[&_[data-run-action-label]]:sr-only',
-  '@max-[44rem]/run-head:[&_button_svg]:inline',
-  '@max-[44rem]/run-head:[&_button:has([data-run-action-label])]:w-7',
-  '@max-[44rem]/run-head:[&_button:has([data-run-action-label])]:px-0',
-].join(' ');
+function RecordedPlan({ session }: { session: RunSessionStore }) {
+  const projection = useRunDisplay(session, (s) => s.projection);
+  const plans = projection?.workPlans;
+  const main = Object.values(plans ?? {}).find(
+    (ref) => projection?.executions[ref.executionId]?.purpose === 'main',
+  );
+  const { status } = useRunWorkPlan(session, main ?? primaryWorkPlan(plans));
+  if (!projection || !plans || !Object.keys(plans).length) return null;
+  if (!('plan' in status) || status.state !== 'ready') return <WorkPlanPanel session={session} />;
+  return (
+    <RunPlanStrip
+      projection={projection}
+      plan={status.plan}
+      planCount={Object.keys(plans).length}
+      allPlans={<WorkPlanPanel session={session} />}
+    />
+  );
+}
 
-const NARROW_HEAD_RECEIPTS = [
-  '@max-[44rem]/run-head:max-w-full @max-[44rem]/run-head:min-w-0 @max-[44rem]/run-head:shrink',
-  '@max-[44rem]/run-head:flex-wrap @max-[44rem]/run-head:justify-end',
-  '@max-[44rem]/run-head:has-[[aria-live]:not(:empty)]:basis-full',
-  '@max-[44rem]/run-head:[&>section:has(>[aria-live]:not(:empty))]:basis-full',
-  '@max-[44rem]/run-head:[&>[aria-live]:not(:empty)]:basis-full',
-].join(' ');
-
-/** Diagnostics live in the run inspector, not in a second expanding workspace header. */
 function RunFacts({
   session,
   snapshot,
   request,
   beside,
-  canRerun,
   modelRequestsUnobserved,
 }: {
   session: RunSessionStore;
   snapshot: RunSnapshot;
   request: string | null;
   beside: boolean;
-  canRerun: boolean;
   modelRequestsUnobserved: boolean;
 }) {
   const t = useTranslations('RunPage');
@@ -1997,7 +1635,6 @@ function RunFacts({
   const format = useFormatter();
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
-  const playbookName = usePlaybookName();
   const labelOf = useAgentName(snapshot);
   if (!projection) return null;
   const executions = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
@@ -2066,12 +1703,6 @@ function RunFacts({
         </p>
       ) : null}
       <div data-run-meta className="flex flex-wrap items-center gap-2">
-        <span>{playbookName(snapshot.playbook)}</span>
-        {snapshot.playbook ? (
-          <span className="font-mono" title={snapshot.playbook.hash}>
-            {snapshot.playbook.hash.slice(0, 8)}
-          </span>
-        ) : null}
         {snapshot.round > 1 ? <span>{tr('round', { no: snapshot.round })}</span> : null}
         {projection.startedAt ? (
           <time dateTime={projection.startedAt}>
@@ -2091,13 +1722,6 @@ function RunFacts({
           </div>
         </details>
       </div>
-      {canRerun && ended ? (
-        <MessageBranch
-          runId={projection.runId}
-          request={snapshot.authoredRequest ?? snapshot.input.brief}
-          disabled={false}
-        />
-      ) : null}
       {marks.length ? <ToolStack tools={marks} max={5} size={20} /> : null}
       <p data-run-stats className="flex flex-wrap items-center gap-2 tabular-nums">
         <span>
@@ -2203,13 +1827,13 @@ function ExecutionIdentity({
   executionId: string;
 }) {
   const t = useTranslations('Run');
-  const reins = useTranslations('Reins');
+  const commands = useTranslations('RunCommands');
   const execution = projection.executions[executionId];
   if (!execution) return null;
   const number = projection.executionOrder.indexOf(executionId) + 1;
   const round = projection.round;
   const parts = [
-    number ? reins('executionNumber', { number }) : executionId,
+    number ? commands('executionNumber', { number }) : executionId,
     ...(round > 1 ? [t('round', { no: round })] : []),
     t('attempt', { no: execution.attemptNo }),
   ];
@@ -2226,7 +1850,6 @@ function NodeExecutions({
   preview = false,
   onShowAll,
   onOpenArtifact,
-  onSteer,
 }: {
   projection: RunProjection;
   snapshot: RunSnapshot;
@@ -2236,7 +1859,6 @@ function NodeExecutions({
   preview?: boolean;
   onShowAll?: () => void;
   onOpenArtifact?: (artifactVersionId: string) => void;
-  onSteer?: (executionId: string) => void;
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
@@ -2323,15 +1945,6 @@ function NodeExecutions({
                     onClick={() => onOpenArtifact(readable.artifactVersionId)}
                   >
                     {results('itemName', { name: readable.name, version: readable.version })}
-                  </Button>
-                ) : null}
-                {isActive(id) &&
-                takesInstruction(e) &&
-                projection.status !== 'cancelling' &&
-                e.status !== 'cancelling' &&
-                onSteer ? (
-                  <Button variant="ghost" aria-describedby={identityId} onClick={() => onSteer(id)}>
-                    {m('steer')}
                   </Button>
                 ) : null}
               </div>

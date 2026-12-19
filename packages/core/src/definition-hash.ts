@@ -8,18 +8,14 @@ export function sha256Hex(text: string): string {
 }
 
 export function specHash(
-  snapshot: Pick<
-    RunSnapshot,
-    'input' | 'main' | 'advisor' | 'advisorReview' | 'reviewer' | 'checks' | 'limits'
-  >,
+  snapshot: Pick<RunSnapshot, 'input' | 'main' | 'advisor' | 'reviewer' | 'checks' | 'limits'>,
 ): string {
-  const { input, main, advisor, advisorReview, reviewer, checks, limits } = snapshot;
+  const { input, main, advisor, reviewer, checks, limits } = snapshot;
   return sha256Hex(
     canonicalJson({
       input,
       main,
       advisor: advisor ?? null,
-      ...(advisorReview ? { advisorReview } : {}),
       reviewer: reviewer ?? null,
       ...(checks ? { checks } : {}),
       limits,

@@ -24,7 +24,6 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { CheckChanges } from './CheckChanges.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
-import { OtherRunMenu } from './OtherRunMenu.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
@@ -119,7 +118,6 @@ export function RunResult({
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
-  const tc = useTranslations('ReviewScope');
   const { workspaces } = useServices();
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
@@ -234,17 +232,6 @@ export function RunResult({
                 {t('openBrief')}
               </button>
             ) : null}
-            <OtherRunMenu
-              sessionId={sessionId}
-              runId={runId}
-              onChoose={(otherRunId) => onOpenChanges({ scope: 'runs', runId, otherRunId })}
-              trigger={
-                <button type="button" data-testid="run-result-compare" className={lineAction} />
-              }
-            >
-              <FileDiff aria-hidden size={12} />
-              {tc('compareOther')}
-            </OtherRunMenu>
             {onInspect && verdict?.nextAction !== 'inspect_failure' ? (
               <button type="button" onClick={onInspect} className={lineAction}>
                 <Activity aria-hidden size={12} />

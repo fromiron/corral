@@ -43,7 +43,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
 | A person's judgment on the whole change | Approve these changes / 이 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
 | The line above the composer that shows the run state in one line and, expanded, holds executions, plan, pause, resume and stop | Activity bar / 활동 바 | `ActivityBar` | 실행 조작 알약, 한 줄 상태, 진행 중 실행 제어 |
-| The place that handles a run in motion (instructions, pause, resume and stop, and cancelling or restarting an execution) | Run controls / 실행 제어 | `reins`, messages `실행 제어` and `Terms.reins`, [Run controls](features/reins.md) | 실행 제어 / 레인즈, 실행 조작 (as a label), Give instruction / 지시하기 (as the area's title; it is used as the name of the action that opens that area), Steer |
+| A follow-up message sent while work is active | Message / 메시지 | `steer`, [Steering](features/steering.md) | A separate target selector or control panel |
 | The control that ends the whole run | Stop the run / 실행 중지 (Stop / 중지 where the button's space is narrow) | command `cancel` (run scope) | In this sense: 실행 전체 취소, 실행 중단, Cancel whole run. 취소 · Cancel is the name of the control that ends one execution |
 | Choosing the app's color scheme | Appearance / 화면 테마 | `theme` (brightness), `palette` (named theme) | 스킨, 컬러 스킴 |
 | A color scheme Corral ships | Built-in theme / 내장 테마 | `builtin:<id>` | 프리셋, 기본 테마 (kept apart from system, light and dark) |
@@ -70,8 +70,8 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | The server turning an unread join message into a waiting request | Carried over / 넘겨받음 | `carriedFrom` | 재전송 (kept apart from a person pressing send again) |
 | The response place at the end of the timeline | Needed now / 지금 필요한 것 | `PendingTray` | 대응 필요 알림, 응답 영역 (in the run record) |
 | The state in which a run, an execution or a conversation shows on screen | — (the words are in the table of [Presence](features/presence.md)) | `presence`, message `Presence` | — |
-| An optional model that advises a conversation or meeting | Advisor / 어드바이저 | `invocation: observer`, `advisor`, message `Terms.outrider` | Outrider / 아웃라이더, Guard, 가드, 감독, 워치독, 리뷰어, 감시자 |
-| What an Advisor says to its target | Advice / 조언 | `advice`, instruction `origin: advice` | 경고, 피드백 |
+| A model that answers a question from the active agent or an investigator | Advisor / 어드바이저 | `ask_advisor`, `advisor` | Outrider / 아웃라이더, Guard, 가드, 감독, 워치독, 리뷰어, 감시자 |
+| A response to an agent’s question | Advice / 조언 | `ask_advisor` result | 경고, 피드백 |
 | The severity of advice | Note / 참고, Concern / 우려, Blocker / 중단 권고 | `nit`, `concern`, `blocker` | — |
 | An ACP agent outside Corral that Corral launches to run a conversation, with its own sandbox and approval rules | External agent / 외부 에이전트 | `external_acp`, message `ExternalAgents`, driver `acp`, [ACP adapter](features/acp-adapter.md) | 외부 모델, 서드파티 에이전트, 플러그인 |
 | Who handles the request: Corral or a registered external agent | Run by / 실행 주체 | `driver` | 실행자, 런타임, 엔진 |
@@ -94,8 +94,8 @@ The display name of the default project uses the same localized value in project
 
 Corral uses the horse metaphor in its brand, logo and slogan. Choose screen names for what people can do or recognize. Use established technical terms such as Git’s worktree. These names also apply to spec prose, packaging descriptions and smoke checks. File names, URLs, message keys and stored identifiers keep their original spellings.
 
-- English labels are Harness, Worktree, Advisor, Run controls and Brief. Write Harness, Advisor and Brief with capitals in sentences too. Their plurals are Harnesses, Advisors and Briefs. Write worktree and run controls in lowercase in ordinary prose.
-- Korean screens and user guides use 하네스, 워크트리, 어드바이저, 실행 제어 and 브리프, with no plural suffix. Korean specs can use the English names for concepts and quote Korean labels as displayed.
+- English labels are Harness, Worktree, Advisor and Brief. Write Harness, Advisor and Brief with capitals in sentences too. Their plurals are Harnesses, Advisors and Briefs. Write worktree in lowercase in ordinary prose.
+- Korean screens and user guides use 하네스, 워크트리, 어드바이저 and 브리프, with no plural suffix. Korean specs can use the English names for concepts and quote Korean labels as displayed.
 - The product name Corral is written in Latin letters in both languages and means only the product.
 - Korean particles follow the final sound. Corral ends in ㄹ (Corral이, Corral은, Corral을, Corral로). The other labels end in vowels (하네스를, 워크트리로, 어드바이저는, 실행 제어를, 브리프가).
 - One concept uses only this one name. Even inside a sentence, do not call it by a paraphrase (작업 사본, 감독).

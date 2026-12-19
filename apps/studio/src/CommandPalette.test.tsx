@@ -277,16 +277,9 @@ it('goes to Needs you and Library, and starts a meeting here', async () => {
   }
 });
 
-it('opens the replay screen from outside any project', async () => {
+it('has no offline file commands outside a project', async () => {
   const container = await mount({ projectId: undefined, initialQuery: 'replay' });
-  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (option) => option.textContent?.trim() === 'Open a replay file',
-  );
-  if (!row) throw new Error('Missing Open a replay file');
-  await act(async () => {
-    row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-  expect(fixture.navigate).toHaveBeenCalledWith({ to: '/replay' });
+  expect(container.textContent).not.toContain('Open a replay file');
 });
 
 it.each([
@@ -308,12 +301,9 @@ it.each([
       'composer',
       composerCommands({
         tc: say('Composer'),
-        tr: say('Reins'),
+        tr: say('RunCommands'),
         tStatus: say('RunStatus'),
-        available: { queue: true, join: false, interrupt: false },
         ownActive: null,
-        playbooks: [],
-        chooseIntent: () => {},
         focus: () => {},
         run: () => {},
         compact: () => {},
@@ -323,7 +313,7 @@ it.each([
       }),
     );
     try {
-      const stop = catalogue.Reins.cancelRun;
+      const stop = catalogue.RunCommands.cancelRun;
       for (const query of ['stop', '중지', '취소']) {
         const container = await mount({}, { locale, catalogue });
         const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');

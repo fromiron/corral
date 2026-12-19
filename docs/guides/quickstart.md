@@ -12,7 +12,7 @@ You can also register an [ACP agent](../specs/features/acp-adapter.md) through *
 
 ## 2. Start a conversation
 
-Choose **New conversation**, select your model and draft a request. You can start without a meeting, Playbook or folder. For example, in a project with a checkout form, try this request.
+Choose **New conversation**, select your model and draft a request. You can start without a meeting or folder. For example, in a project with a checkout form, try this request.
 
 > A failed payment shows the same error twice. Remove duplicates, keep distinct errors in order, and add a regression test.
 
@@ -30,7 +30,7 @@ If the repository has a `.corral/` folder, **Folders & tools → Shared config**
 
 Check **Permissions** in the composer before you choose **Send**. For managed runs, **Accept edits & checks** allows file edits, registered project checks and this conversation's worktree preview. Other commands still ask. Review the project commands before allowing them.
 
-Follow progress in the conversation. Open the activity bar above the composer to use **Run controls**. You can pause, resume or **Stop the run**. During a step, a message can **Join** it, **Interrupt** it or wait as the **Next request**. [External agents](../specs/features/acp-adapter.md#실행-제어) handle some actions at turn boundaries.
+Watch progress above the composer. Send a message to the agent while it works. For example, “Check the payment retry path first.” To queue a separate request for later, use **Alt+Enter**. Use **Stop** to end the current work.
 
 ## 5. Inspect changes, checks and the Brief
 
@@ -44,7 +44,7 @@ Open **Changes** in the side panel. If it is closed, use **Show or hide the pane
 - **Completion criteria** in the Brief link to review findings and the checks they cite. A criterion from a meeting links back to its card or remaining dissent.
 - For a registered visual scenario, choose **Capture pair** to capture both trees in disposable copies. Compare them with **Curtain**, **Side by side** or **Pixel diff**.
 
-Choose **Copy link to Brief** from the **Changes** menu for a narrow view. To compare another approach, use **Compare with another run** when available. You decide which changes to keep.
+Choose **Copy link to Brief** from the **Changes** menu for a narrow view. If you want to test alternatives from the same starting point, choose **Compare models** before you send the request.
 
 ## 6. Keep the changes or open a pull request
 
@@ -62,16 +62,13 @@ Open **Session details** and choose the PR number. In **Code**, select a file to
 
 Returning to a saved file link restores the selection even when the file is on a later page. If the file is missing, choose **Back to changed files** to review the current list.
 
-## Optional Playbooks and meetings
+## Optional plans, advice and meetings
 
-### Try a Playbook and refine it
+### Plan or ask for a second opinion
 
-1. Open **+ → Playbooks** in the composer, or type `/playbook`. Choose **Fix a bug** for the payment example. It uses your current model.
-2. Select the name in the composer to read the instructions. Choose **Use once** after any edits, then send your request. Your next request starts without that selection.
-3. On the result, choose **Improve playbook**. Give your copy a name and add an instruction such as “Include the failing test output before the fix.” If a regression check is registered, select it under **Required checks** to have Corral verify the change.
-4. Choose **Preview changes**, then **Save playbook**. Choose **Use once** to apply it to your next draft. To keep using it, select its name and choose **Pin to this conversation**. **Skip once** leaves the pin in place.
-
-The result shows the checks that ran. When **User approval** is on, **Adopt result** accepts that request's result. Review and approve file changes separately in **Changes**.
+1. Try `/plan Investigate the payment retry path and propose a fix.` Once you have read the plan, ask the agent to implement it in the same conversation.
+2. If you turn on **Advisor**, the agent can ask for help when it needs another opinion. A consultation can incur model charges.
+3. For feedback on a finished answer, choose **Review once** and select a model. Read its feedback below your answer. Choose **Apply advice in a new request** to edit the follow-up before sending it.
 
 ### Decide in a meeting
 
@@ -84,15 +81,15 @@ The result shows the checks that ran. When **User approval** is on, **Adopt resu
 ### Hand off the decision
 
 1. Choose **Hand off to work** on the adopted decision. Pick a **Target conversation** or **Create new conversation**.
-2. Check the completion criteria, model and Playbook for the request.
+2. Check the completion criteria and model for the request.
 3. Choose **Hand off and start** to start the run, or **Hand off as draft** to leave it waiting in the target conversation.
 
-Review **Permissions** in the handoff before starting. A Playbook cannot grant permissions.
+Review **Permissions** in the handoff before starting.
 
 To try a different approach, start a new request from the result. The original run and evidence stay intact.
 
 ## Optional follow-up
 
-On a criterion's findings, **Propose an update from these findings** drafts a harness change for review without a model call. You can edit the proposed diff for the worktree's `AGENTS.md`, a shared skill, a Library skill or a saved Playbook. **Save as regression eval** keeps the case in `.corral/evals/` marked *not run*. The same two actions are available for an instruction delivered through **Run controls**.
+Use **Trace → Request history** to inspect an earlier request. Select **Events**, open an event and choose **View the run at this step** to see the recorded state. The current draft and running task are unchanged.
 
-Choose **Export replay** on a finished run to save a public record locally. It omits request bodies, your messages, local paths and credentials. **Open a replay file** in the command palette opens the record at `/replay` without a server or model. Stepping through events does not rerun the work.
+Select a tool call to inspect its reported input and output. **Back to current work** takes you to the active request.

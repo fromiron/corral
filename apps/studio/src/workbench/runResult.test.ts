@@ -103,6 +103,15 @@ it('says a run with a copy was not checked, and says nothing of checks without o
   });
   expect(resultSummary(bare).checks).toBeNull();
   expect(hasResult(bare)).toBe(false);
+  const row = {
+    index: 1,
+    text: 'Do what the request asks.',
+    linkedChecks: [],
+    reviewFindings: [],
+    counterFindings: [],
+  };
+  expect(hasResult({ ...bare, criteria: { ...bare.criteria, rows: [row] } })).toBe(false);
+
   expect(
     hasResult(resultBundle({ changes: { kind: 'unavailable', reason: 'copy_replaced' } })),
   ).toBe(true);

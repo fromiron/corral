@@ -26,7 +26,7 @@ export function showsProjectSidebar(pathname: string): boolean {
 
 type OutsidePage =
   | ['Shell', 'needsYou' | 'library' | 'allProjects' | 'issues' | 'pulls']
-  | ['Navigation', 'compare' | 'demo' | 'replay']
+  | ['Navigation', 'compare' | 'demo']
   | ['ProofBrief', 'tab'];
 
 /** The name a screen outside any project starts its path with, or undefined inside one. */
@@ -39,7 +39,6 @@ export function outsidePage(pathname: string): OutsidePage | undefined {
   if (pathname === '/projects') return ['Shell', 'allProjects'];
   if (pathname === '/compare') return ['Navigation', 'compare'];
   if (pathname === '/demo') return ['Navigation', 'demo'];
-  if (pathname === '/replay') return ['Navigation', 'replay'];
   if (pathname.startsWith('/review/')) return ['ProofBrief', 'tab'];
   return undefined;
 }

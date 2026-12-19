@@ -71,6 +71,16 @@ export function parsePanelMemory(raw: string | null | undefined): PanelMemory | 
   for (const entry of record.tabs) {
     const tab = parseTab(entry);
     if (!tab || keys.has(tabKey(tab))) continue;
+    if (tab.kind === 'run') {
+      const earlier = tabs.findIndex((open) => open.kind === 'run');
+      if (earlier >= 0) {
+        if (tabKey(tab) !== record.selected) continue;
+        keys.delete(tabKey(tabs[earlier]!));
+        tabs[earlier] = tab;
+        keys.add(tabKey(tab));
+        continue;
+      }
+    }
     keys.add(tabKey(tab));
     tabs.push(tab);
   }
@@ -219,32 +229,9 @@ export type SeenMemory = Pick<
   'openedAt' | 'seenRunId'
 >;
 
-export const selfOpenDeclinedKey = (sessionId: string) =>
-  `corral:session-self-open-declined:v1:${sessionId}`;
-
-export function selfOpenDeclined(storage: PanelStorage | null, sessionId: string): boolean {
-  try {
-    return storage?.getItem(selfOpenDeclinedKey(sessionId)) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function declineSelfOpen(storage: PanelStorage | null, sessionId: string): void {
-  try {
-    storage?.setItem(selfOpenDeclinedKey(sessionId), '1');
-  } catch {
-    return;
-  }
-}
-
 /** Deleting a conversation deletes its memory: the panel's, the bottom dock's and the seen record. */
 export function forgetPanelMemory(storage: PanelStorage | null, sessionId: string): void {
-  for (const key of [
-    panelMemoryKey(sessionId),
-    dockMemoryKey(sessionId),
-    selfOpenDeclinedKey(sessionId),
-  ])
+  for (const key of [panelMemoryKey(sessionId), dockMemoryKey(sessionId)])
     try {
       storage?.removeItem(key);
     } catch {

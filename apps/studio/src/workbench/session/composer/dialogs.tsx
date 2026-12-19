@@ -117,7 +117,7 @@ export function StopRunDialog({
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }) {
-  const tr = useTranslations('Reins');
+  const tr = useTranslations('RunCommands');
   // While it is up, global shortcuts and the panel's actions are held back.
   useModalConfirmation(open);
   return (

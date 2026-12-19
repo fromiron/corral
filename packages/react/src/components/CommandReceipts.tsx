@@ -22,7 +22,7 @@ const WAITING = new Set<ReceiptStatus>(['accepted', 'queued']);
 
 /**
  * Where a lost response is said, once on the screen: an instruction to one execution in that
- * execution's Reins, whose send goes again under the same command ID; any other command in its
+ * conversation, whose send goes again under the same command ID; any other command in its
  * run's head, with its retry.
  */
 const lostPlace = (command: RunCommand) =>
@@ -42,7 +42,7 @@ function losses(
 ) {
   const lost = Object.values(state.unconfirmedCommands);
   const here = lost.filter(({ command }) => lostPlace(command) === target);
-  // An execution's Reins keeps no row: its own field sends the instruction again.
+  // The composer keeps no row: its own field sends the instruction again.
   const rows = target.startsWith('run:') ? here : [];
   const line =
     state.commandError !== null &&
@@ -91,7 +91,7 @@ const RUN_NAMES: Partial<Record<RunCommandType, 'pause' | 'resume' | 'cancelRun'
  * generic word ("Command · Approval decision"). `wholeRun` says a cancel is the run's.
  */
 function useCommandName() {
-  const t = useTranslations('Reins');
+  const t = useTranslations('RunCommands');
   return (type: RunCommandType | undefined, wholeRun: boolean): string[] => {
     const run = type && (type !== 'cancel' || wholeRun) ? RUN_NAMES[type] : undefined;
     if (run) return [t(run)];
@@ -123,7 +123,7 @@ export function CommandReceipts({
   /** With `lines`: the size of the line's action, the host's own. */
   actionSize?: ComponentProps<typeof Button>['size'];
 }) {
-  const t = useTranslations('Reins');
+  const t = useTranslations('RunCommands');
   const failure = useTranslations('Failure');
   const status = useTranslations('Status');
   const commandName = useCommandName();

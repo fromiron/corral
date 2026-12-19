@@ -3,7 +3,6 @@ import { PublicArchive, publicTimeline } from './public-history.ts';
 export { publicProof, publicRunAt } from './public-history.ts';
 
 import {
-  AdvisorReview,
   AgentConfig,
   BinaryArtifact,
   BranchedFrom,
@@ -70,7 +69,6 @@ const Snapshot = z.strictObject({
   round: z.int().positive(),
   main: AgentConfig,
   advisor: AgentConfig.optional(),
-  advisorReview: AdvisorReview.optional(),
   reviewer: ModelChoice.optional(),
   input: RunInput,
   limits: RunLimits,

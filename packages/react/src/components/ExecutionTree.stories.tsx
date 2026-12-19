@@ -71,7 +71,7 @@ const meta = {
       snapshot: runSnapshot(),
       projection: projectionWith({ executions, executionOrder: Object.keys(executions) }),
     }),
-    onSteer: fn(),
+    onInspect: fn(),
     now: Date.parse('2026-10-15T00:00:10.000Z'),
     compact: true,
   },
@@ -81,9 +81,9 @@ const meta = {
       <ExecutionTree
         {...args}
         selectedExecutionId={selected}
-        onSteer={(id) => {
+        onInspect={(id) => {
           setSelected(id);
-          args.onSteer(id);
+          args.onInspect(id);
         }}
       />
     );
@@ -111,14 +111,14 @@ export const SelectAndFold: Story = {
     const canvas = within(canvasElement);
     const retry = canvas.getByRole('button', { name: /^writer · exec_retry/ });
     await userEvent.click(retry);
-    await expect(args.onSteer).toHaveBeenLastCalledWith('exec_retry');
+    await expect(args.onInspect).toHaveBeenLastCalledWith('exec_retry');
     await expect(retry).toHaveAttribute('aria-pressed', 'true');
 
     // The card's real button also works with keyboard activation.
     const failed = canvas.getByRole('button', { name: /^writer · exec_failed/ });
     failed.focus();
     await userEvent.keyboard('{Enter}');
-    await expect(args.onSteer).toHaveBeenLastCalledWith('exec_failed');
+    await expect(args.onInspect).toHaveBeenLastCalledWith('exec_failed');
 
     await userEvent.click(
       canvas.getByRole('button', { name: 'Fold the 3 executions under research' }),

@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { openLibrary } from './workbench.ts';
 
-test('the workspace, playbook library and picker have no serious automated accessibility violations', async ({
+test('the workspace, skill library and conversation have no serious automated accessibility violations', async ({
   page,
 }) => {
   await page.goto('/');
@@ -12,10 +12,10 @@ test('the workspace, playbook library and picker have no serious automated acces
       .map((v) => ({ rule: v.id, targets: v.nodes.map((node) => node.target) }));
   expect(await serious()).toEqual([]);
 
-  await openLibrary(page, 'Playbooks');
+  await openLibrary(page, 'Skills');
   expect(await serious()).toEqual([]);
-  await page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }).click();
-  await page.getByTestId('playbook-selection').click();
-  await expect(page.getByRole('dialog', { name: 'Fix a bug' })).toBeVisible();
+  await page.goto('/demo?delay=80');
+  await page.getByRole('button', { name: 'Run example' }).click();
+  await expect(page.locator('[data-work-phase=completed]')).toBeVisible({ timeout: 20000 });
   expect(await serious()).toEqual([]);
 });

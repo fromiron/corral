@@ -164,7 +164,7 @@ function modePermission(
       'ask',
       'reply',
       'read_artifact',
-      'advise',
+      'ask_advisor',
     ].includes(proposal.name)
   )
     return 'allow';

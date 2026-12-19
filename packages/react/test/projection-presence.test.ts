@@ -147,11 +147,7 @@ describe('a required task the person cancelled', () => {
 });
 
 describe('an execution’s presence from its view', () => {
-  it('watches when an advisor waits for a message, and waits for a reply otherwise', () => {
-    expect(
-      executionViewPresence(execution('a', { status: 'waiting_message', purpose: 'advisor' }))
-        .detail,
-    ).toBe('watching');
+  it('names a message wait as waiting for a reply', () => {
     expect(executionViewPresence(execution('b', { status: 'waiting_message' })).detail).toBe(
       'waiting_reply',
     );

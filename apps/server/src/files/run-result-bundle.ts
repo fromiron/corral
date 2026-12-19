@@ -368,26 +368,6 @@ export class ResultBundles {
       changes,
       ownerUnconfirmed,
     });
-    const advice = Object.values(projection.advice ?? {}).map((a) => {
-      const event = this.store.readEvents(runId, a.acceptedSeq - 1, 1)[0];
-      const read = this.db
-        .prepare<[string, string], { opened_at: string }>(
-          'SELECT opened_at FROM execution_views WHERE run_id=? AND execution_id=?',
-        )
-        .get(runId, a.targetExecutionId);
-      const directive = a.directiveId ? projection.directives[a.directiveId] : null;
-      return {
-        adviceId: a.adviceId,
-        targetExecutionId: a.targetExecutionId,
-        severity: a.severity,
-        delivery: a.delivery,
-        directiveStatus: directive?.status ?? null,
-        note: a.note ?? directive?.text ?? null,
-        personRead: Boolean(
-          read && event && Date.parse(read.opened_at) >= Date.parse(event.recordedAt),
-        ),
-      };
-    });
     return {
       sessionId,
       runId,
@@ -444,7 +424,6 @@ export class ResultBundles {
       integrations,
       proposals,
       sessionReview: await this.sessionReview(sessionId, runId, source),
-      advice,
       observation: evidence.levels,
       retention: evidence.retention,
       checkQueue,

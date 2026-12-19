@@ -78,9 +78,6 @@ async function mount() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   writeComposerDraft('session', {
     text: 'my request',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
   });
   const upload = vi.fn(

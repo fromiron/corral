@@ -1,6 +1,5 @@
 import type { RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { builtinPlaybooks, playbookSnapshot } from '@corral/core';
 import { agentConfig, runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { requestInputs } from '../src/run/request-inputs.ts';
@@ -18,11 +17,9 @@ const ev = (type: string, payload: Record<string, unknown>, executionId?: string
     ...(executionId ? { executionId } : {}),
   }) as unknown as RunEvent;
 
-const book = builtinPlaybooks()[0]!;
 const snapshot = runSnapshot({
   main: agentConfig({ name: 'Writer', prompt: 'Write plainly.' }),
   input: { ...runSnapshot().input, brief: 'Summarize', criteria: ['Names its sources.'] },
-  playbook: playbookSnapshot('draft', { ...book.content, instructions: 'Only the summary.' }),
 });
 
 const skill = (name: string, more: Record<string, unknown> = {}) => ({
@@ -118,7 +115,6 @@ function request(
           contextUsage: usage(options.messages ?? 100),
           sections: [
             section('corral_identity', 180, '1'),
-            section('corral_step_instruction', 40, '2'),
             section('corral_safety', 300, '3'),
             section('corral_state', 900, options.state ?? '4'),
             section('skills', 700, '5', 'runtime'),
@@ -329,7 +325,6 @@ describe('requestInputs', () => {
     const [one] = requestInputs(events, projection, snapshot, 'exec_1');
     expect(one?.instructions.request).toEqual({ text: 'Summarize', bytes: 9 });
     expect(one?.instructions.role).toEqual({ text: 'Write plainly.', bytes: 14 });
-    expect(one?.instructions.step).toEqual({ text: 'Only the summary.', bytes: 17 });
     expect(one?.instructions.criteria).toEqual({ lines: ['Names its sources.'], changed: false });
     expect(one?.material).toEqual({
       versions: ['artv_1'],

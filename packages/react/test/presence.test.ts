@@ -132,7 +132,6 @@ describe('presence table', () => {
     const details = {
       waiting_agents: ['하위 에이전트 대기', 'Waiting for agents'],
       waiting_reply: ['답 대기', 'Waiting for a reply'],
-      watching: ['지켜보는 중', 'Watching'],
     };
     for (const [detail, [k, e]] of Object.entries(details)) {
       expect(lookup(ko, `detail.${detail}`)).toBe(k);
@@ -228,10 +227,6 @@ describe('detail', () => {
     expect(agents.detail).toBe('waiting_agents');
     expect(agents.detailKey).toBe('detail.waiting_agents');
     expect(executionPresence({ status: 'waiting_message' }).detail).toBe('waiting_reply');
-    expect(executionPresence({ status: 'waiting_message', observer: true }).detail).toBe(
-      'watching',
-    );
-    expect(executionPresence({ status: 'waiting_message', observer: true }).kind).toBe('working');
     expect(executionPresence({ status: 'active' }).detail).toBeUndefined();
     expect(executionPresence({ status: 'active' }).detailKey).toBeUndefined();
   });

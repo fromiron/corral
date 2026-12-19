@@ -124,8 +124,6 @@ function request(message: DemoRequest): Promise<unknown> {
       return transport.listRuns(...message.args);
     case 'getRunSnapshot':
       return transport.getRunSnapshot(...message.args);
-    case 'getRunStats':
-      return transport.getRunStats(...message.args);
   }
 }
 

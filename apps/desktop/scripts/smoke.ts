@@ -16,9 +16,10 @@ import { join, resolve } from 'node:path';
 import { _electron, expect, type Page } from '@playwright/test';
 import {
   lastRunSucceeded,
-  openActivity,
-  runControls,
-  startSession,
+  newConversation,
+  requestBox,
+  runGoing,
+  slash,
 } from '../../studio/e2e/workbench.ts';
 
 // An isolated app-data directory: this test never opens a person's Corral workspace.
@@ -58,12 +59,11 @@ const launch = async () => {
   return instance;
 };
 const pauseActiveRun = async (page: Page) => {
-  await openActivity(page);
-  const controls = runControls(page);
-  await controls.getByRole('button', { name: 'Pause', exact: true }).click();
-  const resume = controls.getByRole('button', { name: 'Resume', exact: true });
-  await expect(resume).toBeVisible();
-  return resume;
+  await expect(runGoing(page)).toBeVisible();
+  await slash(page, 'pause');
+  await expect(
+    page.getByTestId('activity-bar').getByRole('button', { name: 'Resume', exact: true }),
+  ).toBeVisible();
 };
 let application: Awaited<ReturnType<typeof launch>> | null = null;
 try {
@@ -210,12 +210,10 @@ try {
   });
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await startSession(page, 'Desktop packaged smoke');
-  await page
-    .getByRole('combobox', { name: 'Request', exact: true })
-    .fill('Write a short desktop smoke note.');
+  await newConversation(page);
+  await requestBox(page).fill('Desktop packaged smoke');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  const resume = await pauseActiveRun(page);
+  await pauseActiveRun(page);
   await application.evaluate(({ dialog }) => {
     const state = globalThis as unknown as { confirmationCount: number };
     state.confirmationCount = 0;
@@ -250,7 +248,7 @@ try {
     0,
     'the quit shortcut asks nothing',
   );
-  await resume.click();
+  await slash(page, 'resume');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page
@@ -323,6 +321,7 @@ try {
   const restored = await application.firstWindow();
   await restored.waitForURL(/\/sessions\/session_/, { timeout: 30000 });
   await expect(lastRunSucceeded(restored)).toBeVisible();
+  await expect(restored.getByTestId('chat-timeline').getByTestId('chat-result')).toBeVisible();
   await expect(restored.getByRole('combobox', { name: 'Request', exact: true })).toHaveValue(
     'A draft preserved across restart',
   );
@@ -364,9 +363,7 @@ try {
   await expect(ended).toHaveCount(1);
   await expect(ended).toBeVisible();
   console.log('Interrupted turn notice passed');
-  await expect(
-    runControls(restored).getByRole('button', { name: 'Resume', exact: true }),
-  ).toHaveCount(0);
+  await expect(runGoing(restored)).toHaveCount(0);
   await restored.getByRole('combobox', { name: 'Request', exact: true }).fill('Quit while paused');
   await restored.getByRole('button', { name: 'Send', exact: true }).click();
   await pauseActiveRun(restored);

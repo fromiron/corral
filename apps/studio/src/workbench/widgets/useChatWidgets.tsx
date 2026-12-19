@@ -1,7 +1,10 @@
-import { type ExecutionStatus, TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
+import {
+  type ExecutionStatus,
+  TERMINAL_EXECUTION_STATUSES,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
 import {
   canReadArtifactBody,
-  canReleaseArtifactBodies,
   pendingInteractions,
   type RunProjection,
   type SessionEntry,
@@ -30,7 +33,6 @@ import {
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { useRemembered } from '../../pages/Workbench.tsx';
 import { useModelPrices } from '../../prices.ts';
 import { useServices } from '../../services.tsx';
 import { type CompactReason, compactRefusal, compactTarget } from '../compactTarget.ts';
@@ -49,20 +51,17 @@ import {
   currentAgentExecutions,
   failedToolExecutionId,
   fileChangeSignals,
-  type PlanRef,
   presentContext,
   presentsLastRun,
   runToolRows,
-  selectPresentedPlan,
   type UsageSummary,
   usageSummary,
   visibleWidgets,
   widgetReadState,
-  workPlanOpen,
-  workPlanPreferenceKey,
 } from './selectors.ts';
 
 export interface ChatWidgetModel {
+  runIds?: readonly string[];
   sessionId: string;
   runId: string | null;
   /** The presented run's shown state: the one its row's head shows (presence.md). */
@@ -106,26 +105,13 @@ export interface ChatWidgetModel {
   };
   activity: ReturnType<typeof activityLine> & { runId: string | null };
   plan: {
-    open: boolean;
-    setOpen: (open: boolean) => void;
     status: ReturnType<typeof useWorkPlanSnapshot>['status'];
-    choices: ReturnType<typeof selectPresentedPlan>['choices'];
-    multiple: boolean;
-    auto: boolean;
-    selectedKey: string | null;
-    selectedChoice: ReturnType<typeof selectPresentedPlan>['choices'][number] | null;
+    ownerStatus: ExecutionStatus | null;
     runStatus: string | null;
     retry: () => void;
-    follow: () => void;
-    choose: (key: string) => void;
   };
   notice: string;
 }
-
-type PlanProgressStatus = Extract<
-  ReturnType<typeof useWorkPlanSnapshot>['status'],
-  { plan: unknown }
->;
 
 const ChatWidgetContext = createContext<ChatWidgetModel | null>(null);
 const NO_TEXTS: Readonly<Record<string, string>> = {};
@@ -295,36 +281,17 @@ function useChatWidgetState(
     pollChanges,
   ]);
 
-  const plans = useMemo(() => planRefs(projection?.workPlans), [projection?.workPlans]);
+  const runOpen = !!projection && !TERMINAL_RUN_STATUSES.has(projection.status);
+  const currentExecutions = currentAgentExecutions(projection);
+  const main = currentExecutions.find((execution) => execution.purpose === 'main');
+  const ref =
+    live && runOpen && main && !TERMINAL_EXECUTION_STATUSES.has(main.status)
+      ? (projection?.workPlans?.[main.executionId] ?? null)
+      : null;
   const agentName = useAgentName(view?.snapshot);
   const executions = useMemo(
     () => executionFacts(projection?.executions, projection?.executionOrder, agentName),
     [projection?.executions, projection?.executionOrder, agentName],
-  );
-  const [manualKey, setManualKey] = useRemembered<string | null>(
-    `corral:work-plan-execution:${sessionId}:${presentationRunId ?? 'none'}`,
-    null,
-  );
-  const selected = selectPresentedPlan({
-    plans,
-    executions,
-    manualKey: manualKey && manualKey !== 'auto' ? manualKey : null,
-  });
-  const ref = selected.selected;
-  const selectedChoice =
-    selected.choices.find((choice) => choice.key === selected.selectedKey) ?? null;
-  const preferenceKey = ref
-    ? workPlanPreferenceKey({
-        sessionId,
-        runId: presentationRunId ?? 'none',
-        scope: ref.scope,
-        owner: ref.executionId,
-        attempt: ref.attemptNo,
-      })
-    : `corral:work-plan:v1:${sessionId}:none`;
-  const [preference, setPreference] = useRemembered<'auto' | 'open' | 'closed'>(
-    preferenceKey,
-    'auto',
   );
   const text = ref && view ? view.artifactTexts[ref.bodyRef] : undefined;
   const loadPlan = useCallback(
@@ -341,7 +308,7 @@ function useChatWidgetState(
     },
     [presentationRunId, usingLive, session, transport],
   );
-  const { status: readPlan, retry: retryPlan } = useWorkPlanSnapshot({
+  const { status: planStatus, retry: retryPlan } = useWorkPlanSnapshot({
     runId: presentationRunId,
     ref,
     currentCriteriaVersionId: projection?.currentCriteriaVersionId ?? null,
@@ -351,44 +318,6 @@ function useChatWidgetState(
     cacheScope: usingLive ? session : transport,
     text,
   });
-  // A settled run releases its plan body. The chip keeps the count it last read for this plan
-  // revision, or is not shown; a released body is never a load error.
-  const planOwner =
-    presentationRunId && ref
-      ? [presentationRunId, ref.scope, ref.executionId, ref.attemptNo].join('|')
-      : null;
-  const planKey = planOwner && ref ? [planOwner, ref.revision, ref.bodyHash].join('|') : null;
-  const [lastPlan, setLastPlan] = useState<{
-    key: string;
-    owner: string;
-    status: PlanProgressStatus;
-  } | null>(null);
-  if (
-    planKey &&
-    planOwner &&
-    'plan' in readPlan &&
-    (lastPlan?.key !== planKey ||
-      lastPlan.status.plan !== readPlan.plan ||
-      lastPlan.status.state !== readPlan.state)
-  ) {
-    setLastPlan({ key: planKey, owner: planOwner, status: readPlan });
-  }
-  // A newer revision of the same plan is read while the one before stays: its rows change in
-  // place, and the plan never gives its place to a loading line it would take back.
-  const revising =
-    readPlan.state === 'loading' && lastPlan !== null && lastPlan.owner === planOwner;
-  const planStatus: ReturnType<typeof useWorkPlanSnapshot>['status'] =
-    projection &&
-    (readPlan.state === 'loading' || readPlan.state === 'error') &&
-    canReleaseArtifactBodies(projection)
-      ? lastPlan && lastPlan.key === planKey
-        ? { ...lastPlan.status, runFinished: true }
-        : { state: 'hidden' }
-      : revising && lastPlan
-        ? lastPlan.status
-        : readPlan;
-  // Loading and error details must remain expandable so their scoped Retry is reachable.
-  const open = Boolean(ref) && workPlanOpen(preference);
   const calls = useMemo(
     () =>
       contextCalls(
@@ -425,11 +354,7 @@ function useChatWidgetState(
     compactions,
     executionIds,
     selectedExecutionId:
-      !selected.auto && selected.selectedKey
-        ? selected.selectedKey
-        : executionIds.length === 1
-          ? (executionIds[0] ?? null)
-          : null,
+      main?.executionId ?? (executionIds.length === 1 ? (executionIds[0] ?? null) : null),
   });
   const readState = widgetReadState({
     presentationRunId,
@@ -452,9 +377,6 @@ function useChatWidgetState(
     }
     setRetryRead((value) => value + 1);
   };
-  const runOpen = Boolean(
-    projection && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(projection.status),
-  );
   const interactions =
     runOpen && projection ? pendingInteractions(view?.events ?? [], projection) : [];
   const questionNotice = useQuestionNotice(
@@ -468,7 +390,7 @@ function useChatWidgetState(
     questions: interactions.filter((item) => item.kind !== 'approval').length,
   });
   const activeItem =
-    planStatus.state === 'ready' && selectedChoice?.live
+    planStatus.state === 'ready' && live
       ? planStatus.plan.items.find((item) => item.status === 'in_progress')
       : undefined;
   const tools = runToolRows(projection);
@@ -511,7 +433,7 @@ function useChatWidgetState(
       endedAt: projection?.endedAt ?? null,
       now,
       planTitle: activeItem?.title ?? null,
-      planVisible: open && Boolean(activeItem),
+      planVisible: Boolean(activeItem),
       // The tool is named as the work log names it (Wait, not await_tasks).
       toolName: currentTool
         ? turnText.has(`tool.${currentTool.name}`)
@@ -523,9 +445,7 @@ function useChatWidgetState(
     }),
     runId: presentationRunId,
   };
-  const currentIds = new Set(
-    currentAgentExecutions(projection).map((execution) => execution.executionId),
-  );
+  const currentIds = new Set(currentExecutions.map((execution) => execution.executionId));
   const awaitingApproval = new Set(
     Object.values(projection?.approvals ?? {}).flatMap((approval) =>
       approval.status === 'pending' && approval.tool ? [approval.tool.executionId] : [],
@@ -569,6 +489,7 @@ function useChatWidgetState(
     .join(' ');
   return {
     sessionId,
+    runIds,
     runId: presentationRunId,
     presence: projection ? projectionPresence(projection, view?.events ?? []) : null,
     live,
@@ -629,21 +550,13 @@ function useChatWidgetState(
     ),
     activity,
     plan: {
-      open,
-      setOpen: (next) => setPreference(next ? 'open' : 'closed'),
-      status: plans.length || ref ? planStatus : { state: 'hidden' },
-      choices: selected.choices,
-      multiple: selected.multiple,
-      auto: selected.auto,
-      selectedKey: selected.selectedKey,
-      selectedChoice,
+      status: planStatus,
+      ownerStatus: main?.status ?? null,
       runStatus: projection?.status ?? null,
       retry: () => {
         retryPlan();
         if (snapshot?.target === target && snapshot.failed) setRetryRead((value) => value + 1);
       },
-      follow: () => setManualKey('auto'),
-      choose: (key) => setManualKey(key),
     },
     notice,
   };
@@ -688,18 +601,6 @@ function compactionControl(
       }
     },
   };
-}
-
-function planRefs(workPlans: RunProjection['workPlans']): PlanRef[] {
-  return Object.values(workPlans ?? {}).map((plan) => ({
-    scope: plan.scope,
-    executionId: plan.executionId,
-    attemptNo: plan.attemptNo,
-    revision: plan.revision,
-    criteriaVersionId: plan.criteriaVersionId,
-    bodyRef: plan.bodyRef,
-    bodyHash: plan.bodyHash,
-  }));
 }
 
 function executionFacts(

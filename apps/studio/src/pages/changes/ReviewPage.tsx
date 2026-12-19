@@ -13,7 +13,6 @@ import {
   fontWeights,
   Select,
 } from '@corral/react/components';
-import { ChevronDown } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -31,7 +30,6 @@ import {
 import { HunkActions } from '../../workbench/HunkActions.tsx';
 import type { HunkNavigation } from '../../workbench/HunkNavigator.tsx';
 import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
-import { OtherRunMenu, otherRuns, useRunName } from '../../workbench/OtherRunMenu.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { useReading } from '../../workbench/reading.ts';
@@ -98,30 +96,6 @@ function scopeFromSearch(search: ReviewSearch, git: GitRange): ReviewScope | nul
   if (scope === 'call' && runId && toolCallId) return { kind: 'call', runId, toolCallId };
   if (scope === 'run' && runId) return { kind: 'run', runId };
   return scope === 'review' ? { kind: 'review' } : { kind: 'session' };
-}
-
-function OtherRunName({
-  sessionId,
-  runId,
-  other,
-}: {
-  sessionId: string;
-  runId: string;
-  other: string;
-}) {
-  const services = useServices();
-  const runName = useRunName();
-  const read = useReading(`other-run\n${sessionId}\n${runId}`, other, () =>
-    otherRuns(services, sessionId, runId),
-  );
-  const groups = read.state === 'ready' ? (read.value?.groups ?? []) : [];
-  const group = groups.find((item) => item.runs.some((run) => run.runId === other));
-  const run = group?.runs.find((item) => item.runId === other);
-  return (
-    <span className="truncate">
-      {run ? [group?.title, runName(run)].filter(Boolean).join(' · ') : null}
-    </span>
-  );
 }
 
 export function ReviewContent({
@@ -428,7 +402,7 @@ export function ReviewContent({
     if (value === 'commit' || value === 'branch') {
       setGitRange({ sessionId: session.sessionId, kind: value, target: '' });
       onSearch({ scope: 'git', runId: undefined, ...cleared });
-    } else if (value === 'runs') onSearch({ scope: 'runs', runId: thisRun, ...cleared });
+    } else if (value === 'runs') return;
     else if (value.startsWith('run:'))
       onSearch({ scope: 'run', runId: value.slice(4), ...cleared });
     else onSearch({ scope: value as 'session' | 'review', runId: undefined, ...cleared });
@@ -475,12 +449,12 @@ export function ReviewContent({
           { value: 'branch', label: tc('branch'), group: tc('git') },
         ]
       : []),
-    ...(thisRun || search.scope === 'runs'
+    ...(scope?.kind === 'runs'
       ? [
           {
             value: 'runs',
-            label: tc('otherRun'),
-            ...(search.scope === 'runs' && thisRun ? { triggerLabel: runLabel(thisRun) } : {}),
+            label: tc('comparedFiles'),
+            triggerLabel: tc('comparedFiles'),
             separatorBefore: true,
           },
         ]
@@ -552,24 +526,6 @@ export function ReviewContent({
             {tg('history.wrap')}
           </Button>
         </>
-      ) : null}
-      {search.scope === 'runs' && thisRun ? (
-        <OtherRunMenu
-          sessionId={session.sessionId}
-          runId={thisRun}
-          align="start"
-          onChoose={(otherRunId) => onSearch({ otherRunId, file: undefined })}
-          trigger={
-            <Button variant="ghost" aria-label={tc('otherRun')} className="min-w-0 max-w-full" />
-          }
-        >
-          {search.otherRunId ? (
-            <OtherRunName sessionId={session.sessionId} runId={thisRun} other={search.otherRunId} />
-          ) : (
-            tc('otherRun')
-          )}
-          <ChevronDown aria-hidden className="shrink-0 text-muted-foreground" />
-        </OtherRunMenu>
       ) : null}
     </>
   );

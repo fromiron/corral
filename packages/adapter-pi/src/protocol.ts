@@ -1,5 +1,4 @@
 import {
-  AdviceSeverity,
   CompactionReport,
   ContentHash,
   ConversationSummary,
@@ -154,8 +153,6 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     chunkIndex: z.int().min(0),
     text: Text,
   }),
-  /** An advisor asks for its next review; the host answers with `review`. */
-  z.strictObject({ type: z.literal('next_review'), ...head, requestId: RequestId }),
   z.strictObject({
     type: z.literal('settled'),
     ...head,
@@ -212,7 +209,7 @@ export const WorkerTool = z.enum([
   'ask',
   'reply',
   'read_artifact',
-  'advise',
+  'ask_advisor',
 ]);
 export type WorkerTool = z.infer<typeof WorkerTool>;
 
@@ -226,14 +223,6 @@ const WorkAssignment = z.discriminatedUnion('kind', [
     body: Text,
   }),
 ]);
-
-/** One review an advisor runs a turn on (`AdvisorReviewRequest`). */
-export const AdvisorReview = z.strictObject({
-  reviewId: Identifier,
-  targetExecutionId: Identifier,
-  text: Text,
-  maxRequests: z.int().min(1).max(64),
-});
 
 export const StartFrame = z.strictObject({
   type: z.literal('start'),
@@ -277,30 +266,18 @@ export const StartFrame = z.strictObject({
   item: ItemRef.optional(),
   /** Tools this execution may propose. The host still checks every call. */
   tools: z.array(WorkerTool),
-  /**
-   * Why the execution exists: its own step, a delegated task, a question to answer, or the
-   * reviews of an advisor (features/advisor.md).
-   */
   assignment: z.discriminatedUnion('kind', [
     ...WorkAssignment.options,
-    z.strictObject({ kind: z.literal('advisor'), watches: z.array(Identifier).min(1) }),
+    z.strictObject({ kind: z.literal('advisor') }),
   ]),
   canDelegate: z.literal(true).optional(),
 });
 
-/** A delivered directive; its origin decides how the worker heads it (features/reins.md). */
+/** A delivered directive; its origin decides how the worker heads it (features/steering.md). */
 const directive = {
   directiveId: Identifier,
   text: Text,
   origin: DirectiveOrigin,
-  /** An advice's severity and the advisor role's name, for its heading. */
-  advice: z
-    .strictObject({
-      severity: AdviceSeverity,
-      from: z.string().min(1).max(200),
-      criterionId: z.string().min(1).max(40).optional(),
-    })
-    .optional(),
 };
 
 export const HostFrame = z.discriminatedUnion('type', [
@@ -378,15 +355,6 @@ export const HostFrame = z.discriminatedUnion('type', [
     reason: z.string().max(500).optional(),
   }),
   z.strictObject({ type: z.literal('cancel'), ...head, reason: z.string().min(1).max(500) }),
-  /** The answer to `next_review`: the next review, or null when the advisor is done. */
-  z.strictObject({
-    type: z.literal('review'),
-    ...head,
-    requestId: RequestId,
-    review: AdvisorReview.nullable(),
-  }),
-  /** The review used up its requests: the advisor stops it and asks for the next one. */
-  z.strictObject({ type: z.literal('end_review'), ...head, reviewId: Identifier }),
 ]);
 export type HostFrame = z.infer<typeof HostFrame>;
 export type StartFrame = z.infer<typeof StartFrame>;
@@ -436,8 +404,6 @@ export const SdkResources = z.strictObject({
 });
 export type SdkResources = z.infer<typeof SdkResources>;
 const sdkHead = { protocolVersion: z.literal(SDK_PROTOCOL_VERSION), executionId: Identifier };
-/** An advisor's review frames: the SDK worker never runs an advisor, so it has none of them. */
-const ADVISOR_FRAMES: ReadonlySet<string> = new Set(['next_review', 'review', 'end_review']);
 export const SdkStartFrame = StartFrame.extend({
   ...sdkHead,
   compaction: z
@@ -491,9 +457,9 @@ export const SdkWorkerFrame = z.union([
     requestId: RequestId,
     notice: ExtensionUiNotice,
   }),
-  ...WorkerFrame.options
-    .filter((frame) => !ADVISOR_FRAMES.has(frame.shape.type.value))
-    .map((frame) => frame.extend({ protocolVersion: z.literal(SDK_PROTOCOL_VERSION) })),
+  ...WorkerFrame.options.map((frame) =>
+    frame.extend({ protocolVersion: z.literal(SDK_PROTOCOL_VERSION) }),
+  ),
   z.strictObject({
     type: z.literal('prepare_request'),
     ...sdkHead,
@@ -551,9 +517,7 @@ export const SdkHostFrame = z.union([
     result: ExtensionUiResult,
   }),
   ...HostFrame.options
-    .filter(
-      (frame) => frame.shape.type.value !== 'start' && !ADVISOR_FRAMES.has(frame.shape.type.value),
-    )
+    .filter((frame) => frame.shape.type.value !== 'start')
     .map((frame) => frame.extend({ protocolVersion: z.literal(SDK_PROTOCOL_VERSION) })),
   SdkStartFrame,
 ]);

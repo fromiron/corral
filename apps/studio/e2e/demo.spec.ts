@@ -5,7 +5,7 @@ test('the worker preserves receipts, replay ordering and cancellation boundaries
 }) => {
   await page.goto('/demo?delay=150');
   // A cold dev server can take a while to serve the first page.
-  await expect(page.getByRole('heading', { name: 'Try a playbook' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'Start with a message' })).toBeVisible({
     timeout: 20_000,
   });
   const result = await page.evaluate(async () => {
@@ -99,7 +99,7 @@ test('the worker preserves receipts, replay ordering and cancellation boundaries
   expect(result.seen.length).toBe(result.countAtUnsubscribe);
 });
 
-test('the isolated demo applies a chosen playbook and sends no provider request', async ({
+test('the isolated demo starts from one message and sends no provider request', async ({
   page,
 }) => {
   const network: string[] = [];
@@ -107,16 +107,11 @@ test('the isolated demo applies a chosen playbook and sends no provider request'
     if (request.url().includes('/api/v1/')) network.push(request.url());
   });
   await page.goto('/demo?delay=60');
-  await expect(page.getByRole('status').filter({ hasText: 'simulated model' })).toBeVisible();
-  await page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }).click();
-  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
-  const field = page.getByRole('combobox', { name: 'Request', exact: true });
-  await field.fill('Find a reproducible example.');
-  await field.press('Enter');
+  await expect(page.getByText(/This demo uses a simulated model/)).toBeVisible();
+  await page.getByRole('button', { name: 'Run example' }).click();
   await expect(page.getByTestId('chat-timeline')).toContainText(
-    'Simulated Assistant reply, request 2 of 2',
+    'Fix sign-in after logout and verify it with the login check.',
   );
-  await expect(page.getByTestId('entry-playbook')).toContainText('Fix a bug');
   const outcome = page.locator('[data-work-phase="completed"]');
   await expect(
     outcome.getByRole('button', { name: /Round 1 · Demo · Sign in after logout · Failed/ }),
@@ -126,17 +121,5 @@ test('the isolated demo applies a chosen playbook and sends no provider request'
   ).toBeVisible();
   await expect(page.getByTestId('chat-timeline')).not.toContainText('Checks not configured');
   await expect(page.getByTestId('chat-timeline')).toContainText('Cleared the previous session');
-  const improve = page.getByRole('button', { name: 'Improve playbook', exact: true });
-  await expect(improve).toHaveCount(1);
-  await expect(improve).toHaveText('Improve playbook');
-  await improve.click();
-  const editor = page.getByRole('dialog');
-  const instructions = editor.getByRole('textbox', { name: 'Instructions', exact: true });
-  await expect(instructions).toHaveValue(/reproduce/);
-  await instructions.fill('Retest sign-in after logout.');
-  await editor.getByRole('button', { name: 'Use once', exact: true }).click();
-  await page.getByTestId('playbook-selection').click();
-  await expect(instructions).toHaveValue('Retest sign-in after logout.');
-  await page.keyboard.press('Escape');
   expect(network).toEqual([]);
 });

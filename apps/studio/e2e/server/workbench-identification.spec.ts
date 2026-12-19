@@ -1,10 +1,5 @@
 import type { Locator } from '@playwright/test';
-import {
-  openConversationDetails,
-  openLibrary,
-  openProject,
-  openSessionSearch,
-} from '../workbench.ts';
+import { openLibrary, openProject, openSessionSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Measure rendered affordances, including alpha-composited borders and kit focus rings.
@@ -73,16 +68,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
     corral,
   }) => {
     await page.emulateMedia({ colorScheme });
-    await corral.open('/projects/default');
-    const details = await openConversationDetails(page);
-    const name = details.getByRole('textbox', { name: 'Name', exact: true });
-    for (const field of [name, details.getByRole('textbox', { name: 'Purpose', exact: true })]) {
+    await corral.open('/projects');
+    await page.getByRole('button', { name: 'New project', exact: true }).click();
+    const name = page.getByRole('textbox', { name: 'Name', exact: true });
+    for (const field of [name]) {
       await expect(field).toBeVisible();
       await expect.poll(() => boundaryContrast(field)).toBeGreaterThan(1);
       await field.focus();
       // Resting bounds may be quiet; keyboard focus must remain a strong visible cue.
       await expect.poll(() => boundaryContrast(field)).toBeGreaterThanOrEqual(3);
     }
+    await name.focus();
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(name).toBeFocused();
     expect(await name.evaluate((input) => input.matches(':focus-visible'))).toBe(true);
@@ -269,21 +266,13 @@ test('list filtering is named separately from private text search', async ({ pag
   await page.keyboard.press('Escape');
 });
 
-test('browsing playbooks preserves the new conversation draft', async ({ page, corral }) => {
+test('browsing skills preserves the first request draft', async ({ page, corral }) => {
   await corral.open('/projects/default');
-  const details = await openConversationDetails(page);
-  await details
-    .getByRole('textbox', { name: 'Purpose', exact: true })
-    .fill('Keep my project draft.');
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
-  await openLibrary(page, 'Playbooks');
-  await expect(page.getByText('Fix a bug', { exact: true }).first()).toBeVisible();
+  const field = page.getByRole('textbox', { name: 'First request', exact: true });
+  await field.fill('Keep my project draft.');
+  await openLibrary(page, 'Skills');
   await openProject(page, 'My project');
-  const again = await openConversationDetails(page);
-  await expect(again.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep my project draft.',
-  );
+  await expect(field).toHaveValue('Keep my project draft.');
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
 });
 

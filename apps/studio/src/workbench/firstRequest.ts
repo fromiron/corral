@@ -1,5 +1,5 @@
 import type { ModelChoice, PermissionMode, TextAttachment } from '@corral/contracts';
-import { type PlaybookSelection, textAttachmentKey } from '@corral/contracts';
+import { textAttachmentKey } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import type { RegisteredRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
@@ -64,15 +64,11 @@ export function readFirstDraft(services: StudioServices, projectId: string) {
   try {
     const value = JSON.parse(localStorage.getItem(firstDraftKey(services, projectId)) ?? 'null');
     if (typeof value !== 'string') return null;
-    const { text, attachments, playbook } = parseComposerDraft(value);
-    return text || attachments?.length || playbook
+    const { text, attachments } = parseComposerDraft(value);
+    return text || attachments?.length
       ? {
-          ...(playbook ? { playbook } : {}),
           text,
           attachments,
-          intent: null,
-          target: null,
-          targetLabel: null,
           references: [],
         }
       : null;
@@ -100,7 +96,6 @@ export function transferFirstDraft(
 export interface RequestScope {
   model: ModelChoice;
   profile: ProfileInfo | undefined;
-  playbook?: PlaybookSelection | undefined;
   folder: {
     bindingId: string | null;
     git: boolean;
@@ -126,7 +121,6 @@ function key(scope: RequestScope) {
     permission,
     text,
     attachments.map(textAttachmentKey),
-    scope.playbook,
   ]);
 }
 
@@ -204,7 +198,6 @@ export function useFirstSend({
       router.state.location.search.settings ||
       session.projectId !== request.projectId ||
       session.revision !== request.revision ||
-      session.playbook ||
       session.archivedAt ||
       session.entries.length ||
       request.key !== current

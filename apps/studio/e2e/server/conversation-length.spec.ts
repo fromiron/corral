@@ -125,7 +125,7 @@ test('sidebar restores the Changes panel and Chats returns from Library without 
     .getByRole('navigation', { name: 'Workspace navigation' })
     .getByRole('link', { name: 'Library' })
     .click();
-  await expect(page).toHaveURL(/\/library\/playbooks$/);
+  await expect(page).toHaveURL(/\/library\/skills$/);
   await expect(page.getByRole('navigation', { name: 'Session tabs' })).toHaveCount(0);
   await page
     .getByRole('navigation', { name: 'Workspace navigation' })

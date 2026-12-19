@@ -116,7 +116,6 @@ export interface PanelState {
   readonly nextInstance: number;
   /** The 문서 tab chosen last, for a wide panel's ways to 파일; never remembered. */
   readonly lastDocument?: TabKey | null;
-  readonly selfOpened?: { readonly key: TabKey; readonly instance: number };
   readonly followRun?: true | undefined;
   readonly noRun?: true | undefined;
 }
@@ -169,11 +168,6 @@ export function tabOf(tab: PanelTab): PanelTab {
  */
 export type EntryVia = 'link' | 'address' | 'history';
 
-/**
- * A user's step, the address, or the context changing. A run record response or a command
- * receipt has no event, and a run event only one: `delegated` (features/delegation-view.md).
- * Nothing else can change tabs, selection or presentation; the run list comes as `ctx.runIds`.
- */
 export type PanelEvent =
   | {
       readonly type: 'enter';
@@ -184,7 +178,7 @@ export type PanelEvent =
   | {
       readonly type: 'open';
       readonly target: PanelTarget;
-      readonly from: 'way' | 'plus';
+      readonly from: 'way' | 'plus' | 'history';
     }
   | { readonly type: 'select'; readonly key: TabKey }
   | { readonly type: 'pinRun' }
@@ -227,7 +221,6 @@ export type PanelEvent =
   | { readonly type: 'browserAt'; readonly browserId: string; readonly at: PageAt | null }
   /** The person picked an inner tab inside 작업, or its first read put 미리보기 in front. */
   | { readonly type: 'toolsView'; readonly view: ToolsView }
-  | { readonly type: 'delegated'; readonly runId: string; readonly declined: boolean }
   /** The room or the run list in `ctx` changed. */
   | { readonly type: 'context' };
 
@@ -235,69 +228,24 @@ export type PanelEvent =
  * A reduced event. `history` says how the frame writes the address: `push` adds an entry,
  * `replace` rewrites the current one, null writes nothing; `nextSearch` builds the search to
  * write. `bringForward`: the conversation is to come forward (reveal the needed-now tray, the
- * advice row or the message). `dropHeadConfirmation`: a whole-run cancel confirmation the run
- * tab head asked is dropped, sending nothing.
+ * advice row or the message).
  */
 export interface PanelResult {
   readonly state: PanelState;
   readonly address: PanelAddress;
   readonly history: 'push' | 'replace' | null;
   readonly bringForward: boolean;
-  readonly dropHeadConfirmation: boolean;
-  readonly declined: boolean;
 }
 
 export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelResult {
   const stepped = touched(step(state, event, ctx), event);
-  const declined = turnedDown(state, stepped, event);
-  const undone =
-    declined && event.type === 'close' && state.selected === event.key
-      ? { ...stepped, presentation: 'closed' as const }
-      : stepped;
-  const next = ownOpening(settle(undone, ctx), declined);
+  const next = settle(stepped, ctx);
   return {
     state: next,
-    declined,
     address: panelAddress(next, fronts(ctx.front, event)),
     history: historyOf(state, next, event, ctx),
     bringForward: asksForward(event),
-    dropHeadConfirmation:
-      runTabHeadRun(state) !== null &&
-      (event.type === 'enter' || runTabHeadRun(next) !== runTabHeadRun(state)),
   };
-}
-
-const selfOpenedTab = (state: PanelState) =>
-  state.selfOpened
-    ? state.tabs.find(
-        (tab) =>
-          tabKey(tab) === state.selfOpened?.key && tab.instance === state.selfOpened.instance,
-      )
-    : undefined;
-
-function turnedDown(before: PanelState, next: PanelState, event: PanelEvent): boolean {
-  const own = before.selfOpened;
-  if (!own || !selfOpenedTab(before)) return false;
-  if (event.type === 'close') return event.key === own.key;
-  return (
-    event.type === 'toggle' &&
-    before.selected === own.key &&
-    panelOnScreen(before.presentation) &&
-    next.presentation === 'closed'
-  );
-}
-
-function ownOpening(state: PanelState, declined: boolean): PanelState {
-  if (!state.selfOpened || (!declined && selfOpenedTab(state))) return state;
-  const { selfOpened: _gone, ...rest } = state;
-  return rest;
-}
-
-function selfOpen(state: PanelState, runId: string, declined: boolean, room: boolean): PanelState {
-  if (declined || !room || state.presentation !== 'closed' || state.awaiting?.newest) return state;
-  const next = opened(state, { kind: 'run', runId }, 'beside');
-  const tab = next.tabs.find((open) => tabKey(open) === next.selected);
-  return tab ? { ...next, selfOpened: { key: tabKey(tab), instance: tab.instance } } : next;
 }
 
 /** The panel is on screen (옆, 넓힘, 서랍): the toggle shows as pressed. */
@@ -323,15 +271,6 @@ export function maximizeAvailable(state: PanelState): boolean {
   return (
     state.tabs.length > 0 && (state.presentation === 'beside' || state.presentation === 'maximized')
   );
-}
-
-/**
- * The run whose tab head would carry the controls: the selected run tab while the panel is
- * 넓힘 or 서랍. Null otherwise.
- */
-export function runTabHeadRun(state: PanelState): string | null {
-  if (conversationOperable(state.presentation)) return null;
-  return state.selected?.startsWith('run:') ? state.selected.slice('run:'.length) : null;
 }
 
 function byAddress(room: boolean, requested?: SessionSearch): Presentation {
@@ -406,7 +345,12 @@ function opened(state: PanelState, tab: PanelTab, presentation: Presentation): P
   }
   return {
     ...state,
-    tabs: [...state.tabs, { ...tabOf(tab), instance: state.nextInstance, seen: false }],
+    tabs:
+      tab.kind === 'run' && state.tabs.some((open) => open.kind === 'run')
+        ? state.tabs.map((open) =>
+            open.kind === 'run' ? { ...tab, instance: state.nextInstance, seen: false } : open,
+          )
+        : [...state.tabs, { ...tabOf(tab), instance: state.nextInstance, seen: false }],
     nextInstance: state.nextInstance + 1,
     selected: key,
     presentation,
@@ -835,8 +779,6 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
         ctx,
       );
     }
-    case 'delegated':
-      return selfOpen(state, event.runId, event.declined, ctx.room);
     case 'select':
       return hasTab(state, event.key) && (state.selected !== event.key || state.followRun)
         ? { ...state, selected: event.key, followRun: undefined, noRun: undefined }

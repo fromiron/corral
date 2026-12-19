@@ -65,7 +65,7 @@ export const CollaborationTool = z.enum([
   'submit_result',
   'ask_user',
   'update_plan',
-  'advise',
+  'ask_advisor',
 ]);
 export type CollaborationTool = z.infer<typeof CollaborationTool>;
 
@@ -105,16 +105,6 @@ export const AgentConfig = z.strictObject({
   mcpTools: z.array(McpToolRef).max(64).optional(),
 });
 export type AgentConfig = z.infer<typeof AgentConfig>;
-
-/** How often an advisor reviews and how many model requests one review may make. */
-export const AdvisorReview = z.strictObject({
-  interval: z.int().min(1),
-  /** At most 64: the advisor worker's review frame takes no more (features/advisor.md). */
-  maxRequestsPerReview: z.int().min(1).max(64),
-});
-export type AdvisorReview = z.infer<typeof AdvisorReview>;
-
-export const DEFAULT_ADVISOR_REVIEW: AdvisorReview = { interval: 3, maxRequestsPerReview: 8 };
 
 export const RunLimits = z.strictObject({
   maxDelegationDepth: z.int().min(1),

@@ -4,7 +4,7 @@ import { Info } from '../icons.ts';
 import { Button, fontWeights, Popover, PopoverPopup, PopoverTrigger, Tooltip } from './index.ts';
 
 /** The coined names that explain themselves (glossary.md, "Terms with an explanation"). */
-export type TermId = 'execution' | 'harness' | 'reins' | 'paddock' | 'outrider';
+export type TermId = 'execution' | 'harness' | 'paddock' | 'outrider';
 
 /**
  * What a term means, as both forms show it on the kit tooltip's surface: its name (and, where

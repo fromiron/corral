@@ -2,8 +2,6 @@ import { ExecutionStatus, type RunEvent } from '@corral/contracts';
 import { pendingInteractions, type RunProjection, type RunSnapshot } from '@corral/core';
 import {
   buildTurnProcess,
-  type CriteriaVersion,
-  criteriaVersions,
   executionViewPresence,
   type Presence,
   type ProcessRow,
@@ -18,8 +16,6 @@ import {
   turnSummary,
 } from '@corral/react';
 import {
-  AdviceSummary,
-  AdviceText,
   Button,
   Collapse,
   cn,
@@ -317,7 +313,7 @@ function Sources({ sources }: { sources: ProcessRow['sources'] }) {
 /** A step's name as the work log shows it on its row. */
 export function useStepName() {
   const t = useTranslations('Turn');
-  return (row: Exclude<ProcessRow, { kind: 'advice' }>) =>
+  return (row: ProcessRow) =>
     row.kind === 'model'
       ? t('request', { no: row.no })
       : row.kind === 'agent'
@@ -325,48 +321,6 @@ export function useStepName() {
         : t.has(`tool.${row.name}`)
           ? t(`tool.${row.name}`)
           : row.name;
-}
-
-/**
- * An advice in the work it was given to: its line (the advisor · severity · first line · how its
- * delivery stands, in the words a person's instruction uses) opens to its words.
- */
-function AdviceStep({
-  row,
-  name,
-  isLast,
-  criteria,
-}: {
-  row: Extract<ProcessRow, { kind: 'advice' }>;
-  name: string;
-  isLast: boolean;
-  criteria: ReadonlyMap<string, CriteriaVersion>;
-}) {
-  const tm = useTranslations('Sessions.meta');
-  const size = useSize();
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return (
-    // The step's label names the advisor once; its line under it says the rest.
-    <ThinkingStep
-      icon="message-circle"
-      label={name}
-      status="complete"
-      isLast={isLast}
-      className="turn-process-row"
-    >
-      <AdviceSummary
-        items={[row]}
-        status={<span data-advice-state={row.state}>{tm(row.state)}</span>}
-        open={open}
-        controls={id}
-        onToggle={() => setOpen((value) => !value)}
-        className={size.type.body}
-        criteria={criteria}
-      />
-      <AdviceText id={id} open={open} items={[row]} nameOf={() => name} criteria={criteria} />
-    </ThinkingStep>
-  );
 }
 
 /**
@@ -440,8 +394,6 @@ export function TurnProcess({
   const tr = useTranslations('RequestInputs');
   const to = useTranslations('Observation');
   const basis = useToolBasis();
-  // A bare status's presence; an execution's, when the status is one, knows whether it is an
-  // advisor (its wait for a message is watching).
   const saidBeside = useWorkFlowShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
@@ -473,7 +425,6 @@ export function TurnProcess({
     [given, events, projection, label],
   );
   const summary = events.length ? process : { ...process, ...turnSummary(projection) };
-  const criteria = useMemo(() => criteriaVersions(projection, snapshot), [projection, snapshot]);
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];
@@ -617,18 +568,6 @@ export function TurnProcess({
   };
   const { rows, requests, activeRequest } = useMemo(() => workLog(process), [process]);
   function step(row: ProcessRow, last: boolean): ReactNode {
-    if (row.kind === 'advice') {
-      const observer = projection.executions[row.observerExecutionId];
-      return (
-        <AdviceStep
-          key={`advice:${row.id}`}
-          row={row}
-          name={observer ? label(observer.purpose, observer.name) : row.observerExecutionId}
-          isLast={last}
-          criteria={criteria}
-        />
-      );
-    }
     if (row.kind === 'model') {
       const label = stepName(row);
       // The applied level stays on the row; the rest of the record is in the details.

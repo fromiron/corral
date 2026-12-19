@@ -16,7 +16,6 @@ import { useReading } from '../reading.ts';
 import type { PanelResponse } from './PendingTray.tsx';
 
 export type ResultActions = {
-  improve: (runId: string) => void;
   revise: (
     work: WorkRequest,
     feedback: string,
@@ -347,13 +346,14 @@ export function WorkOutcome({
   );
 }
 
-export function ReviewFindings({
-  item,
-  onRevise,
-}: {
-  item: WorkReview;
-  onRevise?: (feedback: string) => void;
-}) {
+export function reviewFindingsText(
+  submission: NonNullable<WorkReview['submission']>,
+  t: ReturnType<typeof useTranslations<'WorkResult'>>,
+) {
+  return submission.findings.map((f) => t('finding', { n: f.criterion, text: f.issue })).join('\n');
+}
+
+export function ReviewFindings({ item }: { item: WorkReview }) {
   const t = useTranslations('WorkResult');
   const { submission } = item;
   if (!submission)
@@ -364,23 +364,12 @@ export function ReviewFindings({
           : t('unconfirmed', { reason: item.reason })}
       </span>
     ) : null;
-  const findings = submission.findings
-    .map((f) => t('finding', { n: f.criterion, text: f.issue }))
-    .join('\n');
+  const findings = reviewFindingsText(submission, t);
   return (
     <>
       {item.status === 'cancelled' ? <span>{t('late')}</span> : null}
       <p className="m-0 whitespace-pre-wrap">{submission.summary}</p>
       {findings ? <p className="m-0 whitespace-pre-wrap">{findings}</p> : null}
-      {onRevise && submission.verdict === 'revise' && item.status === 'submitted' ? (
-        <Button
-          variant="secondary"
-          size="compact"
-          onClick={() => onRevise([submission.summary, findings].join('\n'))}
-        >
-          {t('revise')}
-        </Button>
-      ) : null}
     </>
   );
 }

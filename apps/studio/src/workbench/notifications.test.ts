@@ -213,7 +213,7 @@ it('shows only safe background completions in the foreground, independently of O
   ])
     await presentRunCompletion(fact, 'off', surface);
   expect(add).not.toHaveBeenCalled();
-  for (path of ['/inbox', '/issues', '/library/playbooks', '/sessions/session_ab'])
+  for (path of ['/inbox', '/issues', '/library/skills', '/sessions/session_ab'])
     await presentRunCompletion(fact, 'off', surface);
   expect(add).toHaveBeenCalledTimes(4);
   expect(add.mock.calls[0]![0]).toMatchObject({ type: 'success', title: 'Done' });

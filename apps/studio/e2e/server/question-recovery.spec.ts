@@ -157,8 +157,9 @@ for (const earlier of [true, false]) {
         release();
         await expect(question).toContainText(prompt);
       }
-      await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+
       await box.fill(queued);
+      await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
       await box.press('Alt+Enter');
       await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(queued);
       const auto = page.getByRole('switch', {

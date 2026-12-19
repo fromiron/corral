@@ -8,8 +8,6 @@ import type { ModelPrices } from '../run/cost.ts';
 import { useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
 import { executionHandoffs } from '../run/handoffs.ts';
 import { executionIntervals } from '../run/history.ts';
-import { usePlaybookName } from '../run/playbook-name.ts';
-import { executionWatching } from '../run/presence.ts';
 import { executionAwaits, projectionPresence } from '../run/projectionPresence.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { requestOpen } from '../run/transcript.ts';
@@ -29,7 +27,6 @@ import {
 import { PresenceBadge, usePresenceWord } from './PresenceBadge.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
-import { RunActions } from './RunActions.tsx';
 import { RunReason } from './RunText.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { TermHint } from './TermHint.tsx';
@@ -39,14 +36,14 @@ import { UsageInspector } from './UsageInspector.tsx';
 /** Run status, executions and output, from committed events only. Needs no editor. */
 export function RunView({
   session,
-  onSteer,
+  onInspect,
   onOpenArtifact,
   onStartFrom,
   prices,
   skillLabel,
 }: {
   session: RunSessionStore;
-  onSteer: (executionId: string) => void;
+  onInspect: (executionId: string) => void;
   onOpenArtifact?: (artifactVersionId: string) => void;
   onStartFrom?: Parameters<typeof RunOutput>[0]['onStartFrom'];
   /** List prices for the cost estimate. */
@@ -95,7 +92,6 @@ export function RunView({
       ) : null}
       {projection ? (
         <>
-          <RunActions key={projection.runId} session={session} />
           {simulatedHarness ? (
             <p className="text-caption text-muted-foreground">{t('harnessSimulation')}</p>
           ) : null}
@@ -116,7 +112,7 @@ export function RunView({
             </p>
           ) : null}
           <RunPermission events={events} className="text-caption" />
-          <ExecutionTree session={session} onSteer={onSteer} steers />
+          <ExecutionTree session={session} onInspect={onInspect} />
           {onOpenArtifact && Object.keys(projection.questions).length ? (
             <div id={questionsId} tabIndex={-1}>
               <QuestionsPanel session={session} onOpenArtifact={onOpenArtifact} />
@@ -259,22 +255,15 @@ function providerMark(provider: string | null | undefined): AgentMark | undefine
 
 export function ExecutionTree({
   session,
-  onSteer,
+  onInspect,
   selectedExecutionId = null,
   compact = false,
   wideCards = false,
   now,
   titled = true,
-  steers = false,
 }: {
   session: RunSessionStore;
-  onSteer: (executionId: string) => void;
-  /**
-   * Selecting a card picks whom the Reins instruct. An Outrider takes no person's instruction
-   * (features/advisor.md), so its card is no control here: static content, like the run's root
-   * card, whose tree item still carries its name and state.
-   */
-  steers?: boolean;
+  onInspect: (executionId: string) => void;
   selectedExecutionId?: string | null;
   compact?: boolean;
   /** Show the bar's title. Inside a tab whose label names the executions, only the counts stay. */
@@ -286,7 +275,6 @@ export function ExecutionTree({
 }) {
   const t = useTranslations('Run');
   const tree = useTranslations('Run.tree');
-  const playbookName = usePlaybookName();
   const status = usePresenceWord();
   const presenceText = useTranslations('Presence');
   const projection = useRunDisplay(session, (s) => s.projection);
@@ -392,11 +380,7 @@ export function ExecutionTree({
       ];
     });
     const children = (childrenOf.get(id) ?? []).flatMap((child) => node(child) ?? []);
-    // An advisor stands outside the flow: it says so once, by its name, and rests between
-    // reviews watching, not waiting for an answer (features/advisor.md).
-    const watching = executionWatching(execution);
     const wait = openWait(projection, execution.waitingOn);
-    const readOnly = steers && execution.purpose === 'advisor';
     const taskName = execution.parentExecutionId
       ? projection.tasks[execution.taskId]?.label
       : undefined;
@@ -408,9 +392,7 @@ export function ExecutionTree({
       model: model?.modelId ?? execution.modelProfile,
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
       status: executionAgentStatus(execution.status, executionAwaits(projection, execution)),
-      statusLabel: watching
-        ? presenceText('detail.watching')
-        : status(execution.status, executionAwaits(projection, execution)),
+      statusLabel: status(execution.status, executionAwaits(projection, execution)),
       ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
@@ -441,12 +423,10 @@ export function ExecutionTree({
             projection={projection}
             session={session}
             compact={compact}
-            watching={watching}
             nameOf={nameOf}
           />
         </>
       ),
-      ...(readOnly ? { selectable: false } : {}),
       cardProps: {
         id: `execution-${id}`,
         'data-testid': `execution-${id}`,
@@ -457,7 +437,7 @@ export function ExecutionTree({
   };
   const root: AgentTreeNode = {
     id: projection.runId,
-    name: playbookName(snapshot?.playbook ?? projection.playbook),
+    name: t('conversation'),
     status: projectionPresence(projection, events).glyph ?? runAgentStatus(projection.status),
     statusLabel: presenceText(projectionPresence(projection, events).labelKey),
     // The run's state is said in words by the header badge alone (workbench.md): the root card
@@ -476,7 +456,7 @@ export function ExecutionTree({
       // tree hides the title, and the explanation with it.
       {...(titled ? { titleAction: <TermHint term="execution" /> } : {})}
       selectedId={selectedExecutionId}
-      onSelect={(agent) => onSteer(agent.id)}
+      onSelect={(agent) => onInspect(agent.id)}
       labels={labels}
       cardWidth={wideCards ? fittedCardWidth(root, treeWidth) : TREE.card}
       // The column shrinks to the panel; cards truncate instead of widening it. Untitled, the
@@ -517,7 +497,6 @@ function ExecutionDetail({
   projection,
   session,
   compact,
-  watching = false,
   nameOf,
 }: {
   id: string;
@@ -525,8 +504,6 @@ function ExecutionDetail({
   session: RunSessionStore;
   compact: boolean;
   nameOf: (purpose: string, recorded?: string) => string;
-  /** An advisor between reviews: its state already says it watches, so no wait line. */
-  watching?: boolean;
 }) {
   const t = useTranslations('Run');
   const toolName = useToolName();
@@ -535,7 +512,7 @@ function ExecutionDetail({
   const lastResponse = useRunDisplay(session, (s) => (openCall ? s.streams[openCall] : undefined));
   if (!execution) return null;
   const done = TERMINAL_EXECUTION_STATUSES.has(execution.status);
-  const waiting = watching ? null : openWait(projection, execution.waitingOn);
+  const waiting = openWait(projection, execution.waitingOn);
   const live =
     lastResponse?.completed || (!done && openCall && !projection.modelCalls[openCall]?.finished)
       ? lastResponse

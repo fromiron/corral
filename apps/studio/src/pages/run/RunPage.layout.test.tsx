@@ -22,7 +22,6 @@ import {
   advisorRunProjection,
   advisorSnapshot,
 } from '../../../../../packages/react/src/stories/advisorRunFixture.ts';
-import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import {
   createPendingTrayStore,
   PendingTrayContext,
@@ -53,10 +52,6 @@ vi.mock('@corral/core', async (original) => {
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ runRoute: {} }));
 // The real response area, observed: Needs you renders the same component.
-vi.mock('../../workbench/RunResponseArea.tsx', async (original) => {
-  const module = await original<typeof import('../../workbench/RunResponseArea.tsx')>();
-  return { ...module, RunResponseArea: vi.fn(module.RunResponseArea) };
-});
 vi.mock('../../workbench/RunStatusCards.tsx', () => ({
   ExecutionContext: () => null,
   RunStatusCards: () => (
@@ -98,27 +93,6 @@ vi.mock('@corral/react/components', async (original) => {
           </button>
         ) : null}
       </>
-    ),
-    ReinsPanel: ({ target }: { target: { executionId: string } | null }) => (
-      <section data-testid="reins-probe">
-        <span>{target?.executionId ?? 'Missing target'}</span>
-        <textarea aria-label="Instruction" />
-      </section>
-    ),
-    // Like the real panel, it sets the host's control on its first row.
-    ApprovalPanel: ({
-      onOpenArtifact,
-      action,
-    }: {
-      onOpenArtifact: (id: string) => void;
-      action?: ReactNode;
-    }) => (
-      <p data-testid="approval-first-row">
-        {action}
-        <button type="button" onClick={() => onOpenArtifact('artv_evidence')}>
-          Approval evidence
-        </button>
-      </p>
     ),
     RunCanvas: ({
       session,
@@ -462,27 +436,21 @@ it('keeps Run info open while quickly checking an agent', async () => {
   expect(container.querySelector('[data-testid="node-preview"]')).not.toBeNull();
 });
 
-it.each(['Run info', 'Waiting for you'] as const)(
-  'keeps %s open when a deep-linked execution arrives during history replay',
-  async (label) => {
-    if (label === 'Waiting for you') fixture.pending = 1;
-    const { container, run } = await mount({ execution: 'exec_worker' });
-    const control =
-      label === 'Run info'
-        ? [...container.querySelectorAll('button')].find((button) =>
-            button.textContent?.startsWith(label),
-          )
-        : container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-    expect(control).toBeDefined();
-    await act(async () => control?.click());
-    const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-    expect(side?.hidden).toBe(false);
-    expect(side?.querySelector('h2')?.textContent).toBe(label);
-    await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
-    expect(side?.hidden).toBe(false);
-    expect(side?.querySelector('h2')?.textContent).toBe(label);
-  },
-);
+it('keeps Run info open when a deep-linked execution arrives during history replay', async () => {
+  const label = 'Run info';
+  const { container, run } = await mount({ execution: 'exec_worker' });
+  const control = [...container.querySelectorAll('button')].find((button) =>
+    button.textContent?.startsWith(label),
+  );
+  expect(control).toBeDefined();
+  await act(async () => control?.click());
+  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
+  expect(side?.hidden).toBe(false);
+  expect(side?.querySelector('h2')?.textContent).toBe(label);
+  await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
+  expect(side?.hidden).toBe(false);
+  expect(side?.querySelector('h2')?.textContent).toBe(label);
+});
 
 it('does not replace an inspected execution when another agent is quickly checked', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
@@ -591,7 +559,7 @@ it('describes each repeated quick action with its own execution identity', async
     ['second', 2],
   ] as const) {
     const row = preview?.querySelector(`[data-execution-id="${id}"]`);
-    for (const label of ['Details', 'Give instruction']) {
+    for (const label of ['Details']) {
       const button = [...(row?.querySelectorAll('button') ?? [])].find(
         (item) => item.textContent?.trim() === label,
       );
@@ -632,7 +600,7 @@ it.each(['run', 'execution'] as const)(
     const buttons = buttonNames('exec_worker');
     expect(buttons).toContain('Details');
     expect(buttons).not.toContain('Give instruction');
-    expect(buttonNames('exec_other').includes('Give instruction')).toBe(scope === 'execution');
+    expect(buttonNames('exec_other')).not.toContain('Give instruction');
     expect(
       [...(preview?.querySelectorAll('li') ?? [])].map((item) =>
         item.getAttribute('data-execution-id'),
@@ -731,48 +699,17 @@ it('opens the exact readable result in the centre and returns to the previously 
   expect(side?.querySelector('h2')?.textContent).toBe('reviewer');
 });
 
-it('opens the requested execution instruction directly and preserves another execution’s draft', async () => {
+it('keeps the run record read only when looking at a running execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, run } = await mountGraph({ execution: 'exec_worker' }, undefined, false);
   await populateGraph(run, [
     graphExecution('exec_worker', 'worker'),
     graphExecution('exec_reviewer', 'reviewer'),
   ]);
-  const instruction = [...container.querySelectorAll('button')].find(
-    (button) => button.textContent?.trim() === 'Give instruction',
-  );
-  await act(async () => instruction?.click());
-  const original = container.querySelector<HTMLTextAreaElement>(
-    '[data-testid="reins-probe"] textarea',
-  );
-  expect(original).not.toBeNull();
-  if (original) original.value = 'Keep worker draft';
-  const back = [
-    ...container.querySelectorAll<HTMLButtonElement>('[data-testid="run-instructions"] button'),
-  ].find((button) => button.textContent?.includes('Back to work'));
-  await act(async () => back?.click());
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  expect(side?.querySelector('h2')?.textContent).toBe('worker');
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_worker');
-  const preview = container.querySelector('[data-testid="node-preview"]');
-  const steer = [...(preview?.querySelectorAll('button') ?? [])].find(
-    (button) => button.textContent?.trim() === 'Give instruction',
-  );
-  expect(steer).toBeDefined();
-  await act(async () => steer?.click());
-  expect(container.querySelector('[data-testid="node-preview"]')).toBeNull();
-  expect(container.querySelector<HTMLElement>('[data-testid="run-instructions"]')?.hidden).toBe(
-    false,
-  );
-  const probes = [...container.querySelectorAll<HTMLElement>('[data-testid="reins-probe"]')];
-  expect(probes.find((probe) => !probe.closest('[hidden]'))?.textContent).toBe('exec_reviewer');
-  expect(
-    probes.find((probe) => probe.textContent === 'exec_worker')?.querySelector('textarea'),
-  ).toBe(original);
-  expect(original?.value).toBe('Keep worker draft');
+  expect(container.querySelector('[data-testid="run-side"]')?.hasAttribute('hidden')).toBe(false);
+  expect(container.textContent).not.toContain('Give instruction');
+  expect(container.querySelector('[data-testid="run-instructions"]')).toBeNull();
+  expect(container.querySelector('button[data-run-action],button[data-stop-run]')).toBeNull();
 });
 
 it('closes an empty selection inspector when Back removes the execution from the URL', async () => {
@@ -879,134 +816,6 @@ it('closes a listed execution and returns focus while URL navigation is pending'
   });
   expect(side?.hidden).toBe(true);
   expect(document.activeElement).toBe(node);
-});
-
-it('does not reopen a completed approval panel when a later decision appears', async () => {
-  fixture.pending = 1;
-  const { container, run } = await mount({});
-  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(side?.hidden).toBe(false);
-  const updatePending = async (pending: number) => {
-    fixture.pending = pending;
-    const projection = run.getState().projection;
-    if (!projection) throw new Error('Missing projection');
-    await act(async () =>
-      run.setState({ projection: { ...projection, lastSeq: projection.lastSeq + 1 } }),
-    );
-  };
-  await updatePending(0);
-  expect(side?.hidden).toBe(true);
-  await updatePending(1);
-  expect(side?.hidden).toBe(true);
-});
-
-it('sets the response area close on the area first row, never on a row of its own', async () => {
-  fixture.pending = 1;
-  const { container } = await mount({});
-  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  const respond = container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-  respond?.focus();
-  await act(async () => respond?.click());
-  const closes = side?.querySelectorAll<HTMLButtonElement>('button[aria-label="Close details"]');
-  expect(closes).toHaveLength(1);
-  const close = closes?.[0];
-  // The response area's first row carries it; its heading stays for screen readers only.
-  expect(close?.closest('[data-run-response]')).not.toBeNull();
-  expect(close?.closest('[data-testid="approval-first-row"]')?.textContent).toContain(
-    'Approval evidence',
-  );
-  expect(side?.querySelector('h2')?.className).toContain('sr-only');
-  await act(async () => {
-    close?.click();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  });
-  expect(side?.hidden).toBe(true);
-});
-
-it('forgets a typed secret and its reveal when the response area is left for Run info', async () => {
-  fixture.pending = 1;
-  const projection: RunProjection = {
-    ...emptyProjection('run_layout'),
-    status: 'awaiting_user',
-    startedAt: '2026-10-26T09:05:00.000Z',
-    approvals: {
-      approval_secret: {
-        approvalId: 'approval_secret',
-        kind: 'user_action',
-        subjectVersionIds: ['secret_body'],
-        criteriaVersionId: null,
-        status: 'pending',
-        tool: {
-          purpose: 'secret',
-          executionId: 'exec_1',
-          attemptNo: 1,
-          effectId: 'effect_1',
-          toolCallId: 'tool_1',
-          bodyRef: 'secret_body',
-          fingerprint: 'a'.repeat(64),
-          deadline: '2099-10-18T00:00:00.000Z',
-        },
-        secretRequest: {
-          requestId: 'approval_secret',
-          hostId: 'host',
-          runId: 'run_layout',
-          executionId: 'exec_1',
-          attemptNo: 1,
-          effectId: 'effect_1',
-          operationId: 'op_1',
-          workspaceRef: { kind: 'session', sessionId: 'session_1' },
-          copyGeneration: 1,
-          planFingerprint: 'c'.repeat(64),
-          commandPreview: 'npm publish',
-          shell: 'bash',
-          cwd: '.',
-          envSlots: ['NPM_TOKEN'],
-          reason: 'Publishing needs your npm token.',
-          revision: 3,
-        },
-      } as unknown as RunProjection['approvals'][string],
-    },
-  };
-  const { container } = await mount({}, undefined, false, undefined, undefined, {
-    projection,
-    locale: 'en',
-  });
-  const respond = () =>
-    act(async () =>
-      container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-    );
-  const field = () =>
-    container.querySelector<HTMLInputElement>('[data-testid="run-side"] input[autocomplete="off"]');
-  await respond();
-  const input = field();
-  expect(input).not.toBeNull();
-  await act(async () => {
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    set?.call(input, 'npm_s3cret');
-    input?.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        `[data-testid="run-side"] button[aria-label="${messages.SecretRequest.show}"]`,
-      )
-      ?.click(),
-  );
-  expect(field()?.value).toBe('npm_s3cret');
-  expect(field()?.type).toBe('text');
-
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Run info')
-      ?.click(),
-  );
-  expect(container.innerHTML).not.toContain('npm_s3cret');
-  await respond();
-  expect(field()?.value).toBe('');
-  expect(field()?.type).toBe('password');
 });
 
 it('returns focus to Run info after closing it even if a node was selected earlier', async () => {
@@ -1201,26 +1010,6 @@ it('the reader’s own close returns to the graph and to the node that opened it
   expect(document.activeElement).toBe(node);
 });
 
-it('on a narrow page, a view chosen while reading is shown, not the panel the reading covered', async () => {
-  fixture.pending = 1;
-  const { container } = await mount();
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  const column = container.querySelector<HTMLElement>('[data-testid="run-column"]');
-  expect(column?.hidden).toBe(true);
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((el) => el.textContent?.includes('Approval evidence'))
-      ?.click(),
-  );
-  expect(column?.hidden).toBe(false);
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
-  expect(column?.hidden).toBe(false);
-  expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
-  expect(container.querySelector('[data-testid="layout"]')?.closest('[hidden]')).toBeNull();
-});
-
 it('beside a session’s conversation, a result is read under the run’s view row', async () => {
   const { container, navigations } = await mount(
     { view: 'results', result: 'artv_result' },
@@ -1241,29 +1030,6 @@ it('beside a session’s conversation, a result is read under the run’s view r
   });
   expect(reader?.hidden).toBe(true);
   expect(viewTab(container, 'By agent')?.getAttribute('aria-selected')).toBe('true');
-});
-
-it('the instruction screen keeps its own Back to work', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount({ execution: 'exec_worker' });
-  await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.trim() === 'Give instruction')
-      ?.click(),
-  );
-  const pane = container.querySelector<HTMLElement>('[data-testid="run-instructions"]');
-  expect(pane?.hidden).toBe(false);
-  const back = [...(pane?.querySelectorAll('button') ?? [])].find((button) =>
-    button.textContent?.includes('Back to work'),
-  );
-  expect(back).toBeDefined();
-  // The run's views stay out of the way while the instruction is written.
-  expect(container.querySelector<HTMLElement>('[data-testid="run-column-scroll"]')?.hidden).toBe(
-    true,
-  );
-  await act(async () => back?.click());
-  expect(pane?.hidden).toBe(true);
 });
 
 it('workspace preserves expanded run info details across documents and its tabs', async () => {
@@ -1306,12 +1072,11 @@ it('an execution detail shows only that execution, in one view without tabs', as
   // Environment, connections, changes and run usage belong to Run info only.
   expect(side?.querySelector('[data-testid="status-card"]')).toBeNull();
   expect(side?.querySelector('[role="tablist"]')).toBeNull();
-  // The running execution can still be given an instruction.
   expect(
     [...(side?.querySelectorAll('button') ?? [])].some(
       (button) => button.textContent?.trim() === 'Give instruction',
     ),
-  ).toBe(true);
+  ).toBe(false);
 });
 
 it('a finished execution offers no instruction screen', async () => {
@@ -1458,85 +1223,7 @@ it('a failed run with no failed execution names its reason and offers no entry',
   expect(failureEntry(container)).toBeUndefined();
 });
 
-it('workspace changes inspected executions without silently retargeting an instruction draft', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mountGraph({
-    execution: 'exec_writer',
-  });
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        status: 'running',
-        executionOrder: ['exec_writer', 'exec_reviewer'],
-        executions: Object.fromEntries(
-          ['exec_writer', 'exec_reviewer'].map((id) => [
-            id,
-            {
-              ...graphExecution(id, 'worker'),
-              status: 'active',
-              attemptNo: 1,
-              modelProfile: 'default',
-            },
-          ]),
-        ),
-      },
-    }),
-  );
-  expect(container.querySelector('[data-testid="reins-probe"]')).toBeNull();
-  const instruction = [...container.querySelectorAll('button')].find(
-    (el) => el.textContent === 'Give instruction',
-  );
-  expect(instruction).toBeDefined();
-  instruction?.focus();
-  expect(document.activeElement).toBe(instruction);
-  await act(async () => instruction?.click());
-  const draft = container.querySelector<HTMLTextAreaElement>(
-    '[data-testid="reins-probe"] textarea',
-  );
-  expect(draft).not.toBeNull();
-  if (draft) draft.value = 'Writer only';
-  const back = [
-    ...container.querySelectorAll<HTMLButtonElement>('[data-testid="run-instructions"] button'),
-  ].find((button) => button.textContent?.includes('Back to work'));
-  expect(back).toBeDefined();
-  back?.focus();
-  expect(document.activeElement).toBe(back);
-  await act(async () => {
-    back?.click();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  });
-  expect(document.activeElement).toBe(instruction);
-  expect(container.querySelector('[data-testid="select-worker"]')).not.toBeNull();
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
-  );
-  const preview = container.querySelector('[data-testid="node-preview"]');
-  expect(preview?.querySelector('[data-execution-id="exec_writer"]')).not.toBeNull();
-  expect(preview?.querySelector('[data-execution-id="exec_reviewer"]')).not.toBeNull();
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_writer');
-  const reviewerDetails = preview?.querySelector<HTMLButtonElement>(
-    '[data-execution-id="exec_reviewer"] button',
-  );
-  expect(reviewerDetails).not.toBeNull();
-  await act(async () => reviewerDetails?.click());
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_writer');
-  expect(container.querySelector('[data-testid="reins-probe"] textarea')).toBe(draft);
-  await navigate({ execution: 'exec_writer' });
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_writer');
-  await navigate({ result: 'artv_result' });
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((el) => el.textContent?.includes('Back to work'))
-      ?.click(),
-  );
-  expect(container.querySelector('[data-testid="reins-probe"] textarea')).toBe(draft);
-  expect(draft?.value).toBe('Writer only');
-});
-
-it('a request run again says so where a fork would, and offers the comparison with the original', async () => {
+it('links a repeated request to its origin without offering a run comparison', async () => {
   const { container } = await mount({}, undefined, false, undefined, undefined, {
     locale: 'en',
     projection: {
@@ -1561,14 +1248,10 @@ it('a request run again says so where a fork would, and offers the comparison wi
   expect(line?.textContent).toContain(messages.RunPage.againLineThen);
   const links = [...container.querySelectorAll<HTMLElement>('[data-to="/runs/$runId"]')];
   expect(links.map((link) => link.textContent)).toEqual([messages.RunPage.forkOrigin]);
-  expect(
-    [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')].map(
-      (link) => link.dataset.search,
-    ),
-  ).toEqual([JSON.stringify({ runs: 'run_origin,run_layout' })]);
+  expect(container.querySelector('[data-to="/compare"]')).toBeNull();
 });
 
-it('heads the run with its playbook, start and id over the request, then numbers without cost', async () => {
+it('keeps the request in the header and the run details in Run info', async () => {
   const { container } = await mount({}, 'Summarise the release');
   const header = container.querySelector('[data-testid="run-header"]');
   expect(header?.querySelector('h2')?.textContent).toBe('Summarise the release');
@@ -1578,7 +1261,6 @@ it('heads the run with its playbook, start and id over the request, then numbers
   );
   const info = container.querySelector('[data-testid="run-facts"]');
   const meta = info?.querySelector('[data-run-meta]');
-  expect(meta?.textContent).toContain('Conversation');
   expect(meta?.textContent).toContain('9:05');
   expect(meta?.textContent).toContain('run_layout');
   expect(meta?.querySelector('button[aria-label="Copy run ID"]')).not.toBeNull();
@@ -1711,49 +1393,6 @@ it('the right panel shows what needs the person only while something waits', asy
   expect(idlePanel?.textContent).not.toContain('All quiet in the Corral');
 });
 
-it('answers through the shared run response area, leaving receipts to the run header', async () => {
-  fixture.pending = 1;
-  const area = vi.mocked(RunResponseArea);
-  area.mockClear();
-  const { container, run } = await mount();
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(area.mock.calls.some(([props]) => props.session === run)).toBe(true);
-  expect(area.mock.calls.every(([props]) => !props.receipts)).toBe(true);
-  expect(
-    container.querySelector('[data-testid="run-side"] [data-testid="run-needs-you"]'),
-  ).not.toBeNull();
-});
-
-it('pending decisions stay reachable and replace the inspector rather than stacking with details', async () => {
-  fixture.pending = 1;
-  const { container } = await mount();
-  const panel = () => container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  expect(panel()?.hidden).toBe(true);
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(panel()?.hidden).toBe(false);
-  expect(panel()?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  expect(panel()?.querySelector('[role="tablist"]')?.closest('[hidden]')).not.toBeNull();
-  expect(container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(true);
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((el) => el.textContent?.includes('Approval evidence'))
-      ?.click(),
-  );
-  expect(panel()?.hidden).toBe(true);
-  expect(
-    container.querySelector('[data-testid="run-document"] [data-testid="artifact"]')?.textContent,
-  ).toBe('artv_evidence');
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="artifact-close"]')?.click(),
-  );
-  expect(panel()?.hidden).toBe(false);
-  expect(panel()?.querySelector('[data-testid="run-needs-you"]')?.closest('[hidden]')).toBeNull();
-});
-
 it('ended requests are not shown in flight', async () => {
   const live = await mount();
   const projection = live.run.getState().projection;
@@ -1854,31 +1493,6 @@ async function waitFor(run: RunSessionStore, pending: number, batch = 'a') {
 const side = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[data-testid="run-side"]');
 
-it('turns the waiting status into the one way to respond', async () => {
-  const { container, run } = await mount({});
-  await waitFor(run, 2);
-  const status = container.querySelector('[data-testid="run-status"]');
-  const respond = status?.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-  expect(respond?.textContent).toContain('2');
-  const header = container.querySelector('[data-testid="run-header"]');
-  expect(
-    [...(header?.querySelectorAll('button') ?? [])].filter((b) =>
-      b.textContent?.includes('Needs your input'),
-    ),
-  ).toEqual([]);
-  expect(side(container)?.hidden).toBe(true);
-  await act(async () => respond?.click());
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // With the response area on screen, the header's state names the wait and no longer responds.
-  expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-  expect(container.querySelector('[data-testid="run-status"]')?.textContent).toContain(
-    messages.Presence.state.awaiting_user,
-  );
-  await waitFor(run, 0);
-  expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-});
-
 it('beside its session’s conversation, reads what waits and sends Respond to the conversation', async () => {
   const respond = vi.fn();
   const { container, run } = await mount({}, undefined, false, undefined, {
@@ -1893,125 +1507,32 @@ it('beside its session’s conversation, reads what waits and sends Respond to t
   expect(header?.textContent).toContain('2');
   // The header's Respond goes to the conversation's tray; no response area opens here.
   await act(async () => header?.click());
-  expect(respond).toHaveBeenCalledTimes(1);
   expect(side(container)?.hidden).not.toBe(false);
-  // Wherever the record draws the waiting requests, it draws them to read, with the way there.
-  const areas = vi.mocked(RunResponseArea).mock.calls.map(([props]) => props);
-  expect(areas.length).toBeGreaterThan(0);
-  expect(areas.every((props) => props.onRespond === respond)).toBe(true);
+  expect(container.querySelector('[data-run-response]')).toBeNull();
 });
-
-it('offers Respond once when the record opens with its response area over the conversation', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const respond = vi.fn();
-  const { container, run } = await mount({}, undefined, false, undefined, {
-    sessionId: 'session_layout',
-    respond,
-    operable: false,
-  });
-  await waitFor(run, 2);
-  // Maximized: the response area opens beside the run, with its own Respond to the conversation.
-  expect(side(container)?.hidden).toBe(false);
-  const areas = vi.mocked(RunResponseArea).mock.calls.map(([props]) => props);
-  expect(areas.at(-1)?.onRespond).toBe(respond);
-  // The header says the run waits, once, without a second Respond.
-  expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-  expect(container.querySelector('[data-testid="run-status"]')?.textContent).toContain(
-    messages.Presence.state.awaiting_user,
-  );
-});
-
-it('keeps the response area for what an extension says after its prompt is answered', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const target = { requestId: 'request_1', executionId: 'exec_worker', attemptNo: 1 };
-  const hash = 'b'.repeat(64);
-  const event = (runSeq: number, type: string, payload: Record<string, unknown>) =>
-    RunEvent.parse({
-      schemaVersion: '0.1',
-      eventId: `evt_${runSeq}`,
-      runId: 'run_layout',
-      runSeq,
-      recordedAt: '2026-10-26T09:06:00.000Z',
-      actor: { kind: 'runtime', id: 'runtime' },
-      causedByEventIds: [],
-      type,
-      payload,
-    });
-  const asked = event(1, 'extension.ui_requested', {
-    ...target,
-    kind: 'confirm',
-    bodyRef: 'prompt_1',
-    bodyHash: hash,
-    deadline: '2026-10-26T09:16:00.000Z',
-  });
-  const answered = event(2, 'extension.ui_answered', {
-    ...target,
-    answerRef: 'answer_1',
-    answerHash: hash,
-  });
-  const said = event(3, 'extension.ui_notified', {
-    executionId: 'exec_worker',
-    kind: 'notify',
-    key: 'notice',
-    level: 'info',
-    bodyRef: 'notice_1',
-    bodyHash: hash,
-  });
-  const { container, run } = await mount({});
-  await act(async () => run.setState({ events: [asked] }));
-  await waitFor(run, 1);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // Answered while the run goes on: the extension may still reply where it asked.
-  await act(async () => run.setState({ events: [asked, answered] }));
-  await waitFor(run, 0);
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // Its reply holds the area while its text is kept; the area is named for it, not as waiting.
-  await act(async () => run.setState({ events: [asked, answered, said] }));
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('h2')?.textContent).toBe(messages.Harness.extensionNotice);
-  // The run ended and released the notice's text: nothing is left to show, so the area closes.
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () => run.setState({ projection: { ...projection, status: 'succeeded' } }));
-  expect(side(container)?.hidden).toBe(true);
-
-  // A decision with no extension behind it still closes the area once it is answered.
-  for (const done of cleanup.splice(0)) await done();
-  const plain = await mount({});
-  await waitFor(plain.run, 1);
-  expect(side(plain.container)?.hidden).toBe(false);
-  await waitFor(plain.run, 0);
-  expect(side(plain.container)?.hidden).toBe(true);
-});
-
-it('opens the response area once when a new decision arrives and the side is free', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount({});
-  const focused = document.activeElement;
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(false);
-  // The header's status already says it: the panel's heading keeps the state's name for the
-  // outline but shows no title of its own.
-  const heading = side(container)?.querySelector('h2');
-  expect(heading?.textContent).toBe(messages.Presence.state.awaiting_user);
-  expect(heading?.classList.contains('sr-only')).toBe(true);
-  expect(
-    side(container)?.querySelector('[data-testid="run-needs-you"]')?.getAttribute('aria-label'),
-  ).toBe(messages.Presence.state.awaiting_user);
-  expect(document.activeElement).toBe(focused);
-  // Closed by the person: the same decision does not bring it back.
-  await act(async () =>
-    side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-  );
-  expect(side(container)?.hidden).toBe(true);
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-  // Another decision does.
-  await waitFor(run, 1, 'b');
-  expect(side(container)?.hidden).toBe(false);
-});
-
+it.each([380, 1400])(
+  'keeps a pending decision in Chat while Trace displays an execution at %ipx',
+  async (width) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const respond = vi.fn();
+    const { container, run, navigate } = await mount(
+      { execution: 'exec_worker' },
+      undefined,
+      false,
+      undefined,
+      { sessionId: 'session_layout', respond, operable: false },
+    );
+    await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
+    await waitFor(run, 1);
+    expect(container.querySelector('[data-run-response],textarea')).toBeNull();
+    expect(container.querySelector('[data-testid="run-respond"]')).not.toBeNull();
+    await navigate({ respond: true });
+    await frames();
+    expect(respond).toHaveBeenCalledOnce();
+    await waitFor(run, 0);
+    expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
+  },
+);
 it('does not take over Run info or a narrow page for a new decision', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const wide = await mount({});
@@ -2144,56 +1665,6 @@ const frames = (count = 2) =>
     for (let i = 0; i < count; i++)
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-const responseArea = (container: HTMLElement) =>
-  container.querySelector<HTMLElement>('[data-testid="run-side"] [data-run-response]');
-
-it('a request to respond opens the response area on a narrow page and focuses it, once', async () => {
-  // Narrow: a decision alone never takes the page over, but an explicit request does.
-  fixture.pending = 1;
-  const area = vi.mocked(RunResponseArea);
-  area.mockClear();
-  const arriving = await mount({ view: 'run', respond: true });
-  await frames();
-  expect(side(arriving.container)?.hidden).toBe(false);
-  expect(arriving.container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(
-    true,
-  );
-  expect(document.activeElement).toBe(responseArea(arriving.container));
-  // Answering stays on the shared response area and its run store.
-  expect(area.mock.calls.some(([props]) => props.session === arriving.run)).toBe(true);
-  // The request is consumed in place, once, without a history entry of its own.
-  expect(arriving.navigations.filter(({ patch }) => 'respond' in patch)).toStrictEqual([
-    { patch: { respond: undefined }, options: { replace: true } },
-  ]);
-  // Closed by hand, the same decision does not bring it back.
-  await act(async () =>
-    side(arriving.container)
-      ?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')
-      ?.click(),
-  );
-  expect(side(arriving.container)?.hidden).toBe(true);
-  await waitFor(arriving.run, 1);
-  expect(side(arriving.container)?.hidden).toBe(true);
-});
-
-it('a request to respond reaches a run page that is already open, closing what is in the way', async () => {
-  fixture.pending = 1;
-  const { container, navigate, navigations } = await mount({
-    artifact: 'artv_evidence',
-  });
-  expect(side(container)?.hidden).toBe(true);
-  await navigate({ respond: true });
-  await frames();
-  expect(side(container)?.hidden).toBe(false);
-  expect(container.querySelector<HTMLElement>('[data-testid="run-document"]')?.hidden).toBe(true);
-  expect(document.activeElement).toBe(responseArea(container));
-  expect(navigations.filter(({ patch }) => 'respond' in patch)).toStrictEqual([
-    {
-      patch: { respond: undefined, artifact: undefined, result: undefined, view: undefined },
-      options: { replace: true },
-    },
-  ]);
-});
 
 it('a request to respond that finds nothing waiting leaves the page as it was', async () => {
   const { container, run, navigate, navigations } = await mount({});
@@ -2209,42 +1680,6 @@ it('a request to respond that finds nothing waiting leaves the page as it was', 
     { patch: { respond: undefined }, options: { replace: true } },
   ]);
   // A decision arriving later on a narrow page follows the ordinary rule.
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-});
-
-it('a decision first seen behind a document opens the response area when the document closes', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mount({ result: 'artv_result' });
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-  await navigate({ result: undefined, view: undefined });
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // Once opened for it, closing it by hand is final for that decision.
-  await act(async () =>
-    side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-  );
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-});
-
-it('a response area opened by hand stays closed once closed, even after Run info was in the way', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount({});
-  await act(async () =>
-    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
-  );
-  await waitFor(run, 1);
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')?.closest('[hidden]')).toBe(
-    null,
-  );
-  await act(async () =>
-    side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-  );
   await waitFor(run, 1);
   expect(side(container)?.hidden).toBe(true);
 });
@@ -2728,7 +2163,7 @@ it.each([
   ['en', 'Give instruction', messages.RunMonitor.calls],
   ['ko', '지시하기', ko.RunMonitor.calls],
 ] as const)(
-  'an address naming an Advisor’s execution shows its details but no instruction, and opens no Run controls (%s)',
+  'inspects the Advisor and another execution without exposing a second composer (%s)',
   async (locale, instruct, calls) => {
     const { container, navigate } = await watchedRun({ execution: 'exec_watcher' }, locale);
     const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
@@ -2739,10 +2174,7 @@ it.each([
     // Its work reads as any execution's does: its call conversation is there.
     expect(side?.querySelector(`section[aria-label="${calls}"]`)).not.toBeNull();
     expect(buttonTexts(side)).not.toContain(instruct);
-    expect(container.querySelector<HTMLElement>('[data-testid="run-instructions"]')?.hidden).toBe(
-      true,
-    );
-    expect(container.querySelector('[data-testid="reins-probe"]')).toBeNull();
+    expect(container.querySelector('textarea')).toBeNull();
     // The quick view of the Advisor's node: its execution's details, no instruction.
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[data-testid="select-watcher"]')?.click(),
@@ -2750,13 +2182,12 @@ it.each([
     const preview = () => container.querySelector('[data-testid="node-preview"]');
     expect(preview()?.querySelector('[data-execution-id="exec_watcher"]')).not.toBeNull();
     expect(buttonTexts(preview())).not.toContain(instruct);
-    // An ordinary execution still offers it, in the side and in its node's quick view.
     await navigate({ execution: 'exec_worker' });
-    expect(buttonTexts(side)).toContain(instruct);
+    expect(buttonTexts(side)).not.toContain(instruct);
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
     );
-    expect(buttonTexts(preview())).toContain(instruct);
+    expect(buttonTexts(preview())).not.toContain(instruct);
   },
 );
 
@@ -2881,7 +2312,7 @@ describe('a run tab beside the conversation and over it', () => {
     ).toContain('Graph');
   });
 
-  it('opens the existing comparison for the traced run and a selected finished run', async () => {
+  it('keeps unrelated finished runs out of the conversation and Trace actions', async () => {
     const host = beside();
     const { container, setOperable, setTrace } = await mount(
       {},
@@ -2927,18 +2358,8 @@ describe('a run tab beside the conversation and over it', () => {
     expect(button()).toBeUndefined();
     await setOperable(false);
     await setTrace(true);
-    expect(button()).toBeDefined();
-    routed.mockClear();
-    await act(async () => button()?.click());
-    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    const previous = options.find((item) => item.textContent?.includes('Earlier notes'));
-    expect(previous).toBeDefined();
-    expect(options.some((item) => item.textContent?.includes('In progress'))).toBe(false);
-    await act(async () => previous?.click());
-    expect(routed).toHaveBeenCalledExactlyOnceWith({
-      to: '/compare',
-      search: { session: host.sessionId, runs: 'run_layout,run_previous' },
-    });
+    expect(button()).toBeUndefined();
+    expect(container.querySelector('[data-to="/compare"]')).toBeNull();
   });
 
   it('opens on Executions over the conversation when the tab is not the trace (a drawer)', async () => {
@@ -2993,35 +2414,7 @@ describe('a run tab beside the conversation and over it', () => {
     expect(header(container)?.textContent).not.toContain(messages.Presence.state.failed);
   });
 
-  it('keeps a receipt that still needs confirming as the head', async () => {
-    const { container, run } = await mount({}, 'Summarise the release', false, undefined, beside());
-    await waitFor(run, 0);
-    expect(header(container)).toBeNull();
-    await act(async () =>
-      run.setState({
-        receipts: {
-          cmd_pause: {
-            commandId: 'cmd_pause',
-            runId: 'run_layout',
-            status: 'accepted',
-            acceptedSeq: 1,
-            target: 'run:run_layout',
-            requestedBoundary: 'safe_boundary',
-            relatedEventIds: [],
-          },
-        },
-      }),
-    );
-    expect(header(container)?.querySelector('[data-testid="receipt-cmd_pause"]')).not.toBeNull();
-    expect(container.querySelector('[data-run-title]')).toBeNull();
-    // One line: its group keeps its name, with no heading on screen.
-    const group = header(container)?.querySelector('[role="group"]');
-    expect(group?.getAttribute('aria-label')).toBe(messages.Reins.receipts);
-    expect(group?.querySelector('[data-testid="receipt-cmd_pause"]')).not.toBeNull();
-    expect(header(container)?.querySelector('h3')).toBeNull();
-  });
-
-  it('leaves the head out for a lost instruction to one execution, which its Run controls says', async () => {
+  it('leaves recovery of a lost instruction in the conversation', async () => {
     const { container, run } = await mount({}, 'Summarise the release', false, undefined, beside());
     await waitFor(run, 0);
     await act(async () =>
@@ -3045,97 +2438,6 @@ describe('a run tab beside the conversation and over it', () => {
     expect(container.textContent).not.toContain('Failed to fetch');
   });
 
-  it('puts only Respond in the head for a new approval, opening the response area only once maximized', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-    const respond = vi.fn();
-    const { container, run, setOperable } = await mount(
-      {},
-      'Summarise the release',
-      false,
-      undefined,
-      beside(respond),
-    );
-    await waitFor(run, 1);
-    // Wide as it is, nothing opens beside an operable conversation.
-    expect(side(container)?.hidden).toBe(true);
-    const entry = container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-    // Respond alone: the state is the conversation's to say.
-    expect(entry?.textContent).toBe('Respond');
-    expect(entry?.textContent).not.toContain(messages.Presence.state.awaiting_user);
-    await act(async () => entry?.click());
-    expect(respond).toHaveBeenCalledTimes(1);
-    expect(side(container)?.hidden).toBe(true);
-    // Maximized: the response area opens to read, and the head names the state without Respond.
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-    // Beside again, it closes; maximized again, it opens again: that close was not the person's.
-    await setOperable(true);
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    // Closed by the person, it stays closed for the same approval.
-    await act(async () =>
-      side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-    );
-    await setOperable(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(true);
-  });
-
-  it('opens the response area once for a question that arrived beside, when the conversation is covered', async () => {
-    const { container, run, setOperable } = await mount({}, undefined, false, undefined, beside());
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(true);
-    // The time beside did not use the once up.
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-  });
-
-  it('in a narrow drawer, a new question opens the response area once in place of the view row, focus unmoved', async () => {
-    // clientWidth 900: narrower than the record's 1000px.
-    const { container, run } = await mount({}, undefined, false, undefined, {
-      sessionId: 'session_layout',
-      respond: vi.fn(),
-      operable: false,
-    });
-    const focused = document.activeElement;
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(false);
-    expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-    expect(container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(true);
-    expect(document.activeElement).toBe(focused);
-    await act(async () =>
-      side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-    );
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(true);
-    await waitFor(run, 1, 'b');
-    expect(side(container)?.hidden).toBe(false);
-  });
-
-  it('gives the focus to this record’s own title when the last answer closes the response area', async () => {
-    // Another run tab's record is mounted earlier in the page.
-    const other = document.createElement('h2');
-    other.setAttribute('data-run-title', '');
-    other.tabIndex = -1;
-    document.body.prepend(other);
-    cleanup.push(async () => other.remove());
-    const { container, run } = await mount({}, 'Summarise the release', false, undefined, {
-      sessionId: 'session_layout',
-      respond: vi.fn(),
-      operable: false,
-    });
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(false);
-    await act(async () => responseArea(container)?.focus());
-    expect(document.activeElement).toBe(responseArea(container));
-    await waitFor(run, 0);
-    await frames();
-    expect(document.activeElement).toBe(container.querySelector('[data-run-title]'));
-  });
-
   it('gives the focus to Run info when the snapshot’s head loses its Respond', async () => {
     const other = document.createElement('h2');
     other.setAttribute('data-run-title', '');
@@ -3152,107 +2454,6 @@ describe('a run tab beside the conversation and over it', () => {
     await frames();
     expect(header(container)).toBeNull();
     expect(document.activeElement).toBe(runInfo(container));
-  });
-});
-
-// execution-monitor.md: the conversation says what an extension leaves after its question is
-// answered. Beside it the run tab does not; over it a new notice opens the response area once.
-describe('an extension’s notice in a run tab', () => {
-  const target = { requestId: 'request_1', executionId: 'exec_worker', attemptNo: 1 };
-  const hash = 'b'.repeat(64);
-  const event = (runSeq: number, type: string, payload: Record<string, unknown>) =>
-    RunEvent.parse({
-      schemaVersion: '0.1',
-      eventId: `evt_${runSeq}`,
-      runId: 'run_layout',
-      runSeq,
-      recordedAt: '2026-10-26T09:06:00.000Z',
-      actor: { kind: 'runtime', id: 'runtime' },
-      causedByEventIds: [],
-      type,
-      payload,
-    });
-  const asked = event(1, 'extension.ui_requested', {
-    ...target,
-    kind: 'confirm',
-    bodyRef: 'prompt_1',
-    bodyHash: hash,
-    deadline: '2026-10-26T09:16:00.000Z',
-  });
-  const answered = event(2, 'extension.ui_answered', {
-    ...target,
-    answerRef: 'answer_1',
-    answerHash: hash,
-  });
-  const said = event(3, 'extension.ui_notified', {
-    executionId: 'exec_worker',
-    kind: 'notify',
-    key: 'notice',
-    level: 'info',
-    bodyRef: 'notice_1',
-    bodyHash: hash,
-  });
-  const close = (container: HTMLElement) =>
-    act(async () =>
-      side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-    );
-
-  async function answeredBeside() {
-    const view = await mount({}, undefined, false, undefined, {
-      sessionId: 'session_layout',
-      respond: vi.fn(),
-      operable: true,
-    });
-    await act(async () => view.run.setState({ events: [asked, answered] }));
-    await waitFor(view.run, 0);
-    await act(async () => view.run.setState({ events: [asked, answered, said] }));
-    return view;
-  }
-
-  it('is not shown beside the conversation, and opens the response area once maximized', async () => {
-    const { container, setOperable } = await answeredBeside();
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-    // Beside again it closes, and that close is not the person's: maximized again, it opens.
-    await setOperable(true);
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-  });
-
-  it('stays closed for the same notice once the person closed it', async () => {
-    const { container, setOperable } = await answeredBeside();
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    await close(container);
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(true);
-  });
-
-  it('opens nothing over the conversation for a notice with no answered question before it', async () => {
-    const { container, run, setOperable } = await mount({}, undefined, false, undefined, {
-      sessionId: 'session_layout',
-      respond: vi.fn(),
-      operable: true,
-    });
-    await waitFor(run, 0);
-    await act(async () => run.setState({ events: [said] }));
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(true);
-  });
-
-  it('leaves the run page as it was: a notice alone opens nothing there', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-    const { container, run } = await mount({});
-    await act(async () => run.setState({ events: [asked, answered] }));
-    await waitFor(run, 0);
-    await act(async () => run.setState({ events: [asked, answered, said] }));
-    expect(side(container)?.hidden).toBe(true);
   });
 });
 

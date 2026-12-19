@@ -90,7 +90,6 @@ export function resultBundle(more: Partial<RunResultBundle> = {}): RunResultBund
     integrations: [],
     proposals: [],
     sessionReview: null,
-    advice: [],
     observation: Object.fromEntries(
       OBSERVATION_KEYS.map((key) => [key, { level: 'observed' }]),
     ) as RunResultBundle['observation'],

@@ -33,9 +33,8 @@ export interface RunPreparation {
 
 export const SESSION_ADVISOR_NAME = 'Advisor';
 export const SESSION_ADVISOR_PROMPT = [
-  "Watch the assistant's work and advise it only when something would make the result wrong.",
-  'Look for a departure from the request, mistaken assumptions, and unverified claims.',
-  'Explain only what would change the outcome. Omit style preferences and empty encouragement.',
+  'You are an advisor answering one question from the working agent. Give direct guidance with the evidence or tradeoff that matters.',
+  'Work from the supplied question and authorized reads. Identify uncertainty explicitly and answer in the language of the question.',
 ].join('\n');
 
 function workspaceNote(workspace: SessionFiles): string {
@@ -46,6 +45,11 @@ function workspaceNote(workspace: SessionFiles): string {
   return workspace.reason === 'unlinked'
     ? 'There are no file or command tools because this project has no linked folder. The person can link a folder in project settings.'
     : 'There are no file or command tools because the linked folder is unavailable. The person can check the folder link in project settings.';
+}
+
+export function requestMode(text: string): 'plan' | 'persistent' | null {
+  const command = /^\/(plan|persistent)\s+\S/u.exec(text.trim())?.[1];
+  return command === 'plan' || command === 'persistent' ? command : null;
 }
 
 export function mainAgent(request: CreateRunRequest, context: RunPreparation = {}): AgentConfig {
@@ -69,7 +73,7 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
   const web = !external && mode === 'live' && context.webSearch;
   if (web) allowedWorkTools.push(...WEB_RESEARCH_TOOLS);
   const investigate = !external && !context.aside && canEdit;
-  const instruction = /^\/(plan|persistent)\s+\S/u.exec(request.brief.trim())?.[1];
+  const instruction = requestMode(request.brief);
   const prompt = [
     "Answer the person's latest request directly and completely, using earlier messages as context.",
     'State routine assumptions. Keep exact evidence references. Report failures and any unverified work.',
@@ -92,6 +96,11 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
       ? [
           'Use tools as needed. Ask the person only for decisions that materially change the work.',
           workspaceNote(workspace),
+        ]
+      : []),
+    ...(context.advisor
+      ? [
+          'If you are blocked or need a second opinion, call ask_advisor with one self-contained question and the relevant facts. Evaluate its answer yourself. Routine turns and completion need no consultation.',
         ]
       : []),
     ...(investigate
@@ -117,14 +126,17 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
     ...(request.editingMode && !external && canEdit ? { editingMode: request.editingMode } : {}),
     ...(web ? { webSourcesOnly: true } : {}),
     allowedWorkTools,
-    allowedCollaborationTools: external
-      ? []
-      : [
-          'read_artifact',
-          'ask_user',
-          'update_plan',
-          ...(investigate ? (['spawn_subagents', 'await_tasks', 'reply'] as const) : []),
-        ],
+    allowedCollaborationTools: [
+      ...(context.advisor ? (['ask_advisor'] as const) : []),
+      ...(external
+        ? []
+        : ([
+            'read_artifact',
+            'ask_user',
+            'update_plan',
+            ...(investigate ? (['spawn_subagents', 'await_tasks', 'reply'] as const) : []),
+          ] as const)),
+    ],
     outputContract: 'text',
   };
 }
@@ -133,11 +145,18 @@ export function investigationAgent(main: AgentConfig): AgentConfig {
   return {
     name: 'Investigator',
     prompt:
-      'Investigate the assigned question with read-only tools. Return findings and supporting evidence to the parent. Ask the parent for missing context if needed.',
+      'Investigate the assigned question with read-only tools. Return findings and supporting evidence to the parent. Ask the parent for missing context if needed.' +
+      (main.allowedCollaborationTools.includes('ask_advisor')
+        ? ' If blocked or in need of a second opinion, use ask_advisor with a self-contained question.'
+        : ''),
     modelProfile: main.modelProfile,
     ...(main.reasoning ? { reasoning: main.reasoning } : {}),
     allowedWorkTools: main.allowedWorkTools.filter((tool) => ADVISOR_WORK_TOOLS.includes(tool)),
-    allowedCollaborationTools: ['read_artifact', 'ask'],
+    allowedCollaborationTools: [
+      'read_artifact',
+      'ask',
+      ...(main.allowedCollaborationTools.includes('ask_advisor') ? (['ask_advisor'] as const) : []),
+    ],
     outputContract: 'text',
   };
 }
@@ -149,7 +168,7 @@ function sessionAdvisor(main: AgentConfig, choice: SessionAdvisorChoice): AgentC
     modelProfile: choice.modelProfile,
     allowedWorkTools: main.allowedWorkTools.filter((tool) => ADVISOR_WORK_TOOLS.includes(tool)),
     allowedCollaborationTools: [...ADVISOR_COLLABORATION_TOOLS],
-    outputContract: 'notes',
+    outputContract: 'text',
   };
 }
 

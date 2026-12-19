@@ -74,6 +74,12 @@ function agentTools(input: AgentStartInput): BrokerTool[] {
     if (agent.allowedWorkTools.includes('write_file') && writable) tools.push('edit_hashline');
   }
   if (assignment.kind !== 'advisor') tools.push('report_claims');
+  if (
+    !input.meeting &&
+    (input.purpose === 'main' || input.purpose === 'inspect') &&
+    may('ask_advisor')
+  )
+    tools.push('ask_advisor');
   if (may('update_plan')) tools.push('update_plan');
   if (may('ask_user')) tools.push('ask_user');
   if (may('read_artifact')) tools.push('read_artifact');
@@ -132,5 +138,7 @@ export function deferredPiTools(start: PiExecution & { tools: readonly string[] 
   const primary = ['run_command', 'read_file', 'read', 'list_files'].find((name) =>
     start.tools.includes(name),
   );
-  return start.tools.filter((name) => name !== primary && name !== 'update_plan').sort();
+  return start.tools
+    .filter((name) => name !== primary && name !== 'update_plan' && name !== 'ask_advisor')
+    .sort();
 }

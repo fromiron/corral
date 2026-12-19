@@ -1,4 +1,3 @@
-import type { PlaybookRef, PlaybookSnapshot } from '@corral/contracts';
 import {
   type ReasoningPolicy,
   type RunResultBundle,
@@ -22,7 +21,6 @@ import {
   snapshotDifferences,
 } from '../run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
-import { usePlaybookName } from '../run/playbook-name.ts';
 import { requestOpen } from '../run/transcript.ts';
 import { type Attempt, AttemptsTable, type AttemptsView } from './AttemptsTable.tsx';
 import { ComparisonEvidenceBasis } from './ComparisonEvidenceBasis.tsx';
@@ -169,11 +167,6 @@ export function RunComparison({
   const request = sameValue(requests) ? requests[0] : null;
   const starts = runs.map(startOf);
   const known = starts.filter(Boolean);
-  const playbookName = usePlaybookName();
-  const playbooks = runs.map((run) =>
-    run.snapshot ? (run.snapshot.playbook ?? 'conversation') : null,
-  );
-  const book = runs[0]?.snapshot?.playbook;
   const mode = runs[0]?.projection.permissionMode;
   const differentPermissions = runs.some((run) => run.projection.permissionMode !== mode);
   const shared = [
@@ -181,11 +174,6 @@ export function RunComparison({
       ? `${permissions('fieldLabel')} · ${permissions(mode)}`
       : null,
     sameValue(starts) ? `${ta('shared.start')} ${String(starts[0]).slice(0, 7)}` : null,
-    sameValue(playbooks)
-      ? book
-        ? `${playbookName(book)} · ${book.hash.slice(0, 8)}`
-        : playbookName(null)
-      : null,
     sameValue(runs.map((run) => run.snapshot?.input ?? null)) ? ta('shared.inputs') : null,
   ].filter(Boolean);
   const foreign = foreignEnvironments(runs);
@@ -355,9 +343,6 @@ function RunPair({
   const permissions = useTranslations('Composer.permissionMode');
   const tq = useTranslations('CheckQueue');
   const tr = useTranslations('Reasoning');
-  const playbookName = usePlaybookName();
-  const playbookLabel = (playbook: PlaybookRef | PlaybookSnapshot | null) =>
-    playbook ? `${playbookName(playbook)} · ${playbook.hash.slice(0, 8)}` : playbookName(null);
   const to = useTranslations('Observation');
   const tStatus = usePresenceWord();
   const format = useFormatter();
@@ -492,7 +477,7 @@ function RunPair({
                     </li>
                   );
                 const label = t(`field.${field}`);
-                if (field === 'instructions' || field === 'prompt' || field === 'criteria') {
+                if (field === 'prompt' || field === 'criteria') {
                   return (
                     <li key={field}>
                       <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
@@ -510,15 +495,13 @@ function RunPair({
                   );
                 }
                 const [from, to] =
-                  field === 'playbook'
-                    ? [playbookLabel(before), playbookLabel(after)]
-                    : field === 'reasoning'
-                      ? [policy(before), policy(after)]
-                      : [before, after].map((value) => {
-                          if (typeof value === 'boolean') return t(value ? 'enabled' : 'disabled');
-                          if (Array.isArray(value)) return value.join(', ') || t('unset');
-                          return value ?? t('unset');
-                        });
+                  field === 'reasoning'
+                    ? [policy(before), policy(after)]
+                    : [before, after].map((value) => {
+                        if (typeof value === 'boolean') return t(value ? 'enabled' : 'disabled');
+                        if (Array.isArray(value)) return value.join(', ') || t('unset');
+                        return value ?? t('unset');
+                      });
                 return (
                   <li key={field} className="break-words">
                     {t('fromTo', { field: label, before: String(from), after: String(to) })}

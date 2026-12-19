@@ -323,7 +323,7 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
         events,
         JSON.stringify(db.prepare('SELECT * FROM artifact_texts').all()),
         JSON.stringify(db.prepare('SELECT * FROM commands').all()),
-        JSON.stringify(await json(`/runs/${runId}/export`)),
+        JSON.stringify(await json(`/runs/${runId}/export`, {})),
         JSON.stringify(fake.seen),
         JSON.stringify(await transport.getSnapshot(runId)),
         JSON.stringify(stream),

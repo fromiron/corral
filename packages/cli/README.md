@@ -1,6 +1,6 @@
 # Corral CLI
 
-The `corral` command starts Studio, runs requests with optional playbooks, and reads saved runs and checks. The [desktop app](../../apps/desktop/README.md) includes the CLI. Choose **Settings → About → Add to PATH**, open a new terminal and run `corral --help`. If another program owns that name, Corral reports the conflict. The npm package named `corral` is an unrelated project.
+The `corral` command starts Studio, runs requests, and reads saved runs and checks. The [desktop app](../../apps/desktop/README.md) includes the CLI. Choose **Settings → About → Add to PATH**, open a new terminal and run `corral --help`. If another program owns that name, Corral reports the conflict. The npm package named `corral` is an unrelated project.
 
 ## Try it from source
 
@@ -9,7 +9,7 @@ Follow [Build from source](../../README.md#build-from-source) to install the dep
 ```sh
 pnpm corral --help
 pnpm corral exec --text "Explain the project" --demo --json
-pnpm corral exec --text "Find the cause of this failure" --playbook investigate --demo
+pnpm corral exec --text "/plan Find the cause of this failure" --demo
 ```
 
 For model-backed commands, `--demo` selects simulated agents. Without it, a run can call [connected models](../../docs/guides/models.md) and incur charges.
@@ -18,7 +18,7 @@ For model-backed commands, `--demo` selects simulated agents. Without it, a run 
 
 Commands that use a workspace default to the current directory. Pass `--workspace <dir>` to select another one. Run history lives in that workspace’s `.corral-state/` folder. Shared project settings use `.corral/`.
 
-Use `--text <brief>` for inline text or `--input <file>` to read a request from a file. Both `exec` and `run` start with a single assistant. Add `--playbook fix-bug`, `--playbook review-changes` or `--playbook investigate` to apply instructions to this request. Override the model or reasoning level with `--model-profile <id>` and `--effort <level>`. Pass `--session <id>` to target a specific conversation.
+Use `--text <brief>` for inline text or `--input <file>` to read a request from a file. Both `exec` and `run` start with a single assistant. For a plan, start the request with `/plan`. Override the model or reasoning level with `--model-profile <id>` and `--effort <level>`. Pass `--session <id>` to target a specific conversation.
 
 Set a conversation goal with `corral exec --text "/goal <criteria>"`. Use `--session <id> --text "/goal"` to read it, or `--session <id> --text "/goal clear"` to clear it.
 

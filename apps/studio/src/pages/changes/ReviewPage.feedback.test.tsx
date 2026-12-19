@@ -3,13 +3,11 @@
 import type { ReviewCommentView } from '@corral/client';
 import type { CreateRunRequest } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
-import { builtinPlaybooks } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { selectionOf } from '../../workbench/playbook.ts';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
@@ -95,7 +93,6 @@ function run(runId: string, status: RunSummary['status'] = 'succeeded'): RunSumm
 }
 async function mount(
   options: {
-    playbook?: WorkSession['playbook'];
     mode?: 'server' | 'browser';
     choice?: WorkSession['choice'];
     profiles?: ProfileInfo[] | null;
@@ -119,7 +116,6 @@ async function mount(
   const session: WorkSession = {
     sessionId: `session_${crypto.randomUUID()}`,
     projectId: 'project',
-    playbook: options.playbook ?? null,
     choice:
       options.choice === undefined
         ? { modelProfile: 'chosen-model', reasoning: { mode: 'fixed', level: 'high' } }
@@ -184,8 +180,9 @@ async function mount(
     projection: {
       output: null,
       artifacts: {},
+      tasks: {},
       executionOrder: ['execution'],
-      executions: { execution: { status: 'running', purpose: 'main', name: 'Writer' } },
+      executions: { execution: { status: 'active', purpose: 'main', name: 'Writer' } },
     },
   }));
   fixture.services = {
@@ -295,11 +292,9 @@ async function mount(
   };
 }
 
-const selected = selectionOf(builtinPlaybooks()[0]!);
 it.each([
-  { name: 'plain conversation', playbook: null, mode: 'server' as const, expectedMode: 'live' },
-  { name: 'pinned playbook', playbook: selected, mode: 'server' as const, expectedMode: 'live' },
-  { name: 'browser demo', playbook: null, mode: 'browser' as const, expectedMode: 'mock' },
+  { name: 'plain conversation', mode: 'server' as const, expectedMode: 'live' },
+  { name: 'browser demo', mode: 'browser' as const, expectedMode: 'mock' },
 ])('review follows the ordinary conversation for $name', async ({ expectedMode, ...options }) => {
   const view = await mount(options);
   await view.clickSend();
@@ -309,7 +304,6 @@ it.each([
     brief: await view.feedbackText(),
     choice: view.session.choice,
     mode: expectedMode,
-    ...(options.playbook ? { playbook: options.playbook } : {}),
     conversation: { throughRunId: 'latest' },
   });
   expect(view.startRun.mock.calls[0]?.[0]).not.toHaveProperty('startFrom');
@@ -325,7 +319,6 @@ it.each([
       // The start the server would use, as the composer's new requests record it.
       start: {
         choice: view.session.choice,
-        ...(options.playbook ? { playbook: options.playbook } : {}),
         mode: expectedMode,
       },
     }),
@@ -333,34 +326,32 @@ it.each([
 });
 
 it('a refused request preserves draft comments and never reports Sent', async () => {
-  const view = await mount({ playbook: selected });
+  const view = await mount();
   view.startRun.mockResolvedValueOnce({
     runId: null,
     receipt: {
       commandId: 'refused',
-      error: { code: 'TARGET_NOT_FOUND', message: 'The selected playbook no longer exists.' },
+      error: { code: 'TARGET_NOT_FOUND', message: 'The selected model no longer exists.' },
     },
   } as never);
   await view.clickSend();
   expect(view.comments()[0]?.state).toBe('draft');
-  expect(view.startRun.mock.calls[0]?.[0].playbook).toEqual(selected);
   expect(view.recordFeedback).toHaveBeenCalledWith(
     view.session.sessionId,
     expect.objectContaining({ sent: false, runId: null }),
   );
-  expect(view.container.textContent).toContain('The selected playbook no longer exists.');
+  expect(view.container.textContent).toContain('The selected model no longer exists.');
   expect(view.container.textContent).not.toContain('Review.sent');
 });
 
-it('an unknown start retries the original command, model, playbook, context and comments after remount', async () => {
-  const view = await mount({ playbook: selected });
+it('an unknown start retries the original command, model, context and comments after remount', async () => {
+  const view = await mount();
   view.startRun.mockRejectedValueOnce(new Error('response lost'));
   await view.clickSend();
   expect(view.recordFeedback).not.toHaveBeenCalled();
   expect(view.startRun).toHaveBeenCalledTimes(1);
   const original = structuredClone(view.startRun.mock.calls[0]?.[0]);
   view.session.choice = { modelProfile: 'changed-model' };
-  view.session.playbook = null;
   view.addDraft();
   await view.remount([run('possibly_started', 'running'), run('newer_ended'), run('latest')]);
   await view.clickSend();
@@ -397,16 +388,17 @@ it('with one destination there is no destination choice; the send button says wh
   expect(view.startRun).toHaveBeenCalledTimes(1);
 });
 
-it('with two running executions the destination is chosen before sending', async () => {
+it('always sends feedback to the main agent while a parallel investigation runs', async () => {
   const view = await mount();
   view.getSnapshot.mockImplementation(async () => ({
     projection: {
       output: null,
       artifacts: {},
+      tasks: {},
       executionOrder: ['execution', 'reviewer_execution'],
       executions: {
-        execution: { status: 'running', purpose: 'main', name: 'Writer' },
-        reviewer_execution: { status: 'running', purpose: 'inspect', name: 'Investigator' },
+        execution: { status: 'active', purpose: 'main', name: 'Writer' },
+        reviewer_execution: { status: 'active', purpose: 'inspect', name: 'Investigator' },
       },
     },
   }));
@@ -415,31 +407,19 @@ it('with two running executions the destination is chosen before sending', async
   const select = view.container.querySelector<HTMLSelectElement>(
     'select[aria-label="Review.sendTo"]',
   );
-  if (!select) throw new Error('missing feedback destination');
-  expect([...select.options].map((option) => option.value)).toEqual([
-    'execution',
-    'reviewer_execution',
-  ]);
-  const send = [...view.container.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Review.sendReview',
-  );
-  expect(send?.disabled).toBe(true);
-  await act(async () => {
-    select.value = 'reviewer_execution';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  expect(select).toBeNull();
   await view.clickSend();
   expect(view.startRun).not.toHaveBeenCalled();
   expect(view.sendCommand).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'steer',
       runId: 'active',
-      payload: expect.objectContaining({ targetExecutionId: 'reviewer_execution' }),
+      payload: expect.objectContaining({ targetExecutionId: 'execution' }),
     }),
   );
 });
 
-it('active execution feedback keeps the Run controls path', async () => {
+it('active execution feedback keeps the current conversation', async () => {
   const view = await mount();
   await view.render([run('active', 'running')]);
   await act(async () => {});
@@ -454,7 +434,7 @@ it('active execution feedback keeps the Run controls path', async () => {
       payload: {
         targetExecutionId: 'execution',
         text: await view.feedbackText(),
-        delivery: 'next_request',
+        delivery: 'interrupt',
       },
     }),
   );
@@ -533,7 +513,7 @@ it('keeps review run state current so the next comment follows the reply just co
   expect(view.startRun.mock.calls[1]?.[0].conversation).toEqual({ throughRunId: 'followup' });
 });
 
-it('ignores late Run controls targets from the run just left', async () => {
+it('ignores late receivers from the run just left', async () => {
   const view = await mount();
   let resolve!: (snapshot: Awaited<ReturnType<typeof view.getSnapshot>>) => void;
   view.getSnapshot.mockImplementationOnce(
@@ -549,8 +529,9 @@ it('ignores late Run controls targets from the run just left', async () => {
       projection: {
         output: null,
         artifacts: {},
+        tasks: {},
         executionOrder: ['ended-execution'],
-        executions: { 'ended-execution': { status: 'running', purpose: 'main', name: 'Writer' } },
+        executions: { 'ended-execution': { status: 'active', purpose: 'main', name: 'Writer' } },
       },
     } as unknown as Awaited<ReturnType<typeof view.getSnapshot>>),
   );
@@ -579,75 +560,17 @@ it('notifies the embedded session owner after feedback is recorded, not on initi
   await view.clickSend();
   expect(changed).toHaveBeenCalledTimes(1);
 });
-it('shows and reuses the reviewed request selection even if the conversation default changed', async () => {
+it('keeps draft comments unsent when the selected model can no longer be prepared', async () => {
   const view = await mount();
-  view.session.entries.push({
-    intent: 'next',
-    runId: 'latest',
-    state: 'started',
-    start: { mode: 'live', choice: { modelProfile: 'chosen-model' }, playbook: selected },
-  } as WorkSession['entries'][number]);
-  await view.render();
-  expect(view.container.textContent).toContain('Playbooks.names.fix-bug');
-  await view.clickSend();
-  expect(view.startRun.mock.calls[0]?.[0].playbook).toEqual(selected);
-});
-it('keeps draft comments unsent when the selected playbook can no longer be prepared', async () => {
-  const view = await mount({ playbook: selected });
   view.prepareRun.mockResolvedValueOnce({
     ready: false,
-    problems: [{ code: 'TARGET_NOT_FOUND', field: 'playbook', message: 'The playbook changed.' }],
+    problems: [{ code: 'TARGET_NOT_FOUND', field: 'model', message: 'The model changed.' }],
   });
   await view.clickSend();
   expect(view.startRun).not.toHaveBeenCalled();
   expect(view.recordFeedback).not.toHaveBeenCalled();
   expect(view.comments()[0]?.state).toBe('draft');
-  expect(view.container.textContent).toContain('The playbook changed.');
-});
-
-it('previews the saved checks, review, approval and limit from the request behind a revision before sending', async () => {
-  fixture.catalog = messages;
-  const lookup = Promise.withResolvers<unknown>();
-  const view = await mount({
-    playbook: selected,
-    getWorkRequest: async (id) => (id === 'original' ? lookup.promise : null),
-  });
-  const latest = {
-    ...run('revision'),
-    requestId: 'original',
-    round: 2,
-    work: { phase: 'completed' as const, revision: 6, paused: false },
-  };
-  await view.render([latest]);
-  const send = [...view.container.querySelectorAll('button')].find(
-    (node) => node.textContent === messages.Review.sendReview,
-  );
-  expect(send?.disabled).toBe(true);
-  const saved = {
-    ...builtinPlaybooks()[1]!,
-    scope: 'project' as const,
-    content: {
-      ...builtinPlaybooks()[1]!.content,
-      name: 'Local checks',
-      checkIds: ['check-tax'],
-      independentReview: true,
-      userApproval: true,
-      maxContinuations: 2,
-    },
-  };
-  const options = {
-    choice: { modelProfile: 'chosen-model' },
-    playbook: selectionOf(saved),
-    reviewer: { modelProfile: 'judge-model' },
-  };
-  await act(async () => lookup.resolve({ playbook: saved, options }));
-  for (const text of ['Local checks', 'check-tax', 'judge-model', messages.Playbooks.approval, '2'])
-    expect(view.container.textContent).toContain(text);
-  await view.clickSend();
-  expect(view.startRun.mock.calls[0]?.[0]).toMatchObject({
-    ...options,
-    conversation: { throughRunId: 'revision' },
-  });
+  expect(view.container.textContent).toContain('The model changed.');
 });
 
 it('does not start another request while the finished run is waiting for result adoption', async () => {

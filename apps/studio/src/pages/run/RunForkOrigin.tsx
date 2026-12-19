@@ -1,16 +1,11 @@
-import { Button } from '@corral/react/components';
 import { GitBranch } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 
 export function RunForkOrigin({
-  sessionId,
-  runId,
   originRunId,
   filesFromThen,
 }: {
-  sessionId: string | null;
-  runId: string;
   originRunId: string;
   filesFromThen: boolean;
 }) {
@@ -29,22 +24,6 @@ export function RunForkOrigin({
           {t('forkOrigin')}
         </Link>
       </span>
-      <Button
-        variant="tertiary"
-        size="compact"
-        className="ml-auto"
-        render={
-          <Link
-            to="/compare"
-            search={{
-              ...(sessionId ? { session: sessionId } : {}),
-              runs: `${originRunId},${runId}`,
-            }}
-          />
-        }
-      >
-        {t('compareOrigin')}
-      </Button>
     </section>
   );
 }

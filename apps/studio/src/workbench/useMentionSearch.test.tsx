@@ -88,9 +88,6 @@ it.each([false, true])(
     const restored = parseComposerDraft(
       serializeComposerDraft({
         text: results.map(mentionToken).join(' '),
-        intent: 'next',
-        target: null,
-        targetLabel: null,
         references: results,
       }),
     );

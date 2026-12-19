@@ -8,7 +8,6 @@ import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { runResults } from '../../../../packages/react/src/run/results.ts';
-import { investigation } from '../playbook.ts';
 import { openTextSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -40,25 +39,21 @@ for (const locale of ['en', 'ko'] as const) {
       );
     });
 
-    // workbench.md (세션 목록과 검색: 접힌 머리글에 목적 앞부분을 표시한다): the new conversation's
-    // details are a dialog; once it is closed, the menu item that opens it shows the purpose.
-    test('collapsed objective has a visible summary', async ({ page, corral }) => {
+    test('starts directly in the request box and names the conversation from the first message', async ({
+      page,
+      corral,
+    }) => {
       await corral.open('/');
-      const more = page.getByRole('button', {
-        name: m.Workspace.newConversationMenu,
-        exact: true,
-      });
-      const details = page.getByRole('menuitem', {
-        name: new RegExp(`^${m.Workspace.detailsFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
-      });
-      await more.click();
-      await details.click();
-      await page
-        .getByRole('textbox', { name: m.Sessions.objectiveLabel, exact: true })
-        .fill('Objective-only summary');
-      await page.keyboard.press('Escape');
-      await more.click();
-      await expect(details).toContainText('Objective-only summary');
+      await page.getByRole('button', { name: m.Workspace.newConversation, exact: true }).click();
+      const input = page.getByRole('combobox', { name: m.Sessions.requestLabel, exact: true });
+      await expect(input).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      const first = locale === 'ko' ? '배송 조건 확인' : 'Review shipping';
+      await input.fill(first);
+      await input.press('Enter');
+      await expect(page.getByRole('banner').getByRole('heading', { name: first })).toBeVisible();
+      await expect(page.getByTestId('chat-timeline')).toContainText(first);
+      expect(corral.errors).toEqual([]);
     });
 
     test('archived project rows restore both meetings and ordinary sessions', async ({
@@ -181,6 +176,7 @@ for (const locale of ['en', 'ko'] as const) {
 
     test.describe('folded search', () => {
       test.use({
+        investigations: true,
         agentReply: {
           reply: (_turn, input) =>
             input.purpose === 'inspect' &&
@@ -198,7 +194,6 @@ for (const locale of ['en', 'ko'] as const) {
         const session = await api(page, '/sessions', {
           projectId: 'default',
           title: 'Search fixture',
-          playbook: investigation,
         });
         await page.goto(`${corral.server.url}/sessions/${session.sessionId}`);
         for (let i = 1; i <= 2; i++) {

@@ -30,7 +30,7 @@ export interface AnnotateContext {
 /** A submit's `extra`: how it was asked for. */
 export interface AnnotateSubmitExtra {
   /** The key that sent it (composer-flow.md's three), or the button. */
-  via: 'send' | 'interrupt' | 'queue' | 'button';
+  via: 'send' | 'queue' | 'button';
 }
 
 /** The app page's answer to a submit (`answerAnnotate`'s outcome). */

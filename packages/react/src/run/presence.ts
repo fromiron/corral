@@ -21,7 +21,7 @@ const KINDS = [
 ] as const;
 export type PresenceKind = (typeof KINDS)[number];
 export type PresenceNeed = 'approval' | 'question' | 'continue';
-export type PresenceDetail = 'waiting_agents' | 'waiting_reply' | 'watching';
+export type PresenceDetail = 'waiting_agents' | 'waiting_reply';
 export type PresenceTone = 'neutral' | 'active' | 'success' | 'warning' | 'danger';
 export type PresenceGroup = 'attention' | 'running' | 'completed' | 'cancelled' | 'ready' | 'empty';
 
@@ -103,7 +103,6 @@ export type ExecutionAwaits = 'agents' | 'person' | 'nothing';
 
 export function executionPresence(execution: {
   status: ExecutionStatus;
-  observer?: boolean;
   awaits?: ExecutionAwaits;
 }): Presence {
   if (execution.status === 'waiting_children' && execution.awaits === 'person')
@@ -114,9 +113,7 @@ export function executionPresence(execution: {
         ? undefined
         : 'waiting_agents'
       : execution.status === 'waiting_message'
-        ? execution.observer
-          ? 'watching'
-          : 'waiting_reply'
+        ? 'waiting_reply'
         : undefined;
   const shown = presence(
     EXECUTION_KIND[execution.status],
@@ -124,17 +121,6 @@ export function executionPresence(execution: {
     detail,
   );
   return execution.status === 'cancelling' ? { ...shown, labelKey: 'state.cancelling' } : shown;
-}
-
-/** An advisor resting between reviews: it watches, and waits for nobody's answer. */
-export function executionWatching(
-  execution: { status: ExecutionStatus; purpose?: string } | undefined,
-): boolean {
-  return (
-    !!execution &&
-    executionPresence({ status: execution.status, observer: execution.purpose === 'advisor' })
-      .detail === 'watching'
-  );
 }
 
 /**

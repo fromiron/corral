@@ -132,7 +132,7 @@ it('acknowledges cancellation before a pending baseline returns and starts no ru
   expect(s.server.coordinator.listRuns()).toHaveLength(0);
 });
 
-it('returns the committed start and cancels its live run through Reins', async () => {
+it('returns the committed start and cancels its live run through a stop command', async () => {
   const s = await setup();
   const started = await s.json('/runs', s.request('cmd_committed'));
   expect(started.status).toBe(201);

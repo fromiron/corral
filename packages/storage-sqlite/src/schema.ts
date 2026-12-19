@@ -595,13 +595,6 @@ CREATE TABLE "meeting_handoffs" (
 
 CREATE INDEX meeting_handoffs_target ON meeting_handoffs(target_session_id);
 
-CREATE TABLE execution_views (
-  run_id TEXT NOT NULL,
-  execution_id TEXT NOT NULL,
-  opened_at TEXT NOT NULL,
-  PRIMARY KEY (run_id, execution_id)
-) STRICT;
-
 CREATE INDEX workspace_access_writer ON workspace_access(worktree_key)
   WHERE writer=1 AND state IN ('active','uncertain');
 

@@ -5,7 +5,6 @@ import {
   type TextAttachmentProvenance,
 } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
-import { stopFromCommand } from '@corral/react';
 import {
   type AnswerHost,
   AnswerHostContext,
@@ -84,8 +83,8 @@ import {
 } from '../../workbench/livePreviews.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
 import { ProjectContentSearchDialog } from '../../workbench/ProjectContentSearchDialog.tsx';
-import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
-import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
+import { StopCommandContext } from '../../workbench/panel/conversationStop.ts';
+import { deviceStorage } from '../../workbench/panel/memory.ts';
 import {
   conversationOperable,
   DOCUMENT_LIMIT,
@@ -96,11 +95,6 @@ import {
   toggleAvailable,
   treeColumn,
 } from '../../workbench/panel/model.ts';
-import { runControlPlace, stopCommandRoute } from '../../workbench/panel/runControls.ts';
-import {
-  RunHeadControlsContext,
-  StopCommandContext,
-} from '../../workbench/panel/runHeadControls.ts';
 import {
   type CopyIdentity,
   PANEL_TAB_OF,
@@ -110,7 +104,7 @@ import {
   tabKey,
   targetTab,
 } from '../../workbench/panel/tabs.ts';
-import { newBrowserId, runStatusOf, usePanelFrame } from '../../workbench/panel/usePanelFrame.ts';
+import { newBrowserId, usePanelFrame } from '../../workbench/panel/usePanelFrame.ts';
 import {
   CONVERSATION_MIN_WIDTH,
   drawerWidth,
@@ -140,12 +134,7 @@ import { SessionActions } from '../../workbench/session/SessionActions.tsx';
 import { SessionChat } from '../../workbench/session/SessionChat.tsx';
 import { SessionDetailsCard } from '../../workbench/session/SessionDetailsCard.tsx';
 import { PANEL_ID_PREFIX, SessionPanelSide } from '../../workbench/session/SessionPanelSide.tsx';
-import {
-  ArtifactsPanel,
-  ChecksPanel,
-  RunPanel,
-  useRunNames,
-} from '../../workbench/session/SessionPanels.tsx';
+import { ArtifactsPanel, ChecksPanel, RunPanel } from '../../workbench/session/SessionPanels.tsx';
 import { useSourceReread } from '../../workbench/session/sourceReread.ts';
 import { useDocumentRestore } from '../../workbench/session/useDocumentRestore.ts';
 import {
@@ -488,8 +477,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   panelNow.current = state;
   const pageNow = useRef({ sessionId: session.sessionId, runs });
   pageNow.current = { sessionId: session.sessionId, runs };
-  const delegationWatch = useRef<(() => void) | null>(null);
-  const [selfOpened, setSelfOpened] = useState<{ sessionId: string; number: number } | null>(null);
   const operable = conversationOperable(state.presentation);
   const onScreen = panelOnScreen(state.presentation);
   const runViewsShown =
@@ -524,8 +511,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     },
     composer: composerAnnotate,
   });
-  // Each run's name in the "+" list's run history: its request, else its playbook.
-  const runNames = useRunNames(runs, session.entries);
 
   // Focus: an opened tab takes it; a panel or drawer leaving with it gives it back.
   const strip = useRef<TabsClosableHandle>(null);
@@ -549,33 +534,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         element: focused.closest('[data-session-details]') ? 'details' : focused,
       };
   }, [session.sessionId]);
-  const watchDelegation = useCallback(
-    (runId: string) => {
-      const sessionId = session.sessionId;
-      delegationWatch.current?.();
-      delegationWatch.current = watchFirstDelegation({
-        runId,
-        store: services.runFor(runId),
-        retain: services.retainRun,
-        onDelegated: () => {
-          if (pageNow.current.sessionId !== sessionId) return;
-          const wasClosed = panelNow.current.presentation === 'closed';
-          if (wasClosed) rememberOpener();
-          const { state: next } = frame.dispatch({
-            type: 'delegated',
-            runId,
-            declined: selfOpenDeclined(deviceStorage(), sessionId),
-          });
-          if (wasClosed && next.presentation === 'beside')
-            setSelfOpened({
-              sessionId,
-              number: pageNow.current.runs.findIndex((run) => run.runId === runId) + 1,
-            });
-        },
-      });
-    },
-    [session.sessionId, services, frame.dispatch, rememberOpener],
-  );
   const connection = useMemo(() => ({ lost, retry: refresh }), [lost, refresh]);
   const clearReference = useCallback(() => setReference(null), []);
   const placeInChat = useCallback(
@@ -593,7 +551,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
    */
   const open = (
     target: Partial<SessionSearch> & { panel: SessionPanel; lease?: string },
-    from: 'way' | 'plus' = 'way',
+    from: 'way' | 'plus' | 'history' = 'way',
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
@@ -768,8 +726,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const left = session.sessionId;
     return () => {
       stopPlaceWait(left);
-      delegationWatch.current?.();
-      delegationWatch.current = null;
     };
   }, [session.sessionId, stopPlaceWait]);
   const focusPlace = (tab: TabKey, find: (content: HTMLElement) => HTMLElement | null) => {
@@ -1039,17 +995,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     }),
     [tray, session.sessionId, frame.dispatch],
   );
-  const runStatus = runStatusOf(runs);
-  const routeStop = () => {
-    const route = stopCommandRoute(state, runStatus, active?.runId ?? null);
-    if (!route) return false;
-    if (route.at === 'run-tab') {
-      stopFromCommand(services.runFor(route.runId), route.runId);
-      return true;
-    }
-    if (route.bringForward) bringForward();
-    return false;
-  };
   const currentTarget = useRef({
     hostId: services.workspaceId,
     projectId: session.projectId,
@@ -1141,10 +1086,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     }),
     [documents, session.sessionId],
   );
-  const selectedKind = state.tabs.find((tab) => tabKey(tab) === state.selected)?.kind ?? null;
-  const traceFollows = state.followRun || selectedKind !== 'run';
-  const traceRunId =
-    (traceFollows ? undefined : state.selected?.slice('run:'.length)) ?? currentRunId;
+  const selectedTab = state.tabs.find((tab) => tabKey(tab) === state.selected);
+  const selectedKind = selectedTab?.kind ?? null;
+  const readingTrace = onScreen && selectedTab?.kind === 'run';
+  const traceRunId = readingTrace ? selectedTab.runId : (currentRunId ?? runIds?.at(-1));
   const changesFront =
     search.panel && PANEL_TAB_OF[search.panel] === 'changes' ? search.panel : undefined;
   const panelViews: Record<'files' | 'checks' | 'problems', (headEnd?: ReactNode) => ReactNode> = {
@@ -1391,8 +1336,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         <div className="min-h-0 flex-1 overflow-auto p-3">
           <ArtifactsPanel
             runs={runs}
+            entries={session.entries}
             onOpen={(runId, result) => open({ panel: 'run', run: runId, view: 'results', result })}
-            onOpenRun={(runId) => open({ panel: 'run', run: runId, view: 'run' })}
           />
         </div>
       );
@@ -1407,7 +1352,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       <RunTab
         runId={tab.runId}
         selected={selected}
-        carries={runControlPlace(state, runStatus).at === 'run-tab' && selected}
         operable={operable}
         followRun={state.followRun === true}
         addressed={addressed}
@@ -1425,7 +1369,12 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             followRun: true,
           });
         }}
-        onFollowRun={(runId) => open({ panel: 'run', run: runId, followRun: true })}
+        onFollowRun={(runId) =>
+          open({ panel: 'run', run: runId, trace: search.trace, followRun: true }, 'history')
+        }
+        onSelectRequest={(runId) =>
+          open({ panel: 'run', run: runId, trace: search.trace }, 'history')
+        }
         trace={selected && state.presentation === 'maximized'}
         onOpenTrace={() =>
           open({ panel: 'run', run: tab.runId, trace: true, followRun: state.followRun })
@@ -1534,7 +1483,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                       panel: 'run',
                       run: traceRunId,
                       trace: true,
-                      ...(traceFollows ? { followRun: true } : {}),
+                      followRun: readingTrace ? state.followRun : true,
                     });
                   },
                 }
@@ -1648,13 +1597,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           >
             <BrowserAnnotateProvider value={annotate}>
               <BrowserAnnouncer annotate={annotate} />
-              <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
-                {selfOpened?.sessionId !== session.sessionId
-                  ? ''
-                  : selfOpened.number > 0
-                    ? tpanel('selfOpened', { number: selfOpened.number })
-                    : tpanel('selfOpenedUnnumbered')}
-              </p>
               <ChatWidgetProvider
                 sessionId={session.sessionId}
                 presentationRunId={presentationRunId}
@@ -1663,7 +1605,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 entries={session.entries}
               >
                 <PendingTrayContext.Provider value={trayContext}>
-                  <StopCommandContext.Provider value={active ? routeStop : null}>
+                  <StopCommandContext.Provider value={operable ? null : bringForward}>
                     <SidePanelFrame
                       className="min-h-0 flex-1"
                       presentation={state.presentation}
@@ -1735,7 +1677,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 // The conversation's place only: no history entry, no other view.
                                 onPlace={placeInChat}
                                 seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
-                                onRunStarted={watchDelegation}
                               />
                             </RunTabShownContext.Provider>
                           </ChangesTabShownContext.Provider>
@@ -1775,7 +1716,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 frame.dispatch({ type: 'moveIn', terminalId, index })
                               }
                               runs={runs}
-                              runNames={runNames}
                               readLinkedPr={async () => {
                                 if (session.reviewPrOrigin) return session.reviewPrOrigin;
                                 if (!services.workspaces || services.mode !== 'server') return null;
@@ -1797,7 +1737,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                               terminalRow={dockArea.terminalRow}
                               terminals={terminalList.value?.list?.terminals ?? []}
                               onTerminal={(shellId) => dockArea.onPlusTerminal('panel', shellId)}
-                              onOpenRun={(runId) => open({ panel: 'run', run: runId }, 'plus')}
                               onMaximize={() => {
                                 if (!heldByConfirmation()) frame.dispatch({ type: 'maximize' });
                               }}
@@ -1822,7 +1761,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
 function RunTab({
   runId,
   selected,
-  carries,
   operable,
   followRun,
   addressed,
@@ -1831,6 +1769,7 @@ function RunTab({
   entries,
   writeTab,
   onFollowRun,
+  onSelectRequest,
   trace,
   onOpenTrace,
 }: {
@@ -1838,7 +1777,6 @@ function RunTab({
   selected: boolean;
   trace: boolean;
   onOpenTrace: () => void;
-  carries: boolean;
   operable: boolean;
   followRun: boolean;
   /** The address while it names this tab, else what the address last gave it; null if nothing. */
@@ -1848,29 +1786,29 @@ function RunTab({
   entries: WorkSession['entries'];
   writeTab: (patch: Partial<SessionSearch>, options?: { replace?: boolean }) => void;
   onFollowRun: (runId: string) => void;
+  onSelectRequest: (runId: string) => void;
 }) {
   const [own, setOwn] = useState<SessionSearch>({});
   const search = addressed ?? own;
   return (
-    <RunHeadControlsContext.Provider value={carries}>
-      <RunPanel
-        runId={runId}
-        runs={runs}
-        active={active}
-        entries={entries}
-        search={search}
-        setSearch={(patch, options) => {
-          setOwn((current) => ({ ...current, ...patch }));
-          if (selected) writeTab({ panel: 'run', run: runId, ...patch }, options);
-        }}
-        operable={operable}
-        selected={selected}
-        followRun={followRun}
-        onFollowRun={onFollowRun}
-        trace={trace}
-        onOpenTrace={onOpenTrace}
-      />
-    </RunHeadControlsContext.Provider>
+    <RunPanel
+      runId={runId}
+      runs={runs}
+      active={active}
+      entries={entries}
+      search={search}
+      setSearch={(patch, options) => {
+        setOwn((current) => ({ ...current, ...patch }));
+        if (selected) writeTab({ panel: 'run', run: runId, ...patch }, options);
+      }}
+      operable={operable}
+      selected={selected}
+      followRun={followRun}
+      onFollowRun={onFollowRun}
+      onSelectRequest={onSelectRequest}
+      trace={trace}
+      onOpenTrace={onOpenTrace}
+    />
   );
 }
 

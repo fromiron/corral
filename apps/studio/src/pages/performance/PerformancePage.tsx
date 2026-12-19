@@ -133,7 +133,7 @@ export default function PerformancePage() {
       <div className="grid grid-cols-2 gap-4">
         <Timeline session={session} onOpenExecution={setSelected} />
         <div className="h-96 overflow-auto" data-testid="performance-tree">
-          <RunView session={session} onSteer={setSelected} skillLabel={skillLabel} />
+          <RunView session={session} onInspect={setSelected} skillLabel={skillLabel} />
         </div>
       </div>
       {selected ? (

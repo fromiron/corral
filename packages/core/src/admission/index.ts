@@ -351,7 +351,7 @@ const agentAllowlist: Gate<ToolGateView> = {
         'ask',
         'reply',
         'read_artifact',
-        'advise',
+        'ask_advisor',
         'ask_user',
         'update_plan',
       ].includes(proposal.name)
@@ -619,9 +619,14 @@ const agentAllowlist: Gate<ToolGateView> = {
     if (proposal.name !== 'write_artifact' && proposal.name !== 'submit_result') {
       if (!collaboration.includes(proposal.name)) {
         return denied(
-          ['spawn_subagents', 'await_tasks', 'ask', 'reply', 'read_artifact', 'advise'].includes(
-            proposal.name,
-          )
+          [
+            'spawn_subagents',
+            'await_tasks',
+            'ask',
+            'reply',
+            'read_artifact',
+            'ask_advisor',
+          ].includes(proposal.name)
             ? `agent may not use ${proposal.name}`
             : `unknown tool ${proposal.name}`,
         );
@@ -764,18 +769,18 @@ const agentAllowlist: Gate<ToolGateView> = {
           return denied('answer evidence must be readable by the responder');
         return allow;
       }
-      case 'advise': {
-        // Only an advisor's own execution advises; the Coordinator checks the review it names.
-        if (input.assignment.kind !== 'advisor') return denied('only an advisor gives advice');
-        // The target and the command id are the Coordinator's, never the model's.
-        if (Object.keys(args).some((key) => !['severity', 'note', 'criterion'].includes(key)))
-          return refuse('SCHEMA_INVALID', 'advice takes a severity, a note and a criterion');
-        if (!['nit', 'concern', 'blocker'].includes(String(args.severity)))
-          return refuse('SCHEMA_INVALID', 'severity is nit, concern or blocker');
-        if (typeof args.note !== 'string' || !args.note.trim() || args.note.length > 1000)
-          return refuse('SCHEMA_INVALID', 'note must be 1 to 1000 characters');
-        return allow;
-      }
+      case 'ask_advisor':
+        if (
+          (input.purpose !== 'main' && input.purpose !== 'inspect') ||
+          input.meeting ||
+          !input.agent.allowedCollaborationTools.includes('ask_advisor')
+        )
+          return denied('No advisor is available to this execution.');
+        return Object.keys(args).length === 1 &&
+          typeof args.question === 'string' &&
+          args.question.trim()
+          ? allow
+          : refuse('SCHEMA_INVALID', 'Include a self-contained question for the advisor.');
       case 'read_artifact': {
         if (
           (args.offset !== undefined &&

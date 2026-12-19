@@ -23,7 +23,6 @@ import {
   settingsItemOf,
   settingsOpenState,
 } from '../../workbench/navigation.ts';
-import { readComposerDraft } from '../../workbench/sessionDraft.ts';
 import {
   LIBRARY_VIEWS,
   LibraryPage,
@@ -293,7 +292,7 @@ it.each(LIBRARY_VIEWS)('frames the %s view with the library title and its tab', 
   );
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
   const name = (tab: HTMLElement) => tab.querySelector('span > span:last-child')?.textContent;
-  expect(tabs.map(name)).toEqual(['Playbooks', 'Skills', 'Resources']);
+  expect(tabs.map(name)).toEqual(['Skills', 'Resources']);
   expect(
     name(tabs.find((tab) => tab.getAttribute('aria-selected') === 'true') as HTMLElement),
   ).toBe(view[0]?.toUpperCase() + view.slice(1));
@@ -305,7 +304,7 @@ it.each(LIBRARY_VIEWS)('frames the %s view with the library title and its tab', 
 });
 
 it('keeps the view tabs scrolling inside themselves under a short fade, tighter where their place is narrow', async () => {
-  const { container } = await render('/library/playbooks?project=project_1');
+  const { container } = await render('/library/skills?project=project_1');
   const list = container.querySelector('[role="tablist"]');
   for (const name of tabStripList.split(' ')) expect(list?.classList.contains(name)).toBe(true);
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
@@ -315,7 +314,7 @@ it('keeps the view tabs scrolling inside themselves under a short fade, tighter 
 
 it('uses the last opened project without a filter and offers a project filter', async () => {
   setCurrentProject('project_2');
-  const { container } = await render('/library/playbooks');
+  const { container } = await render('/library/skills');
   expect(
     container.querySelector('[role="combobox"][aria-label="Project"], [aria-label="Project"]'),
   ).toBeTruthy();
@@ -495,23 +494,6 @@ it('lists only the groups that have items or failed, and keeps the others one cl
   expect(settingsItemOf(router.state.location.state)).toBeUndefined();
 });
 
-it('prevents creating a playbook conversation in an archived project', async () => {
-  const view = 'playbooks';
-  const project = (await repository.listProjects()).find((item) => item.projectId === 'project_1');
-  if (!project) throw new Error('Missing fixture project');
-  await repository.updateProject(project.projectId, {
-    expectedRevision: project.revision,
-    archived: true,
-  });
-  const { container } = await render(`/library/${view}?project=project_1`);
-  expect(container.textContent).toContain(messages.Playbooks.archived);
-  expect(
-    [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
-      (button) => button.textContent === messages.Playbooks.use && button.disabled,
-    ),
-  ).toHaveLength(3);
-});
-
 it('never shows local paths or tokens in resource rows', async () => {
   const { container } = await render('/library/resources?project=project_1');
   const text = container.textContent ?? '';
@@ -524,34 +506,9 @@ it('preserves project and return path when changing library views', async () => 
   const { container, router } = await render(
     '/library/resources?project=project_1&returnTo=%2Fsessions%2Fs',
   );
-  const tab = container.querySelector<HTMLElement>('[role="tab"][data-view="playbooks"]');
+  const tab = container.querySelector<HTMLElement>('[role="tab"][data-view="skills"]');
   await act(async () => tab?.click());
   await settle();
-  expect(router.state.location.pathname).toBe('/library/playbooks');
+  expect(router.state.location.pathname).toBe('/library/skills');
   expect(router.state.location.search).toEqual({ project: 'project_1', returnTo: '/sessions/s' });
 });
-it.each(['en', 'ko'] as const)(
-  'starts a fresh %s draft with only the chosen playbook',
-  async (locale) => {
-    const text = locale === 'en' ? messages : ko;
-    const { container, router } = await render(
-      '/library/playbooks?project=project_2',
-      undefined,
-      locale,
-    );
-    const names = [...container.querySelectorAll('li h3')];
-    expect(names.map((h) => h.textContent)).toEqual(Object.values(text.Playbooks.names));
-    const use = names[0]?.closest('li')?.querySelector<HTMLButtonElement>('button');
-    expect(use?.getAttribute('aria-label')).toContain(text.Playbooks.names['fix-bug']);
-    await act(async () => use?.click());
-    await settle();
-    const [created] = await repository.listSessions('project_2');
-    expect(created?.playbook ?? null).toBeNull();
-    expect(router.state.location.pathname).toBe('/sessions/' + created?.sessionId);
-    expect(readComposerDraft(created!.sessionId).playbook).toMatchObject({
-      kind: 'saved',
-      ref: { scope: 'builtin', id: 'fix-bug', hash: expect.any(String) },
-    });
-    expect(await repository.listSessions('project_1')).toHaveLength(0);
-  },
-);

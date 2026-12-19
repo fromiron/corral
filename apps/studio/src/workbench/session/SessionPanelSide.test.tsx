@@ -43,14 +43,12 @@ async function show({
   state,
   context = ctx({ folder: false }),
   runs,
-  names = {},
   previews = null,
   locale = 'en',
 }: {
   state: PanelState;
   context?: PanelContext;
   runs: RunSummary[];
-  names?: Record<string, string | null>;
   previews?: LivePreviews | null;
   locale?: 'en' | 'ko';
 }) {
@@ -74,7 +72,6 @@ async function show({
     },
   );
   const onPlus = vi.fn();
-  const onOpenRun = vi.fn();
   const onSelect = vi.fn();
   const container = document.createElement('div');
   document.body.append(container);
@@ -93,7 +90,6 @@ async function show({
               state={state}
               ctx={context}
               runs={runs}
-              runNames={names}
               strip={{ current: null }}
               onSelect={onSelect}
               onClose={() => {}}
@@ -105,7 +101,6 @@ async function show({
               terminalRow={null}
               terminals={[]}
               onTerminal={() => {}}
-              onOpenRun={onOpenRun}
               onMaximize={() => {}}
               renderTab={() => null}
             />
@@ -114,7 +109,7 @@ async function show({
       ),
     );
   await draw(previews);
-  return { container, onPlus, onOpenRun, onSelect, draw };
+  return { container, onPlus, onSelect, draw };
 }
 
 /** Text a person reads: the kit draws some labels twice, once hidden to reserve their width. */
@@ -148,36 +143,16 @@ const three = [
   summary('run_3', 'succeeded'),
 ];
 
-it('lists every run of the conversation newest first under Runs, each with its mark, number and request', async () => {
+it('opens one Trace entry from the plus menu even for multiple requests', async () => {
   const view = await show({
     state: panel({ tabs: [run('run_1')], selected: 'run:run_1', presentation: 'beside' }),
     context: ctx({ folder: false, runIds: ['run_1', 'run_2', 'run_3'] }),
     runs: three,
-    names: { run_1: 'Draft the notes', run_2: 'Research brief', run_3: null },
   });
   await click(plusButton(view.container));
-  // Runs leads to the list instead of opening one run.
-  const history = rowNamed(messages.Docking.history);
-  expect(history).toBeDefined();
-  await click(history);
-  const rows = runRows();
-  expect(rows.map(visibleText)).toEqual(['Run #3', '#2 · Research brief', '#1 · Draft the notes']);
-  // The mark shows the state; the row's name says it in words, once.
-  expect(
-    rows.map((row) => row.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null),
-  ).toEqual([
-    messages.Presence.state.succeeded,
-    messages.Presence.state.working,
-    messages.Presence.state.failed,
-  ]);
-  expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
-    `Run #3, ${messages.Presence.state.succeeded}`,
-    `#2 · Research brief, ${messages.Presence.state.working}`,
-    `#1 · Draft the notes, ${messages.Presence.state.failed}`,
-  ]);
-  expect(view.onPlus).not.toHaveBeenCalled();
-  await click(rows[1]);
-  expect(view.onOpenRun).toHaveBeenCalledExactlyOnceWith('run_2');
+  await click(rowNamed(messages.Docking.run));
+  expect(runRows()).toEqual([]);
+  expect(view.onPlus).toHaveBeenCalledExactlyOnceWith('run-history');
 });
 
 it('opens the one run of a conversation from Runs directly, with no list under it', async () => {
@@ -187,26 +162,9 @@ it('opens the one run of a conversation from Runs directly, with no list under i
     runs: [summary('run_1', 'succeeded')],
   });
   await click(plusButton(view.container));
-  await click(rowNamed(messages.Docking.history));
+  await click(rowNamed(messages.Docking.run));
   expect(runRows()).toEqual([]);
   expect(view.onPlus).toHaveBeenCalledExactlyOnceWith('run-history');
-});
-
-it('in the empty panel, Runs with several runs opens the same list in place', async () => {
-  const view = await show({
-    state: panel({ presentation: 'beside' }),
-    context: ctx({ folder: false, runIds: ['run_1', 'run_2', 'run_3'] }),
-    runs: three,
-  });
-  const entry = [...view.container.querySelectorAll<HTMLElement>('button')].find(
-    (button) => visibleText(button) === messages.Docking.history,
-  );
-  expect(entry).toBeDefined();
-  await click(entry);
-  expect(runRows().map(visibleText)).toEqual(['Run #3', 'Run #2', 'Run #1']);
-  await click(runRows()[2]);
-  expect(view.onOpenRun).toHaveBeenCalledExactlyOnceWith('run_1');
-  expect(view.onPlus).not.toHaveBeenCalled();
 });
 
 it('in the empty panel, Runs with one run opens that run directly', async () => {
@@ -216,36 +174,32 @@ it('in the empty panel, Runs with one run opens that run directly', async () => 
     runs: [summary('run_1', 'succeeded')],
   });
   const entry = [...view.container.querySelectorAll<HTMLElement>('button')].find(
-    (button) => visibleText(button) === messages.Docking.history,
+    (button) => visibleText(button) === messages.Docking.run,
   );
   await click(entry);
   expect(runRows()).toEqual([]);
   expect(view.onPlus).toHaveBeenCalledExactlyOnceWith('run-history');
 });
 
-it('marks a run tab with its state unless it completed, named by its number and described by its state', async () => {
+it('labels a failed request as Trace with its status in the description', async () => {
   const view = await show({
     state: panel({
-      tabs: [run('run_1'), run('run_2')],
+      tabs: [run('run_1')],
       selected: 'run:run_1',
       presentation: 'beside',
     }),
     context: ctx({ folder: false, runIds: ['run_1', 'run_2'] }),
     runs: [summary('run_1', 'failed'), summary('run_2', 'succeeded')],
   });
-  const [failed, completed] = tabs(view.container);
+  const [failed] = tabs(view.container);
   expect(failed?.querySelector('[data-slot="tabs-closable-mark"]')).not.toBeNull();
   expect(
     failed
       ?.querySelector('[data-slot="tabs-closable-mark"] [data-presence]')
       ?.getAttribute('data-presence'),
   ).toBe('failed');
-  expect(completed?.querySelector('[data-slot="tabs-closable-mark"]')).toBeNull();
-  // The name stays the run's number; the state is the tab's description.
-  expect(failed?.querySelector('[data-slot="tabs-closable-label"]')?.textContent).toBe('Run #1');
-  expect(completed?.querySelector('[data-slot="tabs-closable-label"]')?.textContent).toBe('Run #2');
+  expect(failed?.querySelector('[data-slot="tabs-closable-label"]')?.textContent).toBe('Trace');
   expect(failed?.getAttribute('aria-description')).toBe(messages.Presence.state.failed);
-  expect(completed?.hasAttribute('aria-description')).toBe(false);
 });
 
 it('gives a restored run tab no mark and no description before the run list answers', async () => {
@@ -299,12 +253,6 @@ describe('a run tab and the run history say the state the run says live', () => 
     expect(mark(view.container)).toBe('awaiting_user');
     expect(tabs(view.container)[0]?.getAttribute('aria-description')).toBe(
       messages.Presence.state.awaiting_user,
-    );
-    // The run history says the same.
-    await click(plusButton(view.container));
-    await click(rowNamed(messages.Docking.history));
-    expect(runRows()[1]?.getAttribute('aria-label')).toBe(
-      `Run #1, ${messages.Presence.state.awaiting_user}`,
     );
     // Back to work: the mark follows.
     await setStatus('running');

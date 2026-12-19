@@ -9,7 +9,6 @@ import type {
   TransientInterruption,
 } from '@corral/contracts';
 import {
-  type AdvisorReviewRequest,
   type AgentAdapter,
   type AgentConfig,
   type AgentHandle,
@@ -35,7 +34,6 @@ import {
   CompactionReport,
   type ContextCheckpointV2,
   type ContinuedConversation,
-  DEFAULT_ADVISOR_REVIEW,
   type DeliveredDirective,
   EffectiveHarnessSnapshot,
   ErrorCode,
@@ -122,7 +120,6 @@ import {
   type SteerCommand,
   type SteerQueuedEntryCommand,
   type StreamFrame,
-  type SubmitAdviceCommand,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
   TERMINAL_WORK_PHASES,
@@ -160,21 +157,6 @@ import {
   runGates,
   type ToolGateView,
 } from './admission/index.ts';
-import { adviceSender, resolveDelivery } from './advisor/channel.ts';
-import { buildReviewInput, notAnAnswer, type ReviewCursor } from './advisor/delta.ts';
-import { type AdviceGuardState, admit, beginReview, emptyGuard } from './advisor/guard.ts';
-import {
-  type AdvisorAction,
-  type AdvisorSchedule,
-  type AdvisorStep,
-  advisorSchedule,
-  advisorsSettled,
-  onAdvisorStopped,
-  onExecutionEnded,
-  onFlowEnded,
-  onModelFinished,
-  onReviewEnded,
-} from './advisor/service.ts';
 import {
   canReadArtifactBody,
   canReleaseArtifactBodies,
@@ -694,8 +676,6 @@ export interface CoordinatorDeps {
     authorize: () => void,
   ) => Promise<RecallResult>;
   files?: FileTools;
-  /** The work folders a Run's paths may name; a review shows them as `[workspace]`. */
-  workspaceRoots?: (runId: string) => readonly string[];
   harnesses?: HarnessResolver;
   clock: Clock;
   ids: IdFactory;
@@ -721,7 +701,7 @@ export interface CoordinatorDeps {
   onRunStarted?: (runId: string) => void;
   /**
    * Told once per commit, after it, when this process sees directives of the run expire unread,
-   * with the committed projection. A host reads what to carry over from it (features/reins.md,
+   * with the committed projection. A host reads what to carry over from it (features/steering.md,
    * "읽히지 못한 지시의 넘겨받기").
    */
   onDirectivesExpired?: (runId: string, projection: RunProjection) => void;
@@ -884,7 +864,6 @@ interface LiveRun {
   /** Native effects started by the MCP extension, still awaiting their own completion. */
   openMcpCalls?: Map<string, string>;
   unsentModelCalls?: Set<string>;
-  advisors: AdvisorRuntime;
   repeatedCalls?: Map<string, RepeatedCalls>;
   failRequested?: Map<string, string>;
 }
@@ -903,34 +882,6 @@ const repeatedCallNote = (name: string, count: number) =>
     : count === 6
       ? `You called ${name} with the same arguments ${count} times in a row. Stop calling it. Say what you found and where the work stands, and finish.`
       : null;
-
-/** What the Coordinator keeps of its advisors while the run is open; never in the event log. */
-interface AdvisorRuntime {
-  schedule: AdvisorSchedule;
-  state: AdvisorState;
-  uncounted: Set<string>;
-}
-
-interface AdvisorState {
-  executionId: string | null;
-  attemptNo: number;
-  /** Keyed by the advice's normalized text, which no event carries: kept in memory only. */
-  guard: AdviceGuardState;
-  /**
-   * What this advisor's last review of each watched execution read up to; a retried execution
-   * has none. Another advisor watching the same execution keeps its own.
-   */
-  cursors: Map<string, ReviewCursor>;
-  criteriaRead: Map<string, string>;
-  /** The review the advisor is working on, with the model requests it made for it. */
-  review: { request: AdvisorReviewRequest; requests: number; ended: boolean } | null;
-  /** A review handed over before the advisor asked for it. */
-  pending: AdvisorReviewRequest | null;
-  /** The advisor waiting in `nextReview`. */
-  waiter: ((review: AdvisorReviewRequest | null) => void) | null;
-  /** The flow ended with nothing left to review: the next ask ends the advisor. */
-  done: boolean;
-}
 
 interface OpenQuestion {
   delivery?: 'parent';
@@ -978,65 +929,11 @@ const WORKING: ReadonlySet<RunProjection['status']> = new Set(['running', 'await
 const deliveredText = (directive: DirectiveView) =>
   directiveWithAttachments(directive.text, directive.attachments);
 
-/**
- * A directive as a worker receives it: its id, delivered text and origin, and for an advice its
- * severity and the advisor's name.
- */
-const delivered = (
-  directive: DirectiveView,
-  advisorName: (observerExecutionId: string) => string,
-): DeliveredDirective => ({
+const delivered = (directive: DirectiveView): DeliveredDirective => ({
   directiveId: directive.directiveId,
   text: deliveredText(directive),
   origin: directive.origin,
-  ...(directive.advice
-    ? {
-        advice: {
-          severity: directive.advice.severity,
-          from: advisorName(directive.advice.observerExecutionId),
-          ...(directive.advice.criterionId ? { criterionId: directive.advice.criterionId } : {}),
-        },
-      }
-    : {}),
 });
-
-const namedCriterion = (given: unknown): { criterionId?: string } => {
-  const text =
-    typeof given === 'string' || typeof given === 'number' ? String(given).trim().slice(0, 40) : '';
-  return text ? { criterionId: text } : {};
-};
-
-function advisorRuntime(enabled: boolean, interval?: number): AdvisorRuntime {
-  return {
-    schedule: advisorSchedule(enabled, interval),
-    state: {
-      executionId: null,
-      attemptNo: 0,
-      guard: emptyGuard(),
-      cursors: new Map(),
-      criteriaRead: new Map(),
-      review: null,
-      pending: null,
-      waiter: null,
-      done: false,
-    },
-    uncounted: new Set(),
-  };
-}
-
-/** What the advisor's `advise` call returns: its receipt, or the error it carries. */
-function adviceOutcome(receipt: Receipt, toolCallId: string): ToolOutcome {
-  if (receipt.error) return { ok: false, toolCallId, error: receipt.error };
-  return {
-    ok: true,
-    toolCallId,
-    result: {
-      commandId: receipt.commandId,
-      status: receipt.status,
-      ...(receipt.advice ? { advice: receipt.advice } : {}),
-    },
-  };
-}
 
 interface ExecutionSpec {
   item?: AgentStartInput['item'];
@@ -1135,7 +1032,6 @@ export class Coordinator {
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
   private readonly comparisonPermission: CoordinatorDeps['comparisonPermission'];
-  private readonly workspaceRoots: CoordinatorDeps['workspaceRoots'];
   private readonly images: CoordinatorDeps['images'];
   private readonly normalizeAnswerImage: NormalizeAnswerImage | undefined;
   private readonly imageGeneration: CoordinatorDeps['imageGeneration'];
@@ -1209,7 +1105,6 @@ export class Coordinator {
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
     this.comparisonPermission = deps.comparisonPermission;
-    this.workspaceRoots = deps.workspaceRoots;
     this.images = deps.images;
     this.normalizeAnswerImage = deps.normalizeAnswerImage;
     this.imageGeneration = deps.imageGeneration;
@@ -1430,8 +1325,6 @@ export class Coordinator {
     )
       blockers.push('checkpoint_capacity');
     if (
-      // Only the person's newer words are an instruction the checkpoint would lose; an advice
-      // is not.
       Object.values(source.projection.directives).some(
         (directive) => directive.origin === 'user' && directive.acceptedSeq > manifest.eventSeq,
       ) ||
@@ -1801,15 +1694,7 @@ export class Coordinator {
       });
   }
   private repeatInputs(source: StoredRun, context?: RuntimeCheckpointState) {
-    const {
-      main: original,
-      input,
-      advisor,
-      advisorReview,
-      reviewer,
-      limits,
-      requestId,
-    } = source.snapshot;
+    const { main: original, input, advisor, reviewer, limits, requestId } = source.snapshot;
     const work = this.store.getWorkRequest(requestId);
     if (!work) throw new ToolRefusal('TARGET_NOT_FOUND', 'The original request is unavailable.');
     const main = context?.agent ?? original;
@@ -1823,7 +1708,6 @@ export class Coordinator {
       options,
       limits,
       ...(advisor ? { advisor } : {}),
-      ...(advisorReview ? { advisorReview } : {}),
       ...(reviewer ? { reviewer } : {}),
     };
   }
@@ -2321,7 +2205,7 @@ export class Coordinator {
       this.getConversationTurn(source.runId)?.answer ??
       this.getArtifactText(source.runId, work.target.artifactVersionId);
     if (!answer) return 'result_unavailable';
-    const { main, input, limits, advisor, advisorReview, reviewer, mode } = snapshot;
+    const { main, input, limits, advisor, reviewer, mode } = snapshot;
     const commandId = 'revise_' + hashOf([work.requestId, work.round + 1]);
     const result = this.startRunWithRecovery(
       {
@@ -2333,7 +2217,6 @@ export class Coordinator {
         input,
         limits,
         ...(advisor ? { advisor } : {}),
-        ...(advisorReview ? { advisorReview } : {}),
         ...(reviewer ? { reviewer } : {}),
         ...(work.options.permissionMode ? { permissionMode: work.options.permissionMode } : {}),
         ...(work.sessionId
@@ -2465,11 +2348,8 @@ export class Coordinator {
         message: 'unscoped worker termination is unconfirmed',
       });
     const { main, reviewer, options, limits } = request;
-    const advisor = request.advisor
-      ? { ...request.advisor, name: adviceSender(request.advisor.name) }
-      : undefined;
+    const advisor = request.advisor;
     const aside = !!request.aside;
-    const advisorReview = advisor ? (request.advisorReview ?? DEFAULT_ADVISOR_REVIEW) : undefined;
     if (
       canonicalJson(reviewer ?? null) !== canonicalJson(options.reviewer ?? null) ||
       options.mode !== request.mode ||
@@ -3206,9 +3086,8 @@ export class Coordinator {
       input,
       limits,
       ...(advisor ? { advisor } : {}),
-      ...(advisorReview ? { advisorReview } : {}),
       ...(reviewer ? { reviewer } : {}),
-      specHash: specHash({ main, input, limits, advisor, advisorReview, reviewer, checks }),
+      specHash: specHash({ main, input, limits, advisor, reviewer, checks }),
       criteriaVersionId: this.ids.next('criteria_version'),
       mode: request.mode,
       permissionMode,
@@ -3259,7 +3138,6 @@ export class Coordinator {
       boundaryWaiters: new Set(),
       cancelListeners: new Map(),
       toolOutcomes: new Map(),
-      advisors: advisorRuntime(!!advisor, advisorReview?.interval),
     };
 
     const environment = request.sessionId
@@ -3836,7 +3714,7 @@ export class Coordinator {
       return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
-      if (this.finishingRuns.has(command.runId) && command.type !== 'submit_advice')
+      if (this.finishingRuns.has(command.runId))
         return this.refuseControl(command, payloadHash, {
           code: 'TARGET_TERMINAL',
           message: 'The Run has ended',
@@ -3852,13 +3730,6 @@ export class Coordinator {
         }
       }
       if (command.type === 'steer') return this.steer(command, payloadHash);
-      // Only an advisor's `advise` tool gives advice (features/advisor.md); the refusal is not
-      // stored, so it cannot take the command id of a later advice.
-      if (command.type === 'submit_advice')
-        return rejected(command.commandId, command.runId, {
-          code: 'CAPABILITY_DENIED',
-          message: "advice comes only from an advisor's advise tool",
-        });
       if (command.type === 'resolve_approval') return this.resolveApproval(command, payloadHash);
       if (command.type === 'compact_context') return this.compactContext(command, payloadHash);
       if (command.type === 'answer_user') return this.answerUser(command, payloadHash);
@@ -4002,7 +3873,6 @@ export class Coordinator {
       RunCommand,
       | SteerCommand
       | SteerQueuedEntryCommand
-      | SubmitAdviceCommand
       | ResolveApprovalCommand
       | AnswerExtensionUiCommand
       | AnswerUserCommand
@@ -4432,547 +4302,66 @@ export class Coordinator {
     return receipt;
   }
 
-  private observeForAdvisors(run: LiveRun, events: readonly RunEvent[]) {
-    const advisors = run.advisors;
-    if (!run.snapshot.advisor) return;
-    try {
-      for (const event of events) {
-        // A compaction or extension call is recorded before it finishes; it is no answer.
-        const uncounted = notAnAnswer(event);
-        if (uncounted) advisors.uncounted.add(uncounted);
-        if (event.type === 'model.finished') {
-          const execution = run.projection.executions[event.payload.executionId];
-          const counts = !advisors.uncounted.delete(event.payload.modelCallId);
-          if (execution?.purpose !== 'main') continue;
-          this.stepAdvisors(
-            run,
-            onModelFinished(advisors.schedule, {
-              executionId: execution.executionId,
-              counts,
-            }),
-          );
-        } else if (event.type === 'execution.settled') {
-          const executionId = event.payload.executionId;
-          if (advisors.state.executionId === executionId) {
-            this.advisorStopped(run);
-            continue;
-          }
-          const execution = run.projection.executions[executionId];
-          if (execution?.purpose === 'main')
-            this.stepAdvisors(run, onExecutionEnded(advisors.schedule, { executionId }));
-        }
-      }
-    } catch {
-      // The schedule is the advisors' own; the commit it read stands.
-    }
-  }
-
-  /** Keeps the schedule's new state and runs what it decided, each on its own. */
-  private stepAdvisors(run: LiveRun, step: AdvisorStep) {
-    const settled = advisorsSettled(run.advisors.schedule);
-    run.advisors.schedule = step.state;
-    for (const action of step.actions) this.advisorAction(run, action);
-    // The run's end waits on the advisors settling; tell it when they do.
-    if (advisorsSettled(step.state) !== settled) this.wake(run);
-  }
-
-  private advisorAction(run: LiveRun, action: AdvisorAction) {
-    void Promise.resolve()
-      .then(() =>
-        action.kind === 'review'
-          ? this.startReview(run, action.executionId)
-          : this.finishAdvisor(run),
-      )
-      .catch(() => {
-        // A review that could not start stops its advisor, never the run.
-        if (!run.stop.aborted && !TERMINAL_RUN_STATUSES.has(run.projection.status))
-          this.advisorStopped(run);
-      });
-  }
-
-  /** Builds one review of a watched execution and hands it to its advisor. */
-  private async startReview(run: LiveRun, targetExecutionId: string) {
-    const advisors = run.advisors;
-    const state = advisors.state;
-    await this.boundary(run);
-    if (advisors.schedule.current !== targetExecutionId) return;
-    const cursor = state.cursors.get(targetExecutionId) ?? null;
-    const criteria = cursor ? null : this.numberedCriteria(run);
-    const task = cursor ? null : this.reviewTaskInput(run, targetExecutionId);
-    const built = buildReviewInput({
-      run: run.projection,
-      events: this.store.readEvents(run.runId, 0),
-      executionId: targetExecutionId,
-      cursor,
-      taskInput: criteria ? [criteria.text, ...(task ? [task] : [])].join('\n\n') : task,
-      readResponse: (ref) => this.store.getArtifactText(run.runId, ref),
-      partialOutputs: readPartialOutputs(this.store, run.runId, run.projection),
-      // The longest root first, so a copy inside its project folder keeps its own name.
-      workspaceRoots: [...(this.workspaceRoots?.(run.runId) ?? [])].sort(
-        (a, b) => b.length - a.length,
-      ),
-    });
-    if (built.cursor) state.cursors.set(targetExecutionId, built.cursor);
-    if (criteria && built.text.includes(criteria.text))
-      state.criteriaRead.set(targetExecutionId, criteria.criteriaVersionId);
-    // Nothing new to read: no review, and the next one may start.
-    if (!built.text) {
-      this.stepAdvisors(run, onReviewEnded(advisors.schedule));
-      return;
-    }
-    const request: AdvisorReviewRequest = {
-      reviewId: this.ids.next('review'),
-      targetExecutionId,
-      text: built.text,
-      maxRequests: (run.snapshot.advisorReview ?? DEFAULT_ADVISOR_REVIEW).maxRequestsPerReview,
-    };
-    state.guard = beginReview(state.guard);
-    if (state.waiter) {
-      const wake = state.waiter;
-      state.waiter = null;
-      wake(request);
-      return;
-    }
-    state.pending = request;
-    if (state.executionId === null) this.startAdvisor(run, state);
-  }
-
-  /** The task a watched execution was given, as its first review reads it. */
-  private numberedCriteria(run: LiveRun): { criteriaVersionId: string; text: string } | null {
-    const criteriaVersionId = run.criteriaVersionId;
-    const lines =
-      criteriaVersionId === run.snapshot.criteriaVersionId
-        ? run.snapshot.input.criteria
-        : Object.values(run.projection.patches).find(
-            (patch) =>
-              patch.kind === 'criteria' && patch.after.criteriaVersionId === criteriaVersionId,
-          )?.after.criteria;
-    if (
-      !Array.isArray(lines) ||
-      !lines.every((line): line is string => typeof line === 'string' && !line.includes('\n'))
-    )
-      return null;
-    return {
-      criteriaVersionId,
-      text: [
-        '## criteria',
-        'Name one as c1, c2, … in advise when an advice is about it.',
-        ...lines.map((line, index) => `c${index + 1}. ${line}`),
-      ].join('\n'),
-    };
-  }
-
-  private reviewTaskInput(run: LiveRun, executionId: string): string | null {
-    const input = run.startInputs.get(executionId);
-    if (!input) return null;
-    const assignment = input.assignment;
-    const text = [
-      ...(assignment.kind === 'delegated' ? [`## brief\n\n${assignment.brief}`] : []),
-      ...(assignment.kind === 'question' ? [`## question\n\n${assignment.body}`] : []),
-      ...input.inputs.map((source) => `## ${source.name}\n\n${source.text}`),
-    ].join('\n\n');
-    return text.trim() ? text : null;
-  }
-
-  /** The advisor's one execution, made at its first review. */
-  private startAdvisor(run: LiveRun, state: AdvisorState) {
-    const prepared = this.prepareExecution(run, {
-      purpose: 'advisor',
-      parentExecutionId: null,
-      depth: 0,
-      assignment: {
-        kind: 'advisor',
-        watches: state.pending ? [state.pending.targetExecutionId] : [],
-      },
-      given: [],
-      inputs: [],
-    });
-    state.executionId = prepared.input.executionId;
-    state.attemptNo = prepared.input.attemptNo;
-    this.commit(run, prepared.drafts);
-    void this.launch(run, prepared);
-  }
-
-  /** The flow ended with this advisor's queue empty: its next ask for a review ends it. */
-  private finishAdvisor(run: LiveRun) {
-    const state = run.advisors.state;
-    state.done = true;
-    const wake = state.waiter;
-    state.waiter = null;
-    wake?.(null);
-    this.wake(run);
-  }
-
-  /** The advisor ended or failed: it does not review again in this run. */
-  private advisorStopped(run: LiveRun) {
-    const state = run.advisors.state;
-    state.review = null;
-    state.pending = null;
-    const wake = state.waiter;
-    state.waiter = null;
-    wake?.(null);
-    this.stepAdvisors(run, onAdvisorStopped(run.advisors.schedule));
-  }
-
-  /**
-   * The advisor's side of a review: the review in progress ends, and the advisor rests in
-   * `waiting_message` until the next one, or is told it is done (null).
-   */
-  private async nextReview(
-    run: LiveRun,
-    input: AgentStartInput,
-  ): Promise<AdvisorReviewRequest | null> {
-    const { executionId } = input;
-    const state = run.advisors.state;
-    if (!state || state.executionId !== executionId) return null;
-    if (state.review) {
-      state.review = null;
-      this.stepAdvisors(run, onReviewEnded(run.advisors.schedule));
-    }
-    const open = () => {
-      const status = run.projection.executions[executionId]?.status;
-      return (
-        status !== undefined &&
-        !TERMINAL_EXECUTION_STATUSES.has(status) &&
-        !run.stop.aborted &&
-        !run.cancelRequested.has(executionId) &&
-        !run.closingExecutions.has(executionId) &&
-        !TERMINAL_RUN_STATUSES.has(run.projection.status)
-      );
-    };
-    const resume = (from: 'active' | 'waiting_message', to: 'active' | 'waiting_message') => {
-      if (!open() || run.projection.executions[executionId]?.status !== from) return;
-      this.commit(run, [
-        {
-          type: 'execution.state_changed',
-          executionId,
-          payload: {
-            executionId,
-            from,
-            to,
-            activity: to === 'active' ? 'model' : null,
-            waitingOn:
-              to === 'waiting_message'
-                ? {
-                    kind: 'message',
-                    targetIds: input.assignment.kind === 'advisor' ? input.assignment.watches : [],
-                    reasonCode: 'advisor_between_reviews',
-                    since: this.clock.nowIso(),
-                    deadline: null,
-                    required: false,
-                  }
-                : null,
-          },
-        },
-      ]);
-      this.maybePaused(run);
-    };
-    let request = state.pending;
-    state.pending = null;
-    // A review handed over earlier is not given to an advisor that is being stopped.
-    if (request && !open()) return null;
-    if (!request) {
-      if (state.done || !open()) return null;
-      resume('active', 'waiting_message');
-      request = await new Promise<AdvisorReviewRequest | null>((resolve) => {
-        const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
-        run.cancelListeners.set(executionId, listeners);
-        const stop = () => {
-          listeners.delete(stop);
-          if (state.waiter === wake) state.waiter = null;
-          resolve(null);
-        };
-        const wake = (review: AdvisorReviewRequest | null) => {
-          listeners.delete(stop);
-          resolve(review);
-        };
-        listeners.add(stop);
-        state.waiter = wake;
-        if (!open()) stop();
-      });
-      resume('waiting_message', 'active');
-      if (!request || !open()) return null;
-    }
-    state.review = { request, requests: 0, ended: false };
-    return request;
-  }
-
-  /**
-   * Holds the run's end until every advisor is done: branches still stopping end first so their
-   * last reviews are scheduled, then each advisor finishes once its queue is empty.
-   */
-  private async advisorsFinished(run: LiveRun): Promise<boolean> {
-    const advisors = run.advisors;
-    if (!run.snapshot.advisor) return true;
-    const over = () => run.stop.aborted || TERMINAL_RUN_STATUSES.has(run.projection.status);
-    const live = (e: RunProjection['executions'][string]) =>
-      !TERMINAL_EXECUTION_STATUSES.has(e.status);
-    const ending = () =>
-      Object.values(run.projection.executions).some(
-        (e) => live(e) && e.purpose !== 'advisor' && run.cancelRequested.has(e.executionId),
-      );
-    while (ending()) {
-      await new Promise<void>((resolve) => run.boundaryWaiters.add(resolve));
-      if (over()) return false;
-    }
-    this.stepAdvisors(run, onFlowEnded(advisors.schedule));
-    const busy = () =>
-      !advisorsSettled(advisors.schedule) ||
-      Object.values(run.projection.executions).some((e) => e.purpose === 'advisor' && live(e));
-    while (busy()) {
-      await new Promise<void>((resolve) => run.boundaryWaiters.add(resolve));
-      if (over()) return false;
-    }
-    return true;
-  }
-  private advisorName(run: LiveRun, observerExecutionId: string) {
-    return adviceSender(run.projection.executions[observerExecutionId]?.name ?? 'Advisor');
-  }
-  /** The `advise` tool: the advisor's `submit_advice` for the execution under review. */
-  private async adviseTool(
+  private async consult(
     run: LiveRun,
     input: AgentStartInput,
     proposal: ToolProposal,
     tool: ToolFrame,
   ): Promise<ToolOutcome> {
-    this.commit(run, tool.opening);
-    const receipt = this.adviceReceipt(run, input, proposal, tool.toolCallId);
-    const error = receipt.error;
-    this.commit(
-      run,
-      tool.closing(
-        null,
-        error ? { reason: toolReasonForCode(error.code), code: error.code } : null,
-      ),
-    );
-    return adviceOutcome(receipt, tool.toolCallId);
-  }
-
-  /**
-   * The `submit_advice` an `advise` call stands for. Its target is the execution under review and
-   * its command id comes from the tool call, so a retransmission of the same call gets the first
-   * receipt; the model names neither.
-   */
-  private adviceReceipt(
-    run: LiveRun,
-    input: AgentStartInput,
-    proposal: ToolProposal,
-    toolCallId: string,
-  ): Receipt {
-    const review = run.advisors.state.review;
-    const commandId = `advice_${toolCallId}`;
-    const command = RunCommand.safeParse({
-      schemaVersion: '0.1',
-      commandId,
-      runId: run.runId,
-      type: 'submit_advice',
-      payload: {
-        observerExecutionId: input.executionId,
-        attemptNo: input.attemptNo,
-        targetExecutionId: review?.request.targetExecutionId ?? input.executionId,
-        severity: proposal.args.severity,
-        note: proposal.args.note,
-        ...namedCriterion(proposal.args.criterion),
-      },
-    });
-    return command.success && command.data.type === 'submit_advice'
-      ? this.submitAdvice(command.data)
-      : rejected(commandId, run.runId, schemaError(command.error!));
-  }
-
-  /**
-   * `submit_advice` (features/advisor.md, 계약): from the advisor's current attempt, about the
-   * execution under review. The gatekeeper first, then the delivery; a delivered advice is an
-   * `advice` directive on the same path as a person's, and a sent-again command gets its first
-   * result.
-   */
-  private submitAdvice(command: SubmitAdviceCommand): Receipt {
-    const payloadHash = hashOf(command);
-    const previous = this.store.getCommand(command.runId, command.commandId);
-    // Only the `advise` tool sends this, under its call's id, so a known id is that same call.
-    if (previous) return this.currentReceipt(previous);
-    if (this.storageError) return unavailable(command.commandId, command.runId, this.storageError);
-    const { runId, commandId, payload } = command;
-    const target = `execution:${payload.targetExecutionId}`;
-    const stored = (receipt: Receipt, directiveId: string | null = null): StoredCommand => ({
-      scope: runId,
-      commandId,
-      payloadHash,
-      receipt,
-      runId,
-      directiveId,
-    });
-    const refuse = (code: CommandError['code'], message: string) => {
-      const receipt = rejected(commandId, runId, { code, message }, target);
-      this.persist(() => this.store.putCommand(stored(receipt)));
-      return receipt;
-    };
-    try {
-      const run = this.live.get(runId);
-      if (
-        !run ||
-        TERMINAL_RUN_STATUSES.has(run.projection.status) ||
-        run.projection.status === 'cancelling'
-      )
-        return refuse('TARGET_TERMINAL', 'the run has ended or is cancelling');
-      const state = run.advisors.state;
-      const observer = run.projection.executions[payload.observerExecutionId];
-      if (
-        !state ||
-        !observer ||
-        state.executionId !== observer.executionId ||
-        observer.attemptNo !== payload.attemptNo ||
-        TERMINAL_EXECUTION_STATUSES.has(observer.status) ||
-        run.cancelRequested.has(observer.executionId)
-      )
-        return refuse('TARGET_TERMINAL', "this is not the advisor's current attempt");
-      if (state.review?.request.targetExecutionId !== payload.targetExecutionId)
-        return refuse('CAPABILITY_DENIED', 'advice names only the execution under review');
-      const execution = run.projection.executions[payload.targetExecutionId];
-      if (!execution)
-        return refuse('TARGET_NOT_FOUND', `execution ${payload.targetExecutionId} does not exist`);
-      const actor = { kind: 'agent' as const, id: observer.executionId };
-      const base = {
-        observerExecutionId: observer.executionId,
-        targetExecutionId: execution.executionId,
-        severity: payload.severity,
+    const { toolCallId } = tool;
+    if (!run.snapshot.advisor) {
+      this.commit(run, [toolBlocked(input.executionId, toolCallId, 'CAPABILITY_DENIED')]);
+      return {
+        ok: false,
+        toolCallId,
+        error: { code: 'CAPABILITY_DENIED', message: 'No advisor was selected for this request.' },
       };
-      const read = state.criteriaRead.get(execution.executionId);
-      const criterion =
-        payload.criterionId && read
-          ? { criterion: { criterionId: payload.criterionId, criteriaVersionId: read } }
-          : {};
-      const record = (
-        drafts: EventDraft[],
-        receipt: Omit<Receipt, 'acceptedSeq' | 'relatedEventIds'>,
-        directiveId: string | null = null,
-      ) => {
-        this.commit(
-          run,
-          drafts.map((draft) => ({ ...draft, actor, commandId })),
-          (events) =>
-            this.store.putCommand(
-              stored(
-                {
-                  ...receipt,
-                  acceptedSeq: events[0]?.runSeq ?? null,
-                  relatedEventIds: events.map((event) => event.eventId),
-                },
-                directiveId,
-              ),
-            ),
-        );
-        const saved = this.store.getCommand(runId, commandId);
-        if (!saved) throw new Error(`command ${commandId} was not recorded`);
-        return this.currentReceipt(saved);
-      };
-      const suppress = (reason: 'noise' | 'duplicate' | 'over_budget' | 'target_terminal') =>
-        record(
-          [
-            {
-              type: 'advice.suppressed',
-              executionId: observer.executionId,
-              payload: { ...base, reason },
-            },
-          ],
-          {
-            commandId,
-            runId,
-            status: 'rejected',
-            target,
-            requestedBoundary: 'immediate',
-            advice: { outcome: 'suppressed', reason },
-          },
-        );
-      const admitted = admit(state.guard, payload);
-      if (admitted.outcome !== 'admitted') return suppress(admitted.outcome);
-      const handle = run.handles.get(execution.executionId);
-      const channel = resolveDelivery({
-        severity: payload.severity,
-        target: {
-          terminal:
-            TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
-            run.cancelRequested.has(execution.executionId),
-          // The same lowering as a person's interrupt: an adapter that cannot cut a response.
-          interruptible: Boolean(handle?.interrupt),
-        },
-      });
-      // A note to an ended target is dropped without taking the gatekeeper's history or budget.
-      if ('suppressed' in channel) return suppress(channel.suppressed);
-      state.guard = admitted.state;
-      const adviceId = this.ids.next('advice');
-      if (channel.delivery === 'preserve')
-        return record(
-          [
-            {
-              type: 'advice.admitted',
-              executionId: observer.executionId,
-              payload: {
-                ...base,
-                ...criterion,
-                adviceId,
-                delivery: 'preserve',
-                note: payload.note,
-              },
-            },
-          ],
-          {
-            commandId,
-            runId,
-            status: 'accepted',
-            target,
-            requestedBoundary: 'immediate',
-            advice: { outcome: 'admitted', adviceId, delivery: 'preserve' },
-          },
-        );
-      const { delivery } = channel;
-      const directiveId = this.ids.next('directive');
-      const receipt = record(
-        [
-          {
-            type: 'directive.accepted',
-            executionId: execution.executionId,
-            payload: {
-              directiveId,
-              targetExecutionId: execution.executionId,
-              text: payload.note,
-              delivery,
-              origin: 'advice',
-            },
-          },
-          {
-            type: 'advice.admitted',
-            executionId: observer.executionId,
-            payload: { ...base, ...criterion, adviceId, delivery, directiveId },
-          },
-        ],
-        {
-          commandId,
-          runId,
-          status: 'queued',
-          target,
-          requestedBoundary: delivery === 'interrupt' ? 'immediate' : 'next_request',
-          advice: { outcome: 'admitted', adviceId, delivery },
-        },
-        directiveId,
-      );
-      const directive: DeliveredDirective = {
-        directiveId,
-        text: payload.note,
-        origin: 'advice',
-        advice: {
-          severity: payload.severity,
-          from: this.advisorName(run, observer.executionId),
-          ...(criterion.criterion ? { criterionId: criterion.criterion.criterionId } : {}),
-        },
-      };
-      if (delivery === 'interrupt' && handle?.interrupt && execution.status === 'active')
-        handle.interrupt(directive);
-      else handle?.pushDirective?.(directive);
-      return receipt;
-    } catch {
-      return unavailable(commandId, runId, this.storageError);
     }
+    const request = this.prepareExecution(run, {
+      purpose: 'advisor',
+      parentExecutionId: input.executionId,
+      depth: input.depth + 1,
+      assignment: { kind: 'advisor' },
+      given: [
+        {
+          name: 'question',
+          kind: 'run_input',
+          artifactVersionId: null,
+          text: proposal.args.question as string,
+        },
+      ],
+    });
+    this.commit(run, [...tool.opening, ...request.drafts]);
+    const result = await this.launch(run, request);
+    const executionId = request.input.executionId;
+    const stopped =
+      run.stop.aborted ||
+      run.cancelRequested.has(input.executionId) ||
+      run.closingExecutions.has(input.executionId) ||
+      tool.parentCancellation?.aborted;
+    const callId = run.projection.executions[executionId]?.modelCallIds.at(-1);
+    const ref =
+      result.ok && callId && !stopped ? run.projection.modelCalls[callId]?.responseRef : null;
+    const answer = ref ? this.store.getArtifactText(run.runId, ref) : null;
+    if (!ref || !answer?.trim()) {
+      const code = stopped ? 'TARGET_TERMINAL' : 'MODEL_UNAVAILABLE';
+      this.commit(
+        run,
+        tool.closing(null, { reason: stopped ? 'tool_cancelled' : 'tool_failed', code }),
+      );
+      return {
+        ok: false,
+        toolCallId,
+        error: {
+          code,
+          message: stopped
+            ? 'The consultation was stopped.'
+            : 'No answer was available from the advisor. Continue with the evidence you have.',
+        },
+      };
+    }
+    this.commit(run, tool.closing(ref));
+    return { ok: true, toolCallId, result: { answer, executionId } };
   }
 
   private countRepeatedCall(run: LiveRun, executionId: string, proposal: ToolProposal): number {
@@ -6074,7 +5463,6 @@ export class Coordinator {
     });
     this.publish(run, committedProjection);
     notifyObservers(this.observers, committedProjection, events, () => this.observerContext(run));
-    this.observeForAdvisors(run, events);
     for (const grant of minted) this.coverConversationApprovals(grant);
     return events;
   }
@@ -6995,12 +6383,21 @@ export class Coordinator {
       run.interruptions.set(input.executionId, settlement.interruption.kind);
     }
     const task = run.projection.tasks[input.taskId];
-    // An advisor submits nothing: it is done once the flow ended and it was told so.
-    const advisorDone =
-      input.assignment.kind === 'advisor' &&
+    const answerId = input.purpose === 'advisor' ? settlement.finalTextModelCallId : undefined;
+    const answer = answerId ? run.projection.modelCalls[answerId] : undefined;
+    const advisorDone = !!(
+      answer?.finished &&
+      !answer.failed &&
+      !answer.interrupted &&
+      answer.responseRef &&
+      answer.executionId === input.executionId &&
+      execution.modelCallIds.at(-1) === answerId &&
       settlement.outcome === 'succeeded' &&
-      run.advisors.state.done &&
-      !run.cancelRequested.has(input.executionId);
+      (!settlement.terminationMode || settlement.terminationMode === 'normal') &&
+      !run.cancelRequested.has(input.executionId) &&
+      this.store.getArtifactText(run.runId, answer.responseRef)?.trim()
+    );
+
     const checked =
       input.purpose === 'check' &&
       settlement.outcome === 'succeeded' &&
@@ -7022,9 +6419,7 @@ export class Coordinator {
       : !cancelled && settlement.outcome === 'succeeded' && !submitted
         ? input.assignment.kind === 'question'
           ? 'the responder finished without reply'
-          : input.assignment.kind === 'advisor'
-            ? 'the advisor finished before the request ended'
-            : 'the agent finished without a valid final answer'
+          : 'the agent finished without a valid final answer'
         : settlement.error;
     this.releaseSlots(run, input.executionId, settlement.terminationMode !== 'unconfirmed');
 
@@ -7035,9 +6430,7 @@ export class Coordinator {
         taskId: input.taskId,
         payload: {
           taskId: input.taskId,
-          completionEvidence: checked
-            ? 'registered check finished'
-            : 'advisor finished its reviews',
+          completionEvidence: checked ? 'registered check finished' : 'answered the consultation',
         },
       });
     drafts.push(
@@ -7363,9 +6756,6 @@ export class Coordinator {
   }
 
   private async finalizeOutput(run: LiveRun, versions: string[]) {
-    await this.boundary(run);
-    // The run does not end while a review is queued or running: advisors finish first.
-    if (!(await this.advisorsFinished(run))) return;
     await this.boundary(run);
     if (run.stop.aborted || TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
     await this.boundary(run);
@@ -8769,7 +8159,6 @@ export class Coordinator {
               directiveId: id,
               text: directive.text,
               origin: directive.origin,
-              ...(directive.advice ? { severity: directive.advice.severity } : {}),
               ...(attachments ? { attachments } : {}),
             },
           ];
@@ -9033,7 +8422,7 @@ export class Coordinator {
         [
           'ask_user',
           'update_plan',
-          'advise',
+          'ask_advisor',
           'report_claims',
           'read_batch',
           'code_graph',
@@ -9227,12 +8616,6 @@ export class Coordinator {
           toolCallId,
           error: { code: 'CAPABILITY_DENIED', message: 'native calls execute in their worker' },
         };
-      // A retransmitted `advise` call gets the receipt its first delivery recorded.
-      const replayed =
-        call?.ran && call.proposal.name === 'advise'
-          ? this.store.getCommand(run.runId, `advice_${toolCallId}`)
-          : null;
-      if (replayed) return adviceOutcome(this.currentReceipt(replayed), toolCallId);
       if (!call || call.ran || call.claimed) {
         return {
           ok: false,
@@ -9555,8 +8938,8 @@ export class Coordinator {
           return this.replyTool(run, input, call.proposal, tool);
         case 'read_artifact':
           return this.readTool(run, input, call.proposal, tool);
-        case 'advise':
-          return this.adviseTool(run, input, call.proposal, tool);
+        case 'ask_advisor':
+          return this.consult(run, input, call.proposal, tool);
       }
       const { drafts, result, extra } = this.toolDrafts(
         run,
@@ -9928,7 +9311,7 @@ export class Coordinator {
         run.projection.directiveOrder.flatMap((id) => {
           const d = run.projection.directives[id];
           return d?.targetExecutionId === executionId && d.status === 'queued'
-            ? [delivered(d, (id) => this.advisorName(run, id))]
+            ? [delivered(d)]
             : [];
         }),
       checkpointContext: async (raw, bytes) => {
@@ -10215,22 +9598,6 @@ export class Coordinator {
             await this.boundary(run, executionId);
           } while (!WORKING.has(run.projection.status));
           requireActive();
-          // An advisor asks the model only inside a review, and at most its cap per review. The
-          // cap counts the requests actually permitted, a retry too; a preparation sent back for
-          // a stale context and the advisor's own compaction do not count (features/advisor.md).
-          const advisorReview =
-            input.assignment.kind === 'advisor' ? run.advisors.state.review : undefined;
-          const counted = record?.purpose !== 'compaction';
-          if (input.assignment.kind === 'advisor') {
-            if (!advisorReview || advisorReview.ended)
-              throw new Error('the advisor has no review open for another model request');
-            if (counted && advisorReview.requests >= advisorReview.request.maxRequests) {
-              // The cap ends the review: the advisor is told so before its request is refused.
-              advisorReview.ended = true;
-              run.handles.get(executionId)?.endReview?.(advisorReview.request.reviewId);
-              throw new Error('the advisor has no review open for another model request');
-            }
-          }
           const view: ModelGateView = { projection: run.projection, limits: run.limits, input };
           const request = runGates(this.gates['model.request'], view);
           if (request.kind === 'refuse') this.refuseModelRequest(run, request);
@@ -10304,7 +9671,6 @@ export class Coordinator {
             this.releaseSlot(run);
             throw error;
           }
-          if (advisorReview && counted) advisorReview.requests += 1;
           // Corral sets no output cap of its own: the model's maximum, or the fallback estimate.
           const maxOutputTokens = input.model.maxOutputTokens ?? FALLBACK_OUTPUT_TOKENS;
           const contextSnapshotId = this.ids.next('context_snapshot');
@@ -10319,7 +9685,7 @@ export class Coordinator {
                 d.status === 'queued' &&
                 (!record || record.directiveIds.includes(d.directiveId)),
             )
-            .flatMap((d) => (d ? [delivered(d, (id) => this.advisorName(run, id))] : []));
+            .flatMap((d) => (d ? [delivered(d)] : []));
           const directiveIds = queued.map((d) => d.directiveId);
           const external = !!input.agent.externalAgentId;
           const claimReportOffered =
@@ -10673,18 +10039,9 @@ export class Coordinator {
             this.store.putArtifactText(run.runId, progressRef, observation.progressText);
           if (warningRef) this.store.putArtifactText(run.runId, warningRef, warning);
         });
-        // A review that used its requests ends here; the advisor asks for the next one.
-        const review = input.assignment.kind === 'advisor' ? run.advisors.state.review : undefined;
-        if (review && !review.ended && review.requests >= review.request.maxRequests) {
-          review.ended = true;
-          run.handles.get(executionId)?.endReview?.(review.request.reviewId);
-        }
         this.maybePaused(run);
       },
 
-      ...(input.assignment.kind === 'advisor'
-        ? { nextReview: () => this.nextReview(run, input) }
-        : {}),
       submitFinalAnswer: async (settlement) => {
         const callId = settlement.finalTextModelCallId;
         const call = callId ? run.projection.modelCalls[callId] : null;

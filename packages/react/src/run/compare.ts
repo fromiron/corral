@@ -115,18 +115,12 @@ export function runCheckLines(
 }
 
 function settings(snapshot: RunSnapshot) {
-  const { playbook, main } = snapshot;
-  const content = playbook?.content;
+  const { main } = snapshot;
   return {
-    playbook: playbook ?? null,
-    instructions: content?.instructions ?? '',
     prompt: main.prompt,
     criteria: snapshot.input.criteria,
-    checks: content?.checkIds ?? [],
-    independentReview: content?.independentReview ?? false,
-    userApproval: content?.userApproval ?? false,
-    maxContinuations: content?.maxContinuations ?? null,
-    parallelInvestigation: content?.parallelInvestigation ?? false,
+    checks: snapshot.checks?.checkIds ?? [],
+    independentReview: Boolean(snapshot.reviewer),
     model: main.modelProfile,
     reasoning: main.reasoning ?? null,
     other: {

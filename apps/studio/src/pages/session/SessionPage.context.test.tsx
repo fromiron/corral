@@ -74,7 +74,6 @@ vi.mock('../../workbench/session/ComposerActivity.tsx', () => ({
     </div>
   ),
 }));
-vi.mock('../../workbench/widgets/ComposerStats.tsx', () => ({ ComposerStats: () => null }));
 vi.mock('../../workbench/ImageAttachments.tsx', () => ({
   ImageAttachmentPicker: () => null,
   ImageAttachmentList: () => null,
@@ -340,9 +339,7 @@ it('queues a captured source with the draft images, consumes both, and starts th
   const sessionId = 'queue_capture';
   writeComposerDraft(sessionId, {
     text: 'Keep my typed request',
-    intent: 'queue',
-    target: null,
-    targetLabel: null,
+    queue: true,
     references: [],
     images: [image],
   });
@@ -425,42 +422,11 @@ it('retries an uncertain queued snapshot with the same command identity and incl
   expect(edited.commandId).not.toBe(first.commandId);
 });
 
-it('an explain draft from an earlier version is sent as a next request with its captured context', async () => {
-  const sessionId = 'context_explain';
-  writeComposerDraft(sessionId, {
-    text: 'Explain this capture',
-    intent: 'explain',
-    target: null,
-    targetLabel: null,
-    references: [],
-    attachments: [captured],
-  });
-  const f = await mount(
-    sessionId,
-    null,
-    [],
-    [{ ...active, runId: 'finished', sessionId, status: 'succeeded' }],
-  );
-  // A stored intent other than an instruction is not fixed on the draft: nothing blocks it.
-  expect(f.container.querySelector('[data-testid="intent-blocked"]')).toBeNull();
-  expect(readComposerDraft(sessionId)).toMatchObject({
-    text: 'Explain this capture',
-    attachments: [captured],
-  });
-  await f.click('Send');
-  expect(f.startRun).toHaveBeenCalledWith(
-    expect.objectContaining({ references: [captured], brief: 'Explain this capture' }),
-    expect.anything(),
-  );
-});
-
 it('leaves whole-run stop to the activity bar while composing a queued next request in the single input', async () => {
   const sessionId = 'stop_while_typing';
   writeComposerDraft(sessionId, {
     text: 'After this, summarize the result',
-    intent: 'queue',
-    target: null,
-    targetLabel: null,
+    queue: true,
     references: [],
   });
   const ownRun = { ...active, sessionId };
@@ -473,7 +439,7 @@ it('leaves whole-run stop to the activity bar while composing a queued next requ
   // nothing is written: beside a draft, Send stays and no second Stop or Cancel appears.
   const stops = [...f.container.querySelectorAll('button')].filter(
     (button) =>
-      button.textContent?.includes(messages.Reins.cancelRun) ||
+      button.textContent?.includes(messages.RunCommands.cancelRun) ||
       button.getAttribute('aria-label') === messages.Activity.stop,
   );
   expect(stops).toHaveLength(0);
@@ -535,9 +501,6 @@ it('removes a whole-file token without damaging its range or longer paths', asyn
   const sessionId = 'exact_file_reference';
   writeComposerDraft(sessionId, {
     text: 'Read @README.md @README.md:L1-L3 @README.mdx',
-    intent: 'next',
-    target: null,
-    targetLabel: null,
     references: [
       {
         id: 'file:readme',
@@ -593,9 +556,6 @@ it('removes one legacy same-name result while preserving the other exact draft r
   }));
   writeComposerDraft(sessionId, {
     text: 'Compare @"notes v1" @"notes v1"',
-    intent: 'next',
-    target: null,
-    targetLabel: null,
     references,
   });
   const f = await mount(sessionId, null);
@@ -615,9 +575,7 @@ it('tells nothing of another run in the composer while a newer run goes, and kee
   const previous = { ...current, runId: 'first', status: 'cancelled' as const };
   writeComposerDraft(sessionId, {
     text: 'Later request',
-    intent: 'queue',
-    target: null,
-    targetLabel: null,
+    queue: true,
     references: [],
   });
   const f = await mount(sessionId, current, [], [previous, current]);
@@ -626,78 +584,37 @@ it('tells nothing of another run in the composer while a newer run goes, and kee
   expect(f.container.querySelector('[data-testid="viewed-run-warning"]')).toBeNull();
   expect(f.container.textContent).not.toContain('Run #1');
   expect(f.container.textContent).not.toContain(messages.RunPage.viewActiveRun);
-  // A next request is picked for one send only, so the stored draft is not fixed to it: the
-  // send key joins the active run, never the one being viewed (composer-flow.md "합류 대상").
   expect(f.container.querySelector('[data-testid="composer-destination"]')?.textContent).toBe(
-    'Send to: Run #2 · Writer · Join',
+    messages.Composer.destination.queue,
   );
   expect(readComposerDraft(sessionId).text).toBe('Later request');
 });
 
-it('names the selected run and role for an instruction', async () => {
-  const sessionId = 'instruction_target';
-  const current = { ...active, runId: 'second', sessionId };
-  const f = await mount(
-    sessionId,
-    current,
-    [],
-    [{ ...current, runId: 'first', status: 'cancelled' }, current],
+it('keeps the same input and sends to the main worker with an investigator present', async () => {
+  const sessionId = 'main_receiver';
+  const current = { ...active, sessionId };
+  const f = await mount(sessionId, current, [], [current]);
+  const box = f.container.querySelector('textarea');
+  expect(box).toBeTruthy();
+  expect(f.container.querySelector('[data-slot="composer-target"]')).toBeNull();
+  await type(f.container, 'Review again');
+  expect(f.container.querySelector('textarea')).toBe(box);
+  await f.click('Send');
+  expect(f.transport.sendCommand).toHaveBeenCalledWith(
+    expect.objectContaining({
+      runId: current.runId,
+      payload: expect.objectContaining({ targetExecutionId: 'execution' }),
+    }),
   );
-  // While a run goes, Send joins the execution writing the answer (composer-flow.md "전송"):
-  // no send mode to choose first.
-  expect(f.container.querySelector('[data-testid="composer-destination"]')?.textContent).toBe(
-    'Send to: Run #2 · Writer · Join',
-  );
-  expect(f.container.querySelector('[data-slot="composer-target"]')?.textContent).toContain(
-    'Join · Writer',
-  );
-  expect(
-    [...f.container.querySelectorAll('button')].some(
-      (node) => node.getAttribute('aria-label') === messages.Sessions.intentLabel,
-    ),
-  ).toBe(false);
 });
 
-it('keeps one plan and the same draft input when explicitly choosing the target', async () => {
-  const sessionId = 'compact_instruction';
-  writeComposerDraft(sessionId, {
-    text: 'Keep this request',
-    intent: 'queue',
-    target: null,
-    targetLabel: null,
-    references: [],
-  });
-  const f = await mount(sessionId, { ...active, sessionId });
-  const input = f.container.querySelector('textarea');
-  expect(input).not.toBeNull();
-  input?.focus();
-  input?.setSelectionRange(3, 8);
-  await chooseTarget(f.container, 'Writer');
-  expect(f.container.querySelector('textarea')).toBe(input);
-  expect(input?.value).toBe('Keep this request');
-  expect([input?.selectionStart, input?.selectionEnd]).toEqual([3, 8]);
-  expect(f.container.querySelectorAll('[data-testid="composer-plan-fixture"]')).toHaveLength(1);
-  expect(f.container.querySelector('[data-slot="agent-steering-activity"]')).toBeNull();
-  expect(f.container.textContent).not.toContain(messages.Reins.noHistory);
-  expect(f.container.textContent).not.toContain(messages.Reins.deliveredNote);
-  expect(f.container.querySelector('[data-testid="composer-destination"]')?.textContent).toContain(
-    'Writer · Join',
-  );
-  // Picked with text in the box, the target is fixed on the draft.
-  expect(readComposerDraft(sessionId)).toMatchObject({ intent: 'steer', target: 'execution' });
-});
-
-/** Picks the instruction's target in the tool line's target menu. */
-async function chooseTarget(container: HTMLElement, name: string) {
-  const trigger = container.querySelector<HTMLButtonElement>('[data-slot="composer-target"]');
-  expect(trigger).not.toBeNull();
-  await act(async () => trigger?.click());
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((node) =>
-    node.textContent?.includes(name),
-  );
-  expect(item, document.body.textContent ?? '').toBeDefined();
-  await act(async () => item?.click());
-}
+const destination = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>('[data-testid="composer-destination"]');
+const describedBy = (container: HTMLElement) =>
+  (
+    container.querySelector('textarea[aria-label="Request"]')?.getAttribute('aria-describedby') ??
+    ''
+  ).split(' ');
 
 it.each(['cancelled', 'interrupted', 'failed'] as const)(
   'retries a %s request as a new entry without consuming the current draft or old entry',
@@ -705,9 +622,6 @@ it.each(['cancelled', 'interrupted', 'failed'] as const)(
     const sessionId = `retry_${status}`;
     writeComposerDraft(sessionId, {
       text: 'Keep this next draft',
-      intent: 'next',
-      target: null,
-      targetLabel: null,
       references: [],
       images: [image],
     });
@@ -788,9 +702,6 @@ it('resend cannot overwrite the receipt of an unrelated request whose answer was
   const sessionId = 'retry_uncertain';
   writeComposerDraft(sessionId, {
     text: 'Uncertain current request',
-    intent: 'next',
-    target: null,
-    targetLabel: null,
     references: [],
   });
   const f = await mount(
@@ -859,9 +770,7 @@ it.each(['retry', 'queue'] as const)(
     const sessionId = `stale_steer_${path}`;
     const draft = {
       text: 'Keep this  unsent instruction',
-      intent: 'steer' as const,
-      target: 'execution',
-      targetLabel: 'Writer',
+      steering: { runId: 'active', executionId: 'execution' },
       references: [],
       images: [image],
     };
@@ -900,9 +809,7 @@ it('still blocks a saved request when its selected live model is disconnected', 
   const sessionId = 'saved_request_disconnected';
   writeComposerDraft(sessionId, {
     text: 'Unrelated stale instruction',
-    intent: 'steer',
-    target: 'ended',
-    targetLabel: 'Writer',
+    steering: { runId: 'active', executionId: 'ended' },
     references: [],
   });
   const queued = queuedEntry(captured);
@@ -974,9 +881,6 @@ it('explicitly attaches a selected project material version and records that sna
   });
   writeComposerDraft('material_request', {
     text: 'Review my code',
-    intent: 'next',
-    target: null,
-    targetLabel: null,
     references: [],
   });
   const f = await mount('material_request', null);
@@ -1041,9 +945,6 @@ it('ignores completion from a dismissed picker while its replacement is still lo
   const id = 'cancelled_material';
   writeComposerDraft(id, {
     text: 'Keep my request',
-    intent: 'next',
-    target: null,
-    targetLabel: null,
     references: [],
   });
   const f = await mount(id, null);
@@ -1075,9 +976,7 @@ it('browsing an older run does not change the active instruction destination', a
   const previous = { ...current, runId: 'first', status: 'cancelled' as const };
   writeComposerDraft(sessionId, {
     text: 'Check edge cases',
-    intent: 'steer',
-    target: 'execution',
-    targetLabel: 'Writer',
+    steering: { runId: 'second', executionId: 'execution' },
     references: [],
   });
   const f = await mount(sessionId, current, [], [previous, current]);
@@ -1085,7 +984,7 @@ it('browsing an older run does not change the active instruction destination', a
   expect(f.runFor).toHaveBeenCalledWith('second');
   expect(f.runFor).not.toHaveBeenCalledWith('first');
   expect(f.container.querySelector('[data-testid="composer-destination"]')?.textContent).toContain(
-    'Run #2',
+    messages.Composer.activeMessage,
   );
   await f.click('Send');
   expect(f.transport.sendCommand).toHaveBeenCalledWith(
@@ -1151,40 +1050,6 @@ it('removing a queued request records that the person removed it', async () => {
   });
 });
 
-it('describes the available shortcuts without requiring a send mode first', async () => {
-  const keys = (container: HTMLElement) =>
-    container.querySelector('[data-slot="composer-keys"]')?.textContent ?? '';
-  const sessionId = 'idle_intent';
-  const finished = { ...active, runId: 'finished', sessionId, status: 'succeeded' as const };
-  const f = await mount(sessionId, null, [], [finished]);
-  const line = f.container.querySelector('[data-slot="composer-notes"]');
-  // Idle, Send starts a new request: the status line names nothing, and no key line repeats
-  // what Send's own name says.
-  expect(line?.textContent).not.toContain(messages.Sessions.intent.next);
-  expect(f.container.querySelector('[data-slot="composer-keys"]')).toBeNull();
-  expect(f.container.querySelector('[data-slot="composer-target"]')).toBeNull();
-  // A running target: the keys join, interrupt and queue, and the target is named.
-  const running = await mount('two_modes', { ...active, sessionId: 'two_modes' });
-  for (const kind of ['join', 'interrupt', 'queue'] as const)
-    expect(keys(running.container)).toContain(messages.Composer.keyHint[kind]);
-  expect(running.container.querySelector('[data-slot="composer-target"]')).not.toBeNull();
-  for (const node of [f.container, running.container])
-    expect(
-      [...node.querySelectorAll('button')].some(
-        (button) => button.getAttribute('aria-label') === messages.Sessions.intentLabel,
-      ),
-    ).toBe(false);
-});
-
-const destination = (container: HTMLElement) =>
-  container.querySelector<HTMLElement>('[data-testid="composer-destination"]');
-const describedBy = (container: HTMLElement) =>
-  (
-    container
-      .querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]')
-      ?.getAttribute('aria-describedby') ?? ''
-  ).split(' ');
-
 it('a new run in this session has no visible destination line; the input describes it', async () => {
   const sessionId = 'quiet_destination';
   const finished = { ...active, runId: 'finished', sessionId, status: 'succeeded' as const };
@@ -1196,39 +1061,26 @@ it('a new run in this session has no visible destination line; the input describ
   expect(describedBy(f.container)).toContain(line?.id);
 });
 
-it('an instruction destination is said by the target on the tool line and describes the input', async () => {
+it('describes the receiver on the input without a target menu', async () => {
   const sessionId = 'shown_destination_steer';
   const current = { ...active, sessionId };
   writeComposerDraft(sessionId, {
     text: 'Later',
-    intent: 'steer',
-    target: 'execution',
-    targetLabel: 'Writer',
+    steering: { runId: 'active', executionId: 'execution' },
     references: [],
   });
   const f = await mount(sessionId, current, [], [current]);
-  const line = destination(f.container);
-  const input = f.container.querySelector('textarea[aria-label="Request"]');
-  expect(line?.textContent).toContain('Join');
-  // The name is shown once, on the target; the line only describes the input.
-  expect(line?.classList.contains('sr-only')).toBe(true);
-  expect(input).not.toBeNull();
-  expect(f.container.querySelector('[data-slot="composer-target"]')?.textContent).toContain(
-    'Writer',
-  );
-  expect(describedBy(f.container)).toContain(line?.id);
+  expect(describedBy(f.container)).toContain(destination(f.container)?.id);
+  expect(f.container.querySelector('[data-slot="composer-target"]')).toBeNull();
+  expect(destination(f.container)?.textContent).toContain(messages.Composer.activeMessage);
 });
-
 it('a next request that will wait is said by the input description only', async () => {
-  // A run goes and nothing in it takes an instruction: every key queues.
   fixture.executionStatus = 'succeeded';
   const sessionId = 'quiet_destination_queue';
   const current = { ...active, sessionId };
   writeComposerDraft(sessionId, {
     text: 'Later',
-    intent: 'queue',
-    target: null,
-    targetLabel: null,
+    queue: true,
     references: [],
   });
   const f = await mount(sessionId, current, [], [current]);
@@ -1245,20 +1097,17 @@ it('an instruction whose target ended shows that it cannot be delivered', async 
   const sessionId = 'unavailable_destination';
   writeComposerDraft(sessionId, {
     text: 'Too late',
-    intent: 'steer',
-    target: 'execution',
-    targetLabel: 'Writer',
+    steering: { runId: 'active', executionId: 'execution' },
+
     references: [],
   });
   const ended = { ...active, runId: 'ended', sessionId, status: 'cancelled' as const };
   const f = await mount(sessionId, null, [], [ended]);
   const line = destination(f.container);
-  expect(line?.textContent).toContain('target unavailable');
+  expect(line?.textContent).toBe(messages.Composer.joinTargetChanged);
   expect(describedBy(f.container)).toContain(line?.id);
   // The blocked instruction is said once, where it can be sent another way.
-  expect(f.container.querySelector('[data-testid="intent-blocked"]')?.textContent).toContain(
-    messages.Composer.blocked.run,
-  );
+  expect(f.container.textContent).toContain(messages.Composer.sendJoinAsNew);
 });
 
 /** Types into the request box as a person does. */
@@ -1280,7 +1129,7 @@ it('keeps an implicit Join draft when its run ends until a new request is chosen
   const f = await mount(sessionId, ownRun, [], [ownRun]);
   const draft = 'Draft for this run';
   await type(f.container, draft);
-  expect(destination(f.container)?.textContent).toBe('Send to: Run #1 · Writer · Join');
+  expect(destination(f.container)?.textContent).toBe(messages.Composer.activeMessage);
 
   await f.render(null, []);
   const box = f.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]');
@@ -1318,7 +1167,7 @@ it('a draft typed while idle and sent after a run started joins that run', async
   expect(f.transport.sendCommand).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'steer',
-      payload: expect.objectContaining({ text: 'Then check the docs', delivery: 'next_request' }),
+      payload: expect.objectContaining({ text: 'Then check the docs', delivery: 'interrupt' }),
     }),
   );
 });
@@ -1340,50 +1189,33 @@ it('an instruction typed for a run that then ends stays blocked, and its draft i
   const sessionId = 'instruction_run_ended';
   const ownRun = { ...active, sessionId };
   const f = await mount(sessionId, ownRun, [], [ownRun]);
-  await chooseTarget(f.container, 'Writer');
   await type(f.container, 'Use shorter sentences');
   await f.render(null, []);
-  expect(f.container.querySelector('[data-testid="intent-blocked"]')?.textContent).toContain(
-    messages.Composer.blocked.run,
-  );
+  expect(f.container.textContent).toContain(messages.Composer.joinTargetChanged);
   const send = f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
   expect(send?.disabled).toBe(true);
   expect(f.container.querySelector('textarea')?.value).toBe('Use shorter sentences');
   expect(readComposerDraft(sessionId)).toMatchObject({
     text: 'Use shorter sentences',
-    intent: 'steer',
-    target: 'execution',
+    steering: { runId: 'active', executionId: 'execution' },
   });
   expect(f.transport.sendCommand).not.toHaveBeenCalled();
   expect(f.startRun).not.toHaveBeenCalled();
 });
 
-it.each(['next', 'queue'] as const)(
-  'nothing but the session totals sits under the input (%s)',
-  async (intent) => {
-    const sessionId = `quiet_footer_${intent}`;
-    const finished = { ...active, runId: 'finished', sessionId, status: 'succeeded' as const };
-    const current = { ...active, sessionId };
-    const f =
-      intent === 'next'
-        ? await mount(sessionId, null, [], [finished])
-        : await mount(sessionId, current, [], [finished, current]);
-    await act(async () => {});
-    const footer = f.container.querySelector<HTMLElement>('[data-testid="composer-footer"]');
-    expect(footer).not.toBeNull();
-    const text = footer?.textContent ?? '';
-    for (const sentence of [
-      'Continues this conversation',
-      messages.Sessions.intentHint.queue,
-      messages.Sessions.intentHint.steer,
-      messages.Sessions.modeLive,
-    ])
-      expect(text).not.toContain(sentence);
-    expect(footer?.querySelector('[data-testid="pre-run"]')).toBeNull();
-    // The footer holds the totals alone.
-    expect(text).toBe(footer?.querySelector('[data-testid="composer-stats"]')?.textContent ?? '');
-  },
-);
+it.each(['next', 'queue'] as const)('keeps the area below the input clear (%s)', async (intent) => {
+  const sessionId = `quiet_footer_${intent}`;
+  const finished = { ...active, runId: 'finished', sessionId, status: 'succeeded' as const };
+  const current = { ...active, sessionId };
+  const f =
+    intent === 'next'
+      ? await mount(sessionId, null, [], [finished])
+      : await mount(sessionId, current, [], [finished, current]);
+  await act(async () => {});
+  const footer = f.container.querySelector<HTMLElement>('[data-testid="composer-footer"]');
+  expect(footer).toBeNull();
+  expect(f.container.querySelector('[data-testid="session-stats"]')).toBeNull();
+});
 
 // workbench.md: the header's connection word alone says the runs are simulated; the totals
 // under the input do not say it again.
@@ -1413,9 +1245,7 @@ it.each(['next', 'queue'] as const)(
     const criterion = 'The build passes without warnings';
     writeComposerDraft(sessionId, {
       text: 'Fix the build',
-      intent,
-      target: null,
-      targetLabel: null,
+      ...(intent === 'queue' ? { queue: true as const } : {}),
       references: [],
     });
     const f =

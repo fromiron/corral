@@ -475,7 +475,7 @@ it('baselines every successful global inbox read and filters all additions befor
     await poll([item('blurred')]);
     expect(fixture.desktop.notify).toHaveBeenCalledTimes(2);
     expect(messages).toHaveLength(2);
-    fixture.href = '/library/playbooks';
+    fixture.href = '/library/skills';
     const terminal = {
       ...item(''),
       kind: 'uncertain_terminal' as const,

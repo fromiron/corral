@@ -158,7 +158,7 @@ it('a display prefix keeps its observed metadata without restoring retired or fu
       <RunDisplayProvider snapshot={snapshot}>
         <RunCanvas session={session} selectedNodeId={null} onSelectNode={() => {}} />
         <section data-testid="tree">
-          <ExecutionTree session={session} onSteer={() => {}} />
+          <ExecutionTree session={session} onInspect={() => {}} />
         </section>
         <ExecutionTranscript session={session} executionId="exec_past" />
         <RunResults session={session} selectedId={null} onSelect={() => {}} />
@@ -238,11 +238,11 @@ it('a card drawn from the past says its state without claiming the present targe
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <section data-testid="past">
         <RunDisplayProvider snapshot={snapshot}>
-          <ExecutionTree session={session} onSteer={() => {}} />
+          <ExecutionTree session={session} onInspect={() => {}} />
         </RunDisplayProvider>
       </section>
       <section data-testid="now">
-        <ExecutionTree session={session} onSteer={() => {}} />
+        <ExecutionTree session={session} onInspect={() => {}} />
       </section>
     </IntlProvider>,
   );

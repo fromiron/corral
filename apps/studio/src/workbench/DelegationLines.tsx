@@ -1,15 +1,8 @@
 import type { DelegationOrigin, SubSessionRequest } from '@corral/contracts';
 import type { RunProjection, WorkSession } from '@corral/core';
-import {
-  cancelledByPerson,
-  executionCancellable,
-  executionViewPresence,
-  type RunSessionStore,
-  runDelegations,
-} from '@corral/react';
+import { cancelledByPerson, executionViewPresence, runDelegations } from '@corral/react';
 import {
   Button,
-  CancelExecutionButton,
   cn,
   FailureNotice,
   focusRing,
@@ -48,13 +41,11 @@ export function DelegationLines({
   runId,
   sessionId,
   label,
-  session,
 }: {
   projection: RunProjection;
   runId: string;
   sessionId: string;
   label: (purpose: string, recorded?: string) => string;
-  session?: RunSessionStore | null;
 }) {
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
@@ -195,15 +186,6 @@ export function DelegationLines({
               <span data-delegation-state className="shrink-0 text-caption text-muted-foreground">
                 {tp(presence.labelKey)}
               </span>
-            ) : null}
-            {session && execution && executionCancellable(projection, execution.executionId) ? (
-              <CancelExecutionButton
-                icon
-                session={session}
-                executionId={execution.executionId}
-                name={task}
-                className={cn('size-6 shrink-0', REVEALED)}
-              />
             ) : null}
             {canOpen &&
             execution &&

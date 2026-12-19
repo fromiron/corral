@@ -1,6 +1,5 @@
-import { type ExecutionStatus, type RunEvent, TransientInterruption } from '@corral/contracts';
+import { type RunEvent, TransientInterruption } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
-import { executionWatching } from '../run/presence.ts';
 
 // Words for run facts (roadmap UX-A4). Event types and reason codes stay visible where they are
 // precise (Timeline detail, filters); everywhere a person reads, they read a sentence.
@@ -20,12 +19,8 @@ const AUTHORIZED = {
   mode: 'allowedByMode',
 } as const;
 
-/** What the record knows beyond the event: who made a directive, which executions advise. */
 export interface EventContext {
-  /** The person or an advisor's advice. */
-  directiveOrigin?: (directiveId: string) => 'user' | 'advice' | 'corral' | undefined;
-  /** Whether an execution is an advisor's. */
-  advisor?: (executionId: string) => boolean;
+  directiveOrigin?: (directiveId: string) => 'user' | 'corral' | undefined;
 }
 
 /** Message key and values for an event, or null when there is no sentence for it. */
@@ -33,20 +28,14 @@ export function describeEvent(
   event: RunEvent,
   labelOf: (executionId: string | undefined) => string,
   nodeLabel: (purpose: string, recorded?: string) => string,
-  { directiveOrigin = () => undefined, advisor = () => false }: EventContext = {},
+  { directiveOrigin = () => undefined }: EventContext = {},
 ): Described {
   const p = event.payload as Record<string, unknown>;
   const actor = labelOf(str(p.executionId) || event.executionId);
   const of = (key: string, values: Values = {}): Described => ({ key, values });
-  // An advice's directive is not the person's instruction (features/advisor.md).
   const origin = directiveOrigin(str(p.directiveId));
   const directive = (key: string, values: Values = {}) =>
-    of(
-      origin === 'advice' || origin === 'corral'
-        ? `${origin}${key[0]?.toUpperCase()}${key.slice(1)}`
-        : key,
-      values,
-    );
+    of(origin === 'corral' ? `${origin}${key[0]?.toUpperCase()}${key.slice(1)}` : key, values);
   switch (event.type) {
     case 'run.started':
       return of(p.mode === 'live' ? 'runStartedLive' : 'runStartedMock');
@@ -57,13 +46,7 @@ export function describeEvent(
     case 'execution.created':
       return of('executionCreated', { node: actor || nodeLabel(str(p.purpose), str(p.name)) });
     case 'execution.state_changed': {
-      // An advisor resting between reviews watches (presence), not waits for an answer.
-      const executionId = str(p.executionId) || (event.executionId ?? '');
-      const watching = executionWatching({
-        status: p.to as ExecutionStatus,
-        purpose: advisor(executionId) ? 'advisor' : 'main',
-      });
-      return of('executionState', { node: actor, to: watching ? 'watching' : str(p.to) });
+      return of('executionState', { node: actor, to: str(p.to) });
     }
     case 'execution.settled':
       return of('executionSettled', { node: actor, outcome: str(p.outcome) });
@@ -100,16 +83,9 @@ export function describeEvent(
         ? of('approvalClosed')
         : of('approvalResolved', { decision: str(p.decision) });
     case 'directive.accepted':
-      return of(
-        p.origin === 'corral'
-          ? 'corralDirectiveAccepted'
-          : p.origin === 'advice'
-            ? 'adviceDirectiveAccepted'
-            : 'directiveAccepted',
-        {
-          node: labelOf(str(p.targetExecutionId)),
-        },
-      );
+      return of(p.origin === 'corral' ? 'corralDirectiveAccepted' : 'directiveAccepted', {
+        node: labelOf(str(p.targetExecutionId)),
+      });
     case 'directive.attached':
       return directive('directiveAttached');
     case 'directive.dispatched':
@@ -160,21 +136,6 @@ export function describeEvent(
       return of(p.reason === 'revoked' ? 'previewControlEnded' : 'previewControlReturned');
     case 'output.finalized':
       return of('outputFinalized');
-    // A relation from the advisor to its target; delivery says how it goes, not that it was
-    // followed. A dropped advice names its gatekeeper reason and no relation.
-    case 'advice.admitted':
-      return of('adviceAdmitted', {
-        advisor: labelOf(str(p.observerExecutionId)),
-        node: labelOf(str(p.targetExecutionId)),
-        severity: str(p.severity),
-        delivery: str(p.delivery),
-      });
-    case 'advice.suppressed':
-      return of('adviceSuppressed', {
-        advisor: labelOf(str(p.observerExecutionId)),
-        severity: str(p.severity),
-        reason: str(p.reason),
-      });
     default:
       return null;
   }

@@ -1,14 +1,12 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { requestBox, startSession } from './workbench.ts';
+import { newConversation, requestBox } from './workbench.ts';
 
 // Work sessions and input intents in the in-browser runtime.
 
 async function openSession(page: Page, delay: number) {
   await page.goto(`/?delay=${delay}`);
-  await startSession(page, 'Compare two databases');
-  await expect(
-    page.getByRole('heading', { level: 2, name: 'Compare two databases' }),
-  ).toBeVisible();
+  await newConversation(page);
+  await expect(requestBox(page)).toBeVisible();
 }
 
 const box = requestBox;
@@ -21,7 +19,7 @@ const cards = (page: Page) => page.locator('article[data-testid^="entry-"]');
  */
 const status = (card: Locator, name: string) =>
   card
-    .getByRole('region', { name: /^Run #\d+$/ })
+    .getByRole('region', { name: 'Assistant reply' })
     .locator('[data-presence-label^="run:"]')
     .filter({ hasText: new RegExp(`^${name}$`) });
 
@@ -81,9 +79,10 @@ test('while a run works, a request waits in the queue until a person starts it',
   await expect(cards(page)).toHaveCount(1);
   // Busy: Send joins the run (composer-flow.md "전송"); Alt+Enter sends a next request, which
   // waits behind it.
-  await expect(box(page)).toHaveAccessibleDescription(/^Send to: Run #1 · .+ · Join$/);
-  await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+  await expect(box(page)).toHaveAccessibleDescription('Message the agent working on this request');
+
   await box(page).fill('Then summarise it');
+  await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
   await box(page).press('Alt+Enter');
   const queue = page.getByRole('region', { name: 'Queued requests' });
   await expect(queue).toContainText('Then summarise it');

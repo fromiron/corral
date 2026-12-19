@@ -1,10 +1,4 @@
-import {
-  newConversation,
-  openConversationDetails,
-  openLibrary,
-  openProject,
-  requestBox,
-} from '../workbench.ts';
+import { newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 for (const lost of ['before', 'after', 'after-reload'] as const) {
@@ -147,7 +141,7 @@ test.describe('ordinary chat entry', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test('a fresh project starts a conversation with no pinned playbook', async ({
+  test('a fresh project opens an empty conversation without a setup step', async ({
     page,
     corral,
   }) => {
@@ -157,14 +151,13 @@ test.describe('ordinary chat entry', () => {
       'true',
     );
     await expect(page.getByTestId('step-corral')).toHaveCount(0);
-    await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Purpose', exact: true })).toBeHidden();
     await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const sessionId = new URL(page.url()).pathname.split('/').at(-1);
     expect(corral.server.coordinator.listRuns()).toHaveLength(0);
     const session = await page.request.get(`${corral.server.url}/api/v1/sessions/${sessionId}`);
-    expect((await session.json()).playbook ?? null).toBeNull();
+    expect((await session.json()).entries).toEqual([]);
 
     corral.fake?.answerWith('Here is your answer.');
     await requestBox(page).fill('Answer my first question.');
@@ -259,37 +252,6 @@ test('a late first request creation cannot redirect or dispatch after the user s
   expect(corral.errors).toEqual([]);
 });
 
-test('a playbook can start a separate conversation without consuming a project draft', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/');
-  const details = await openConversationDetails(page);
-  await details
-    .getByRole('textbox', { name: 'Purpose', exact: true })
-    .fill('Keep the optional purpose.');
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
-  await openLibrary(page, 'Playbooks');
-  await page.reload();
-  await expect(page.getByRole('tab', { name: 'Playbooks' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }).click();
-  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
-  await expect(requestBox(page)).toHaveValue('');
-  await openProject(page, 'My project');
-  await openConversationDetails(page);
-  await expect(details.getByLabel('Purpose')).toHaveValue('Keep the optional purpose.');
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-  await expect(requestBox(page)).toHaveValue('Keep the optional purpose.');
-  await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
-  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
-  expect(corral.errors).toEqual([]);
-});
-
 test.describe('model readiness guidance', () => {
   test.use({ live: true, compatibleEndpoint: true });
 
@@ -308,16 +270,13 @@ test.describe('model readiness guidance', () => {
   });
 });
 
-test('a direct playbook library link still lets the user return to conversations', async ({
+test('a direct skill library link still lets the user return to conversations', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
-  await page.goto(`${corral.server.url}/library/playbooks?project=default`);
-  await expect(page.getByRole('tab', { name: 'Playbooks' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await page.goto(`${corral.server.url}/library/skills?project=default`);
+  await expect(page.getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true');
   // Back returns to the work screen before it.
   await page.goBack();
   await expect(page).toHaveURL(/\/projects\/default$/);

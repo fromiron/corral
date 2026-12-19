@@ -31,8 +31,6 @@ export interface TargetLabels {
 
 export const targetKey = (target: ProposalTarget) => {
   switch (target.kind) {
-    case 'playbook':
-      return `playbook:${target.location.key}:${target.id}`;
     case 'worktree':
     case 'shared_config':
       return `${target.kind}:${target.path}`;

@@ -26,14 +26,14 @@ describe('prepared execution', () => {
     expect(StartRunRequest.parse(request)).toEqual(request);
     const reviewed = {
       ...request,
-      advisor: { ...main, allowedCollaborationTools: ['advise'] },
-      advisorReview: { interval: 1, maxRequestsPerReview: 2 },
+      main: { ...main, allowedCollaborationTools: ['ask_user', 'ask_advisor'] },
+      advisor: { ...main, allowedCollaborationTools: ['read_artifact'] },
     };
     expect(StartRunRequest.parse(reviewed)).toEqual(reviewed);
     expect(
       StartRunRequest.safeParse({
         ...reviewed,
-        advisorReview: { interval: 1, maxRequestsPerReview: 65 },
+        advisorReview: { interval: 1, maxRequestsPerReview: 2 },
       }).success,
     ).toBe(false);
     for (const change of [

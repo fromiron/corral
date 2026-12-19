@@ -1,4 +1,4 @@
-import { newConversation, requestBox, selectPlaybook } from '../workbench.ts';
+import { newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('conversation smoke', () => {
@@ -16,26 +16,28 @@ test.describe('conversation smoke', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test('a playbook applies to one request and stays on its record', async ({ page, corral }) => {
+  test('a plan belongs to just one message and remains visible after reload', async ({
+    page,
+    corral,
+  }) => {
     await corral.open('/');
     await newConversation(page);
-    await selectPlaybook(page, 'Fix a bug');
-    await expect(page.getByTestId('playbook-selection')).toContainText('This request');
-    corral.fake?.answerWith('Fixed the issue.');
-    await requestBox(page).fill('Fix the smoke issue.');
+    corral.fake?.answerWith('First, reproduce the issue.');
+    await requestBox(page).fill('/plan Fix the smoke issue.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const entries = page.getByTestId('chat-timeline');
-    await expect(entries).toContainText('Fixed the issue.');
-    await expect(entries.getByTestId('entry-playbook')).toContainText('Fix a bug');
-    await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
+    await expect(entries).toContainText('First, reproduce the issue.');
+    await expect(entries.getByText('Plan', { exact: true })).toBeVisible();
+    await expect(entries).not.toContainText('/plan Fix');
+    await expect(entries).toContainText('Fix the smoke issue.');
     corral.fake?.answerWith('Here is the summary.');
     await requestBox(page).fill('Summarize the result.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(entries).toContainText('Here is the summary.');
     await page.reload();
     await expect(entries).toContainText('Here is the summary.');
-    await expect(entries.getByTestId('entry-playbook')).toHaveCount(1);
-    await expect(entries.getByTestId('entry-playbook')).toContainText('Fix a bug');
+    await expect(entries.getByText('Plan', { exact: true })).toHaveCount(1);
+    await expect(entries.getByText('Plan', { exact: true })).toBeVisible();
     expect(corral.errors).toEqual([]);
   });
 });

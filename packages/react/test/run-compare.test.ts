@@ -1,4 +1,4 @@
-import { BUILTIN_PLAYBOOKS, type RunEvent, type RunResultBundle } from '@corral/contracts';
+import type { RunEvent, RunResultBundle } from '@corral/contracts';
 import { applyEvent, emptyProjection } from '@corral/core';
 import { runSnapshot } from '@corral/testkit';
 import { createTranslator } from 'use-intl';
@@ -182,26 +182,25 @@ it('gives a run only the verdicts recorded on the contents it ended with', () =>
   ]);
 });
 
-it('compares pinned playbook instructions and completion conditions while ignoring per-run IDs', () => {
-  const content = BUILTIN_PLAYBOOKS[0];
-  if (!content) throw new Error('expected a builtin playbook');
-  const before = runSnapshot({
-    playbook: { scope: 'builtin' as const, id: content.id, hash: 'a'.repeat(64), content },
-  });
-  const after = structuredClone(before);
+it('compares checks and model settings independent of per-run IDs', () => {
+  const before = runSnapshot();
+  const after: import('@corral/core').RunSnapshot = structuredClone(before);
   after.requestId = 'other_request';
   after.input.brief = 'Review a different request.';
   after.criteriaVersionId = 'new_criteria';
   after.startedAt = '2026-10-16T00:00:30.000Z';
   expect(snapshotDifferences(before, after)).toEqual([]);
-  after.playbook.hash = 'b'.repeat(64);
-  after.playbook.content.instructions = 'Write it under docs/.';
-  after.playbook.content.checkIds.push('lint');
+  after.checks = {
+    projectId: 'project',
+    revision: 2,
+    hash: 'a'.repeat(64),
+    checkIds: ['lint'],
+    mcpServerIds: [],
+    lspServerIds: [],
+  };
   after.main.modelProfile = 'model-b';
   after.main.reasoning = { mode: 'provider_default' };
   expect(snapshotDifferences(before, after)).toEqual([
-    { field: 'playbook', before: before.playbook, after: after.playbook },
-    { field: 'instructions', before: content.instructions, after: 'Write it under docs/.' },
     { field: 'checks', before: [], after: ['lint'] },
     { field: 'model', before: 'model-a', after: 'model-b' },
     { field: 'reasoning', before: null, after: { mode: 'provider_default' } },

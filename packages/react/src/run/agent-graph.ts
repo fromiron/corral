@@ -1,6 +1,5 @@
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { executionWatching } from './presence.ts';
 import { currentAttempts, type NodeRunSummary, taskRunSummary } from './selectors.ts';
 
 export interface RunAgentGraphNode {
@@ -9,8 +8,6 @@ export interface RunAgentGraphNode {
   executionIds: string[];
   summary: NodeRunSummary;
   lead: boolean;
-  /** An advisor resting between reviews (presence `watching`), not waiting for an answer. */
-  watching?: true;
   /** The advisor a conversation's session setting added: the screen calls it "advisor". */
   sessionAdvisor?: true;
 }
@@ -56,7 +53,6 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
         label: projection.tasks[id]?.label || first.name,
         executionIds: instances.map((execution) => execution.executionId),
         summary: taskRunSummary(projection, instances),
-        ...(executionWatching(instances.at(-1)) ? { watching: true as const } : {}),
         ...(first.purpose === 'advisor' ? { sessionAdvisor: true as const } : {}),
         lead: instances.some(
           (execution) =>
@@ -68,12 +64,9 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
     }
     return id;
   };
-  // An advisor appears only once it has given an advice (execution-monitor.md).
-  const advice = Object.values(projection.advice ?? {});
-  const advised = new Set(advice.map((value) => value.observerExecutionId));
   const agent = (executionId: string): string | null => {
     const execution = projection.executions[executionId];
-    if (!execution || (execution.purpose === 'advisor' && !advised.has(executionId))) return null;
+    if (!execution) return null;
     return addNode(execution.taskId);
   };
   for (const execution of executions) agent(execution.executionId);
@@ -134,11 +127,11 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
     if (
       !execution.parentExecutionId ||
       responders.has(execution.taskId) ||
-      execution.purpose !== 'inspect'
+      (execution.purpose !== 'inspect' && execution.purpose !== 'advisor')
     )
       continue;
     add(
-      'delegate',
+      execution.purpose === 'advisor' ? 'advice' : 'delegate',
       agent(execution.parentExecutionId),
       agent(execution.executionId),
       execution.taskId,
@@ -212,15 +205,5 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
   for (const call of Object.values(projection.modelCalls))
     for (const versionId of call.inputArtifactVersionIds)
       delivery('input', call.executionId, versionId, !call.finished);
-  // An advice has no progress of its own: it was given, and the target decides what to do.
-  for (const value of advice)
-    add(
-      'advice',
-      agent(value.observerExecutionId),
-      agent(value.targetExecutionId),
-      value.adviceId,
-      false,
-      [value.observerExecutionId, value.targetExecutionId],
-    );
   return { nodes: [...nodes.values()], relations: [...relations.values()] };
 }

@@ -35,7 +35,6 @@ import {
 } from '@corral/contracts';
 import {
   canonicalJson,
-  exportRunArchive,
   type FileTools,
   type RegisteredDispatch,
   type RunStore,
@@ -353,9 +352,6 @@ export class DemoWorkspace implements FileTools {
     if (c) entry.end = this.keep(c.files);
   }
 
-  exportRunArchive(runId: string) {
-    return exportRunArchive(this.store, runId);
-  }
   runSnapshots(sessionId: string) {
     return [...this.runTrees.entries()]
       .filter(([, v]) => v.sessionId === sessionId)
@@ -1104,18 +1100,6 @@ export class DemoWorkspace implements FileTools {
         })),
       proposals: [],
       sessionReview: this.sessionReview(sessionId, runId),
-      advice: Object.values(projection.advice ?? {}).map((a) => {
-        const directive = a.directiveId ? projection.directives[a.directiveId] : null;
-        return {
-          adviceId: a.adviceId,
-          targetExecutionId: a.targetExecutionId,
-          severity: a.severity,
-          delivery: a.delivery,
-          directiveStatus: directive?.status ?? null,
-          note: a.note ?? directive?.text ?? null,
-          personRead: false,
-        };
-      }),
       observation: Object.fromEntries(
         OBSERVATION_KEYS.map((key) => [
           key,

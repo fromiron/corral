@@ -241,15 +241,6 @@ export interface RunResultBundle {
   }[];
   proposals: Pick<LspProposalSummary, 'proposalId' | 'executionId' | 'title' | 'hash' | 'state'>[];
   sessionReview: SessionResultReview | null;
-  advice: {
-    adviceId: string;
-    targetExecutionId: string;
-    severity: 'nit' | 'concern' | 'blocker';
-    delivery: 'next_request' | 'interrupt' | 'preserve';
-    personRead: boolean;
-    note: string | null;
-    directiveStatus: string | null;
-  }[];
   observation: RunObservationLevels;
   retention: RunEvidence['retention'];
   checkQueue: CheckQueueEntry[];

@@ -1,7 +1,7 @@
 import type { ChangeSetView, ReviewCommentView } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
-import { Button, cn, fontWeights, Select, Tooltip, useSize } from '@corral/react/components';
+import { Button, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { createPendingSessionCommands } from '../../pendingCommands.ts';
 import { useServices } from '../../services.tsx';
-import { conversationRequest, newCommandId, steer, steerTargets } from '../../sessionActions.ts';
+import { conversationRequest, newCommandId, steer, steerReceiver } from '../../sessionActions.ts';
 import {
   modelChoiceFor,
   modelNotReady,
@@ -17,8 +17,6 @@ import {
   sessionRunMode,
 } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
-import { PlaybookConditions } from '../../workbench/PlaybookConditions.tsx';
-import { selectedBook, usePlaybookText } from '../../workbench/playbook.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
@@ -129,22 +127,26 @@ export function CommentsPanel({
   const [pending, setPending] = useState(
     () => pendingReviewCommands.get(session.sessionId) ?? null,
   );
-  const active = runs.find((r) => !TERMINAL_RUN_STATUSES.has(r.status)) ?? null;
+  const active = runs.find((r) => !r.aside && !TERMINAL_RUN_STATUSES.has(r.status)) ?? null;
   const activeRunId = active?.runId;
-  const [targets, setTargets] = useState<{ id: string; label: string }[]>([]);
-  const [target, setTarget] = useState('next');
+  const [target, setTarget] = useState<{
+    runId: string;
+    id: string;
+    interruptible: boolean;
+  } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    setTargets([]);
+    setTarget(null);
     if (!activeRunId) return;
     let live = true;
     let revision = 0;
     const reload = () => {
       const read = ++revision;
-      void steerTargets(services, activeRunId).then(
-        (targets) => live && read === revision && setTargets(targets),
-        () => live && read === revision && setTargets([]),
+      void steerReceiver(services, activeRunId).then(
+        (main) =>
+          live && read === revision && setTarget(main ? { ...main, runId: activeRunId } : null),
+        () => live && read === revision && setTarget(null),
       );
     };
     reload();
@@ -161,18 +163,7 @@ export function CommentsPanel({
   );
   const movedRanges = useMovedRanges(session.sessionId, current, comments);
   const steering = Boolean(active) && !pending;
-  const destinations = [
-    ...(steering ? [] : [{ value: 'next', label: t('sendNext') }]),
-    ...targets.map((x) => ({ value: x.id, label: t('sendSteer', { label: x.label }) })),
-  ];
-  const destination = !steering
-    ? 'next'
-    : destinations.length === 1
-      ? (destinations[0]?.value ?? target)
-      : target;
-  const steerTo = targets.find((x) => x.id === destination);
-  const books = usePlaybookText();
-  const tb = useTranslations('Playbooks');
+  const steerTo = target?.runId === activeRunId ? target : null;
   const [attempt, retryRead] = useState(0);
   const waiting = !steering && !pending && runs.some(pendingWork);
   const throughRunId = runs.find((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
@@ -187,7 +178,7 @@ export function CommentsPanel({
     runsReady &&
     drafts.length &&
     reviewed &&
-    (reviewed.work || reviewed.round > 1 || reviewed.playbook)
+    (reviewed.work || reviewed.round > 1)
       ? reviewed.requestId
       : undefined;
   const detail = useReading(lookup ?? '', String(attempt), () =>
@@ -195,9 +186,6 @@ export function CommentsPanel({
   );
   const absent = !!lookup && (detail.state !== 'ready' || !detail.value);
   const original = pending?.request ?? detail.value?.options ?? source;
-  const playbook = original ? original.playbook : session.playbook;
-  const book = detail.value?.playbook ?? (playbook && selectedBook(playbook));
-  const reviewer = original?.reviewer ?? (!original ? session.playbook?.reviewer : undefined);
   const choice = original?.choice ?? modelChoiceFor(session.choice, profiles);
   const modelName =
     choice.externalAgent?.agentId ??
@@ -235,10 +223,8 @@ export function CommentsPanel({
               commandId: command.commandId,
               brief: text,
               choice,
-              ...(playbook ? { playbook } : {}),
               ...(throughRunId ? { throughRunId } : {}),
             }),
-            ...(original?.reviewer ? { reviewer: original.reviewer } : {}),
           };
           const ready = await services.transport.prepareRun(proposal);
           if (!ready.ready) {
@@ -256,11 +242,18 @@ export function CommentsPanel({
         detail = result.receipt.error?.message ?? null;
         sent = runId !== null;
       } else if (active && steerTo) {
-        ({ sent, detail, commandId } = await steer(services, active.runId, steerTo.id, text));
+        ({ sent, detail, commandId } = await steer(
+          services,
+          active.runId,
+          steerTo.id,
+          text,
+          steerTo.interruptible,
+        ));
         runId = active.runId;
         executionId = steerTo.id;
       } else {
-        detail = 'choose an execution';
+        setNote(tc('targetNone'));
+        return;
       }
       await workspaces.recordFeedback(session.sessionId, {
         commentIds: ids,
@@ -371,28 +364,15 @@ export function CommentsPanel({
                 <>
                   {t('originalUnavailable')}{' '}
                   <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
-                    {tb('retry')}
+                    {ts('retry')}
                   </Button>
                 </>
               )}
             </div>
           ) : !steering && runsReady ? (
             <div className="text-caption text-muted-foreground wrap-anywhere">
-              {t('sendNext')} · {modelName} ·{' '}
-              {book ? books.title(book) : playbook ? books.label(playbook) : books.title(null)}
-              {book ? (
-                <PlaybookConditions book={book} reviewer={reviewer} profiles={profiles} />
-              ) : null}
+              {t('sendNext')} · {modelName}
             </div>
-          ) : null}
-          {destinations.length > 1 ? (
-            <Select
-              label={t('sendTo')}
-              value={destination}
-              disabled={busy || Boolean(pending) || !runsReady}
-              onValueChange={setTarget}
-              options={destinations}
-            />
           ) : null}
           {sendSlot === undefined
             ? sendButton

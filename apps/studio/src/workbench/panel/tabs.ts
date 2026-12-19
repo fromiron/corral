@@ -258,7 +258,7 @@ export function plusItems(
 }
 
 /**
- * What choosing a "+" item opens; 실행 기록 is the newest run's tab. 터미널 is decided by the
+ * What choosing a "+" item opens. 터미널 is decided by the
  * page (a live terminal's tab where it is, or a new terminal), never here.
  */
 export function plusTarget(
@@ -268,8 +268,7 @@ export function plusTarget(
   if (item === 'pr' && ctx.linkedPr)
     return { panel: 'pr', repository: ctx.linkedPr.repository, pr: ctx.linkedPr.number };
   if (item !== 'run-history') return { panel: item };
-  const newest = ctx.runIds?.at(-1);
-  return newest ? { panel: 'run', run: newest } : { panel: 'run' };
+  return { panel: 'run', followRun: true };
 }
 
 /** A relative path inside a folder: never absolute, never climbing out, never empty. */

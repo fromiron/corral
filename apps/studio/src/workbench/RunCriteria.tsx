@@ -1,11 +1,5 @@
 import type { MeetingHandoffReceipt, ReviewSubmission } from '@corral/contracts';
-import {
-  CriteriaBoard,
-  criteriaBoard,
-  type RunSessionStore,
-  useAgentName,
-  useRunDisplay,
-} from '@corral/react';
+import { CriteriaBoard, criteriaBoard, type RunSessionStore, useRunDisplay } from '@corral/react';
 import { AccordionContent, AccordionItem, AccordionTrigger } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
@@ -19,21 +13,18 @@ export function RunCriteria({
   earlierReviews,
   sessionId,
   onOpenArtifact,
-  onOpenExecution,
 }: {
   session: RunSessionStore;
   review?: ReviewSubmission | undefined;
   earlierReviews?: number | undefined;
   sessionId: string | null | undefined;
   onOpenArtifact: (artifactVersionId: string) => void;
-  onOpenExecution: (executionId: string) => void;
 }) {
   const t = useTranslations('Criteria');
   const { meetingHandoffs } = useServices();
   const projection = useRunDisplay(session, (s) => s.projection);
   const snapshot = useStore(session, (s) => s.snapshot);
   const runId = projection?.runId;
-  const nameOf = useAgentName(snapshot);
   const [found, setFound] = useState<{
     runId: string;
     receipt: MeetingHandoffReceipt;
@@ -75,11 +66,6 @@ export function RunCriteria({
         <CriteriaBoard
           board={board}
           onOpenReview={onOpenArtifact}
-          onOpenAdvice={onOpenExecution}
-          adviser={(executionId) => {
-            const observer = projection?.executions[executionId];
-            return observer ? nameOf(observer.purpose, observer.name) : executionId;
-          }}
           decision={(label) =>
             from ? (
               <Link

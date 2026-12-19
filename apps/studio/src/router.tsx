@@ -88,14 +88,8 @@ export const libraryRoute = createRoute({
   path: '/library',
   validateSearch: validateLibrarySearch,
   beforeLoad: ({ search }) => {
-    throw redirect({ to: '/library/playbooks', search, replace: true });
+    throw redirect({ to: '/library/skills', search, replace: true });
   },
-});
-export const libraryPlaybooksRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/playbooks',
-  validateSearch: validateLibrarySearch,
-  component: () => <LibraryPage view="playbooks" />,
 });
 const librarySkillsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -402,14 +396,6 @@ export const compareRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/compare/ComparePage.tsx'), 'ComparePage'),
 });
 
-export const replayRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/replay',
-  validateSearch: (search: Record<string, unknown>): { sample?: true } =>
-    search.sample === true || search.sample === 1 || search.sample === '1' ? { sample: true } : {},
-  component: lazyRouteComponent(() => import('./pages/replay/ReplayPage.tsx'), 'ReplayPage'),
-});
-
 function createPerformanceRoute() {
   const PerformancePage = lazy(() => import('./pages/performance/PerformancePage.tsx'));
   return createRoute({
@@ -434,7 +420,6 @@ export function createStudioRouter(
       issuesRoute,
       pullsRoute,
       libraryRoute,
-      libraryPlaybooksRoute,
       librarySkillsRoute,
       libraryResourcesRoute,
       projectsRoute,
@@ -455,7 +440,6 @@ export function createStudioRouter(
       mcpSettingsRoute,
       settingsRoute,
       compareRoute,
-      replayRoute,
       ...(import.meta.env.MODE === 'performance' ? [createPerformanceRoute()] : []),
     ]),
     context: { services, runLookupMs },

@@ -39,7 +39,7 @@ import { DIRECTIVE_PREFIX, SDK_DIRECTIVE_PREFIX, unfinished } from '../src/worke
 import { ACCESS_TOKEN, liveModels, liveRuntime } from './harness.ts';
 
 // Directive delivery through the real workers under a Coordinator, on the paths no other test
-// pins (docs/specs/features/reins.md §2 and §5): a worker that has not started yet, and a
+// pins (docs/specs/features/steering.md §2 and §5): a worker that has not started yet, and a
 // stream that breaks with or without a retry.
 
 const scratch: string[] = [];

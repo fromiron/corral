@@ -81,12 +81,6 @@ export const LOCAL_KEYS = [
     id: 'send',
     keys: (sendWithEnter: boolean) => sendKeyLabel(sendWithEnter ? 'enter' : 'mod-enter'),
   },
-  {
-    id: 'interrupt',
-    keys: (sendWithEnter: boolean) =>
-      sendKeyLabels(sendWithEnter ? 'enter' : 'mod-enter', 'Enter').interrupt,
-  },
-  { id: 'joinRun', keys: () => sendKeyLabels('enter', 'Enter').join },
   { id: 'queueNext', keys: () => sendKeyLabels('enter', 'Enter').queue },
   {
     id: 'newline',
@@ -246,8 +240,6 @@ export function sendKeyLabels(sendKey: 'enter' | 'mod-enter', key = '↵') {
   const enter = sendKey === 'enter';
   return {
     send: enter ? key : formatChord({ mod: true, key }),
-    interrupt: formatChord({ mod: true, shift: !enter, key }),
-    join: formatChord({ alt: true, shift: true, key }),
     queue: formatChord({ alt: true, key }),
   };
 }

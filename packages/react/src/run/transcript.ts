@@ -1,5 +1,4 @@
 import {
-  type AdviceSeverity,
   type ReasoningResolution,
   type ReasoningWire,
   type RunEvent,
@@ -30,15 +29,6 @@ export type TranscriptEntry =
       text: string;
       status: RunProjection['directives'][string]['status'] | 'accepted';
     }
-  /** An advisor's advice delivered as a directive: never the person's words. */
-  | {
-      kind: 'advice';
-      seq: number;
-      directiveId: string;
-      text: string;
-      severity: AdviceSeverity | null;
-      status: RunProjection['directives'][string]['status'] | 'accepted';
-    }
   | { kind: 'note'; seq: number; directiveId: string }
   | {
       kind: 'request';
@@ -49,8 +39,7 @@ export type TranscriptEntry =
       no: number;
       /** The request can still record what it sent; see `requestOpen`. */
       open: boolean;
-      /** What the request carried: the person's instructions and an advisor's advice. */
-      directives: { directiveId: string; text: string; origin: 'user' | 'advice' | 'corral' }[];
+      directives: { directiveId: string; text: string; origin: 'user' | 'corral' }[];
       checkpointId: string | null;
     }
   | {
@@ -154,9 +143,7 @@ export function buildTranscript(
         entries.push(
           event.payload.origin === 'corral'
             ? { kind: 'note', seq: event.runSeq, directiveId: event.payload.directiveId }
-            : event.payload.origin === 'advice'
-              ? { kind: 'advice', ...common, severity: directive?.advice?.severity ?? null }
-              : { kind: 'instruction', ...common },
+            : { kind: 'instruction', ...common },
         );
         break;
       }

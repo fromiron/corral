@@ -1,26 +1,12 @@
 import { ApiError, type ModelsApi } from '@corral/client';
 import type { RunSummary } from '@corral/core';
-import {
-  Gauge,
-  ListEnd,
-  Minimize2,
-  Pause,
-  Play,
-  Send,
-  Sparkles,
-  Square,
-  Zap,
-} from '@corral/react/icons';
+import { Gauge, Minimize2, Pause, Play, Sparkles, Square } from '@corral/react/icons';
 import type { AppCommand } from '../../../commandRegistry.ts';
 import type { StudioServices } from '../../../services.tsx';
 import { shortcutLabel } from '../../../shortcuts.ts';
 import { compactRefusal, compactTarget } from '../../compactTarget.ts';
-import type { SendChoice } from '../../composerIntent.ts';
 import { parseContextWindow } from '../../contextWindowText.ts';
 import { withProfileWindow } from '../../profileWindow.ts';
-
-// The composer's slash commands (`/next`, `/steer`, `/interrupt`, `/pause`, `/resume`,
-// `/compact`, `/stop`, `/playbook`, `/model`, `/autocompaction`) and the commands they send.
 
 type Say = (key: string, values?: Record<string, string | number>) => string;
 
@@ -197,63 +183,31 @@ export function composerCommands({
   tc,
   tr,
   tStatus,
-  available,
   ownActive,
   postRun,
-  chooseIntent,
   focus,
   run,
   compact,
   autocompaction,
   requestStop,
-  playbooks,
   openModels,
 }: {
   tc: Say;
   tr: Say;
   tStatus: Say;
-  /** The sends that can be picked now. */
-  available: Record<SendChoice, boolean>;
   ownActive: RunSummary | null;
   postRun?: { paused: boolean; disabled: boolean } | null;
-  chooseIntent: (value: SendChoice) => void;
   focus: () => void;
   run: (type: 'pause' | 'resume') => void;
   compact: () => void;
   autocompaction: (value?: string) => void;
   requestStop: () => void;
-  playbooks: AppCommand[];
   openModels: () => void;
 }): AppCommand[] {
   const canPause = postRun ? !postRun.paused && !postRun.disabled : ownActive?.status === 'running';
   const canResume = postRun ? postRun.paused && !postRun.disabled : ownActive?.status === 'paused';
   const canStop = postRun ? !postRun.disabled : !!ownActive;
   return [
-    // Each picks its send for the next send only (features/composer-flow.md "전송").
-    ...(
-      [
-        ['next', 'queue', ListEnd],
-        ['steer', 'join', Send],
-        ['interrupt', 'interrupt', Zap],
-      ] as const
-    ).map(
-      ([slash, value, icon]): AppCommand => ({
-        id: `intent:${slash}`,
-        title: tc(`sendAs.${value}`),
-        group: tc('groupRequest'),
-        slash,
-        icon,
-        keywords: [tc(`keyHint.${value}`)],
-        disabled: !available[value],
-        ...(available[value]
-          ? {}
-          : { hint: tc(value === 'interrupt' ? 'needsInterruptTarget' : 'needsJoinTarget') }),
-        run: () => {
-          chooseIntent(value);
-          focus();
-        },
-      }),
-    ),
     {
       id: 'run:pause',
       title: tr('pause'),
@@ -297,7 +251,6 @@ export function composerCommands({
       hint: canStop ? undefined : tc('needsActive'),
       run: requestStop,
     },
-    ...playbooks,
     {
       id: 'composer:models',
       title: tc('models.title'),

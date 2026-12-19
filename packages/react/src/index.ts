@@ -7,28 +7,13 @@ export { forgetKeptInputs, keepInput, keptInput } from './keptInputs.ts';
 export { default as enMessages } from './messages/en.json' with { type: 'json' };
 export { default as koMessages } from './messages/ko.json' with { type: 'json' };
 export {
-  type AdviceSeen,
-  AdviceSeenProvider,
-  type AdviceSeenSend,
-  createAdviceSeen,
-  useAdviceSeen,
-} from './run/adviceSeen.tsx';
-export {
-  type AdviceEntry,
   agentName,
-  type DeliveredAdvice,
-  deliveredAdvice,
   firstLine,
-  unreadAdviceOf,
   useAgentName,
   useExecutionLabel,
-  useSeverityName,
 } from './run/advisor.ts';
 export {
-  discardCancelConfirmation,
-  RUN_CANCEL,
   stopAsks,
-  stopFromCommand,
   useCancelConfirmation,
 } from './run/cancel-confirmation.ts';
 export {
@@ -94,11 +79,9 @@ export {
   reconstructRunHistory,
 } from './run/history.ts';
 export { type RunPast, useRunPast } from './run/past.ts';
-export { usePlaybookName } from './run/playbook-name.ts';
 export {
   type ExecutionAwaits,
   executionPresence,
-  executionWatching,
   PRESENCE_EXIT_GRACE_MS,
   type Presence,
   type PresenceDetail,
@@ -137,7 +120,6 @@ export {
   type RunSessionStore,
   type SessionCommand,
 } from './run/session.ts';
-export { takesInstruction, useSteerTarget } from './run/steer-target.ts';
 export {
   type AgentContext,
   contextByAgent,

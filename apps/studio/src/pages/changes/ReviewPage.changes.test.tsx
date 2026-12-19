@@ -1654,7 +1654,7 @@ const pick = async (select: HTMLSelectElement | null, value: string) => {
 };
 const twoEnded = [run('run_b', '2026-11-10T02:00:00Z'), run('run_a', '2026-11-10T01:00:00Z')];
 
-it('offers the range in three groups: the conversation, Git, and another run', async () => {
+it('offers the conversation and Git ranges without unrelated requests', async () => {
   const view = await mount({
     search: { scope: 'call', runId: 'run_b', toolCallId: 'call_1' },
     runs: twoEnded,
@@ -1667,21 +1667,12 @@ it('offers the range in three groups: the conversation, Git, and another run', a
     ['ReviewScope.conversation', 'ReviewScope.call'],
     ['ReviewScope.git', 'ReviewScope.commit'],
     ['ReviewScope.git', 'ReviewScope.branch'],
-    [undefined, 'ReviewScope.otherRun'],
   ]);
   expect(view.scope()?.value).toBe('call:run_b:call_1');
   expect(view.changes.changes).toHaveBeenLastCalledWith('session_changes', {
     kind: 'call',
     runId: 'run_b',
     toolCallId: 'call_1',
-  });
-  await pick(view.scope(), 'runs');
-  expect(view.searches.at(-1)).toEqual({
-    scope: 'runs',
-    runId: 'run_b',
-    toolCallId: undefined,
-    otherRunId: undefined,
-    file: undefined,
   });
 });
 

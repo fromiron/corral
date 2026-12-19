@@ -1,4 +1,4 @@
-import type { ModelChoice, PlaybookSelection } from '@corral/contracts';
+import type { ModelChoice } from '@corral/contracts';
 import type { RunSummary, SessionEntry } from '@corral/core';
 import { entryStartReferences, queuedSessionCommandId } from '@corral/core';
 import { useEffect, useRef } from 'react';
@@ -21,15 +21,13 @@ import {
 // Starting a waiting request by the person, now or again after a run that did not finish. The
 // server starts queued requests when the session's run ends; this page does not.
 
-/** The same queued item under the same model and playbook keeps one command. */
 export const entryCommandKey = (
   entry: SessionEntry,
   resend: boolean,
   choice: ModelChoice,
-  playbook?: PlaybookSelection,
   tools?: ToolSettings,
 ) =>
-  `${resend ? 'resend' : 'queue'}\u0000${entry.entryId}\u0000${requestCommandSeed(entry.text, entryStartReferences(entry), !resend && entry.start ? entry.start.choice : choice, !resend && entry.start ? entry.start.playbook : playbook, !resend && entry.start ? requestTools(entry.start) : tools)}\u0000${entry.permissionMode ?? ''}`;
+  `${resend ? 'resend' : 'queue'}\u0000${entry.entryId}\u0000${requestCommandSeed(entry.text, entryStartReferences(entry), !resend && entry.start ? entry.start.choice : choice, !resend && entry.start ? requestTools(entry.start) : tools)}\u0000${entry.permissionMode ?? ''}`;
 
 export interface QueueDeps extends StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'transport' | 'repository'>;
@@ -65,7 +63,7 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
     }
     const commandId = commandFor(
       deps.commands,
-      entryCommandKey(entry, resend, deps.choice, deps.playbook, deps.tools),
+      entryCommandKey(entry, resend, deps.choice, deps.tools),
       resend ? undefined : queuedSessionCommandId(session.sessionId, entry),
     );
     const {
@@ -245,7 +243,7 @@ export function useQueuedRequests({
         pendingStart: deps.pendingStart,
         pending,
         state: resend.state,
-        commandKey: (entry) => entryCommandKey(entry, true, deps.choice, deps.playbook, deps.tools),
+        commandKey: (entry) => entryCommandKey(entry, true, deps.choice, deps.tools),
         resolvePendingMessage,
         setError: deps.setError,
         start: (entry) => start(entry, true),

@@ -170,13 +170,7 @@ async function mainArea(
         <PendingTrayContext.Provider value={{ store: tray }}>
           <div data-chat-view>
             <div data-testid="chat-timeline">
-              <RunMessage
-                runId="run_main"
-                sessionId="session_main"
-                live
-                onOpenArtifact={vi.fn()}
-                runLine={<button type="button">Run #1</button>}
-              />
+              <RunMessage runId="run_main" sessionId="session_main" live onOpenArtifact={vi.fn()} />
               <PendingTray
                 sessionId="session_main"
                 runs={runs}
@@ -188,11 +182,6 @@ async function mainArea(
               <ComposerActivity
                 sessionId="session_main"
                 ownActive={runs[0] ?? null}
-                target={null}
-                targets={[]}
-                onJoin={vi.fn()}
-                onStop={vi.fn()}
-                onPause={vi.fn()}
                 onResume={vi.fn()}
               />
             </div>

@@ -49,7 +49,15 @@ function builtinTools(input: AgentStartInput, host: AgentHost): AcpMcpTool[] {
   if (input.assignment.kind === 'advisor' || input.meeting) return [];
   const offered = piExecutionTools(input);
   const names = (
-    ['report_claims', 'spawn_subagents', 'await_tasks', 'ask', 'reply', 'read_artifact'] as const
+    [
+      'ask_advisor',
+      'report_claims',
+      'spawn_subagents',
+      'await_tasks',
+      'ask',
+      'reply',
+      'read_artifact',
+    ] as const
   ).filter((name) => offered.includes(name));
   return names.map((name) => ({
     name,

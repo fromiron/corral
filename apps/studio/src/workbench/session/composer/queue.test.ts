@@ -29,7 +29,6 @@ const entry: SessionEntry = {
   start: {
     permissionMode: 'accept_checks',
     choice: { modelProfile: 'model-a' },
-    playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) } },
     mode: 'live',
   },
 };
@@ -65,7 +64,7 @@ function deps(overrides: Partial<QueueDeps> = {}) {
       },
     },
     session,
-    // The person changed the model and playbook after queuing; the saved snapshot still wins.
+    // The person changed the model after queuing; the saved snapshot still wins.
     choice: { modelProfile: 'model-b' },
     throughRunId: 'run_old',
     messages: {
@@ -102,7 +101,6 @@ describe('starting a queued request', () => {
       schemaVersion: '0.1',
       permissionMode: 'accept_checks',
       choice: { modelProfile: 'model-a' },
-      playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) } },
       mode: 'live',
       commandId: queuedSessionCommandId('session', entry),
       sessionId: 'session',

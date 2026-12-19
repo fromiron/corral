@@ -1,11 +1,10 @@
-import type { RunSummary, SessionIntent, WorkSession } from '@corral/core';
+import type { SessionIntent, WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
 import { Square } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { WORKSPACE_CHANGED } from '../../pages/FilesViews.tsx';
 import { useServices } from '../../services.tsx';
-import { ComposerStats } from '../widgets/ComposerStats.tsx';
 
 // The rows around the input that say what the next request is and what it would start with.
 
@@ -29,18 +28,12 @@ export function ComposerHeader({
   );
 }
 
-/**
- * Below the input: one quiet line of session totals. That the runs are simulated is the header's
- * connection word alone (workbench.md). Why a request cannot be sent now follows as its own alert.
- */
 export function ComposerStatus({
-  runs,
   liveUnavailable,
   reasoningBlocked,
   error,
   notice = null,
 }: {
-  runs: RunSummary[];
   liveUnavailable: boolean;
   reasoningBlocked: boolean;
   error: string | null;
@@ -50,12 +43,6 @@ export function ComposerStatus({
   const tc = useTranslations('Composer');
   return (
     <>
-      <div
-        data-testid="composer-footer"
-        className="flex min-w-0 items-center gap-2 px-4 pt-1 text-micro text-muted-foreground empty:hidden"
-      >
-        <ComposerStats runs={runs} />
-      </div>
       {liveUnavailable || reasoningBlocked ? (
         <div className="flex flex-col gap-1 px-4 pt-1 text-caption text-warning">
           {liveUnavailable ? <p role="alert">{tc('liveUnavailable')}</p> : null}

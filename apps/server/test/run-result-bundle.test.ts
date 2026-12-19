@@ -1858,7 +1858,7 @@ it('moves a claim from pending to backed when its same-command background check 
   });
 });
 
-it('does not expose private relative paths, criteria, advice or filesystem errors in the real public export', async () => {
+it('does not expose private relative paths, criteria or filesystem errors in the real public export', async () => {
   const s = await setup();
   const current = await s.repo.getSession(s.sessionId);
   assert(current);
@@ -1876,24 +1876,6 @@ it('does not expose private relative paths, criteria, advice or filesystem error
   });
   const evidence = await (await s.call(`${s.api}/runs/${id}/evidence`)).json();
   expect(evidence.reads).toMatchObject([{ path: 'PRIVATE_FILENAME.txt' }]);
-  const projection = s.server.coordinator.getSnapshot(id).projection;
-  const execution = projection.executionOrder[0];
-  assert(execution);
-  const note = {
-    adviceId: 'advice_private',
-    observerExecutionId: execution,
-    targetExecutionId: execution,
-    severity: 'concern',
-    delivery: 'preserve',
-    directiveId: null,
-    note: 'PRIVATE_ADVICE',
-    acceptedSeq: 1,
-  };
-  s.db
-    .prepare(
-      "UPDATE runs SET projection_json=json_set(projection_json,'$.advice',json(?)) WHERE id=?",
-    )
-    .run(JSON.stringify({ advice_private: note }), id);
   const bundle = await (await s.bundle(id)).json();
   expect(bundle.observation).toMatchObject({
     modelRequests: { level: 'unobserved' },
@@ -1901,14 +1883,6 @@ it('does not expose private relative paths, criteria, advice or filesystem error
   });
   expect(bundle.retention).toEqual({ tierB: 'kept', releasedAt: null });
   expect(bundle.criteria.rows[0].text).toBe('PRIVATE_CRITERION');
-  expect(bundle.advice).toMatchObject([
-    { adviceId: 'advice_private', targetExecutionId: execution, personRead: false },
-  ]);
-  expect(s.db.prepare('SELECT 1 FROM execution_views WHERE run_id=?').get(id)).toBeUndefined();
-  await s.post(s.api + '/runs/' + id + '/executions/' + execution + '/opened', {});
-  expect(await (await s.bundle(id)).json()).toMatchObject({
-    advice: [{ adviceId: 'advice_private', personRead: true }],
-  });
 
   io.beforeMutation = async () => {
     throw new Error('PRIVATE_WRITE_ERROR');
@@ -1921,13 +1895,7 @@ it('does not expose private relative paths, criteria, advice or filesystem error
   const archive = await s.post(s.api + '/runs/' + id + '/export', {});
   expect(archive.status).toBe(200);
   const exported = await archive.text();
-  for (const secret of [
-    'PRIVATE_FILENAME',
-    'PRIVATE_CRITERION',
-    'PRIVATE_ADVICE',
-    'PRIVATE_WRITE_ERROR',
-    s.root,
-  ])
+  for (const secret of ['PRIVATE_FILENAME', 'PRIVATE_CRITERION', 'PRIVATE_WRITE_ERROR', s.root])
     expect(exported).not.toContain(secret);
 });
 

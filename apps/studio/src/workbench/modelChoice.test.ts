@@ -43,19 +43,6 @@ describe('the session model choice', () => {
     const a = requestCommandSeed('Hello', [], { modelProfile: 'model-a' });
     expect(requestCommandSeed('Hello', [], { modelProfile: 'model-a' })).toBe(a);
     expect(requestCommandSeed('Hello', [], { modelProfile: 'model-b' })).not.toBe(a);
-    const playbook = {
-      kind: 'saved' as const,
-      ref: { scope: 'builtin' as const, id: 'fix-bug', hash: 'a'.repeat(64) },
-    };
-    expect(requestCommandSeed('Hello', [], { modelProfile: 'model-a' }, playbook)).not.toBe(a);
-    expect(requestCommandSeed('Hello', [], { modelProfile: 'model-a' }, playbook)).not.toBe(
-      requestCommandSeed(
-        'Hello',
-        [],
-        { modelProfile: 'model-a' },
-        { ...playbook, ref: { ...playbook.ref, hash: 'b'.repeat(64) } },
-      ),
-    );
     expect(
       requestCommandSeed('Hello', [], {
         modelProfile: 'model-a',

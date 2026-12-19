@@ -124,7 +124,7 @@ flowchart LR
 2. 서버 `models/imports/` 제안: Claude Code, Codex, OpenCode, Pi별 읽기 parser. 실행/플러그인 로딩 없이 선택한 설정만 읽는다.
 3. 가져오기: 소스 선택 → 후보·지원/미지원·덮어쓰기 diff → 사용자가 항목 선택 → revision을 확인한 원자 저장 → 모델 목록 readback. 네 소스 모두 범위에 포함한다.
 4. 비밀값은 서버 밖으로 돌려주지 않는다. API key 복사는 명시 선택한 provider/endpoint에만 결합한다. 기존 Codex 로그인 재사용은 계속 재사용 경로를 쓰며 OAuth 토큰을 다른 공급자의 키처럼 복사하지 않는다. env/command 참조를 import 과정에서 실행하지 않는다.
-5. 컴포저의 모델과 추론 수준은 다음 요청에 반영한다. 진행 중인 요청의 변경에는 [실행 제어](features/reins.md)의 적용 경계를 표시한다. 지원하지 않는 선택은 이유를 알리고 다른 값으로 바꾸지 않는다.
+5. 컴포저의 모델과 추론 수준은 다음 요청에 반영한다. 진행 중인 요청의 변경에는 [실행 제어](features/steering.md)의 적용 경계를 표시한다. 지원하지 않는 선택은 이유를 알리고 다른 값으로 바꾸지 않는다.
 6. cache 실패, 지원 종료, endpoint 변경, 중복 ID, malformed/대용량 설정, secret redaction과 저장 revision 경합을 검증한다.
 
 ### ABS-06 — 읽기·질문 Run의 병행과 worktree별 단일 writer

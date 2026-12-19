@@ -22,8 +22,6 @@ import {
   ContentHash,
   ContentSearch,
   ContextPinRequest,
-  ConversationGoalInput,
-  ConversationSource,
   CreatePrReviewSessionRequest,
   CreateRunRequest,
   CreateSessionWorktree,
@@ -95,7 +93,6 @@ import {
   RunReferences,
   SCHEMA_VERSION,
   type Scheduler,
-  SchemaVersion,
   SESSION_TITLE_MAX,
   SecretResponseSubmission,
   SessionSearchRequest,
@@ -1008,7 +1005,6 @@ async function createCorralServer(
     store,
     tools: inputs,
     files,
-    workspaceRoots: (runId) => files.runWorkspaceRoots(runId),
     harnesses,
     policy: workspace.policy,
     sessionId: backendSessionId,
@@ -2214,7 +2210,7 @@ async function createCorralServer(
             profile.snapshot,
             signal,
           );
-          return { ok: true, review };
+          return { ok: true, review: { ...review, operationId: body.operationId } };
         },
         ({ review }) => review,
         action,
@@ -2249,8 +2245,16 @@ async function createCorralServer(
     return reply.header('Cache-Control', 'private, no-store').send(record);
   });
   // ── runs ───────────────────────────────────────────────────────────────────
-  app.get('/api/v1/runs', async () =>
-    coordinator.listRuns().map((run) => {
+  const manualReviewCounts = db.prepare<[], { runId: string; count: number }>(
+    `SELECT json_extract(result_json, '$.review.target.runId') AS runId, count(*) AS count
+      FROM model_operations WHERE fingerprint GLOB '*/review/*/*' AND result_json IS NOT NULL
+      GROUP BY runId HAVING runId IS NOT NULL`,
+  );
+  app.get('/api/v1/runs', async () => {
+    const counts = new Map(manualReviewCounts.all().map((r) => [r.runId, r.count]));
+    return coordinator.listRuns().map((run) => {
+      const count = counts.get(run.runId);
+      if (count) return { ...run, manualReviewCount: count };
       if (!run.sessionId || TERMINAL_RUN_STATUSES.has(run.status) || run.status === 'cancelling')
         return run;
       const projection = coordinator.findSnapshot(run.runId)?.projection;
@@ -2263,8 +2267,8 @@ async function createCorralServer(
       return pendingInteractions(events, projection).length
         ? { ...run, hasPendingInteractions: true }
         : run;
-    }),
-  );
+    });
+  });
   app.get('/api/v1/usage-summary', async (request, reply) => {
     const query = UsageQuery.safeParse(request.query);
     if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid usage window');
@@ -4447,16 +4451,6 @@ async function createCorralServer(
   app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) =>
     readInbox(db, { projectId: request.params.projectId, shares: files.sharedDevelopment }),
   );
-  app.post<{ Params: { runId: string; executionId: string } }>(
-    '/api/v1/runs/:runId/executions/:executionId/opened',
-    async (request, reply) => {
-      const { runId, executionId } = request.params;
-      if (!coordinator.findSnapshot(runId)?.projection.executions[executionId])
-        return fail(reply, 'TARGET_NOT_FOUND', 'no such execution');
-      review.markExecutionOpened(runId, executionId);
-      return reply.code(204).send();
-    },
-  );
   app.get<ProjectParams>(
     '/api/v1/projects/:projectId/session-evidence',
     async (request, reply) =>
@@ -5832,14 +5826,6 @@ async function createCorralServer(
       ? reply.header('Cache-Control', 'private, no-store').send(read)
       : fail(reply, 'TARGET_NOT_FOUND', 'No such run');
   });
-  app.get<RunParams>('/api/v1/runs/:runId/export', async (request, reply) => {
-    if (!coordinator.getRunSnapshot(request.params.runId))
-      return fail(reply, 'TARGET_NOT_FOUND', 'no such run');
-    return reply
-      .header('Cache-Control', 'no-store')
-      .header('Content-Disposition', 'attachment; filename="corral-run.json"')
-      .send(exportRunArchive(store, request.params.runId));
-  });
   app.get<RunParams>('/api/v1/runs/:runId/provider-handoff', async (request, reply) => {
     const packet = coordinator.getProviderHandoff(request.params.runId);
     return packet
@@ -5888,9 +5874,6 @@ async function createCorralServer(
       if (body?.runId !== request.params.runId) {
         return fail(reply, 'SCHEMA_INVALID', 'runId does not match the address');
       }
-      // Advice comes only from an advisor's advise tool, never from a screen (features/advisor.md).
-      if (body.type === 'submit_advice')
-        return fail(reply, 'CAPABILITY_DENIED', 'advice is not a command a person sends');
       const receipt = await coordinator.submit(request.body as never);
       return reply.code(receiptStatus(receipt)).send(receipt);
     },

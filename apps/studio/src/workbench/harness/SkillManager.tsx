@@ -18,10 +18,8 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
-import { useServices } from '../../services.tsx';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../chosenRow.ts';
 import { useSettingsNavigation } from '../navigation.ts';
-import { usePlaybookText } from '../playbook.ts';
 import { useSettingsTask } from '../SettingsLifecycle.tsx';
 import { settingsRowTarget } from '../settingsRowTarget.ts';
 import { useManagementConfirmation } from './ConfirmAction.tsx';
@@ -92,53 +90,6 @@ function UsageGroup({
   );
 }
 
-function ProjectUsageGroup({
-  projectId,
-  selected,
-}: {
-  projectId: string;
-  selected: HarnessEntryView;
-}) {
-  const l = useTranslations('Library.skills');
-  const { transport } = useServices();
-  const { title, builtinChoices } = usePlaybookText();
-  const load = useCallback(
-    async () => (transport.listPlaybooks ? transport.listPlaybooks(projectId) : builtinChoices),
-    [transport, projectId, builtinChoices],
-  );
-  const [books, retry] = useUsageData(load);
-  const matches =
-    books.state === 'ready'
-      ? books.value.filter((book) =>
-          book.content.skills.some(
-            (ref) => ref.resourceHash === selected.resourceHash && ref.entry === selected.entry,
-          ),
-        )
-      : [];
-  return (
-    <UsageGroup
-      label={l('playbooks')}
-      state={books.state}
-      failure={l('playbooksFailed')}
-      retry={retry}
-    >
-      {matches.length ? (
-        <ul>
-          {matches.map((book) => (
-            <li key={book.scope + ':' + book.id}>
-              <Link className="underline" to="/library/playbooks" search={{ project: projectId }}>
-                {title(book)}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-muted-foreground">{l('noPlaybooks')}</p>
-      )}
-    </UsageGroup>
-  );
-}
-
 function SkillUsages({
   api,
   selected,
@@ -165,9 +116,6 @@ function SkillUsages({
   return (
     <section className="grid gap-2 text-body" aria-label={t('usage')}>
       <h3 className="text-subtitle">{t('usage')}</h3>
-      {navigation.projectId ? (
-        <ProjectUsageGroup projectId={navigation.projectId} selected={selected} />
-      ) : null}
       <UsageGroup
         label={t('policies')}
         state={policies.state === 'ready' && !profiles ? 'failed' : policies.state}

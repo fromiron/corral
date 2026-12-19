@@ -1,14 +1,9 @@
 import { executionPresence, runPresence } from '@corral/react';
 import { describe, expect, it } from 'vitest';
-import {
-  type ActivityAdvisor,
-  type ActivityInput,
-  type ActivityRole,
-  closedLine,
-} from './useActivity.ts';
+import { type ActivityInput, type ActivityRole, closedLine } from './useActivity.ts';
 
 // The activity bar's closed line (features/composer-flow.md "활동 바"): the first that holds of
-// an off-screen waiting request, an off-screen working role, the join target's activity and the
+// an off-screen waiting request, an off-screen working role, the main agent's activity and the
 // idle summary. What a visible run row or card already says is not said again.
 
 const role = (id: string, name: string, activity: string | null = null): ActivityRole => ({
@@ -38,7 +33,6 @@ const input = (change: Partial<ActivityInput> = {}): ActivityInput => ({
   waiting: { count: 0, first: null },
   tray: 'unknown',
   visible: new Set(),
-  target: null,
   ...change,
 });
 
@@ -95,23 +89,22 @@ describe('closedLine', () => {
         roles: team.slice(0, 2),
       }),
     );
-    // Nothing working is off-screen: the join target's activity.
+    // Nothing working is off-screen: the main agent's activity.
     expect(line).toMatchObject({ kind: 'target', role: { id: 'exec_lead' }, stateShown: false });
   });
 
-  it('names the off-screen role that is the join target before the others', () => {
-    const line = closedLine(input({ target: 'exec_review' }));
-    expect(line).toMatchObject({ kind: 'role', role: { id: 'exec_review' }, others: 2 });
+  it('prefers the main agent even when other workers were listed first', () => {
+    const line = closedLine(input({ roles: [...team].reverse() }));
+    expect(line).toMatchObject({ kind: 'role', role: { id: 'exec_lead' }, others: 2 });
   });
 
-  it('says the join target’s activity when every working role is on screen', () => {
+  it('shows main activity when all workers are visible', () => {
     const line = closedLine(
       input({
         visible: new Set(['run:run_a', 'execution:exec_research', 'execution:exec_review']),
-        target: 'exec_research',
       }),
     );
-    expect(line).toMatchObject({ kind: 'target', role: { id: 'exec_research' } });
+    expect(line).toMatchObject({ kind: 'target', role: { id: 'exec_lead' } });
     // Its row says its state: the bar says what it does, not the state again.
     expect(line).toMatchObject({ stateShown: false });
   });
@@ -127,18 +120,18 @@ describe('closedLine', () => {
         ...role('exec_research', 'Researcher', detail),
         presence: executionPresence({ status }),
       };
-      const roles = [team[0] as ActivityRole, waiting];
+      const roles = [waiting];
       const seen = closedLine(
         input({
           roles,
+          run: { ...input().run!, lead: 'exec_research' },
           visible: new Set(['run:run_a', 'execution:exec_research']),
-          target: 'exec_research',
         }),
       );
       expect(seen).toEqual({ kind: 'summary', stateShown: false });
       // Off-screen, its row says nothing: the line says the detail as before.
       const away = closedLine(
-        input({ roles, visible: new Set(['run:run_a']), target: 'exec_research' }),
+        input({ roles, run: { ...input().run!, lead: 'exec_research' }, visible: new Set() }),
       );
       expect(away).toMatchObject({ kind: 'role', role: { id: 'exec_research' } });
     },
@@ -157,12 +150,11 @@ describe('closedLine', () => {
     const line = closedLine(
       input({
         visible: new Set(['run:run_a', 'execution:exec_research', 'execution:exec_review']),
-        target: 'exec_research',
       }),
     );
     expect(line).toMatchObject({
       kind: 'target',
-      role: { id: 'exec_research', activity: 'Read file' },
+      role: { id: 'exec_lead', activity: 'Edit file' },
     });
   });
 
@@ -215,63 +207,5 @@ describe('closedLine', () => {
       kind: 'disconnected',
       reason: 'record',
     });
-  });
-});
-
-describe('closedLine and the advisor', () => {
-  const advisor = (failed = false): ActivityAdvisor => ({
-    id: 'exec_advisor',
-    name: 'Advisor',
-    presence: executionPresence({ status: failed ? 'failed' : 'active' }),
-    review: failed ? null : 'reviewing',
-    delivered: 0,
-    startedAt: '2026-11-13T00:00:00.000Z',
-  });
-
-  it('says the advisor’s last review once the run’s flow has reached its end and it reviews', () => {
-    const line = closedLine(input({ roles: [], advisors: [advisor()], flowEnded: true }));
-    expect(line).toEqual({ kind: 'advisor', advisor: advisor() });
-  });
-
-  it('says no last review while the flow only pauses between steps, or while it watches', () => {
-    const between = closedLine(
-      input({ roles: [], advisors: [advisor()], visible: new Set(['run:run_a']) }),
-    );
-    expect(between).toEqual({ kind: 'summary', stateShown: false });
-    const watching = { ...advisor(), presence: executionPresence({ status: 'waiting_message' }) };
-    expect(
-      closedLine(
-        input({
-          roles: [],
-          advisors: [{ ...watching, review: 'watching' }],
-          flowEnded: true,
-          visible: new Set(['run:run_a']),
-        }),
-      ),
-    ).toEqual({ kind: 'summary', stateShown: false });
-  });
-
-  it('does not take the advisor for a role while a role is open', () => {
-    const [lead] = team;
-    if (!lead) throw new Error('no lead');
-    // The lead works off screen with an advisor watching: one role, said alone.
-    expect(closedLine(input({ roles: [lead], advisors: [advisor()], flowEnded: true }))).toEqual({
-      kind: 'role',
-      role: lead,
-      others: 0,
-    });
-  });
-
-  it('leaves a failed advisor to its row: the run goes on, and the line says its summary', () => {
-    expect(
-      closedLine(
-        input({
-          roles: [],
-          advisors: [advisor(true)],
-          flowEnded: true,
-          visible: new Set(['run:run_a']),
-        }),
-      ),
-    ).toEqual({ kind: 'summary', stateShown: false });
   });
 });

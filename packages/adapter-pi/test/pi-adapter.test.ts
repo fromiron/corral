@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { type Channel, memoryChannelPair } from '../src/channel.ts';
 import { CORE_PROTOCOL_VERSION, StartFrame } from '../src/protocol.ts';
-import { ADVICE_DIRECTIVE_PREFIX, DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
+import { CORRAL_DIRECTIVE_PREFIX, DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
 import { ACCESS_TOKEN, liveRuntime, recordingHost } from './harness.ts';
 
 const settled = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
@@ -1062,7 +1062,7 @@ it('two plain directives waiting at start go in as two messages, each once', asy
   ]);
 });
 
-it("an advice goes in under its own heading, apart from and in order with the person's", async () => {
+it("a Corral note goes in under its own heading, apart from and in order with the person's", async () => {
   const { createFauxCore } = await import('@earendil-works/pi-ai');
   const { runWorker } = await import('../src/worker.ts');
   const faux = createFauxCore({});
@@ -1076,10 +1076,9 @@ it("an advice goes in under its own heading, apart from and in order with the pe
   const directives = [
     { directiveId: 'dir_user', text: 'Keep the API.', origin: 'user' as const },
     {
-      directiveId: 'dir_adv',
+      directiveId: 'dir_note',
       text: 'Check the dates.',
-      origin: 'advice' as const,
-      advice: { severity: 'concern' as const, from: 'Reviewer' },
+      origin: 'corral' as const,
     },
     { directiveId: 'dir_user2', text: 'Cite pages.', origin: 'user' as const },
   ];
@@ -1099,13 +1098,13 @@ it("an advice goes in under its own heading, apart from and in order with the pe
     .map((message) =>
       typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
     )
-    .filter((text) => text.includes(DIRECTIVE_PREFIX) || text.includes(ADVICE_DIRECTIVE_PREFIX));
+    .filter((text) => text.includes(DIRECTIVE_PREFIX) || text.includes(CORRAL_DIRECTIVE_PREFIX));
   expect(texts).toEqual([
     `${DIRECTIVE_PREFIX}dir_user): Keep the API.`,
-    `${ADVICE_DIRECTIVE_PREFIX}concern from Reviewer, dir_adv):\n> Check the dates.`,
+    `${CORRAL_DIRECTIVE_PREFIX}dir_note):\n> Check the dates.`,
     `${DIRECTIVE_PREFIX}dir_user2): Cite pages.`,
   ]);
-  expect(ADVICE_DIRECTIVE_PREFIX).not.toContain(DIRECTIVE_PREFIX);
+  expect(CORRAL_DIRECTIVE_PREFIX).not.toContain(DIRECTIVE_PREFIX);
 });
 
 it('directives an older host delivers with the permit go in as one message each', async () => {

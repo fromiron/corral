@@ -134,10 +134,10 @@ describe('the "+" list', () => {
     expect(plusItems({ folder: false, runIds: null })).toEqual([]);
   });
 
-  it('opens the newest run’s tab from 실행 기록, whatever other run tabs are open', () => {
+  it('follows current work when opening Trace from the plus menu', () => {
     expect(plusTarget('run-history', { runIds: ['run_1', 'run_2'] })).toEqual({
       panel: 'run',
-      run: 'run_2',
+      followRun: true,
     });
     expect(plusTarget('files', { runIds: [] })).toEqual({ panel: 'files' });
     expect(plusTarget('changes', { runIds: [] })).toEqual({ panel: 'changes' });

@@ -5,12 +5,7 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunSnapshot, RunSummary, RuntimeSnapshot } from '@corral/core';
-import {
-  checkLinesOf,
-  comparisonSlots,
-  externalAttemptModel,
-  usePlaybookName,
-} from '@corral/react';
+import { checkLinesOf, comparisonSlots, externalAttemptModel } from '@corral/react';
 import {
   Button,
   type ComparedRun,
@@ -98,7 +93,6 @@ export function ComparePage() {
   const t = useTranslations('Compare');
   const resultText = useTranslations('RunResult');
   const identityText = useTranslations('RunIdentity');
-  const playbookName = usePlaybookName();
   const search = compareRoute.useSearch();
   const navigate = compareRoute.useNavigate();
   const { transport, repository, workspaces } = useServices();
@@ -184,7 +178,6 @@ export function ComparePage() {
         status: projection.status,
         requestId: projection.requestId ?? snapshot?.requestId ?? runId,
         round: projection.round,
-        ...(projection.playbook ? { playbook: projection.playbook } : {}),
         startedAt: projection.startedAt ?? '',
         sessionId: null,
         projectId: null,
@@ -197,14 +190,7 @@ export function ComparePage() {
             : { evidence: evidenceOf(null, []) }
           : {},
       ]);
-      const identity = runIdentity(
-        summary,
-        all,
-        session ? [session] : [],
-        snapshot,
-        true,
-        playbookName,
-      );
+      const identity = runIdentity(summary, all, session ? [session] : [], snapshot, true);
       const inConversation = identity.sessionName !== null;
       return {
         projection,
@@ -276,7 +262,7 @@ export function ComparePage() {
       retry.current = undefined;
       for (const watcher of watchers) watcher.dispose();
     };
-  }, [asked, incomplete, transport, repository, workspaces, identityText, playbookName]);
+  }, [asked, incomplete, transport, repository, workspaces, identityText]);
   const readOf = (run: ComparedRun) =>
     read.state === 'ready'
       ? (read.runs.find((item) => item.projection.runId === run.projection.runId) ?? null)

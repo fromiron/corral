@@ -18,7 +18,6 @@ const PREFIX: Record<IdKind, string> = {
   approval: 'appr',
   preparation: 'prep',
   decision: 'dec',
-  advice: 'adv',
   review: 'rev',
 };
 

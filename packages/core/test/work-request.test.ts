@@ -1,8 +1,7 @@
 import { DEFAULT_LIMITS, type StartRunRequest } from '@corral/contracts';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { Coordinator, type HarnessResolver } from '../src/coordinator.ts';
-import { buildRunRequest } from '../src/execution.ts';
 import { asideRun } from '../src/session-runs.ts';
 import { InMemoryRunStore } from '../src/store/run-store.ts';
 import { InProcessTransport, waitForProjection } from '../src/transport.ts';
@@ -151,43 +150,6 @@ it('cancels ongoing main work without publishing a late answer or launching anot
   expect(final.status).toBe('cancelled');
   expect(store.getWorkRequest(requestId!)).toMatchObject({ phase: 'cancelled', runIds: [runId] });
   expect(coordinator.getConversationTurn(runId!)?.answer).toBeNull();
-});
-
-it('limits advisor reviews to the pinned request schedule and per-review budget', async () => {
-  const observed: number[] = [];
-  const stop = new Gate();
-  const coordinator = new Coordinator({
-    agents: new ScriptedAgentAdapter({
-      turns: 2,
-      beforeReply: async (turn, input) => {
-        if (input.purpose === 'main' && turn === 2) await stop.wait();
-      },
-      reviewTurns: (review) => {
-        observed.push(review.maxRequests);
-        return 1;
-      },
-    }),
-    clock: new FakeClock(),
-    ids: new SequentialIdFactory(),
-  });
-  const { options, sessionId, commandId, schemaVersion } = request();
-  const input = buildRunRequest(
-    { ...options, sessionId, commandId, schemaVersion, brief: 'Check this.' },
-    { advisor: { modelProfile: 'other-model' } },
-  );
-  input.advisorReview = { interval: 1, maxRequestsPerReview: 2 };
-  const { runId, receipt } = coordinator.startRun(input);
-  expect(receipt.error).toBeUndefined();
-  try {
-    await vi.waitFor(() => expect(observed).toEqual([2]));
-  } finally {
-    stop.open();
-  }
-  await waitForProjection(
-    new InProcessTransport(coordinator),
-    runId!,
-    (p) => p.status === 'succeeded',
-  );
 });
 
 it.each(['ask', 'deny'] as const)(

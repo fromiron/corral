@@ -16,7 +16,6 @@ import {
   run,
   runLink,
   shape,
-  statuses,
   steps,
   unlisted,
   way,
@@ -38,13 +37,6 @@ import {
   reducePanel,
   toggleAvailable,
 } from './model.ts';
-import {
-  headLosesControls,
-  receiptsOnlyHead,
-  runControlPlace,
-  runTabHeadRun,
-  stopCommandRoute,
-} from './runControls.ts';
 import { plusItems } from './tabs.ts';
 
 const EMPTY = shape(EMPTY_PANEL);
@@ -69,14 +61,18 @@ describe('탭', () => {
     expect(state.selected).toBe('run:run_2');
   });
 
-  it('파일 · 실행 #1 · 실행 #2, 실행 #1 선택 → 실행 #1 탭을 닫는다 → 실행 #2가 선택된다', () => {
+  it('changes the inspected request in the existing Trace tab without moving it or opening another', () => {
     const before = panel({
-      tabs: [files, run('run_1'), run('run_2')],
+      tabs: [files, run('run_1')],
       selected: 'run:run_1',
       presentation: 'beside',
     });
-    expect(reducePanel(before, { type: 'close', key: 'run:run_1' }, ctx()).state.selected).toBe(
-      'run:run_2',
+    const { state, address } = reducePanel(before, runLink('run_2'), ctx());
+    expect(ids(state)).toEqual([files, run('run_2')]);
+    expect(state.selected).toBe('run:run_2');
+    expect(address).toMatchObject({ panel: 'run', run: 'run_2' });
+    expect(reducePanel(state, { type: 'close', key: 'run:run_2' }, ctx()).state.selected).toBe(
+      'files',
     );
   });
 
@@ -252,140 +248,6 @@ describe('자리와 패널의 상태', () => {
     );
     expect(state.presentation).toBe('drawer');
     expect(state.selected).toBe('run:run_1');
-  });
-});
-
-describe('실행 조작이 서는 곳', () => {
-  const running = statuses({ run_1: 'running' });
-  const beside = panel({ tabs: [run('run_1')], selected: 'run:run_1', presentation: 'beside' });
-  const maximized = panel({
-    tabs: [files, run('run_1')],
-    selected: 'run:run_1',
-    presentation: 'maximized',
-  });
-  const drawer = { ...maximized, presentation: 'drawer' as const };
-
-  it('옆, 진행 중인 실행 #1의 탭 선택, receipt 하나가 기다린다 → 그 탭에는 조작과 receipt가 없고 컴포저 옆에만 있다', () => {
-    expect(runControlPlace(beside, running)).toEqual({ at: 'composer' });
-    expect(receiptsOnlyHead(beside, running)).toBeNull();
-  });
-
-  it('옆, 병렬 조사 중인 진행 중인 실행 #1 선택 → 컴포저의 중지 → 컴포저가 묻고 실행 #1 탭은 묻지 않는다', () => {
-    expect(runTabHeadRun(beside)).toBeNull();
-    expect(stopCommandRoute(beside, running, 'run_1')).toEqual({
-      at: 'composer',
-      bringForward: false,
-    });
-  });
-
-  it('닫힘에서 "실행 #1"로 옆으로 열었고 컴포저가 묻는다 → 뒤로 → 닫힘, 컴포저의 확인 대기는 남는다', () => {
-    const opened = reducePanel(EMPTY_PANEL, runLink('run_1'), ctx()).state;
-    const back = reducePanel(opened, { type: 'history', search: { compose: true } }, ctx());
-    expect(back.state.presentation).toBe('closed');
-    expect(runControlPlace(opened, running)).toEqual({ at: 'composer' });
-    expect(runControlPlace(back.state, running)).toEqual({ at: 'composer' });
-    expect(back.dropHeadConfirmation).toBe(false);
-  });
-
-  it('넓힘, 병렬 조사 중인 진행 중인 실행 #1 선택 → 탭 머리의 중지 → 머리가 묻는다', () => {
-    expect(runControlPlace(maximized, running)).toEqual({ at: 'run-tab', runId: 'run_1' });
-  });
-
-  it('넓힘, 병렬 조사 중인 진행 중인 실행 #1 선택 → 중지 단축키 → 탭 머리가 묻는다', () => {
-    expect(stopCommandRoute(maximized, running, 'run_1')).toEqual({
-      at: 'run-tab',
-      runId: 'run_1',
-    });
-  });
-
-  it('넓힘, 파일 탭 선택, 실행 #1 진행 중 → 중지 단축키 → 넓히기가 풀리고 컴포저가 묻는다', () => {
-    const onFiles = { ...maximized, selected: 'files' as const };
-    expect(stopCommandRoute(onFiles, running, 'run_1')).toEqual({
-      at: 'composer',
-      bringForward: true,
-    });
-    const forward = reducePanel(onFiles, { type: 'bringForward' }, ctx()).state;
-    expect(forward.presentation).toBe('beside');
-    expect(runControlPlace(forward, running)).toEqual({ at: 'composer' });
-  });
-
-  it('넓힘, 파일 · 실행 #1, 머리가 묻는다 → 파일 탭을 골랐다가 실행 #1로 돌아온다 → 확인 대기는 버려졌다', () => {
-    const toFiles = reducePanel(maximized, { type: 'select', key: 'files' }, ctx());
-    const back = reducePanel(toFiles.state, { type: 'select', key: 'run:run_1' }, ctx());
-    expect(toFiles.dropHeadConfirmation).toBe(true);
-    // Coming back regains the place but not the dropped confirmation (render-level).
-    expect(back.dropHeadConfirmation).toBe(false);
-  });
-
-  it('넓힘, 머리가 묻는다 → 넓히기를 푼다 → 버려지고 컴포저도 묻지 않는다', () => {
-    const released = reducePanel(maximized, { type: 'maximize' }, ctx());
-    expect(released.dropHeadConfirmation).toBe(true);
-    expect(runControlPlace(released.state, running)).toEqual({ at: 'composer' });
-  });
-
-  it('넓힘, 머리가 묻는다 → 실행 #1 탭을 닫는다 → 버려진다', () => {
-    expect(
-      reducePanel(maximized, { type: 'close', key: 'run:run_1' }, ctx()).dropHeadConfirmation,
-    ).toBe(true);
-  });
-
-  it('넓힘, 머리가 묻는다 → 사이드바에서 다른 대화로 갔다가 돌아온다 → 버려졌다', () => {
-    const memory = rememberedPanel(maximized);
-    const elsewhere = reducePanel(maximized, enter({}, null), ctx());
-    const returned = reducePanel(elsewhere.state, enter({}, memory), ctx()).state;
-    expect(elsewhere.dropHeadConfirmation).toBe(true);
-    expect(returned.presentation).toBe('beside');
-  });
-
-  it('닫힘에서 "실행 #1"로 열어 넓혔고 머리가 묻는다 → 뒤로 → compose, 닫힘, 버려진다', () => {
-    const opened = steps(EMPTY_PANEL, [runLink('run_1'), { type: 'maximize' }]).state;
-    const back = reducePanel(opened, { type: 'history', search: { compose: true } }, ctx());
-    expect(back.state.presentation).toBe('closed');
-    expect(back.address).toEqual({ compose: true });
-    expect(back.dropHeadConfirmation).toBe(true);
-  });
-
-  it('넓힘, 실행 #1 안에서 실행 단위를 골라 기록이 쌓였고 머리가 묻는다 → 뒤로 → 같은 탭에서 넓힘, 확인 대기는 남는다', () => {
-    const back = reducePanel(
-      maximized,
-      { type: 'history', search: { panel: 'run', run: 'run_1', trace: true } },
-      ctx(),
-    );
-    expect(back.state.presentation).toBe('maximized');
-    expect(back.state.selected).toBe('run:run_1');
-    expect(back.dropHeadConfirmation).toBe(false);
-  });
-
-  it('서랍, 진행 중인 실행 #1 선택 → 머리에 일시정지 · 중지가 있고 컴포저는 조작을 받지 않는다', () => {
-    expect(runControlPlace(drawer, running)).toEqual({ at: 'run-tab', runId: 'run_1' });
-    expect(conversationOperable(drawer.presentation)).toBe(false);
-  });
-
-  it('서랍, 머리가 묻는다 → 서랍을 닫는다 → 버려진다', () => {
-    expect(reducePanel(drawer, { type: 'closeDrawer' }, narrow()).dropHeadConfirmation).toBe(true);
-  });
-
-  it('서랍, 머리가 묻는다 → 창이 넓어져 자리가 생긴다 → 옆이 되고 버려진다', () => {
-    const wider = reducePanel(drawer, context, ctx());
-    expect(wider.state.presentation).toBe('beside');
-    expect(wider.dropHeadConfirmation).toBe(true);
-    expect(headLosesControls(drawer, wider.state)).toBe(true);
-  });
-
-  it('넓힘, 머리가 묻는다 → 실행 #1이 끝난다 → 머리에 조작이 없고 확인이 필요한 receipt만 남는다', () => {
-    const finished = statuses({ run_1: 'succeeded' });
-    expect(runControlPlace(maximized, finished)).toEqual({ at: 'nowhere' });
-    expect(receiptsOnlyHead(maximized, finished)).toBe('run_1');
-  });
-
-  it('넓힘, 실행 #1이 지금 실행이고 머리가 묻는다 → 새로 고친다 → 넓힘이 아니고 컴포저가 조작을 가진다', () => {
-    const reloaded = reducePanel(
-      EMPTY_PANEL,
-      enter({ panel: 'run', run: 'run_1' }, rememberedPanel(maximized), 'address'),
-      ctx(),
-    ).state;
-    expect(reloaded.presentation).toBe('beside');
-    expect(runControlPlace(reloaded, running)).toEqual({ at: 'composer' });
   });
 });
 

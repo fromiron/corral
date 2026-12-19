@@ -6,7 +6,7 @@ import {
   TextAttachments,
 } from './attachments.ts';
 import { ConversationGoalInput } from './conversation-goal.ts';
-import { AdvisorReview, AgentConfig, ExecutionPurpose, RunInput, RunLimits } from './definition.ts';
+import { AgentConfig, ExecutionPurpose, RunInput, RunLimits } from './definition.ts';
 import { CommandError } from './errors.ts';
 import {
   ContentHash,
@@ -60,25 +60,6 @@ export const SteerQueuedEntryCommand = z.strictObject({
   }),
 });
 export type SteerQueuedEntryCommand = z.infer<typeof SteerQueuedEntryCommand>;
-
-export const AdviceSeverity = z.enum(['nit', 'concern', 'blocker']);
-export const AdviceCriterionId = z.string().min(1).max(40);
-export type AdviceSeverity = z.infer<typeof AdviceSeverity>;
-
-/** Sent only by an advisor execution's `advise` tool, never by a person's screen. */
-export const SubmitAdviceCommand = z.strictObject({
-  ...base,
-  type: z.literal('submit_advice'),
-  payload: z.strictObject({
-    observerExecutionId: Identifier,
-    attemptNo: z.int().min(1),
-    targetExecutionId: Identifier,
-    severity: AdviceSeverity,
-    note: z.string().min(1).max(1000),
-    criterionId: AdviceCriterionId.optional(),
-  }),
-});
-export type SubmitAdviceCommand = z.infer<typeof SubmitAdviceCommand>;
 
 const RunScope = z.strictObject({ scope: z.literal('run') });
 
@@ -196,7 +177,6 @@ export const RunCommand = z.discriminatedUnion('type', [
   AnswerUserCommand,
   SteerCommand,
   SteerQueuedEntryCommand,
-  SubmitAdviceCommand,
   PauseCommand,
   ResumeCommand,
   CancelCommand,
@@ -325,7 +305,6 @@ export const StartRunRequest = z.strictObject({
   limits: RunLimits,
   options: WorkOptions,
   advisor: AgentConfig.optional(),
-  advisorReview: AdvisorReview.optional(),
   reviewer: ModelChoice.optional(),
   requestId: Identifier.optional(),
   round: z.int().positive().optional(),

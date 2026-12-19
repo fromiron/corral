@@ -1,11 +1,12 @@
 import { defaultReply } from '@corral/testkit';
-import { openExecutionTrace, prepareInvestigation } from '../playbook.ts';
+import { openExecutionTrace } from '../run-fixtures.ts';
 import { newConversation, requestBox, showResults } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 const hold = Promise.withResolvers<void>();
 const read = Promise.withResolvers<void>();
 test.use({
+  investigations: true,
   agentReply: {
     reply: defaultReply,
     beforeReply: async (turn, input) => {
@@ -28,7 +29,6 @@ test('a cancelled run keeps completed investigations as partial results', async 
 }) => {
   await corral.open('/');
   await newConversation(page);
-  await prepareInvestigation(page);
   await requestBox(page).fill('Investigate the release plan.');
   await requestBox(page).press('Enter');
   await read.promise;
@@ -42,16 +42,14 @@ test('a cancelled run keeps completed investigations as partial results', async 
       ),
     )
     .toHaveLength(1);
-  await openExecutionTrace(page);
-  const controls = page.getByRole('region', { name: 'Run controls', exact: true });
-  const stop = controls.getByRole('button', { name: 'Stop the run', exact: true });
-  await stop.click();
-  const confirm = page.getByRole('dialog', { name: 'Stop the run', exact: true });
-  await expect(confirm.getByRole('status')).toContainText('The stop has not been sent.');
+  await page.getByTestId('composer-stop').click();
+  const confirm = page.getByRole('dialog', { name: 'Stop this run?', exact: true });
+  await expect(confirm).toContainText('The stop has not been sent.');
   await expect(confirm.getByRole('button', { name: 'Keep running', exact: true })).toBeFocused();
   await confirm.getByRole('button', { name: 'Stop the run', exact: true }).click();
   await expect.poll(() => projection().status).toBe('cancelling');
   hold.resolve();
+  await openExecutionTrace(page);
   await expect(page.getByTestId('run-status')).toContainText('Cancelled', { timeout: 15_000 });
 
   await expect(page.getByTestId('run-work-flow')).toBeVisible();

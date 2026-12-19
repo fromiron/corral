@@ -1,13 +1,12 @@
 import type { ModelProfileSnapshot, RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Profiler } from 'react';
 import { IntlProvider } from 'use-intl';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import * as agentGraph from '../src/run/agent-graph.ts';
-import { useSteerTarget } from '../src/run/steer-target.ts';
 import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 beforeAll(() => {
@@ -818,27 +817,5 @@ describe('RunCanvas', () => {
     } finally {
       build.mockRestore();
     }
-  });
-});
-
-describe('steer target', () => {
-  it('an execution the run does not have is not replaced by another one', () => {
-    const session = sessionStore({
-      runId: 'run_target',
-      projection: projectionWith({
-        executions: { w1: execution('w1', 'write', { status: 'active' }) },
-        executionOrder: ['w1'],
-      }),
-    });
-    // The target is named in the screen language (a conversation's Advisor by its one word).
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        {children}
-      </IntlProvider>
-    );
-    const missing = renderHook(() => useSteerTarget(session, 'exec_9999'), { wrapper });
-    expect(missing.result.current).toBeNull();
-    const fallback = renderHook(() => useSteerTarget(session, null), { wrapper });
-    expect(fallback.result.current?.executionId).toBe('w1');
   });
 });

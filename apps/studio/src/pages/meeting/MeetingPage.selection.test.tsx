@@ -601,9 +601,6 @@ it('kept recipients come back pressed, and the row names them for assistive tech
   writeComposerDraft('session_1', {
     text: 'For the two of you',
     meetingMentions: ['p2', 'p1'],
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
   });
   const f = await mount(view([round('r1')]), { compact: true });

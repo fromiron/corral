@@ -1,5 +1,4 @@
-import { prepareInvestigation } from '../playbook.ts';
-import { lastRunSucceeded, newConversation, requestBox, slash, stopRun } from '../workbench.ts';
+import { lastRunSucceeded, newConversation, requestBox, stopRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('saved requests with a stale instruction draft', () => {
@@ -28,8 +27,9 @@ test.describe('saved requests with a stale instruction draft', () => {
         if (!first) throw new Error('First run missing');
         // A next request (Alt+Enter) sent while the run works waits behind it. The server starts
         // it when the run ends unless the session's auto start is off.
-        await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+
         await box.fill('Saved queued request');
+        await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
         await box.press('Alt+Enter');
         // With auto start on, the card has no Start now while the run works.
         await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(
@@ -43,8 +43,9 @@ test.describe('saved requests with a stale instruction draft', () => {
               exact: true,
             })
             .click();
-        await slash(page, 'steer');
-        await expect(page.getByTestId('composer-destination')).toContainText('· Join');
+        await expect(page.getByTestId('composer-destination')).toHaveText(
+          'Message the agent working on this request',
+        );
         await box.fill('Keep this  stale instruction');
         await stopRun(page);
         release();
@@ -65,14 +66,15 @@ test.describe('saved requests with a stale instruction draft', () => {
         await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(2);
         await expect(box).toHaveValue('Keep this  stale instruction');
         const sessionId = new URL(page.url()).pathname.split('/').at(-1);
-        // `/steer` chose the send once; no target was picked, so the kept draft is not fixed to
-        // the ended run's execution (composer-flow.md "합류 대상").
         expect(
           await page.evaluate(
-            (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}').intent,
+            (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}').steering,
             sessionId,
           ),
-        ).toBeNull();
+        ).toMatchObject({ runId: first.runId });
+        await expect(
+          page.getByRole('button', { name: 'Send as new request', exact: true }),
+        ).toBeVisible();
         expect(corral.errors).toEqual([]);
       } finally {
         release();
@@ -81,67 +83,68 @@ test.describe('saved requests with a stale instruction draft', () => {
   }
 });
 
-test('same-name result references stay distinct after reload and deleting one', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/');
-  await newConversation(page);
-  await prepareInvestigation(page);
-  const box = requestBox(page);
-  await box.fill('Collect two independent sources');
-  await box.press('Enter');
-  await expect(lastRunSucceeded(page)).toBeVisible();
-  await expect(page.getByTestId('composer-destination')).toContainText(
-    'new run in this conversation · new request',
-  );
-  const results = page.getByRole('listbox', { name: 'References', exact: true });
-  const findings = results.getByRole('option').filter({ hasText: /findings v1 · Run #1/ });
-  await box.fill('@findings');
-  await expect(findings).toHaveCount(2);
-  const [first, second] = await findings.allTextContents();
-  if (!second) throw new Error('Missing the second investigation result');
-  expect(first).not.toBe(second);
-  await findings.first().click();
-  await box.press('End');
-  await box.press('Space');
-  await box.press('@');
-  await results.getByRole('option').filter({ hasText: second }).click();
-  const remove = page.getByRole('list', { name: 'References', exact: true }).getByRole('button');
-  await expect(remove).toHaveCount(2);
-  expect(await remove.nth(0).getAttribute('aria-label')).not.toBe(
-    await remove.nth(1).getAttribute('aria-label'),
-  );
-  const sessionId = new URL(page.url()).pathname.split('/').at(-1);
-  const before = await page.evaluate(
-    (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}'),
-    sessionId,
-  );
-  expect(before.references[0].reference.artifactVersionId).not.toEqual(
-    before.references[1].reference.artifactVersionId,
-  );
-  await page.reload();
-  await expect(remove).toHaveCount(2);
-  await remove.nth(0).click();
-  await expect(remove).toHaveCount(1);
-  const after = await page.evaluate(
-    (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}'),
-    sessionId,
-  );
-  expect(after.references.map((item: { reference: unknown }) => item.reference)).toEqual([
-    before.references[1].reference,
-  ]);
-  await expect(results).toHaveCount(0);
-  let submitted: { references: unknown[] } | undefined;
-  await page.route('**/api/v1/runs', async (route) => {
-    if (route.request().method() === 'POST') submitted = route.request().postDataJSON();
-    await route.continue();
+test.describe('parallel findings', () => {
+  test.use({ investigations: true });
+  test('same-name result references stay distinct after reload and deleting one', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    await newConversation(page);
+    const box = requestBox(page);
+    await box.fill('Collect two independent sources');
+    await box.press('Enter');
+    await expect(lastRunSucceeded(page)).toBeVisible();
+    const results = page.getByRole('listbox', { name: 'References', exact: true });
+    const findings = results.getByRole('option').filter({ hasText: /findings v1 · Run #1/ });
+    await box.fill('@findings');
+    await expect(findings).toHaveCount(2);
+    const [first, second] = await findings.allTextContents();
+    if (!second) throw new Error('Missing the second investigation result');
+    expect(first).not.toBe(second);
+    await findings.first().click();
+    await box.press('End');
+    await box.press('Space');
+    await box.press('@');
+    await results.getByRole('option').filter({ hasText: second }).click();
+    const remove = page.getByRole('list', { name: 'References', exact: true }).getByRole('button');
+    await expect(remove).toHaveCount(2);
+    expect(await remove.nth(0).getAttribute('aria-label')).not.toBe(
+      await remove.nth(1).getAttribute('aria-label'),
+    );
+    const sessionId = new URL(page.url()).pathname.split('/').at(-1);
+    const before = await page.evaluate(
+      (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}'),
+      sessionId,
+    );
+    expect(before.references[0].reference.artifactVersionId).not.toEqual(
+      before.references[1].reference.artifactVersionId,
+    );
+    await page.reload();
+    await expect(remove).toHaveCount(2);
+    await remove.nth(0).click();
+    await expect(remove).toHaveCount(1);
+    const after = await page.evaluate(
+      (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}'),
+      sessionId,
+    );
+    expect(after.references.map((item: { reference: unknown }) => item.reference)).toEqual([
+      before.references[1].reference,
+    ]);
+    await expect(results).toHaveCount(0);
+    let submitted: { references: unknown[] } | undefined;
+    await page.route('**/api/v1/runs', async (route) => {
+      if (route.request().method() === 'POST') submitted = route.request().postDataJSON();
+      await route.continue();
+    });
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect.poll(() => submitted?.references).toEqual([before.references[1].reference]);
+    await expect
+      .poll(() => corral.server.coordinator.listRuns().map((r) => r.status))
+      .toEqual(['succeeded', 'succeeded']);
+    await expect(remove).toHaveCount(0);
+    expect(corral.errors).toEqual([]);
   });
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect.poll(() => submitted?.references).toEqual([before.references[1].reference]);
-  await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(2);
-  await expect(remove).toHaveCount(0);
-  expect(corral.errors).toEqual([]);
 });
 
 test.describe('queued request destination', () => {
@@ -180,8 +183,11 @@ test.describe('queued request destination', () => {
           const session = async () =>
             (await page.request.get(`${corral.server.url}/api/v1${path}`)).json();
           const timeline = page.getByTestId('chat-timeline');
-          await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+
           await box.fill('Keep the summary short');
+          await expect(
+            page.getByRole('button', { name: 'Send as the next request' }),
+          ).toBeVisible();
           await box.press('Enter');
           await expect(timeline).toContainText('Keep the summary short');
           await box.fill('Include the API list');
@@ -192,8 +198,9 @@ test.describe('queued request destination', () => {
           const article = page.getByTestId(`entry-${entry.entryId}`);
           if (promote) {
             const sendNow = queue.getByRole('button', { name: 'Send now', exact: true });
-            await expect(queue.getByText('Run #1', { exact: true })).toBeVisible();
-            await expect(sendNow).toHaveAccessibleDescription(/Run #1 · .+ · Join/);
+            await expect(sendNow).toHaveAccessibleDescription(
+              'Message the agent working on this request',
+            );
             await sendNow.press('Enter');
             await expect(article.getByTestId('entry-status')).toContainText('Accepted');
           }
@@ -211,10 +218,8 @@ test.describe('queued request destination', () => {
           const next = saved.entries[2];
           expect(direct).toMatchObject({ intent: 'steer', runId: first.runId });
           await expect(
-            page
-              .getByTestId(`entry-${direct.entryId}`)
-              .getByRole('button', { name: /Open Run #1 · .* where this message was sent/ }),
-          ).toBeVisible();
+            page.getByTestId(`entry-${direct.entryId}`).getByTestId('entry-status'),
+          ).toContainText(/^Read/);
           expect(await article.ariaSnapshot()).not.toContain('Next request, after the current run');
           if (!promote) {
             expect(next).toMatchObject({
@@ -222,7 +227,7 @@ test.describe('queued request destination', () => {
               runId: corral.server.coordinator.listRuns()[0]?.runId,
             });
             expect(next.runId).not.toBe(first.runId);
-            await expect(article.getByRole('region', { name: 'Run #2' })).toBeVisible();
+            await expect(article.getByRole('region', { name: 'Assistant reply' })).toBeVisible();
             return;
           }
           expect(corral.server.coordinator.listRuns()).toHaveLength(1);
@@ -232,12 +237,9 @@ test.describe('queued request destination', () => {
             status: 'delivered',
           });
           await expect(article.getByTestId('entry-status')).toContainText('Delivered');
-          await article
-            .getByRole('button', { name: 'Open Run #1 where this message was sent' })
-            .press('Enter');
-          await expect
-            .poll(() => new URL(page.url()).searchParams.get('execution'))
-            .toBe(direct.executionId);
+          await expect(
+            article.getByRole('button', { name: /where this message was sent/ }),
+          ).toHaveCount(0);
         } finally {
           release.resolve();
         }

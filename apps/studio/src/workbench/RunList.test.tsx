@@ -21,7 +21,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-it('shows the request and session run number, preserves exact identity in a closed disclosure and selects that run', async () => {
+it('opens the original request with its identity in a disclosure and no comparison controls', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const run: RunSummary = {
     runId: 'run_exact_identity',
@@ -37,7 +37,6 @@ it('shows the request and session run number, preserves exact identity in a clos
     title: 'Release notes',
     entries: [{ runId: run.runId, intent: 'next', text: 'Review the release' }],
   } as WorkSession;
-  const onPick = vi.fn();
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -48,13 +47,11 @@ it('shows the request and session run number, preserves exact identity in a clos
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunList runs={[run]} sessions={[session]} picked={[]} onPick={onPick} />
+        <RunList runs={[run]} sessions={[session]} />
       </IntlProvider>,
     ),
   );
-  expect(container.querySelector('a')?.textContent).toBe(
-    'Release notes · Run #1 · Review the release',
-  );
+  expect(container.querySelector('a')?.textContent).toBe('Release notes · Review the release');
   expect(container.querySelector('time')?.dateTime).toBe(run.startedAt);
   // The run's state in the presence words (docs/specs/features/presence.md).
   const label = container.querySelector('[data-presence-label]');
@@ -65,7 +62,5 @@ it('shows the request and session run number, preserves exact identity in a clos
   expect(details?.querySelector('code')?.textContent).toBe(run.runId);
   expect(fixture.transport.getRunDefinition).not.toHaveBeenCalled();
   const checkbox = container.querySelector<HTMLElement>('[role="checkbox"]');
-  if (!checkbox) throw new Error('Run comparison checkbox missing');
-  await act(async () => checkbox.click());
-  expect(onPick).toHaveBeenCalledWith(run.runId, true);
+  expect(checkbox).toBeNull();
 });

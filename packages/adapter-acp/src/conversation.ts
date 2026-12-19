@@ -124,8 +124,6 @@ const denied = (message: string) =>
 export function externalDirectiveText(directive: DeliveredDirective): string {
   if (directive.origin === 'user')
     return `Instruction from the person supervising this run (${directive.directiveId}): ${directive.text}`;
-  if (directive.advice)
-    return `Advice from this run's advisor, not from the person (${directive.advice.severity}, ${directive.advice.from}): ${directive.text}`;
   return `Note from Corral, not from the person (${directive.directiveId}): ${directive.text}`;
 }
 

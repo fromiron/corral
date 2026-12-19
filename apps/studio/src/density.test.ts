@@ -96,10 +96,7 @@ const panels: Record<string, string[]> = {
     'packages/react/src/components/RunView.tsx',
     'packages/react/src/components/RunResults.tsx',
     'packages/react/src/components/Timeline.tsx',
-    'packages/react/src/components/ReinsPanel.tsx',
-    'packages/react/src/components/ExecutionSteering.tsx',
     'packages/react/src/components/ExecutionTranscript.tsx',
-    'packages/react/src/components/RunActions.tsx',
     'packages/react/src/components/RunAgentList.tsx',
     'packages/react/src/components/WorkPlanPanel.tsx',
     'packages/react/src/components/CommandReceipts.tsx',
@@ -107,7 +104,6 @@ const panels: Record<string, string[]> = {
     'packages/react/src/components/InteractionPanel.tsx',
     'packages/react/src/components/RequestCard.tsx',
     'packages/react/src/components/QuestionsPanel.tsx',
-    'packages/react/src/components/SettingsPatchPanel.tsx',
     'packages/react/src/components/UsageInspector.tsx',
     'packages/react/src/components/RunCanvas.tsx',
     'packages/react/src/components/GraphViewport.tsx',
@@ -188,7 +184,6 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /ref=\{detailsButton\}/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
-  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /<ExportReplayButton/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
   // The line above a past run's header leads to the run going with the header's own size.
   {

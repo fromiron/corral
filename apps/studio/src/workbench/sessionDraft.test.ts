@@ -13,12 +13,10 @@ const result = {
 };
 
 describe('composer draft (UX-02)', () => {
-  it('keeps text, intent, target and references through storage', () => {
+  it('keeps a draft bound to the active run and execution through storage', () => {
     const draft = {
       text: 'Compare with @"draft v1"',
-      intent: 'steer' as const,
-      target: 'exec_1',
-      targetLabel: 'Research · #1',
+      steering: { runId: 'run_a', executionId: 'exec_1' },
       references: [result],
       attachments: [createTextAttachment('notes.txt', 'text/plain', 'Private body 한국어')],
       images: [
@@ -43,7 +41,6 @@ describe('composer draft (UX-02)', () => {
     const saved = JSON.stringify({
       v: 2,
       text: 'Hello',
-      intent: 'next',
       references: [],
       qualityPreset: 'ultra',
       ultra: { version: 2, modelProfiles: ['model-a', 'model-b'], verifierProfile: 'model-b' },
@@ -57,9 +54,6 @@ describe('composer draft (UX-02)', () => {
   it('reads an older text-only draft as text', () => {
     expect(parseComposerDraft('Keep this purpose')).toEqual({
       text: 'Keep this purpose',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
     });
     expect(parseComposerDraft(null).text).toBe('');
@@ -67,19 +61,16 @@ describe('composer draft (UX-02)', () => {
     expect(parseComposerDraft('{ not json').text).toBe('{ not json');
   });
 
-  it('drops references and intents it cannot trust', () => {
+  it('drops malformed references, queue settings and steering destinations', () => {
     const stored = JSON.stringify({
       v: 2,
       text: 'x',
-      intent: 'delete-everything',
-      target: 7,
+      queue: 'true',
+      steering: { runId: 'run_a', executionId: 7 },
       references: [result, { id: 'x', kind: 'file' }, null, 'nope'],
     });
     expect(parseComposerDraft(stored)).toEqual({
       text: 'x',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [result],
     });
   });
@@ -88,9 +79,6 @@ describe('composer draft (UX-02)', () => {
     expect(
       serializeComposerDraft({
         text: '',
-        intent: null,
-        target: null,
-        targetLabel: null,
         references: [],
       }),
     ).toBeNull();

@@ -72,6 +72,15 @@ it('tells Checks when the folder link could not be read', async () => {
   expect(container.textContent).toContain('folder offline');
 });
 
+const testRequests = (runs: RunSummary[]) =>
+  runs.map(
+    (run, i) =>
+      ({
+        runId: run.runId,
+        intent: 'next',
+        text: 'Request ' + (i + 1),
+      }) as import('@corral/core').SessionEntry,
+  );
 const version = (id: string, artifactId: string): ArtifactVersionView => ({
   artifactVersionId: id,
   artifactId,
@@ -129,7 +138,7 @@ it('lists a partial result the run no longer keeps as a row that cannot be opene
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ArtifactsPanel runs={runs} onOpen={onOpen} onOpenRun={() => {}} />
+        <ArtifactsPanel runs={runs} onOpen={onOpen} entries={testRequests(runs)} />
       </IntlProvider>,
     ),
   );
@@ -145,8 +154,8 @@ it('lists a partial result the run no longer keeps as a row that cannot be opene
   expect(gone?.textContent).toContain('Text no longer kept');
   // The kept one opens as before.
   const open = kept?.querySelector('button');
-  expect(open?.getAttribute('aria-label')).toBe('Partial results draft v1 · Run #1');
-  // The row already names its run (Run #1); no raw run id shows as a tooltip.
+  expect(open?.getAttribute('aria-label')).toBe('Partial results draft v1 · Request 1');
+
   expect(open?.hasAttribute('title')).toBe(false);
   expect(kept?.innerHTML).not.toContain('run_a');
   expect(kept?.textContent).not.toContain('Text no longer kept');
@@ -202,6 +211,7 @@ async function showRunPanel(
             operable={operable}
             followRun={followRun}
             onFollowRun={onOpenRun}
+            onSelectRequest={vi.fn()}
           />
         </IntlProvider>,
       ),
@@ -212,7 +222,7 @@ async function showRunPanel(
     setSearch,
     onOpenRun,
     render,
-    line: () => container.querySelector('[data-testid="run-active-elsewhere"]'),
+    line: () => container.querySelector<HTMLButtonElement>('[data-testid="run-active-elsewhere"]'),
   };
 }
 
@@ -227,7 +237,6 @@ const results = async (byRun: Record<string, RunProjection>, runs: RunSummary[])
     },
   };
   const onOpen = vi.fn();
-  const onOpenRun = vi.fn();
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -238,30 +247,25 @@ const results = async (byRun: Record<string, RunProjection>, runs: RunSummary[])
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ArtifactsPanel runs={runs} onOpen={onOpen} onOpenRun={onOpenRun} />
+        <ArtifactsPanel runs={runs} onOpen={onOpen} entries={testRequests(runs)} />
       </IntlProvider>,
     ),
   );
   await act(async () => {});
-  return { container, onOpen, onOpenRun };
+  return { container, onOpen };
 };
 
-it('opens a run from its group heading, the way to a run whose results are no longer kept', async () => {
+it('excludes a plain answer already shown in the conversation', async () => {
   const released: RunProjection = {
     ...emptyProjection('run_1'),
     status: 'succeeded',
-    artifacts: { old: { ...version('old', 'draft'), bodyAvailable: false } },
+    artifacts: { old: { ...version('old', 'draft'), name: 'answer' } },
     output: { artifactVersionIds: ['old'] },
   };
-  const { container, onOpen, onOpenRun } = await results({ run_1: released }, [
-    { runId: 'run_1', status: 'succeeded' } as RunSummary,
-  ]);
-  const group = container.querySelector('section[aria-label="Run #1"]');
-  expect(group?.querySelector('li button')).toBeNull();
-  const heading = group?.querySelector<HTMLButtonElement>('h2 button');
-  expect(heading?.textContent).toBe('Run #1');
-  await act(async () => heading?.click());
-  expect(onOpenRun).toHaveBeenCalledWith('run_1');
+  const { container, onOpen } = await results({ run_1: released }, [summary('run_1', 'succeeded')]);
+  expect(container.querySelector('section')).toBeNull();
+  expect(container.textContent).not.toContain('answer v1');
+
   expect(onOpen).not.toHaveBeenCalled();
 });
 
@@ -341,10 +345,13 @@ it('groups results by run and keeps who made each and that its text is gone from
   );
   // One group a run, newest first, each named once by its heading.
   const groups = [...container.querySelectorAll('section[aria-label]')];
-  expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual(['Run #2', 'Run #1']);
+  expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+    'Request 2',
+    'Request 1',
+  ]);
   expect(groups.map((group) => group.querySelector('h2')?.textContent)).toEqual([
-    'Run #2',
-    'Run #1',
+    'Request 2',
+    'Request 1',
   ]);
   const rows = groups.map((group) => [...group.querySelectorAll('li')]);
   // The row does not repeat the run its group names.
@@ -371,11 +378,11 @@ it('groups results by run and keeps who made each and that its text is gone from
   expect(end(open)?.textContent).toBe('Final results');
   expect(end(open)?.className).toContain('shrink-0');
   expect(open?.getAttribute('aria-label')).toBe(
-    'Final results draft v1 · Run #2 · Assistant · execution 1',
+    'Final results draft v1 · Request 2 · Assistant · execution 1',
   );
 });
 
-it('names the pinned run and the running one it can follow', async () => {
+it('lets a keyboard user return to current work from a pinned request', async () => {
   const view = await showRunPanel([past, going], going, { panel: 'run', run: 'run_past' });
   const line = view.line();
   expect(line).not.toBeNull();
@@ -383,15 +390,11 @@ it('names the pinned run and the running one it can follow', async () => {
   expect(
     (line?.compareDocumentPosition(title) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  expect(line?.textContent).toContain('Viewing run #1');
-  // One control, named by its words, reached by the keyboard.
-  const buttons = line?.querySelectorAll('button') ?? [];
-  expect(buttons).toHaveLength(1);
-  expect(buttons[0]?.textContent).toBe('View current run #2');
-  expect(buttons[0]?.getAttribute('tabindex')).not.toBe('-1');
+  expect(line?.textContent).toBe('Back to current work');
+  expect(line?.getAttribute('tabindex')).not.toBe('-1');
 });
 
-it('opens the active run in its own run tab, as the run menu does', async () => {
+it('switches back to the active request without the old time point', async () => {
   const view = await showRunPanel([past, going], going, {
     panel: 'run',
     run: 'run_past',
@@ -401,20 +404,17 @@ it('opens the active run in its own run tab, as the run menu does', async () => 
     artifact: 'artifact_1',
     atSeq: 4,
   });
-  const button = view.line()?.querySelector('button');
+  const button = view.line();
   await act(async () => button?.click());
   expect(view.onOpenRun).toHaveBeenCalledExactlyOnceWith('run_going');
-  // The past run's own view is not touched: it stays with that run's tab.
   expect(view.setSearch).not.toHaveBeenCalled();
-  // Shown in a tab of its own, the active run has no such line (focus goes to that new tab,
-  // which the session frame moves: SessionPage.shell.test.tsx).
   await view.render({ panel: 'run', run: 'run_going' });
   expect(view.line()).toBeNull();
 });
 
 it.each([
   ['the shown run is the active run', [past, going], going, 'run_going'],
-  ['no run is active', [past, summary('run_later', 'failed')], null, 'run_past'],
+  ['the latest request is shown', [past, summary('run_later', 'failed')], null, 'run_later'],
 ] as const)('has no line above the header when %s', async (_name, runs, active, shown) => {
   const view = await showRunPanel([...runs], active, { panel: 'run', run: shown });
   const header = view.container.querySelector('[data-testid="run-header"]');
@@ -423,23 +423,23 @@ it.each([
   expect(view.container.textContent).not.toContain('View current run');
 });
 
-it('takes the line away when the run going ends while a past run shows', async () => {
+it('updates the return action as the current request ends and another starts', async () => {
   const search: SessionSearch = { panel: 'run', run: 'run_past' };
   const view = await showRunPanel([past, going], going, search);
   expect(view.line()).not.toBeNull();
-  // The run list reads the active run ended: no run goes, so nothing is told.
+
   const ended = { ...going, status: 'succeeded' as const };
   await view.render(search, [past, ended], null);
-  expect(view.line()).toBeNull();
-  // A run that starts later while the past run still shows is told by its own number.
+  expect(view.line()?.textContent).toBe('Latest request');
+
   const third = summary('run_third', 'running');
   await view.render(search, [past, ended, third], third);
-  expect(view.line()?.textContent).toContain('View current run #3');
+  expect(view.line()?.textContent).toContain('Back to current work');
 });
 
 it('asks for the same run tab again on a second press before it has opened', async () => {
   const view = await showRunPanel([past, going], going, { panel: 'run', run: 'run_past' });
-  const button = view.line()?.querySelector('button');
+  const button = view.line();
   await act(async () => {
     button?.click();
     button?.click();
@@ -451,7 +451,7 @@ it('asks for the same run tab again on a second press before it has opened', asy
 
 it('offers a return to the running one even beside the conversation', async () => {
   const view = await showRunPanel([past, going], going, { panel: 'run', run: 'run_past' }, true);
-  expect(view.line()?.textContent).toContain('View current run #2');
+  expect(view.line()?.textContent).toContain('Back to current work');
   // The record is told the conversation can be operated.
   expect(
     view.container.querySelector('[data-testid="run-header"]')?.getAttribute('data-operable'),

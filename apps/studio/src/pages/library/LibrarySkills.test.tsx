@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import type { HarnessEntryView, PackageView, PlaybookSnapshot, SkillRef } from '@corral/contracts';
-import { BUILTIN_SKILLS, builtinPlaybooks, playbookSnapshot } from '@corral/core';
+import type { HarnessEntryView, PackageView } from '@corral/contracts';
+import { BUILTIN_SKILLS } from '@corral/core';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -31,18 +31,11 @@ const api = {
 };
 function projectServices() {
   return {
-    transport: { listPlaybooks: vi.fn(async (_projectId: string) => [] as PlaybookSnapshot[]) },
+    transport: {},
     harnesses: api as typeof api | null,
   };
 }
 let services: ReturnType<typeof projectServices>;
-const playbook = (name: string, ref: SkillRef) =>
-  playbookSnapshot('project', {
-    ...builtinPlaybooks()[0]!.content,
-    id: name.toLowerCase(),
-    name,
-    skills: [ref],
-  });
 vi.mock('../../services.tsx', () => ({ useServices: () => services }));
 vi.mock('../settings/SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => children,
@@ -127,7 +120,7 @@ async function show(surface: 'library' | 'settings' = 'settings', projectId?: st
       </SettingsNavigationContext.Provider>
     ),
   });
-  const destinations = ['/library/playbooks', '/settings/harness'].map((path) =>
+  const destinations = ['/settings/harness'].map((path) =>
     createRoute({ getParentRoute: () => rootRoute, path }),
   );
   const router = createRouter({
@@ -273,7 +266,6 @@ it.each(['library', 'settings'] as const)(
   async (surface) => {
     const oldRef = { resourceHash: 'a'.repeat(64), entry: 'skills/review/SKILL.md' };
     const nextRef = { ...oldRef, resourceHash: 'b'.repeat(64) };
-    const sibling = { ...oldRef, entry: 'skills/different/SKILL.md' };
     const newest = fixture('Revised', nextRef.resourceHash, { entry: nextRef.entry });
     api.entries.mockResolvedValue([
       fixture('Review', oldRef.resourceHash, {
@@ -283,59 +275,21 @@ it.each(['library', 'settings'] as const)(
       }),
       newest,
     ]);
-    services.transport.listPlaybooks.mockResolvedValue([
-      playbook('Digest', oldRef),
-      playbook('Revised', nextRef),
-      playbook('Sibling', sibling),
-    ]);
     const host = await show(surface, 'default');
     await click(host, 'Review');
-    expect(groupLinks(usageGroup(host, 'Playbooks'))).toEqual([
-      ['Digest', '/library/playbooks?project=default'],
-    ]);
     expect(groupLinks(usageGroup(host, 'Execution policies'))).toEqual([
       ['Review policy · r2', '/settings/harness?projectId=default'],
     ]);
     expect(policyLink).toHaveBeenCalledWith('harness', 'default', 'policy:2');
     expect(host.textContent).not.toContain('Connect in Harnesses');
     await click(host, 'Next version');
-    expect(groupLinks(usageGroup(host, 'Playbooks'))).toEqual([
-      ['Revised', '/library/playbooks?project=default'],
-    ]);
     expect(usageGroup(host, 'Execution policies').textContent).toContain(
       messages.Resources.noPolicies,
     );
-    expect(services.transport.listPlaybooks.mock.calls).toEqual([['default']]);
   },
 );
 
-it('recovers failed usage groups independently without reporting pending or unreadable records as empty', async () => {
-  const ref = { resourceHash: 'c'.repeat(64), entry: 'skills/test/SKILL.md' };
-  api.entries.mockResolvedValue([fixture('Test', ref.resourceHash, { entry: ref.entry })]);
-  let reject!: (error: Error) => void;
-  const pending = new Promise<never>((_, fail) => {
-    reject = fail;
-  });
-  services.transport.listPlaybooks
-    .mockReturnValueOnce(pending)
-    .mockResolvedValue([playbook('Weekly', ref)]);
-  const host = await show('library', 'default');
-  await click(host, 'Test');
-  const books = usageGroup(host, 'Playbooks');
-  expect(books.querySelector('[role="status"]')).not.toBeNull();
-  expect(books.textContent).not.toContain('No playbooks');
-  expect(usageGroup(host, 'Execution policies').textContent).toContain(
-    messages.Resources.noPolicies,
-  );
-  await act(async () => reject(new Error('offline')));
-  expect(books.querySelector('[role="alert"]')).not.toBeNull();
-  expect(books.textContent).not.toContain('No playbooks');
-  await click(books, 'Try again');
-  expect(groupLinks(books)).toEqual([['Weekly', '/library/playbooks?project=default']]);
-  expect(services.transport.listPlaybooks).toHaveBeenCalledTimes(2);
-});
-
-it('retries execution policy usage without reloading the catalog or playbooks', async () => {
+it('retries execution policy usage without reloading the catalog', async () => {
   const ref = { resourceHash: 'd'.repeat(64), entry: 'skills/notes/SKILL.md' };
   const newer = fixture('Revised', 'e'.repeat(64), { entry: ref.entry });
   const selected = fixture('Notes', ref.resourceHash, {
@@ -359,7 +313,6 @@ it('retries execution policy usage without reloading the catalog or playbooks', 
       }),
     ]);
   api.packages.mockClear();
-  const books = services.transport.listPlaybooks.mockResolvedValue([playbook('Bulletin', ref)]);
   const host = await show('library', 'default');
   await click(host, 'Notes');
   const policies = usageGroup(host, 'Execution policies');
@@ -368,7 +321,6 @@ it('retries execution policy usage without reloading the catalog or playbooks', 
   await act(async () => reject(new Error('offline')));
   expect(policies.querySelector('[role="alert"]')).not.toBeNull();
   expect(policies.textContent).not.toContain(messages.Resources.noPolicies);
-  expect(usageGroup(host, 'Playbooks').textContent).toContain('Bulletin');
   await click(policies, 'Try again');
   expect(groupLinks(policies)).toEqual([
     ['Notes policy · r3', '/settings/harness?projectId=default'],
@@ -378,7 +330,6 @@ it('retries execution policy usage without reloading the catalog or playbooks', 
   expect(policies.textContent).toContain(messages.Resources.noPolicies);
   expect(api.entries).toHaveBeenCalledTimes(3);
   expect(api.packages).toHaveBeenCalledTimes(1);
-  expect(books).toHaveBeenCalledTimes(1);
 });
 
 it('invalidates open skill lists after trust changes, but not after a refused change', async () => {

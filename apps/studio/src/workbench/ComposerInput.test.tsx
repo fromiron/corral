@@ -171,8 +171,6 @@ it('keeps what `@` did read and puts the unread line last, reached by the arrow 
   }
 });
 
-// features/composer-flow.md "전송": the send key, the interrupt key and Alt+Enter, by the send
-// key the person chose; an IME composition never sends.
 async function keyed(sendKey: 'enter' | 'mod-enter') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
@@ -224,14 +222,12 @@ async function keyed(sendKey: 'enter' | 'mod-enter') {
 
 it.each([
   ['enter', {}, 'send'],
-  ['enter', { ctrlKey: true }, 'interrupt'],
-  ['enter', { metaKey: true }, 'interrupt'],
+  ['enter', { ctrlKey: true }, 'send'],
+  ['enter', { metaKey: true }, 'send'],
   ['enter', { altKey: true }, 'queue'],
-  ['enter', { altKey: true, shiftKey: true }, 'join'],
-  ['mod-enter', { altKey: true, shiftKey: true }, 'join'],
   ['mod-enter', { ctrlKey: true }, 'send'],
   ['mod-enter', { metaKey: true }, 'send'],
-  ['mod-enter', { ctrlKey: true, shiftKey: true }, 'interrupt'],
+  ['mod-enter', { ctrlKey: true, shiftKey: true }, 'send'],
   ['mod-enter', { altKey: true }, 'queue'],
 ] as const)('with the %s send key, Enter %o is %s', async (sendKey, modifiers, role) => {
   const view = await keyed(sendKey);
@@ -246,6 +242,8 @@ it.each([
 });
 
 it.each([
+  ['enter', { altKey: true, shiftKey: true }],
+  ['mod-enter', { altKey: true, shiftKey: true }],
   ['enter', { shiftKey: true }],
   ['mod-enter', {}],
   ['mod-enter', { shiftKey: true }],

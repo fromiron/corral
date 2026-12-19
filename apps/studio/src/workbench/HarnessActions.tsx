@@ -1,5 +1,5 @@
 import type { CriteriaMatrixBlock } from '@corral/contracts';
-import type { DirectiveView, RuntimeTransport } from '@corral/core';
+import type { RuntimeTransport } from '@corral/core';
 import { Button, Tooltip } from '@corral/react/components';
 import { BookPlus, FlaskConical } from '@corral/react/icons';
 import type { ReactNode } from 'react';
@@ -48,72 +48,6 @@ function IconAction({
         {icon}
       </Button>
     </Tooltip>
-  );
-}
-
-export function InstructionHarnessActions({
-  sessionId,
-  runId,
-  directive,
-}: {
-  sessionId: string;
-  runId: string;
-  directive: Pick<
-    DirectiveView,
-    'directiveId' | 'targetExecutionId' | 'text' | 'origin' | 'status'
-  >;
-}) {
-  const t = useTranslations('Proposals');
-  const { transport } = useServices();
-  const shown = useHarnessActionsShown();
-  const proposal = useHarnessProposal();
-  const regression = useRegressionEval();
-  if (!shown || directive.origin !== 'user' || directive.status !== 'delivered') return null;
-  const read = async () => {
-    const run = await readRun(transport, runId);
-    return { ...run, step: stepOf(run.projection, run.snapshot, directive.targetExecutionId) };
-  };
-  return (
-    <>
-      <IconAction
-        label={t('proposeFrom.instruction')}
-        icon={<BookPlus />}
-        onClick={() =>
-          proposal.begin(async () => {
-            const { step, number } = await read();
-            return {
-              sessionId,
-              source: { kind: 'intervention', runId, directiveId: directive.directiveId },
-              runNumber: number,
-              agentName: step.stepName,
-              verbatim: true,
-              skills: step.skills,
-            };
-          })
-        }
-      />
-      <IconAction
-        label={t('saveEval')}
-        icon={<FlaskConical />}
-        onClick={() =>
-          regression.begin(async () => {
-            const { step, number } = await read();
-            return {
-              sessionId,
-              runId,
-              runNumber: number,
-              stepId: step.stepId,
-              stepName: step.stepName,
-              name: summary(directive.text) ?? '',
-              whatWentWrong: directive.text,
-              passesWhen: directive.text,
-            };
-          })
-        }
-      />
-      {proposal.dialog}
-      {regression.dialog}
-    </>
   );
 }
 

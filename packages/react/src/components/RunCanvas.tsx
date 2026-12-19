@@ -234,7 +234,6 @@ export function RunCanvas({
 }) {
   const t = useTranslations('RunCanvas');
   const statusText = useTranslations('Canvas.nodeStatus');
-  const presenceText = useTranslations('Presence');
   const reduce = useReducedMotion() ?? false;
   const shape = useShape();
   const hasPreview = renderNodePreview !== undefined;
@@ -388,12 +387,10 @@ export function RunCanvas({
           ? t('unsettled')
           : summary.status === 'waiting_approval'
             ? statusText(waitingWords[awaiting[node.id] ?? 'you'])
-            : node.watching
-              ? presenceText('detail.watching')
-              : statusText(summary.status),
+            : statusText(summary.status),
       };
     },
-    [models, ended, awaiting, t, statusText, presenceText],
+    [models, ended, awaiting, t, statusText],
   );
   const triggerFor = useCallback(
     (nodeId: string, button: ReactElement) => (

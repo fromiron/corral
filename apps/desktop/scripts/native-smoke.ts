@@ -18,11 +18,11 @@ import {
   closePanel,
   closeSettings,
   lastRunSucceeded,
+  newConversation,
   openFolderSettings,
   openPanelTab,
   requestBox,
   selectPanelTab,
-  startSession,
 } from '../../studio/e2e/workbench.ts';
 
 import { signedInCapture, signedInService } from './proof-auth-smoke.ts';
@@ -213,7 +213,7 @@ try {
   ]);
   assert.equal(linkedResponse.status(), 201);
   await closeSettings(page);
-  await startSession(page, 'Native package validation');
+  await newConversation(page);
   await openPanelTab(page, 'Changes');
   const workingCopy = page.getByRole('region', { name: 'Worktree', exact: true });
   const createCopy = workingCopy.getByRole('button', { name: /Make a worktree from/ });

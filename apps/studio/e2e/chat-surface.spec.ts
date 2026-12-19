@@ -2,16 +2,16 @@ import { expect, type Page, test } from '@playwright/test';
 import {
   closePanel,
   lastRunSucceeded,
+  newConversation,
   openPanelTab,
   panelContent,
   panelTabNamed,
   requestBox,
-  startSession,
 } from './workbench.ts';
 
 async function completedConversation(page: Page) {
   await page.goto('/?delay=50');
-  await startSession(page, 'Chat surface regression');
+  await newConversation(page);
   const input = requestBox(page);
   await input.fill(
     Array.from(
@@ -37,9 +37,9 @@ test('SURFACE-02 narrow summary stays accessible and opening details selects its
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   // No room beside the conversation at this width: the run's tab opens in a drawer over it.
-  await openPanelTab(page, 'Runs');
-  await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
-  await expect(panelContent(page, 'Run #1').getByTestId('run-monitor')).toBeVisible();
+  await openPanelTab(page, 'Trace');
+  await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
+  await expect(panelContent(page, 'Trace').getByTestId('run-monitor')).toBeVisible();
   await closePanel(page);
   await expect(requestBox(page)).toBeVisible();
 });
@@ -48,8 +48,8 @@ test('RESULT-03 the run snapshot opens its final result beside the conversation'
   page,
 }) => {
   await completedConversation(page);
-  await openPanelTab(page, 'Runs');
-  const monitor = panelContent(page, 'Run #1').getByTestId('run-monitor');
+  await openPanelTab(page, 'Trace');
+  const monitor = panelContent(page, 'Trace').getByTestId('run-monitor');
   const snapshot = monitor.getByTestId('run-summary');
   await expect(snapshot).toBeVisible();
   await snapshot

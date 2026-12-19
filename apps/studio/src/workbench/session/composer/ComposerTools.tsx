@@ -14,7 +14,7 @@ import {
   Select,
   Tooltip,
 } from '@corral/react/components';
-import { Archive, AtSign, BookOpen, FolderOpen, Plus } from '@corral/react/icons';
+import { Archive, AtSign, FolderOpen, Plus } from '@corral/react/icons';
 import type { ComponentProps } from 'react';
 import { useTranslations } from 'use-intl';
 import { stashKeyLabel } from '../../../shortcuts.ts';
@@ -45,9 +45,8 @@ export function insertMentionTrigger(
 /** The "+" menu: a reference, images, text files and project materials. */
 export function AttachMenu({
   onAddReference,
-  onPlaybook,
   onRequestTools,
-  playbookDisabled,
+  toolsDisabled,
   serverMode,
   imagesDisabled,
   textDisabled,
@@ -59,9 +58,8 @@ export function AttachMenu({
   stashDisabled = true,
 }: {
   onAddReference: () => void;
-  onPlaybook: () => void;
   onRequestTools?: (() => void) | undefined;
-  playbookDisabled: boolean;
+  toolsDisabled: boolean;
   serverMode: boolean;
   imagesDisabled: boolean;
   textDisabled: boolean;
@@ -73,7 +71,6 @@ export function AttachMenu({
   stashDisabled?: boolean;
 }) {
   const tc = useTranslations('Composer');
-  const tp = useTranslations('Playbooks');
   const tools = useTranslations('RequestTools');
   const materialMessages = useTranslations('Materials');
   return (
@@ -97,12 +94,8 @@ export function AttachMenu({
         <MenuItem icon={AtSign} onClick={onAddReference}>
           {tc('addReference')}
         </MenuItem>
-        <MenuItem icon={BookOpen} disabled={playbookDisabled} onClick={onPlaybook}>
-          {tp('title')}
-          <MenuShortcut>/playbook</MenuShortcut>
-        </MenuItem>
         {onRequestTools ? (
-          <MenuItem disabled={playbookDisabled} onClick={onRequestTools}>
+          <MenuItem disabled={toolsDisabled} onClick={onRequestTools}>
             {tools('title')}
           </MenuItem>
         ) : null}

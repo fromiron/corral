@@ -10,7 +10,6 @@ import {
   activeMeetingDecision,
   meetingDecisionCriteria,
   planCriteriaLimit,
-  resolveBuiltinPlaybook,
   type WorkSession,
 } from '@corral/core';
 import { failureSentence, useFailureText } from '@corral/react';
@@ -36,9 +35,7 @@ import {
   sessionRunMode,
 } from './modelChoice.ts';
 import { PermissionModePicker } from './PermissionModePicker.tsx';
-import { usePlaybookSelect } from './PlaybookSelect.tsx';
 import { PlanOptionsPanel, type PlanState } from './plan/PlanOptionsPanel.tsx';
-import { usePlaybookText } from './playbook.ts';
 import { watchRefresh } from './refresh.ts';
 import { reveal } from './reviewNavigation.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -136,14 +133,6 @@ export function MeetingHandoff({
   const [scenarios, setScenarios] = useState<{ id: string; name: string }[]>([]);
   const criteria = useMemo(() => meetingDecisionCriteria(decision), [decision]);
   const planForced = Boolean(planCriteriaLimit(criteria.map((c) => c.text)));
-  const books = usePlaybookSelect({
-    projectId: session.projectId,
-    sessionId: target === 'new' ? undefined : target,
-    active: !!api && open,
-    initial: pending?.execution,
-    profiles,
-    disabled: busy || !!pending,
-  });
   const planned = planShown || planForced;
   // Opened from its button, the form comes into view with focus on its first field. A handoff
   // reopened from a saved command takes no focus.
@@ -239,7 +228,6 @@ export function MeetingHandoff({
       action,
       execution: {
         choice,
-        ...books.execution,
         ...(outrider ? { advisor: outrider } : {}),
       },
       ...(plan ? { planOptions: plan.options } : {}),
@@ -304,7 +292,6 @@ export function MeetingHandoff({
     !loaded ||
     (target === 'new' && !title.trim()) ||
     modelBlocked ||
-    (books.unavailable && !pending) ||
     (plan !== null && !plan.launchable);
   const footer = (plan: PlanState | null) => (
     <>
@@ -389,7 +376,6 @@ export function MeetingHandoff({
                 />
               </label>
             ) : null}
-            {books.control}
             <AutoModelMenu
               value={choice}
               profiles={menuProfiles}
@@ -488,7 +474,6 @@ export function MeetingHandoffLinks({
 }) {
   const services = useServices();
   const api = services.meetingHandoffs;
-  const books = usePlaybookText();
   const t = useTranslations('MeetingsHandoff');
   const failureText = useFailureText();
   const status = usePresenceWord();
@@ -583,11 +568,6 @@ export function MeetingHandoffLinks({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span style={{ fontVariationSettings: fontWeights.semibold }}>
               {t(`state.${receipt.state}`)}
-            </span>
-            <span className="text-caption text-muted-foreground">
-              {receipt.execution.playbook
-                ? books.label(receipt.execution.playbook)
-                : books.title(null)}
             </span>
           </div>
           {receipt.detail ? <p className="wrap-anywhere">{receipt.detail}</p> : null}
@@ -691,18 +671,6 @@ export function MeetingHandoffLinks({
             text={[
               t('decisionVersion') + ' · ' + receipt.decisionVersionId,
               t('execution') + ' · ' + receipt.execution.choice.modelProfile,
-              ...(receipt.execution.playbook
-                ? [
-                    (() => {
-                      const selected = receipt.execution.playbook;
-                      const book =
-                        selected.kind === 'saved' ? selected.ref : resolveBuiltinPlaybook(selected);
-                      return book
-                        ? [book.scope, book.source, book.id, book.hash].filter(Boolean).join(' · ')
-                        : books.label(selected);
-                    })(),
-                  ]
-                : []),
             ].join('\n')}
           />
         </article>

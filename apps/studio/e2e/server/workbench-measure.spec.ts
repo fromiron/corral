@@ -105,9 +105,9 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
       for (let i = 0; i < 29; i++)
         project.run(`project_fill${i}`, `Project ${i}`, earlier, earlier);
       const session = db.prepare(
-        `INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision,
+        `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision,
            created_at, updated_at, archived_at, entries_json)
-         VALUES (?, 'default', NULL, ?, '', 0, 1, ?, ?, NULL, '[]')`,
+         VALUES (?, 'default', ?, '', 0, 1, ?, ?, NULL, '[]')`,
       );
       for (let i = 0; i < 498; i++)
         session.run(`session_fill${i}`, `Filler session ${i}`, earlier, earlier);

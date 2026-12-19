@@ -23,27 +23,28 @@ async function activate(page: Page, target: Locator) {
   await page.keyboard.press('Enter');
 }
 
-test('the keyboard opens, chooses, inspects and removes a playbook without sending', async ({
+test('the keyboard runs the example and opens the command list without sending a second request', async ({
   page,
 }) => {
   await page.goto('/demo?delay=80');
-  await activate(page, page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }));
-  await activate(page, page.getByTestId('playbook-selection'));
-  await activate(page, page.getByRole('button', { name: 'Remove', exact: true }));
-  await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
-  await expect(requestBox(page)).toBeFocused();
-  await activate(page, page.getByRole('button', { name: 'Attachments', exact: true }));
-  await page.getByRole('menuitem', { name: /Playbooks/ }).press('Enter');
-  await activate(page, page.getByRole('button', { name: /^Review changes/ }));
-  await expect(page.getByTestId('playbook-selection')).toContainText('Review changes');
-  await expect(requestBox(page)).toBeFocused();
-  await expect(page.getByTestId('entry-playbook')).toHaveCount(0);
+  await activate(page, page.getByRole('button', { name: 'Run example' }));
+  await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20000 });
+  await tabTo(page, requestBox(page));
+  const box = requestBox(page);
+  await box.press('/');
+  await expect(page.getByRole('listbox', { name: 'Commands' })).toBeVisible();
+  await box.press('Escape');
+  await expect(box).toBeFocused();
+  await expect(page.getByTestId('chat-timeline').locator('[data-testid^=run-card-]')).toHaveCount(
+    2,
+  );
 });
 
 for (const instruction of ['일차 자료만 사용하고 확인하지 못한 내용은 구분해 주세요.']) {
   test(`IME composition Enter does not submit ${instruction.slice(0, 4)}`, async ({ page }) => {
     await page.goto('/demo?delay=80');
-    await page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }).click();
+    await page.getByRole('button', { name: 'Run example' }).click();
+    await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20000 });
     const input = requestBox(page);
     await input.fill(instruction);
     await dispatchInPage(input, 'compositionstart', { data: '' });
@@ -55,10 +56,9 @@ for (const instruction of ['일차 자료만 사용하고 확인하지 못한 �
       keyCode: 229,
     });
     await expect(input).toHaveValue(instruction);
-    await expect(page.getByTestId('entry-playbook')).toHaveCount(0);
+    await expect(page.getByTestId('chat-timeline')).not.toContainText(instruction);
     await dispatchInPage(input, 'compositionend', { data: instruction });
     await input.press('Enter');
-    await expect(page.getByTestId('entry-playbook')).toHaveCount(1);
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('chat-timeline')).toContainText(instruction);
   });

@@ -5,13 +5,11 @@
 ## `corral exec`로 한 번 실행하기
 
 ```sh
-corral exec --playbook investigate --input brief.txt --json
+corral exec --input brief.txt --json
 ```
 
 - `--input <file>`은 지시문 파일이고, 글을 바로 넘기려면 `--text <brief>`를 쓴다(둘 중 하나).
 - 같은 작업 공간에서 Studio가 실행 중이면 거기서 실행한다. `--studio <bootstrap-link>`로 연결할 수도 있다. 실행 중인 Studio가 없으면 독립 서버에서 실행한다.
-- `--playbook`을 생략하면 기본 대화로 실행한다. `fix-bug`, `review-changes`, `investigate` 중 하나를 주면 이번 요청에만 적용한다.
-- 저장한 방식은 `--playbook personal:my-notes` 또는 `--playbook project:check-login`처럼 범위와 ID로 지정한다. `--session`이 없으면 기본 프로젝트를 쓴다. 공유 버전은 `--session <id> --playbook repository:check-login`처럼 사용을 승인한 작업 사본의 대화를 함께 지정한다.
 - 검사나 검토 뒤에 보완이 이어지면 마지막 회차의 결과와 요청 전체의 사용량을 준다. 조건을 충족하지 못해 보완이 끝나면 종료 코드 1, 결과 채택이 필요하면 3을 반환한다.
 - `--demo`를 쓰면 모의 응답으로 동작을 확인한다. 실제 모델을 쓰려면 로컬에서 연결한 프로필을 `--model-profile`로 지정한다.
 - **사람의 결정을 대신하지 않는다(스펙 §12).** 연결된 실행은 질문이나 승인을 만나면 종료 코드 3과 해당 Run의 Studio 주소를 준다. 그 주소에서 답하면 같은 Run이 이어진다. 독립 실행은 승인에서 취소하고 질문에서 `needs_input`으로 끝난다. 같은 작업 공간의 Studio를 먼저 열고 다시 실행하면 거기서 답할 수 있다.
@@ -24,9 +22,9 @@ corral exec --playbook investigate --input brief.txt --json
 corral eval examples/eval/suite.json --demo --out report.json
 ```
 
-suite는 지시문 목록과 작업 방식 변형 목록이다. 모든 변형을 모든 지시문으로 한 번씩, 한 번에 하나씩 실행한다(작업 공간당 활성 Run 1개). 표는 성공·사람 필요·실패 수와 평균 모델 호출·출력 토큰·시간·실행 수를 보인다. JSON 보고서에는 Run별 결과와 출력 전문이 있다.
+같은 지시문을 각 조건으로 한 번에 하나씩 실행한다. 표에서 성공·사람 필요·실패 수와 평균 모델 호출·출력 토큰·시간·실행 수를 확인한다. JSON 보고서에는 실행별 결과와 출력 전문이 있다.
 
-[예제](../../examples/eval/suite.json)는 기본 대화와 작업 방식 한 가지를 비교한다. 각 `variant`에는 고유한 `id`와 모델 선택인 `choice`가 필요하다. 작업 방식을 적용하려면 `playbook`에 초안 본문(`kind: "draft"`와 `content`)이나 내장 항목의 참조(`kind: "saved"`와 `ref`)를 넣는다. 내장 참조에는 `scope`, `id`, `hash`가 모두 있어야 한다. 실행 전에 각 참조를 확인하며 해시가 다르면 비교를 시작하지 않는다. 무인 실행 중 사용자를 대신해 승인하지 않는다.
+[예제](../../examples/eval/suite.json)는 두 모델을 비교한다. 각 `variant`에는 고유한 `id`와 모델 선택인 `choice`가 필요하다. 모델을 고정하고 하네스를 비교하려면 `harness`로 프로필과 리비전을 지정한다.
 
 ## 고정 정답 조건과 하네스 비교
 
@@ -47,7 +45,7 @@ suite는 지시문 목록과 작업 방식 변형 목록이다. 모든 변형을
 - 잘못된 통과: 실행이 성공했지만 최종 답이 고정 정답 조건을 어겼다.
 - 불필요한 반려: 후보는 정답이지만 검토 규칙의 품질 판정 뒤 시도/수정/무진전 한도에서 중단됐다. 승인 대기·검사 오류·취소·예산/시간 부족은 품질 반려로 세지 않는다.
 - 재시도는 SDK 모델 요청 retry, execution 재시작, 보완 회차를 따로 기록한다. 사용자 개입 요청 수도 별도다. 이벤트 이력을 끝까지 확인하지 못한 계측은 null/불완전으로 남긴다.
-- 보고서에 요청 ID와 Run ID, 실행 명세와 작업 방식 및 하네스의 해시, 실제로 실행한 도구 이름을 남긴다. 입력 설정 재현의 근거이며 LLM 출력 재현 보장은 아니다.
+- 보고서에 요청 ID와 Run ID, 실행 명세와 하네스의 해시, 실제로 실행한 도구 이름을 남긴다. 같은 조건에서도 모델 출력은 달라질 수 있다.
 
 suite에 `comparison: "personal_harness"`를 지정하면 정확히 다섯 variant가 필요하다. 각 variant의 `group`은 `baseline`, `mandatory_skill`, `deterministic_check`, `review_repair`, `coding_tool` 중 하나이며 중복할 수 없다. 하네스를 적용할 때는 해당 변형의 `harness`에 저장한 `profileId`와 `revision`을 지정한다. 그룹 이름은 실험 조건의 선언이며 기능 사용/효과의 증거가 아니다. 보고서의 실제 적용 hash와 도구 기록도 함께 확인한다.
 
@@ -77,29 +75,16 @@ suite에 `comparison: "personal_harness"`를 지정하면 정확히 다섯 varia
   "variants": [
     { "id": "base", "group": "baseline", "choice": { "modelProfile": "model-a" } },
     {
-      "id": "prompt",
-      "group": "prompt_only",
-      "choice": { "modelProfile": "model-a" },
-      "playbook": {
-        "kind": "draft",
-        "content": {
-          "version": 1,
-          "id": "scope",
-          "name": "조작 범위 확인",
-          "instructions": "요청에서 허용한 작업의 범위를 먼저 확인하고 JSON의 scope 필드에 기록한다.",
-          "skills": [],
-          "checkIds": [],
-          "independentReview": false,
-          "userApproval": false,
-          "parallelInvestigation": false
-        }
-      }
+"id": "core",
+"group": "core_skills",
+"choice": { "modelProfile": "model-a" },
+"harness": { "profileId": "core", "revision": 1 }
     }
   ]
 }
 ```
 
-같은 모델, 권한, 도구, 시작 파일과 평가 기준을 고정한다. 각 반복에서 실제 사용한 작업 방식과 하네스의 버전을 기록한다. 모의 실행은 비교 절차만 검증한다.
+`core`는 예시 프로필이다. 실제로 비교할 프로필과 리비전을 지정한다. 같은 모델, 권한, 도구, 시작 파일과 평가 기준을 고정하고 각 반복에서 사용한 하네스의 버전을 기록한다. 모의 실행은 비교 절차만 검증한다.
 
 ## 기록
 

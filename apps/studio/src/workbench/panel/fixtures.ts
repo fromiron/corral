@@ -1,5 +1,3 @@
-// Test fixtures for the panel model's tests only; no product code imports this file.
-import type { RunStatus } from '@corral/contracts';
 import type { SessionSearch } from '../panels/routes.ts';
 import type { PanelMemory } from './memory.ts';
 import {
@@ -54,8 +52,6 @@ export const steps = (state: PanelState, events: readonly PanelEvent[], context 
     address: { compose: true },
     history: null,
     bringForward: false,
-    dropHeadConfirmation: false,
-    declined: false,
   });
 
 export const way = (target: PanelTarget): PanelEvent => ({ type: 'open', target, from: 'way' });
@@ -66,8 +62,3 @@ export const enter = (
   via: EntryVia = 'link',
 ): PanelEvent => ({ type: 'enter', search, memory, via });
 export const context: PanelEvent = { type: 'context' };
-
-export const statuses =
-  (map: Record<string, RunStatus>) =>
-  (runId: string): RunStatus | undefined =>
-    map[runId];

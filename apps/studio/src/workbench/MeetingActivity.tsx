@@ -1,5 +1,10 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
-import { ActivityBar, type ActivityBarLine, type ActivityBarRole } from '@corral/react/components';
+import {
+  ActivityBar,
+  type ActivityBarLine,
+  type ActivityBarRole,
+  Button,
+} from '@corral/react/components';
 import { useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { CenteredEmptyContext } from './centeredEmpty.ts';
@@ -188,7 +193,7 @@ export function MeetingActivity({
         );
         if (part === stage)
           return [
-            { id, name: label, glyph: 'running', tone: 'active', target: false, stateShown: false },
+            { id, name: label, glyph: 'running', tone: 'active', stateShown: false },
             ...part.answers.map((answer): ActivityBarRole => {
               const person = name(answer.participantId);
               const choice =
@@ -230,7 +235,6 @@ export function MeetingActivity({
                     : done
                       ? 'success'
                       : 'danger',
-                target: false,
                 stateShown: true,
                 state: {
                   text: status,
@@ -259,7 +263,6 @@ export function MeetingActivity({
             name: label,
             glyph: readable ? (missing ? 'failed' : 'done') : 'queued',
             tone: readable ? (missing ? 'warning' : 'success') : 'neutral',
-            target: false,
             stateShown: true,
             state: { text: state, target: `execution:meeting-stage:${id}` },
             ...(readable && onReadStage ? { onShow: () => onReadStage(id) } : {}),
@@ -273,7 +276,6 @@ export function MeetingActivity({
           id: row.participantId,
           name: name(row.participantId),
           stateShown: true,
-          target: false,
         };
         if (runId)
           return {
@@ -313,8 +315,12 @@ export function MeetingActivity({
         line={said}
         keepLine={!centeredEmpty}
         roles={roles}
-        controls={
-          onStop ? { paused: false, stopDisabled: stopping, disabled: stopping, onStop } : undefined
+        end={
+          onStop ? (
+            <Button variant="ghost" size="compact" disabled={stopping} onClick={onStop}>
+              {ta('stop')}
+            </Button>
+          ) : null
         }
         open={open}
         onOpenChange={setOpen}

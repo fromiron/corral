@@ -88,7 +88,7 @@ export function githubPin(number: number): PinItem {
 export function valueCommand<
   C extends {
     slash?: string | undefined;
-    takesValue?: boolean;
+    takesValue?: boolean | 'required';
     multiline?: boolean;
     disabled?: boolean;
   },

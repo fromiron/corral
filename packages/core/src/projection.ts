@@ -1,5 +1,4 @@
 import type {
-  AdviceSeverity,
   DirectiveOrigin,
   DirectiveStatus,
   EventOf,
@@ -71,7 +70,6 @@ export interface DirectiveView {
   queueEntry?: EventPayload<'directive.accepted'>['queueEntry'];
   targetExecutionId: string;
   text: string;
-  /** Who made it: the person or an accepted advice. */
   origin: DirectiveOrigin;
   /** How it is delivered, as accepted: an interrupt the target cannot take is a next_request. */
   delivery: 'next_request' | 'interrupt';
@@ -83,13 +81,6 @@ export interface DirectiveView {
   contextSnapshotId: string | null;
   modelCallId: string | null;
   reason: string | null;
-  /** An `advice` directive's advice: its severity and the advisor execution that gave it. */
-  advice?: {
-    adviceId: string;
-    severity: AdviceSeverity;
-    observerExecutionId: string;
-    criterionId?: string;
-  };
 }
 
 export interface ModelCallView {
@@ -290,33 +281,6 @@ export interface RunProjection {
   output: { artifactVersionIds: string[] } | null;
   /** The latest `limit.reached` fact and its sequence, so the approval right after can name it. */
   lastLimit?: { runSeq: number } & EventPayload<'limit.reached'>;
-  /** Admitted advice by id (features/advisor.md); absent until an advisor gives one. */
-  advice?: Record<string, AdviceView>;
-  /** Dropped advice, in order: severity and reason only, never its text. */
-  suppressedAdvice?: SuppressedAdviceView[];
-}
-
-/** An admitted advice: delivered through its `advice` directive, or preserved with its note. */
-export interface AdviceView {
-  adviceId: string;
-  observerExecutionId: string;
-  targetExecutionId: string;
-  severity: AdviceSeverity;
-  delivery: 'next_request' | 'interrupt' | 'preserve';
-  /** The directive that carries it; null when preserved. */
-  directiveId: string | null;
-  /** A preserved advice's text; a delivered one's is its directive's. */
-  note: string | null;
-  criterion?: { criterionId: string; criteriaVersionId: string };
-  acceptedSeq: number;
-}
-
-export interface SuppressedAdviceView {
-  observerExecutionId: string;
-  targetExecutionId: string;
-  severity: AdviceSeverity;
-  reason: EventPayload<'advice.suppressed'>['reason'];
-  runSeq: number;
 }
 
 export class ProjectionGapError extends Error {
@@ -931,7 +895,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       return { ...p, questionReplyCount: (p.questionReplyCount ?? 0) + 1 };
     case 'usage.recorded':
       return { ...p, usage: applyUsageRecord(p.usage, event.payload) };
-    // Committed facts that later phases project (review P5, Reins P6). Until then
+    // Committed facts that later phases project (review P5, steering). Until then
     // they are kept in the log only.
     case 'harness.loaded':
     case 'harness.simulated':
@@ -949,41 +913,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'cancel.confirmed':
     case 'observation.late':
       return p;
-    case 'advice.admitted': {
-      const { adviceId, observerExecutionId, targetExecutionId, severity, delivery, criterion } =
-        event.payload;
-      const directiveId = event.payload.delivery === 'preserve' ? null : event.payload.directiveId;
-      const advice: AdviceView = {
-        adviceId,
-        observerExecutionId,
-        targetExecutionId,
-        severity,
-        delivery,
-        directiveId,
-        note: event.payload.delivery === 'preserve' ? event.payload.note : null,
-        ...(criterion ? { criterion } : {}),
-        acceptedSeq: event.runSeq,
-      };
-      const next = { ...p, advice: { ...p.advice, [adviceId]: advice } };
-      return directiveId
-        ? updateDirective(next, directiveId, {
-            advice: {
-              adviceId,
-              severity,
-              observerExecutionId,
-              ...(criterion ? { criterionId: criterion.criterionId } : {}),
-            },
-          })
-        : next;
-    }
-    case 'advice.suppressed':
-      return {
-        ...p,
-        suppressedAdvice: [
-          ...(p.suppressedAdvice ?? []),
-          { ...event.payload, runSeq: event.runSeq },
-        ],
-      };
     default:
       // A stored log can hold event types this version no longer records (e.g. `budget.*`).
       return p;

@@ -89,7 +89,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   await step.getByText('Diagnostics', { exact: true }).click();
   await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
-  await openPanelTab(page, 'Runs');
+  await openPanelTab(page, 'Trace');
   const summaryFailures = page.locator('[data-trace-failures]:visible');
   const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
   const unresolved = `${failedCalls.length} unresolved tool failure${failedCalls.length === 1 ? '' : 's'}`;
@@ -156,18 +156,12 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   for (const [index, text] of ['First scope check', 'Second scope check'].entries()) {
     await requestBox(page).fill(text);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(page.getByTestId('composer-stats')).toContainText(
-      text.startsWith('First') ? '1 run' : '2 runs',
-    );
-    // The status panel and the latest turn must refer to the same concrete run.
+    await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(index + 1);
     const latest = corral.server.coordinator.listRuns()[0];
     if (!latest) throw new Error('The latest run is missing');
-    await expect(lastRunSucceeded(page).locator('[data-panel-link]')).toHaveAttribute(
-      'data-panel-link',
-      latest.runId,
-    );
-    await expect(activityLine(page).locator('[data-panel-link]')).toHaveText(`Run #${index + 1}`);
-    await expect(page.getByTestId('turn-run').last()).toHaveText(`Run #${index + 1}`);
+    await expect(page.getByTestId('run-card-' + latest.runId)).toContainText('Completed');
+    await expect(page.locator('[data-panel-link],[data-testid=turn-run]')).toHaveCount(0);
+    await expect(page.getByTestId('session-stats')).toHaveCount(0);
   }
   // The status line can settle before the separate conversation snapshots arrive. Require
   // the final usage of both runs before comparing totals across navigation and reload.
@@ -183,26 +177,22 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     notation: 'compact',
     maximumFractionDigits: 1,
   }).format(tokens);
-  const stats = page.getByTestId('composer-stats');
+  const stats = page.getByTestId('session-stats');
+  await page.getByTestId('session-summary-trigger').click();
+  await page.getByRole('button', { name: 'Open Usage details' }).click();
   await expect(stats).toContainText(`· ${reported} reported in/out tokens`);
   const totals = (await stats.textContent()) ?? '';
   expect(totals).toContain('Conversation total');
-  // Run #1 chosen in the "+" list's run history, which lists both runs.
-  await openPanelTab(page, 'Runs', { run: 1 });
-  // The address selects Run #1's tab beside the conversation; the conversation still speaks of
-  // the last run (chat-widgets-contract.md 3.1), and so it does after a reload.
-  expect(new URL(page.url()).searchParams.get('run')).toBe(first.runId);
-  const latestLink = lastRunSucceeded(page).locator('[data-panel-link]');
-  await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
-  await expect(latestLink).toHaveText('Run #2');
-  await expect(activityLine(page)).not.toContainText('Selected run');
-  await expect(stats).toHaveText(totals);
+  expect(totals).toContain('2 runs');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await openPanelTab(page, 'Trace', { run: 1 });
+  await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(first.runId);
+  await expect(lastRunSucceeded(page)).toBeVisible();
   await page.reload();
-  await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
-  await expect(latestLink).toHaveText('Run #2');
-  await expect(activityLine(page)).not.toContainText('Selected run');
-  await expect(stats).toHaveText(totals);
-  // Overview reads the last run's usage and names no other run's scope.
+  await expect(page.getByTestId('run-card-' + second.runId)).toBeVisible();
+  await expect(page.locator('[data-panel-link],[data-testid=turn-run]')).toHaveCount(0);
+  await expect(page.getByTestId('session-stats')).toHaveCount(0);
   await page.getByTestId('session-summary-trigger').click();
   const overview = page.getByTestId('session-summary-popup');
   await expect(overview.getByTestId('overview-run-scope')).toHaveCount(0);
@@ -211,13 +201,13 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     usageTotals(last).outputTokens.toLocaleString('en-US'),
   );
   await overview.getByRole('button', { name: 'Open Usage details' }).click();
+  await expect(stats).toHaveText(totals);
   await expect(page.getByTestId('usage-detail')).toContainText('Reported output tokens');
   await expect(page.getByTestId('usage-detail')).toContainText('Simulation usage');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   // The past run's own usage, its input and cached input with it, reads in its Run info: the
-  // reload brought back Run #1's tab, selected.
-  await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+  await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
   // The top bar's path ends at the conversation: no run there.
   await expect(page.getByRole('banner').getByRole('button', { name: /Run #\d/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Run info', exact: true }).click();

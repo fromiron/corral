@@ -11,7 +11,6 @@ import { validTextAttachments } from '@corral/core';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import type { IntentLock, SendChoice } from '../../composerIntent.ts';
 import {
   type MentionItem,
   type MentionNames,
@@ -58,7 +57,6 @@ export function useComposerDraft({
   branchDraft,
   busy,
   input,
-  targetLabel,
   onEditRequest,
 }: {
   session: WorkSession;
@@ -69,7 +67,6 @@ export function useComposerDraft({
   branchDraft?: ConversationBranchDraft | undefined;
   busy: boolean;
   input: RefObject<HTMLTextAreaElement | null>;
-  targetLabel: (id: string) => string | null;
   /** A refused turn's text came back to be edited. */
   onEditRequest: () => void;
 }) {
@@ -77,7 +74,6 @@ export function useComposerDraft({
   const { transport } = services;
   const [text, setText] = useState(restored.text);
   const [tools, setTools] = useState(() => requestTools(restored));
-  const [playbook, setPlaybook] = useState(restored.playbook);
   const [skill, setSkill] = useState(restored.skill);
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
   const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
@@ -88,16 +84,8 @@ export function useComposerDraft({
   const [imagesBusy, setImagesBusy] = useState(false);
   const [attachmentEpoch, setAttachmentEpoch] = useState(0);
   // A send picked for the next send only.
-  const [chosen, setChosen] = useState<SendChoice | null>(
-    restored.sendChoice ?? (restored.joinRunId ? 'join' : null),
-  );
-  const [joinRunId, setJoinRunId] = useState<string | null>(restored.joinRunId ?? null);
-  // UX-01: a picked target is fixed once typing starts; a next request is not.
-  const [lock, setLock] = useState<IntentLock | null>(
-    restored.text && restored.intent === 'steer'
-      ? { intent: 'steer', target: restored.target }
-      : null,
-  );
+  const [queued, setQueued] = useState(!!restored.queue);
+  const [steering, setSteering] = useState(restored.steering);
   const [picked, setPicked] = useState<MentionItem[]>(restored.references);
   const [unavailable, setMissing] = useState<Set<string>>(new Set());
   const tw = useTranslations('Workbench');
@@ -124,7 +112,6 @@ export function useComposerDraft({
     setImagesBusy(false);
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the label is read when the lock changes
   const inputDraft = useMemo(() => {
     const activeKeys = new Set(attachments.map(textAttachmentKey));
     const activePinTokens = Object.fromEntries(
@@ -132,20 +119,16 @@ export function useComposerDraft({
     );
     return {
       text,
-      intent: lock?.intent ?? null,
-      ...(joinRunId ? { joinRunId } : {}),
-      ...(chosen && text.trim() ? { sendChoice: chosen } : {}),
-      target: lock?.target ?? null,
-      targetLabel: lock?.target ? targetLabel(lock.target) : null,
+      ...(steering ? { steering } : {}),
+      ...(queued && text.trim() ? { queue: true as const } : {}),
       references: [],
       ...(skill ? { skill } : {}),
       ...tools,
-      ...(playbook !== undefined ? { playbook } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
     };
-  }, [text, lock, chosen, joinRunId, attachments, pinTokens, images, skill, playbook, tools]);
+  }, [text, steering, queued, attachments, pinTokens, images, skill, tools]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -287,16 +270,14 @@ export function useComposerDraft({
       }
       if (!detail.preserveImages) {
         setImages([]);
-        setPlaybook(undefined);
         setTools(undefined);
       }
       setAttachmentEpoch((epoch) => epoch + 1);
       setAttachmentsBusy(false);
       setImagesBusy(false);
       setSkill(undefined);
-      setChosen(null);
-      setLock(null);
-      setJoinRunId(null);
+      setQueued(false);
+      setSteering(undefined);
       setText('');
     };
     const remember = trackDraftSelection(
@@ -364,9 +345,8 @@ export function useComposerDraft({
         return;
       const request = typeof value === 'string' ? { text: value } : value;
       bringBackNow.current(request);
-      setChosen(null);
-      setJoinRunId(null);
-      setLock(null);
+      setQueued(false);
+      setSteering(undefined);
       editRequested.current();
       requestAnimationFrame(() => input.current?.focus());
     };
@@ -440,21 +420,10 @@ export function useComposerDraft({
   const takeBack = (entry: SessionEntry) => {
     bringBack(entry);
     setTools(requestTools(entry.start));
-    setPlaybook(
-      entry.start?.playbook
-        ? {
-            ...entry.start.playbook,
-            ...(entry.start.reviewer ? { reviewer: entry.start.reviewer } : {}),
-          }
-        : session.playbook
-          ? null
-          : undefined,
-    );
     // Sent again, it is a next request: it waits while a run is going, else it starts. The send
     // key sends it as one, never as a join that would drop its permission mode and images.
-    setChosen('queue');
-    setLock(null);
-    setJoinRunId(null);
+    setQueued(true);
+    setSteering(undefined);
   };
 
   const references = pickedReferences(text, picked);
@@ -475,8 +444,6 @@ export function useComposerDraft({
 
   return {
     takeBack,
-    playbook,
-    setPlaybook,
     tools,
     setTools,
     restoreInputs,
@@ -508,12 +475,10 @@ export function useComposerDraft({
     setImagesBusy,
     attachmentEpoch,
     resetAttachments,
-    chosen,
-    setChosen,
-    lock,
-    setLock,
-    joinRunId,
-    setJoinRunId,
+    queued,
+    setQueued,
+    steering,
+    setSteering,
     picked,
     setPicked,
     missing,

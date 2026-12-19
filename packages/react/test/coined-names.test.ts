@@ -34,8 +34,8 @@ describe('the names and meanings in the glossary', () => {
       'outrider',
       'Advisor',
       '어드바이저',
-      'An Advisor watches the work and offers suggestions. Independent review gives a separate verdict.',
-      '작업을 지켜보고 조언합니다. 독립 검토는 별도로 판정을 내립니다.',
+      'The assistant and investigators can ask this model for advice when needed. Each consultation uses an extra model call.',
+      '주 모델과 조사 모델이 필요할 때 이 모델에 질문합니다. 자문할 때마다 모델을 추가로 호출합니다.',
     ],
     [
       'paddock',
@@ -43,13 +43,6 @@ describe('the names and meanings in the glossary', () => {
       '워크트리',
       'A separate Git worktree for this conversation, so runs never touch the project source folder.',
       '프로젝트 원본 폴더를 건드리지 않고 실행이 일하도록 대화마다 따로 두는 Git 워크트리입니다.',
-    ],
-    [
-      'reins',
-      'Run controls',
-      '실행 제어',
-      'Send instructions, pause, resume or stop a run in progress.',
-      '진행 중인 실행에 지시를 보내거나 실행을 일시정지·재개·중지할 수 있습니다.',
     ],
   ])(
     '%s has its name and meaning in both languages',
@@ -144,10 +137,8 @@ describe('the Korean spelling of the coined names', () => {
     expect(found).toEqual([]);
   });
 
-  it('uses Corral for the product and 작업 방식 for Playbooks', () => {
+  it('uses Corral for the product', () => {
     expect(ko.Inbox.empty).toBe('Corral이 조용합니다');
-    expect(ko.Playbooks.title).toBe('작업 방식');
-    expect(en.Playbooks.title).toBe('Playbooks');
   });
 });
 

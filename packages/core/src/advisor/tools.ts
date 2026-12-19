@@ -6,10 +6,7 @@ export const ADVISOR_WORK_TOOLS: readonly WorkTool[] = [
   'list_files',
   'read_file',
 ];
-export const ADVISOR_COLLABORATION_TOOLS: readonly CollaborationTool[] = [
-  'read_artifact',
-  'advise',
-];
+export const ADVISOR_COLLABORATION_TOOLS: readonly CollaborationTool[] = ['read_artifact'];
 
 /** Whether an advisor's execution may use this tool at all; the arguments are checked after. */
 export function advisorMayUse(agent: AgentConfig, tool: string): boolean {

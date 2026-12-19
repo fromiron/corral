@@ -12,13 +12,12 @@ import type {
 import { ToolRefusal, type WorkSession } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { investigation } from '../playbook.ts';
 import {
   activityBar,
   newConversation,
+  openPanelTab,
   openTextSearch,
   requestBox,
-  selectPlaybook,
 } from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
@@ -93,7 +92,6 @@ test('linked delegation restores the parent and points to the one answer card wi
     mode: 'mock',
     choice: { modelProfile: 'model-a' },
     brief: 'Record the delegated work.',
-    playbook: investigation,
   });
   if (!runId) throw new Error('fixture run did not start');
   await api(page, `/sessions/${sessionId}/entries`, 'POST', {
@@ -236,7 +234,7 @@ test('linked delegation restores the parent and points to the one answer card wi
   await setPaused('resume');
   await expect(page.getByTestId('chat-result')).toContainText('I received the evidence.');
   expect(delivered).toBe(true);
-  const archive = JSON.stringify(await api(page, `/runs/${childRun.runId}/export`));
+  const archive = JSON.stringify(await api(page, `/runs/${childRun.runId}/export`, 'POST', {}));
   expect(archive).not.toContain('evidence.txt');
   expect(archive).not.toContain(privateText);
   expect(archive).not.toContain('iVBORw0');
@@ -405,6 +403,45 @@ test('the composer starts the same draft on two models and opens the existing co
     (id) => corral.server.coordinator.getRunSnapshot(id)?.main.modelProfile,
   );
   expect(new Set(models)).toEqual(new Set(['model-a', 'model-b']));
+  const attempts = page.getByRole('table', { name: '2 attempts' });
+  await expect(attempts.getByRole('rowheader')).toHaveCount(2);
+  await expect(attempts.getByRole('columnheader', { name: 'Tokens' })).toBeVisible();
+  const table = page.getByRole('table', { name: 'Run figures' });
+  await expect(table.getByRole('row', { name: /Model calls/ })).toBeVisible();
+  const outputs = page.getByRole('region', { name: 'Outputs' });
+  await expect(outputs).toContainText('First comparison result.');
+  await expect(outputs).toContainText('Second comparison result.');
+  await outputs.getByRole('button', { name: 'Show differences' }).click();
+  await expect(outputs.locator('[data-diff="added"]').first()).toBeVisible();
+
+  const cards = await attempts.boundingBox();
+  if (!cards) throw new Error('Attempts are not visible');
+  expect(cards.x + cards.width).toBeLessThanOrEqual(390);
+  await expect(attempts.getByRole('rowheader')).toHaveCount(2);
+  const bounds = await table.boundingBox();
+  if (!bounds) throw new Error('Comparison table is not visible');
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  const calls = table.getByRole('row', { name: /Model calls/ });
+  await expect(calls.getByRole('cell').first()).toHaveCSS('text-align', 'right');
+  await expect(calls.getByRole('cell').first()).toHaveCSS('font-variant-numeric', 'tabular-nums');
+  await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toHaveCount(1);
+
+  const fullRunId = runIds[0];
+  if (!fullRunId) throw new Error('Comparison run is missing');
+  const identity = table
+    .getByRole('columnheader')
+    .filter({ has: page.getByRole('button') })
+    .first();
+  const disclosure = identity.getByRole('button');
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await expect(identity.locator('code')).toHaveText(fullRunId);
+  await expect(identity.locator('code')).toBeVisible();
+  const expandedBounds = await table.boundingBox();
+  if (!expandedBounds) throw new Error('Expanded comparison table is not visible');
+  expect(expandedBounds.x + expandedBounds.width).toBeLessThanOrEqual(390);
 });
 
 test('compares two Pi choices and a local ACP agent from the same starting tree', async ({
@@ -672,7 +709,6 @@ test('a saved comparison keeps the refused attempt and routes project actions by
     mode: 'mock',
     choice: { modelProfile: 'model-a' },
     brief: 'Record the delegated work.',
-    playbook: investigation,
   });
   if (!other.runId) throw new Error('The other project run did not start');
   await corral.open(`/compare?runs=${ids[0]},${other.runId}`);
@@ -747,7 +783,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
   };
   // The session plans, asks, then replies.
   corral.fake?.setResponses([
-    loadTools('update_plan', 'ask_user'),
+    loadTools('ask_user'),
     (context) => {
       expect(JSON.stringify(context.messages)).toContain(source);
       expect(
@@ -760,10 +796,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
       return fauxAssistantMessage(
         [
           fauxToolCall('update_plan', {
-            scope: 'execution',
-            expectedRevision: 0,
-            criteriaVersionId: current().projection.currentCriteriaVersionId,
-            items: [{ id: 'answer', title: 'Read attachment and answer', status: 'in_progress' }],
+            items: [{ title: 'Read attachment and answer', status: 'in_progress' }],
           }),
         ],
         { stopReason: 'toolUse' },
@@ -783,10 +816,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
       return fauxAssistantMessage(
         [
           fauxToolCall('update_plan', {
-            scope: 'execution',
-            expectedRevision: 1,
-            criteriaVersionId: current().projection.currentCriteriaVersionId,
-            items: [{ id: 'answer', title: 'Read attachment and answer', status: 'completed' }],
+            items: [{ title: 'Read attachment and answer', status: 'completed' }],
           }),
         ],
         { stopReason: 'toolUse' },
@@ -846,7 +876,10 @@ test('attachments survive settings; the owned plan and question lead to one comp
   await details.press('Enter');
   await expect(details).toHaveAttribute('aria-pressed', 'true');
   await expect(question).toBeHidden();
-  const planItem = page.getByTestId('composer-work-plan').locator('[data-plan-item="answer"]');
+  const planItem = page
+    .getByTestId('composer-work-plan')
+    .locator('[data-plan-item]')
+    .filter({ hasText: 'Read attachment and answer' });
   await expect(planItem).toBeVisible();
   await expect(planItem).toContainText('Read attachment and answer');
   await expect(planItem).toHaveAttribute('aria-current', 'step');
@@ -887,10 +920,8 @@ test('attachments survive settings; the owned plan and question lead to one comp
       .evaluate((element: HTMLImageElement) => element.naturalWidth),
   ).toBe(1);
   expect(Object.keys(current().projection.modelCalls)).toHaveLength(calls);
-  const historyRun = page.getByTestId('turn-run');
-  await expect(historyRun).toHaveAccessibleName('Run #1');
-  await expect(historyRun).toHaveAttribute('data-history-run', current().runId);
-  await historyRun.click();
+  await openPanelTab(page, 'Trace');
+  await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(current().runId);
   // The run's status parts are rows of Run info's overview.
   await page
     .getByTestId('run-monitor')
@@ -907,7 +938,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
   expect(corral.errors).toEqual([]);
 });
 
-function reviseFirstResult(corral: Harness) {
+function reviseFirstResult(corral: Harness, suggest = false) {
   let reviews = 0;
   corral.fake?.setResponses(
     Array.from({ length: 6 }, () => async (context) => {
@@ -928,6 +959,7 @@ function reviseFirstResult(corral: Harness) {
           fauxToolCall('submit_review', {
             verdict: revise ? 'revise' : 'pass',
             summary: revise ? 'Include the example.' : 'Matches.',
+            ...(suggest && revise ? { suggestedAnswer: 'For example, a red apple.' } : {}),
             evidenceRefs: refs,
             findings: revise
               ? [{ criterion: 1, issue: 'Missing example.', evidenceRefs: refs }]
@@ -945,7 +977,7 @@ test('asks for a one-time review only after showing the scope, then reopens the 
   page,
   corral,
 }) => {
-  const reviews = reviseFirstResult(corral);
+  const reviews = reviseFirstResult(corral, true);
   await corral.open('/');
   await newConversation(page);
   const box = requestBox(page);
@@ -960,32 +992,77 @@ test('asks for a one-time review only after showing the scope, then reopens the 
   const host = corral.server.coordinator;
   const original = host.getWorkRequest(host.listRuns()[0]!.requestId);
   expect(reviews()).toBe(0);
-  await dialog.getByRole('button', { name: 'Start review' }).click();
-  await expect(dialog).toContainText('Missing example.');
+  const first = page.getByText('Comparison output.', { exact: true });
+  await expect(first).toBeVisible();
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/work-requests/*/reviews', async (route) => {
+    if (route.request().method() === 'POST') await paused;
+    await route.continue();
+  });
+  const block = page.getByRole('region', { name: 'Advisor review', exact: true });
+  try {
+    await dialog.getByRole('button', { name: 'Start review' }).click();
+    await expect(dialog).toBeHidden({ timeout: 2000 });
+    await expect(block.getByRole('button', { name: 'Stop review' })).toBeVisible();
+    await expect(first).toBeVisible();
+  } finally {
+    resume();
+  }
+  await expect(block).toContainText('Missing example.');
+  await expect(block).toHaveCSS('border-top-style', 'dashed');
+  expect((await first.boundingBox())!.y).toBeLessThan((await block.boundingBox())!.y);
   expect(reviews()).toBe(1);
   expect(host.getWorkRequest(host.listRuns()[0]!.requestId)).toEqual(original);
-  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(block.getByRole('button')).toHaveText(
+    ['Use this answer', 'Apply advice in a new request', 'Review again'],
+    { timeout: 2000 },
+  );
+  await block.getByRole('button', { name: 'Use this answer' }).click();
+  await expect(first).toBeHidden();
+  await expect(page.getByText('For example, a red apple.', { exact: true })).toHaveCount(1);
+  await page.reload();
+  await expect(block).toContainText('Missing example.');
+  await expect(first).toBeHidden();
+  await block.getByRole('button', { name: 'Show original' }).click();
+  await expect(first).toBeVisible();
   await box.fill('Unsaved draft.');
-  await action.click();
-  await dialog.getByRole('button', { name: 'Address findings' }).click();
-  await expect(dialog).toContainText('Send or clear this draft before addressing findings.', {
+  const revise = block.getByRole('button', { name: 'Apply advice in a new request' });
+  await revise.click();
+  await expect(block).toContainText('Send or clear this draft before addressing findings.', {
     timeout: 2000,
   });
-  await expect(dialog).toContainText('Missing example.');
-  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(box).toHaveValue('Unsaved draft.');
   await box.fill('');
-  await page.reload();
-  await action.click();
-  await expect(dialog).toContainText('Missing example.');
-  await expect(dialog.getByRole('button', { name: 'Review again' })).toBeVisible({ timeout: 2500 });
-  await dialog.getByRole('button', { name: 'Address findings' }).click();
+  await revise.click();
   await expect(box).toHaveValue(/Missing example\./);
+  await expect(box).toBeFocused();
+  expect(host.getWorkRequest(host.listRuns()[0]!.requestId)).toEqual(original);
   expect(host.listRuns()).toHaveLength(1);
   expect(reviews()).toBe(1);
   expect(corral.errors).toEqual([]);
 });
 
+async function reviewedRequest(page: Page, maxContinuations: number) {
+  let started = false;
+  await page.route(
+    /\/api\/v1\/(?:runs(?:\/prepare)?|sessions\/[^/]+\/compare-launch)$/,
+    async (route) => {
+      const request = route.request();
+      if (started || request.method() !== 'POST') return route.continue();
+      if (!request.url().endsWith('/prepare')) started = true;
+      return route.continue({
+        postData: {
+          ...request.postDataJSON(),
+          reviewer: { modelProfile: 'model-b' },
+          maxContinuations,
+        },
+      });
+    },
+  );
+}
 test('prepares an editable linked revision and leaves the previous result and existing draft intact', async ({
   page,
   corral,
@@ -993,14 +1070,7 @@ test('prepares an editable linked revision and leaves the previous result and ex
   const reviews = reviseFirstResult(corral);
   await corral.open('/');
   await newConversation(page);
-  await selectPlaybook(page, 'Fix a bug');
-  const chip = page.getByTestId('playbook-selection');
-  await chip.click();
-  const editor = page.getByRole('dialog');
-  await editor.getByRole('checkbox', { name: 'Independent review' }).click();
-  await editor.getByRole('combobox', { name: 'Review model' }).click();
-  await page.getByRole('option').last().click();
-  await editor.getByRole('button', { name: 'Use once', exact: true }).click();
+  await reviewedRequest(page, 0);
   const box = requestBox(page);
   await box.fill('Give an example.');
   await box.press('Enter');
@@ -1014,26 +1084,25 @@ test('prepares an editable linked revision and leaves the previous result and ex
   await box.fill('Another draft.');
   await revise.click({ timeout: 4000 });
   await expect(box).toHaveValue('Another draft.');
-  await expect(chip).toHaveCount(0);
   await expect(
     page.getByText('Send or clear this draft before addressing findings.'),
   ).toBeVisible();
   await box.fill('');
   await revise.click();
   await expect(box).toHaveValue(/Missing example\./);
-  await expect(chip).toContainText('Fix a bug');
   await expect(box).toBeFocused();
   expect(host.listRuns()).toHaveLength(1);
   const text = (await box.inputValue()) + ' Use a short one.';
   await box.fill(text);
   await box.press('Enter');
-  await expect.poll(reviews).toBe(2);
+  await expect.poll(() => host.listRuns()).toHaveLength(2);
   const next = host.listRuns().find((row) => row.runId !== first.runId)!;
   expect(next.requestId).not.toBe(first.requestId);
   await expect.poll(() => host.getWorkRequest(next.requestId)?.phase).toBe('completed');
   const result = host.getWorkRequest(next.requestId)!;
-  expect(result.options.reviewer).toEqual(original.options.reviewer);
-  expect(result.playbook).toEqual(original.playbook);
+  expect(reviews()).toBe(1);
+  expect(original.options.reviewer).toEqual({ modelProfile: 'model-b' });
+  expect(result.options.reviewer).toBeUndefined();
   expect(host.getWorkRequest(first.requestId)).toEqual(original);
   const session = await api<WorkSession>(page, '/sessions/' + original.sessionId);
   const entry = session.entries.find((row) => row.runId === next.runId);
@@ -1045,15 +1114,7 @@ async function revisedExample(page: Page, corral: Harness) {
   const reviews = reviseFirstResult(corral);
   await corral.open('/');
   await newConversation(page);
-  await selectPlaybook(page, 'Fix a bug');
-  await page.getByTestId('playbook-selection').click();
-  const editor = page.getByRole('dialog');
-  await editor.getByRole('checkbox', { name: 'Independent review' }).click();
-  await editor.getByRole('combobox', { name: 'Review model' }).click();
-  await page.getByRole('option').last().click();
-  await editor.getByRole('combobox', { name: 'Revisions' }).click();
-  await page.getByRole('option', { name: 'Up to 1 revision', exact: true }).click();
-  await editor.getByRole('button', { name: 'Use once', exact: true }).click();
+  await reviewedRequest(page, 1);
   await requestBox(page).fill('Give an example.');
   return reviews;
 }
@@ -1082,7 +1143,7 @@ test('keeps both rounds next to the original message before the next request on 
     await expect(timeline.getByText('Give an example.', { exact: true })).toHaveCount(1);
     await expect(cards.nth(0).getByTestId('run-result-line')).toContainText('Round 1 finished');
     await expect(cards.nth(1).getByTestId('run-result-line')).toContainText('Round 2 finished');
-    await expect(cards.nth(2).getByTestId('run-result-line')).not.toContainText('Round 1 finished');
+    await expect(cards.nth(2).getByTestId('run-result-line')).toHaveCount(0);
     expect(
       await cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-testid'))),
     ).toEqual([first, second, next].map((r) => 'run-card-' + r.runId));
@@ -1105,14 +1166,8 @@ test('compares two candidates with the selected reviewer and opens the rounds of
   await page.getByRole('button', { name: 'Compare models', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
   await expect(dialog).toContainText('Additional charges may apply', { timeout: 2000 });
-  await expect(dialog).toContainText('Fix a bug');
-  await expect(dialog).toContainText('Independent review');
-  await expect(dialog).toContainText('Up to 1 revision');
   await dialog.getByRole('button', { name: 'Start 2 runs', exact: true }).click();
   const started = await response;
-  const request = started.request().postDataJSON();
-  expect(request.reviewer).toMatchObject({ modelProfile: expect.any(String) });
-  expect(request.playbook).not.toHaveProperty('reviewer');
   expect(started.status()).toBe(201);
   const receipt: CompareLaunchResult = await started.json();
   const ids = comparisonRunIds(receipt);
@@ -1120,7 +1175,10 @@ test('compares two candidates with the selected reviewer and opens the rounds of
   await expect.poll(reviews).toBe(3);
   const host = corral.server.coordinator;
   const works = ids.map((id) => host.getWorkRequest(host.getRunSnapshot(id)!.requestId)!);
-  expect(works.map((w) => w.options.reviewer)).toEqual([request.reviewer, request.reviewer]);
+  expect(works.map((w) => w.options.reviewer)).toEqual([
+    { modelProfile: 'model-b' },
+    { modelProfile: 'model-b' },
+  ]);
   const revised = works.find((w) => w.round === 2)!;
   const trail = page.getByTestId('run-chain').first();
   await expect(trail).toBeVisible();

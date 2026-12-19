@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { openExecutionTrace } from '../playbook.ts';
+import { openExecutionTrace } from '../run-fixtures.ts';
 import { lastRunSucceeded, newConversation, openResult, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -32,7 +32,7 @@ test.describe('slow replies', () => {
     await box.fill('Use primary sources only.');
     await box.press('Enter');
     const instruction = page.getByTestId('entry-status').last();
-    await expect(instruction).toContainText('Waiting to join');
+    await expect(instruction).toContainText('Waiting for the next step');
     await expect(instruction).toContainText(/^Read/, { timeout: 10000 });
     await expect(lastRunSucceeded(page)).toBeVisible();
     const run = corral.server.coordinator.listRuns()[0];

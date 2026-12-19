@@ -96,27 +96,26 @@ test.describe('extension input during an SDK run', () => {
         await page.goto(
           `${corral.server.url}/sessions/${started.sessionId}?panel=run&run=${started.runId}&view=run`,
         );
-        // Maximized, the record has the room to read the request; its Respond restores the panel
-        // and the conversation's needed-now tray answers it.
         await maximizePanel(page);
         const detail = page.getByTestId('run-monitor');
-        await expect(detail.getByText('Continue the test run?', { exact: true })).toBeVisible();
-        await detail.getByTestId('respond-in-conversation').click();
+        await expect(detail.getByTestId('run-respond')).toHaveAccessibleName(
+          'Waiting for you · Respond',
+        );
+        await detail.getByTestId('run-respond').click();
         const needsYou = page.locator('[data-pending-tray]');
         await expect(needsYou).toBeFocused();
         await expect(needsYou.getByText('Continue the test run?', { exact: true })).toBeVisible();
         await needsYou.getByRole('button', { name: 'Confirm', exact: true }).click();
         // The extension's notice stands in the conversation, where the person answered; the run's
         // record beside it does not say it again.
-        await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+        await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
         await expect(needsYou.getByText('Input received.', { exact: false })).toBeVisible();
         await expect(
           detail.getByText('Input received.', { exact: false }).filter({ visible: true }),
         ).toHaveCount(0);
-        await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-description', 'Working');
-        // Maximized over the conversation, the record's response area opens once with it.
+        await expect(detail.getByTestId('run-respond')).toHaveCount(0);
         await maximizePanel(page);
-        await expect(detail.getByText('Input received.', { exact: false })).toBeVisible();
+        await expect(detail.getByRole('button', { name: 'Confirm' })).toHaveCount(0);
         await restorePanel(page);
         release();
         await expect(lastRunSucceeded(page)).toBeVisible();

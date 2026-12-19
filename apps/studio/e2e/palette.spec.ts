@@ -20,14 +20,8 @@ test('Ctrl+K opens the command palette; typing filters and Enter runs the comman
   await input.fill('library');
   await expect(palette.getByRole('option').first()).toHaveText(/Library/);
   await input.press('Enter');
-  await expect(page).toHaveURL(/\/library\/playbooks/);
-  await expect(page.getByRole('tab', { name: 'Playbooks' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect(
-    page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/library\/skills/);
+  await expect(page.getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('the palette closes with Escape, and an IME composition Enter does not run a command', async ({
