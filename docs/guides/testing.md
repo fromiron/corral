@@ -1,8 +1,8 @@
-# 초기 개발의 테스트 운영
+# 테스트 운영
 
 기본 E2E의 범위는 [데모·출시 명세](../specs/features/demo-release.md)를 따른다. 매 UI 변경마다 상세 브라우저 시나리오 전체를 통과시키는 것을 개발의 전제로 삼지 않는다.
 
-기본 Vitest 테스트 한 건의 제한 시간은 15초다. 저장소 전체와 개별 패키지에서 같으며, 별도 시간이 필요한 테스트는 자체 제한을 명시한다.
+[Vitest 기본 제한 시간](../../vitest.defaults.ts)은 한 건에 15초다. [Storybook 프로젝트](../../packages/react/vitest.storybook.config.ts)는 60초를 쓰고 개별 테스트는 자체 제한을 지정할 수 있다.
 
 | 명령 | 용도 |
 |---|---|
@@ -12,7 +12,12 @@
 | `pnpm release:gate` | 전체 확장 E2E와 다중 브라우저·접근성·IME를 포함한 출시 검증 |
 | `pnpm storybook:themes` | Storybook의 모든 스토리를 라이트, 다크, 내장 테마마다 한 번씩 그려 접근성 검사(대비 포함)를 돌린다. 토큰이나 테마를 바꿀 때 돌리고, `pnpm test`에는 들지 않는다. 테마 이름을 주면 그 테마만 돈다(`pnpm storybook:themes builtin:nord dark`). 모르는 이름이면 아무것도 돌리지 않고 고를 수 있는 이름을 말하며 실패한다 |
 
-서버 스모크는 먼저 `pnpm --filter @corral/studio build`가 필요하다. 공급자 응답은 기존 로컬 fake를 쓰며 유료 API는 호출하지 않는다. 기본 검사는 Chromium만 설치하면 된다. 확장 검사의 Firefox 프로젝트는 `pnpm --filter @corral/studio exec playwright install firefox`로 따로 준비한다.
+## 준비
+
+- [PR 게이트](../../.github/workflows/pr.yml)에서 Storybook과 서버 스모크에 Chromium을 쓴다. `pnpm install --frozen-lockfile` 뒤에 `pnpm --filter @corral/studio exec playwright install chromium`으로 설치한다. Linux에서 브라우저 시스템 의존성도 설치하려면 `chromium` 앞에 `--with-deps`를 넣는다.
+- Linux에서 [검사 프로세스 격리 테스트](../../apps/server/test/verification-runner.test.ts)를 돌리려면 Bubblewrap(`/usr/bin/bwrap`)도 설치한다.
+- 확장 검사의 Firefox 프로젝트는 `pnpm --filter @corral/studio exec playwright install firefox`로 따로 준비한다.
+- 서버 스모크를 실행하기 전에 `pnpm --filter @corral/studio build`로 현재 소스를 빌드한다. 공급자 응답은 로컬에서 모의하며 유료 API는 호출하지 않는다.
 
 특정 회귀만 확인할 때는 파일과 프로젝트를 지정한다.
 

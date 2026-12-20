@@ -23,7 +23,12 @@ import {
   type HostProcessReservation,
   restoreHostProcessGroupReservation,
 } from '@corral/adapter-pi/processes';
-import { CodeEngine, type CodeFile, scanVerdict } from '@corral/code-intelligence';
+import {
+  CodeEngine,
+  type CodeFile,
+  type ContentBatch,
+  scanVerdict,
+} from '@corral/code-intelligence';
 import {
   type BranchDraftFiles,
   type BranchMessageAnchor,
@@ -277,7 +282,11 @@ import { WorkbenchOperations } from './workbench-operations.ts';
 import { WorkspaceAccessStore } from './workspace-access.ts';
 
 const retiredLanguageReservations = new Map<string, HostProcessReservation>();
+type WorkspaceCode = Pick<CodeEngine, 'available' | 'query' | 'close'> &
+  Partial<Pick<CodeEngine, 'openContentScan' | 'scanning'>>;
+
 const MAX_TEXT = 1024 * 1024;
+const LARGE_SEARCH_REPLY = 48 * 1024;
 const ADVANCED_GIT_KINDS = [
   'git.stage_hunks',
   'git.unstage_hunks',
@@ -466,7 +475,7 @@ export class WorkspaceError extends Error {
   }
 }
 
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
 /** The key a durable workspace reservation is held under: the folder's real path. */
 const accessKey = (path: string) => {
@@ -591,7 +600,7 @@ function fileSearchResult(
   };
 }
 
-async function assertPlainPath(root: string, rel: string): Promise<'file' | 'missing' | 'other'> {
+async function plainFileSize(root: string, rel: string): Promise<number | 'missing' | 'other'> {
   const parts = rel.split('/');
   let current = root;
   for (const [index, part] of parts.entries()) {
@@ -605,9 +614,14 @@ async function assertPlainPath(root: string, rel: string): Promise<'file' | 'mis
     if (info.isSymbolicLink())
       throw new ToolRefusal('CAPABILITY_DENIED', `${rel} goes through a symbolic link`);
     if (index < parts.length - 1 && !info.isDirectory()) return 'other';
-    if (index === parts.length - 1) return info.isFile() ? 'file' : 'other';
+    if (index === parts.length - 1) return info.isFile() ? Number(info.size) : 'other';
   }
   return 'missing';
+}
+
+async function assertPlainPath(root: string, rel: string) {
+  const size = await plainFileSize(root, rel);
+  return typeof size === 'number' ? 'file' : size;
 }
 
 function decodeText(bytes: Buffer, preserveBom = false): string | null {
@@ -639,7 +653,7 @@ async function boundedFile(
     if (current.ino !== info.ino || current.dev !== info.dev)
       throw new ToolRefusal('REVISION_CONFLICT', `${rel} changed while opening`);
     if (info.size > maxBytes) return { bytes: null, size: info.size };
-    const buffer = Buffer.alloc(maxBytes + 1);
+    const buffer = Buffer.alloc(info.size + 1);
     let size = 0;
     while (size < buffer.length) {
       const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
@@ -648,6 +662,7 @@ async function boundedFile(
     }
     const after = await handle.stat();
     if (
+      size > info.size ||
       after.size !== info.size ||
       after.mtimeMs !== info.mtimeMs ||
       after.ctimeMs !== info.ctimeMs
@@ -657,6 +672,27 @@ async function boundedFile(
   } finally {
     await handle.close();
   }
+}
+
+async function readContentFile(
+  root: string,
+  file: { path: string; bytes: number },
+  remaining: number,
+  tool: boolean,
+): Promise<ContentBatch> {
+  const skipped = { scannedFiles: 0, skippedFiles: 1, readBytes: 0, truncated: false };
+  if (!tool && file.bytes > MAX_TEXT) return skipped;
+  if (!tool && file.bytes > remaining) return { ...skipped, skippedFiles: 0, truncated: true };
+  const read = await boundedFile(
+    root,
+    file.path,
+    Math.min(MAX_TEXT, tool ? file.bytes : remaining),
+  ).catch(() => null);
+  if (!read) return skipped;
+  if (!read.bytes) return { ...skipped, truncated: !tool && read.size <= MAX_TEXT };
+  const candidate = decodeText(read.bytes, true);
+  if (candidate === null) return { ...skipped, readBytes: read.size };
+  return { scannedFiles: 1, skippedFiles: 0, readBytes: read.size, truncated: false, candidate };
 }
 
 async function textBytes(root: string, rel: string) {
@@ -773,7 +809,7 @@ export class WorkspaceService implements FileTools {
   private readonly workbenchOperations: WorkbenchOperations;
   private readonly removingWorktrees = new Set<string>();
   private readonly preparingRuns = new Map<string, Promise<void>>();
-  private readonly code: Pick<CodeEngine, 'available' | 'query' | 'close'>;
+  private readonly code: WorkspaceCode;
   private readonly lsp: Pick<LspRunner, 'query'> &
     Partial<Pick<LspRunner, 'dispose' | 'closeIdle' | 'closeRoot'>>;
   private readonly deploymentTasks: DeploymentTasks;
@@ -845,7 +881,7 @@ export class WorkspaceService implements FileTools {
     newLspProposalId?: () => string;
     io?: Partial<MutationIo>;
     pty?: Pick<PtyRuntimeOptions, 'spawn' | 'capture' | 'cleanup' | 'shells' | 'newGeneration'>;
-    code?: Pick<CodeEngine, 'available' | 'query' | 'close'>;
+    code?: WorkspaceCode;
     lsp?: Pick<LspRunner, 'query'> &
       Partial<Pick<LspRunner, 'dispose' | 'closeIdle' | 'closeRoot'>>;
     edit?: (request: EditTextRequest, cancellation: ToolCancellation) => Promise<EditTextResult>;
@@ -6739,6 +6775,63 @@ export class WorkspaceService implements FileTools {
     return this.list(root, path, isGit);
   }
 
+  private async *contentBatches(
+    root: string,
+    files: { path: string; bytes: number }[],
+    input: Pick<ContentSearch, 'query' | 'caseSensitive'> & { tool?: boolean },
+    checkTarget: () => void,
+    signal?: AbortSignal,
+    largeMatch?: () => boolean,
+  ) {
+    const tool = !!input.tool;
+    const batchSize = tool ? 8 : 32;
+    const minFiles = tool ? 8 : 16;
+    let remaining = 8 * MAX_TEXT;
+    let scan: ReturnType<CodeEngine['openContentScan']>;
+    let index = 0;
+    try {
+      while (index < files.length) {
+        const first = files[index];
+        if (!first) break;
+        checkTarget();
+        let batch: ContentBatch | undefined;
+        if (
+          scan ||
+          (index === 1 &&
+            files.length >= minFiles &&
+            !(first.bytes > LARGE_SEARCH_REPLY && largeMatch?.()))
+        ) {
+          try {
+            scan ??= this.code.openContentScan?.(root, input, signal);
+            batch = await scan?.next(files.slice(index, index + batchSize), remaining);
+          } catch {
+            await scan?.close();
+            scan = undefined;
+            checkTarget();
+          }
+        }
+        batch ??= await readContentFile(root, first, remaining, tool);
+        checkTarget();
+        index += batch.scannedFiles + batch.skippedFiles;
+        if (!tool) remaining -= batch.readBytes;
+        yield { batch, file: files[index - 1] ?? first };
+        if (batch.truncated) return;
+        if (
+          scan &&
+          batch.scannedFiles === 1 &&
+          batch.candidate &&
+          Buffer.byteLength(batch.candidate) > LARGE_SEARCH_REPLY &&
+          (files[index]?.bytes ?? 0) > LARGE_SEARCH_REPLY
+        ) {
+          await scan.close();
+          scan = undefined;
+        }
+      }
+    } finally {
+      await scan?.close();
+    }
+  }
+
   async searchContents(
     sessionId: string,
     raw: ContentSearch,
@@ -6797,48 +6890,42 @@ export class WorkspaceService implements FileTools {
       input.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
       input.caseSensitive ? 'gu' : 'giu',
     );
-    let remaining = 8 * 1024 * 1024;
-    files: for (const file of listed.files) {
-      checkTarget();
-      if (file.bytes > MAX_TEXT) {
-        result.skippedFiles++;
-        continue;
-      }
-      if (file.bytes > remaining) {
+    let matchedLargeLine = false;
+    const batches = this.contentBatches(
+      root,
+      listed.files,
+      input,
+      checkTarget,
+      signal,
+      () => matchedLargeLine,
+    );
+    files: for await (const { batch, file } of batches) {
+      result.scannedFiles += batch.scannedFiles;
+      result.skippedFiles += batch.skippedFiles;
+      if (batch.truncated) {
         result.truncated = true;
         break;
       }
-      let read: Awaited<ReturnType<typeof boundedFile>>;
-      try {
-        read = await boundedFile(root, file.path, Math.min(MAX_TEXT, remaining));
-      } catch {
-        result.skippedFiles++;
-        continue;
+      let sha: string;
+      let lines: Iterable<[number, string]>;
+      if (batch.selection) {
+        sha = batch.selection.sha256;
+        lines = batch.selection.lines;
+      } else {
+        const text = batch.candidate;
+        if (text === undefined || !matcher.test(text)) continue;
+        matcher.lastIndex = 0;
+        sha = sha256(text);
+        lines = text.split(/\r\n|\r|\n/).entries();
       }
-      checkTarget();
-      if (!read.bytes) {
-        result.skippedFiles++;
-        if (read.size <= MAX_TEXT) {
-          result.truncated = true;
-          break;
-        }
-        continue;
-      }
-      remaining -= read.bytes.length;
-      const text = decodeText(read.bytes, true);
-      if (text === null) {
-        result.skippedFiles++;
-        continue;
-      }
-      result.scannedFiles++;
-      const sha = sha256(read.bytes);
-      for (const [lineIndex, line] of text.split(/\r\n|\r|\n/).entries()) {
+      for (const [lineIndex, line] of lines) {
         for (const match of line.matchAll(matcher)) {
           if (result.matches.length === 200) {
             result.truncated = true;
             break files;
           }
           const start = match.index;
+          if (line.length > LARGE_SEARCH_REPLY) matchedLargeLine = true;
           const previewStart = Math.max(0, start - 120);
           result.matches.push({
             path: file.path,
@@ -8552,6 +8639,7 @@ export class WorkspaceService implements FileTools {
   hasPendingProcesses(): boolean {
     if (
       this.checks.size ||
+      this.code.scanning ||
       this.pendingCommands.size ||
       this.pendingSnapshots.size ||
       this.preparingRuns.size ||
@@ -11332,12 +11420,26 @@ export class WorkspaceService implements FileTools {
         }
         const needle = query.toLowerCase();
         const files: { path: string; bytes: number; match?: ReturnType<typeof firstMatch> }[] = [];
-        for (const file of listed.files) {
-          if (cancellation.aborted)
+        const controller = new AbortController();
+        const off = cancellation.onCancel(() => controller.abort());
+        const check = () => {
+          if (cancellation.aborted || controller.signal.aborted || this.disposing)
             throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
-          try {
-            const read = await boundedFile(root, file.path, Math.min(MAX_TEXT, file.bytes));
-            const text = read.bytes ? decodeText(read.bytes) : null;
+        };
+        try {
+          const batches = this.contentBatches(
+            root,
+            listed.files,
+            { query, caseSensitive: false, tool: true },
+            check,
+            controller.signal,
+          );
+          for await (const { batch, file } of batches) {
+            if (batch.toolHit) {
+              files.push(files.length < 20 ? { ...file, match: batch.toolHit } : file);
+              continue;
+            }
+            const text = batch.candidate?.replace(/^\uFEFF/, '');
             if (!text) continue;
             const folded = text.toLowerCase();
             const index = folded.indexOf(needle);
@@ -11345,9 +11447,10 @@ export class WorkspaceService implements FileTools {
               files.push(
                 files.length < 20 ? { ...file, match: firstMatch(text, folded, index) } : file,
               );
-          } catch {
-            // A path that is no longer a plain file is not a match.
           }
+          check();
+        } finally {
+          off();
         }
         authorizeDispatch?.();
         return fileSearchResult(files, listed.files, listed.truncated, query);
@@ -11508,16 +11611,19 @@ export class WorkspaceService implements FileTools {
     const files: { path: string; bytes: number }[] = [];
     const paths = [...new Set(out)];
     const page = purpose === 'tool' ? listingPage(paths, rel) : paths.slice(0, LIST_LIMIT);
-    for (const path of page) {
-      if (signal?.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'file search was cancelled');
+    const inspect = async (path: string) => {
       try {
         safeRelative(path);
-        if ((await assertPlainPath(root, path)) !== 'file') continue;
-        const info = await lstat(join(root, path));
-        if (info.isFile()) files.push({ path, bytes: info.size });
+        const bytes = await plainFileSize(root, path);
+        if (typeof bytes === 'number') return { path, bytes };
       } catch {
         // Listed by git but already gone: not a file now.
       }
+    };
+    for (let i = 0; i < page.length; i += 16) {
+      if (signal?.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'file search was cancelled');
+      const entries = await Promise.all(page.slice(i, i + 16).map(inspect));
+      for (const entry of entries) if (entry) files.push(entry);
     }
     return { files, truncated: !!walk?.truncated || out.length > LIST_LIMIT };
   }

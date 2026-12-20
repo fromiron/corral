@@ -6,7 +6,7 @@ import type {
   RunEvent,
 } from '@corral/contracts';
 import { FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import type { AdmissionConfig } from '../src/index.ts';
 import {

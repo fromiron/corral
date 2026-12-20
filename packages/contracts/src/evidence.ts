@@ -26,11 +26,7 @@ export const TIER_B_BODY_PREFIXES = [
 ] as const;
 
 export type ObservationLevel =
-  | 'observed'
-  | 'partial'
-  | 'driver_reported'
-  | 'unobserved'
-  | 'unavailable';
+  'observed' | 'partial' | 'driver_reported' | 'unobserved' | 'unavailable';
 
 export type ObservationReason =
   | 'queue_full'

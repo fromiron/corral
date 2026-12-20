@@ -19,8 +19,7 @@ export interface PullRequestWatchRead {
 }
 
 export type PullRequestWatchChange =
-  | { kind: 'checks_failed'; failed: WatchedCheck[] }
-  | { kind: 'conflicting' };
+  { kind: 'checks_failed'; failed: WatchedCheck[] } | { kind: 'conflicting' };
 
 const LISTED_ITEMS = 10;
 

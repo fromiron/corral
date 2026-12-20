@@ -143,6 +143,29 @@ assert(
 const code = await import(pathToFileURL(resolved('@corral/code-intelligence')).href);
 const binary = code.builtCodeHelperPath();
 assert(binary && basename(dirname(binary)) === 'bin', 'The code helper is not in the runtime');
+if (process.platform !== 'win32') {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'corral-content-check-')));
+  const engine = new code.CodeEngine();
+  try {
+    writeFileSync(join(root, 'first'), 'miss');
+    writeFileSync(join(root, 'second'), 'HIT');
+    const search = engine.openContentScan(root, { query: 'hit', caseSensitive: false });
+    assert(search, 'The bundled content search helper did not start');
+    const result = await search.next(
+      [
+        { path: 'first', bytes: 4 },
+        { path: 'second', bytes: 3 },
+      ],
+      7,
+    );
+    assert.equal(result.candidate, 'HIT');
+    assert.equal(result.scannedFiles, 2);
+    assert.equal(result.readBytes, 7);
+  } finally {
+    await engine.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 const probe = spawnSync(contained(binary), ['--serve'], {
   input: [
     { id: 1, op: 'hello' },

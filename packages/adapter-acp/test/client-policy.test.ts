@@ -13,15 +13,7 @@ import {
 } from '../src/client-policy.ts';
 
 type Kind =
-  | 'read'
-  | 'search'
-  | 'think'
-  | 'edit'
-  | 'delete'
-  | 'move'
-  | 'execute'
-  | 'fetch'
-  | 'other';
+  'read' | 'search' | 'think' | 'edit' | 'delete' | 'move' | 'execute' | 'fetch' | 'other';
 
 function permissionRequest(kind: Kind, locations?: ReadonlyArray<{ path: unknown }>) {
   return {

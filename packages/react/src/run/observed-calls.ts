@@ -5,12 +5,7 @@ import {
 } from '@corral/contracts';
 
 export type TraceCallStatus =
-  | 'running'
-  | 'succeeded'
-  | 'failed'
-  | 'interrupted'
-  | 'cancelled'
-  | 'unknown';
+  'running' | 'succeeded' | 'failed' | 'interrupted' | 'cancelled' | 'unknown';
 
 type Finish = Extract<RunEvent, { type: 'tool.finished' | 'model.finished' }>;
 type Settlement = Extract<RunEvent, { type: 'effect.settled' }>;

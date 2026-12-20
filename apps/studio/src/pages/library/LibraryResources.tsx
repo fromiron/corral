@@ -40,14 +40,7 @@ export type ResourceIssue =
   | 'sdk_start_failed';
 
 export type ResourceState =
-  | 'ready'
-  | 'untrusted'
-  | 'archived'
-  | 'enabled'
-  | 'disabled'
-  | 'removed'
-  | 'refused'
-  | 'failed';
+  'ready' | 'untrusted' | 'archived' | 'enabled' | 'disabled' | 'removed' | 'refused' | 'failed';
 
 export interface ResourceRow {
   key: string;
@@ -125,10 +118,7 @@ export function mcpRows(config: ProjectToolConfigRevision | null): ResourceRow[]
 }
 
 type Loaded<T> =
-  | { state: 'local' }
-  | { state: 'loading' }
-  | { state: 'failed' }
-  | { state: 'ready'; value: T };
+  { state: 'local' } | { state: 'loading' } | { state: 'failed' } | { state: 'ready'; value: T };
 
 /** One group's data. Without the local server it is "local"; a failure is never "none". */
 function useLoaded<T>(load: (() => Promise<T>) | null, deps: DependencyList) {

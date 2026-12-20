@@ -706,6 +706,39 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     expect(exact.truncated).toBe(false);
   });
 
+  it('counts shared blobs per path and respects the byte limit between the two sides', async () => {
+    const { dir, run } = gitRepo();
+    const size = 512 * 1024;
+    const write = (side: string) => {
+      for (let i = 0; i < 9; i++) {
+        const text = `needle ${side}\n${'b'.repeat(40)} blob 17\n\uFEFF😀`;
+        const padded = text + 'x'.repeat(size - Buffer.byteLength(text));
+        writeFileSync(join(dir, `${i}.txt`), i === 0 && side === 'base' ? '' : padded);
+      }
+      run('add', '.');
+      return run('write-tree');
+    };
+    const from = write('base');
+    const to = write('head');
+    const result = await searchComparison(
+      dir,
+      input(from, to, 'needle'),
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({
+      truncated: true,
+      totalFiles: 9,
+      searchedFiles: 9,
+      skippedFiles: 0,
+    });
+    expect(result.matches).toHaveLength(16);
+    expect(result.matches.at(-1)).toMatchObject({
+      path: '8.txt',
+      side: 'base',
+      preview: 'needle base',
+    });
+  });
+
   it('masks the whole line before cutting its preview, and marks hits within that preview', async () => {
     const { dir, run } = gitRepo();
     writeFileSync(join(dir, 'a.txt'), 'start\n');

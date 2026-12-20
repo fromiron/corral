@@ -5,15 +5,7 @@ import { panelRunId } from '../panelRun.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 
 export type TabKind =
-  | 'files'
-  | 'pr'
-  | 'document'
-  | 'terminal'
-  | 'changes'
-  | 'run'
-  | 'artifacts'
-  | 'tools'
-  | 'browser';
+  'files' | 'pr' | 'document' | 'terminal' | 'changes' | 'run' | 'artifacts' | 'tools' | 'browser';
 
 /** Where a document's file is: the project's source folder, or the conversation's Paddock. */
 export type DocumentSource = 'original' | 'copy';
@@ -171,14 +163,7 @@ export interface PanelFronts {
 
 /** The "+" list's items, in their order. */
 export type PlusItem =
-  | 'files'
-  | 'terminal'
-  | 'changes'
-  | 'pr'
-  | 'run-history'
-  | 'artifacts'
-  | 'tools'
-  | 'browser';
+  'files' | 'terminal' | 'changes' | 'pr' | 'run-history' | 'artifacts' | 'tools' | 'browser';
 
 export function tabKey(tab: PanelTab): TabKey {
   switch (tab.kind) {

@@ -25,6 +25,16 @@ const sse = (...events: RunEvent[]) =>
   new Response(events.map((e) => `event: domain\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
     headers: { 'content-type': 'text/event-stream' },
   });
+const chunked = (...chunks: string[]) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    }),
+  );
 afterEach(() => vi.useRealTimers());
 
 describe('HTTP boundaries and replay', () => {
@@ -407,19 +417,10 @@ describe('HTTP boundaries and replay', () => {
 
   it('accepts CRLF split across network chunks', async () => {
     vi.useFakeTimers();
-    const encoder = new TextEncoder();
     const chunks = ['event: domain\r', `\ndata: ${JSON.stringify(event(1))}\r`, '\n\r', '\n'];
     const transport = new HttpSseTransport({
       baseUrl: '',
-      fetch: async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-              controller.close();
-            },
-          }),
-        ),
+      fetch: async () => chunked(...chunks),
     });
     const received: number[] = [];
     const stop = transport.subscribe('run_test', 0, { onEvent: (e) => received.push(e.runSeq) });
@@ -450,6 +451,70 @@ describe('HTTP boundaries and replay', () => {
     stop();
     expect(cursors).toEqual(['0', '0']);
     expect(received).toEqual([large]);
+  });
+
+  it.each(['\n', '\r\n'])(
+    'accepts a split %j delimiter after a large domain record',
+    async (eol) => {
+      vi.useFakeTimers();
+      const large = {
+        ...event(1),
+        type: 'run.state_changed',
+        payload: { from: 'running', to: 'succeeded', reasonCode: '가'.repeat(720_000) },
+      } satisfies RunEvent;
+      const transport = new HttpSseTransport({
+        baseUrl: '',
+        fetch: async () =>
+          chunked(
+            `id: 1${eol}event: domain${eol}data: ${JSON.stringify(large)}`,
+            ...eol,
+            ...eol,
+            `id: 2${eol}event: domain${eol}data: ${JSON.stringify(event(2))}${eol}${eol}`,
+          ),
+      });
+      const received: RunEvent[] = [];
+      const errors: unknown[] = [];
+      const stop = transport.subscribe('run_test', 0, {
+        onEvent: (e) => received.push(e),
+        onError: (e) => errors.push(e),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      stop();
+      expect(errors).toEqual([]);
+      expect(received).toEqual([large, event(2)]);
+    },
+  );
+
+  it('enforces the UTF-8 limit across chunks and only exempts one domain data line', async () => {
+    vi.useFakeTimers();
+    const payload = '가'.repeat(720_000);
+    for (const chunks of [
+      ['event: stream\ndata: "', payload.slice(0, 400_000), payload.slice(400_000), '"\n\n'],
+      [
+        `id: 1\nevent: domain\ndata: ${JSON.stringify(event(1))}`,
+        ' '.repeat(2_100_000),
+        '\n',
+        'data: \n\n',
+      ],
+    ]) {
+      const transport = new HttpSseTransport({
+        baseUrl: '',
+        fetch: async () => chunked(...chunks),
+      });
+      const errors: unknown[] = [];
+      const received: unknown[] = [];
+      const stop = transport.subscribe('run_test', 0, {
+        onEvent: (e) => received.push(e),
+        onFrame: (frame) => received.push(frame),
+        onError: (e) => errors.push(e),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      stop();
+      expect(received).toEqual([]);
+      expect(errors).toEqual([
+        expect.objectContaining({ message: expect.stringContaining('size limit') }),
+      ]);
+    }
   });
 
   it.each([

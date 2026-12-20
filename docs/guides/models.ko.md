@@ -2,9 +2,9 @@
 
 영문 [models.md](models.md)가 정본이다. 두 문서가 다르면 영문을 따른다.
 
-로컬 서버의 **Models** 화면 **연결** 탭에서 모델 공급자에 연결한다. 빌드된 화면은 `pnpm serve` 또는 `pnpm corral dev`로 열고, 화면을 고치면서 쓰려면 `pnpm dev --live`로 연다. `pnpm dev --live`는 Studio를 빌드하지 않으며, 터미널에 나온 `http://localhost:5173/#bootstrap=…`로 연다. **공급자 추가**는 Pi가 지원하는 모든 공급자, OpenAI 호환 주소, 외부 ACP 에이전트를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)).
+설정의 **모델 → 연결** 탭에서 모델 공급자에 연결한다. [소스에서 실행](../../README.ko.md#소스에서-빌드)할 때는 `pnpm serve`로 새로 빌드하거나 `pnpm corral dev`로 기존 빌드를 연다. 화면을 편집하며 변경 사항을 바로 보려면 `pnpm dev --live`를 실행하고 터미널에 나온 `http://localhost:5173/#bootstrap=…` 링크를 연다. **공급자 추가**는 Pi가 지원하는 모든 공급자, OpenAI 호환 주소, 외부 ACP 에이전트를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)).
 
-자격 증명은 작업 공간 밖의 `credentials.json`(0600)에 저장한다. 기본 설정 폴더는 `$XDG_CONFIG_HOME/corral/playbook-profile` 또는 `~/.config/corral/playbook-profile`이고, Windows에서는 `%APPDATA%\corral\playbook-profile`이다. `CORRAL_CONFIG_DIR`을 지정하면 그 폴더를 쓴다. 작업 방식 파일, SQLite, 이벤트, 내보낸 기록이나 화면에 자격 증명을 포함하지 않는다.
+자격 증명은 작업 공간 밖의 `credentials.json`(0600)에 저장한다. 기본 설정 폴더는 `$XDG_CONFIG_HOME/corral/playbook-profile` 또는 `~/.config/corral/playbook-profile`이고, Windows에서는 `%APPDATA%\corral\playbook-profile`이다. `CORRAL_CONFIG_DIR`을 지정하면 그 폴더를 쓴다. 프로젝트, SQLite, 이벤트, 내보낸 기록이나 화면에 자격 증명을 포함하지 않는다.
 
 ## 연결 방법
 

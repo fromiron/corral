@@ -75,8 +75,7 @@ export interface RunSessionState {
 }
 
 export type SecretResponse =
-  | { decision: 'provide'; values: Record<string, string> }
-  | { decision: 'decline' };
+  { decision: 'provide'; values: Record<string, string> } | { decision: 'decline' };
 
 export type SessionCommand = {
   [K in RunCommand['type']]: Omit<

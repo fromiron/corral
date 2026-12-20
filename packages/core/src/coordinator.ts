@@ -256,6 +256,7 @@ import {
   type ConversationGrantKey,
   type DraftConversationContext,
   InMemoryRunStore,
+  type RunListScope,
   type RunSnapshot,
   type RunStore,
   type RunSummary,
@@ -2632,10 +2633,7 @@ export class Coordinator {
         }
       } else if (this.importedHistory) {
         const history = this.importedHistory(sessionId);
-        if (
-          history &&
-          !this.store.listRuns().some((run) => run.sessionId === sessionId && !isAsideRun(run))
-        )
+        if (history && !this.listRuns({ sessionId }).length)
           handoffPacket = buildProviderHandoff(
             { kind: 'imported', sessionId, history },
             targetState.target,
@@ -2653,7 +2651,7 @@ export class Coordinator {
       !meeting &&
       !aside &&
       !handoffPacket &&
-      !this.store.listRuns().some((r) => r.sessionId === sessionId && !isAsideRun(r));
+      (!sessionId || !this.listRuns({ sessionId }).length);
     const conversation =
       through && sessionId && !handoffPacket
         ? this.sessionConversation(sessionId, through.runId, targetState)
@@ -3378,9 +3376,7 @@ export class Coordinator {
         ? { ...stored, projection: this.live.get(runId)?.projection ?? stored.projection }
         : null;
     };
-    const order = this.store
-      .listRuns()
-      .filter((summary) => summary.sessionId === sessionId && !isAsideRun(summary))
+    const order = this.listRuns({ sessionId })
       .map((summary) => summary.runId)
       .reverse();
     return order
@@ -4826,8 +4822,12 @@ export class Coordinator {
 
   // ── queries ───────────────────────────────────────────────────────────────
 
-  listRuns(): RunSummary[] {
-    return this.store.listRuns().filter((run) => !isAsideRun(run));
+  listRuns(scope?: RunListScope): RunSummary[] {
+    return this.store.listRuns(scope).filter((run) => !isAsideRun(run));
+  }
+
+  findRunSummary(runId: string) {
+    return this.listRuns({ runId })[0];
   }
 
   closeWorkRequests() {
@@ -5180,7 +5180,11 @@ export class Coordinator {
         meetingsBySession.set(run.sessionId, cached);
       }
       candidates = cached;
-    } else candidates = this.meetingContextsInSession(run.sessionId, this.store.listRuns());
+    } else
+      candidates = this.meetingContextsInSession(
+        run.sessionId,
+        this.store.listRuns(run.sessionId ? { sessionId: run.sessionId } : undefined),
+      );
     const found: StoredRun[] = [];
     for (const candidate of candidates) {
       if (

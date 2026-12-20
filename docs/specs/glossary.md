@@ -5,8 +5,9 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | Concept | Screen name (EN / KO) | Code and URL name | Names not used on screen |
 |---|---|---|---|
 | The product | Corral / Corral. Korean writes it in Latin letters too (Corral이, Corral은) | `corral` (package and app names) | 코랄 |
-| The unit of work that holds a request and its runs | Conversation / 대화 | `session`, `/sessions/$id` | 세션·session (in this sense), 채팅방, 작업 보드, Task board, 백로그 |
-| One round of a request | Run / 실행 | `run`, `/runs/$id` | Job, 잡 |
+| The unit of work that holds a request and its runs | Conversation / 대화 | `session`, `/sessions/$sessionId` | 세션·session (in this sense), 채팅방, 작업 보드, Task board, 백로그 |
+| One round of a request | Run / 실행 | `run`, `/runs/$runId` | Job, 잡 |
+| The record of a conversation’s requests, one request at a time | Trace / 트레이스 | `panel=run`, [Session panel](features/session-panel.md#탭), [Execution monitor](features/execution-monitor.md) | — |
 | A unit of work and its active attempt | Execution / 실행 단위 | `execution` | Run |
 | The selection of skills, extensions and tools an execution uses | Harness / 하네스 | `harness`, `HarnessProfile` | — |
 | The default Harness for every project | Personal default Harness / 개인 기본 하네스 | `defaults`, scope `personal` | Default Harness (without a qualifier) |
@@ -43,7 +44,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
 | A person's judgment on the whole change | Approve these changes / 이 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
 | The line above the composer that shows the run state in one line and, expanded, holds executions, plan, pause, resume and stop | Activity bar / 활동 바 | `ActivityBar` | 실행 조작 알약, 한 줄 상태, 진행 중 실행 제어 |
-| A follow-up message sent while work is active | Message / 메시지 | `steer`, [Steering](features/steering.md) | A separate target selector or control panel |
+| A message sent to the main agent during work | Message / 메시지 | `steer`, `targetExecutionId`, [delivery modes](features/steering.md#전달-방식) | Join / 합류, Interrupt / 끼어들기, Target / 대상 as composer choices |
 | The control that ends the whole run | Stop the run / 실행 중지 (Stop / 중지 where the button's space is narrow) | command `cancel` (run scope) | In this sense: 실행 전체 취소, 실행 중단, Cancel whole run. 취소 · Cancel is the name of the control that ends one execution |
 | Choosing the app's color scheme | Appearance / 화면 테마 | `theme` (brightness), `palette` (named theme) | 스킨, 컬러 스킴 |
 | A color scheme Corral ships | Built-in theme / 내장 테마 | `builtin:<id>` | 프리셋, 기본 테마 (kept apart from system, light and dark) |
@@ -60,14 +61,11 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | The switch that collects notes, numbered, in the message box instead of sending them | Collect / 모아 두기 | — | 큐, 쌓기 |
 | The list of locations in check and task output | Problems / 문제 | panel `problems`, slash `/problems` | Diagnostics, 진단 |
 | Items the current intent does not carry | Applies to a new request only / 새 요청에만 적용 | `heldForNew` | 항목별 개별 안내 |
-| A send that rides on the next model request of an execution in progress | Join / 합류 | instruction `delivery: next_request`, intent `steer` | 지시·Instruction in the conversation screen (the Run controls area of the run record uses Instruction / 지시), Steer |
-| A send that cuts off the streaming response and rides at once | Interrupt / 끼어들기 | instruction `delivery: interrupt` | 중단 (kept apart from ending a run), 강제 전달 |
 | A send that starts after the execution in progress ends | Next request / 다음 요청 | intent `queue`, item state `queued` | 큐, 예약 |
 | A request saved to start at set times | Schedule / 예약; a run it started is marked Scheduled / 예약 | `schedule`, each firing an occurrence (`ScheduledOccurrence`), [scheduled runs](features/scheduled-runs.md) | 크론, 자동화, 트리거, 예약 실행 (in the settings list) |
-| The execution that a join or an interrupt is aimed at | Target / 대상 | `targetExecutionId` | 수신자 (kept apart from a meeting's recipients) |
-| The request carrying that message has started | Read / 읽힘 | instruction status `delivered` | 전달됨 (in the conversation screen), 반영됨, 적용됨 |
+| A follow-up message has reached a model request | Read / 읽힘, Delivered during work / 작업 중 전달됨 | `delivered`, [message status](features/composer-flow.md#보낸-메시지의-메타-줄) | 반영됨, 적용됨 |
 | A message or advice that ended without being read | Not delivered / 전달되지 않음 | instruction status `expired`·`not_delivered` | 전달 안 됨 |
-| The server turning an unread join message into a waiting request | Carried over / 넘겨받음 | `carriedFrom` | 재전송 (kept apart from a person pressing send again) |
+| An unread message carried over to a new request | [Message status](features/composer-flow.md#보낸-메시지의-메타-줄) distinguishes waiting from started | `carriedFrom` | 재전송 (kept apart from a person pressing send again) |
 | The response place at the end of the timeline | Needed now / 지금 필요한 것 | `PendingTray` | 대응 필요 알림, 응답 영역 (in the run record) |
 | The state in which a run, an execution or a conversation shows on screen | — (the words are in the table of [Presence](features/presence.md)) | `presence`, message `Presence` | — |
 | A model that answers a question from the active agent or an investigator | Advisor / 어드바이저 | `ask_advisor`, `advisor` | Outrider / 아웃라이더, Guard, 가드, 감독, 워치독, 리뷰어, 감시자 |

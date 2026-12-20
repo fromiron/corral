@@ -11,9 +11,7 @@ import {
 import { ADVISOR_COLLABORATION_TOOLS, ADVISOR_WORK_TOOLS } from './advisor/tools.ts';
 
 export type SessionFiles =
-  | { mode: 'copy' }
-  | { mode: 'direct' }
-  | { mode: 'none'; reason: 'unlinked' | 'missing' };
+  { mode: 'copy' } | { mode: 'direct' } | { mode: 'none'; reason: 'unlinked' | 'missing' };
 
 export interface SessionAdvisorChoice {
   modelProfile: string;

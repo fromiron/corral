@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   mkdirSync,
@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CodeEngine } from '@corral/code-intelligence';
 import { FileEditPreview } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
@@ -22,7 +23,7 @@ afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
 });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-async function setup() {
+async function setup(code?: CodeEngine) {
   const root = mkdtempSync(join(tmpdir(), 'corral-content-search-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
@@ -39,6 +40,7 @@ async function setup() {
   ).run();
   const service = new WorkspaceService({
     db,
+    code,
     clock: new FakeClock(),
     worktreeRoot: join(root, 'copies'),
     forbidden: [],
@@ -117,6 +119,99 @@ it('searches literal disk text with UTF-16 positions and byte hashes while exclu
   expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('original text\n');
 });
 
+it('keeps disk order, byte hashes and Unicode columns across a long run of misses', async () => {
+  const s = await setup();
+  const body = `\uFEFF😀 Key\r${'unrelated\r\n'.repeat(8192)}한글 KEY\r\nkey`;
+  for (let i = 0; i < 75; i++) {
+    writeFileSync(join(s.path, `p${String(i).padStart(2, '0')}.txt`), i === 68 ? body : 'plain');
+  }
+  writeFileSync(join(s.path, 'q.dat'), Buffer.from([0xc0, 0x80]));
+  writeFileSync(join(s.path, 'r.txt'), 'end key');
+  const request = { ...s.input, query: 'key' };
+  const first = await s.service.searchContents('s1', request);
+  expect(first).toMatchObject({ scannedFiles: 77, skippedFiles: 1, truncated: false });
+  expect(
+    first.matches.map((hit) => [hit.path, hit.range.startLine, hit.range.startColumn]),
+  ).toEqual([
+    ['p68.txt', 1, 5],
+    ['p68.txt', 8194, 4],
+    ['p68.txt', 8195, 1],
+    ['r.txt', 1, 5],
+  ]);
+  expect(first.matches[0]).toMatchObject({ preview: '\uFEFF😀 Key', sha256: hash(body) });
+  writeFileSync(join(s.path, 'p68.txt'), 'new key');
+  const next = await s.service.searchContents('s1', request);
+  expect(next.matches.map((hit) => hit.preview)).toEqual(['new key', 'end key']);
+});
+
+it('counts the 201st match, not the 200th, as truncation even across files', async () => {
+  const s = await setup();
+  for (let i = 0; i < 70; i++) writeFileSync(join(s.path, `p${i}.txt`), 'none');
+  writeFileSync(join(s.path, 'a.txt'), 'A.b\n'.repeat(200));
+  const exact = await s.service.searchContents('s1', s.input);
+  expect(exact).toMatchObject({ truncated: false, scannedFiles: 72 });
+  expect(exact.matches).toHaveLength(200);
+  writeFileSync(join(s.path, 'base.txt'), 'A.b');
+  const limited = await s.service.searchContents('s1', s.input);
+  expect(limited).toMatchObject({ truncated: true, scannedFiles: 72 });
+  expect(limited.matches).toEqual(exact.matches);
+});
+
+it.runIf(process.platform !== 'win32')(
+  'resumes at the first unconfirmed file on an invalid helper reply',
+  async () => {
+    const engine = new CodeEngine({
+      helper: () => process.execPath,
+      launch: (node) =>
+        spawn(
+          node,
+          [
+            '-e',
+            `
+      const input = require('node:readline').createInterface({input:process.stdin});
+      input.on('line', line => {
+        const {id, files} = JSON.parse(line);
+        console.log(JSON.stringify({id, scannedFiles:files.length+1, skippedFiles:0, readBytes:1, truncated:false}));
+      });
+    `,
+          ],
+          { stdio: 'pipe' },
+        ),
+    });
+    const s = await setup(engine);
+    for (let i = 0; i < 40; i++)
+      writeFileSync(join(s.path, `${i}.txt`), i % 8 === 0 ? 'A.b' : 'none');
+    const result = await s.service.searchContents('s1', s.input);
+    expect(result).toMatchObject({ scannedFiles: 41, skippedFiles: 0, truncated: false });
+    expect(result.matches.map((m) => m.path)).toEqual([
+      '0.txt',
+      '16.txt',
+      '24.txt',
+      '32.txt',
+      '8.txt',
+    ]);
+    expect(engine.scanning).toBe(false);
+  },
+);
+
+it.runIf(process.platform !== 'win32')(
+  'cancels the active helper without resuming the search on the host',
+  async () => {
+    const engine = new CodeEngine({
+      helper: () => process.execPath,
+      launch: (node) => spawn(node, ['-e', 'process.stdin.resume()'], { stdio: 'pipe' }),
+    });
+    const s = await setup(engine);
+    for (let i = 0; i < 40; i++) writeFileSync(join(s.path, `${i}.txt`), 'A.b');
+    const controller = new AbortController();
+    const pending = s.service.searchContents('s1', s.input, controller.signal);
+    await expect.poll(() => engine.scanning).toBe(true);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'TARGET_TERMINAL' });
+    expect(engine.scanning).toBe(false);
+  },
+);
+
 it('rejects foreign or stale copy targets while preserving the existing read-only trust policy', async () => {
   const s = await setup();
   await expect(
@@ -147,6 +242,15 @@ it('cancels pending work and reports bounded results and disk-read truncation', 
   expect(bounded.matches).toEqual([]);
   expect(bounded.truncated).toBe(true);
   expect(bounded.scannedFiles).toBeLessThanOrEqual(8);
+
+  for (let i = 0; i < 8; i++) writeFileSync(join(s.path, `z${i}.txt`), 'A.b');
+  const longLine = `${'x'.repeat(1024 * 1024 - 3)}A.b`;
+  for (const i of [1, 6, 8]) writeFileSync(join(s.path, `large-${i}.txt`), longLine);
+  const mixed = await s.service.searchContents('s1', s.input);
+  expect(mixed.truncated).toBe(true);
+  expect(mixed.scannedFiles).toBe(8);
+  expect(mixed.matches.map((m) => m.path)).toEqual(['large-1.txt', 'large-6.txt']);
+  expect(mixed.matches[0]).toMatchObject({ sha256: hash(longLine), preview: longLine.slice(-123) });
 });
 
 it('searches only the chosen direct folder with the same exclusions, refusing changed bindings', async () => {

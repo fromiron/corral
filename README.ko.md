@@ -142,11 +142,16 @@ pnpm dev
 | 명령 | 용도 |
 | --- | --- |
 | `pnpm dev --live` | 로컬 서버에 연결해 화면을 편집하면서 변경 사항을 바로 확인합니다. |
-| `pnpm serve` | Studio를 빌드하고 로컬 서버에서 빌드한 화면을 제공합니다. |
+| `pnpm serve` | Studio를 다시 빌드하고 로컬 서버에서 엽니다. |
+| `pnpm corral dev` | 기존 Studio 빌드를 엽니다. CLI는 `apps/studio/dist/index.html`이 없을 때만 빌드합니다. |
+
+Linux와 macOS에서 로컬 서버의 파일 내용 검색을 가속하려면 Rust와 Cargo를 설치하고 `pnpm --filter @corral/code-intelligence build:helper`를 실행하세요. 데스크톱 패키지에는 도우미가 포함됩니다. Windows와 도우미를 빌드하지 않은 소스 환경에서는 내장 검색을 사용합니다.
 
 UI 컴포넌트를 개발할 때는 `pnpm storybook`을 실행하세요. 요청을 실행하고 결과를 조회하는 명령은 `pnpm corral --help`에서 확인할 수 있습니다.
 
 ### 검증
+
+먼저 [테스트 환경](docs/guides/testing.md#준비)을 준비하세요. Storybook과 스모크 테스트에는 Chromium이 필요합니다. Linux의 격리 테스트에는 Bubblewrap도 필요합니다.
 
 ```sh
 pnpm contracts:check

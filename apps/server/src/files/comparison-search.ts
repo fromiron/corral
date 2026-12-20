@@ -4,7 +4,7 @@ import type {
   ComparisonSearchResult,
 } from '@corral/contracts';
 import { isSecretName, redactCredentialsMap } from '@corral/core';
-import { git } from './git.ts';
+import { GitError, git } from './git.ts';
 
 export const COMPARISON_SEARCH_LIMITS = {
   files: 200,
@@ -67,6 +67,51 @@ async function blobSizes(cwd: string, blobs: string[], signal: AbortSignal) {
   return sizes;
 }
 
+async function readSides(cwd: string, files: Changed[], signal: AbortSignal) {
+  const eligible = files.flatMap((file) =>
+    isSecretName(file.path) ? [] : file.sides.filter((side) => REGULAR.has(side.mode)),
+  );
+  const sizes = await blobSizes(cwd, [...new Set(eligible.map((side) => side.blob))], signal);
+  const requested = new Map<string, { size: number; sides: Side[] }>();
+  const bodies = new Map<Side, Buffer>();
+  let remaining = COMPARISON_SEARCH_LIMITS.readBytes;
+  let stop: Side | undefined;
+  let maxBuffer = 0;
+  for (const side of eligible) {
+    const size = sizes.get(side.blob);
+    if (size === undefined || size > COMPARISON_SEARCH_LIMITS.fileBytes) continue;
+    if (size > remaining) {
+      stop = side;
+      break;
+    }
+    remaining -= size;
+    const existing = requested.get(side.blob);
+    if (existing) existing.sides.push(side);
+    else {
+      requested.set(side.blob, { size, sides: [side] });
+      maxBuffer += size + side.blob.length + 32;
+    }
+  }
+  if (requested.size === 0) return { bodies, stop };
+  const { stdout } = await git(cwd, ['cat-file', '--batch'], {
+    input: Buffer.from(`${[...requested.keys()].join('\n')}\n`),
+    maxBuffer,
+    signal,
+  });
+  let offset = 0;
+  for (const [blob, { size, sides }] of requested) {
+    const header = Buffer.from(`${blob} blob ${size}\n`);
+    const start = offset + header.length;
+    const end = start + size;
+    if (!stdout.subarray(offset, start).equals(header) || stdout[end] !== 10)
+      throw new GitError('Comparison blob unavailable', null);
+    const bytes = stdout.subarray(start, end);
+    for (const side of sides) bodies.set(side, bytes);
+    offset = end + 1;
+  }
+  return { bodies, stop };
+}
+
 function charStart(text: string, index: number) {
   return index > 0 && index < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(index))
     ? index - 1
@@ -107,20 +152,11 @@ export async function searchComparison(
     truncated: listed.length > limits.files,
   };
   const files = listed.slice(0, limits.files);
-  const sizes = await blobSizes(
-    cwd,
-    files.flatMap((file) =>
-      isSecretName(file.path)
-        ? []
-        : file.sides.filter((side) => REGULAR.has(side.mode)).map((side) => side.blob),
-    ),
-    signal,
-  );
+  const { bodies, stop } = await readSides(cwd, files, signal);
   const matcher = new RegExp(
     input.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
     input.caseSensitive ? 'gu' : 'giu',
   );
-  let remaining = limits.readBytes;
   let searched = false;
   let skipped = false;
   const tally = () => {
@@ -132,33 +168,23 @@ export async function searchComparison(
   scan: for (const file of files) {
     if (signal.aborted) throw signal.reason;
     for (const side of file.sides) {
-      const size = sizes.get(side.blob);
-      if (
-        isSecretName(file.path) ||
-        !REGULAR.has(side.mode) ||
-        size === undefined ||
-        size > limits.fileBytes
-      ) {
-        skipped = true;
-        continue;
-      }
-      if (size > remaining) {
+      if (side === stop) {
         result.truncated = true;
         break scan;
       }
-      remaining -= size;
-      const bytes = (
-        await git(cwd, ['cat-file', 'blob', side.blob], {
-          signal,
-          maxBuffer: limits.fileBytes + 1,
-        })
-      ).stdout;
+      const bytes = bodies.get(side);
+      if (!bytes) {
+        skipped = true;
+        continue;
+      }
       const text = isText(bytes);
       if (text === null) {
         skipped = true;
         continue;
       }
       searched = true;
+      if (!matcher.test(text)) continue;
+      matcher.lastIndex = 0;
       for (const [index, line] of text.split(/\r\n|\r|\n/).entries()) {
         const found: RegExpExecArray[] = [];
         for (const match of line.matchAll(matcher)) {

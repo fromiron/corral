@@ -9,10 +9,7 @@ type CanvasDesktop = {
   openInteractiveCanvas?(id: string): Promise<{ inertFallback: boolean }>;
 };
 type State =
-  | { kind: 'ready' }
-  | { kind: 'opening' }
-  | { kind: 'open'; id: string }
-  | { kind: 'refused' };
+  { kind: 'ready' } | { kind: 'opening' } | { kind: 'open'; id: string } | { kind: 'refused' };
 
 export function InteractiveCanvasCard({
   html,

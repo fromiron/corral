@@ -20,12 +20,7 @@ export const GoalAssessment = z.strictObject({
 });
 export type GoalAssessment = z.infer<typeof GoalAssessment>;
 export type GoalStopReason =
-  | 'met'
-  | 'continuation_limit'
-  | 'judgement_unavailable'
-  | 'work_failed'
-  | 'stopped'
-  | 'cleared';
+  'met' | 'continuation_limit' | 'judgement_unavailable' | 'work_failed' | 'stopped' | 'cleared';
 export interface GoalJudge {
   modelProfile: string;
 }

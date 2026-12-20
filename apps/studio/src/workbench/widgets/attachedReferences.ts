@@ -1,9 +1,7 @@
 import type { RunEvent, TextAttachment, TextAttachmentProvenance } from '@corral/contracts';
 
 export type AttachedState =
-  | { kind: 'injected'; recordedAt: string }
-  | { kind: 'not_found' }
-  | { kind: 'unconfirmed' };
+  { kind: 'injected'; recordedAt: string } | { kind: 'not_found' } | { kind: 'unconfirmed' };
 
 export interface AttachedReference {
   sha256: string;

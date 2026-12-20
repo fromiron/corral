@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type CodeGraphQuery, CodeResponse, type Scheduler } from '@corral/contracts';
+import {
+  type CodeGraphQuery,
+  CodeResponse,
+  type ContentSearch,
+  type Scheduler,
+} from '@corral/contracts';
 
 export const codeHelperFileName = (platform: string = process.platform) =>
   `corral-code-helper${platform === 'win32' ? '.exe' : ''}`;
@@ -22,11 +27,14 @@ export type CodeBinding = { workspace: string; generation: number; root: string;
 export type CodeFile = { path: string; text: string };
 type Operation = Pick<CodeGraphQuery, 'op' | 'query'> & { files: CodeFile[] };
 type Wire = Record<string, unknown>;
-type Launch = (binary: string) => ChildProcessWithoutNullStreams;
+type Launch = (
+  binary: string,
+  mode: '--serve' | '--search-contents',
+) => ChildProcessWithoutNullStreams;
 export const PARSER_VERSION = 'corral-graph-1';
 
-const start: Launch = (binary) =>
-  spawn(binary, ['--serve'], {
+const start: Launch = (binary, mode) =>
+  spawn(binary, [mode], {
     stdio: 'pipe',
     windowsHide: true,
     env:
@@ -49,7 +57,7 @@ class Resident {
   private buffer = '';
   private seq = 0;
   closed = false;
-  constructor(child: ChildProcessWithoutNullStreams) {
+  constructor(child: ChildProcessWithoutNullStreams, replyLimit = 2 * 1024 * 1024) {
     this.child = child;
     this.ended = new Promise((resolve) =>
       child.once('close', () => {
@@ -63,7 +71,7 @@ class Resident {
     child.stderr.resume();
     child.stdout.setEncoding('utf8').on('data', (s: string) => {
       this.bytes += Buffer.byteLength(s);
-      if (this.bytes > 2 * 1024 * 1024) return this.stop();
+      if (this.bytes > replyLimit) return this.stop();
       this.buffer += s;
       if (!s.includes('\n')) return;
       try {
@@ -104,9 +112,103 @@ interface Options {
   timers?: Scheduler;
 }
 
+export interface ContentBatch {
+  scannedFiles: number;
+  skippedFiles: number;
+  readBytes: number;
+  truncated: boolean;
+  candidate?: string;
+  selection?: { sha256: string; lines: [number, string][] };
+  toolHit?: { line: number; offset: number };
+}
+
+function contentBatch(reply: Wire, length: number, remaining: number, tool: boolean): ContentBatch {
+  const { scannedFiles, skippedFiles, readBytes, truncated, candidate, selection, toolHit } = reply;
+  const count = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const invalid = () => new Error('Invalid content search reply');
+  if (
+    !count(scannedFiles) ||
+    !count(skippedFiles) ||
+    !count(readBytes) ||
+    readBytes > remaining ||
+    typeof truncated !== 'boolean' ||
+    (tool && truncated) ||
+    scannedFiles + skippedFiles > length
+  )
+    throw invalid();
+  const result: ContentBatch = { scannedFiles, skippedFiles, readBytes, truncated };
+  if (candidate === undefined && selection === undefined && toolHit === undefined) {
+    if (!truncated && scannedFiles + skippedFiles !== length) throw invalid();
+    return result;
+  }
+  if (truncated || !scannedFiles) throw invalid();
+  if (selection !== undefined) {
+    if (
+      tool ||
+      candidate !== undefined ||
+      toolHit !== undefined ||
+      !selection ||
+      typeof selection !== 'object' ||
+      !('sha256' in selection) ||
+      typeof selection.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(selection.sha256) ||
+      !('lines' in selection) ||
+      !Array.isArray(selection.lines) ||
+      !selection.lines.length ||
+      selection.lines.length > 256
+    )
+      throw invalid();
+    let previous = -1;
+    let bytes = 0;
+    for (const row of selection.lines) {
+      if (
+        !Array.isArray(row) ||
+        row.length !== 2 ||
+        !count(row[0]) ||
+        row[0] <= previous ||
+        typeof row[1] !== 'string' ||
+        !row[1] ||
+        /[\0\r\n]/.test(row[1])
+      )
+        throw invalid();
+      previous = row[0];
+      bytes += Buffer.byteLength(row[1]);
+      if (bytes + previous > Math.min(readBytes, 1024 * 1024)) throw invalid();
+    }
+    result.selection = { sha256: selection.sha256, lines: selection.lines };
+  } else if (toolHit !== undefined) {
+    if (
+      !tool ||
+      candidate !== undefined ||
+      !toolHit ||
+      typeof toolHit !== 'object' ||
+      !('line' in toolHit) ||
+      !('offset' in toolHit) ||
+      !count(toolHit.line) ||
+      !count(toolHit.offset) ||
+      !toolHit.line ||
+      toolHit.line > toolHit.offset + 1 ||
+      toolHit.offset >= Math.min(readBytes, 1024 * 1024)
+    )
+      throw invalid();
+    result.toolHit = { line: toolHit.line, offset: toolHit.offset };
+  } else {
+    if (
+      typeof candidate !== 'string' ||
+      candidate.includes('\0') ||
+      Buffer.byteLength(candidate) > Math.min(1024 * 1024, readBytes)
+    )
+      throw invalid();
+    result.candidate = candidate;
+  }
+  return result;
+}
+
 export class CodeEngine {
   private readonly options: Options;
   private resident: Resident | undefined;
+  private readonly scans = new Set<Resident>();
   private readonly cache = new Map<string, CodeResponse>();
   private cancelIdle = () => {};
   private queue = Promise.resolve();
@@ -117,6 +219,58 @@ export class CodeEngine {
   }
   get available() {
     return !this.closing && !!(this.options.helper ?? builtCodeHelperPath)();
+  }
+  get scanning() {
+    return this.scans.size > 0;
+  }
+  openContentScan(
+    root: string,
+    input: Pick<ContentSearch, 'query' | 'caseSensitive'> & { tool?: boolean },
+    signal?: AbortSignal,
+  ) {
+    if (process.platform === 'win32' || this.closing || this.scans.size >= 4 || signal?.aborted)
+      return;
+    const helper = (this.options.helper ?? builtCodeHelperPath)();
+    if (!helper) return;
+    const { query, tool = false } = input;
+    const caseSensitive = input.caseSensitive || !/\p{Cased}|\u0307/iu.test(query);
+    const ambiguous = tool ? /[\u0080-\u{10ffff}i]/iu : /[\u0080-\u{10ffff}]/iu;
+    const ascii = caseSensitive
+      ? ''
+      : (query.split(ambiguous).sort((a, b) => b.length - a.length)[0] ?? '');
+    const worker = new Resident(
+      (this.options.launch ?? start)(helper, '--search-contents'),
+      6 * 1024 * 1024 + 1024,
+    );
+    this.scans.add(worker);
+    const stop = () => worker.stop();
+    const after = this.options.timers?.after.bind(this.options.timers) ?? schedule;
+    const deadline = after(30000, stop);
+    signal?.addEventListener('abort', stop, { once: true });
+    const ended = worker.ended.then(() => {
+      this.scans.delete(worker);
+      signal?.removeEventListener('abort', stop);
+      deadline();
+    });
+    return {
+      async next(files: { path: string; bytes: number }[], remaining: number) {
+        const reply = await worker.send({
+          root,
+          query,
+          caseSensitive,
+          ascii,
+          tool,
+          files,
+          remaining,
+        });
+        signal?.throwIfAborted();
+        return contentBatch(reply, files.length, remaining, tool);
+      },
+      close() {
+        stop();
+        return ended;
+      },
+    };
   }
   query(binding: CodeBinding, request: Operation, authorize: () => void, signal?: AbortSignal) {
     if (this.pending >= 16 || this.closing)
@@ -151,7 +305,7 @@ export class CodeEngine {
     const helper = (this.options.helper ?? builtCodeHelperPath)();
     if (!helper) throw new Error('Code helper unavailable');
     const fresh = !this.resident || this.resident.closed;
-    if (fresh) this.resident = new Resident((this.options.launch ?? start)(helper));
+    if (fresh) this.resident = new Resident((this.options.launch ?? start)(helper, '--serve'));
     const worker = this.resident!;
     const stop = () => worker.stop();
     const after = this.options.timers?.after.bind(this.options.timers) ?? schedule;
@@ -201,7 +355,9 @@ export class CodeEngine {
     this.closing = true;
     this.cancelIdle();
     this.resident?.stop();
-    await this.resident?.ended;
+    const scans = [...this.scans];
+    for (const scan of scans) scan.stop();
+    await Promise.all([this.resident?.ended, ...scans.map((scan) => scan.ended)]);
     await this.queue;
     this.cache.clear();
   }

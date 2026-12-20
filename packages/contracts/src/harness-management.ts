@@ -125,8 +125,7 @@ export function matchesRoleMcpSelection(
 }
 
 export type AgentHarnessPreview =
-  | HarnessPreview
-  | { snapshot: null; problem: SkillProblem | null; mcpProblem?: McpToolProblem };
+  HarnessPreview | { snapshot: null; problem: SkillProblem | null; mcpProblem?: McpToolProblem };
 export const HarnessPublish = z.strictObject({
   operationId: Identifier,
   profileId: Identifier,

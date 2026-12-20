@@ -142,11 +142,16 @@ Open the link printed in the terminal. `pnpm dev` runs Studio with simulated age
 | Command | Purpose |
 | --- | --- |
 | `pnpm dev --live` | Develop Studio with a local server and hot reload. |
-| `pnpm serve` | Build Studio and serve it from the local server. |
+| `pnpm serve` | Rebuild Studio and serve it from the local server. |
+| `pnpm corral dev` | Serve the existing Studio build. The CLI builds it only if `apps/studio/dist/index.html` is missing. |
+
+On Linux and macOS, run `pnpm --filter @corral/code-intelligence build:helper` with Rust and Cargo to speed up file content searches in the local server. The desktop package includes the helper. Windows and checkouts without the helper use the built-in search.
 
 Run `pnpm storybook` to work on UI components. See `pnpm corral --help` for running requests and inspecting results.
 
 ### Checks
+
+Install [the test prerequisites](docs/guides/testing.md#준비) first. Storybook and the smoke tests use Chromium. Linux isolation tests also use Bubblewrap.
 
 ```sh
 pnpm contracts:check

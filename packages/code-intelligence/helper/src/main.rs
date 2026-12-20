@@ -426,12 +426,19 @@ fn exit_on_usage_error(result: Result<(), scan::ScanError>) -> Result<(), String
     }
 }
 
+#[cfg(unix)]
+mod contents;
 mod resident;
 
 fn main() {
     adopt_desktop_app_identity();
     let args: Vec<String> = env::args().collect();
     if args.get(1).is_some_and(|arg| arg == "--serve") { return resident::serve(); }
+    #[cfg(unix)]
+    if args.get(1).is_some_and(|arg| arg == "--search-contents") {
+        if contents::serve().is_err() { process::exit(1); }
+        return;
+    }
     let cwd = match args.get(1) {
         Some(p) if !p.is_empty() => p.clone(),
         _ => {

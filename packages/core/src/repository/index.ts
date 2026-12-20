@@ -64,20 +64,10 @@ export type ProjectResult =
 /** What a person asked for in a session. */
 export type SessionIntent = 'next' | 'queue' | 'steer' | 'explain';
 export type SessionEntryState =
-  | 'started'
-  | 'queued'
-  | 'sent'
-  | 'refused'
-  | 'undelivered'
-  | 'dismissed';
+  'started' | 'queued' | 'sent' | 'refused' | 'undelivered' | 'dismissed';
 
 export type SessionEntryDismissalReason =
-  | 'removed'
-  | 'edited'
-  | 'another_run_ended'
-  | 'newer_push'
-  | 'base_changed'
-  | 'watch_ended';
+  'removed' | 'edited' | 'another_run_ended' | 'newer_push' | 'base_changed' | 'watch_ended';
 export interface SessionEntryDismissal {
   by: 'person' | 'corral';
   reason: SessionEntryDismissalReason;

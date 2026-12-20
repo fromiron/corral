@@ -165,12 +165,7 @@ export const ReclaimWorktree = z.strictObject({
 });
 export type ReclaimWorktree = z.infer<typeof ReclaimWorktree>;
 export type WorktreeCleanupRule =
-  | 'candidate'
-  | 'conversation_deleted'
-  | 'pr_merged'
-  | 'inactive'
-  | 'settled'
-  | 'unchanged';
+  'candidate' | 'conversation_deleted' | 'pr_merged' | 'inactive' | 'settled' | 'unchanged';
 export type WorktreeCleanupReason =
   | WorktreeProtection
   | {

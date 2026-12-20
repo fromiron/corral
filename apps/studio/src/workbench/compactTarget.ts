@@ -18,10 +18,7 @@ export function compactRefusal(reason?: string) {
 }
 
 export type CompactReason =
-  | 'compactNoExecution'
-  | 'compactNotLive'
-  | 'compactCancelling'
-  | 'compactAmbiguous';
+  'compactNoExecution' | 'compactNotLive' | 'compactCancelling' | 'compactAmbiguous';
 
 export type CompactDecision =
   | {

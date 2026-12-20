@@ -1403,6 +1403,32 @@ describe('file broker', () => {
       s.db.close();
     }
   });
+  it('searches the whole tool page with lowercase expansion and only locates the first 20 matches', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')?.worktree;
+      if (!root) throw new Error('fixture copy missing');
+      for (let i = 0; i < 9; i++) writeFileSync(join(root, `a${i}`), 'x'.repeat(1024 * 1024));
+      const body = '\uFEFF🙂\r\nİ';
+      const paths = Array.from({ length: 23 }, (_, i) => `found-${String(i).padStart(2, '0')}`);
+      for (const path of paths) writeFileSync(join(root, path), body);
+      const result = await s.call('list_files', { query: 'i' });
+      expect(result).toEqual({
+        truncated: false,
+        files: paths.map((path, i) => ({
+          path,
+          bytes: Buffer.byteLength(body),
+          ...(i < 20 ? { match: { line: 2, offset: 3 } } : {}),
+        })),
+      });
+      await expect(s.call('write_file', { path: paths[0], text: 'unread' })).rejects.toThrow(
+        /read/,
+      );
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   it('paged file reads do not authorize replacing unread content', async () => {
     const s = await setup();
     try {

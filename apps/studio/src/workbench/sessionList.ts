@@ -284,11 +284,7 @@ export function sessionGroups(
 
 /** A recorded fact a session row says (docs/specs/features/session-evidence.md). */
 export type SessionFact =
-  | 'checks_passed'
-  | 'changed_after_checks'
-  | 'approved'
-  | 'changes_requested'
-  | 'applied';
+  'checks_passed' | 'changed_after_checks' | 'approved' | 'changes_requested' | 'applied';
 
 /**
  * What a session's latest check, decision and applying say on its row, in that order. Only the

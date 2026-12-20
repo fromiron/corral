@@ -944,7 +944,7 @@ async function createCorralServer(
       backgroundChecks.runEnded(runId);
       goalRunner?.ended(runId);
       void sessionQueue?.onRunEnded(runId);
-      const sessionId = coordinator.listRuns().find((run) => run.runId === runId)?.sessionId;
+      const sessionId = coordinator.findRunSummary(runId)?.sessionId;
       if (sessionId) void pullRequestWatch?.onRunEnded(sessionId);
     },
     onDirectivesExpired: (runId, projection) =>
@@ -2340,7 +2340,10 @@ async function createCorralServer(
         );
     }
     if (body.aside) {
-      const throughRunId = conversationRun(coordinator.listRuns(), body.sessionId);
+      const throughRunId = conversationRun(
+        coordinator.listRuns({ sessionId: body.sessionId }),
+        body.sessionId,
+      );
       const asked = coordinator.startRun(
         asideRun({
           schemaVersion: SCHEMA_VERSION,
@@ -2390,12 +2393,7 @@ async function createCorralServer(
     before && corrals.session(before.sessionId)?.archivedAt !== before.archivedAt;
   const activeSessionRun = (sessionId: string) =>
     coordinator.hasPendingWork(sessionId) ||
-    coordinator
-      .listRuns()
-      .some(
-        (run) =>
-          !run.aside && run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
-      );
+    coordinator.listRuns({ sessionId }).some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
   const admission: Pick<import('@corral/core').WorkStarterDeps, 'precheck'> = {
     precheck: (request, newSession) => {
       const checks = request.checkIds;
@@ -2877,15 +2875,14 @@ async function createCorralServer(
   resources.defer(() => pullRequestWatch?.close());
   sessionQueue = createSessionQueue({
     repository: corrals,
-    runs: () => coordinator.listRuns(),
+    runs: (scope) => coordinator.listRuns(scope),
     workPending: (sessionId) => coordinator.hasPendingWork(sessionId),
     setupRunning: (sessionId) => !!files.setupHolder(sessionId),
     directiveRun: (sessionId, directiveId) =>
       coordinator
-        .listRuns()
+        .listRuns({ sessionId })
         .find(
           (run) =>
-            run.sessionId === sessionId &&
             coordinator.findSnapshot(run.runId)?.projection.directives[directiveId] !== undefined,
         )?.runId ?? null,
     start: async (request, queued) => {
@@ -2965,9 +2962,7 @@ async function createCorralServer(
         return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
       const pending = pendingStarts.get(commandId);
       const previous = recordedStart(commandId);
-      const run = previous?.runId
-        ? coordinator.listRuns().find((run) => run.runId === previous.runId)
-        : null;
+      const run = previous?.runId ? coordinator.findRunSummary(previous.runId) : null;
       if (
         (pending && pending.sessionId !== body.sessionId) ||
         (run && run.sessionId !== body.sessionId)
@@ -2979,7 +2974,7 @@ async function createCorralServer(
         return fail(reply, stopped.receipt.error.code, stopped.receipt.error.message);
       if (!stopped.runId) return { start: null, cancellation: null };
 
-      const committed = coordinator.listRuns().find((run) => run.runId === stopped.runId);
+      const committed = coordinator.findRunSummary(stopped.runId);
       if (committed?.sessionId !== body.sessionId)
         return fail(reply, 'TARGET_NOT_FOUND', 'no such request in this session');
       const cancellation = await coordinator.cancelStartedRequest(
@@ -3037,7 +3032,7 @@ async function createCorralServer(
     limiter: terminalLimiter,
   });
   const runEnded = (runId: string) => {
-    const status = coordinator.listRuns().find((r) => r.runId === runId)?.status;
+    const status = coordinator.findRunSummary(runId)?.status;
     return status ? TERMINAL_RUN_STATUSES.has(status) : true;
   };
   type ProjectParams = { Params: { projectId: string } };
@@ -3633,7 +3628,7 @@ async function createCorralServer(
   );
   const contextPinDeps: ContextPinDeps = {
     session: (id) => corrals.getSession(id),
-    runs: () => coordinator.listRuns(),
+    runs: (sessionId) => coordinator.listRuns({ sessionId }),
     turn: (runId) => coordinator.getConversationTurn(runId),
     folders: async (id, projectId) => {
       const copy = files.copyOf(id);
@@ -4801,11 +4796,7 @@ async function createCorralServer(
           if (session.archivedAt) return refuse('TARGET_TERMINAL');
           if (session.revision !== body.expectedRevision) return refuse('REVISION_CONFLICT');
           const inherited = drafts.context(id)?.context.turns ?? [];
-          const runs = coordinator
-            .listRuns()
-            .filter((r) => r.sessionId === id)
-            .slice(0, 24)
-            .reverse();
+          const runs = coordinator.listRuns({ sessionId: id }).slice(0, 24).reverse();
           const messages = titleMessages([
             ...(corrals.importedHistory(id)?.messages ?? []),
             ...inherited.flatMap(titleTurn),
@@ -5369,8 +5360,8 @@ async function createCorralServer(
         'the session changed since this deletion was confirmed',
       );
     const live = coordinator
-      .listRuns()
-      .filter((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
+      .listRuns({ sessionId })
+      .filter((run) => !TERMINAL_RUN_STATUSES.has(run.status));
     const busy = preview.unfinishedRunIds.length || live.length;
     const automatic =
       preview.copyGeneration !== null &&

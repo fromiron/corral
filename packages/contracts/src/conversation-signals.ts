@@ -19,12 +19,7 @@ export function completionKey(ref: CompletionRef) {
   return typeof ref === 'string' ? ref : 'round/' + ref.roundId;
 }
 export type CollaborationStatus =
-  | 'running'
-  | 'cancelling'
-  | 'cancelled'
-  | 'interrupted'
-  | 'failed'
-  | 'succeeded';
+  'running' | 'cancelling' | 'cancelled' | 'interrupted' | 'failed' | 'succeeded';
 export interface SessionSidebarState {
   sessionId: string;
   revision: number;

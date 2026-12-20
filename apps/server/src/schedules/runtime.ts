@@ -243,7 +243,9 @@ export class ScheduleRuntime {
     const { brief, references, ...startOptions } = s.request;
     const choice = existing?.choice ?? startOptions.choice;
     const workOptions = { ...startOptions, choice };
-    const throughRunId = existing ? conversationRun(coordinator.listRuns(), sessionId) : null;
+    const throughRunId = existing
+      ? conversationRun(coordinator.listRuns({ sessionId }), sessionId)
+      : null;
     const request: CreateRunRequest = {
       schemaVersion: SCHEMA_VERSION,
       ...workOptions,

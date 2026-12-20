@@ -1541,3 +1541,68 @@ fn oversized_and_non_extraction_files_produce_no_record() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+#[cfg(unix)]
+fn bounded_content_search_only_reads_allowed_files_in_order() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::symlink;
+
+    let root = fixture().canonicalize().unwrap();
+    fs::create_dir(root.join(".Corral")).unwrap();
+    fs::write(root.join(".Corral/private"), "answer").unwrap();
+    fs::create_dir(root.join("src/.git")).unwrap();
+    fs::write(root.join("src/.git/config"), "answer").unwrap();
+    fs::write(root.join("binary"), b"a\0b").unwrap();
+    fs::write(root.join("invalid"), b"\xff").unwrap();
+    fs::write(root.join("huge"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    fs::write(root.join("miss"), "nothing").unwrap();
+    fs::write(root.join("hit"), "ANSWER").unwrap();
+    symlink(root.join("src"), root.join("alias")).unwrap();
+    symlink(root.join("hit"), root.join("link")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_corral-code-helper"))
+        .arg("--search-contents")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut request = |id: u32, paths: &[(&str, usize)], remaining: usize, tool: bool| {
+        let files = paths.iter().map(|(path, bytes)| json!({"path":path,"bytes":bytes})).collect::<Vec<_>>();
+        let mut data = json!({"id":id,"root":root,"files":files,"remaining":remaining,"query":"answer","caseSensitive":false});
+        if tool { data["tool"] = json!(true); }
+        writeln!(stdin, "{data}").unwrap();
+        serde_json::from_str::<serde_json::Value>(&lines.next().unwrap().unwrap()).unwrap()
+    };
+    let reply = request(1, &[
+        ("alias/main.ts", 1), ("link", 1), (".Corral/private", 1), ("src/.git/config", 1),
+        ("src/../hit", 1), ("gone", 1), ("huge", 1), ("binary", 3), ("invalid", 1),
+        ("miss", 7), ("hit", 6), ("ignored.txt", 7),
+    ], 17, false);
+    assert_eq!(reply, json!({"id":1,"scannedFiles":2,"skippedFiles":9,"readBytes":17,"truncated":false,"candidate":"ANSWER"}));
+    assert_eq!(request(2, &[("miss", 7), ("hit", 6)], 12, false),
+        json!({"id":2,"scannedFiles":1,"skippedFiles":0,"readBytes":7,"truncated":true}));
+    fs::write(root.join("hit"), "no more").unwrap();
+    assert_eq!(request(3, &[("hit", 6)], 6, false),
+        json!({"id":3,"scannedFiles":0,"skippedFiles":1,"readBytes":0,"truncated":true}));
+    assert_eq!(request(4, &[("hit", 7)], 7, false),
+        json!({"id":4,"scannedFiles":1,"skippedFiles":0,"readBytes":7,"truncated":false}));
+    fs::write(root.join("hit"), "answer").unwrap();
+    fs::write(root.join("offset"), "abc\r\n ANSWER").unwrap();
+    assert_eq!(request(5, &[("hit", 1), ("offset", 12)], 17, true),
+        json!({"id":5,"scannedFiles":1,"skippedFiles":1,"readBytes":12,"truncated":false,"toolHit":{"line":2,"offset":6}}));
+    let body = format!("{}\r\nanswer twice ANSWER\rskip\n\nANSWER", "no hit\r\n".repeat(10000));
+    fs::write(root.join("large"), &body).unwrap();
+    let large = request(6, &[("large", body.len())], body.len(), false);
+    assert!(large.get("candidate").is_none());
+    assert_eq!(large["readBytes"], body.len());
+    assert_eq!(large["selection"], json!({
+        "sha256": hex::encode(Sha256::digest(body.as_bytes())),
+        "lines": [[10001, "answer twice ANSWER"], [10004, "ANSWER"]],
+    }));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}

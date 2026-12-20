@@ -6,12 +6,7 @@ import { executionPresence } from '@corral/react';
 // waiting, paused and stopping agents are counted apart.
 
 export type AgentGroup =
-  | 'paused'
-  | 'waitingChildren'
-  | 'waitingMessage'
-  | 'waitingApproval'
-  | 'starting'
-  | 'stopping';
+  'paused' | 'waitingChildren' | 'waitingMessage' | 'waitingApproval' | 'starting' | 'stopping';
 
 const ORDER: AgentGroup[] = [
   'paused',

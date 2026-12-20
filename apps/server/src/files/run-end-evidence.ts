@@ -166,8 +166,7 @@ export function readDirectRunSnapshot(
   };
 }
 export type TargetValidation<T> =
-  | { status: 'current'; value: T }
-  | { status: 'target_changed' | 'unavailable' };
+  { status: 'current'; value: T } | { status: 'target_changed' | 'unavailable' };
 type Point = {
   kind: 'before_run' | 'after_run';
   checkpointId: string;

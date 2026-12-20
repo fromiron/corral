@@ -206,8 +206,7 @@ export const GitAuthor = z.strictObject({
 });
 export type GitAuthor = z.infer<typeof GitAuthor>;
 export type ProjectGitAuthor =
-  | { source: 'remembered' | 'git'; author: GitAuthor }
-  | { source: 'none'; author: null };
+  { source: 'remembered' | 'git'; author: GitAuthor } | { source: 'none'; author: null };
 export type GitOperationAuthor = GitAuthor & { source: 'provided' | 'remembered' | 'git' };
 const RefName = z
   .string()

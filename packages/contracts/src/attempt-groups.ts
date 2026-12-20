@@ -3,12 +3,7 @@ import type { ComparisonExternalAgent } from './session-continuity.ts';
 import type { WorkPhase } from './work-request.ts';
 
 export type AttemptGroupOrigin =
-  | 'multi_model'
-  | 'rerun'
-  | 'fork'
-  | 'goal_round'
-  | 'request_round'
-  | 'restart_continuation';
+  'multi_model' | 'rerun' | 'fork' | 'goal_round' | 'request_round' | 'restart_continuation';
 
 export type AttemptGroupRelation = 'alternatives' | 'repeats' | 'sequence';
 

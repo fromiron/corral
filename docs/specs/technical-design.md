@@ -1,6 +1,6 @@
 # Corral — 상태·전이·통신 상세 설계
 
-현재 [구조](architecture.md)와 [실행 경계](execution-and-safety.md)를 설명하는 상세 계약이다. 인터페이스 코드 블록은 책임을 설명하는 개념 예시이며 설치된 Pi API나 그대로 컴파일할 코드가 아니다. 실제 타입·호출은 해당 패키지의 현재 소스·문서에서 확인한다.
+현재 [구조](architecture.md)와 [실행 경계](execution-and-safety.md)를 설명하는 상세 계약이다.
 
 [하네스 계약](harness-contract.md)은 도구와 권한을, [Desktop 계약](desktop-contract.md)은 호스트·명령·동시성을, [Workbench](workbench.md)는 화면의 동작을 정한다.
 
@@ -12,7 +12,7 @@ Coordinator가 요청의 각 회차를 시작하고 결과를 확정한다. Pi�
 
 ```mermaid
 flowchart TB
-  UI[Corral Studio: Session / 실행 제어 / Run views]
+  UI[Corral Studio: Chat / Changes / Trace]
   API[Fastify: commands / queries / SSE]
   C[Run Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
@@ -50,7 +50,7 @@ flowchart TB
 
 ## 2. 모노레포와 의존 방향
 
-실제 패키지 지도와 상태 owner는 [구조](architecture.md)에 한 번만 관리한다. `contracts/core`는 DOM·React에 의존하지 않는다. Studio는 DB·Pi·credential 저장소에 직접 접근하지 않으며 Repository·adapter 경계를 따른다. 내부 workspace 패키지의 존재는 공개 SDK 호환성이나 npm 배포를 뜻하지 않는다.
+패키지별 역할과 의존 방향은 [구조](architecture.md)를 따른다. 내부 workspace 패키지의 존재는 공개 SDK 호환성이나 npm 배포를 뜻하지 않는다.
 
 ## 3. 식별자·revision·시간
 
@@ -188,30 +188,13 @@ broker의 `read`는 Pi가 줄 단위로 나눠 보여줄 수 있게 파일 전�
 
 ### 7.2 Corral 포트
 
-```ts
-interface AgentAdapter {
-  start(input: AgentStartInput, host: AgentHost): Promise<AgentHandle>;
-}
-interface AgentHandle {
-  cancel(reason: string): Promise<void>;
-  waitForSettlement(): Promise<AgentSettlement>;
-  pushDirective?(directive: DeliveredDirective): void; // 다음 요청에 실을 지시가 생겼음을 알린다
-  interrupt?(directive: DeliveredDirective): void; // 진행 중인 모델 응답을 끊고 지시를 다음 요청에 싣게 한다
-  requestCompaction?(commandId: string): void;
-}
-interface AgentHost {
-  prepareModelRequest(record?: ModelRequestRecord, preparation?: RequestPreparation): Promise<RequestPermit>;
-  modelRequestDispatched?(modelCallId: string): Promise<void>;
-  pendingDirectives?(): DeliveredDirective[];
-  authorizeTool(proposal: ToolProposal): Promise<ToolAuthorization>;
-  executeTool(toolCallId: string): Promise<ToolOutcome>;
-  invokeTool(proposal: ToolProposal): Promise<ToolOutcome>;
-  observe(observation: AgentObservation): Promise<void>;
-  streamText(delta: TextDelta): void;
-}
-```
+[실행 포트](../../packages/contracts/src/ports.ts)에서 세 인터페이스를 정의한다.
 
-정본은 `packages/contracts/src/ports.ts`다. 일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([실행 제어](features/steering.md)).
+- `AgentAdapter.start`는 실행 입력과 호스트를 받아 `AgentHandle`을 돌려준다.
+- `AgentHandle`은 취소와 종료 확인을 맡는다. 지시 전달·끼어들기·압축 요청 지원 여부는 어댑터에 따라 다르다.
+- `AgentHost`는 요청 준비와 실제 전송 보고, 도구 허가와 실행, 관측과 텍스트 스트리밍을 구분한다.
+
+일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([실행 제어](features/steering.md)).
 
 지시 큐는 worker 내부의 유일한 비가시 상태로 두지 않는다. Coordinator가 directive 상태를 보관하고 request permit을 발급할 때 실제 요청 snapshot을 확정한다. Pi의 steering hook은 이 확정된 지시를 전달하는 수단이지 command 성공의 근거 자체가 아니다.
 

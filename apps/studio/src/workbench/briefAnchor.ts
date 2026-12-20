@@ -1,8 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 export type BriefAnchor =
-  | { criterion: number; at: number }
-  | { criterion?: never; guide: true; at: number };
+  { criterion: number; at: number } | { criterion?: never; guide: true; at: number };
 
 let held: { sessionId: string; anchor: BriefAnchor } | null = null;
 let opened = 0;

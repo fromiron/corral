@@ -2,11 +2,7 @@ import { type CollaborationTool, FILE_TOOLS, type WorkTool } from './definition.
 import type { AgentStartInput } from './ports.ts';
 
 type BrokerTool =
-  | WorkTool
-  | CollaborationTool
-  | 'report_claims'
-  | 'read_hashline'
-  | 'edit_hashline';
+  WorkTool | CollaborationTool | 'report_claims' | 'read_hashline' | 'edit_hashline';
 type PiTool = BrokerTool | 'read' | 'write' | 'edit' | 'run_check' | 'lsp_query';
 
 export const WEB_RESEARCH_TOOLS = ['search', 'read_document'] as const;
