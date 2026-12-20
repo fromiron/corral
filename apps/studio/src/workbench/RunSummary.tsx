@@ -33,6 +33,11 @@ import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
 import { observeSnapshotDetail, useRunNamedInChat } from './shownRunView.ts';
+import {
+  consultationsByCaller,
+  type PreviewQuestion,
+  TraceConsultations,
+} from './TraceConsultations.tsx';
 import { useTraceReducedMotion } from './TraceFlow.tsx';
 import { TraceStepLedger } from './TraceStepLedger.tsx';
 import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
@@ -41,6 +46,7 @@ import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { useSpanText } from './trace-clock.ts';
 
 export interface RunSummaryProps {
+  previewQuestion?: PreviewQuestion;
   trace: RunTrace | null;
   projection: RunProjection | null;
   events: readonly RunEvent[];
@@ -64,6 +70,7 @@ export interface RunSummaryProps {
 }
 
 export function RunSummary({
+  previewQuestion,
   trace,
   projection,
   events,
@@ -95,6 +102,7 @@ export function RunSummary({
   const timing = useMemo(() => (compact ? null : traceTiming(events)), [compact, events]);
   if (!projection) return null;
   const controls = {
+    previewQuestion,
     projection,
     snapshot,
     selectedExecution,
@@ -171,9 +179,9 @@ export function RunSummary({
       ) : null}
       {!compact ? (
         <>
-          <TraceContext rows={context} projection={projection} snapshot={snapshot} />
-          <div className="grid min-w-0 items-start gap-3 @min-[40rem]/summary:grid-cols-2">
-            {trace?.steps.length ? <TraceStepLedger {...controls} trace={trace} /> : null}
+          {trace?.steps.length ? <TraceStepLedger {...controls} trace={trace} /> : null}
+          <div className="grid min-w-0 items-start gap-3 @min-[48rem]/summary:grid-cols-2">
+            <TraceContext rows={context} projection={projection} snapshot={snapshot} />
             <TraceUsage
               trace={trace}
               projection={projection}
@@ -242,6 +250,7 @@ function snapshotTasks(trace: RunTrace, projection: RunProjection) {
 }
 
 function SnapshotSteps({
+  previewQuestion,
   trace,
   projection,
   snapshot,
@@ -259,6 +268,7 @@ function SnapshotSteps({
   onSelectExecution: (id: string) => void;
   onSelectCall: RunSummaryProps['onSelectCall'];
   singleTask: RunSummaryProps['singleTask'];
+  previewQuestion: PreviewQuestion;
 }) {
   const t = useTranslations('RunSummary');
   const run = useTranslations('Run');
@@ -274,12 +284,14 @@ function SnapshotSteps({
   const reduced = useTraceReducedMotion();
   const now = useNow(1000, following && !reduced);
   const horizon = Math.max(trace.endMs, following && !reduced ? now - trace.originMs : 0);
+  const consultations = consultationsByCaller(trace.steps, projection);
   const tasks = useMemo(() => snapshotTasks(trace, projection), [trace, projection]);
   if (!tasks.length) return <EmptyView title={t('noSteps')} />;
   const row = (step: TraceStep, inline = false) => {
     const name = nameOf(step.purpose, projection.executions[step.executionId]?.name);
     const execution = projection.executions[step.executionId];
     const presence = execution ? executionViewPresence(execution, projection) : null;
+    const advice = consultations.get(step.executionId);
     const current = !inline && step.calls.findLast((call) => call.status === 'running');
     const callNote = current ? callName(current) : null;
     const labelId = `${headingId}-${step.executionId}`;
@@ -366,6 +378,15 @@ function SnapshotSteps({
             {spanText(Math.max(0, end - step.startMs))}
           </span>
         </label>
+        {advice ? (
+          <TraceConsultations
+            previewQuestion={previewQuestion}
+            steps={advice}
+            projection={projection}
+            selected={selectedExecution}
+            onChoose={onSelectExecution}
+          />
+        ) : null}
         {inline ? (
           <>
             {singleTask?.(step.executionId)}

@@ -14,6 +14,7 @@ export const OBSERVATION_KEYS = [
 export type ObservationKey = (typeof OBSERVATION_KEYS)[number];
 
 export const TIER_B_BODY_PREFIXES = [
+  'advice_',
   'result_',
   'progress_',
   'runtime_',

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { openExecutionTrace } from '../run-fixtures.ts';
-import { lastRunSucceeded, newConversation, openResult, requestBox } from '../workbench.ts';
+import { lastRunSucceeded, newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 async function startChat(page: Page) {
@@ -18,8 +18,15 @@ test('a run on the local server finishes and survives a reload', async ({ page, 
   if (!run) throw new Error('The request was not recorded.');
   await openExecutionTrace(page);
   await page.reload();
-  await openResult(page);
-  await expect(page.getByTestId('result-body')).toContainText('(main) turn 2');
+  const views = page.getByRole('tablist', { name: 'Run views', exact: true });
+  await expect(views.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(views.getByRole('tab', { name: 'Relationships', exact: true })).toHaveCount(0);
+  await expect(views.getByRole('tab', { name: 'Results', exact: true })).toHaveCount(0);
+  await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(page.getByTestId('chat-result')).toContainText('(main) turn 2');
   expect(corral.errors).toEqual([]);
 });
 test.describe('slow replies', () => {

@@ -748,17 +748,17 @@ function teamLog(shownRunId: string | null) {
   };
 }
 
-it('a role row says its state in words while no work flow of its run is on screen', () => {
+it('a role row says its state in words while no overview of its run is on screen', () => {
   expect(teamLog(null)).toEqual({ word: 'Working', mark: null });
   // The run's tab is selected, but a detail or a result covers its views.
   expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
   showRunView('run_team', 'graph');
   expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
-  showRunView('run_team', 'flow');
+  showRunView('run_team', 'summary');
   expect(teamLog('run_other')).toEqual({ word: 'Working', mark: null });
 });
 
-it('a role row yields its state word to the work flow shown beside it, keeping the mark', () => {
-  showRunView('run_team', 'flow');
+it('a role row yields its state word to the overview shown beside it, keeping the mark', () => {
+  showRunView('run_team', 'summary');
   expect(teamLog('run_team')).toEqual({ word: null, mark: 'Working' });
 });

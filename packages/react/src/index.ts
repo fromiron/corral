@@ -12,6 +12,8 @@ export {
   useAgentName,
   useExecutionLabel,
 } from './run/advisor.ts';
+export { buildRunAgentGraph, consultationFor, type RunAgentGraphNode } from './run/agent-graph.ts';
+export { observedAgentModels } from './run/agent-models.ts';
 export {
   stopAsks,
   useCancelConfirmation,
@@ -109,6 +111,8 @@ export {
 } from './run/recovery.ts';
 export { type RequestInputs, requestInputs, requestUsage } from './run/request-inputs.ts';
 export {
+  conversationResults,
+  isConversationAnswer,
   type ResultGroup,
   type ResultItem,
   type RunResults as RunResultSet,

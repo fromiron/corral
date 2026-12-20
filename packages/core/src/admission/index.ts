@@ -823,7 +823,7 @@ const agentAllowlist: Gate<ToolGateView> = {
 export function investigationCount(projection: RunProjection) {
   return new Set(
     Object.values(projection.executions)
-      .filter((item) => item.parentExecutionId !== null)
+      .filter((item) => item.purpose === 'inspect' && item.parentExecutionId !== null)
       .map((item) => item.taskId),
   ).size;
 }

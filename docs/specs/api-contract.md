@@ -391,7 +391,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `run.state_changed` | from,to,reasonCode |
 | `run.interrupted` | previousStatus,backendSessionId |
 | `run.recovery_decided` | [중단된 작업 이어가기](features/interrupted-work.md)의 결정. 후속 실행의 `run.started.recoveryOf`로 연결한다. |
-| `execution.created` | parentExecutionId, purpose, taskId, attemptNo, depth |
+| `execution.created` | parentExecutionId, purpose, taskId, attemptNo, depth, [자문](features/advisor.md) 시 consultation(toolCallId, questionRef) |
 | `execution.state_changed` | from,to,activity,waitingOn |
 | `execution.settled` | outcome,terminationMode,error |
 | `task.created` | taskId, purpose, name, contract, dependsOnTaskIds, checkId(호스트 검사에만), label([작업 이름](features/delegation-view.md#계약), 위임에만) |
@@ -419,6 +419,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `effect.dispatch_observed` | effectId,providerRequestId |
 | `effect.settled` | effectId,outcome |
 | `tool.requested` | toolCallId,name,validatedArgs |
+| `external.collaboration_reported` | executionId, report. [외부 협업](features/acp-adapter.md#외부-협업)의 참여·갱신은 `agent`와 `parent` 번호, 시작 경로와 상태를, 전달은 `source`와 `target` 번호, 이 방향에서 확인된 전체 `count`를 싣는다. 번호 0은 해당 주 실행이다. 같은 쌍의 최신 횟수를 사용하며 0건이 되면 선이 사라진다. |
 | `tool.allowed` | toolCallId,policyVersion |
 | `tool.blocked` | toolCallId,reason,errorCode? |
 | `tool.authorized` | executionId, attemptNo, toolCallId, fingerprint, target과 허용 근거. 자동 허용은 방식·출처·일치한 규칙을 담는다. [사람이 준 허용의 근거](#도구-승인의-범위)는 그것을 준 승인을 가리킨다 |

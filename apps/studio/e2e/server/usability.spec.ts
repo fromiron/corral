@@ -223,7 +223,10 @@ test.describe('long multi-agent output', () => {
   });
 });
 
-test('the first reply can be read in Trace after ten more messages', async ({ page, corral }) => {
+test('the first request remains traceable after ten more messages without a duplicate result', async ({
+  page,
+  corral,
+}) => {
   test.setTimeout(60000);
   await session(page, corral);
   let firstResult: { runId: string; versionId: string; body: string } | undefined;
@@ -265,9 +268,15 @@ test('the first reply can be read in Trace after ten more messages', async ({ pa
   await history.last().click();
   await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(firstResult.runId);
   const trace = panelContent(page, 'Trace');
-  await trace.getByRole('button', { name: 'answer v1', exact: true }).click();
-  await expect(trace.getByTestId('run-document')).toBeVisible();
-  await trace.getByRole('tab', { name: 'Source', exact: true }).click();
-  await expect(trace.getByTestId('result-body').locator('pre')).toHaveText(firstResult.body);
+  await expect(trace.getByRole('button', { name: 'answer v1', exact: true })).toHaveCount(0);
+  const source = timeline(page).getByTestId('run-card-' + firstResult.runId);
+  await timeline(page).hover();
+  await page.mouse.wheel(0, -10000);
+  await expect(source.getByTestId('chat-result')).toContainText(firstResult.body);
+  const firstVersion = corral.server.coordinator.getSnapshot(firstResult.runId).projection.output
+    ?.artifactVersionIds[0];
+  expect(firstVersion).toBe(firstResult.versionId);
+  await trace.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await expect(trace.getByTestId('run-side')).toContainText(firstResult.body);
   await expect(page.getByRole('tab', { name: 'Trace', exact: true })).toHaveCount(1);
 });

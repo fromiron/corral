@@ -7,8 +7,12 @@ import {
   type RunProjection,
 } from '@corral/core';
 import {
+  buildRunAgentGraph,
+  conversationResults,
   executionViewPresence,
+  isConversationAnswer,
   projectionPresence,
+  type RunAgentGraphNode,
   RunDisplayProvider,
   type RunSessionStore,
   type RunTrace,
@@ -27,7 +31,6 @@ import {
   Button,
   EmptyView,
   ExecutionTranscript,
-  ExecutionTree,
   FailureNotice,
   fontWeights,
   formatClock,
@@ -76,6 +79,7 @@ import { useModelPrices } from '../../prices.ts';
 import { currentProject, projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
+import { ConsultationDetail, ConsultationText } from '../../workbench/ConsultationDetail.tsx';
 import { callChanges, commandCall } from '../../workbench/callChanges.ts';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
@@ -101,8 +105,10 @@ import {
   traceOutputRef,
   traceProgressRef,
 } from '../../workbench/TraceCallInspector.tsx';
+import { ConsultationRow, consultationNumbers } from '../../workbench/TraceConsultations.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useTraceCallName } from '../../workbench/trace-call-text.ts';
+import { useSpanText } from '../../workbench/trace-clock.ts';
 import {
   inspectionLinkState,
   inspectionTarget,
@@ -348,6 +354,10 @@ function RunWorkspace({
   const releasedAt =
     evidence?.retention.tierB === 'released' ? evidence.retention.releasedAt : null;
   const shown = past ? past.snapshot.projection : projection;
+  const graph = useMemo(() => buildRunAgentGraph(shown), [shown]);
+  const graphNode = (executionId: string) =>
+    graph.nodes.find((node) => node.executionIds.includes(executionId))?.id ?? null;
+  const separateResults = useMemo(() => (shown ? conversationResults(shown) : null), [shown]);
   const shownEvents = past ? past.snapshot.events : events;
   const replayRecord = past?.snapshot.events.at(-1);
   // Why the selected execution failed, as recorded; the detail leads its failure with it.
@@ -370,7 +380,8 @@ function RunWorkspace({
   const [addressedEvent, setAddressedEvent] = useState<string | undefined>(undefined);
   const prices = useModelPrices();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [listedNodeId, setListedNodeId] = useState<string | null>(null);
+  const [listed, setListed] = useState<{ nodeId: string; callerId?: string } | null>(null);
+  const listedNodeId = listed?.nodeId;
   // The graph view's display, kept with the other view state across view switches. Until the
   // person picks one, a stage too narrow for the map's names to read starts as the list.
   const [graphChoice, setGraphChoice] = useState<'map' | 'list' | null>(null);
@@ -396,6 +407,8 @@ function RunWorkspace({
   const progressRef = traceProgressRef(shown, call);
   const readableOutput = (id: string) =>
     !(releasedAt && isTierBBody(id)) && canReadArtifactBody(projection, id, events);
+  const previewQuestion = (id: string) =>
+    readableOutput(id) ? <ConsultationText session={session} id={id} preview /> : null;
   const outputLoad =
     outputRef && readableOutput(outputRef) && !shown?.artifacts[outputRef]?.media
       ? outputRef
@@ -430,7 +443,7 @@ function RunWorkspace({
     ? events.find((event) => event.eventId === search.event)?.runSeq
     : undefined;
   const viewAt = (atSeq: number) => {
-    setView(trace ? 'summary' : 'flow');
+    setView('summary');
     setSearch({ atSeq, event: undefined }, past ? { replace: true } : undefined);
   };
   const reviewChanges = sessionId
@@ -510,7 +523,7 @@ function RunWorkspace({
   useEffect(() => {
     if (hasOutput) markRunReviewed();
   }, [hasOutput]);
-  const executionNodeId = execution ? (shown?.executions[execution]?.taskId ?? null) : null;
+  const executionNodeId = execution ? graphNode(execution) : null;
   const [routedExecution, setRoutedExecution] = useState(execution);
   if (routedExecution !== execution) {
     setRoutedExecution(execution);
@@ -562,9 +575,9 @@ function RunWorkspace({
   const chooseExecution = (id: string, origin = activeElement()) => {
     rememberTrigger(origin);
     setCall(null);
-    const nodeId = shown?.executions[id]?.taskId ?? null;
+    const nodeId = graphNode(id);
     setSelectedNodeId(nodeId);
-    setListedNodeId((current) => (current === nodeId ? current : null));
+    setListed((current) => (current?.nodeId === nodeId ? current : null));
     setPanel('selection');
     setDetail('overview');
     setSearch({ execution: id, artifact: undefined, result: undefined, view: undefined });
@@ -583,7 +596,7 @@ function RunWorkspace({
   const chooseCall = (chosen: TraceCall, origin = activeElement()) => {
     rememberTrigger(origin);
     setCall({ executionId: chosen.executionId, kind: chosen.kind, callId: chosen.callId });
-    setListedNodeId(null);
+    setListed(null);
     setSelectedNodeId(null);
     if (execution || artifact || result || search.view)
       setSearch({ execution: undefined, artifact: undefined, result: undefined, view: undefined });
@@ -598,7 +611,7 @@ function RunWorkspace({
     });
   };
   const closeDetail = () => {
-    setListedNodeId(null);
+    setListed(null);
     setCall(null);
     setPanel('closed');
     setSearch({ execution: undefined, artifact: undefined });
@@ -795,13 +808,8 @@ function RunWorkspace({
                     label: m('time'),
                     views: ['waterfall', 'time', 'time-tasks'],
                   },
-                  {
-                    id: 'structure',
-                    label: m('structureView'),
-                    views: ['flow', 'graph'],
-                  },
                 ]}
-                view={view ?? (trace ? 'summary' : 'flow')}
+                view={view ?? 'summary'}
                 onViewChange={(id) => {
                   showView(id);
                   if (search.event && id !== 'events')
@@ -833,6 +841,7 @@ function RunWorkspace({
                         ),
                         body: (
                           <RunSummary
+                            previewQuestion={previewQuestion}
                             bundle={resultBundle}
                             onReviewChanges={reviewChanges}
                             compact
@@ -873,9 +882,7 @@ function RunWorkspace({
                             events={events}
                             snapshot={snapshot}
                             prices={prices}
-                            selectedExecution={
-                              panel === 'selection' && sideShown ? execution : undefined
-                            }
+                            selectedExecution={execution}
                             onSelectExecution={chooseExecution}
                             onSelectCall={chooseCall}
                             onOpenUsage={() => openInfo('usage')}
@@ -916,7 +923,7 @@ function RunWorkspace({
                   onLeave: () => {
                     const sideCovered = !wide && panel !== 'closed';
                     if (sideCovered) {
-                      setListedNodeId(null);
+                      setListed(null);
                       setPanel('closed');
                     }
                     setSearch({
@@ -971,6 +978,7 @@ function RunWorkspace({
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
+                        previewQuestion={previewQuestion}
                         bundle={resultBundle}
                         handoff={
                           shown?.providerHandoff ? (
@@ -984,9 +992,7 @@ function RunWorkspace({
                         snapshot={snapshot}
                         prices={prices}
                         {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
-                        selectedExecution={
-                          panel === 'selection' && sideShown ? execution : undefined
-                        }
+                        selectedExecution={execution}
                         selectedCall={sideShown ? call : null}
                         onSelectExecution={chooseExecution}
                         onSelectCall={chooseCall}
@@ -1007,9 +1013,7 @@ function RunWorkspace({
                         events={shownEvents}
                         snapshot={snapshot}
                         replayAt={replayRecord ? Date.parse(replayRecord.recordedAt) : undefined}
-                        selectedExecution={
-                          panel === 'selection' && sideShown ? execution : undefined
-                        }
+                        selectedExecution={execution}
                         selectedCall={sideShown ? call : null}
                         onSelectExecution={chooseExecution}
                         onSelectCall={chooseCall}
@@ -1018,28 +1022,8 @@ function RunWorkspace({
                     ),
                   },
                   {
-                    id: 'flow',
-                    label: m('flow'),
-                    testId: 'run-flow-tab',
-                    render: () => (
-                      <div
-                        data-testid="run-work-flow"
-                        className="mx-auto grid w-full max-w-[1040px] gap-4 px-6 py-5"
-                      >
-                        <RecordedPlan session={session} />
-                        <ExecutionTree
-                          session={session}
-                          onInspect={chooseExecution}
-                          selectedExecutionId={execution ?? null}
-                          compact
-                          wideCards
-                          titled={false}
-                        />
-                      </div>
-                    ),
-                  },
-                  {
                     id: 'graph',
+                    available: graph.relations.some((r) => r.source !== r.target),
                     label: m('graph'),
                     render: () => (
                       <RunCanvas
@@ -1049,12 +1033,16 @@ function RunWorkspace({
                         onFitWidthZoom={fitZoomed}
                         selectedNodeId={highlightedNode}
                         onSelectNode={(id) => setSelectedNodeId(id)}
-                        renderNodePreview={(nodeId, { close, trigger: origin }) =>
+                        renderNodePreview={(nodeId, { close, trigger: origin, callerId }) =>
                           shown ? (
                             <NodeExecutions
+                              previewQuestion={previewQuestion}
                               projection={shown}
                               snapshot={snapshot}
                               nodeId={nodeId}
+                              callerId={callerId}
+                              agent={graph.nodes.find((node) => node.id === nodeId)}
+                              trace={readTrace()}
                               selectedExecutionId={execution ?? null}
                               preview
                               onChoose={(id) => {
@@ -1068,7 +1056,7 @@ function RunWorkspace({
                               onShowAll={() => {
                                 close();
                                 rememberTrigger(origin);
-                                setListedNodeId(nodeId);
+                                setListed({ nodeId, ...(callerId ? { callerId } : {}) });
                                 setSelectedNodeId(nodeId);
                                 setPanel('selection');
                                 setDetail('overview');
@@ -1126,6 +1114,7 @@ function RunWorkspace({
                   },
                   {
                     id: 'results',
+                    available: documentOpen || !!separateResults?.defaultId,
                     label: m('results'),
                     render: () => (
                       <RunResultVersions
@@ -1198,9 +1187,13 @@ function RunWorkspace({
                 ) : null}
                 {listedNodeId && !execution && shown && panel === 'selection' ? (
                   <NodeExecutions
+                    previewQuestion={previewQuestion}
                     projection={shown}
                     snapshot={snapshot}
                     nodeId={listedNodeId}
+                    callerId={listed?.callerId}
+                    agent={graph.nodes.find((node) => node.id === listedNodeId)}
+                    trace={readTrace()}
                     selectedExecutionId={execution ?? null}
                     onChoose={(id) => chooseExecution(id, trigger.current)}
                   />
@@ -1356,6 +1349,21 @@ function RunWorkspace({
                     }
                   />
                 ) : null}
+                {panel === 'selection' && selectedExecution?.purpose === 'advisor' && shown ? (
+                  <ConsultationDetail
+                    session={session}
+                    projection={shown}
+                    execution={selectedExecution}
+                    caller={
+                      selectedExecution.parentExecutionId
+                        ? executionLabel(shown, selectedExecution.parentExecutionId, nameOf)
+                        : null
+                    }
+                    step={readTrace()?.steps.find((step) => step.executionId === execution)}
+                    readable={readableOutput}
+                    releasedAt={releasedAt}
+                  />
+                ) : null}
                 {panel === 'selection' && selected && sessionId && !past ? (
                   <ExecutionEvidence
                     session={session}
@@ -1391,6 +1399,7 @@ function RunWorkspace({
                     )}
                     <section aria-label={m('calls')} className="-mx-4 grid">
                       <ExecutionTranscript
+                        compact={selectedExecution?.purpose === 'advisor'}
                         session={session}
                         executionId={selected.executionId}
                         onOpenArtifact={openArtifact}
@@ -1432,9 +1441,9 @@ function RunWorkspace({
 }
 
 /**
- * Start with the list if fitting the map across the stage shrinks its 12px labels below 10px.
+ * Start with the list if fitting the map across the stage shrinks its 14px labels below 10px.
  */
-const READABLE_MAP_ZOOM = 10 / 12;
+const READABLE_MAP_ZOOM = 10 / 14;
 
 /** A compact, bounded run heading; optional diagnostics belong to the run inspector. */
 function RunHeader({
@@ -1828,8 +1837,13 @@ function ExecutionIdentity({
 }) {
   const t = useTranslations('Run');
   const commands = useTranslations('RunCommands');
+  const advice = useTranslations('Advice');
   const execution = projection.executions[executionId];
   if (!execution) return null;
+  if (execution.purpose === 'advisor') {
+    const number = consultationNumbers(projection).get(executionId);
+    if (number) return <span title={executionId}>{advice('request', { number })}</span>;
+  }
   const number = projection.executionOrder.indexOf(executionId) + 1;
   const round = projection.round;
   const parts = [
@@ -1842,9 +1856,13 @@ function ExecutionIdentity({
 
 /** Exact executions of one observed agent, either a quick list or its complete inspector. */
 function NodeExecutions({
+  previewQuestion,
   projection,
   snapshot,
   nodeId,
+  callerId,
+  agent,
+  trace,
   selectedExecutionId,
   onChoose,
   preview = false,
@@ -1854,7 +1872,11 @@ function NodeExecutions({
   projection: RunProjection;
   snapshot: RunSnapshot;
   nodeId: string;
+  callerId: string | undefined;
+  agent: RunAgentGraphNode | undefined;
+  trace: RunTrace | null;
   selectedExecutionId: string | null;
+  previewQuestion: (ref: string) => ReactNode;
   onChoose: (executionId: string) => void;
   preview?: boolean;
   onShowAll?: () => void;
@@ -1865,20 +1887,28 @@ function NodeExecutions({
   const results = useTranslations('Results');
   const identityPrefix = useId();
   const nameOf = useAgentName(snapshot);
+  const advice = useTranslations('Advice');
   const label = taskLabel(projection, nodeId, nameOf);
-  const ids = projection.executionOrder.filter(
-    (id) => projection.executions[id]?.taskId === nodeId,
-  );
+  const numbers = agent?.sessionAdvisor ? consultationNumbers(projection) : null;
+  const summary = useTranslations('RunSummary');
+  const span = useSpanText();
+  const ids = (agent?.executionIds ?? []).filter((id) => {
+    if (!callerId) return true;
+    const parent = projection.executions[id]?.parentExecutionId;
+    return parent && projection.executions[parent]?.taskId === callerId;
+  });
   const runEnded = TERMINAL_RUN_STATUSES.has(projection.status);
   const isActive = (id: string) => {
     const execution = projection.executions[id];
     return !!execution && !runEnded && !TERMINAL_EXECUTION_STATUSES.has(execution.status);
   };
   const visibleIds = preview
-    ? [...ids]
-        .reverse()
-        .sort((a, b) => Number(isActive(b)) - Number(isActive(a)))
-        .slice(0, 3)
+    ? agent?.sessionAdvisor
+      ? ids.slice(0, 3)
+      : [...ids]
+          .reverse()
+          .sort((a, b) => Number(isActive(b)) - Number(isActive(a)))
+          .slice(0, 3)
     : ids;
   return (
     <section
@@ -1886,14 +1916,62 @@ function NodeExecutions({
       className="flex flex-col gap-2 text-caption"
     >
       {ids.length === 0 ? <p className="text-muted-foreground">{t('noNodeExecutions')}</p> : null}
+      {callerId ? (
+        <span className="px-2 text-muted-foreground">
+          {advice('from', { caller: taskLabel(projection, callerId, nameOf) })}
+        </span>
+      ) : null}
       <ul className="flex flex-col divide-y divide-border">
-        {visibleIds.map((id) => {
+        {visibleIds.map((id, index) => {
           const e = projection.executions[id];
           if (!e) return null;
           const identityId = `${identityPrefix}-${id}`;
+          const step = trace?.steps.find((item) => item.executionId === id);
+          if (agent?.sessionAdvisor) {
+            const caller =
+              !callerId && e.parentExecutionId
+                ? executionLabel(projection, e.parentExecutionId, nameOf)
+                : null;
+            return (
+              <ConsultationRow
+                previewQuestion={previewQuestion}
+                key={id}
+                id={id}
+                step={step}
+                number={numbers?.get(id) ?? index + 1}
+                caller={caller}
+                projection={projection}
+                selected={selectedExecutionId}
+                onChoose={onChoose}
+              />
+            );
+          }
           const artifacts = Object.values(projection.artifacts).filter(
-            (artifact) => artifact.authorExecutionId === id,
+            (artifact) =>
+              artifact.authorExecutionId === id &&
+              !isConversationAnswer(projection, artifact.artifactVersionId),
           );
+          const calls = preview ? step?.calls : undefined;
+          const models = calls?.filter((call) => call.kind === 'model').length;
+          const tools = calls?.filter((call) => call.kind === 'tool').length;
+          const metrics =
+            preview && step
+              ? [
+                  step.finished ? span(step.endMs - step.startMs) : null,
+                  models
+                    ? t(
+                        projection.mode === 'mock'
+                          ? 'stats.simulatedRequests'
+                          : 'stats.modelRequests',
+                        { count: models },
+                      )
+                    : null,
+                  tools ? t('stats.toolCalls', { count: tools }) : null,
+                  step.failedCalls ? summary('failedCalls', { count: step.failedCalls }) : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : null;
           const latest = artifacts.at(-1);
           const readable = artifacts
             .filter((artifact) => canReadArtifactBody(projection, artifact.artifactVersionId))
@@ -1927,6 +2005,7 @@ function NodeExecutions({
                   target={`execution:${id}`}
                 />
               </div>
+              {metrics ? <p className="text-muted-foreground tabular-nums">{metrics}</p> : null}
               <div className="flex flex-wrap gap-1">
                 <Button
                   variant={id === selectedExecutionId ? 'secondary' : 'ghost'}
@@ -1954,11 +2033,20 @@ function NodeExecutions({
       </ul>
       {preview && ids.length > visibleIds.length ? (
         <Button variant="ghost" className="justify-start" onClick={onShowAll}>
-          {t('allExecutions')} · {ids.length}
+          {agent?.sessionAdvisor ? advice('all') : t('allExecutions')} · {ids.length}
         </Button>
       ) : null}
     </section>
   );
+}
+
+function executionLabel(
+  projection: RunProjection,
+  id: string,
+  nameOf: ReturnType<typeof useAgentName>,
+) {
+  const execution = projection.executions[id];
+  return execution ? taskLabel(projection, execution.taskId, nameOf) : null;
 }
 
 function taskLabel(
@@ -1969,5 +2057,7 @@ function taskLabel(
   const task = projection.tasks[taskId];
   const source =
     task ?? Object.values(projection.executions).find((execution) => execution.taskId === taskId);
-  return task?.label ?? (source ? nameOf(source.purpose, source.name) : taskId);
+  return source?.purpose === 'advisor'
+    ? nameOf('advisor')
+    : (task?.label ?? (source ? nameOf(source.purpose, source.name) : taskId));
 }

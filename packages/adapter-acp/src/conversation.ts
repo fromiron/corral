@@ -34,6 +34,7 @@ import {
   isAcpTerminalMethod,
   parseAcpTerminalLaunch,
 } from './client-terminals.ts';
+import { type ChildSessions, observeCollaboration } from './collaboration.ts';
 import { elicitationCard } from './elicitation-form.ts';
 import { type AcpEnvironment, mergeAgentEnvironment } from './instance-environment.ts';
 import { type AcpMcpBridge, type AcpMcpTool, openAcpMcpBridge } from './mcp-bridge.ts';
@@ -161,6 +162,7 @@ interface Turn {
   text: string;
   chunks: number;
   reports: Promise<void>;
+  collaboration?: ReturnType<typeof observeCollaboration>;
   readonly phases: Map<string, ExternalToolUpdate['phase']>;
   mcp: AcpMcpTurn | undefined;
   mcpAbort: AbortController;
@@ -292,6 +294,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
   let bridge: AcpMcpBridge | undefined;
   let setupKey = '';
   let sessionId: string | undefined;
+  const children: ChildSessions = new Map();
   let version: AcpProtocolVersion = 1;
   let storedProtocolVersion = options.resumeProtocolVersion ?? 1;
   let backgroundToolCalls = new Set<string>();
@@ -400,8 +403,17 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       openingStates.set(addressed, params);
       return;
     }
-    if ((version === 2 || addressed !== undefined) && addressed !== sessionId) return;
     const v2 = turn?.prompt?.v2;
+    if (
+      sessionId &&
+      update &&
+      turn?.prompt &&
+      !loading &&
+      !turn.cancellation.aborted &&
+      (version === 1 || v2?.active)
+    )
+      turn.collaboration?.(sessionId, addressed, update, version === 1);
+    if ((version === 2 || addressed !== undefined) && addressed !== sessionId) return;
     if (version === 2 && update?.sessionUpdate === 'state_update') {
       if (Array.isArray(update.background)) {
         backgroundToolCalls = new Set(
@@ -669,6 +681,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     capabilities: AcpSessionRecord['capabilities'],
   ) => {
     sessionId = id;
+    children.clear();
     storedSessionId = id;
     storedProtocolVersion = version;
     modes = undefined;
@@ -993,6 +1006,12 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               })
             : undefined;
         const v2 = version === 2 ? v2PromptState() : undefined;
+        const send = host.reportExternalCollaboration;
+        if (first && send && !active.meeting) {
+          active.collaboration = observeCollaboration(children, (report) => {
+            active.reports = active.reports.then(() => send(report)).catch(() => {});
+          });
+        }
         active.prompt = { watchdog, terminals, ...(v2 ? { v2 } : {}) };
         let unsubscribe: (() => void) | undefined;
         const disconnect =

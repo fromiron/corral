@@ -19,6 +19,15 @@ export function responseIds(projection: RunProjection): string[] {
   );
 }
 
+export function isAdviceQuestion(projection: RunProjection, id: string): boolean {
+  return (
+    id.startsWith('advice_') &&
+    Object.values(projection.executions).some(
+      (execution) => execution.purpose === 'advisor' && execution.consultation?.questionRef === id,
+    )
+  );
+}
+
 export function canReadArtifactBody(
   projection: RunProjection | null,
   id: string,
@@ -33,6 +42,7 @@ export function canReadArtifactBody(
       stepResultIds(projection).includes(id) ||
       responseIds(projection).includes(id) ||
       projection.planBodyRefs?.includes(id) ||
+      isAdviceQuestion(projection, id) ||
       Object.values(projection.modelCalls).some((call) => call.progressRef === id) ||
       Object.values(projection.toolCalls).some((call) => call.resultRef === id) ||
       openQuestionBodies(events ?? [], projection).includes(id)

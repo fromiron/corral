@@ -24,7 +24,7 @@ test('two investigators ask the main agent and record their submitted results', 
   await openExecutionTrace(page);
   await expect(page.getByTestId('run-status')).toContainText('Completed');
   const monitor = page.getByTestId('run-monitor');
-  await monitor.getByRole('tab', { name: 'Graph', exact: true }).click();
+  await monitor.getByRole('tab', { name: 'Relationships', exact: true }).click();
   const workflow = monitor.getByRole('group', { name: 'Run graph' });
   await expect(workflow).toBeVisible();
   for (const helper of helpers)
@@ -32,7 +32,9 @@ test('two investigators ask the main agent and record their submitted results', 
       workflow.locator(`[data-agent-id="${helper.taskId}"]`).getByRole('button'),
     ).toBeVisible();
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
-  const details = monitor.getByRole('tabpanel', { name: 'Overview', exact: true });
+  const details = monitor
+    .getByTestId('run-side')
+    .getByRole('tabpanel', { name: 'Overview', exact: true });
   await details.getByRole('button', { name: /^Questions/ }).click();
   const questions = page.locator('[data-testid^="question-"]');
   await expect(questions).toHaveCount(2);

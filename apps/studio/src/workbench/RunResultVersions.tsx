@@ -1,8 +1,8 @@
 import { canReadArtifactBody } from '@corral/core';
 import {
+  conversationResults,
   type ResultItem,
   type RunSessionStore,
-  runResults,
   useAgentName,
   useRunDisplay,
 } from '@corral/react';
@@ -46,7 +46,10 @@ export function RunResultVersions({
   const current = useStore(session, (s) => s.projection);
   const snapshot = useStore(session, (s) => s.snapshot);
   const nameOf = useAgentName(snapshot);
-  const results = useMemo(() => (projection ? runResults(projection) : null), [projection]);
+  const results = useMemo(
+    () => (projection ? conversationResults(projection) : null),
+    [projection],
+  );
   // A name is a row button's label; one that cannot be opened is set the same way.
   const size = useSize();
   const label = size.type;

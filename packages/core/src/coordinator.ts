@@ -60,6 +60,7 @@ import {
   type ImageGenerationResult,
   ImageInput,
   type ImportedCliHistory,
+  isHtmlDocument,
   isWebTool,
   LspQuery,
   MCP_SEARCH_SOURCE,
@@ -238,6 +239,7 @@ import {
 } from './queued-steering.ts';
 import { readBatch } from './read-batch.ts';
 import { fixedReasoning, reasoningError } from './reasoning.ts';
+import { redactCredentials } from './redact.ts';
 import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
 import {
   backgroundStopped,
@@ -936,6 +938,7 @@ const delivered = (directive: DirectiveView): DeliveredDirective => ({
 });
 
 interface ExecutionSpec {
+  consultation?: EventPayload<'execution.created'>['consultation'];
   item?: AgentStartInput['item'];
   previousExecutionId?: string;
   taskId?: string;
@@ -4317,8 +4320,11 @@ export class Coordinator {
         error: { code: 'CAPABILITY_DENIED', message: 'No advisor was selected for this request.' },
       };
     }
+    const question = proposal.args.question as string;
+    const questionRef = `advice_${toolCallId}`;
     const request = this.prepareExecution(run, {
       purpose: 'advisor',
+      consultation: { toolCallId, questionRef },
       parentExecutionId: input.executionId,
       depth: input.depth + 1,
       assignment: { kind: 'advisor' },
@@ -4327,11 +4333,13 @@ export class Coordinator {
           name: 'question',
           kind: 'run_input',
           artifactVersionId: null,
-          text: proposal.args.question as string,
+          text: question,
         },
       ],
     });
-    this.commit(run, [...tool.opening, ...request.drafts]);
+    this.commit(run, [...tool.opening, ...request.drafts], () =>
+      this.store.putArtifactText(run.runId, questionRef, redactCredentials(question)),
+    );
     const result = await this.launch(run, request);
     const executionId = request.input.executionId;
     const stopped =
@@ -6207,6 +6215,7 @@ export class Coordinator {
         payload: {
           executionId,
           parentExecutionId: spec.parentExecutionId,
+          ...(spec.consultation ? { consultation: spec.consultation } : {}),
           ...(item ? { item } : {}),
           ...(spec.previousExecutionId ? { previousExecutionId: spec.previousExecutionId } : {}),
           purpose,
@@ -10591,7 +10600,12 @@ export class Coordinator {
               version: versionBase + 1,
               artifactVersionId,
               parentVersionId: existing.at(-1)?.artifactVersionId ?? null,
-              name: input.purpose === 'main' ? 'answer' : 'findings',
+              name:
+                input.purpose !== 'main'
+                  ? 'findings'
+                  : isHtmlDocument(text)
+                    ? 'document.html'
+                    : 'answer',
               contract: input.agent.outputContract,
               contentHash: bytesToHex(sha256(bytes)),
               byteLength: bytes.length,

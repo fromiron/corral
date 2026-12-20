@@ -44,26 +44,15 @@ test('SURFACE-02 narrow summary stays accessible and opening details selects its
   await expect(requestBox(page)).toBeVisible();
 });
 
-test('RESULT-03 the run snapshot opens its final result beside the conversation', async ({
-  page,
-}) => {
+test('RESULT-03 the snapshot keeps a plain final answer in the conversation', async ({ page }) => {
   await completedConversation(page);
   await openPanelTab(page, 'Trace');
   const monitor = panelContent(page, 'Trace').getByTestId('run-monitor');
   const snapshot = monitor.getByTestId('run-summary');
   await expect(snapshot).toBeVisible();
-  await snapshot
-    .getByRole('region', { name: 'Final results', exact: true })
-    .getByRole('button', { name: 'answer v1', exact: true })
-    .click();
-
-  const reader = monitor.getByTestId('run-document').getByTestId('run-results');
-  const current = reader.getByRole('navigation', { name: 'Results', exact: true });
-  await expect(current.getByRole('button', { name: /^answer v1\b/ })).toHaveAttribute(
-    'aria-current',
-    'true',
-  );
-  const body = reader.getByTestId('result-body');
+  await expect(snapshot.getByRole('region', { name: 'Final results', exact: true })).toHaveCount(0);
+  await expect(monitor.getByTestId('run-document')).toBeHidden();
+  const body = page.getByTestId('chat-result').last();
   await expect(body).toBeVisible();
   await expect(body).toContainText(
     'Simulated Assistant reply, request 2 of 2. No model was called.',

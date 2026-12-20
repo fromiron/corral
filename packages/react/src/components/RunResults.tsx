@@ -1,4 +1,4 @@
-import type { ReviewSubmission } from '@corral/contracts';
+import { isHtmlDocument, type ReviewSubmission } from '@corral/contracts';
 import { canReadArtifactBody } from '@corral/core';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -11,10 +11,7 @@ import { Button, fontWeights, TabItem, TabPanel, Tabs, TabsList } from './index.
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 
-/** A whole HTML document, as models sometimes write; only these get a preview. */
-export function isHtmlDocument(text: string): boolean {
-  return /^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text);
-}
+export { isHtmlDocument };
 
 /** No scripts, forms or network; inline styles and data: images only. */
 export const PREVIEW_POLICY =
@@ -287,7 +284,8 @@ export function ResultReader({
     );
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${item.name}-v${item.version}.${extension}`;
+    const name = html ? item.name.replace(/\.html$/i, '') : item.name;
+    link.download = `${name}-v${item.version}.${extension}`;
     link.click();
     URL.revokeObjectURL(url);
   };

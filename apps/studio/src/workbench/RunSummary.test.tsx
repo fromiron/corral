@@ -548,6 +548,60 @@ it.each([true, false])(
 const stateAt = (executionId: string, to: string, ms: number) =>
   record('execution.state_changed', { executionId, to, activity: null }, ms);
 
+it.each([false, true])(
+  'opens each consultation under the caller without counting it as a task (snapshot %s)',
+  (compact) => {
+    const asks = ['first', 'second'].map((id) =>
+      execution(id, 'Advisor', 'succeeded', {
+        purpose: 'advisor',
+        parentExecutionId: 'helper',
+        depth: 2,
+        modelProfile: 'model-c',
+      }),
+    );
+    const p = projection();
+    const board = show({
+      compact,
+      projection: projection({
+        executionOrder: ['lead', 'helper', 'first', 'second'],
+        executions: { ...p.executions, first: asks[0], second: asks[1] },
+      }),
+      events: [
+        created('lead', 'lead', 0),
+        created('helper', 'writer', 100),
+        ...asks.flatMap((ask, index) => [
+          record('execution.created', ask, 200 + index * 1000),
+          stateAt(ask.executionId, 'active', 201 + index * 1000),
+          stateAt(ask.executionId, 'succeeded', 500 + index * 1000),
+        ]),
+      ],
+    });
+    const rows = board.container.querySelectorAll(
+      compact ? '[data-trace-step]' : '[data-step-entry]',
+    );
+    expect(rows).toHaveLength(2);
+    const caller = rows[1]!;
+    expect(caller.textContent).toContain('Draft the notes');
+    if (!compact) {
+      expect(caller.textContent).toContain('model-b');
+      const context = board.container.querySelector('[data-trace-context="second"]');
+      expect(context?.textContent).toContain('Draft the notes');
+      expect(context?.textContent).toContain('Consultation 2');
+    }
+    const toggle = caller.querySelector<HTMLButtonElement>(
+      'button[aria-expanded][data-consultations]',
+    );
+    expect(toggle?.textContent).toContain('2 consultations');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    act(() => toggle?.click());
+    const consults = caller.querySelectorAll<HTMLButtonElement>('button[data-consultation]');
+    expect(consults).toHaveLength(2);
+    expect(consults[1]?.textContent).toContain('Completed');
+    act(() => consults[1]?.click());
+    expect(board.onSelectExecution).toHaveBeenCalledWith('second');
+  },
+);
+
 function parallelInvestigations() {
   return {
     projection: projection({

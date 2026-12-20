@@ -72,6 +72,10 @@ export type CollaborationTool = z.infer<typeof CollaborationTool>;
 export const OutputContract = z.enum(['text', 'notes', 'draft']);
 export type OutputContract = z.infer<typeof OutputContract>;
 
+export function isHtmlDocument(text: string): boolean {
+  return /^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text);
+}
+
 export const McpToolRef = z
   .strictObject({
     serverId: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
