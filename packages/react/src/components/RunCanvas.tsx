@@ -874,11 +874,7 @@ export function RunCanvas({
             </p>
           ) : null}
           {outside ? (
-            <Button
-              variant="secondary"
-              className="absolute bottom-3 right-3 z-10"
-              onClick={fitAll}
-            >
+            <Button variant="secondary" className="absolute bottom-3 right-3 z-10" onClick={fitAll}>
               {t('offscreen', { count: outside })}
             </Button>
           ) : null}
