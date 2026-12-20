@@ -61,7 +61,6 @@ export function TraceConsultations({
       <Button
         data-consultations=""
         variant="ghost"
-        size="compact"
         aria-expanded={visible}
         onClick={() => setOpen(!visible)}
       >

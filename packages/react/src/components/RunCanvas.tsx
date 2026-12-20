@@ -577,7 +577,6 @@ export function RunCanvas({
       <Button
         data-consult-caller={edge.source}
         variant={display === 'map' ? 'tertiary' : 'ghost'}
-        size="compact"
         aria-label={edge.label}
         title={edge.label}
         className={cn(
@@ -612,7 +611,6 @@ export function RunCanvas({
           <Button
             data-relationship-message
             variant="tertiary"
-            size="compact"
             className={cn(
               'bg-card px-2 tabular-nums',
               message === edge && 'ring-1 ring-emphasis',
@@ -878,7 +876,6 @@ export function RunCanvas({
           {outside ? (
             <Button
               variant="secondary"
-              size="compact"
               className="absolute bottom-3 right-3 z-10"
               onClick={fitAll}
             >

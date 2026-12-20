@@ -42,7 +42,7 @@ export function ConsultationText({
     return (
       <p role="alert">
         {t('loadError')}{' '}
-        <Button size="compact" variant="ghost" onClick={() => retry(attempt + 1)}>
+        <Button variant="ghost" onClick={() => retry(attempt + 1)}>
           {t('restore')}
         </Button>
       </p>
