@@ -95,6 +95,19 @@ ACP 세션을 열거나 되살릴 때 그 실행에서 사용하도록 선택된
 
 ## 관측
 
+### 외부 협업
+
+트레이스는 현재 프롬프트에서 드라이버가 보고한 참여와 전달을 별도로 표시한다. Corral의 실행이나 도구 권한을 추가하지 않는다. 자식 세션의 응답·사용량·상태 전환은 주 실행의 응답·사용량·완료로 처리하지 않는다. 자식의 요청에 주 실행의 권한을 재사용하지 않는다.
+
+- [ACP 자식 세션](https://agentclientprotocol.com/protocol/v2/subagents)의 `subagent_update`는 외부 세션을 즉시 부모와 연결한다. 같은 자식의 상태 갱신은 새 참여자를 만들지 않는다. 같은 연결의 다음 요청에서 이미 알려진 자식이 다시 작업하거나 메시지를 보내면 확인된 계보만 따라간다. 이전 요청의 상태·횟수·미참여 형제는 가져오지 않는다. 연결을 다시 열 때는 새로 보고된 계보를 사용한다. 부모가 알려 준 자식 상태와 자식의 `state_update`를 반영한다. `idle` 자체는 성공을 뜻하지 않는다.
+- [Claude Code 어댑터](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/docs/subagent-sessions.md)가 Skill 호출에 연결한 자식 세션은 스킬로 시작한 작업이다. 세션을 나누지 않는 도구 보고에서는 `_meta.claudeCode`의 Agent·Task 호출과 `parentToolUseId`가 있는 하위 활동의 계보를 사용한다. 호출 상태가 `pending`인 것만으로는 참여자를 만들지 않는다. 그 호출을 부모로 명시한 하위 도구 활동이 도착하면 중간 진행 알림이 없어도 참여를 확인한다. Skill 호출은 자식이 확인될 때만 따로 표시한다. 호출 제목, 프롬프트, 스킬 이름, 대화 내용에서 역할이나 계보를 추정하지 않는다.
+- Cursor Grok의 `_meta["x.ai/tool"]`에서 `spawn_subagent`로 보고한 실행은 `SubagentCompleted` 결과가 확인되면 완료로 표시한다. 도구 검색이나 승인을 기다리는 요청, `toolNotRun`은 생성 근거가 아니다.
+- `session_message`는 발신자와 수신자가 확인된 메시지만 연결한다. [메시지 갱신](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle)에 따라 발신자나 수신자가 늦게 확인돼도 반영하고 `null`로 지워지면 그 연결에서 제외한다. 본문 조각은 세지 않는다. 송수신 양쪽에 연결된 같은 메시지나 같은 메시지의 갱신은 한 번 센다. 양쪽을 잇는 참조가 나중에 오면 횟수를 바로잡는다. 세션이 다르면 메시지 ID가 같다는 이유만으로 합치지 않는다. Claude Code가 별도 도구로 보고한 `SendMessage`는 성공이 확인되고 수신자가 같은 실행의 명시적 세션이거나 [주 에이전트 주소 `main`](https://code.claude.com/docs/en/sub-agents)일 때만 센다. 실패하거나 취소된 호출은 뒤늦게 완료 알림이 와도 발송으로 세지 않는다. 발송은 상대가 읽거나 동의했다는 뜻이 아니다.
+- 다른 세션, 확인되지 않은 부모나 수신자, 재생 기록, 취소 뒤의 새 활동으로 연결을 만들지 않는다. 이 관찰은 ACP 기능 협상이나 실행 제어를 변경하지 않는다.
+- [공개 이벤트](../api-contract.md)에 남기는 것은 주 실행 ID, 해당 실행 안에서만 쓰는 번호, 관계 종류, 보고된 상태와 방향별 메시지 횟수다. 외부 세션 ID, 메시지 ID와 본문, 제목, 경로, 인자, 스킬 이름을 싣지 않는다.
+
+### 모델과 도구
+
 외부 에이전트의 물리 모델 요청 본문·공급자 비용·호출별 permit은 미관측이다. 요청 및 Proof Brief에서 “External agent unobserved area”로 구분한다.
 
 `EvidenceAuthority`는 호스트가 확인한 근거(`host_verified`), 에이전트의 보고(`driver_reported`), 시뮬레이션(`simulated`), 미관측(`unobserved`)을 구분한다. `AcpToolOutcome`에서 작업 자체의 실패(`tool_failed`)와 명시적 권한 거절(`capability_denied`)은 별개다. 성공(`succeeded`), 시간 초과(`timed_out`), 프로세스 종료 미확인(`process_exited_unconfirmed`)도 각각 구분한다. 미관측은 확인한 횟수 0으로 환산하지 않는다.

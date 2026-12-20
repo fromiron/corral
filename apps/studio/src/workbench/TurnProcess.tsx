@@ -42,7 +42,7 @@ import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useStat
 import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
-import { useWorkFlowShownBeside } from './shownRunView.ts';
+import { useOverviewShownBeside } from './shownRunView.ts';
 
 type IconName =
   | 'file'
@@ -394,7 +394,7 @@ export function TurnProcess({
   const tr = useTranslations('RequestInputs');
   const to = useTranslations('Observation');
   const basis = useToolBasis();
-  const saidBeside = useWorkFlowShownBeside(projection.runId);
+  const saidBeside = useOverviewShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
     if (!parsed.success) return statusPresence(status);

@@ -225,6 +225,133 @@ test('an unchecked connection stays unchecked from Settings to the conversation 
   expect(corral.errors).toEqual([]);
 });
 
+for (const protocol of ['v1', 'v2'] as const) {
+  test(`ACP ${protocol} keeps a skill grandchild's messages separate from its parentage`, async ({
+    corral,
+    page,
+  }, testInfo) => {
+    await corral.open('/');
+    const { agentId } = await post<{ agentId: string }>(page, '/external-agents', {
+      name: 'Reported collaboration',
+      preset: 'custom',
+      command: [
+        process.execPath,
+        fileURLToPath(
+          new URL('../../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url),
+        ),
+      ],
+      protocolPreference: protocol,
+      environment: [{ name: 'ACP_FIXTURE_CAPS', value: protocol }],
+    });
+    const {
+      session: { sessionId },
+    } = await post<{ session: { sessionId: string } }>(page, '/sessions', {
+      projectId: 'default',
+      title: 'Release checks',
+    });
+    const brief = 'Coordinate the release checks';
+    const started = corral.server.coordinator.startRun(
+      runRequest({
+        commandId: 'release-checks',
+        sessionId,
+        mode: 'live',
+        permissionMode: 'accept_checks',
+        input: { brief, criteria: ['Check the report.'] },
+        main: agentConfig({
+          name: 'Lead',
+          externalAgentId: agentId,
+          prompt: protocol === 'v2' ? '@nested-sessions-many' : '@nested\n@say finished',
+          allowedWorkTools: [],
+          allowedCollaborationTools: [],
+        }),
+      }),
+    );
+    if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
+    const runId = started.runId;
+    await post(page, `/sessions/${sessionId}/entries`, {
+      intent: 'next',
+      text: brief,
+      state: 'started',
+      runId,
+    });
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+      .toBe('succeeded');
+    const { projection } = corral.server.coordinator.getSnapshot(runId);
+    expect(projection.executionOrder).toHaveLength(1);
+    const [lead] = Object.values(projection.executions);
+    expect(Object.keys(lead?.reportedAgents ?? {})).toHaveLength(protocol === 'v2' ? 4 : 2);
+    expect(JSON.stringify([lead?.reportedAgents, lead?.reportedMessages])).not.toMatch(
+      /Private|fork-private|private-skill|orphan|second-fork/,
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await corral.open(`/sessions/${sessionId}?panel=run&run=${runId}&trace=true`);
+    const monitor = page.getByTestId('run-monitor');
+    const show = monitor.getByRole('tab', { name: 'Relationships' });
+    await show.click({ timeout: 5000 });
+    const graph = monitor.getByRole('group', { name: 'Run graph' });
+    const nodes = graph.locator('[data-agent-id]');
+    await expect(nodes).toHaveCount(protocol === 'v2' ? 5 : 3);
+    const skill = graph.getByRole('button', { name: /^Skill 2 ·/ });
+    await expect(skill).toHaveAccessibleDescription(
+      /Agent 1 → Skill 2.*Skill 2 → Lead.*2 messages/,
+    );
+    if (protocol === 'v2') {
+      await expect(skill).toHaveAccessibleDescription(/Skill 2 → Agent 3.*1 message/);
+      await expect(skill).toHaveAccessibleDescription(/Agent 3 → Skill 2.*1 message/);
+      const other = graph.getByRole('button', { name: /^Agent 4 ·/ });
+      await expect(other).toHaveAccessibleDescription(
+        /Agent 3 → Agent 4.*Agent 4 → Lead.*1 message/,
+      );
+      await expect(other).toHaveAccessibleDescription(/Agent 4 → Skill 2/);
+    }
+    await expect(graph).not.toContainText(/Private|fork-private|private-skill|orphan/);
+    const counts = graph.locator('[data-relationship-message]');
+    await expect(counts).toHaveCount(protocol === 'v2' ? 8 : 1);
+    expect(
+      await counts.evaluateAll((items) => {
+        const boxes = items.map((item) => item.getBoundingClientRect());
+        return boxes.some((a, i) =>
+          boxes
+            .slice(i + 1)
+            .some(
+              (b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top,
+            ),
+        );
+      }),
+    ).toBe(false);
+    await graph.screenshot({ path: testInfo.outputPath('reported.png'), animations: 'disabled' });
+    const direct = graph.getByRole('button', { name: /Skill 2 → Lead.*2 messages/ });
+    await direct.focus();
+    const reading = graph.locator('[data-relation-label]');
+    await expect(reading).toHaveCount(1);
+    await expect(reading).toContainText('Lead');
+    await direct.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(direct).toHaveAttribute('aria-pressed', 'true');
+    await expect(reading).toContainText('2 messages');
+    await direct.click();
+    await expect(direct).toHaveAttribute('aria-pressed', 'false');
+    await skill.click();
+    const info = page.getByRole('dialog');
+    await expect(info).toContainText('Agent 1');
+    await expect(info).toContainText('2 messages');
+    await page.reload();
+    await show.click();
+    await graph.getByRole('button', { name: 'List', exact: true }).click();
+    await expect(graph.locator('[data-graph-pane]')).toBeHidden();
+    await expect(graph.getByRole('button', { name: 'Skill 2', exact: true })).toBeVisible();
+    await expect(
+      graph.getByText('Reported by the external agent', { exact: true }).first(),
+    ).toBeVisible();
+    await expect(graph).toContainText('2 messages');
+    await graph.getByRole('button', { name: 'Map', exact: true }).click();
+    await expect(graph.locator('[data-graph-pane]')).toBeVisible();
+    await expect(direct).toBeVisible();
+    expect(corral.errors).toEqual([]);
+  });
+}
+
 for (const language of ['en', 'ko'] as const) {
   const ko = language === 'ko';
   for (const failure of [false, true]) {

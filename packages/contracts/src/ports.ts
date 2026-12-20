@@ -10,6 +10,7 @@ import type {
 import type { CommandError } from './errors.ts';
 import type {
   DirectiveOrigin,
+  ExternalCollaboration,
   ExternalPermissionBasis,
   ExternalToolKind,
   ModelProfileSnapshot,
@@ -281,6 +282,7 @@ export interface AgentHost {
   ): Promise<ExternalQuestionAnswer>;
   reportExternalPlan?(modelCallId: string, items: ExternalPlan): Promise<void>;
   reportExternalTool?(update: ExternalToolUpdate): Promise<void>;
+  reportExternalCollaboration?(report: ExternalCollaboration): Promise<void>;
   beforeExternalPrompt?(first: boolean): Promise<void>;
   checkpointContext?(
     context: RuntimeContext,

@@ -8,7 +8,6 @@ import {
   maximizePanel,
   newConversationFromShortcut,
   openPanelTab,
-  openResult,
   panelContent,
   panelTabNamed,
   panelToggle,
@@ -16,6 +15,7 @@ import {
   restorePanel,
   sendPlaceStop,
   sessionPanel,
+  showResults,
   slash,
   stopConfirmation,
 } from '../workbench.ts';
@@ -117,26 +117,22 @@ async function finishedRun(
   return `/runs/${runId}`;
 }
 
-async function chooseStructure(
+async function chooseView(
   page: import('@playwright/test').Page,
-  name: 'Graph' | 'Executions',
+  name: 'Relationships' | 'Overview',
 ) {
   await page
     .getByRole('tablist', { name: 'Run views', exact: true })
-    .getByRole('tab', { name: 'Tasks and relationships', exact: true })
-    .click();
-  await page
-    .getByRole('tablist', { name: 'Tasks and relationships', exact: true })
     .getByRole('tab', { name, exact: true })
     .click();
 }
 
 async function showGraph(page: import('@playwright/test').Page) {
-  await chooseStructure(page, 'Graph');
+  await chooseView(page, 'Relationships');
   await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
 
-test('Executions and Graph are discoverable on first entry and survive a return to Trace', async ({
+test('Overview and Relationships are directly reachable from the first visit in Korean', async ({
   page,
   corral,
 }, testInfo) => {
@@ -149,27 +145,25 @@ test('Executions and Graph are discoverable on first entry and survive a return 
   await corral.open(`/sessions/${started.sessionId}?panel=run&run=${started.runId}&trace=true`);
   const monitor = page.getByTestId('run-monitor');
   const primary = monitor.getByRole('tablist', { name: '실행 보기', exact: true });
-  const workflowGroup = primary.getByRole('tab', { name: '작업과 관계', exact: true });
+  const graph = primary.getByRole('tab', { name: '관계도', exact: true });
   const traceGroup = primary.getByRole('tab', { name: '개요', exact: true });
-  const children = monitor.getByRole('tablist', { name: '작업과 관계', exact: true });
-  await expect(workflowGroup).toBeInViewport({ ratio: 1 });
+  await expect(graph).toBeInViewport({ ratio: 1 });
   await expect(traceGroup).toHaveAttribute('aria-selected', 'true');
+  await expect(monitor.getByTestId('trace-ledger')).toBeVisible();
+  await expect(monitor.getByRole('tab', { name: '실행 단위', exact: true })).toHaveCount(0);
   await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-overview.png') });
-  await workflowGroup.focus();
+  await graph.focus();
   await page.keyboard.press('Enter');
-  await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
-  await expect(children.getByRole('tab', { name: '실행 단위', exact: true })).toBeVisible();
-  const graph = children.getByRole('tab', { name: '그래프', exact: true });
-  await graph.click();
   await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
   await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-graph.png') });
   await traceGroup.click();
-  await workflowGroup.click();
+  await expect(monitor.getByTestId('trace-ledger')).toBeVisible();
+  await graph.click();
   await expect(graph).toHaveAttribute('aria-selected', 'true');
   await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await monitor.getByRole('button', { name: '관계도', exact: true }).click();
+  await monitor.getByRole('button', { name: '지도', exact: true }).click();
   await expect(
     monitor.locator('[data-graph-stage] [data-agent-id]').first().getByRole('button'),
   ).toBeVisible();
@@ -281,9 +275,9 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
   }
   await page
     .getByRole('tablist', { name: 'Run views' })
-    .getByRole('tab', { name: 'Tasks and relationships' })
+    .getByRole('tab', { name: 'Overview' })
     .click();
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await expect(page.getByTestId('trace-ledger')).toBeVisible();
   await page
     .getByRole('tablist', { name: 'Run views' })
     .getByRole('tab', { name: 'Timeline' })
@@ -599,13 +593,15 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
     record.locator('[data-run-snapshot-row]').getByRole('img', { name: 'Completed', exact: true }),
   ).toBeVisible();
   await expect(record.locator('[data-run-snapshot] table')).toHaveCount(0);
-  const draft = record.getByRole('button', { name: 'answer v1', exact: true });
+  await expect(record.getByRole('button', { name: 'answer v1', exact: true })).toHaveCount(0);
+  const draft = record.getByRole('button', { name: 'findings v1 · execution 2', exact: true });
   await expect(draft).toBeVisible();
   await record.screenshot({ path: test.info().outputPath('run-snapshot.png') });
   await draft.press('Enter');
   const reader = record.getByTestId('run-document');
   await expect(reader).toBeVisible();
-  await reader.getByRole('button', { name: 'Back to work', exact: true }).click();
+  await expect(reader.getByTestId('artifact-viewer')).toBeVisible();
+  await reader.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(draft).toBeFocused();
   await expect(views.getByRole('tablist', { name: 'Run views', exact: true })).toBeHidden();
   await expect(record.getByRole('button', { name: 'Run info', exact: true })).toBeVisible();
@@ -756,14 +752,11 @@ test('switching workspace views and reading a result preserves selection, scroll
   await maximizePanel(page);
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
-  await chooseStructure(page, 'Executions');
-  const flow = monitor.locator('[data-run-workspace-view="flow"]');
-  await expect(flow.getByRole('list', { name: 'Executions', exact: true })).toBeVisible();
+  await chooseView(page, 'Overview');
+  const flow = monitor.locator('[data-run-workspace-view="summary"]');
+  await expect(flow.getByTestId('trace-ledger')).toBeVisible();
   const side = page.getByTestId('run-side');
-  await flow
-    .getByRole('button', { name: / · exec_/ })
-    .first()
-    .click();
+  await flow.locator('button.trace-ledger-main').first().click();
   await expect(page).toHaveURL(/execution=exec_/);
   const selectedExecution = new URL(page.url()).searchParams.get('execution');
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
@@ -792,14 +785,20 @@ test('switching workspace views and reading a result preserves selection, scroll
   await expect.poll(() => eventList.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   const eventTop = await eventList.evaluate((element) => element.scrollTop);
 
-  await chooseStructure(page, 'Graph');
+  await chooseView(page, 'Relationships');
   const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
   await graph.getByRole('button', { name: /^zoom in$/i }).click();
   const viewport = graph.locator('[data-graph-stage]');
   const transform = await viewport.getAttribute('style');
-  await openResult(page);
+  const versions = await showResults(page);
+  await versions
+    .getByRole('rowgroup', { name: 'Work in between', exact: true })
+    .getByRole('button')
+    .first()
+    .click();
   const document = monitor.getByTestId('run-document');
-  await expect(document.getByTestId('result-body')).toBeVisible();
+  await expect(document.getByTestId('artifact-viewer')).toBeVisible();
+  await expect(page).toHaveURL(/artifact=/);
   await expect(graph).toBeHidden();
   // The view row stays above the reading, Results shown as chosen; the reader has no way back
   // of its own.
@@ -810,9 +809,9 @@ test('switching workspace views and reading a result preserves selection, scroll
   // Results, chosen again, returns to the list the result was opened from; the graph kept its
   // state.
   await expect(document).toBeHidden();
-  expect(new URL(page.url()).searchParams.get('result')).toBeNull();
+  expect(new URL(page.url()).searchParams.get('artifact')).toBeNull();
   await expect(monitor.locator('[data-run-workspace-view="results"]')).toBeVisible();
-  await chooseStructure(page, 'Graph');
+  await chooseView(page, 'Relationships');
   await expect(graph).toBeVisible();
   await expect(viewport).toHaveAttribute('style', transform ?? '');
   await expect.poll(() => side.evaluate((element) => element.scrollTop)).toBe(sideTop);
@@ -820,14 +819,11 @@ test('switching workspace views and reading a result preserves selection, scroll
     'aria-selected',
     'true',
   );
-  await chooseStructure(page, 'Executions');
+  await chooseView(page, 'Overview');
   await expect.poll(() => flow.evaluate((element) => element.scrollTop)).toBe(flowTop);
   await expect(
-    flow
-      .locator('li[aria-current="true"]')
-      .locator(`[data-execution-id="${selectedExecution}"]`)
-      .first(),
-  ).toBeVisible();
+    flow.locator(`[data-step-entry="${selectedExecution}"] button.trace-ledger-main`),
+  ).toHaveAttribute('aria-pressed', 'true');
   await views.getByRole('tab', { name: /^Events \d+$/ }).click();
   await expect.poll(() => eventList.evaluate((element) => element.scrollTop)).toBe(eventTop);
   await expect(events.getByTestId('timeline-selected')).toHaveText(selectedText ?? '');
@@ -837,7 +833,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   expect(corral.errors).toEqual([]);
 });
 
-test('a graph preview opens its exact readable result directly and returns to the node', async ({
+test('a graph preview opens its exact investigation result and returns to the node', async ({
   page,
   corral,
 }) => {
@@ -845,10 +841,11 @@ test('a graph preview opens its exact readable result directly and returns to th
   const runId = runPath.split('/').at(-1);
   if (!runId) throw new Error('Run ID missing');
   const { projection } = corral.server.coordinator.getSnapshot(runId);
-  const artifactId = projection.output?.artifactVersionIds[0];
-  const artifact = artifactId ? projection.artifacts[artifactId] : undefined;
+  const artifact = Object.values(projection.artifacts).find(
+    (item) => projection.executions[item.authorExecutionId]?.purpose === 'inspect',
+  );
   const execution = artifact ? projection.executions[artifact.authorExecutionId] : undefined;
-  if (!artifact || !execution) throw new Error('Output artifact and its author are required');
+  if (!artifact || !execution) throw new Error('Investigation result and its author are required');
   // Maximized, the record has the room to keep Run info beside the graph.
   await maximizePanel(page);
   await showGraph(page);
@@ -856,10 +853,9 @@ test('a graph preview opens its exact readable result directly and returns to th
   const side = monitor.getByTestId('run-side');
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
   await expect(side.getByRole('heading', { name: 'Run info', exact: true })).toBeVisible();
-  const node = monitor
-    .getByRole('group', { name: 'Run graph', exact: true })
-    .locator(`[data-agent-id="${execution.taskId}"]`)
-    .getByRole('button');
+  const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
+  await graph.getByRole('button', { name: 'Map', exact: true }).click();
+  const node = graph.locator(`[data-agent-id="${execution.taskId}"]`).getByRole('button');
   await node.click();
   await expect(side.getByRole('heading', { name: 'Run info', exact: true })).toBeVisible();
   const row = page.locator(
@@ -879,7 +875,7 @@ test('a graph preview opens its exact readable result directly and returns to th
   await expect(document.getByTestId('artifact-viewer')).toBeVisible();
   await expect(document).toBeFocused();
   await expect(side).toBeHidden();
-  expect(new URL(page.url()).searchParams.get('artifact')).toBe(artifactId);
+  expect(new URL(page.url()).searchParams.get('artifact')).toBe(artifact.artifactVersionId);
   expect(new URL(page.url()).searchParams.get('execution')).toBeNull();
   // The reader's own close returns to the graph it was opened from and to the node.
   await document
@@ -944,10 +940,10 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await finishedRun(page, corral);
   // Maximized, the record has the room to keep the chosen execution beside the graph.
   await maximizePanel(page);
-  await chooseStructure(page, 'Executions');
+  await chooseView(page, 'Overview');
   await page
-    .getByTestId('run-work-flow')
-    .getByRole('button', { name: /^Investigator · exec_/ })
+    .getByTestId('trace-ledger')
+    .getByRole('button', { name: /Sources for part 1/ })
     .first()
     .click();
   await expect(page).toHaveURL(/execution=exec_/);
@@ -961,12 +957,15 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   // A reload brings the panel back beside the conversation: maximizing is not remembered.
   await maximizePanel(page);
   await showGraph(page);
+  const graph = page.getByRole('group', { name: 'Run graph', exact: true });
   await expect(
-    page
-      .getByRole('group', { name: 'Run graph', exact: true })
-      .locator(`[data-agent-id="${taskId}"]`)
-      .getByRole('button'),
+    graph.getByRole('table').getByRole('button', { name: 'Sources for part 1', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
+  await graph.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(graph.locator(`[data-agent-id="${taskId}"]`).getByRole('button')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   // The side shows the chosen execution again. It has finished, so it offers no instruction:
   // what was sent to it is read in its call conversation (execution-monitor.md: "지시하기는 끝나지
   // 않은 실행에만 제공하며, 끝난 실행에 보냈던 지시와 전달 여부는 그 실행의 호출 대화에서 본다").
@@ -974,14 +973,12 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await expect(side).toContainText('Investigator');
   await expect(side.getByRole('button', { name: 'Give instruction', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Instruction', { exact: true })).toHaveCount(0);
-  await chooseStructure(page, 'Executions');
+  await chooseView(page, 'Overview');
   await expect(
     page
-      .getByTestId('run-work-flow')
-      .locator('li[aria-current="true"]')
-      .locator(`[data-execution-id="${executionId}"]`)
-      .first(),
-  ).toBeVisible();
+      .getByTestId('trace-ledger')
+      .locator(`[data-step-entry="${executionId}"] button.trace-ledger-main`),
+  ).toHaveAttribute('aria-pressed', 'true');
   expect(corral.errors).toEqual([]);
 });
 
@@ -1012,7 +1009,7 @@ test('a long multiline request keeps graph, events and run information reachable
   await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
-  const structureTab = views.getByRole('tab', { name: 'Tasks and relationships', exact: true });
+  const structureTab = views.getByRole('tab', { name: 'Relationships', exact: true });
   const eventsTab = views.getByRole('tab', { name: /^Events \d+$/ });
   const resultsTab = views.getByRole('tab', { name: 'Results', exact: true });
   const info = monitor.getByRole('button', { name: 'Run info', exact: true });
@@ -1027,7 +1024,7 @@ test('a long multiline request keeps graph, events and run information reachable
     // Where the strip is narrow its last view may be cut, but enough shows to read its name;
     // pressed, it comes clear of the cut.
     await expect(resultsTab).toBeInViewport({ ratio: 0.4 });
-    await chooseStructure(page, 'Graph');
+    await chooseView(page, 'Relationships');
     const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
     const display = graph.getByRole('group', { name: 'Graph display', exact: true });
     const asList = display.getByRole('button', { name: 'List', exact: true });
@@ -1055,7 +1052,7 @@ test('a long multiline request keeps graph, events and run information reachable
     await expect(resultsTab).toBeInViewport({ ratio: 1 });
     await eventsTab.click();
     await expect(monitor.locator('[data-run-workspace-view="events"]')).toBeVisible();
-    await chooseStructure(page, 'Graph');
+    await chooseView(page, 'Relationships');
     await expect(graph).toBeVisible();
     await info.click();
     const details = page.getByTestId('run-side');
@@ -1345,7 +1342,10 @@ test('a view-point link in a conversation holds until its panel closes, chat has
   await expect(page.getByTestId('run-status')).toContainText('Completed');
   await restorePanel(page);
   await expect(page).toHaveURL(/[?&]atSeq=1/);
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await expect(page.getByTestId('run-summary')).toBeVisible();
+  const pastViews = page.getByRole('tablist', { name: 'Run views', exact: true });
+  await expect(pastViews.getByRole('tab', { name: 'Relationships' })).toHaveCount(0);
+  await expect(pastViews.getByRole('tab', { name: 'Results' })).toHaveCount(0);
   await closePanel(page);
   await expect(page).not.toHaveURL(/atSeq=/);
   await expect(page.getByRole('link', { name: 'Open in Results', exact: true })).toHaveCount(0);
@@ -1366,15 +1366,14 @@ test('a view-point link in a conversation holds until its panel closes, chat has
     corral.server.coordinator.getSnapshot(started.runId).projection.executions,
   ).find((e) => e.purpose === 'main');
   if (!main) throw new Error('Missing main execution');
-  const node = flow.locator(`[data-agent-id="${main.taskId}"]`);
-  const mark = node.locator('button > div').first();
-  await expect(mark).toBeVisible();
-  const darkSurface = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const selectNode = flow.locator(`[data-agent-id="${main.taskId}"]`).getByRole('button');
+  await expect(selectNode).toBeVisible();
+  const surface = () => selectNode.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const darkSurface = await surface();
   const labels = await flow
     .locator('li[data-source][data-target]')
     .evaluateAll((edges) => edges.map((edge) => edge.textContent));
   expect(labels.some((label) => /delegat/i.test(label ?? ''))).toBe(true);
-  const selectNode = node.getByRole('button');
   await selectNode.focus();
   await page.keyboard.press('Enter');
   await expect(selectNode).toHaveAttribute('aria-pressed', 'true');
@@ -1390,8 +1389,7 @@ test('a view-point link in a conversation holds until its panel closes, chat has
   await page.reload();
   await showGraph(page);
   await expect(flow).toHaveCSS('color-scheme', 'light');
-  const lightSurface = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(lightSurface).not.toBe(darkSurface);
+  await expect.poll(surface).not.toBe(darkSurface);
   expect(corral.errors).toEqual([]);
 });
 
@@ -1550,8 +1548,7 @@ for (const locale of ['en', 'ko'] as const) {
             read: '읽기 전용',
             currentStatus: '현재',
             trace: '트레이스',
-            workflow: '작업과 관계',
-            graph: '그래프',
+            graph: '관계도',
           }
         : {
             replay: 'Replay run',
@@ -1561,8 +1558,7 @@ for (const locale of ['en', 'ko'] as const) {
             read: 'Read-only',
             currentStatus: 'Current status',
             trace: 'Trace',
-            workflow: 'Tasks and relationships',
-            graph: 'Graph',
+            graph: 'Relationships',
           };
     const session = `${base}/sessions/${started.sessionId}`;
     const monitor = page.getByTestId('run-monitor').filter({ visible: true });
@@ -1590,7 +1586,6 @@ for (const locale of ['en', 'ko'] as const) {
       if (entry === 'trace')
         await page.getByRole('banner').getByRole('button', { name: l.trace, exact: true }).click();
       if (entry === 'graph') {
-        await monitor.getByRole('tab', { name: l.workflow, exact: true }).click();
         await monitor.getByRole('tab', { name: l.graph, exact: true }).click();
         await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
       }

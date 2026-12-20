@@ -61,6 +61,151 @@ const permissionOptions = (always) => [
   { optionId: 'r1', name: 'Reject', kind: 'reject_once' },
 ];
 
+function claudeTool(sessionId, id, toolName, parentToolUseId, rawInput = {}, status = 'pending') {
+  update(sessionId, {
+    sessionUpdate: 'tool_call',
+    toolCallId: id,
+    kind: 'other',
+    title: 'Private task title',
+    _meta: { claudeCode: { toolName, parentToolUseId } },
+    rawInput,
+    status,
+  });
+}
+
+function nestedCalls(root) {
+  const finish = (toolCallId, status = 'completed') =>
+    update(root, { sessionUpdate: 'tool_call_update', toolCallId, status });
+  claudeTool(root, 'denied-private', 'Agent', null);
+  finish('denied-private', 'failed');
+  claudeTool(root, 'worker-private', 'Agent', null);
+  claudeTool(root, 'inline', 'Skill', 'worker-private');
+  finish('inline');
+  claudeTool(root, 'fork-private', 'Skill', 'worker-private', { skill: 'private-skill' });
+  claudeTool(root, 'msg-a', 'SendMessage', 'fork-private', {
+    to: 'main',
+    message: 'Private content',
+  });
+  finish('msg-a');
+  finish('msg-a');
+  claudeTool(root, 'msg-b', 'SendMessage', 'fork-private');
+  update(root, {
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'msg-b',
+    rawInput: { to: 'main' },
+  });
+  finish('msg-b');
+  claudeTool(root, 'failed', 'SendMessage', 'fork-private', { to: 'main' });
+  finish('failed', 'failed');
+  finish('failed');
+  claudeTool(root, 'cancelled', 'SendMessage', 'fork-private', { to: 'main' });
+  finish('cancelled', 'cancelled');
+  finish('cancelled');
+  claudeTool(root, 'unknown', 'SendMessage', 'fork-private', { to: 'unknown' });
+  finish('unknown');
+  claudeTool(root, 'not-a-child', 'Agent', 'unrelated');
+  finish('fork-private');
+  finish('worker-private');
+}
+
+function grokCalls(root) {
+  const spawn = { name: 'spawn_subagent', kind: 'task', namespace: 'grok_build' };
+  for (const toolCallId of ['lookup', 'refused', 'queued', 'confirmed']) {
+    const info =
+      toolCallId === 'lookup' ? { ...spawn, name: 'search_tool', kind: 'search_tool' } : spawn;
+    const meta = { 'x.ai/tool': info };
+    update(root, { sessionUpdate: 'tool_call', toolCallId, title: 'spawn_subagent', _meta: meta });
+    update(root, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      _meta: meta,
+      kind: 'other',
+      rawInput: { variant: 'Task', prompt: 'private' },
+    });
+    const refused = toolCallId === 'refused';
+    update(root, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      kind: 'other',
+      _meta: refused ? { ...meta, toolNotRun: true } : meta,
+      status: refused ? 'failed' : 'completed',
+      rawOutput:
+        toolCallId === 'confirmed'
+          ? { type: 'SubagentCompleted', subagent_id: 'private-ref', output: 'Private content' }
+          : { type: 'Other' },
+    });
+  }
+}
+
+function nestedSessions(root, many) {
+  const branch = (owner, sessionId) =>
+    update(owner, {
+      sessionUpdate: 'subagent_update',
+      sessionId,
+      title: 'Private task title',
+      state: { state: 'running' },
+    });
+  branch(root, 'child');
+  branch('child', 'fork-private');
+  branch('unrelated', 'orphan');
+  branch(root, 'sibling');
+  branch('sibling', 'fork-private');
+  const tool = (sessionId, toolCallId, toolName, more) =>
+    update(sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      _meta: { claudeCode: { toolName } },
+      status: 'completed',
+      ...more,
+    });
+  tool('child', 'fork', 'Skill', { content: [{ type: 'session', sessionId: 'fork-private' }] });
+  const message = {
+    sessionUpdate: 'session_message',
+    senderSessionId: 'fork-private',
+    recipientSessionId: root,
+    content: [{ type: 'text', text: 'Private content' }],
+  };
+  const sent = { sessionUpdate: 'session_message', messageId: 'out' };
+  update('fork-private', { ...sent, recipientSessionId: root });
+  update('fork-private', {
+    sessionUpdate: 'session_message_chunk',
+    messageId: 'out',
+    content: message.content[0],
+  });
+  update('fork-private', { ...sent, senderSessionId: 'fork-private' });
+  update(root, { ...message, messageId: 'in' });
+  update(root, { sessionUpdate: 'session_message', messageId: 'in', senderMessageId: 'out' });
+  update('fork-private', { ...sent, recipientMessageId: 'in' });
+  update(root, { ...message, messageId: 'in', senderMessageId: 'out' });
+  update('child', { ...message, messageId: 'out', recipientSessionId: 'child' });
+  update('child', { ...sent, senderSessionId: null });
+  update(root, { ...message, messageId: 'other', senderSessionId: 'orphan' });
+  update('sibling', { ...message, messageId: 'peer', recipientSessionId: 'sibling' });
+  tool('fork-private', 'to-parent', 'SendMessage', {
+    rawInput: { to: 'main', message: 'Private content' },
+  });
+  if (many) {
+    branch('sibling', 'second-fork');
+    const forward = (messageId, senderSessionId, recipientSessionId) =>
+      update(senderSessionId, { ...message, messageId, senderSessionId, recipientSessionId });
+    forward('direct', 'second-fork', root);
+    forward('across', 'second-fork', 'fork-private');
+    forward('reply', 'sibling', 'fork-private');
+    forward('confirm', root, 'fork-private');
+    forward('follow', 'child', 'second-fork');
+    forward('inform', 'second-fork', 'sibling');
+    state('second-fork', 'idle', { stopReason: 'end_turn' });
+  }
+  update('fork-private', {
+    sessionUpdate: 'agent_message',
+    messageId: 'answer',
+    content: message.content,
+  });
+  state('fork-private', 'idle', { stopReason: 'end_turn' });
+  state('child', 'idle', { stopReason: 'cancelled' });
+  state('sibling', 'idle', { stopReason: 'error' });
+}
+
 async function prompt(sessionId, text) {
   let calls = 0;
   for (const line of text.split('\n')) {
@@ -68,6 +213,8 @@ async function prompt(sessionId, text) {
     const [command, kind, ...rest] = line.slice(1).split(' ');
     const arg = rest.join(' ');
     if (command === 'say') say(sessionId, [kind, ...rest].join(' '));
+    else if (command === 'nested') nestedCalls(sessionId);
+    else if (command === 'grok') grokCalls(sessionId);
     else if (command === 'plan')
       update(sessionId, {
         sessionUpdate: 'plan',
@@ -212,6 +359,27 @@ async function v2Prompt(message) {
   state(sessionId, 'idle', { stopReason: 'end_turn' });
   state(sessionId, 'running');
   state('another-session', 'idle', { stopReason: 'end_turn' });
+  if (text.includes('@nested-sessions'))
+    nestedSessions(sessionId, text.includes('@nested-sessions-many'));
+  if (text.includes('@split-report')) {
+    const incoming = { sessionUpdate: 'session_message', messageId: 'from-skill' };
+    const outgoing = { sessionUpdate: 'session_message', messageId: 'to-main' };
+    update(sessionId, { ...incoming, senderSessionId: 'fork-private' });
+    update('fork-private', { ...outgoing, recipientSessionId: sessionId });
+    update(sessionId, { ...incoming, recipientSessionId: sessionId, senderMessageId: 'to-main' });
+    update('fork-private', { ...outgoing, senderSessionId: 'fork-private' });
+    update(sessionId, { ...incoming, recipientSessionId: null });
+  }
+  if (text.includes('@report-again')) {
+    state('fork-private', 'running');
+    update(sessionId, {
+      sessionUpdate: 'session_message',
+      messageId: 'recent',
+      senderSessionId: 'fork-private',
+      recipientSessionId: sessionId,
+    });
+    state('fork-private', 'idle', { stopReason: 'end_turn' });
+  }
   const content = (text) => ({ type: 'text', text });
   if (text.includes('@v2-permit')) {
     state(sessionId, 'requires_action');

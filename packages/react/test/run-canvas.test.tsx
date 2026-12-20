@@ -3,7 +3,7 @@ import type { RunProjection } from '@corral/core';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Profiler } from 'react';
 import { IntlProvider } from 'use-intl';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import * as agentGraph from '../src/run/agent-graph.ts';
@@ -80,6 +80,93 @@ function renderCanvas(projection: RunProjection, onSelectNode = vi.fn()) {
 }
 
 describe('RunCanvas', () => {
+  it('offers one caller-specific consultation control on map and list, and only draws an actual reply', async () => {
+    const lead = execution('lead', 'author');
+    const worker = execution('worker', 'audit', { parentExecutionId: 'lead' });
+    const p = projectionWith({ executions: { lead, worker }, executionOrder: ['lead', 'worker'] });
+    for (const [index, caller] of [lead, worker, lead, lead].entries()) {
+      const id = `consult_${index}`;
+      const toolCallId = `ask_${index}`;
+      p.executions[id] = execution(id, id, {
+        purpose: 'advisor',
+        parentExecutionId: caller.executionId,
+        status: index === 1 ? 'active' : 'succeeded',
+        consultation: { toolCallId, questionRef: `advice_${id}` },
+      });
+      p.executionOrder.push(id);
+      p.toolCalls[toolCallId] = {
+        toolCallId,
+        executionId: caller.executionId,
+        status: 'requested',
+        name: 'ask_advisor',
+        phase: index === 1 ? 'running' : 'finished',
+        reason: null,
+        resultRef: index === 1 ? null : `result_${id}`,
+      };
+    }
+    const session = sessionStore({ runId: 'run_canvas', projection: p });
+    const canvas = (display: 'map' | 'list') => (
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <RunCanvas
+          session={session}
+          display={display}
+          selectedNodeId={null}
+          onSelectNode={() => {}}
+          renderNodePreview={(_id, { callerId }) => <output>{callerId ?? 'Everyone'}</output>}
+        />
+      </IntlProvider>
+    );
+    const view = render(canvas('map'));
+    expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(3);
+    const advisor = document.querySelector('[data-agent-id="consult_0"] button');
+    expect(advisor).toHaveTextContent('2 callers · 3 replies delivered');
+    expect(advisor).toHaveTextContent('model-a');
+    expect(document.querySelectorAll('[data-advice-question]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-advice-return]')).toHaveLength(1);
+    expect(
+      document.querySelector('[data-advice-question="audit"]')?.classList.contains('flow-dash'),
+    ).toBe(true);
+    expect(
+      document.querySelector('[data-advice-return="author"]')?.classList.contains('flow-dash'),
+    ).toBe(false);
+    const main = screen.getByRole('button', { name: /author.*3 consultations/ });
+    await act(async () => fireEvent.click(main));
+    expect((await screen.findByRole('dialog')).textContent).toContain('author');
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Close quick information' })),
+    );
+    const pending = p.executions.consult_1;
+    const asking = p.toolCalls.ask_1;
+    assert.isDefined(pending);
+    assert.isDefined(asking);
+    await act(async () =>
+      session.setState({
+        projection: {
+          ...p,
+          executions: {
+            ...p.executions,
+            consult_1: { ...pending, status: 'succeeded' },
+          },
+          toolCalls: {
+            ...p.toolCalls,
+            ask_1: { ...asking, phase: 'finished', resultRef: 'result_consult_1' },
+          },
+        },
+      }),
+    );
+    expect(document.querySelectorAll('[data-advice-return]')).toHaveLength(2);
+    expect(screen.getAllByText(messages.Advice.question)).toHaveLength(1);
+    expect(screen.getAllByText(messages.Advice.response)).toHaveLength(1);
+    expect(
+      document.querySelector('[data-advice-question="audit"]')?.classList.contains('flow-dash'),
+    ).toBe(false);
+    view.rerender(canvas('list'));
+    expect(screen.getByRole('button', { name: /author.*3 consultations/ })).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: /audit.*1 consultation/ })),
+    );
+    expect((await screen.findByRole('dialog')).textContent).toContain('audit');
+  });
   it('waits for the initial replay prefix before mounting observed nodes', async () => {
     const projection = projectionWith({
       executions: { writer: execution('writer', 'write') },
@@ -183,8 +270,10 @@ describe('RunCanvas', () => {
     ).toBe(true);
     const button = writer?.querySelector('button');
     expect(button).toBeTruthy();
-    fireEvent.click(button as Element);
+    fireEvent.click(screen.getByText('observed-profile'));
     expect(onSelectNode).toHaveBeenCalledWith('write', button);
+    fireEvent.click(screen.getByText('write'));
+    expect(onSelectNode).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('group', { name: 'Run graph' })).toBeTruthy();
   });
 
@@ -553,14 +642,25 @@ describe('RunCanvas', () => {
       loop?.parentElement?.querySelector('[data-direction-marker]')?.getAttribute('transform') ??
         '',
     );
-    const centre = /translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/.exec(
-      document.querySelector<HTMLElement>('[data-agent-id="write"]')?.style.transform ?? '',
+    const curve =
+      loop
+        ?.getAttribute('d')
+        ?.match(/-?[\d.]+/g)
+        ?.map(Number) ?? [];
+    expect(curve).toHaveLength(8);
+    const midpoint = (axis: 0 | 1) =>
+      curve.reduce((sum, value, index) => {
+        if (index % 2 !== axis) return sum;
+        const weight = index < 2 || index >= 6 ? 1 : 3;
+        return sum + (value * weight) / 8;
+      }, 0);
+    expect(midpoint(1)).toBeLessThan(Number(curve[1]));
+    expect(Math.hypot(Number(at?.[1]) - midpoint(0), Number(at?.[2]) - midpoint(1))).toBeLessThan(
+      1,
     );
-    const turn = { x: Number(centre?.[1]) + 46, y: Number(centre?.[2] ?? 0) - 58 };
-    expect(Math.hypot(Number(at?.[1]) - turn.x, Number(at?.[2]) - turn.y)).toBeLessThan(6);
   });
 
-  it('colours work in progress, slowly greys finished relations and never flows a failure', async () => {
+  it('colours work in progress and stops moving finished or failed relations', async () => {
     const root = execution('root', 'research', { status: 'active' });
     const helper = execution('helper', 'helper', { parentExecutionId: 'root', status: 'active' });
     const writer = execution('writer', 'write', { parentExecutionId: 'root' });
@@ -645,9 +745,8 @@ describe('RunCanvas', () => {
     expect(path('write', 'research')?.getAttribute('stroke')).toBe('var(--success)');
     expect(path('write', 'respond')?.getAttribute('stroke')).toBe('var(--warning)');
     expect(path('research', 'review')?.getAttribute('stroke')).toBe('var(--destructive)');
-    // Every relation except a failure flows from sender to receiver; finished ones slowly.
-    expect(document.querySelectorAll('path.flow-dash:not(.flow-dash-slow)')).toHaveLength(3);
-    expect(path('research', 'write')?.classList.contains('flow-dash-slow')).toBe(true);
+    expect(document.querySelectorAll('path.flow-dash')).toHaveLength(3);
+    expect(path('research', 'write')?.classList.contains('flow-dash')).toBe(false);
     expect(path('research', 'review')?.classList.contains('flow-dash')).toBe(false);
     // Reduced motion stops the flow, so each line also carries a direction mark.
     expect(document.querySelectorAll('[data-direction-marker]')).toHaveLength(
@@ -671,7 +770,7 @@ describe('RunCanvas', () => {
     await act(async () =>
       harness.session.setState({ projection: { ...live, status: 'cancelled' } }),
     );
-    expect(document.querySelectorAll('path.flow-dash:not(.flow-dash-slow)')).toHaveLength(0);
+    expect(document.querySelectorAll('path.flow-dash')).toHaveLength(0);
     expect(state('research', 'helper')).toBe('settled');
     expect(state('research', 'review')).toBe('failed');
     expect(legend()).toEqual(['Failed', 'Completed']);

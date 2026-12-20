@@ -1,8 +1,9 @@
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { ExecutionView, RunProjection } from '@corral/core';
 import { currentAttempts, type NodeRunSummary, taskRunSummary } from './selectors.ts';
 
 export interface RunAgentGraphNode {
+  reported?: NonNullable<ExecutionView['reportedAgents']>[number];
   id: string;
   label: string;
   executionIds: string[];
@@ -16,11 +17,11 @@ export interface RunAgentGraphRelation {
   id: string;
   source: string;
   target: string;
-  kind: 'delegate' | 'question' | 'answer' | 'read' | 'input' | 'advice';
+  kind: 'delegate' | 'question' | 'answer' | 'read' | 'input' | 'advice' | 'spawn' | 'message';
   count: number;
   activeCount: number;
-  /** Delegations whose current attempt failed. */
   failedCount: number;
+  returnedCount?: number;
   executionIds: string[];
   artifactVersionIds: string[];
 }
@@ -30,11 +31,31 @@ export interface RunAgentGraph {
   relations: RunAgentGraphRelation[];
 }
 
+export function consultationFor(projection: RunProjection, execution: ExecutionView) {
+  const link = execution.consultation;
+  if (!link || execution.purpose !== 'advisor') return null;
+  const call = projection.toolCalls[link.toolCallId];
+  if (call?.name !== 'ask_advisor' || call.executionId !== execution.parentExecutionId) return null;
+  const cancelled = execution.status === 'cancelled' || call.reason === 'tool_cancelled';
+  return {
+    questionRef: link.questionRef,
+    cancelled,
+    answerRef:
+      !cancelled && call.phase === 'finished' && execution.status === 'succeeded'
+        ? (call.resultRef ?? null)
+        : null,
+    error: call.errorCode ?? call.reason,
+  };
+}
+
 /** Observed agent relationships across the run; no snapshot paths or artifact bodies. */
 export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGraph {
   if (!projection) return { nodes: [], relations: [] };
   const executions = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
-  const attempts = Map.groupBy(executions, (e) => e.taskId);
+  const advisor = executions.find((e) => e.purpose === 'advisor');
+  const nodeId = (e: ExecutionView) =>
+    e.purpose === 'advisor' && advisor ? advisor.taskId : e.taskId;
+  const attempts = Map.groupBy(executions, nodeId);
   const questions = Object.values(projection.questions);
   const responders = new Set(
     questions
@@ -67,7 +88,7 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
   const agent = (executionId: string): string | null => {
     const execution = projection.executions[executionId];
     if (!execution) return null;
-    return addNode(execution.taskId);
+    return addNode(nodeId(execution));
   };
   for (const execution of executions) agent(execution.executionId);
   const relations = new Map<string, RunAgentGraphRelation>();
@@ -83,6 +104,7 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
     executionIds: string[],
     artifactVersionIds: string[] = [],
     failed = false,
+    returned = false,
   ) => {
     if (!source || !target) return;
     const id = JSON.stringify([kind, source, target]);
@@ -109,6 +131,8 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
     relation.count = records.size;
     relation.activeCount = progressing.size;
     relation.failedCount = failures.size;
+    if (kind === 'advice')
+      relation.returnedCount = (relation.returnedCount ?? 0) + Number(returned);
     relation.executionIds = [
       ...new Set([
         ...relation.executionIds,
@@ -124,21 +148,79 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
     currentAttempts(projection, executions).map((execution) => execution.executionId),
   );
   for (const execution of executions) {
+    if (!execution.reportedAgents) continue;
+    const participant = (number: number) =>
+      number === 0 ? execution.taskId : `acp:${execution.executionId}:${number}`;
+    const status = {
+      unknown: 'idle',
+      idle: 'idle',
+      running: 'active',
+      waiting: 'waiting_message',
+      completed: 'done',
+      failed: 'failed',
+      cancelled: 'cancelled',
+    } as const;
+    for (const reported of Object.values(execution.reportedAgents)) {
+      const id = participant(reported.agent);
+      nodes.set(id, {
+        id,
+        reported,
+        label: reported.origin,
+        lead: false,
+        executionIds: [],
+        summary: { status: status[reported.state], previousFailures: 0 },
+      });
+      add(
+        'spawn',
+        participant(reported.parent),
+        id,
+        id,
+        reported.state === 'running',
+        [],
+        [],
+        reported.state === 'failed',
+      );
+    }
+    for (const { source, target, count } of Object.values(execution.reportedMessages ?? {})) {
+      const sender = participant(source);
+      const receiver = participant(target);
+      const id = JSON.stringify(['message', sender, receiver]);
+      relations.set(id, {
+        id,
+        source: sender,
+        target: receiver,
+        kind: 'message',
+        count,
+        activeCount: 0,
+        failedCount: 0,
+        executionIds: [],
+        artifactVersionIds: [],
+      });
+    }
+  }
+  for (const execution of executions) {
     if (
       !execution.parentExecutionId ||
       responders.has(execution.taskId) ||
       (execution.purpose !== 'inspect' && execution.purpose !== 'advisor')
     )
       continue;
+    const consult = execution.purpose === 'advisor';
+    const link = consult ? consultationFor(projection, execution) : null;
     add(
-      execution.purpose === 'advisor' ? 'advice' : 'delegate',
+      consult ? 'advice' : 'delegate',
       agent(execution.parentExecutionId),
       agent(execution.executionId),
-      execution.taskId,
-      current.has(execution.executionId) && !TERMINAL_EXECUTION_STATUSES.has(execution.status),
+      consult ? execution.executionId : execution.taskId,
+      current.has(execution.executionId) &&
+        !link?.cancelled &&
+        !TERMINAL_EXECUTION_STATUSES.has(execution.status),
       [execution.parentExecutionId, execution.executionId],
       [],
-      current.has(execution.executionId) && execution.status === 'failed',
+      current.has(execution.executionId) &&
+        !link?.cancelled &&
+        (execution.status === 'failed' || !!link?.error),
+      !!link?.answerRef,
     );
   }
   for (const question of questions) {

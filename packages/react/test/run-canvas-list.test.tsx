@@ -196,10 +196,10 @@ it('keeps the relationship map mounted while the list is shown', async () => {
   await show('list');
   expect(list()).toBeVisible();
   expect(document.querySelector('[data-graph-pane]')).toBe(pane);
-  expect(pane?.closest('[hidden]')).not.toBeNull();
+  expect(pane?.closest('[inert]')).toHaveClass('invisible');
   await show('map');
   expect(document.querySelector('[data-graph-pane]')).toBe(pane);
-  expect(pane?.closest('[hidden]')).toBeNull();
+  expect(pane?.closest('[inert], .invisible')).toBeNull();
   expect(screen.queryByRole('table', { name: 'Agents' })).toBeNull();
 });
 

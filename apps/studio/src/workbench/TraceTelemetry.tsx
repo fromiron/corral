@@ -14,10 +14,27 @@ import { Button, EmptyView, fontWeights, Meter, toneColor } from '@corral/react/
 import { LayoutGrid } from '@corral/react/icons';
 import { useId, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { consultationNumbers } from './TraceConsultations.tsx';
 import { TraceProviderUsage } from './TraceProviderUsage.tsx';
 import { traceColors } from './trace-colors.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
+
+function useTelemetryLabel(projection: RunProjection, snapshot: RunSnapshot) {
+  const nameOf = useExecutionLabel(projection, snapshot);
+  const advice = useTranslations('Advice');
+  return useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const [id, number] of consultationNumbers(projection)) {
+      const parent = projection.executions[id]?.parentExecutionId;
+      if (!parent) continue;
+      const task = projection.executions[parent]?.taskId;
+      const caller = (task && projection.tasks[task]?.label) || nameOf(parent);
+      labels.set(id, advice('request', { number }) + ' · ' + caller);
+    }
+    return (id: string) => (labels.size > 1 ? (labels.get(id) ?? nameOf(id)) : nameOf(id));
+  }, [projection, advice, nameOf]);
+}
 
 function AgentKey({ name, color }: { name: string; color: string }) {
   return (
@@ -46,7 +63,7 @@ export function TraceContext({
   const t = useTranslations('RunSummary');
   const profile = useTranslations('ProfileEditor');
   const format = useFormatter();
-  const nameOf = useExecutionLabel(projection, snapshot);
+  const nameOf = useTelemetryLabel(projection, snapshot);
   const tone = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);
   const heading = useId();
   if (!rows.length) return null;
@@ -175,7 +192,7 @@ export function TraceUsage({
   const usage = useTranslations('Usage');
   const recorded = useTranslations('RequestInputs.external');
   const format = useFormatter();
-  const nameOf = useExecutionLabel(projection, snapshot);
+  const nameOf = useTelemetryLabel(projection, snapshot);
   const costText = useRunCostText();
   const heading = useId();
   const tone = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);

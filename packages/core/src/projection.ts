@@ -6,6 +6,7 @@ import type {
   ExecutionActivity,
   ExecutionPurpose,
   ExecutionStatus,
+  ExternalCollaboration,
   ItemRef,
   ModelProfileSnapshot,
   NormalizedUsage,
@@ -29,6 +30,9 @@ import { applyUsageRecord, type UsageRecordView } from './usage.ts';
 // coordinator and in every client, so a replayed log and a live view cannot drift.
 
 export interface ExecutionView {
+  consultation?: EventPayload<'execution.created'>['consultation'];
+  reportedAgents?: Record<number, Extract<ExternalCollaboration, { kind: 'agent' }>>;
+  reportedMessages?: Record<string, { source: number; target: number; count: number }>;
   item?: ItemRef;
   workspaceRef?: EventPayload<'execution.created'>['workspaceRef'];
   executionId: string;
@@ -603,6 +607,27 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         status: event.payload.status,
         reason: event.payload.reason,
       });
+    case 'external.collaboration_reported': {
+      const { executionId, report } = event.payload;
+      const execution = p.executions[executionId];
+      if (!execution || execution.purpose !== 'main') return p;
+      const agents = execution.reportedAgents;
+      const known = (id: number) => id === 0 || !!agents?.[id];
+      if (report.kind === 'agent') {
+        const prior = agents?.[report.agent];
+        if (!known(report.parent) || (prior && prior.parent !== report.parent)) return p;
+        return updateExecution(p, executionId, {
+          reportedAgents: { ...agents, [report.agent]: report },
+        });
+      }
+      const { source, target, count } = report;
+      if (!known(source) || !known(target) || source === target) return p;
+      const key = `${source}>${target}`;
+      const reportedMessages = { ...execution.reportedMessages };
+      if (count) reportedMessages[key] = { source, target, count };
+      else delete reportedMessages[key];
+      return updateExecution(p, executionId, { reportedMessages });
+    }
     case 'tool.requested': {
       const { toolCallId, executionId, name } = event.payload;
       const call: ToolCallView = {
@@ -929,6 +954,7 @@ function executionCreated(p: RunProjection, event: EventOf<'execution.created'>)
     attemptNo,
     parentExecutionId,
     previousExecutionId: event.payload.previousExecutionId ?? null,
+    ...(event.payload.consultation ? { consultation: event.payload.consultation } : {}),
     ...(event.payload.workspaceRef ? { workspaceRef: event.payload.workspaceRef } : {}),
     ...(event.payload.item ? { item: event.payload.item } : {}),
     ...(event.payload.start ? { start: event.payload.start } : {}),

@@ -1,14 +1,36 @@
+import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
-import { type RunTrace, type TraceCall, useAgentName } from '@corral/react';
-import { Button, cn, focusRing, fontWeights } from '@corral/react/components';
+import {
+  executionViewPresence,
+  observedAgentModels,
+  type RunTrace,
+  type TraceCall,
+  useAgentName,
+  useRunDisplayPast,
+} from '@corral/react';
+import {
+  Button,
+  cn,
+  focusRing,
+  fontWeights,
+  PresenceLabel,
+  useNow,
+} from '@corral/react/components';
 import { ChevronRight, CircleAlert } from '@corral/react/icons';
 import { type CSSProperties, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import {
+  consultationsByCaller,
+  type PreviewQuestion,
+  TraceConsultations,
+} from './TraceConsultations.tsx';
+import { useTraceReducedMotion } from './TraceFlow.tsx';
 import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { useSpanText } from './trace-clock.ts';
 import { traceColors } from './trace-colors.ts';
 
 export function TraceStepLedger({
+  previewQuestion,
   trace,
   projection,
   snapshot,
@@ -18,6 +40,7 @@ export function TraceStepLedger({
   onSelectCall,
 }: {
   trace: RunTrace;
+  previewQuestion: PreviewQuestion;
   projection: RunProjection;
   snapshot: RunSnapshot;
   selectedExecution: string | undefined;
@@ -28,13 +51,23 @@ export function TraceStepLedger({
   const t = useTranslations('RunSummary');
   const verdict = useTranslations('RunVerdict');
   const run = useTranslations('Run');
-  const state = useTranslations('Presence.state');
   const span = useSpanText();
   const callState = useTraceCallState();
   const nameCall = useTraceCallName();
   const nameOf = useAgentName(snapshot);
   const ink = traceColors(projection.executionOrder);
   const heading = useId();
+  const past = useRunDisplayPast();
+  const reduced = useTraceReducedMotion();
+  const following =
+    !past &&
+    !reduced &&
+    !TERMINAL_RUN_STATUSES.has(projection.status) &&
+    projection.status !== 'paused';
+  const now = useNow(1000, following);
+  const horizon = Math.max(trace.endMs, following ? now - trace.originMs : 0);
+  const consultations = consultationsByCaller(trace.steps, projection);
+  const work = trace.steps.filter((step) => step.purpose !== 'advisor');
   const waitName = {
     waiting_children: 'waitChildren',
     waiting_message: 'waitMessage',
@@ -59,12 +92,18 @@ export function TraceStepLedger({
           className="tabular-nums text-muted-foreground"
           style={{ fontVariationSettings: fontWeights.normal }}
         >
-          {trace.steps.length}
+          {work.length}
         </span>
       </h3>
       <ul>
-        {trace.steps.map((step) => {
-          const name = nameOf(step.purpose, projection.executions[step.executionId]?.name);
+        {work.map((step) => {
+          const execution = projection.executions[step.executionId];
+          const name = nameOf(step.purpose, execution?.name);
+          const advice = consultations.get(step.executionId);
+          const models = observedAgentModels(projection, [step.executionId]).map(
+            (model) => model.name,
+          );
+          const elapsed = span((step.finished ? step.endMs : horizon) - step.startMs);
           const chosen = selectedExecution === step.executionId;
           const open =
             expanded[step.executionId] ??
@@ -72,6 +111,7 @@ export function TraceStepLedger({
           const round = projection.round;
           const failed = step.failedCalls > 0 || step.status === 'failed';
           const suffix = [
+            ...models,
             round > 1 ? run('round', { no: round }) : null,
             step.attemptNo > 1 ? run('attempt', { no: step.attemptNo }) : null,
           ]
@@ -81,7 +121,12 @@ export function TraceStepLedger({
             <li
               key={step.executionId}
               data-step-entry={step.executionId}
-              style={{ '--trace-ink': ink.get(step.executionId) } as CSSProperties}
+              style={
+                {
+                  '--trace-ink': ink.get(step.executionId),
+                  marginInlineStart: `min(${step.depth * 1.125}rem, 18%)`,
+                } as CSSProperties
+              }
             >
               <div className="trace-ledger-row" data-selected={chosen || undefined}>
                 <button
@@ -91,55 +136,38 @@ export function TraceStepLedger({
                   aria-pressed={chosen}
                 >
                   <span className="trace-role-sign" aria-hidden="true" />
-                  <span
-                    className="min-w-0 truncate"
-                    style={{ fontVariationSettings: fontWeights.semibold }}
-                    title={step.label || name}
-                  >
-                    {step.label || name}
+                  <span className="grid min-w-0 gap-0.5 py-1">
+                    <span
+                      className="truncate"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                      title={step.label || name}
+                    >
+                      {step.label || name}
+                    </span>
+                    <span className="truncate text-caption text-muted-foreground" title={suffix}>
+                      {[step.label ? name : null, suffix].filter(Boolean).join(' · ')}
+                    </span>
                   </span>
-                  <span
-                    className="min-w-0 truncate text-caption text-muted-foreground"
-                    title={[step.label ? name : null, suffix].filter(Boolean).join(' · ')}
-                  >
-                    {[step.label ? name : null, suffix].filter(Boolean).join(' · ')}
-                  </span>
-                  <span
-                    className={cn(
-                      'ml-auto shrink-0 text-caption tabular-nums',
-                      failed ? 'text-danger' : 'text-muted-foreground',
-                    )}
-                  >
-                    {failed ? (
-                      <>
-                        <CircleAlert aria-hidden="true" className="inline size-3" />{' '}
-                        {step.failedCalls
-                          ? t('failedCalls', { count: step.failedCalls })
-                          : state('failed')}
-                      </>
-                    ) : step.status === 'cancelled' ? (
-                      state('cancelled')
-                    ) : step.finished ? (
-                      span(step.endMs - step.startMs)
+                  <span className="ml-auto grid min-w-0 justify-items-end gap-0.5 text-caption text-muted-foreground">
+                    {execution ? (
+                      <PresenceLabel
+                        presence={executionViewPresence(execution, projection)}
+                        {...(past ? {} : { target: `execution:${step.executionId}` as const })}
+                      />
                     ) : step.status === 'waiting_children' ? (
                       t('waitChildren')
                     ) : step.status === 'waiting_message' ? (
                       t('waitMessage')
-                    ) : (
-                      state(
-                        step.status === 'waiting_approval'
-                          ? 'awaiting_user'
-                          : step.status === 'paused'
-                            ? 'paused'
-                            : step.status === 'queued' || step.status === 'ready'
-                              ? 'starting'
-                              : step.status === 'pausing'
-                                ? 'pausing'
-                                : step.status === 'cancelling'
-                                  ? 'cancelling'
-                                  : 'working',
-                      )
-                    )}
+                    ) : null}
+                    <span className="flex max-w-full items-center gap-1 tabular-nums">
+                      {failed && step.failedCalls ? (
+                        <span className="truncate text-danger">
+                          <CircleAlert aria-hidden="true" className="inline size-3" />{' '}
+                          {t('failedCalls', { count: step.failedCalls })}
+                        </span>
+                      ) : null}
+                      {elapsed}
+                    </span>
                   </span>
                 </button>
                 {(onSelectCall && step.calls.length) ||
@@ -156,6 +184,15 @@ export function TraceStepLedger({
                   </Button>
                 ) : null}
               </div>
+              {advice ? (
+                <TraceConsultations
+                  previewQuestion={previewQuestion}
+                  steps={advice}
+                  projection={projection}
+                  selected={selectedCall?.executionId ?? selectedExecution}
+                  onChoose={onSelectExecution}
+                />
+              ) : null}
               {step.error && step.status === 'failed' ? (
                 <p className="px-3 pb-1 text-caption text-danger wrap-anywhere">{step.error}</p>
               ) : null}

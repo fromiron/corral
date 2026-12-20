@@ -23,7 +23,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
 import { useServices } from '../../services.tsx';
 import { executionPlace } from '../composerIntent.ts';
-import { useSnapshotDetails, useWorkFlowShownBeside } from '../shownRunView.ts';
+import { useOverviewShownBeside, useSnapshotDetails } from '../shownRunView.ts';
 import { currentAgentExecutions, toolRows } from '../widgets/selectors.ts';
 import { type ChatWidgetModel, useChatWidget } from '../widgets/useChatWidgets.tsx';
 import { type TrayPlacement, usePendingTray } from './pendingTrayState.ts';
@@ -360,7 +360,7 @@ export function useActivity({
   const tray = usePendingTray();
   const inConversation = useVisibleLabels(anchor);
   const runId = ownActive?.runId ?? null;
-  const cardsBeside = useWorkFlowShownBeside(runId ?? '');
+  const cardsBeside = useOverviewShownBeside(runId ?? '');
   const store = runId ? runFor(runId) : null;
   const state = useStore(
     store ?? EMPTY_STORE,

@@ -48,6 +48,26 @@ export function currentReview(projection: RunProjection | null, review?: ReviewS
     : undefined;
 }
 
+export function isConversationAnswer(projection: RunProjection, id: string) {
+  const item = projection.artifacts[id];
+  return (
+    item?.name === 'answer' && !item.media && !!projection.output?.artifactVersionIds.includes(id)
+  );
+}
+
+export function conversationResults(projection: RunProjection) {
+  const results = runResults(projection);
+  const final = results.final.filter(
+    (item) => !isConversationAnswer(projection, item.artifactVersionId),
+  );
+  return {
+    ...results,
+    final,
+    defaultId:
+      final[0]?.artifactVersionId ?? results.intermediate[0]?.latest.artifactVersionId ?? null,
+  };
+}
+
 export function runResults(projection: RunProjection, submission?: ReviewSubmission): RunResults {
   const review = currentReview(projection, submission);
   const order = Object.keys(projection.artifacts);

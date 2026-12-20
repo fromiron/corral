@@ -43,6 +43,45 @@ const wrap = (
 
 const snapshot = advisorSnapshot();
 
+function sharedAdvisor() {
+  const p = advisorRunProjection(advisorRunEvents({ asked: false }));
+  const main = p.executions.impl_1!;
+  const worker = {
+    ...main,
+    purpose: 'inspect' as const,
+    name: 'Research',
+    executionId: 'research',
+    taskId: 'task_research',
+    parentExecutionId: 'impl_1',
+  };
+  p.executions.research = worker;
+  p.executionOrder.push(worker.executionId);
+  const advisor = advisorRunProjection().executions.advisor_1!;
+  for (const [index, caller] of [main, worker, main, main].entries()) {
+    const id = `consult_${index}`;
+    const toolCallId = `ask_${index}`;
+    p.executions[id] = {
+      ...advisor,
+      executionId: id,
+      taskId: `task_${id}`,
+      parentExecutionId: caller.executionId,
+      status: index === 2 ? 'active' : index === 3 ? 'failed' : 'succeeded',
+      consultation: { toolCallId, questionRef: `advice_${toolCallId}` },
+    };
+    p.executionOrder.push(id);
+    p.toolCalls[toolCallId] = {
+      executionId: caller.executionId,
+      toolCallId,
+      name: 'ask_advisor',
+      status: 'requested',
+      reason: index === 3 ? 'tool_failed' : null,
+      phase: index === 2 ? 'running' : index === 3 ? 'failed' : 'finished',
+      resultRef: index < 2 ? `result_${toolCallId}` : null,
+    };
+  }
+  return p;
+}
+
 function sentence(event: RunEvent, locale: 'en' | 'ko' = 'en') {
   const projection = advisorRunProjection();
   const nodeLabel = (purpose: string) =>
@@ -72,6 +111,55 @@ const find = <K extends RunEvent['type']>(
 ) => advisorRunEvents().find((event) => event.type === type && test(event)) as RunEvent;
 
 describe('the relation graph', () => {
+  it('does not count a stopped tool as a failed consultation or a delivered answer', () => {
+    const p = sharedAdvisor();
+    const execution = p.executions.consult_3!;
+    const call = p.toolCalls[execution.consultation!.toolCallId]!;
+    execution.status = 'succeeded';
+    call.reason = 'tool_cancelled';
+    expect(
+      buildRunAgentGraph(p).relations.find(
+        (r) => r.kind === 'advice' && r.source === 'task_impl_1',
+      ),
+    ).toMatchObject({
+      count: 3,
+      failedCount: 0,
+      returnedCount: 1,
+    });
+  });
+
+  it('keeps one shared advisor, independent counts per caller and the live consultation visible', () => {
+    const p = sharedAdvisor();
+    const graph = buildRunAgentGraph(p);
+    expect(graph.nodes).toHaveLength(3);
+    expect(graph.nodes.find((n) => n.sessionAdvisor)).toMatchObject({
+      executionIds: ['consult_0', 'consult_1', 'consult_2', 'consult_3'],
+      summary: { status: 'active' },
+    });
+    const advice = graph.relations.filter((r) => r.kind === 'advice');
+    expect(advice).toHaveLength(2);
+    expect(advice[0]).toMatchObject({
+      source: 'task_impl_1',
+      target: 'task_consult_0',
+      count: 3,
+      activeCount: 1,
+      failedCount: 1,
+      returnedCount: 1,
+      executionIds: ['impl_1', 'consult_0', 'consult_2', 'consult_3'],
+    });
+    expect(advice[1]).toMatchObject({
+      source: 'task_research',
+      target: 'task_consult_0',
+      count: 1,
+      activeCount: 0,
+      failedCount: 0,
+      returnedCount: 1,
+    });
+    p.toolCalls.ask_1!.executionId = 'impl_1';
+    expect(
+      buildRunAgentGraph(p).relations.find((r) => r.source === 'task_research')?.returnedCount,
+    ).toBe(0);
+  });
   it('shows a consultation only once the caller asks, linking caller to advisor', () => {
     const quiet = advisorRunProjection(advisorRunEvents({ asked: false }));
     const before = buildRunAgentGraph(quiet);

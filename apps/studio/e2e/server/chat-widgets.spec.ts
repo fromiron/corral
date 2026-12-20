@@ -1,7 +1,14 @@
 import type { RunEvent } from '@corral/contracts';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { activityBar, activityLine, closePanel, openPanelTab, requestBox } from '../workbench.ts';
+import {
+  activityBar,
+  activityLine,
+  closePanel,
+  openPanelTab,
+  openTextSearch,
+  requestBox,
+} from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
 // Deterministic provider responses exercise the production adapter, Coordinator,
@@ -418,9 +425,12 @@ test('a newer result leaves the earlier result open and preserves the draft', as
   const earlierResultId = earlier.projection.output?.artifactVersionIds[0];
   if (!earlierResultId) throw new Error('The first completed run must have a final result');
   const openEarlier = async () => {
-    await openPanelTab(page, 'Trace', { run: 1 });
-    if (!(await page.getByTestId('result-body').isVisible()))
-      await page.getByRole('button', { name: 'answer v1', exact: true }).click();
+    const hits = await openTextSearch(page, 'Earlier result');
+    await hits.getByRole('switch', { name: 'Include private messages and results' }).check();
+    const earlierLink = hits
+      .getByRole('link')
+      .and(hits.locator(`[href*="result=${earlierResultId}"]`));
+    await earlierLink.click();
   };
   const earlierBody = corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId);
   expect(earlierBody).toContain('Earlier result.');

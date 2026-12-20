@@ -168,6 +168,7 @@ type Draft<T extends RunEventType, P = EventPayload<T>> = {
   payload: P;
 };
 export type ExternalDraft =
+  | Draft<'external.collaboration_reported'>
   | Draft<'tool.requested'>
   | Draft<'effect.admitted'>
   | Draft<'tool.started'>
@@ -232,6 +233,7 @@ type ExternalHost = Pick<AgentHost, 'startExternalTerminal'> &
       | 'answerExternalPermission'
       | 'askExternalQuestion'
       | 'reportExternalPlan'
+      | 'reportExternalCollaboration'
       | 'reportExternalTool'
       | 'beforeExternalPrompt'
     >
@@ -352,6 +354,17 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
         }
       : {}),
     reportExternalTool: async (update) => report(update),
+    reportExternalCollaboration: async (report) => {
+      if (!port.owned() || !port.activePrompt()) return;
+      port.commit([
+        {
+          type: 'external.collaboration_reported',
+          actor: port.agent,
+          executionId,
+          payload: { executionId, report },
+        },
+      ]);
+    },
     reportExternalPlan: async (id, items) => {
       if (port.owned() && port.activePrompt() === id) port.reportPlan(items);
     },

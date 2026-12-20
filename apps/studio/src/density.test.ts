@@ -87,6 +87,8 @@ const panels: Record<string, string[]> = {
   runs: [
     'apps/studio/src/pages/run/RunPage.tsx',
     'apps/studio/src/workbench/RunSummary.tsx',
+    'apps/studio/src/workbench/TraceConsultations.tsx',
+    'apps/studio/src/workbench/ConsultationDetail.tsx',
     'apps/studio/src/workbench/RunTaskTimeline.tsx',
     'apps/studio/src/workbench/RunTimeChart.tsx',
     'apps/studio/src/workbench/RunStatusCards.tsx',

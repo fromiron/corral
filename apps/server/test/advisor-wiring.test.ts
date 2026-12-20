@@ -102,12 +102,26 @@ it('returns the requested consultation to the caller without an inbox item or a 
   await reviewing.wait();
   const active = server.coordinator.getSnapshot(runId).projection;
   expect(Object.values(active.executions).filter((e) => e.purpose === 'advisor')).toHaveLength(1);
+  const link = Object.values(active.executions).find((e) => e.purpose === 'advisor')?.consultation;
+  expect(link).toBeDefined();
+  const localBody = async (ref: string) => {
+    const response = await call(`${server.url}/api/v1/runs/${runId}/artifact-versions/${ref}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toMatch(/no-store/);
+    return response.json();
+  };
+  expect(await localBody(link!.questionRef)).toEqual({ text: 'Where was the figure?' });
+  expect(active.toolCalls[link!.toolCallId]?.resultRef).toBeFalsy();
   release.open();
   await vi.waitFor(() =>
     expect(server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
   );
   expect(result).toMatchObject({ ok: true, result: { answer: 'Check page 4 for the figure.' } });
   const p = server.coordinator.getSnapshot(runId).projection;
+  expect(await localBody(link!.questionRef)).toEqual({ text: 'Where was the figure?' });
+  expect(await localBody(p.toolCalls[link!.toolCallId]!.resultRef!)).toEqual({
+    text: 'Check page 4 for the figure.',
+  });
   expect(p.output?.artifactVersionIds).toHaveLength(1);
   expect(server.coordinator.getArtifactText(runId, p.output!.artifactVersionIds[0]!)).toBe(
     'The figure is on page four.',

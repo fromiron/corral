@@ -2,7 +2,7 @@ import { ApiError } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunSummary, type WorkSession } from '@corral/core';
-import { runResults } from '@corral/react';
+import { conversationResults } from '@corral/react';
 import {
   Button,
   Menu,
@@ -245,18 +245,11 @@ export function ArtifactsPanel({
         });
         if (!live) return;
         if (!snapshot) continue;
-        const results = runResults(snapshot.projection);
+        const results = conversationResults(snapshot.projection);
         for (const artifact of [
           ...results.final,
           ...results.intermediate.map((group) => group.latest),
         ]) {
-          if (
-            artifact.name === 'answer' &&
-            !artifact.media &&
-            results.kind === 'final' &&
-            results.final.includes(artifact)
-          )
-            continue;
           found.push({
             runId,
             id: artifact.artifactVersionId,

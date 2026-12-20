@@ -16,7 +16,7 @@ import {
   panelTabNamed,
   requestBox,
 } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, type Harness, test } from './harness.ts';
 
 // The Results view against the local server.
 
@@ -114,16 +114,9 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(callDetail).toHaveAttribute('data-trace-call-detail', callId);
   await page.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(firstFailure).toBeFocused();
-  await page.getByRole('tab', { name: 'Tasks and relationships', exact: true }).click();
   await page
-    .getByTestId('run-monitor')
-    .getByRole('tablist', { name: 'Tasks and relationships', exact: true })
-    .getByRole('tab', { name: 'Executions', exact: true })
-    .click();
-  await page
-    .getByTestId('run-work-flow')
-    .getByRole('button', { name: new RegExp(` · ${failed.executionId}`) })
-    .first()
+    .getByTestId('trace-ledger')
+    .locator(`[data-step-entry="${failed.executionId}"] > .trace-ledger-row > .trace-ledger-main`)
     .click();
   await expect(page).toHaveURL(new RegExp(`execution=${failed.executionId}`));
   const failure = page.getByTestId(`failed-step-${failed.toolCallId}`);
@@ -291,7 +284,7 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   expect(corral.errors).toEqual([]);
 });
 
-async function finishedRun(page: Page, corral: { open(path?: string): Promise<void> }) {
+async function finishedRun(page: Page, corral: Harness) {
   const runId = await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
@@ -323,16 +316,18 @@ async function finishedRun(page: Page, corral: { open(path?: string): Promise<vo
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
   await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
-  await openResult(page);
+  const selected =
+    corral.server.coordinator.getSnapshot(runId).projection.output?.artifactVersionIds[0];
+  if (!selected) throw new Error('Missing final version');
+  return { runId, selected };
 }
 
-test('the Results view opens its result, and a reload keeps the chosen version', async ({
-  page,
-  corral,
-}) => {
+test('an explicit result link opens its exact version through reload', async ({ page, corral }) => {
   await corral.open('/');
-  await finishedRun(page, corral);
-  await expect(page).toHaveURL(/result=artv_/);
+  const { runId, selected } = await finishedRun(page, corral);
+  await expect(page.getByRole('tab', { name: 'Results', exact: true })).toHaveCount(0);
+  await corral.open(`/runs/${runId}?result=${selected}`);
+  await expect(page).toHaveURL(new RegExp(`result=${selected}`));
   const selectedVersion = new URL(page.url()).searchParams.get('result');
   await expect(page.getByTestId('run-document')).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
@@ -365,6 +360,7 @@ test.describe('an HTML result', () => {
       window.addEventListener('message', (event) => seen.push(event.data));
     });
     await finishedRun(page, corral);
+    await openResult(page, /document\.html/);
     const frame = page.locator('iframe[title^="Preview of"]');
     await expect(frame).toHaveAttribute('sandbox', '');
     await expect(frame).toHaveAttribute('src', /\/artifact-versions\/[^/]+\/preview$/);
@@ -382,6 +378,9 @@ test.describe('an HTML result', () => {
     await page.getByRole('tab', { name: 'Source', exact: true }).click();
     await expect(page.getByTestId('result-body').locator('pre')).toContainText('<script>');
     expect(await page.evaluate(() => document.body.dataset.ran)).toBeUndefined();
+    const saved = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    expect((await saved).suggestedFilename()).toBe('document-v1.html');
     // The harness fails the test if the tracker image was requested.
   });
 });

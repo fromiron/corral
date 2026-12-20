@@ -1,3 +1,4 @@
+import { isHtmlDocument } from '@corral/contracts';
 import {
   createContext,
   lazy,
@@ -238,7 +239,7 @@ export function SafeMarkdown({
     () => (proseOnly || highlight ? null : answerParts(text)),
     [text, proseOnly, highlight],
   );
-  if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
+  if (isHtmlDocument(text)) {
     return (
       <div className="typeset typeset-compact min-w-0 max-w-full">
         <CodeBlock>

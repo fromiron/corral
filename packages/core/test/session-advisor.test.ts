@@ -262,6 +262,14 @@ describe('on-demand consultation', () => {
       expect(starts[0]?.conversation).toBeUndefined();
       const parent = advisors(c)[0]?.parentExecutionId;
       expect(parent && c.projection().executions[parent]?.purpose).toBe(purpose);
+      const link = advisors(c)[0]?.consultation;
+      expect(link?.toolCallId).toBe(replies[0]?.toolCallId);
+      expect(c.projection().toolCalls[link!.toolCallId]).toMatchObject({
+        name: 'ask_advisor',
+        executionId: parent,
+        resultRef: expect.any(String),
+      });
+      expect(JSON.stringify(c.store.readEvents(c.runId, 0))).not.toContain(question);
       expect(c.projection().status).toBe('succeeded');
       expect(c.permits.flat()).toEqual([]);
       const final = c.projection().output?.artifactVersionIds ?? [];
@@ -288,6 +296,35 @@ describe('on-demand consultation', () => {
       expect(c.projection().status).toBe('succeeded');
     },
   );
+  it('keeps both investigation slots after advice and refuses a third investigation', async () => {
+    const outcomes: ToolOutcome[] = [];
+    const c = await conversation({
+      act: async (input, host) => {
+        if (input.purpose !== 'main') return;
+        outcomes.push(await ask(host));
+        const spawn = (titles: string[]) =>
+          host.invokeTool({
+            name: 'spawn_subagents',
+            args: { tasks: titles.map((title) => ({ title, brief: `Check ${title}.` })) },
+          });
+        const pair = await spawn(['Timeout', 'Retries']);
+        outcomes.push(pair);
+        if (!pair.ok) return;
+        await host.invokeTool({ name: 'await_tasks', args: { taskIds: pair.result.taskIds } });
+        outcomes.push(await spawn(['Backoff']));
+      },
+    });
+    await c.ended();
+    expect(outcomes).toMatchObject([
+      { ok: true },
+      { ok: true },
+      { ok: false, error: { code: 'LIMIT_REACHED' } },
+    ]);
+    expect(advisors(c)).toHaveLength(1);
+    expect(
+      Object.values(c.projection().executions).filter((e) => e.purpose === 'inspect'),
+    ).toHaveLength(2);
+  });
   it('reports a failed consultation once and lets the assistant finish', async () => {
     const replies: ToolOutcome[] = [];
     const c = await conversation({

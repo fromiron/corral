@@ -1,5 +1,12 @@
 import type { RunAgentGraph } from './agent-graph.ts';
-import { type AgentGraphRoute, routePoints, type StageRect } from './agent-graph-routes.ts';
+import {
+  type AgentGraphRoute,
+  GENERATION,
+  routePoints,
+  type StageRect,
+  TILE,
+} from './agent-graph-routes.ts';
+import { reportedPositions } from './reported-graph.ts';
 
 export interface AgentGraphPosition {
   x: number;
@@ -9,40 +16,26 @@ export interface AgentGraphPosition {
 type Point = AgentGraphPosition;
 
 /**
- * What an AgentGraphNode covers around its mark's centre: a 160px column with the mark in a 56px
- * box and, under it, the label block (name, model, state, execution count).
- */
-export const TILE = { halfWidth: 80, markHalf: 28, labelTop: 32, labelBottom: 110 } as const;
-
-/**
  * The stage's pitch. A column is a tile plus the channel edges run in; a row is a tile plus the
  * gap that keeps the next row's marks clear of this row's labels. Agents also sit on half
  * columns, so one that works with two neighbours can stand between them a row away.
  */
-export const PITCH = { x: 200, y: 180 } as const;
+export const PITCH = { x: 400, y: 200 } as const;
 
 /** The stage's landscape shape; placement prefers arrangements that fit it large. */
 const ASPECT = 1.6;
 /** Tiles keep at least this much air between them. */
 const GAP = 20;
-/** A line this close to an agent's centre and running straight down is its stem. */
+/** A lead’s vertical trunk needs clearance alongside its card. */
 const STEM = 14;
 /** How many rows further out placement looks for a place that keeps lines off other agents. */
 const WIDEN_LIMIT = 4;
 
-/**
- * What a placement costs. Lines through another agent's mark or label, or sideways through an
- * agent's own label, are what the layout exists to avoid; a stem down behind an agent's own
- * label reads as a line from the tile's edge and costs almost nothing.
- */
 const COST = {
-  mark: 100,
-  label: 100,
-  ownLabel: 60,
+  card: 100,
   overlap: 40,
   sharedOverlap: 8,
   crossing: 3,
-  stem: 0.25,
   area: 1,
   distance: 1,
   flow: 0.1,
@@ -50,32 +43,21 @@ const COST = {
   trunk: 5,
 } as const;
 
-/**
- * How far around an agent's centre a line can cost something: its mark grown by 6 and its label
- * grown by 4, plus a pixel so rounding never hides a touch.
- */
 const REACH = {
-  x: TILE.halfWidth + 4 + 1,
-  up: TILE.markHalf + 6 + 1,
-  down: TILE.labelBottom + 4 + 1,
+  x: TILE.halfWidth + 5,
+  up: TILE.halfHeight + 5,
+  down: TILE.halfHeight + 5,
 } as const;
 /** Lines further apart than this neither run along each other nor cross. */
 const ALONG = 6;
 /** Level stretches are filed by bands this tall; one along another lies within 5px of it. */
 const BAND = 8;
 
-export const markRect = (at: Point): StageRect => ({
-  x0: at.x - TILE.markHalf,
-  x1: at.x + TILE.markHalf,
-  y0: at.y - TILE.markHalf,
-  y1: at.y + TILE.markHalf,
-});
-
-export const labelRect = (at: Point): StageRect => ({
+export const cardRect = (at: Point): StageRect => ({
   x0: at.x - TILE.halfWidth,
   x1: at.x + TILE.halfWidth,
-  y0: at.y + TILE.labelTop,
-  y1: at.y + TILE.labelBottom,
+  y0: at.y - TILE.halfHeight,
+  y1: at.y + TILE.halfHeight,
 });
 
 /** Whether the stretch from `a` to `b` passes through the box (Liang–Barsky clipping). */
@@ -110,23 +92,10 @@ export function crossesRect(a: Point, b: Point, rect: StageRect): boolean {
 
 /** What one stretch of a line costs where it passes the agent standing at `at`. */
 function stretchTrouble(a: Point, b: Point, at: Point, own: boolean): number {
-  if (own) {
-    const x0 = at.x - TILE.halfWidth;
-    const x1 = at.x + TILE.halfWidth;
-    if (!crossesBox(a, b, x0, at.y + TILE.labelTop, x1, at.y + TILE.labelBottom)) return 0;
-    const stem = Math.abs(a.x - b.x) < 0.5 && Math.abs(a.x - at.x) <= STEM;
-    return stem ? COST.stem : COST.ownLabel;
-  }
-  let cost = 0;
-  const m0 = at.x - TILE.markHalf - 6;
-  const m1 = at.x + TILE.markHalf + 6;
-  if (crossesBox(a, b, m0, at.y - TILE.markHalf - 6, m1, at.y + TILE.markHalf + 6))
-    cost += COST.mark;
-  const l0 = at.x - TILE.halfWidth - 4;
-  const l1 = at.x + TILE.halfWidth + 4;
-  if (crossesBox(a, b, l0, at.y + TILE.labelTop - 4, l1, at.y + TILE.labelBottom + 4))
-    cost += COST.label;
-  return cost;
+  if (own) return 0;
+  const x = TILE.halfWidth + 4;
+  const y = TILE.halfHeight + 4;
+  return crossesBox(a, b, at.x - x, at.y - y, at.x + x, at.y + y) ? COST.card : 0;
 }
 
 interface Pair {
@@ -294,13 +263,13 @@ interface Box {
 function areaOf({ minX, maxX, minY, maxY }: Box): number {
   if (minX > maxX) return 0;
   const width = maxX - minX + TILE.halfWidth * 2;
-  const height = maxY - minY + TILE.markHalf + TILE.labelBottom;
+  const height = maxY - minY + TILE.halfHeight * 2;
   return Math.max(width / ASPECT, height) / PITCH.y;
 }
 
 const tilesClear = (a: Point, b: Point) =>
   Math.abs(a.x - b.x) >= TILE.halfWidth * 2 + GAP ||
-  Math.abs(a.y - b.y) >= TILE.markHalf + TILE.labelBottom + GAP;
+  Math.abs(a.y - b.y) >= TILE.halfHeight * 2 + GAP;
 
 /** An agent nobody has worked with yet stands a full step away from the others. */
 const standsApart = (a: Point, b: Point) =>
@@ -740,7 +709,7 @@ class Stage {
     const nearest = this.evaluations >= this.limits.exact;
     // With no line to draw and none drawn, any free place will do: the last one looked at.
     const unweighed = !own.length && !this.routes.length;
-    // Look further out while every nearby place would draw a line over a mark or a label.
+    // Look further out while every nearby place would draw a line over a card.
     const apart = !anchors.length;
     const half = PITCH.x / 2;
     type Choice = NonNullable<ReturnType<typeof weigh>> & { look: number; order: number };
@@ -777,7 +746,7 @@ class Stage {
         for (const { cell, floor, order } of fresh) {
           if (this.spent) break;
           // Past the exact share, the nearest few are weighed and then the first clear one wins.
-          if (nearest && weighed >= NEAREST.least && best && best.trouble < COST.ownLabel) break;
+          if (nearest && weighed >= NEAREST.least && best && best.trouble < COST.card) break;
           if (nearest && weighed >= NEAREST.most) break;
           const bound = best?.cost ?? Number.POSITIVE_INFINITY;
           if (floor > bound) break;
@@ -795,7 +764,7 @@ class Stage {
           best = { cell, cost: floor, trouble: 0, routes: linesFrom(cell), look, order };
         }
       }
-      if (best && (best.trouble < COST.ownLabel || look >= WIDEN_LIMIT || this.spent)) break;
+      if (best && (best.trouble < COST.card || look >= WIDEN_LIMIT || this.spent)) break;
     }
     const chosen = best as Choice;
     this.put(id, chosen.cell);
@@ -843,9 +812,9 @@ const SEARCH_LIMIT = 36;
 const WORK = { search: 16_000, exact: 40_000, limit: 100_000 } as const;
 /**
  * Once past `WORK.exact`, a look weighs its places nearest first: at least `least`, then until
- * one draws no line over a mark or a label, and never more than `most`.
+ * one draws no line over a card, and never more than `most`.
  */
-const NEAREST = { least: 32, most: 128 } as const;
+const NEAREST = { least: 32, most: 256 } as const;
 
 /** The work one layout took, for tests that bound it. */
 export interface LayoutWork {
@@ -855,18 +824,52 @@ export interface LayoutWork {
   limit?: number;
 }
 
+export function workBranches(graph: RunAgentGraph) {
+  const lead = graph.nodes.find((node) => node.lead);
+  if (!lead) return false;
+  const workers = graph.nodes.filter((n) => !n.lead && !n.sessionAdvisor);
+  if (workers.length > 2 || graph.nodes.some((n) => n.lead && n !== lead)) return false;
+  const delegated = new Set<string>();
+  for (const relation of graph.relations) {
+    if (relation.kind === 'advice') continue;
+    if (relation.source !== lead.id && relation.target !== lead.id) return false;
+    if (relation.kind === 'delegate' && relation.source === lead.id) delegated.add(relation.target);
+  }
+  return workers.every((worker) => delegated.has(worker.id));
+}
+
 /**
  * Places each observed agent so that no tile touches another and, wherever an arrangement
- * allows it, no line runs over a mark or a label. Agents that work together stand together.
- * A first arrangement is the best of a few placement orders; agents already placed never move,
- * so a live run only gains agents. The work is bounded (see `WORK`), so a large run lays out
- * in time and always the same way.
+ * allows it, no line runs over a card. Agents that work together stand together.
+ * Shared consultations and reported families follow generations. More general relationships
+ * keep existing positions and a bounded search (see `WORK`).
  */
 export function layoutRunAgents(
   graph: RunAgentGraph,
   previous: ReadonlyMap<string, AgentGraphPosition> = new Map(),
   work?: LayoutWork,
 ): Map<string, AgentGraphPosition> {
+  if (graph.relations.some((edge) => edge.kind === 'spawn')) return reportedPositions(graph);
+  const advisor = graph.nodes.find((node) => node.sessionAdvisor);
+  if (advisor || workBranches(graph)) {
+    const placed = new Map<string, Point>();
+    const work = graph.nodes.filter((n) => !n.sessionAdvisor);
+    const lead = work.find((n) => n.lead) ?? work[0];
+    if (lead) placed.set(lead.id, { x: 0, y: 0 });
+    const branches = work.filter((node) => node !== lead);
+    const { row: depth, column } = GENERATION;
+    const directAdvice =
+      advisor && graph.relations.some((edge) => edge.kind === 'advice' && edge.source === lead?.id);
+    for (const [index, node] of branches.entries()) {
+      const x =
+        branches.length === 1 && !directAdvice
+          ? 0
+          : (index % 2 ? 1 : -1) * (column / 2 + Math.floor(index / 2) * column);
+      placed.set(node.id, { x, y: depth });
+    }
+    if (advisor) placed.set(advisor.id, { x: 0, y: branches.length ? depth * 2 : depth });
+    return placed;
+  }
   const limit = Math.min(work?.limit ?? WORK.limit, WORK.limit);
   let used = 0;
   const arrange = (strategy: Strategy, limits: Limits) => {

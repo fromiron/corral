@@ -2,6 +2,9 @@ import type { AgentGraphPosition } from './agent-graph-layout.ts';
 
 type Point = AgentGraphPosition;
 
+export const TILE = { halfWidth: 172, halfHeight: 68 } as const;
+export const GENERATION = { column: 488, row: 244 } as const;
+
 export interface AgentGraphRoute {
   /** SVG path drawn from source to target, so a flowing dash runs in the relation's direction. */
   d: string;
@@ -179,18 +182,19 @@ function elbow(lead: Point, other: Point, towardLead: boolean, inner: boolean): 
 }
 
 const loopPoints = (at: Point): Point[] => [
-  { x: at.x + 10, y: at.y - 20 },
-  { x: at.x + 46, y: at.y - 58 },
-  { x: at.x, y: at.y - 24 },
+  { x: at.x - 18, y: at.y - TILE.halfHeight },
+  { x: at.x, y: at.y - TILE.halfHeight - 32 },
+  { x: at.x + 18, y: at.y - TILE.halfHeight },
 ];
 
-/** A loop above and right of an agent, for relations between its own executions. */
 function loop(at: Point): AgentGraphRoute {
+  const x = at.x;
+  const y = at.y - TILE.halfHeight;
   return {
-    d: `M${f(at.x + 10)} ${f(at.y - 20)}C${f(at.x + 70)} ${f(at.y - 40)} ${f(at.x + 40)} ${f(at.y - 90)} ${f(at.x)} ${f(at.y - 24)}`,
+    d: `M${x - 18} ${y}C${x - 36} ${y - 43} ${x + 36} ${y - 43} ${x + 18} ${y}`,
     points: loopPoints(at),
-    label: { x: at.x + 46, y: at.y - 58 },
-    angle: 180,
+    label: { x, y: y - 32 },
+    angle: 0,
   };
 }
 
@@ -248,4 +252,47 @@ export function routeRelation(request: RouteRequest): AgentGraphRoute {
   if (shape.kind === 'loop') return loop(shape.at);
   if (shape.kind === 'elbow') return elbow(shape.lead, shape.other, shape.towardLead, shape.inner);
   return straight(shape.from, shape.to, shape.side, shape.flip);
+}
+
+export function taskBranch(
+  lead: Point,
+  worker: Point,
+  returning: boolean,
+  paired: boolean,
+): AgentGraphRoute {
+  const shift = paired ? (returning ? 6 : -6) : 0;
+  const upper = { x: lead.x + shift, y: lead.y + TILE.halfHeight };
+  const lower = { x: worker.x + shift, y: worker.y - TILE.halfHeight };
+  const a = returning ? lower : upper;
+  const b = returning ? upper : lower;
+  const h = b.y - a.y;
+  const dx = b.x - a.x;
+  const lane = (returning ? -1 : 1) * Math.sign(worker.x - lead.x || 1);
+  const bulge = paired ? 7 * lane : 0;
+  const c = { x: a.x, y: a.y + h * 0.62 + bulge };
+  const d = { x: b.x, y: b.y - h * 0.62 + bulge };
+  const point = (t: number) => {
+    const u = 1 - t;
+    return {
+      x: a.x + dx * t * t * (3 - 2 * t),
+      y: u * u * u * a.y + 3 * u * u * t * c.y + 3 * u * t * t * d.y + t * t * t * b.y,
+    };
+  };
+  const fraction = 0.83;
+  const prev = point(fraction - 0.01);
+  const label = point(fraction);
+  return {
+    d: `M${a.x} ${a.y}C${c.x} ${c.y} ${d.x} ${d.y} ${b.x} ${b.y}`,
+    points: [a, point(0.25), point(0.5), point(0.75), b],
+    angle: (Math.atan2(label.y - prev.y, label.x - prev.x) * 180) / Math.PI,
+    label,
+  };
+}
+
+export function consultationRoute(from: Point, to: Point) {
+  return {
+    question: taskBranch(from, to, false, true),
+    reply: taskBranch(from, to, true, true),
+    center: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+  };
 }

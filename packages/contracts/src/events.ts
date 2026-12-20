@@ -174,6 +174,7 @@ export const ExecutionCreated = event(
     executionId: Identifier,
     parentExecutionId: Identifier.nullable(),
     previousExecutionId: Identifier.optional(),
+    consultation: z.strictObject({ toolCallId: Identifier, questionRef: Identifier }).optional(),
     item: ItemRef.optional(),
     purpose: ExecutionPurpose,
     name: z.string().min(1),
@@ -655,6 +656,21 @@ export const ExternalToolKind = z.enum([
   'other',
 ]);
 export type ExternalToolKind = z.infer<typeof ExternalToolKind>;
+export const ExternalCollaboration = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('agent'),
+    agent: z.int().positive(),
+    parent: Count,
+    origin: z.enum(['agent', 'skill']),
+    state: z.enum(['unknown', 'running', 'waiting', 'idle', 'completed', 'cancelled', 'failed']),
+  }),
+  z.strictObject({ kind: z.literal('message'), source: Count, target: Count, count: Count }),
+]);
+export type ExternalCollaboration = z.infer<typeof ExternalCollaboration>;
+export const ExternalCollaborationReported = event(
+  'external.collaboration_reported',
+  z.strictObject({ executionId: Identifier, report: ExternalCollaboration }),
+);
 export const ExternalPermissionBasis = z.enum(['rule', 'mode', 'person']);
 export type ExternalPermissionBasis = z.infer<typeof ExternalPermissionBasis>;
 export const ExternalPermissionOutcome = z.enum([
@@ -945,6 +961,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   ToolStarted,
   ToolFinished,
   ExternalPermissionAnswered,
+  ExternalCollaborationReported,
   ModelRequestPrepared,
   ModelFinished,
   ModelUsageReconciled,

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { sessionAdvisor } from '../flow/advisor-session.ts';
 import { openExecutionTrace, runGraphNode } from '../run-fixtures.ts';
 import {
   lastRunSucceeded,
@@ -22,14 +23,9 @@ test.describe('recorded investigations', () => {
     await requestBox(page).press('Enter');
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20000 });
     await openExecutionTrace(page);
-    // A run opens on its work flow; these cases are about the graph, one view over.
-    const views = page.getByRole('tablist', { name: 'Tasks and relationships', exact: true });
-    await expect(views.getByRole('tab', { name: 'Executions', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect(page.getByTestId('run-work-flow')).toBeVisible();
-    await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+    const views = page.getByRole('tablist', { name: 'Run views', exact: true });
+    await expect(page.getByTestId('trace-ledger')).toBeVisible();
+    await views.getByRole('tab', { name: 'Relationships', exact: true }).click();
     await expect(graph(page)).toBeVisible();
     await expect(page.getByTestId('run-side')).toBeHidden();
   }
@@ -89,6 +85,9 @@ test.describe('recorded investigations', () => {
     const list = page.getByRole('region', { name: 'Assistant executions' });
     await expect(list.getByRole('listitem')).toHaveCount(1);
     const attempt = list.getByRole('listitem').first();
+    await expect(attempt).not.toContainText('answer v1');
+    await expect(attempt).toContainText(/\d+ simulated model requests?/);
+    await expect(attempt).toContainText(/\d+ tool calls?/);
     const executionId = await attempt.getAttribute('data-execution-id');
     expect(executionId).toBeTruthy();
     const attemptDetails = attempt.getByRole('button', { name: 'Details', exact: true });
@@ -111,22 +110,16 @@ test.describe('recorded investigations', () => {
     await expect(side.getByRole('button', { name: 'Give instruction', exact: true })).toHaveCount(
       0,
     );
-    await monitor.getByRole('tab', { name: 'Executions', exact: true }).click();
-    // The work flow card of the chosen execution is marked as the current one.
-    const activity = page.getByTestId('run-work-flow');
+    await monitor.getByRole('tab', { name: 'Overview', exact: true }).click();
+    const activity = page.getByTestId('trace-ledger');
     await expect(
-      activity
-        .locator('li[aria-current="true"]')
-        .locator(`[data-execution-id="${executionId}"]`)
-        .first(),
-    ).toBeVisible();
-
-    // Workflow and graph are alternative views of the same explicit execution selection.
+      activity.locator(`[data-step-entry="${executionId}"] .trace-ledger-main`),
+    ).toHaveAttribute('aria-pressed', 'true');
     await activity
       .getByRole('button', { name: /^(?:Investigator|Sources for part 1)/ })
       .first()
       .click();
-    await monitor.getByRole('tab', { name: 'Graph', exact: true }).click();
+    await monitor.getByRole('tab', { name: 'Relationships', exact: true }).click();
     await expect(runGraphNode(page, /^Sources for part 1 ·/).getByRole('button')).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -203,7 +196,7 @@ test.describe('recorded investigations', () => {
 
     await writer.click();
     await expect(list).toBeVisible();
-    await page.getByRole('tab', { name: 'Graph', exact: true }).click();
+    await page.getByRole('tab', { name: 'Relationships', exact: true }).click();
     await expect(list).toBeHidden();
     await expect(viewport).toHaveAttribute('style', preferred ?? '');
 
@@ -407,5 +400,148 @@ test.describe('ongoing investigations', () => {
     const after = await measure();
     expect(after[0]?.overflows).toBe(false);
     expect(after[0]?.actions).toEqual(before[0]?.actions);
+  });
+});
+
+test.describe('shared advisor', () => {
+  const investigate = Promise.withResolvers<void>();
+  const replies = Promise.withResolvers<void>();
+  test.use({
+    investigations: false,
+    viewport: { width: 1440, height: 900 },
+    agentReply: {
+      reply: (_turn, input) =>
+        input.purpose === 'advisor'
+          ? `Check ${input.inputs[0]?.text}`
+          : 'Checked the shipping rules.',
+      script: async (input, host) => {
+        if (input.purpose === 'advisor') return null;
+        if (input.purpose === 'main') {
+          for (const question of ['Minimum order', 'Currency', 'Refunds']) {
+            const result = await host.invokeTool({ name: 'ask_advisor', args: { question } });
+            if (!result.ok) throw new Error(result.error.code);
+          }
+          await investigate.promise;
+          const spawned = await host.invokeTool({
+            name: 'spawn_subagents',
+            args: {
+              tasks: [
+                { title: 'Shipping rates', brief: 'Read the regional rates' },
+                { title: 'Exemptions', brief: 'Read the exceptions' },
+              ],
+            },
+          });
+          if (!spawned.ok) throw new Error(spawned.error.code);
+          await host.invokeTool({ name: 'await_tasks', args: { taskIds: spawned.result.taskIds } });
+        } else if (input.purpose === 'inspect' && input.assignment.kind === 'delegated') {
+          await host.invokeTool({
+            name: 'ask_advisor',
+            args: { question: input.assignment.brief },
+          });
+        }
+        return null;
+      },
+      beforeReply: async (_turn, input) => {
+        if (input.purpose === 'advisor' && input.depth > 1) await replies.promise;
+      },
+    },
+  });
+  test.afterEach(() => {
+    investigate.resolve();
+    replies.resolve();
+  });
+  test('groups three questions, fits late investigators and opens exactly the selected reply after reload', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    await newConversation(page);
+    const sessionId = new URL(page.url()).pathname.split('/').at(-1);
+    if (!sessionId) throw new Error('Missing conversation ID');
+    await sessionAdvisor(page, sessionId, 'model-b');
+    await page.reload();
+    await requestBox(page).fill('Check the shipping policy.');
+    await requestBox(page).press('Enter');
+    await openExecutionTrace(page);
+    const ledger = page.getByTestId('trace-ledger');
+    await expect(ledger.locator('[data-step-entry]')).toHaveCount(1);
+    await expect(ledger.getByRole('button', { name: '3 consultations' })).toBeVisible();
+    const views = page.getByRole('tablist', { name: 'Run views' });
+    const relations = views.getByRole('tab', { name: 'Relationships' });
+    await relations.click();
+    const graph = page.getByRole('group', { name: 'Run graph' });
+    const nodes = graph.locator('[data-agent-id]');
+    const edges = graph.locator('[data-consult-caller]');
+    await expect(nodes).toHaveCount(2);
+    await expect(edges).toHaveCount(1);
+    const main = graph.getByRole('button', { name: /Assistant.*3 consultations/ });
+    await main.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog').locator('[data-consultation]')).toHaveCount(3);
+    await page.keyboard.press('Escape');
+    await expect(main).toBeFocused();
+    investigate.resolve();
+    await expect(nodes).toHaveCount(4);
+    await expect(edges).toHaveCount(3);
+    await expect(graph.locator('[data-advice-question]')).toHaveCount(3);
+    await expect(graph.locator('[data-advice-return]')).toHaveCount(1);
+    const pane = graph.locator('[data-graph-pane]');
+    await expect
+      .poll(() =>
+        pane.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          return [...element.querySelectorAll('[data-agent-id] [data-run-status]')].every(
+            (node) => {
+              const r = node.getBoundingClientRect();
+              return (
+                r.left >= bounds.left &&
+                r.right <= bounds.right &&
+                r.top >= bounds.top &&
+                r.bottom <= bounds.bottom
+              );
+            },
+          );
+        }),
+      )
+      .toBe(true);
+    replies.resolve();
+    await expect(graph.locator('[data-advice-return]')).toHaveCount(3);
+    await expect(graph.locator('.flow-dash')).toHaveCount(0);
+    await page.reload();
+    await relations.click();
+    await main.click();
+    const consults = page.getByRole('dialog').locator('[data-consultation]');
+    await expect(consults).toHaveCount(3);
+    await consults.nth(1).click();
+    const selected = page.locator('[data-consultation-detail]');
+    await expect(selected).toContainText('Currency');
+    await expect(selected).toContainText('Check Currency');
+    await expect(selected).not.toContainText('Refunds');
+    const side = page.getByTestId('run-side');
+    await expect(side.getByText('Consultation 2', { exact: true })).toBeVisible();
+    const close = page.getByRole('button', { name: 'Close details', exact: true });
+    await close.click();
+    await runGraphNode(page, /^Advisor ·/)
+      .getByRole('button')
+      .click();
+    await page.getByRole('button', { name: /All consultations/ }).click();
+    const all = side.locator('[data-consultation]');
+    await expect(all).toHaveCount(5);
+    await expect(all.filter({ hasText: 'Exemptions' })).toContainText('Consultation 1');
+    await close.click();
+    const list = graph.getByRole('button', { name: 'List', exact: true });
+    const map = graph.getByRole('button', { name: 'Map', exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(list).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(map).toHaveAttribute('aria-pressed', 'true');
+    await list.click();
+    await page.setViewportSize({ width: 1280, height: 880 });
+    await expect(list).toHaveAttribute('aria-pressed', 'true');
+    await graph.getByRole('button', { name: /Exemptions.*1 consultation/ }).click();
+    await expect(consults).toHaveCount(1);
+    await consults.click();
+    await expect(selected).toContainText('Check Read the exceptions');
+    expect(corral.errors).toEqual([]);
   });
 });

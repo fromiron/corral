@@ -105,6 +105,7 @@ function fakeHost(mode: PermissionMode = 'auto') {
     permissions: [] as Array<{ request: ExternalPermissionRequest; decision: 'allow' | 'ask' }>,
     questions: [] as UserInputRequest[],
     tools: [] as ExternalToolUpdate[],
+    collaboration: [] as unknown[],
     observed: [] as AgentObservation[],
     streamed: [] as string[],
     turns: [] as unknown[],
@@ -160,6 +161,9 @@ function fakeHost(mode: PermissionMode = 'auto') {
         answers: [{ questionId: 'q1', optionIds: ['o2'] }],
       };
     },
+    reportExternalCollaboration: async (report: unknown) => {
+      state.collaboration.push(report);
+    },
     reportExternalTool: async (update: ExternalToolUpdate) => {
       state.tools.push(update);
       if (state.failTools) throw new Error('evidence store is down');
@@ -196,6 +200,75 @@ const directive = (directiveId: string, text: string): DeliveredDirective => ({
 });
 
 describe('acpConversation', () => {
+  it('counts only the confirmed Grok spawn, excluding tool discovery and a refused launch', async () => {
+    const { conversation } = open();
+    const result = await ask(conversation, '@grok\n@say verified');
+    expect(result.answer).toBe('verified');
+    expect(result.collaboration).toEqual([
+      { kind: 'agent', origin: 'agent', agent: 1, parent: 0, state: 'completed' },
+    ]);
+  });
+
+  it('recognises a forked Skill and two direct messages to main in flattened Claude calls', async () => {
+    const { conversation } = open({});
+    const result = await ask(conversation, '@nested\n@say finished');
+    expect(result.settlement).toMatchObject({ outcome: 'succeeded' });
+    expect(result.answer).toBe('finished');
+    expect(result.collaboration).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'running' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'message', source: 2, target: 0, count: 2 },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'completed' },
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'completed' },
+    ]);
+    expect((await ask(conversation, '@say next')).collaboration).toEqual([]);
+  });
+
+  it('tracks nested ACP sessions and linked messages without making child output the main reply', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const result = await ask(conversation, '@nested-sessions');
+    expect(result.settlement).toMatchObject({ outcome: 'succeeded' });
+    expect(result.answer).toBe('final answer');
+    expect(result.streamed.join('')).not.toContain('Private');
+    expect(result.collaboration).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 3, parent: 0, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'running' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'message', source: 2, target: 0, count: 2 },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'message', source: 2, target: 1, count: 1 },
+      { kind: 'message', source: 2, target: 1, count: 0 },
+      { kind: 'message', source: 2, target: 3, count: 1 },
+      { kind: 'message', source: 2, target: 0, count: 2 },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'completed' },
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'cancelled' },
+      { kind: 'agent', agent: 3, parent: 0, origin: 'agent', state: 'failed' },
+    ]);
+  });
+
+  it('shows a returning grandchild with only this turn’s activity and never assumes an unknown parent', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    expect((await ask(conversation, '@report-again')).collaboration).toEqual([]);
+    expect((await ask(conversation, '@split-report')).collaboration).toEqual([]);
+    await ask(conversation, '@nested-sessions');
+    expect((await ask(conversation, 'another task')).collaboration).toEqual([]);
+    const reports = (await ask(conversation, '@report-again')).collaboration;
+    expect(reports).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'unknown' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'running' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'completed' },
+    ]);
+    expect((await ask(conversation, '@split-report')).collaboration).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'unknown' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'unknown' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+    ]);
+  });
+
   it('launches in the host environment with the overrides and advertises form elicitation only', async () => {
     const { conversation, logFile, cwd } = open();
     const result = await ask(conversation, '@say hello');

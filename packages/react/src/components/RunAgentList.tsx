@@ -57,6 +57,7 @@ export function RunAgentList({
   session,
   nodes,
   present,
+  relationships,
   selectedNodeId,
   onSelectNode,
   trigger,
@@ -64,12 +65,14 @@ export function RunAgentList({
   session: RunSessionStore;
   nodes: RunAgentGraphNode[];
   present: (node: RunAgentGraphNode) => AgentPresentation;
+  relationships: (node: RunAgentGraphNode) => ReactNode;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string, trigger: HTMLElement | null) => void;
   trigger?: (nodeId: string, button: ReactElement) => ReactNode;
 }) {
   const t = useTranslations('RunMonitor.agentList');
   const run = useTranslations('Run');
+  const advice = useTranslations('Advice');
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
   const intervals = useMemo(
@@ -122,18 +125,21 @@ export function RunAgentList({
                 ? Date.parse(interval.endedAt)
                 : Math.max(now, Date.parse(interval.endedAt))
               : null;
-            const current = execution
-              ? [
-                  ...(round ? [run('round', { no: round })] : []),
-                  run('attempt', { no: execution.attemptNo }),
-                ].join(' · ')
-              : null;
+            const current = node.sessionAdvisor
+              ? advice('count', { count: node.executionIds.length })
+              : execution
+                ? [
+                    ...(round ? [run('round', { no: round })] : []),
+                    run('attempt', { no: execution.attemptNo }),
+                  ].join(' · ')
+                : null;
             const stacked = [shown.model, current].filter(Boolean).join(' · ');
             return (
               <TableRow key={node.id} index={index} data-agent-row={node.id}>
                 {/* Narrow, the name column takes what the others leave and cuts its lines short. */}
                 <TableCell className="py-1 @max-xl/agent-list:w-full @max-xl/agent-list:max-w-0">
                   {trigger ? trigger(node.id, button) : button}
+                  {relationships(node)}
                   {stacked ? (
                     <span
                       title={stacked}

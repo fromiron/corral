@@ -110,11 +110,15 @@ vi.mock('@corral/react/components', async (original) => {
       selectedNodeId: string | null;
       renderNodePreview?: (
         nodeId: string,
-        controls: { close: () => void; trigger: HTMLElement | null },
+        controls: { close: () => void; trigger: HTMLElement | null; callerId?: string },
       ) => ReactNode;
       onFitWidthZoom?: (zoom: number) => void;
     }) => {
-      const [preview, setPreview] = useState<{ id: string; trigger: HTMLElement } | null>(null);
+      const [preview, setPreview] = useState<{
+        id: string;
+        trigger: HTMLElement;
+        callerId?: string;
+      } | null>(null);
       // Like the real stage, the map fits itself only while it shows, again as the page settles.
       const observed = useStore(session, (state) => state.projection);
       useLayoutEffect(() => {
@@ -167,12 +171,28 @@ vi.mock('@corral/react/components', async (original) => {
               Select {id}
             </button>
           ))}
+          {observed?.executions.research && observed.executions.advisor_1 ? (
+            <button
+              type="button"
+              data-testid="ask-from-research"
+              onClick={(event) =>
+                setPreview({
+                  id: 'task_advisor_1',
+                  callerId: 'research',
+                  trigger: event.currentTarget,
+                })
+              }
+            >
+              Advice for research
+            </button>
+          ) : null}
           {preview && renderNodePreview ? (
             <div data-testid="node-preview">
               <h3>{observed?.tasks[preview.id]?.label ?? preview.id}</h3>
               {renderNodePreview(preview.id, {
                 close: () => setPreview(null),
                 trigger: preview.trigger,
+                ...(preview.callerId ? { callerId: preview.callerId } : {}),
               })}
             </div>
           ) : null}
@@ -199,11 +219,15 @@ afterEach(async () => {
   fixture.fitZoom = null;
 });
 
-/** The run screen opens on its execution list; these cases are about the graph. */
+const collaborative = new WeakSet<RunSessionStore>();
 async function mountGraph(...args: Parameters<typeof mount>) {
   const mounted = await mount(...args);
   const copy = (args[5]?.locale === 'ko' ? ko : messages).RunMonitor;
-  await chooseRunView(mounted.container, copy.graph, copy.structureView);
+  collaborative.add(mounted.run);
+  const initial = mounted.run.getState().projection!;
+  if (!initial.executionOrder.length)
+    await populateGraph(mounted.run, [graphExecution('main', 'worker')], initial.status);
+  await chooseRunView(mounted.container, copy.graph);
   return mounted;
 }
 
@@ -348,14 +372,25 @@ const graphExecution = (executionId: string, nodeId: string): ExecutionView => (
   error: null,
 });
 
-async function populateGraph(run: RunSessionStore, executions: ExecutionView[]) {
+async function populateGraph(
+  run: RunSessionStore,
+  executions: ExecutionView[],
+  status: RunProjection['status'] = 'running',
+) {
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
+  if (collaborative.has(run) && executions.length && !executions.some((e) => e.parentExecutionId)) {
+    const parentExecutionId = executions[0]!.executionId;
+    executions = [
+      ...executions,
+      { ...graphExecution('research', 'research'), parentExecutionId, depth: 1 },
+    ];
+  }
   await act(async () =>
     run.setState({
       projection: {
         ...projection,
-        status: 'running',
+        status,
         executionOrder: executions.map((execution) => execution.executionId),
         executions: Object.fromEntries(
           executions.map((execution) => [execution.executionId, execution]),
@@ -389,13 +424,15 @@ it("puts the session's line above the header's own title row, inside the run hea
   ).toBeTruthy();
 });
 
-it('workspace opens the execution list first and keeps the empty inspector closed even on wide screens', async () => {
+it('workspace opens the overview first and keeps the empty inspector closed even on wide screens', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container } = await mount({});
-  const selected = viewTab(container, 'Executions');
+  const selected = viewTab(container, 'Overview');
   expect(selected?.getAttribute('aria-selected')).toBe('true');
-  expect(selected?.textContent).toContain('Executions');
-  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
+  expect(container.querySelector('[data-testid="run-summary"]')?.closest('[hidden]')).toBeNull();
+  expect(viewTab(container, 'Executions')).toBeUndefined();
+  expect(viewTab(container, 'Relationships')).toBeUndefined();
+  expect(viewTab(container, 'Results')).toBeUndefined();
   expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
   expect(container.querySelector('[data-testid="run-dock"]')).toBeNull();
 });
@@ -741,26 +778,14 @@ it('closes a quick-view execution on Back while keeping its agent selected', asy
 it('returns to the selected agent executions when Back leaves an execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, run, navigate } = await mountGraph({});
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        executionOrder: ['first', 'retry', 'third', 'fourth'],
-        executions: Object.fromEntries(
-          ['first', 'retry', 'third', 'fourth'].map((id, index) => [
-            id,
-            {
-              ...graphExecution(id, 'worker'),
-              status: 'succeeded',
-              attemptNo: index + 1,
-              modelProfile: 'default',
-            },
-          ]),
-        ),
-      },
-    }),
+  await populateGraph(
+    run,
+    ['first', 'retry', 'third', 'fourth'].map((id, index) => ({
+      ...graphExecution(id, 'worker'),
+      status: 'succeeded',
+      attemptNo: index + 1,
+      modelProfile: 'default',
+    })),
   );
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
@@ -863,10 +888,10 @@ it('workspace preserves the mounted graph and the selected view while opening an
   await navigate({ result: 'artv_result' });
   expect(graph?.closest('[hidden]')).not.toBeNull();
   // Closing the reading is choosing a view in the view row; there is no Back to work.
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  await chooseRunView(container, 'Relationships');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
   expect(graph?.closest('[hidden]')).toBeNull();
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('reading a result keeps the view row with Results chosen and the reader beneath it', async () => {
@@ -898,20 +923,21 @@ it('choosing another view while reading closes the reading and shows that view',
   const { container, navigate, navigations } = await mountGraph({});
   const graph = container.querySelector('[data-testid="layout"]');
   await navigate({ result: 'artv_result' });
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  await chooseRunView(container, 'Relationships');
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
     artifact: undefined,
     view: undefined,
   });
   expect(container.querySelector<HTMLElement>('[data-testid="run-document"]')?.hidden).toBe(true);
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
   expect(graph?.closest('[hidden]')).toBeNull();
 });
 
 it('choosing Results while reading goes to the results list', async () => {
-  const { container, navigations } = await mount({ result: 'artv_result' });
+  const { container, navigations, run } = await mount({ result: 'artv_result' });
+  await withResults(run);
   await act(async () => viewTab(container, 'Results')?.click());
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
@@ -928,7 +954,7 @@ it('choosing Results while reading goes to the results list', async () => {
 it('a step result a link opens over another view closes back to that view', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, navigate } = await mount({});
-  await chooseRunView(container, 'Executions', 'Tasks and relationships');
+  await chooseRunView(container, 'Overview');
   // A link opens the version: the row shows Results while it is read.
   await navigate({ artifact: 'artv_evidence' });
   expect(viewTab(container, 'Results')?.getAttribute('aria-selected')).toBe('true');
@@ -940,8 +966,8 @@ it('a step result a link opens over another view closes back to that view', asyn
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
   expect(container.querySelector<HTMLElement>('[data-testid="run-document"]')?.hidden).toBe(true);
-  expect(viewTab(container, 'Executions')?.getAttribute('aria-selected')).toBe('true');
-  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+  expect(container.querySelector('[data-testid="run-summary"]')?.closest('[hidden]')).toBeNull();
 });
 
 it('the reader’s own close returns to the graph and to the node that opened it', async () => {
@@ -1005,7 +1031,7 @@ it('the reader’s own close returns to the graph and to the node that opened it
     container.querySelector<HTMLButtonElement>('[data-testid="artifact-close"]')?.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[data-testid="layout"]')?.closest('[hidden]')).toBeNull();
   expect(document.activeElement).toBe(node);
 });
@@ -1281,13 +1307,13 @@ it('keeps the request in the header and the run details in Run info', async () =
   );
 });
 
-it('a completed run opens its central execution list with the header outside the scrollable workspace', async () => {
+it('a completed run opens its overview with the header outside the scrollable workspace', async () => {
   const { container } = await mount({});
   const column = container.querySelector('[data-testid="run-column"]');
-  expect(column?.querySelector('[data-testid="run-work-flow"]')).not.toBeNull();
+  expect(column?.querySelector('[data-testid="run-summary"]')).not.toBeNull();
   expect(column?.querySelector('[data-testid="run-header"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-header"]')).not.toBeNull();
-  expect(viewTab(container, 'Executions')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[role="tree"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-side"]')?.hasAttribute('hidden')).toBe(true);
 });
@@ -1320,28 +1346,30 @@ it('shows the selected inspector beside the workspace only when the container fi
 });
 
 it('primary views retain the graph when switching and keep the active view on a repeat press', async () => {
-  const { container } = await mount();
+  const { container, run } = await mount();
+  collaborative.add(run);
+  await withResults(run);
   const tabs = () => [
     ...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]'),
   ];
   expect(tabs().map((el) => el.textContent)).toEqual([
     expect.stringContaining('Overview'),
     expect.stringContaining('Timeline'),
-    expect.stringContaining('Tasks and relationships'),
+    expect.stringContaining('Relationships'),
     expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
   ]);
-  expect(viewTab(container, 'Executions')?.getAttribute('aria-selected')).toBe('true');
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+  await chooseRunView(container, 'Relationships');
   const graph = container.querySelector('[data-testid="layout"]');
   expect(graph).not.toBeNull();
-  await chooseRunView(container, 'Executions', 'Tasks and relationships');
-  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  await chooseRunView(container, 'Overview');
+  expect(container.querySelector('[data-testid="run-summary"]')?.closest('[hidden]')).toBeNull();
+  await chooseRunView(container, 'Relationships');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  await chooseRunView(container, 'Relationships');
   expect(graph?.closest('[hidden]')).toBeNull();
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('keeps the timeline view selection across primary workspace switches', async () => {
@@ -1349,7 +1377,7 @@ it('keeps the timeline view selection across primary workspace switches', async 
   await chooseRunView(container, 'By task', 'Timeline');
   const taskTab = viewTab(container, 'By task');
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
-  await chooseRunView(container, 'Tasks and relationships');
+  await chooseRunView(container, 'Overview');
   await chooseRunView(container, 'Timeline');
   expect(taskTab?.isConnected).toBe(true);
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
@@ -1402,7 +1430,7 @@ it('ended requests are not shown in flight', async () => {
       projection: {
         ...projection,
         status: 'cancelled',
-        modelCalls: { pending: { finished: false } as never },
+        modelCalls: { pending: { finished: false, inputArtifactVersionIds: [] } as never },
       },
     }),
   );
@@ -1748,8 +1776,8 @@ it('switches the graph between its map and list, keeping the choice across views
   const list = await chooseDisplay(container, 'List');
   expect(display()).toBe('list');
   expect(list?.getAttribute('aria-pressed')).toBe('true');
-  await chooseRunView(container, 'Executions', 'Tasks and relationships');
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  await chooseRunView(container, 'Overview');
+  await chooseRunView(container, 'Relationships');
   expect(display()).toBe('list');
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   expect(display()).toBe('list');
@@ -1777,8 +1805,8 @@ it('keeps the map once the person picks it on a narrow stage, across new events 
   // The map fits itself again as the page settles; the person's choice stands.
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   expect(display()).toBe('map');
-  await chooseRunView(container, 'Executions', 'Tasks and relationships');
-  await chooseRunView(container, 'Graph', 'Tasks and relationships');
+  await chooseRunView(container, 'Overview');
+  await chooseRunView(container, 'Relationships');
   expect(display()).toBe('map');
 });
 
@@ -1848,6 +1876,48 @@ async function withResults(run: RunSessionStore, status: 'succeeded' | 'running'
     }),
   );
 }
+
+it('only adds Relationships for observed collaboration and Results for a distinct output', async () => {
+  const { container, run } = await mount({}, undefined, false, advisorSnapshot());
+  const worker = graphExecution('exec_worker', 'worker');
+  await withResults(run);
+  const p = run.getState().projection!;
+  const answer = { ...p.artifacts.artv_report!, name: 'answer', contract: 'text' as const };
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...p,
+        executions: { exec_worker: worker },
+        executionOrder: ['exec_worker'],
+        artifacts: { artv_report: answer },
+      },
+    }),
+  );
+  expect(viewTab(container, 'Relationships')).toBeUndefined();
+  expect(viewTab(container, 'Results')).toBeUndefined();
+  await chooseRunView(container, 'Events 0');
+  const helper = {
+    ...graphExecution('help', 'investigation'),
+    parentExecutionId: 'exec_worker',
+    depth: 1,
+  };
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...p,
+        executions: { exec_worker: worker, help: helper },
+        executionOrder: ['exec_worker', 'help'],
+        artifacts: { artv_report: answer, artv_draft_1: p.artifacts.artv_draft_1! },
+      },
+    }),
+  );
+  expect(viewTab(container, 'Events 0')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('false');
+  await chooseRunView(container, 'Results');
+  const results = container.querySelector('[data-run-workspace-view="results"]');
+  expect(results?.textContent).toContain('Draft');
+  expect(results?.textContent).not.toContain('answer v1');
+});
 
 it('lists every result version with its source execution and opens it under the view row, then Results returns to the list', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
@@ -1956,7 +2026,7 @@ it('names the run by its request, or the recorded brief when no title is supplie
   );
 });
 
-it('reads run usage only in Run info › Usage, split by agent', async () => {
+it('keeps the detailed usage table in Run info › Usage and the summary in Overview', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, run } = await mount({});
   await populateGraph(run, [
@@ -2004,12 +2074,15 @@ it('reads run usage only in Run info › Usage, split by agent', async () => {
   expect(table?.closest('[hidden]')).toBeNull();
   expect(table?.textContent).toContain('worker');
   expect(table?.textContent).toContain('321');
-  // The usage panel is the only place on the run page with the run's usage.
+  expect(container.querySelector('[data-testid="run-summary"]')?.textContent).toContain('321');
+  expect(container.querySelectorAll('table[aria-label="Usage by agent"]')).toHaveLength(1);
   const shown = [...container.querySelectorAll<HTMLElement>('*')].filter(
     (element) =>
       element.children.length === 0 &&
       element.textContent?.includes('321') &&
-      !element.closest('[role="tabpanel"][data-value="usage"], [data-run-usage]'),
+      !element.closest(
+        '[role="tabpanel"][data-value="usage"], [data-run-usage], [data-testid="run-summary"]',
+      ),
   );
   expect(shown).toEqual([]);
 });
@@ -2059,7 +2132,13 @@ const workingOutriderRun = () => {
       ...Object.fromEntries(
         ids.map((id, at) => [
           id,
-          { ...first, executionId: id, attemptNo: at + 1, status: at === 3 ? 'active' : 'failed' },
+          {
+            ...first,
+            executionId: id,
+            taskId: `task_${id}`,
+            attemptNo: 1,
+            status: at === 3 ? 'active' : 'failed',
+          },
         ]),
       ),
     },
@@ -2073,6 +2152,99 @@ const pageText = (container: HTMLElement) => {
   copy.querySelector('[data-testid="layout"]')?.remove();
   return copy.textContent ?? '';
 };
+
+it('opens only the selected caller’s consultations in order, then inspects the exact advisor execution', async () => {
+  const p: RunProjection = workingOutriderRun();
+  p.executions.research = {
+    ...graphExecution('research', 'research'),
+    parentExecutionId: 'impl_1',
+    depth: 1,
+  };
+  p.executionOrder.splice(1, 0, 'research');
+  p.executions.advisor_2!.parentExecutionId = 'research';
+  p.executions.advisor_4!.parentExecutionId = 'research';
+  const { container, navigations } = await mountGraph(
+    {},
+    undefined,
+    false,
+    advisorSnapshot(),
+    undefined,
+    { projection: p, locale: 'en' },
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="ask-from-research"]')?.click(),
+  );
+  const calls = [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="node-preview"] [data-consultation]',
+    ),
+  ];
+  expect(calls.map((button) => button.dataset.consultation)).toEqual(['advisor_2', 'advisor_4']);
+  await act(async () => calls[1]!.click());
+  expect(navigations.at(-1)?.patch.execution).toBe('advisor_4');
+  expect(
+    container.querySelector('[data-testid="select-task_advisor_1"]')?.getAttribute('aria-pressed'),
+  ).toBe('true');
+});
+
+it('matches an advisor question to the tool result returned to that exact caller, even after a late stop', async () => {
+  const p = advisorRunProjection(advisorRunEvents());
+  p.executions.advisor_1!.consultation = { toolCallId: 'ask_a', questionRef: 'advice_1' };
+  p.toolCalls.ask_a = {
+    name: 'ask_advisor',
+    executionId: 'impl_1',
+    toolCallId: 'ask_a',
+    status: 'requested',
+    phase: 'finished',
+    reason: null,
+    resultRef: 'result_a',
+  };
+  const { run, container } = await mount({}, undefined, false, advisorSnapshot(), undefined, {
+    projection: p,
+    locale: 'en',
+  });
+  await act(async () =>
+    run.setState({
+      events: advisorRunEvents(),
+      artifactTexts: {
+        advice_1: 'Which number?\nDetails for the advisor.',
+        result_a: 'Use page four.',
+        result_b: 'Unrelated answer.',
+      },
+    }),
+  );
+  const toggle = container.querySelector<HTMLButtonElement>('button[data-consultations]');
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => toggle?.click());
+  const row = container.querySelector<HTMLButtonElement>('[data-consultation="advisor_1"]');
+  expect(row?.textContent).toContain('Which number?');
+  expect(row?.textContent).not.toContain('Details for the advisor.');
+  expect(row?.textContent).not.toContain('Use page four.');
+  await act(async () => row?.click());
+  const detail = () => container.querySelector('[data-consultation-detail]')?.textContent;
+  expect(detail()).toContain('Which number?');
+  expect(detail()).toContain('Details for the advisor.');
+  expect(detail()).toContain('Use page four.');
+  expect(detail()).toContain('120');
+  expect(detail()).not.toContain('Unrelated');
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...p,
+        toolCalls: {
+          ask_a: {
+            ...p.toolCalls.ask_a!,
+            phase: 'failed',
+            reason: 'tool_cancelled',
+            resultRef: null,
+          },
+        },
+      },
+    }),
+  );
+  expect(detail()).toContain('No advice was returned');
+  expect(detail()).not.toContain('Use page four.');
+});
 
 describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page (%s)', (locale) => {
   const text = locale === 'ko' ? ko : messages;
@@ -2112,7 +2284,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page
     const preview = view.container.querySelector('[data-testid="node-preview"]');
     expect(preview?.querySelector(`section[aria-label="${listName}"]`)).not.toBeNull();
     const showAll = [...(preview?.querySelectorAll('button') ?? [])].find((button) =>
-      button.textContent?.trim().startsWith(text.RunPage.allExecutions),
+      button.textContent?.trim().startsWith(text.Advice.all),
     );
     expect(showAll).toBeDefined();
     await act(async () => showAll?.click());
@@ -2262,7 +2434,7 @@ describe('a run tab beside the conversation and over it', () => {
 
   it('is a snapshot beside the conversation and a trace over it: Trace Overview until a view is chosen, then that view', async () => {
     const onOpenTrace = vi.fn();
-    const { container, setOperable, setTrace } = await mount(
+    const { container, run, setOperable, setTrace } = await mount(
       {},
       'Summarise the release',
       false,
@@ -2292,24 +2464,19 @@ describe('a run tab beside the conversation and over it', () => {
     expect(
       container.querySelector('[aria-label="Timeline"] [aria-selected="true"]')?.textContent,
     ).toContain('Waterfall');
-    await chooseView(container, 'Tasks and relationships');
-    const graph = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Tasks and relationships"] [role=tab]',
-      ),
-    ).find((tab) => tab.textContent?.includes('Graph'));
-    await act(async () => graph?.click());
+    await populateGraph(run, [
+      graphExecution('worker', 'worker'),
+      { ...graphExecution('helper', 'helper'), parentExecutionId: 'worker', depth: 1 },
+    ]);
+    await chooseView(container, 'Relationships');
+    expect(container.querySelector('[data-testid="run-canvas"]')).not.toBeNull();
     await setTrace(false);
     await setOperable(true);
     expect(viewRow(container)?.hidden).toBe(true);
     expect(snapshot()?.scrollTop).toBe(120);
     await setOperable(false);
     await setTrace(true);
-    expect(selectedView(container)).toContain('Tasks and relationships');
-    expect(
-      container.querySelector('[aria-label="Tasks and relationships"] [aria-selected="true"]')
-        ?.textContent,
-    ).toContain('Graph');
+    expect(selectedView(container)).toContain('Relationships');
   });
 
   it('keeps unrelated finished runs out of the conversation and Trace actions', async () => {
@@ -2362,15 +2529,15 @@ describe('a run tab beside the conversation and over it', () => {
     expect(container.querySelector('[data-to="/compare"]')).toBeNull();
   });
 
-  it('opens on Executions over the conversation when the tab is not the trace (a drawer)', async () => {
+  it('opens on Overview over the conversation when the tab is not the trace (a drawer)', async () => {
     const { container } = await mount({}, 'Summarise the release', false, undefined, {
       ...beside(),
       operable: false,
     });
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Tasks and relationships');
-    expect(viewTab(container, 'Executions')?.getAttribute('aria-selected')).toBe('true');
-    expect(viewTab(container, 'Graph')?.closest('[hidden]')).toBeNull();
+    expect(selectedView(container)).toContain('Overview');
+    expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+    expect(viewTab(container, 'Relationships')).toBeUndefined();
   });
 
   it('shows the views beside the conversation while the address names a record, and keeps them once one is chosen there', async () => {
@@ -2383,10 +2550,10 @@ describe('a run tab beside the conversation and over it', () => {
     );
     expect(viewRow(container)?.hidden).toBe(false);
     expect(selectedView(container)).toContain('Events');
-    await chooseRunView(container, 'Executions', 'Tasks and relationships');
+    await chooseRunView(container, 'Overview');
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Tasks and relationships');
-    expect(viewTab(container, 'Executions')?.getAttribute('aria-selected')).toBe('true');
+    expect(selectedView(container)).toContain('Overview');
+    expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
     // A visit to the trace gives the tab beside the conversation its snapshot back.
     await setOperable(false);
     await setTrace(true);

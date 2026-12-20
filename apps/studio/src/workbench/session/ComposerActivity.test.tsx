@@ -766,7 +766,7 @@ it("leaves a role's state to the run's work flow while that is shown beside the 
   });
   const away = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
   expect(visibleText(away.line())).toContain(messages.Presence.state.working);
-  showRunView('run_plan', 'flow');
+  showRunView('run_plan', 'summary');
   cleanup.push(() => forgetRunView('run_plan'));
   const beside = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,

@@ -9,7 +9,7 @@ import {
 import { forgetOnReset } from './viewMemory.ts';
 
 const LIMIT = 200;
-const WORK_FLOW = 'flow';
+const OVERVIEW = 'summary';
 const views = new Map<string, string>();
 const listeners = new Set<() => void>();
 
@@ -77,11 +77,11 @@ export function forgetRunView(runId: string) {
   for (const listener of listeners) listener();
 }
 
-export function useWorkFlowShownBeside(runId: string): boolean {
+export function useOverviewShownBeside(runId: string): boolean {
   const shown = useContext(RunTabShownContext);
   const read = () => views.get(runId) ?? null;
   const view = useSyncExternalStore(subscribe, read, read);
-  return shown === runId && view === WORK_FLOW;
+  return shown === runId && view === OVERVIEW;
 }
 
 type StepDetail = { runId: string; executionId: string; detail: string; visible: boolean };

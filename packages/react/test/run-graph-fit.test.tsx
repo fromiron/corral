@@ -6,7 +6,8 @@ import { fitBounds, ZOOM } from '../src/components/GraphViewport.tsx';
 import { quickViewSide, RUN_GRAPH_FIT, RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import type { RunAgentGraph } from '../src/run/agent-graph.ts';
-import { layoutRunAgents, TILE } from '../src/run/agent-graph-layout.ts';
+import { layoutRunAgents } from '../src/run/agent-graph-layout.ts';
+import { TILE } from '../src/run/agent-graph-routes.ts';
 import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 const pane = { width: 1100, height: 620 };
@@ -66,8 +67,8 @@ function boundsOf(graph: RunAgentGraph) {
   return {
     minX: Math.min(...points.map((p) => p.x)) - TILE.halfWidth,
     maxX: Math.max(...points.map((p) => p.x)) + TILE.halfWidth,
-    minY: Math.min(...points.map((p) => p.y)) - TILE.markHalf,
-    maxY: Math.max(...points.map((p) => p.y)) + TILE.labelBottom,
+    minY: Math.min(...points.map((p) => p.y)) - TILE.halfHeight,
+    maxY: Math.max(...points.map((p) => p.y)) + TILE.halfHeight,
   };
 }
 
@@ -95,7 +96,7 @@ describe('run graph fit', () => {
     expect(bottom).toBeLessThanOrEqual(pane.height - RUN_GRAPH_FIT.padding + 0.5);
   });
 
-  it('fits on first display and on request only: new agents and a narrower pane keep the view', async () => {
+  it('keeps late agents visible after selection, respects a manual view and resumes fitting on request', async () => {
     const execution = (
       executionId: string,
       nodeId: string,
@@ -144,34 +145,57 @@ describe('run graph fit', () => {
     await resize(1100, 200);
     const squeezed = scale();
     expect(squeezed).toBeLessThan(RUN_GRAPH_FIT.maxZoom);
-    await resize(1100, 620);
+    await resize(1100, 720);
     const first = stage();
     expect(scale()).toBe(RUN_GRAPH_FIT.maxZoom);
-    // A delegate arrives: it is placed, and the view stays where it was.
+    const stagePane = document.querySelector<HTMLElement>('[data-graph-pane]')!;
+    const root = document.querySelector<HTMLElement>('[data-agent-id="research"] button')!;
     await act(async () => {
-      session.setState({
-        projection: projectionWith({
-          executions: {
-            root: execution('root', 'research'),
-            helper: execution('helper', 'helper', 'root'),
-          },
-          executionOrder: ['root', 'helper'],
-        }),
-      });
+      fireEvent.keyDown(root, { key: 'Tab' });
+      fireEvent.pointerDown(root, { button: 0 });
+      fireEvent.click(root);
     });
-    expect(document.querySelector('[data-agent-id="helper"]')).not.toBeNull();
+    const addWorkers = async (count: number) => {
+      const agents = [
+        execution('root', 'research'),
+        ...Array.from({ length: count }, (_, i) => execution('w' + i, 'helper' + i, 'root')),
+      ];
+      await act(async () =>
+        session.setState({
+          projection: projectionWith({
+            executions: Object.fromEntries(agents.map((e) => [e.executionId, e])),
+            executionOrder: agents.map((e) => e.executionId),
+          }),
+        }),
+      );
+    };
+    await addWorkers(1);
+    expect(document.querySelector('[data-agent-id="helper0"]')).not.toBeNull();
     expect(stage()).toEqual(first);
-    // Once the person works with the stage, a panel opening beside it leaves the view where it
-    // was instead of fitting again.
-    const pane_ = document.querySelector<HTMLElement>('[data-graph-pane]') as HTMLElement;
-    await act(async () => fireEvent.keyDown(pane_, { key: 'Tab' }));
+    await resize(402, 338);
+    expect(scale()).toBeLessThan(RUN_GRAPH_FIT.maxZoom);
+    const before = stage();
+    await addWorkers(5);
+    expect(stage()).not.toEqual(before);
+    const outside = () => screen.queryByRole('button', { name: /off screen/ });
+    expect(outside()).toBeNull();
+    await act(async () => fireEvent.wheel(stagePane, { deltaY: -650, clientX: 25, clientY: 25 }));
     const kept = stage();
-    await resize(740, 620);
+    await resize(423, 361);
+    await addWorkers(7);
     expect(stage()).toEqual(kept);
-    // Fit on request frames both agents in the narrower pane.
+    expect(outside()?.textContent).toMatch(/[1-8] agents? off screen/);
+    await act(async () => fireEvent.click(outside()!));
+    expect(outside()).toBeNull();
+    expect(stage()).not.toEqual(kept);
+    const refitted = stage();
+    await addWorkers(16);
+    expect(stage()).not.toEqual(refitted);
+    expect(outside()).toBeNull();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Fit view' })));
     expect(scale()).toBeLessThanOrEqual(RUN_GRAPH_FIT.maxZoom);
     expect(stage()).not.toEqual(first);
+    await resize(1100, 620);
   });
 });
 
@@ -236,9 +260,9 @@ describe('the fit it reports', () => {
     expect(scale()).toBeLessThan(1);
     expect(reported.at(-1)).toBe(RUN_GRAPH_FIT.maxZoom);
     // A narrow pane while the page settles: the automatic fit shrinks the map and says so.
-    await resize(160, 620);
+    await resize(RUN_GRAPH_FIT.padding * 2 + TILE.halfWidth, 620);
     expect(reported.at(-1)).toBe(scale());
-    expect(reported.at(-1)).toBeLessThan(1);
+    expect(reported.at(-1)).toBe(0.5);
     const count = reported.length;
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Fit view' })));
     expect(reported).toHaveLength(count);

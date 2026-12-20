@@ -1,3 +1,4 @@
+import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
 import type { ExecutionView, RunProjection } from '@corral/core';
 
 export type NodeRunStatus =
@@ -45,7 +46,9 @@ export function taskRunSummary(
   projection: RunProjection,
   attempts: ExecutionView[],
 ): NodeRunSummary {
-  const [current] = currentAttempts(projection, attempts);
+  const candidates = currentAttempts(projection, attempts);
+  const current =
+    candidates.findLast((e) => !TERMINAL_EXECUTION_STATUSES.has(e.status)) ?? candidates.at(-1);
   if (!current) return { status: 'idle', previousFailures: 0 };
   const approval = Object.values(projection.approvals).some(
     (a) => a.status === 'pending' && a.tool?.executionId === current.executionId,

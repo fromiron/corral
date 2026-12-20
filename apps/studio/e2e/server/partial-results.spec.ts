@@ -52,7 +52,7 @@ test('a cancelled run keeps completed investigations as partial results', async 
   await openExecutionTrace(page);
   await expect(page.getByTestId('run-status')).toContainText('Cancelled', { timeout: 15_000 });
 
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await expect(page.getByTestId('trace-ledger')).toBeVisible();
   // What it made before it stopped is offered as partial, and opens as the artifact it is. The
   // Results view is a table whose groups of rows are named (execution-monitor.md: "결과 보기는
   // 결과 버전마다 이름·출처 실행·버전을 보이고 기존 결과 읽기로 연다").

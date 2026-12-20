@@ -52,6 +52,7 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
+  isHtmlDocument,
   MarkBriefRead,
   MarkSessionUnread,
   MeetingAdoptDecisionRequest,
@@ -125,6 +126,7 @@ import {
   externalTurnViews,
   InProcessTransport,
   type InstallationPolicy,
+  isAdviceQuestion,
   locatePrBlock,
   type MeetingBudgetPolicy,
   MeetingBudgets,
@@ -5899,6 +5901,7 @@ async function createCorralServer(
             (call) => call.responseRef === versionId || call.progressRef === versionId,
           ) ||
           Object.values(projection.toolCalls).some((call) => call.resultRef === versionId) ||
+          isAdviceQuestion(projection, versionId) ||
           projection.planBodyRefs?.includes(versionId) ||
           projection.currentCriteriaVersionId === versionId ||
           Object.values(projection.patches).some(
@@ -5920,17 +5923,12 @@ async function createCorralServer(
                   event.payload.answerRef === versionId) ||
                 (event.type === 'approval.requested' && event.payload.tool?.bodyRef === versionId),
             ));
-      if (known && !canReadArtifactBody(projection ?? null, versionId, store.readEvents(runId, 0)))
-        return reply
-          .header('Cache-Control', 'private, no-store')
-          .send({ text: null, bodyAvailable: false });
       if (!known) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+      reply.header('Cache-Control', 'private, no-store');
+      if (!canReadArtifactBody(projection ?? null, versionId, store.readEvents(runId, 0)))
+        return { text: null, bodyAvailable: false };
       const text = coordinator.getArtifactText(runId, versionId);
-      return text === null
-        ? reply
-            .header('Cache-Control', 'private, no-store')
-            .send({ text: null, bodyAvailable: false })
-        : { text };
+      return text === null ? { text: null, bodyAvailable: false } : { text };
     },
   );
   // An HTML result as its own sandboxed document. Only artifact versions qualify,
@@ -5941,7 +5939,7 @@ async function createCorralServer(
       const { runId, versionId } = request.params;
       const known = coordinator.findSnapshot(runId)?.projection.artifacts[versionId];
       const text = known ? coordinator.getArtifactText(runId, versionId) : null;
-      if (text === null || !/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
+      if (text === null || !isHtmlDocument(text)) {
         return fail(reply, 'TARGET_NOT_FOUND', 'no HTML document for this version');
       }
       return reply.type('text/html; charset=utf-8').send(text);

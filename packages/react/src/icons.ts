@@ -35,6 +35,7 @@ export {
   Columns3,
   Command,
   Copy,
+  Diamond,
   Download,
   Ellipsis,
   ExternalLink,

@@ -14,6 +14,7 @@ export interface RunWorkspaceView {
   id: string;
   label: string;
   render: () => ReactNode;
+  available?: boolean;
   testId?: string;
 }
 
@@ -30,7 +31,7 @@ export interface RunViewGroup {
  */
 export function RunViews({
   runId,
-  views,
+  views: choices,
   visible,
   reading,
   trailing,
@@ -58,6 +59,7 @@ export function RunViews({
   };
 }) {
   const t = useTranslations('RunMonitor');
+  const views = choices.filter((item) => item.available !== false);
   const [own, setOwn] = useState(() => views[0]?.id ?? '');
   const selected =
     views.find((item) => item.id === view)?.id ??
@@ -182,7 +184,7 @@ export function RunViews({
               key={view.id}
               value={view.id}
               label={view.label}
-              className={`${tabStripItem} @max-[25rem]/run-views:px-0.5`}
+              className={tabStripItem}
               // The view shown as chosen while reading is not a change of value; it still
               // leaves the document.
               {...(readingView !== null && view.id === activePrimary
