@@ -833,7 +833,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   expect(corral.errors).toEqual([]);
 });
 
-test('a graph preview opens its exact readable result directly and returns to the node', async ({
+test('a graph preview opens its exact investigation result and returns to the node', async ({
   page,
   corral,
 }) => {
@@ -841,10 +841,11 @@ test('a graph preview opens its exact readable result directly and returns to th
   const runId = runPath.split('/').at(-1);
   if (!runId) throw new Error('Run ID missing');
   const { projection } = corral.server.coordinator.getSnapshot(runId);
-  const artifactId = projection.output?.artifactVersionIds[0];
-  const artifact = artifactId ? projection.artifacts[artifactId] : undefined;
+  const artifact = Object.values(projection.artifacts).find(
+    (item) => projection.executions[item.authorExecutionId]?.purpose === 'inspect',
+  );
   const execution = artifact ? projection.executions[artifact.authorExecutionId] : undefined;
-  if (!artifact || !execution) throw new Error('Output artifact and its author are required');
+  if (!artifact || !execution) throw new Error('Investigation result and its author are required');
   // Maximized, the record has the room to keep Run info beside the graph.
   await maximizePanel(page);
   await showGraph(page);
@@ -852,10 +853,9 @@ test('a graph preview opens its exact readable result directly and returns to th
   const side = monitor.getByTestId('run-side');
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
   await expect(side.getByRole('heading', { name: 'Run info', exact: true })).toBeVisible();
-  const node = monitor
-    .getByRole('group', { name: 'Run graph', exact: true })
-    .locator(`[data-agent-id="${execution.taskId}"]`)
-    .getByRole('button');
+  const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
+  await graph.getByRole('button', { name: 'Map', exact: true }).click();
+  const node = graph.locator(`[data-agent-id="${execution.taskId}"]`).getByRole('button');
   await node.click();
   await expect(side.getByRole('heading', { name: 'Run info', exact: true })).toBeVisible();
   const row = page.locator(
@@ -875,7 +875,7 @@ test('a graph preview opens its exact readable result directly and returns to th
   await expect(document.getByTestId('artifact-viewer')).toBeVisible();
   await expect(document).toBeFocused();
   await expect(side).toBeHidden();
-  expect(new URL(page.url()).searchParams.get('artifact')).toBe(artifactId);
+  expect(new URL(page.url()).searchParams.get('artifact')).toBe(artifact.artifactVersionId);
   expect(new URL(page.url()).searchParams.get('execution')).toBeNull();
   // The reader's own close returns to the graph it was opened from and to the node.
   await document
@@ -957,12 +957,15 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   // A reload brings the panel back beside the conversation: maximizing is not remembered.
   await maximizePanel(page);
   await showGraph(page);
+  const graph = page.getByRole('group', { name: 'Run graph', exact: true });
   await expect(
-    page
-      .getByRole('group', { name: 'Run graph', exact: true })
-      .locator(`[data-agent-id="${taskId}"]`)
-      .getByRole('button'),
+    graph.getByRole('table').getByRole('button', { name: 'Sources for part 1', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
+  await graph.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(graph.locator(`[data-agent-id="${taskId}"]`).getByRole('button')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   // The side shows the chosen execution again. It has finished, so it offers no instruction:
   // what was sent to it is read in its call conversation (execution-monitor.md: "지시하기는 끝나지
   // 않은 실행에만 제공하며, 끝난 실행에 보냈던 지시와 전달 여부는 그 실행의 호출 대화에서 본다").
@@ -1363,15 +1366,14 @@ test('a view-point link in a conversation holds until its panel closes, chat has
     corral.server.coordinator.getSnapshot(started.runId).projection.executions,
   ).find((e) => e.purpose === 'main');
   if (!main) throw new Error('Missing main execution');
-  const node = flow.locator(`[data-agent-id="${main.taskId}"]`);
-  const mark = node.locator('button > div').first();
-  await expect(mark).toBeVisible();
-  const darkSurface = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const selectNode = flow.locator(`[data-agent-id="${main.taskId}"]`).getByRole('button');
+  await expect(selectNode).toBeVisible();
+  const surface = () => selectNode.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const darkSurface = await surface();
   const labels = await flow
     .locator('li[data-source][data-target]')
     .evaluateAll((edges) => edges.map((edge) => edge.textContent));
   expect(labels.some((label) => /delegat/i.test(label ?? ''))).toBe(true);
-  const selectNode = node.getByRole('button');
   await selectNode.focus();
   await page.keyboard.press('Enter');
   await expect(selectNode).toHaveAttribute('aria-pressed', 'true');
@@ -1387,8 +1389,7 @@ test('a view-point link in a conversation holds until its panel closes, chat has
   await page.reload();
   await showGraph(page);
   await expect(flow).toHaveCSS('color-scheme', 'light');
-  const lightSurface = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(lightSurface).not.toBe(darkSurface);
+  await expect.poll(surface).not.toBe(darkSurface);
   expect(corral.errors).toEqual([]);
 });
 
