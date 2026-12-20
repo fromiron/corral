@@ -29,8 +29,7 @@ export type FileImage =
   | { kind: 'file'; hash: string; mode: '100755' | '100644' }
   | { kind: 'absent' | 'unsupported'; hash: null; mode: null };
 export type CallChangeEvidence =
-  | { kind: 'file_operation'; paths: string[] }
-  | { kind: 'command_window' };
+  { kind: 'file_operation'; paths: string[] } | { kind: 'command_window' };
 
 export type ChangeOrigin =
   | {
@@ -119,10 +118,7 @@ export interface DirectPartialWrite {
   hash: string | null;
 }
 export type DirectSnapshotReason =
-  | 'no_command'
-  | 'git_unavailable'
-  | 'capture_limit'
-  | 'not_confirmed';
+  'no_command' | 'git_unavailable' | 'capture_limit' | 'not_confirmed';
 export type CheckQueueReason =
   | 'run_live'
   | 'slots_held'

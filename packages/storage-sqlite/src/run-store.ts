@@ -8,6 +8,7 @@ import {
 } from '@corral/contracts';
 import {
   type GrantRetirement,
+  type RunListScope,
   type RunProjection,
   type RunStore,
   type RunSummary,
@@ -32,6 +33,10 @@ export class SqliteRunStore implements RunStore {
 
   constructor(db: Db) {
     this.db = db;
+    const summaries = `SELECT id, status, runs.request_id, round, started_at, project_id, runs.session_id, indicator_json,
+           COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
+         FROM runs LEFT JOIN work_requests w ON w.request_id=runs.request_id AND w.current_run_id=runs.id`;
+    const newest = 'ORDER BY started_at DESC, runs.rowid DESC';
     this.sql = {
       getSummary: db.prepare(
         'SELECT summary_json FROM conversation_summaries WHERE run_id=? AND scope_hash=?',
@@ -89,12 +94,9 @@ export class SqliteRunStore implements RunStore {
       getRun: db.prepare(
         'SELECT snapshot_json, projection_json, session_id FROM runs WHERE id = ?',
       ),
-      listRuns: db.prepare(
-        `SELECT id, status, runs.request_id, round, started_at, project_id, runs.session_id, indicator_json,
-           COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
-         FROM runs LEFT JOIN work_requests w ON w.request_id=runs.request_id AND w.current_run_id=runs.id
-         ORDER BY started_at DESC, runs.rowid DESC`,
-      ),
+      listRuns: db.prepare(`${summaries} ${newest}`),
+      sessionRuns: db.prepare(`${summaries} WHERE runs.session_id=? ${newest}`),
+      runSummary: db.prepare(`${summaries} WHERE runs.id=?`),
       readEvents: db.prepare(
         'SELECT event_json FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?',
       ),
@@ -367,8 +369,14 @@ export class SqliteRunStore implements RunStore {
     };
   }
 
-  listRuns(): RunSummary[] {
-    const rows = this.sql.listRuns.all() as {
+  listRuns(scope?: RunListScope): RunSummary[] {
+    const rows = (
+      !scope
+        ? this.sql.listRuns.all()
+        : 'runId' in scope
+          ? this.sql.runSummary.all(scope.runId)
+          : this.sql.sessionRuns.all(scope.sessionId)
+    ) as {
       id: string;
       status: RunStatus;
       request_id: string;

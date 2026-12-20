@@ -301,9 +301,7 @@ const GRANTED = new Set([
 ]);
 
 export type PermissionDecision =
-  | { kind: 'grant' }
-  | { kind: 'deny' }
-  | { kind: 'ask'; permissions: SitePermission[] };
+  { kind: 'grant' } | { kind: 'deny' } | { kind: 'ask'; permissions: SitePermission[] };
 
 /** How an ordinary page's permission request is answered: at once, or by asking per site. */
 export function permissionRequest(
@@ -359,13 +357,7 @@ export function refuseFullscreen(
 
 /** An item of the page's right-click menu (features/browser-tab.md 페이지의 메뉴). */
 export type PageMenuItem =
-  | 'open-link'
-  | 'copy-link'
-  | 'copy-image'
-  | 'cut'
-  | 'copy'
-  | 'paste'
-  | 'select-all';
+  'open-link' | 'copy-link' | 'copy-image' | 'cut' | 'copy' | 'paste' | 'select-all';
 
 /** What of Electron's `context-menu` params the menu reads. */
 export interface PageMenuSpot {
@@ -401,12 +393,7 @@ export function pageMenu(spot: PageMenuSpot, preview: boolean): PageMenuItem[][]
 }
 
 export type CertificateReason =
-  | 'expired'
-  | 'name-mismatch'
-  | 'self-signed'
-  | 'untrusted'
-  | 'revoked'
-  | 'other';
+  'expired' | 'name-mismatch' | 'self-signed' | 'untrusted' | 'revoked' | 'other';
 
 /** Chromium's certificate error, in the words the error page uses. */
 export function certificateReason(error: string, selfSigned: boolean): CertificateReason {
@@ -418,12 +405,7 @@ export function certificateReason(error: string, selfSigned: boolean): Certifica
 }
 
 export type LoadFailureKind =
-  | 'name-not-resolved'
-  | 'connection-refused'
-  | 'timed-out'
-  | 'offline'
-  | 'certificate'
-  | 'other';
+  'name-not-resolved' | 'connection-refused' | 'timed-out' | 'offline' | 'certificate' | 'other';
 
 /** Chromium's net error for a main-frame load, or null when the load was only cancelled. */
 export function loadFailure(code: number): LoadFailureKind | null {

@@ -13,6 +13,7 @@ import {
   queuedEntriesInStartOrder,
   queuedSessionCommandId,
   queueEntryRevision,
+  type RunListScope,
   type RunProjection,
   resendEntry,
   resendStep,
@@ -53,7 +54,7 @@ export interface QueueRun {
 
 export interface SessionQueueDeps {
   repository: Pick<CorralRepository, 'getSession' | 'updateSessionEntry' | 'addSessionEntry'>;
-  runs(): readonly QueueRun[];
+  runs(scope: RunListScope): readonly QueueRun[];
   workPending?(sessionId: string): boolean;
   setupRunning?(sessionId: string): boolean;
   /** The run of the session a directive was sent in, read from the runs' records. */
@@ -90,7 +91,7 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     deps.workPending?.(sessionId) === true ||
     deps.setupRunning?.(sessionId) === true ||
     deps
-      .runs()
+      .runs({ sessionId })
       .some(
         (run) =>
           !run.aside && run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
@@ -100,7 +101,9 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const carriedPast = (sessionId: string, directiveId: string | undefined) => {
     if (!directiveId) return false;
     const runId = deps.directiveRun(sessionId, directiveId);
-    return deps.runs().find((run) => run.runId === runId)?.status !== 'cancelled';
+    return (
+      !runId || deps.runs({ runId }).find((run) => run.runId === runId)?.status !== 'cancelled'
+    );
   };
 
   const timers = new Map<string, { at: string; clear: () => void }>();
@@ -123,16 +126,18 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const pass = async (sessionId: string, resendOnly = false): Promise<void> => {
     if (open(sessionId)) return;
     const session = await deps.repository.getSession(sessionId);
-    if (!session || session.archivedAt || session.meeting || open(sessionId)) return;
-    const latest = conversationRun(deps.runs(), sessionId);
-    const entry = queuedEntriesInStartOrder(session).find(
+    if (!session || session.archivedAt || session.meeting) return;
+    const queued = queuedEntriesInStartOrder(session);
+    if (!queued.length || open(sessionId)) return;
+    const throughRunId = conversationRun(deps.runs({ sessionId }), sessionId);
+    const entry = queued.find(
       (item) =>
         item.steering?.status !== 'delivery_unknown' &&
-        (!item.resend || resendStep(item, session, latest, deps.now()).kind !== 'stale'),
+        (!item.resend || resendStep(item, session, throughRunId, deps.now()).kind !== 'stale'),
     );
     if (resendOnly && !entry?.resend) return;
     if (entry?.resend) {
-      const step = resendStep(entry, session, latest, deps.now());
+      const step = resendStep(entry, session, throughRunId, deps.now());
       if (step.kind === 'dismiss') {
         disarm(sessionId);
         const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
@@ -152,7 +157,6 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     )
       return;
     const commandId = queuedSessionCommandId(sessionId, entry);
-    const throughRunId = conversationRun(deps.runs(), sessionId);
     // The same references, in the same order, as a person starting this entry sends.
     const references = entryStartReferences(entry);
     const outcome = await deps.start(
@@ -232,12 +236,12 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   return {
     /** Called once when this process sees a run reach a terminal state. */
     onRunEnded(runId: string): Promise<void> {
-      const sessionId = deps.runs().find((run) => run.runId === runId)?.sessionId;
+      const sessionId = deps.runs({ runId }).find((run) => run.runId === runId)?.sessionId;
       return sessionId ? schedule(sessionId, () => copy(sessionId, runId)) : Promise.resolve();
     },
     /** Called when this process sees directives of a run expire unread. */
     onDirectivesExpired(runId: string, projection: RunProjection): Promise<void> {
-      const sessionId = deps.runs().find((run) => run.runId === runId)?.sessionId;
+      const sessionId = deps.runs({ runId }).find((run) => run.runId === runId)?.sessionId;
       return sessionId
         ? schedule(sessionId, () => carry(sessionId, runId, projection))
         : Promise.resolve();
@@ -254,10 +258,11 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     },
     /** A screen records a request after its start answers; its run may have ended already. */
     onEntryRecorded(sessionId: string, runId: string | null): Promise<void> {
+      if (!runId) return Promise.resolve();
       const ended = deps
-        .runs()
+        .runs({ runId })
         .some((run) => run.runId === runId && TERMINAL_RUN_STATUSES.has(run.status));
-      return runId && ended ? schedule(sessionId, () => copy(sessionId, runId)) : Promise.resolve();
+      return ended ? schedule(sessionId, () => copy(sessionId, runId)) : Promise.resolve();
     },
     async resume(sessions: readonly WorkSession[]): Promise<void> {
       await Promise.all(

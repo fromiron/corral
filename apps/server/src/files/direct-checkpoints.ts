@@ -19,8 +19,7 @@ type ReadFile = (
   limit: number,
 ) => Promise<{ bytes: Buffer | null; size: number }>;
 type Capture =
-  | { tree: string; unavailable?: never }
-  | { tree?: never; unavailable: RestorePointUnavailable };
+  { tree: string; unavailable?: never } | { tree?: never; unavailable: RestorePointUnavailable };
 export type DirectCommandChanges = RestorePath[] | null;
 
 const env = { GIT_CONFIG_GLOBAL: '/dev/null' };

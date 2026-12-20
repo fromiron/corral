@@ -1185,25 +1185,62 @@ async function readSse(
 ) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const limit = 2 * 1024 * 1024;
   let buffer = '';
+  let carry = '';
+  let trailingCR = 0;
+  let bytes = 0;
+  let domainLine: boolean | undefined;
+  const append = (part: string, tail = '', cr = 0) => {
+    const readingHeader = buffer.length < 128;
+    buffer += part;
+    if ((buffer.length + tail.length) * 3 + cr <= limit) return;
+    if (allowLargeDomain) {
+      if (domainLine === undefined || readingHeader) domainLine = singleDomainLine(buffer);
+      else if (part.includes('\n')) domainLine = false;
+      if (domainLine && ((tail === '\n' && cr <= 1) || !tail.includes('\n'))) {
+        bytes = 0;
+        return;
+      }
+    }
+    bytes += encoder.encode(bytes ? part : buffer).byteLength;
+    const tailBytes = cr + (tail ? encoder.encode(tail).byteLength : 0);
+    if (bytes + tailBytes > limit)
+      throw new InvalidEventStream('event stream frame exceeds the size limit');
+  };
   try {
     while (!stopped()) {
       const { value, done } = await reader.read();
       if (done) return;
-      buffer = (buffer + decoder.decode(value, { stream: true })).replaceAll('\r\n', '\n');
-      let end = buffer.indexOf('\n\n');
+      const decoded = decoder.decode(value, { stream: true });
+      if (!/[^\r]/.test(decoded) && !carry.includes('\r')) {
+        trailingCR += decoded.length;
+        append('', carry, trailingCR);
+        continue;
+      }
+      let chunk = (carry + '\r'.repeat(trailingCR) + decoded).replaceAll('\r\n', '\n');
+      let end = chunk.indexOf('\n\n');
       while (end >= 0 && !stopped()) {
-        const block = buffer.slice(0, end);
-        checkFrameSize(block, allowLargeDomain);
-        buffer = buffer.slice(end + 2);
-        const frame = parseFrame(block);
+        append(chunk.slice(0, end));
+        const frame = parseFrame(buffer);
+        buffer = '';
+        bytes = 0;
+        domainLine = undefined;
+        chunk = chunk.slice(end + 2);
         if (frame) {
           const rendered = receive(frame);
           if (rendered) await rendered;
         }
-        end = buffer.indexOf('\n\n');
+        end = chunk.indexOf('\n\n');
       }
-      checkFrameSize(buffer, allowLargeDomain);
+      const unresolved = chunk.indexOf('\r\n');
+      let boundary = unresolved < 0 ? chunk.length : unresolved;
+      while (chunk[boundary - 1] === '\r') boundary--;
+      trailingCR = unresolved < 0 ? chunk.length - boundary : 0;
+      if (chunk[boundary - 1] === '\n') boundary--;
+      carry = chunk.slice(boundary, chunk.length - trailingCR);
+      append(chunk.slice(0, boundary), carry, trailingCR);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -1212,12 +1249,10 @@ async function readSse(
 
 class InvalidEventStream extends Error {}
 
-function checkFrameSize(block: string, allowLargeDomain: boolean) {
+function singleDomainLine(block: string): boolean {
   // A committed record can exceed its HTTP input (patches contain before + after).
   const header = /^(?:id: \d+\n)?event: domain\ndata: /.exec(block.slice(0, 128));
-  if (allowLargeDomain && header && block.indexOf('\n', header[0].length) === -1) return;
-  if (new TextEncoder().encode(block).byteLength > 2 * 1024 * 1024)
-    throw new InvalidEventStream('event stream frame exceeds the size limit');
+  return !!header && block.indexOf('\n', header[0].length) === -1;
 }
 
 function previewCandidates(data: string): PortCandidate[] | undefined {

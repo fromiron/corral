@@ -1,19 +1,22 @@
 flowchart TB
   UI[Corral Studio: Chat / Changes / Trace]
   API[Fastify: commands / queries / SSE]
-  C[Coordinator: serial command admission]
+  C[Run Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
+  H[Host model transport]
   FX[Effect dispatcher]
-  P[Pi / ACP]
+  P[Pi workers]
   T[Registered tools]
   M[Model providers]
   UI --> API --> C
   C --> DB
   DB -->|committed events| API
   C --> FX
+  FX --> A[ACP driver]
+  A -->|observations| C
   FX --> P
   P -->|tool and context RPC| C
-  P --> M
+  P --> H --> M
   FX --> T
   P -->|observations| C
   T -->|results| C

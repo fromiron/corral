@@ -30,11 +30,7 @@ export type ConnectionCause =
   | `fetch.${Exclude<EndpointCheckKind, 'connected'>}`;
 /** The one thing the person does about it. */
 export type ConnectionAction =
-  | 'connect'
-  | 'signInAgain'
-  | 'enterKeyAgain'
-  | 'retry'
-  | 'editAddress';
+  'connect' | 'signInAgain' | 'enterKeyAgain' | 'retry' | 'editAddress';
 
 export type ConnectionState =
   | { kind: 'connected'; method: ConnectionMethod; count: number }

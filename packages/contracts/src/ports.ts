@@ -212,8 +212,7 @@ export type ToolOutcome =
   | { ok: false; toolCallId: string; error: CommandError };
 
 export type ToolAuthorization =
-  | { ok: true; toolCallId: string }
-  | { ok: false; toolCallId: string; error: CommandError };
+  { ok: true; toolCallId: string } | { ok: false; toolCallId: string; error: CommandError };
 
 /** A live piece of model output. A bounded private display prefix may be saved outside the event log. */
 export interface TextDelta {
@@ -249,8 +248,7 @@ export type ExternalPermissionAnswer =
   | { outcome: 'cancelled' };
 
 export type ExternalQuestionAnswer =
-  | { outcome: 'answered'; answers: UserAnswers }
-  | { outcome: 'cancelled' | 'expired' };
+  { outcome: 'answered'; answers: UserAnswers } | { outcome: 'cancelled' | 'expired' };
 
 export interface ExternalToolUpdate {
   toolCallId: string;

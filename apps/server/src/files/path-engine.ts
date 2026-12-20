@@ -9,11 +9,7 @@ import type { Clock } from '@corral/contracts';
 
 /** Why path search answers with the built-in engine although FFF was configured. */
 export type PathEngineFallback =
-  | 'loadFailed'
-  | 'noBinary'
-  | 'indexCap'
-  | 'callFailed'
-  | 'timeBudget';
+  'loadFailed' | 'noBinary' | 'indexCap' | 'callFailed' | 'timeBudget';
 export interface PathEngineStatus {
   engine: 'fff' | 'builtIn';
   reason?: PathEngineFallback;

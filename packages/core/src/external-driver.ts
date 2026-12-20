@@ -223,8 +223,7 @@ interface ExternalCall {
 }
 
 type TerminalDecision =
-  | { kind: 'pending' | 'denied' | 'spent' }
-  | { kind: 'approved'; grant: ToolApprovalGrant };
+  { kind: 'pending' | 'denied' | 'spent' } | { kind: 'approved'; grant: ToolApprovalGrant };
 
 type ExternalHost = Pick<AgentHost, 'startExternalTerminal'> &
   Required<

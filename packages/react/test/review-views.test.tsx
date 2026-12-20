@@ -119,6 +119,19 @@ const wrap = (ui: React.ReactNode) =>
   );
 
 describe('line diff', () => {
+  it('keeps the original alignment when repeated lines admit two equal edits', () => {
+    const tail = Array.from({ length: 64 }, (_, i) => `unchanged ${i}`);
+    const suffix = `${tail.join('\n')}\n`;
+    expect(diffLines(`a\nb\na\n${suffix}`, `b\na\na\n${suffix}`)).toEqual([
+      { kind: 'removed', text: 'a' },
+      { kind: 'same', text: 'b' },
+      { kind: 'same', text: 'a' },
+      { kind: 'added', text: 'a' },
+      ...tail.map((text) => ({ kind: 'same', text })),
+      { kind: 'same', text: '' },
+    ]);
+  });
+
   it('aligns a large file with few changes instead of replacing it whole', () => {
     const before = Array.from({ length: 4000 }, (_, i) => `line ${i}`);
     const after = before.map((line, i) => (i % 10 === 0 ? `changed ${i}` : line));
@@ -128,6 +141,7 @@ describe('line diff', () => {
     expect(lines.filter((l) => l.kind === 'removed')).toHaveLength(400);
     // Order is kept: every line of the new version appears, in order.
     expect(lines.filter((l) => l.kind !== 'removed').map((l) => l.text)).toEqual(after);
+    expect(lines.filter((l) => l.kind !== 'added').map((l) => l.text)).toEqual(before);
   });
 
   it('keeps shared lines and marks what was removed and added', () => {

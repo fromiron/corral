@@ -1,6 +1,6 @@
 # Model connections
 
-Connect model providers on the **Connections** tab of the **Models** settings. To open the built screens from a source checkout, run `pnpm serve` or `pnpm corral dev`; to use them while editing the screens, run `pnpm dev --live`. `pnpm dev --live` does not build Studio; open the `http://localhost:5173/#bootstrap=…` link it prints in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
+Connect model providers on the **Connections** tab of the **Models** settings. From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse an existing build. For hot reload, run `pnpm dev --live` and open the `http://localhost:5173/#bootstrap=…` link printed in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
 
 Corral stores credentials in `credentials.json` (mode 0600) outside the workspace. The default folder is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile` on Unix and `%APPDATA%\corral\playbook-profile` on Windows. Set `CORRAL_CONFIG_DIR` to specify a different folder. Credentials stay out of the project, SQLite, events, exports and screens.
 

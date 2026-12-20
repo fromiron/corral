@@ -30,7 +30,7 @@ export const CONTEXT_PIN_LIMITS = {
 
 export interface ContextPinDeps {
   session(sessionId: string): Promise<WorkSession | null>;
-  runs(): readonly RunSummary[];
+  runs(sessionId: string): readonly RunSummary[];
   turn(runId: string): { request: string; answer: string | null } | null;
   folders(
     sessionId: string,
@@ -114,7 +114,7 @@ async function pinThread(
   const { roots } = await deps.folders(target.sessionId, target.projectId);
   const clean = (text: string) => redactCredentialsAndPaths(text, roots);
   const ended = deps
-    .runs()
+    .runs(target.sessionId)
     .filter((run) => run.sessionId === target.sessionId && TERMINAL_RUN_STATUSES.has(run.status))
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const kept = ended.slice(-CONTEXT_PIN_LIMITS.turns).flatMap((run) => {

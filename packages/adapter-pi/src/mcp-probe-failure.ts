@@ -1,6 +1,5 @@
 type ProbeFailure =
-  | { kind: 'connection' | 'dns' | 'timeout' | 'unknown' }
-  | { kind: 'http'; status: number };
+  { kind: 'connection' | 'dns' | 'timeout' | 'unknown' } | { kind: 'http'; status: number };
 
 /** Only category and HTTP status cross the worker boundary; never remote bodies or URLs. */
 export function safeProbeFailure(error: unknown): ProbeFailure {

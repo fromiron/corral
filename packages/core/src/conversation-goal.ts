@@ -26,8 +26,7 @@ export function effectiveContinuationLimit(
 }
 
 export type GoalWork =
-  | { kind: 'set'; input: ConversationGoalInput }
-  | { kind: 'continue'; runId: string };
+  { kind: 'set'; input: ConversationGoalInput } | { kind: 'continue'; runId: string };
 export interface JudgeUsage {
   modelCallId: string | null;
   inputTokens: number | null;

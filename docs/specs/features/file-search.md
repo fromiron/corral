@@ -53,6 +53,6 @@ Then 그 결과는 보이지 않는다
 
 ## 보안·성능·접근성
 
-- FFF 0.11.0 MIT, `ffi-rs` MIT, 플랫폼별 `@ff-labs/fff-bin-*`. 바이너리에 포함된 crate의 고지는 `THIRD-PARTY-NOTICES/`에 둔다. 직접 의존성 `@ff-labs/fff-node`의 버전·출처는 `docs/dependency-lock.json`에, 전이 패키지(`ffi-rs`, `@ff-labs/fff-bin-*`)는 `pnpm-lock.yaml`과 release inventory에 있다. FFF 바이너리의 crate 고지는 `THIRD-PARTY-NOTICES/fff-crates.txt`다.
+- FFF와 `ffi-rs`의 라이선스는 MIT다. `@ff-labs/fff-node`의 버전과 출처는 [직접 의존성 기록](../../dependency-lock.json), `ffi-rs`와 플랫폼별 `@ff-labs/fff-bin-*`의 버전은 [잠금 파일](../../../pnpm-lock.yaml)과 출시 목록에서 확인한다. [FFF 바이너리에 포함된 crate 고지](../../../THIRD-PARTY-NOTICES/fff-crates.txt)를 함께 배포한다.
 - Desktop 런타임 점검(`apps/desktop/scripts/check-runtime.mjs`)은 FFF 로드와 경로 질의를 확인한다.
 - 빠른 열기는 CommandMenu 대화상자이며 결과 수와 대상을 화면 읽기 프로그램에 알린다.

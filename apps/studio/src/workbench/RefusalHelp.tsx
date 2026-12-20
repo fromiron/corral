@@ -35,13 +35,7 @@ export function editRequest(
 
 /** What helps after a refusal of this kind; the one list both the composer and the meta line use. */
 export type RefusalAction =
-  | 'openTerminal'
-  | 'connect'
-  | 'chooseAdvisor'
-  | 'chooseImageModel'
-  | 'retry'
-  | 'queue'
-  | 'edit';
+  'openTerminal' | 'connect' | 'chooseAdvisor' | 'chooseImageModel' | 'retry' | 'queue' | 'edit';
 
 export function refusalActions(
   kind: RefusalKind,

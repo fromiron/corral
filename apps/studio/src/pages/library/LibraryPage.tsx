@@ -51,9 +51,7 @@ const VIEW_ROUTES = {
 } as const satisfies Record<LibraryView, string>;
 
 type LibraryData =
-  | { state: 'loading' }
-  | { state: 'failed' }
-  | { state: 'ready'; projects: ProjectSummary[] };
+  { state: 'loading' } | { state: 'failed' } | { state: 'ready'; projects: ProjectSummary[] };
 
 export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefined }) {
   const t = useTranslations('Library');

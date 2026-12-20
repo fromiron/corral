@@ -2,9 +2,7 @@ import { createServer } from 'node:net';
 import { basename, dirname } from 'node:path';
 
 export type WorkspaceFile =
-  | '.corral-state/config.json'
-  | '.corral-state/corral.db'
-  | '.corral-state/workspace-id';
+  '.corral-state/config.json' | '.corral-state/corral.db' | '.corral-state/workspace-id';
 
 export type StartupProblem =
   | { kind: 'damaged'; file: WorkspaceFile; detail?: string }

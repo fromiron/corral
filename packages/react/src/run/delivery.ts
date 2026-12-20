@@ -25,12 +25,7 @@ export function cutBefore(projection: RunProjection, directive: DirectiveView): 
 
 /** A directive on its way or delivered, in the words of `Sessions.meta`. */
 export type DeliveryState =
-  | 'waiting'
-  | 'afterDecision'
-  | 'delivering'
-  | 'read'
-  | 'interrupted'
-  | 'unknown';
+  'waiting' | 'afterDecision' | 'delivering' | 'read' | 'interrupted' | 'unknown';
 
 /**
  * Where a directive stands, or `ended` when its target ended before reading it (`expired`) or it

@@ -13,13 +13,7 @@ import { type HelperLauncher, type HelperProcess, spawnHelper } from './helper.t
 export type Device = 'cpu' | 'gpu' | 'auto';
 export type Backend = 'cpu' | 'gpu';
 export type EngineState =
-  | 'unsupported'
-  | 'missing'
-  | 'stale'
-  | 'idle'
-  | 'starting'
-  | 'ready'
-  | 'error';
+  'unsupported' | 'missing' | 'stale' | 'idle' | 'starting' | 'ready' | 'error';
 export type EmbedTask = 'classification' | 'clustering' | 'query' | 'document';
 
 /** Prompts from the EmbeddingGemma 2 model card (config_sentence_transformers.json). */

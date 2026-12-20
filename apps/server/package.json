@@ -25,18 +25,18 @@
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-mcp": "1.10.0",
     "@fastify/static": "11.0.0",
-    "@ff-labs/fff-node": "0.11.0",
-    "fastify": "5.12.8",
+    "@ff-labs/fff-node": "0.12.1",
+    "fastify": "5.12.10",
     "ketch-cli": "0.22.1",
     "node-pty": "1.1.0",
     "parse5": "8.1.1",
-    "playwright": "1.65.2",
+    "playwright": "1.66.1",
     "pngjs": "7.0.0",
     "vscode-languageserver-protocol": "3.18.7",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/pngjs": "6.0.5"
   }
 }

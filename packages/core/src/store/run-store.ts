@@ -106,6 +106,8 @@ export function workIndicator(work: WorkRequest | undefined) {
   return { phase, paused, revision };
 }
 
+export type RunListScope = { sessionId: string } | { runId: string };
+
 export interface RunSummary {
   work?: Pick<WorkRequest, 'phase' | 'revision' | 'paused'> | undefined;
   runId: string;
@@ -199,7 +201,7 @@ export interface RunStore {
   putConversationFiles(runId: string, files: StoredConversationSummary['ledger']['files']): void;
   getRun(runId: string): StoredRun | null;
   /** Newest first. */
-  listRuns(): RunSummary[];
+  listRuns(scope?: RunListScope): RunSummary[];
   readEvents(runId: string, afterSeq: number, limit?: number): RunEvent[];
   getCommand(scope: string, commandId: string): StoredCommand | null;
   getArtifactText(runId: string, artifactVersionId: string): string | null;
@@ -409,8 +411,16 @@ export class InMemoryRunStore implements RunStore {
   }
 
   /** Newest first. */
-  listRuns(): RunSummary[] {
-    return [...this.runs.values()].reverse().map((run) => ({
+  listRuns(scope?: RunListScope): RunSummary[] {
+    const runs: StoredRun[] = [];
+    if (scope && 'runId' in scope) {
+      const run = this.runs.get(scope.runId);
+      if (run) runs.push(run);
+    } else {
+      for (const run of this.runs.values())
+        if (!scope || run.sessionId === scope.sessionId) runs.push(run);
+    }
+    return runs.reverse().map((run) => ({
       runId: run.runId,
       status: run.projection.status,
       requestId: run.snapshot.requestId,

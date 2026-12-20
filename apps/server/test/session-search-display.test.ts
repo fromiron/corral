@@ -170,6 +170,27 @@ it('does not build or expose private source text without explicit opt-in, includ
   }
 });
 
+it('indexes a late conversation turn once and keeps the total past the last page', () => {
+  const db = setup();
+  try {
+    addRun(db, 'run_late', ['First needle']);
+    const search = new SessionSearch(db);
+    const query = { query: 'needle', includeTranscript: true };
+    expect(search.search(query).total).toBe(1);
+    db.prepare('INSERT INTO conversation_turns VALUES (?,?)').run(
+      'run_late',
+      JSON.stringify({ runId: 'run_late', request: 'Later needle', answer: null }),
+    );
+    expect(search.search({ query: 'needle' }).total).toBe(0);
+    const updated = search.search(query);
+    expect(updated.hits.map((hit) => hit.excerpt)).toEqual(['Later needle\n', 'First needle']);
+    expect(search.search(query)).toEqual(updated);
+    expect(search.search({ ...query, offset: 50 })).toMatchObject({ total: 2, hits: [] });
+  } finally {
+    db.close();
+  }
+});
+
 it('uses the same normalized literal match for FTS candidates and source ranges', () => {
   const db = setup();
   try {

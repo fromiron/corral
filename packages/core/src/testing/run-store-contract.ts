@@ -223,6 +223,26 @@ export function describeRunStoreContract(
       expect(store.listRuns().map((r) => r.runId)).toEqual([newer.runId, older.runId]);
     });
 
+    it('scopes summaries without losing tied start order, side questions or current status', () => {
+      const store = makeStore();
+      const first = { ...newRun('first'), sessionId: 'alpha' };
+      const side = { ...newRun('side'), sessionId: 'alpha' };
+      side.snapshot = { ...side.snapshot, aside: true };
+      store.transaction(() => {
+        store.insertRun(first);
+        store.insertRun({ ...newRun('other'), sessionId: 'beta' });
+        store.insertRun(side);
+        store.insertRun(newRun('standalone'));
+      });
+      const all = store.listRuns();
+      expect(store.listRuns({ sessionId: 'alpha' })).toEqual([all[1], all[3]]);
+      expect(store.listRuns({ runId: 'side' })).toEqual([expect.objectContaining({ aside: true })]);
+      expect(store.listRuns({ runId: 'missing' })).toEqual([]);
+      expect(store.listRuns({ sessionId: 'missing' })).toEqual([]);
+      store.saveProjection(first.runId, { ...first.projection, status: 'running' });
+      expect(store.listRuns({ runId: 'first' })[0]?.status).toBe('running');
+    });
+
     it('keeps artifact bodies immutable', () => {
       const store = makeStore();
       const run = newRun();

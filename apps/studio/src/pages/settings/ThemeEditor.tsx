@@ -48,8 +48,7 @@ import { ThemeSample } from './ThemePreview.tsx';
 
 /** What the editor opens on: a copy that is not saved yet, or a saved personal theme. */
 export type ThemeEditorTarget =
-  | { kind: 'new'; palette: Palette }
-  | { kind: 'edit'; id: string; palette: Palette };
+  { kind: 'new'; palette: Palette } | { kind: 'edit'; id: string; palette: Palette };
 
 /** ANSI 0–15, by the names the catalog gives them. */
 const ANSI = [

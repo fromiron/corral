@@ -25,8 +25,7 @@ export interface AttachmentCapture {
   revision: number;
 }
 export type AttachmentResult =
-  | { ok: true }
-  | { ok: false; reason: 'busy' | 'limit' | 'changed' | 'unavailable' };
+  { ok: true } | { ok: false; reason: 'busy' | 'limit' | 'changed' | 'unavailable' };
 export const COMPOSER_ATTACH = 'corral:composer-attach';
 export interface AttachmentRequest {
   capture: AttachmentCapture;

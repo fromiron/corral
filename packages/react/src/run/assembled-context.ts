@@ -1,7 +1,5 @@
 export type AssembledPart =
-  | { kind: 'text' | 'thinking'; text: string }
-  | { kind: 'call'; name: string }
-  | { kind: 'image' };
+  { kind: 'text' | 'thinking'; text: string } | { kind: 'call'; name: string } | { kind: 'image' };
 
 export interface AssembledMessage {
   key: string;

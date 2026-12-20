@@ -2,7 +2,7 @@
 
 Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 제품의 단일 정본이다.** 동작을 바꾸려면 먼저 해당 명세를 고치고, 그 명세의 수용 기준을 실패하는 테스트로 만든 뒤 구현한다. 명세와 코드가 다르면 어느 쪽이 맞는지 사용자에게 확인한다. 명세에 맞추려고 테스트를 약화하거나 삭제하지 않는다.
 
-모든 파일을 기본 컨텍스트로 읽지 않는다. 아래 표에서 이번 작업과 관련된 문서만 고른다.
+아래 표에서 이번 작업과 관련된 문서만 고른다. 기능별 수용 기준은 [각 기능 명세](features/)에 있다.
 
 ## 어디를 읽을까
 
@@ -10,11 +10,15 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 |---|---|
 | 제품 범위·기본 흐름·비협상 항목 | [product.md](product.md), [constitution.md](constitution.md) |
 | 제품·실행 제어·사용량·보안 상세 | [product-contract.md](product-contract.md) |
-| 상태 소유·실행·취소·파일 효과 | [architecture.md](architecture.md), [execution-and-safety.md](execution-and-safety.md), [technical-design.md](technical-design.md) |
+| 구조·상태 소유·실행·취소·파일 효과 | [구조](architecture.md), [실행과 안전](execution-and-safety.md), [상세 설계](technical-design.md), [도식](diagrams/README.md) |
 | 전역 GitHub 이슈·PR과 저장한 보기 | [features/github-work.md](features/github-work.md) |
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 작업 사본 회수·자동 정리 설정 | [작업 사본 정리](features/worktree-cleanup.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |
+| 진행 중인 작업에 메시지 전달·중지, 조사 위임 | [실행 제어](features/steering.md), [위임 표시](features/delegation-view.md) |
+| 대화의 트레이스와 요청별 입력·실행 기록 | [요청에 실린 것](features/request-inputs.md), [실행 기록 관찰](features/execution-monitor.md) |
+| 요청에서 갈라 나온 대화·다시 실행·모델별 시도 비교 | [요청 분기](features/request-fork.md), [실행 비교](features/compare.md) |
+| 대화 목록의 상태와 확인할 일 | [세션 증거 요약](features/session-evidence.md), [확인 필요](features/inbox.md) |
 | 권한 칩·새 대화의 기본값·허용 근거·대화 동안 허용한 것·되돌릴 지점이 없는 호출 | [features/permission-surface.md](features/permission-surface.md) |
 | 서버 재시작·일시 장애 뒤 이어지는 작업과 원래 실행의 기록 | [features/interrupted-work.md](features/interrupted-work.md) |
 | 정해진 시각에 요청을 되풀이해 보내기와 회차 기록 | [features/scheduled-runs.md](features/scheduled-runs.md) |
@@ -50,11 +54,13 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 회의 블라인드 응답·화이트보드·실행 계획 | [회의와 실행 계획](features/meeting-whiteboard-plan.md) |
 | Git 프로젝트의 공유 설정과 신뢰 | [Shared config / .corral/](features/repo-config.md) |
 | 하네스 변경 제안과 회귀 평가 | [Harness diff & regression evals](features/harness-diff.md) |
+| 파일 경로 검색·빠른 열기 | [파일 검색](features/file-search.md) |
+| 로컬 임베딩·프로젝트 대화 회상 | [로컬 AI](features/local-intelligence.md), [대화 회상](features/session-recall.md) |
 | 코드 구조 탐색과 품질 규칙 | [코드 탐색](features/code-intelligence.md) |
-| 검토 근거와 Base·Head 비교 | [Proof Brief](features/proof-brief.md) |
-| 기능별 수용 기준 | [features/](features/): [요청 분기](features/request-fork.md), [실행 비교](features/compare.md), [요청에 실린 것](features/request-inputs.md), [기준과 검토](features/criteria-links.md), [실행 제어](features/steering.md), [실행 기록 관찰](features/execution-monitor.md), [대화 입력 흐름](features/composer-flow.md), [세션 패널](features/session-panel.md), [위임이 보이는 순간](features/delegation-view.md), [브라우저 탭](features/browser-tab.md), [브라우저 주석](features/browser-annotate.md), [표시 상태](features/presence.md), [답변 인용](features/reply-citation.md), [투명한 컨텍스트 확장](features/transparent-context.md), [어드바이저](features/advisor.md), [확인 필요](features/inbox.md), [한도 뒤 다시 보내기](features/usage-limit-resend.md), [서브세션](features/sub-sessions.md), [준비 명령](features/paddock-setup.md), [시작 실패](features/startup-failures.md), [풀 리퀘스트](features/pull-requests.md), [세션 증거 요약](features/session-evidence.md), [변경 검토의 실행별 묶음](features/review-run-groups.md), [화면 테마](features/themes.md), [오른쪽 버튼 메뉴](features/context-menu.md), [모델 연결](features/model-connections.md), [라이브러리](features/library.md), [파일 경로 검색](features/file-search.md), [로컬 AI](features/local-intelligence.md), [프로젝트 대화 회상](features/session-recall.md), [demo-release](features/demo-release.md), [시나리오 원문](features/mvp.feature) |
-| 디자인 토큰·공용 컴포넌트 | [DESIGN.md](../../DESIGN.md) |
-| 모델 연결·출시·평가 사용법 | [guides/](../guides/) |
+| 완료 기준·검토 근거와 Base·Head 비교 | [기준과 검토](features/criteria-links.md), [Proof Brief](features/proof-brief.md) |
+| 데모·출시 검증·수용 시나리오 | [데모와 출시](features/demo-release.md), [시나리오 원문](features/mvp.feature) |
+| 디자인 토큰·공용 컴포넌트·테마 | [DESIGN.md](../../DESIGN.md), [화면 테마](features/themes.md) |
+| 개발·검증·출시 절차 | [빠른 시작](../guides/quickstart.md), [모델 연결](../guides/models.ko.md), [평가](../guides/evaluation.md), [테스트](../guides/testing.md), [출시](../guides/release.md) |
 
 ## 작업 순서
 

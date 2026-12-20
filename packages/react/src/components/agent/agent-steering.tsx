@@ -36,13 +36,7 @@ import {
 } from './agent-primitives.tsx';
 
 export type SteeringRunStatus =
-  | 'queued'
-  | 'running'
-  | 'waiting'
-  | 'paused'
-  | 'done'
-  | 'failed'
-  | 'stopped';
+  'queued' | 'running' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 export type SteerStepStatus = 'done' | 'active' | 'pending';
 
 export interface SteerStep {
