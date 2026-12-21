@@ -502,7 +502,7 @@ export function useFileReference({
   text: string;
   write: (value: string) => void;
   setPicked: (update: (list: MentionItem[]) => MentionItem[]) => void;
-  onReferenceUsed: () => void;
+  onReferenceUsed: (() => void) | undefined;
 }) {
   const used = useRef<FileReference | null>(null);
   useEffect(() => {
@@ -519,14 +519,19 @@ export function useFileReference({
         lines: { start: reference.start, end: reference.end },
       },
     };
-    setPicked((list) => [...list, item]);
+    setPicked((list) => (list.some((other) => other.id === item.id) ? list : [...list, item]));
     const box = input.current;
     const at = box?.selectionStart ?? text.length;
     const before = text.slice(0, at);
     const token = mentionToken(item);
     const next = `${before}${before && !/\s$/.test(before) ? ' ' : ''}${token} ${text.slice(at)}`;
     write(next);
-    onReferenceUsed();
-    requestAnimationFrame(() => box?.focus());
+    onReferenceUsed?.();
+    const caret = next.length - (text.length - at);
+    requestAnimationFrame(() => {
+      if (!box?.isConnected || box.value !== next) return;
+      box.focus();
+      box.setSelectionRange(caret, caret);
+    });
   });
 }

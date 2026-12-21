@@ -1287,6 +1287,24 @@ describe('meeting messages', () => {
     expect(f.seen).toHaveLength(3);
   });
 
+  it('keeps file line references in the message without addressing a participant', async () => {
+    const f = await fixture();
+    const text = '@builder.ts:L1 @"src/a @tester.ts":L2-L4 @architect review this';
+    expect(await f.send('file', text)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    const view = await f.meetings.view(f.sessionId);
+    expect(view?.rounds[0]).toMatchObject({ message: text, participantIds: ['architect'] });
+    expect(await f.send('address', '@main.ts:L1 Builder, what do you think?')).toMatchObject({
+      ok: true,
+    });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[1]?.participantIds).toEqual(['builder']);
+    expect(await f.send('unknown', '@nobody please check @main.ts:L1')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+  });
+
   it('@mentions narrow a round, and the secretary is called on its own', async () => {
     const f = await fixture();
     await f.send('c1', '@builder how long would it take?');

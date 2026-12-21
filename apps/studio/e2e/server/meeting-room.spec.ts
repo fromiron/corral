@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Gate, simulatedReply } from '@corral/testkit';
@@ -966,4 +968,101 @@ test('renaming a meeting keeps a competing title until the conflict is acknowled
   await first.getByRole('button', { name: 'Replace title' }).click();
   await expect(first).toBeHidden();
   expect((await session(page, id)).title).toBe('Local draft');
+});
+
+async function meetingWithSource(page: Page, corral: Harness) {
+  await corral.open('/');
+  const source = join(corral.workspace, 'source');
+  mkdirSync(source);
+  writeFileSync(join(source, 'main.ts'), 'first\nsecond\nthird\n');
+  const linked = await page.evaluate(async (path) => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    return (
+      await fetch('/api/v1/projects/default/workspace', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify({ path }),
+      })
+    ).ok;
+  }, source);
+  expect(linked).toBe(true);
+  const id = await createMeeting(page, corral, false);
+  await send(page, 'Review the source');
+  await finishReplies(page, id, 0);
+  // Supply the read trace a simulated answer does not produce. The file and its viewer are real.
+  await page.route(`**/api/v1/sessions/${id}/meeting`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const view = await response.json();
+    view.rounds[0].answers[0].readFiles = ['main.ts'];
+    await route.fulfill({ response, json: view });
+  });
+  await page.reload();
+  await page.getByText('Read 1 file', { exact: true }).click();
+  return { id, file: page.getByRole('button', { name: 'main.ts', exact: true }) };
+}
+
+test('meeting file actions and close stay independently clickable at each width', async ({
+  page,
+  corral,
+}) => {
+  const { file } = await meetingWithSource(page, corral);
+  for (const width of [1280, 820, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await file.click();
+    const dialog = page.getByRole('dialog', { name: 'main.ts' });
+    const more = dialog.getByRole('button', { name: 'More actions for main.ts' });
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    await expect(more).toBeVisible();
+    const actions = await more.boundingBox();
+    const dismiss = await close.boundingBox();
+    if (!actions || !dismiss) throw new Error('Missing file actions');
+    expect(actions.x + actions.width).toBeLessThanOrEqual(dismiss.x);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Reference lines…' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await close.click();
+    await expect(dialog).toBeHidden();
+  }
+});
+
+test('meeting file references insert at the caret, survive reload and preserve recipients', async ({
+  page,
+  corral,
+}) => {
+  const { id, file } = await meetingWithSource(page, corral);
+  const field = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+  await field.fill('First Last');
+  await field.press('Home');
+  for (let i = 0; i < 6; i++) await field.press('ArrowRight');
+  await file.click();
+  const more = page.getByRole('button', { name: 'More actions for main.ts' });
+  await more.focus();
+  await more.press('Enter');
+  await page.getByRole('menuitem', { name: 'Reference lines…' }).click();
+  const popover = page.getByRole('dialog', { name: 'Reference lines', exact: true });
+  await popover.getByRole('spinbutton', { name: 'To line' }).fill('3');
+  await popover.getByRole('button', { name: 'Reference lines', exact: true }).click();
+  const value = 'First @main.ts:L1-L3 Last';
+  await expect(field).toHaveValue(value);
+  await expect(field).toBeFocused();
+  await field.press('x');
+  await expect(field).toHaveValue('First @main.ts:L1-L3 xLast');
+  await field.press('Backspace');
+  const references = () =>
+    page.evaluate(
+      (id) => JSON.parse(localStorage.getItem('corral:session-draft:' + id) ?? '{}').references,
+      id,
+    );
+  await expect
+    .poll(references)
+    .toMatchObject([{ reference: { kind: 'file', path: 'main.ts', lines: { start: 1, end: 3 } } }]);
+  await page.reload();
+  await expect(field).toHaveValue(value);
+  await field.fill('No reference here');
+  await expect.poll(references).toEqual([]);
+  await send(page, value + ' @Participant 2');
+  await finishReplies(page, id, 1);
+  const view = await meeting(page, id);
+  expect(view.rounds[1]?.participantIds).toEqual([view.config.participants[1]?.participantId]);
 });

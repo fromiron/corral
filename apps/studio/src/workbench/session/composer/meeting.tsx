@@ -42,6 +42,8 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
+import { pickedReferences } from '../../composerMenu.ts';
+import type { FileReference } from '../../FilePanel.tsx';
 import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
@@ -60,6 +62,8 @@ import { TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { RecipientChips, type Recipients } from './RecipientChips.tsx';
+
+import { useFileReference } from './useComposerDraft.ts';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
 // sends to the meeting, and the row of chips above the card chooses the recipients — whoever
@@ -81,6 +85,8 @@ export interface MeetingComposerProps {
   mode: 'mock' | 'live';
   error: string;
   onReadStage?: ((roundId: string) => void) | undefined;
+  reference?: FileReference | null;
+  onReferenceUsed?: () => void;
   /** Stops the replies running and waiting; absent while nothing runs. */
   onStop?: (() => Promise<unknown> | undefined) | undefined;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
@@ -133,6 +139,8 @@ export function MeetingSend({
   mode,
   error,
   onReadStage,
+  reference = null,
+  onReferenceUsed,
   onStop,
   send,
   onSent,
@@ -156,6 +164,7 @@ export function MeetingSend({
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
+  const [picked, setPicked] = useState(restored.references);
   const [recipients, setRecipients] = useState<Recipients>(() =>
     restoredRecipients(restored, view.config),
   );
@@ -167,13 +176,14 @@ export function MeetingSend({
       meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
       images,
-      references: [],
+      references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
     }),
-    [text, recipients, attachments, images],
+    [text, recipients, attachments, images, picked],
   );
   const draftRevision = useRef(0);
   const clearingSent = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  useFileReference({ reference, input, text, write: setText, setPicked, onReferenceUsed });
   useEffect(() => {
     draftRevision.current = writeComposerDraft(
       view.sessionId,
@@ -188,6 +198,7 @@ export function MeetingSend({
       if (detail.sessionId !== view.sessionId || detail.revision !== draftRevision.current) return;
       clearingSent.current = true;
       setText('');
+      setPicked([]);
       setRecipients('auto');
       setAttachments([]);
       setImages([]);

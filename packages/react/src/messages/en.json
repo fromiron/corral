@@ -7240,6 +7240,8 @@
       "commands": "Commands this version declares",
       "noCommands": "This version declares no commands.",
       "trust": "Trust this version",
+      "trustAndRun": "Trust and run setup",
+      "setupHint": "Trusting enables these skills, checks and scenarios for this project. The following setup command will run immediately in the review worktree.",
       "cancel": "Not now",
       "moved": "The folder changed again while you were reading. Review the new version."
     },

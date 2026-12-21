@@ -823,6 +823,12 @@ Then 읽기 전용 README.md 탭이 열리고 입력창 초안에 그 줄의 참
 When 트리에서 src/version.ts를 연다
 Then version.ts 탭이 따로 열리고 README.md 탭은 남는다
 
+Given 회의 답변에서 읽은 파일을 연다
+When 원본 파일 창에서 더 보기의 중앙을 누르거나 키보드로 연다
+Then 문서가 닫히지 않고 메뉴가 열린다. 더 보기와 닫기 버튼은 좁은 화면에서도 겹치지 않는다
+When 줄 참조 넣기를 완료한다
+Then 원본 파일 창이 닫히고 [작성창](composer-flow.md#화면-틀)에 참조가 들어간다
+
 Given 원본 폴더의 README.md 탭이 열려 있고 그 첫 줄은 "# 옛 제목"이다
 When Corral 밖에서 그 첫 줄을 "# 새 제목"으로 고친 뒤, 파일 탭의 "파일 새로고침"을 누르고 README.md 탭을 고른다
 Then README.md 탭의 첫 줄은 "# 새 제목"이다

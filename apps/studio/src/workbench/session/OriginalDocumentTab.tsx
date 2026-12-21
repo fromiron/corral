@@ -5,7 +5,7 @@ import type { FileSideView } from '@corral/client';
 import type { TextRange } from '@corral/contracts';
 import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { DocumentHeader } from '../DocumentHeader.tsx';
@@ -25,6 +25,7 @@ export function OriginalDocumentTab({
   reveal,
   noCopy = false,
   onReference,
+  endAction,
 }: {
   projectId: string;
   noCopy?: boolean;
@@ -33,6 +34,7 @@ export function OriginalDocumentTab({
   sessionId: string;
   path: string;
   onReference: (reference: FileReference) => void;
+  endAction?: ReactNode;
 }) {
   const t = useTranslations('Desktop');
   const tf = useTranslations('Files');
@@ -101,7 +103,9 @@ export function OriginalDocumentTab({
             </Menu>
           ) : null
         }
-      />
+      >
+        {endAction}
+      </DocumentHeader>
       {noCopy ? (
         <div className="px-3 pt-2">
           <SourceReadOnlyNote sessionId={sessionId} />
