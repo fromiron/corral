@@ -140,12 +140,14 @@ export function AttachMenu({
 export type WorkPlace = 'worktree' | 'direct';
 
 export function WorkPlaceChoice({
+  external,
   value,
   git,
   setup,
   disabled,
   onChange,
 }: {
+  external: boolean;
   value: WorkPlace;
   git: boolean;
   setup: FolderState['setup'];
@@ -179,7 +181,11 @@ export function WorkPlaceChoice({
             tc('workPlace.needsRepo')
           ),
         },
-        { value: 'direct', label: tc('workPlace.direct'), hint: tc('workPlace.directHint') },
+        {
+          value: 'direct',
+          label: tc('workPlace.direct'),
+          hint: tc(external ? 'workPlace.externalDirectHint' : 'workPlace.directHint'),
+        },
       ]}
     />
   );
@@ -187,6 +193,7 @@ export function WorkPlaceChoice({
 
 /** Whether the agent can work with files, or the entry to set up a work folder. */
 export function WorkFolderEntry({
+  external,
   folder,
   place,
   placeDisabled,
@@ -195,6 +202,7 @@ export function WorkFolderEntry({
   onAction,
   onWorkFolder,
 }: {
+  external: boolean;
   folder: FolderState;
   place: WorkPlace;
   placeDisabled: boolean;
@@ -208,6 +216,7 @@ export function WorkFolderEntry({
     return (
       <>
         <WorkPlaceChoice
+          external={external}
           value={place}
           git={folder.git}
           setup={folder.setup}

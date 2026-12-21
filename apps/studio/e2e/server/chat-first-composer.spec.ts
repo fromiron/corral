@@ -153,16 +153,9 @@ test('an ordinary chat starts with one conversation turn and keeps its answer af
   await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toBeVisible();
   const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
   await model.click();
-  await page.getByRole('combobox', { name: 'Reasoning effort' }).click();
-  await expect(page.getByRole('option', { name: 'Provider default', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect(page.getByRole('option', { name: 'Not specified', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('option', { name: 'Chosen per request', exact: true })).toHaveCount(
-    0,
-  );
-  await page.keyboard.press('Escape');
+  await expect(page.getByRole('radio', { name: 'Provider default', exact: true })).toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Not specified', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Chosen per request', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(model).not.toContainText('Not specified');
   await expect(

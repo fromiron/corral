@@ -44,7 +44,6 @@ export function MaterialsDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{materialMessages('attachPlaceholder')}</DialogTitle>
-          <DialogDescription>{materialMessages('hint')}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {open ? (
@@ -125,9 +124,7 @@ export function StopRunDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{tr('cancelRunQuestion')}</DialogTitle>
-          <DialogDescription>
-            {tr('cancelRunExplain')} {tr('cancelNotSent')}
-          </DialogDescription>
+          <DialogDescription>{tr('cancelRunExplain')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="tertiary" onClick={() => onOpenChange(false)}>

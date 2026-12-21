@@ -61,7 +61,6 @@ export function ScopeLadder({
                     t(`ladder.${step}`)
                   )}
                 </h4>
-                <p className="text-caption text-muted-foreground">{t(`ladder.${step}Hint`)}</p>
               </div>
               {here && children ? (
                 <div className="col-start-2 min-w-0 sm:col-start-3">{children}</div>

@@ -1435,7 +1435,9 @@ test.describe('cancel recovery', () => {
         .toBe(true);
       await corral.open(`/sessions/${target.sessionId}`);
       await sendPlaceStop(page).click();
-      await expect(stopConfirmation(page)).toContainText('The stop has not been sent.');
+      await expect(stopConfirmation(page)).toContainText(
+        'remote processing and charges may continue',
+      );
       await confirmStop(page);
       await expect(stopConfirmation(page)).toHaveCount(0);
       holdLifecycleReplies = false;
@@ -1499,11 +1501,11 @@ test.describe('cancel recovery', () => {
     await slash(page, 'stop');
     const confirmation = stopConfirmation(page);
     await expect(page.getByRole('dialog')).toHaveCount(1);
-    await expect(confirmation).toContainText('The stop has not been sent.');
+    await expect(confirmation).toContainText('remote processing and charges may continue');
     gate.open();
     await page.reload();
     await expect(page.getByRole('dialog')).toHaveCount(1);
-    await expect(confirmation).toContainText('The stop has not been sent.');
+    await expect(confirmation).toContainText('remote processing and charges may continue');
     await confirmStop(page);
     holdLifecycleReplies = false;
     for (const release of lifecycleReplies.splice(0)) release();

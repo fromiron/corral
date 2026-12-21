@@ -18,6 +18,7 @@ import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { prepareSessionScreen } from '../../sessionPageEntry.ts';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
+import { useExternalAgents } from '../../workbench/automation.ts';
 import {
   beginFirstSend,
   firstCreation,
@@ -83,6 +84,8 @@ export function FirstRequest({
       : (permission.value.permissionMode ?? permission.value.inherited.mode)
     : null;
   const runMode = sessionRunMode(mode, live);
+  const external = useExternalAgents();
+  const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
   const choice = modelChoiceFor(selected, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const blocked =
@@ -283,12 +286,14 @@ export function FirstRequest({
           }
           settings={
             <>
-              {profiles?.length ? (
+              {profiles?.length || agents.length || choice.externalAgent ? (
                 <AutoModelMenu
                   limitShortcut
                   value={choice}
-                  profiles={profiles}
-                  showReasoning
+                  profiles={profiles ?? []}
+                  agents={agents}
+                  {...(!selected && !profile ? { missingName: tc('modelPicker.unavailable') } : {})}
+                  showReasoning={!!profile || !!choice.externalAgent}
                   disabled={busy}
                   open={picking}
                   onOpenChange={pick}

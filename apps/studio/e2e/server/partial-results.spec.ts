@@ -44,7 +44,7 @@ test('a cancelled run keeps completed investigations as partial results', async 
     .toHaveLength(1);
   await page.getByTestId('composer-stop').click();
   const confirm = page.getByRole('dialog', { name: 'Stop this run?', exact: true });
-  await expect(confirm).toContainText('The stop has not been sent.');
+  await expect(confirm).toContainText('remote processing and charges may continue');
   await expect(confirm.getByRole('button', { name: 'Keep running', exact: true })).toBeFocused();
   await confirm.getByRole('button', { name: 'Stop the run', exact: true }).click();
   await expect.poll(() => projection().status).toBe('cancelling');

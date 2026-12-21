@@ -295,7 +295,7 @@ export function MeetingHandoff({
     (plan !== null && !plan.launchable);
   const footer = (plan: PlanState | null) => (
     <>
-      <p className="text-muted-foreground">{t('draftHint')}</p>
+      {target !== 'new' && <p className="text-muted-foreground">{t('draftHint')}</p>}
       {modelBlocked ? (
         <p className="text-warning" role="status">
           {t('modelUnavailable')}

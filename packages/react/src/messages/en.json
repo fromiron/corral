@@ -80,7 +80,6 @@
     "findSetting": "Find in settings",
     "noSettings": "No matching settings",
     "unsaved": "Unsaved settings",
-    "unsavedHint": "Save these changes before leaving, discard them, or keep editing.",
     "explicitHint": "Finish the explicit review or confirmation in this form before saving. You can discard the draft or keep editing.",
     "saveFailed": "Changes could not be saved. Keep editing to review the validation or connection error.",
     "saveLeave": "Save and continue",
@@ -145,7 +144,7 @@
     "saving": "Saving…",
     "add": "Add image profile",
     "needsApiKey": "This profile uses a subscription sign-in. Image generation needs an API key.",
-    "toolsHint": "To use this profile once, choose Request tools in the composer’s add menu."
+    "toolsHint": "With a native model selected in a conversation, open Attachments (+) → Request tools → Image profile."
   },
   "Studio": {
     "title": "Corral Studio",
@@ -1311,7 +1310,7 @@
     "evidenceEnd": "Final tree for checks",
     "continuedStatus": "Continued run: {status}",
     "continuationUnread": "Could not confirm the continued run.",
-    "launchDescription": "Send the same draft to each model in its own sub-session. Additional charges may apply for each run.",
+    "launchDescription": "Each run starts a separate conversation with the same draft and may incur charges.",
     "launchModel": "Model {index, number}",
     "launchAdd": "Add a model",
     "launchRemove": "Remove model {index, number}",
@@ -1574,7 +1573,7 @@
     "delete": "Delete",
     "deleteNamed": "Delete {title}",
     "deleteTitle": "Delete this conversation?",
-    "deleteExplain": "This removes the conversation and all of its records, including what is listed here. It cannot be undone.",
+    "deleteExplain": "Deleting this conversation and its records cannot be undone.",
     "deleteLoading": "Checking what would be lost…",
     "deleteConfirm": "Delete conversation",
     "deleteKeep": "Keep conversation",
@@ -1942,7 +1941,7 @@
     "noResultFiles": "No files made by runs in this worktree.",
     "resultsFailed": "The files runs made could not be read.",
     "branch": "Branch {branch}",
-    "linkObservesOnly": "Linking only observes the folder: agents never read or change it directly.",
+    "linkObservesOnly": "Linking alone leaves files unchanged. Commands run in the original folder can change files.",
     "run": "Run",
     "folderReadFailed": "The project folder link could not be read: {message}",
     "copyReadFailed": "This conversation’s worktree could not be read: {message}",
@@ -2353,7 +2352,6 @@
     },
     "desktopUnavailable": "The desktop action could not be completed. Please try again.",
     "appWorkspace": "App data folder",
-    "appWorkspaceHint": "Opening another data folder preserves this one.",
     "workspaceLocation": "Show app data location",
     "gitMissing": "Git is not installed. Conversations work; creating worktrees and reviewing repository changes require Git. Verification commands also need their own tools.",
     "openWorkspace": "Open another data folder…",
@@ -2392,7 +2390,7 @@
       "cancelled": "Cancelled",
       "unknown": "Outcome unknown"
     },
-    "switchWorkspaceHint": "Switching data folders restarts the app server.",
+    "switchWorkspaceHint": "Changing folders restarts the app server and keeps your existing data.",
     "sendCombination": "Send: {send} · New line: {newline}",
     "version": "Version",
     "workFolder": "Project source folder",
@@ -2430,6 +2428,10 @@
       "explain": "Send to: new run about the latest result · question"
     },
     "modelPicker": {
+      "all": "All models",
+      "favorites": "Favorites",
+      "noFavorites": "Select a model and press the star.",
+      "favorite": "Favorite · {name}",
       "settings": "Model settings",
       "unavailable": "Not connected",
       "missing": "Unavailable profile",
@@ -2441,7 +2443,8 @@
       "demoEmpty": "The demo runs without a live model.",
       "search": "Search models",
       "noMatch": "No model matches “{query}”.",
-      "profiles": "Profiles"
+      "profiles": "Profiles",
+      "noEligible": "No models are available to add to favorites."
     },
     "nextRequest": "From next request",
     "commands": "Commands",
@@ -2633,7 +2636,7 @@
     "workPlace": {
       "label": "Where the next request runs",
       "worktree": "Worktree",
-      "worktreeHint": "Makes a worktree when you send. The project source folder stays untouched.",
+      "worktreeHint": "Sending creates a worktree.",
       "setup": "Runs the setup command first",
       "lastTime": "last time {duration}",
       "needsRepo": "Needs a Git repository.",
@@ -2645,7 +2648,8 @@
       "setupFailed": "{reason, select, command_failed {The setup command failed (exit {code}).} command_timeout {The setup command ran past 30 minutes.} stopped {Setup was stopped.} launch_failed {The setup command could not start.} other {Setup did not finish.}}",
       "removeFailed": "Couldn't take away the worktree: {message}",
       "directHint": "Works in the project source folder itself. File tools only read it; commands can change it.",
-      "sendDirect": "Send to the source folder"
+      "sendDirect": "Send to the source folder",
+      "externalDirectHint": "Runs in the original folder. The external agent controls file access."
     },
     "attachmentHash": "Content hash (SHA-256)",
     "changeSend": "Change",
@@ -2920,7 +2924,7 @@
     "revokeCheckTrust": "Revoke launch trust",
     "projectTools": "Project tools",
     "projectLsp": "Language servers",
-    "lspSetupHint": "Corral does not install servers or run shell commands.",
+    "lspSetupHint": "Specify an installed language server executable.",
     "noProjectLsp": "No language servers are registered for this project.",
     "addLsp": "Add language server",
     "readingLaunch": "Reading the command…",
@@ -3041,13 +3045,10 @@
     "ladderTitle": "Which Harness a run uses",
     "ladder": {
       "personal": "Personal default",
-      "personalHint": "Every project on this server.",
       "project": "Project default",
-      "projectHint": "One project; replaces the personal default there.",
-      "run": "This run",
-      "runHint": "Chosen when sending a request; applies to that run only."
+      "run": "This run"
     },
-    "ladderRule": "Stricter restrictions and required resources always stay."
+    "ladderRule": "Later choices override earlier defaults. Stricter restrictions and required resources still apply."
   },
   "LspProposals": {
     "heading": "Language server proposals",
@@ -5170,7 +5171,8 @@
     "loadFailed": "Could not load instructions and memory.",
     "saveFailed": "Could not save the entry.",
     "archiveFailed": "Could not archive the entry.",
-    "attachFailed": "Could not attach the entry."
+    "attachFailed": "Could not attach the entry.",
+    "choose": "Select an item"
   },
   "DevTasks": {
     "add": "Add task",
@@ -5585,7 +5587,7 @@
     "deployCommand": "Deployment command",
     "readbackCommand": "Result check command",
     "allowDirty": "Deploy the current files, including uncommitted changes.",
-    "startHint": "Run the reviewed command. Depending on the target service, this may make external changes or incur costs.",
+    "startHint": "This may change an external service or incur charges.",
     "start": "Start reviewed deployment",
     "lost": "No response received. Check the same operation before doing anything else.",
     "unverified": "The deployment result has not been confirmed.",
@@ -5632,7 +5634,7 @@
     "envHint": "Enter only variable names configured on the host. Passwords and token values are not stored here.",
     "argv": "Deployment command and arguments",
     "readbackArgv": "Result check command and arguments",
-    "argvHint": "Use the first line for the executable, then one argument per line. Do not enter shell syntax or secret values.",
+    "argvHint": "Enter the executable, then one argument per line. Omit shell syntax and secrets.",
     "readbackHint": "The check command must return JSON with this operation’s environment, source, deployment ID, status and URL. Command completion alone does not confirm deployment success.",
     "timeout": "Command timeout (seconds)",
     "save": "Save deployment configuration",
@@ -5641,7 +5643,8 @@
     "invalid": "Check the name, environment, commands, variable names and timeout.",
     "duplicate": "A deployment configuration already uses this ID.",
     "finish": "End verification",
-    "processing": "Working…"
+    "processing": "Working…",
+    "readbackFormat": "Check command return format"
   },
   "Meetings": {
     "diagnostics": "Diagnostics",
@@ -5876,7 +5879,7 @@
     "newSession": "Create new conversation",
     "title": "New conversation name",
     "execution": "Run setup",
-    "draftHint": "A draft leaves a handoff item without starting work. If the target is running or has unsent input, Start also leaves a draft and preserves that input.",
+    "draftHint": "If the conversation is busy or has unsent input, the handoff stays a draft.",
     "modelUnavailable": "Choose connected models and a valid run setup before handing off.",
     "pending": "The outcome is not confirmed. Check the saved command before trying again.",
     "retry": "Check handoff and retry",
@@ -5955,7 +5958,7 @@
     "sourceBy": "{name} · Round {round} answer",
     "collaborate": "Team answer",
     "collaborationLocked": "This question goes to all participants",
-    "collaborationHint": "Everyone analyzes this question independently and reviews the other answers. The secretary gives one answer. These {count} runs may take more time and cost more.",
+    "collaborationHint": "Participants analyze independently and review each other’s answers. The secretary combines them into one reply.",
     "verifyAnswer": "Verify evidence",
     "stageProgress": "{answered} of {total} answered",
     "analysisLabel": "Independent analysis",
@@ -6056,7 +6059,8 @@
       "open": "Open {count}"
     },
     "trail": "Decision trail",
-    "trailEmpty": "Nothing noted yet"
+    "trailEmpty": "Nothing noted yet",
+    "collaborationEstimate": "2 runs per participant + 1 for the secretary · {count} runs planned · Additional costs may apply"
   },
   "ModelUsage": {
     "heading": "Model request history",
@@ -6185,7 +6189,9 @@
     "resultKind": "{count, plural, one {Result} other {Results}}",
     "partialKind": "{count, plural, one {Partial result} other {Partial results}}",
     "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}.",
-    "statReadFailed": "Could not load usage for every request."
+    "statReadFailed": "Could not load usage for every request.",
+    "simulatedRequest": "Simulated model request {no}",
+    "simulatedReply": "Simulated reply. No model was called."
   },
   "RunMonitor": {
     "waterfall": "Waterfall",
@@ -6946,7 +6952,7 @@
         "alt": "{side} · {scenario}, {width, number}×{height, number}, {theme}",
         "stale": "{count, plural, one {# stale pair is} other {# stale pairs are}} left out.",
         "headingRemoved": "Captures are not uploaded without the {heading} section in the description.",
-        "notReady": "The capture destination is not ready. Check it again in Folders & tools settings.",
+        "notReady": "Check the upload destination in Settings → Pull requests → Captures in pull requests.",
         "unavailable": {
           "uncommitted": "The worktree has uncommitted changes, so its captures are not this commit's.",
           "base_differs": "The Brief compares from a different Base than this pull request, so its captures are left out."
@@ -7341,7 +7347,7 @@
     "registryInstall": "Install",
     "registryInstalled": "ACP Registry · {version}",
     "nativeGroup": "Native (Pi) · {group}",
-    "meetingReadOnly": "Meeting agents must confirm read-only mode before a prompt is sent.",
+    "meetingReadOnly": "Before each prompt, Corral checks the agent’s read-only mode. If it cannot confirm the mode, it withholds the prompt.",
     "noReadOnly": "No read-only mode",
     "defaultGroup": "External agents (ACP)",
     "unavailable": "Agent unavailable",
@@ -7411,7 +7417,10 @@
     "teardownUnconfirmed": "Corral could not confirm that the discovery process stopped.",
     "confirmedShort": "Confirmed on a Corral run",
     "checking": "Checking the agent…",
-    "agentDefault": "Agent default"
+    "agentDefault": "Agent default",
+    "warning": "The host account may access files outside the worktree.",
+    "executionScope": "Execution scope",
+    "toolPolicy": "Pi harness tool limits do not apply. Corral applies its policy only to supported permission requests the agent sends."
   },
   "SessionTriage": {
     "settle": "Settle",
@@ -7968,7 +7977,6 @@
   "RequestTools": {
     "title": "Request tools",
     "once": "This request",
-    "description": "These settings apply to this request. Your conversation defaults stay the same.",
     "editing": "Editing mode",
     "image": "Image profile",
     "harness": "Harness",
@@ -7984,11 +7992,12 @@
     "cancel": "Cancel",
     "apply": "Apply once",
     "mcpCount": "MCP · {count, plural, one {# tool} other {# tools}}",
-    "mcpHint": "Choose which tools this external agent can use for this request. Your project and personal restrictions still apply.",
-    "mcpEmpty": "Add a connection in Settings → MCP to use a tool here.",
+    "mcpHint": "Project and personal restrictions apply.",
+    "mcpEmpty": "Add a connection in Settings → MCP servers.",
     "mcpFailed": "Could not load the project’s MCP connections.",
     "loading": "Loading connections…",
-    "noTools": "The connection provides no tools."
+    "noTools": "The connection provides no tools.",
+    "mcpDisabled": "Enable a connection in Settings → MCP servers."
   },
   "WorkResult": {
     "conditions": "Completion conditions",
@@ -8130,7 +8139,6 @@
       "safe_boundary": "Boundary: after active work is settled"
     },
     "cancelExecution": "Cancel",
-    "cancelExecutionNamed": "Cancel: {name}",
-    "cancelNotSent": "The stop has not been sent. Confirm below to stop this run."
+    "cancelExecutionNamed": "Cancel: {name}"
   }
 }

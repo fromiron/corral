@@ -10,7 +10,6 @@ import {
   Checkbox,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -59,8 +58,7 @@ export function useRequestTools({
         setDialog((current) => (current === pending ? { servers } : current));
       if (harnesses)
         void harnesses.projectTools(projectId).then(
-          (config) =>
-            loaded(config?.mcpServers?.filter((server) => server.enabled !== false) ?? []),
+          (config) => loaded(config?.mcpServers ?? []),
           () => loaded(null),
         );
       else loaded(null);
@@ -118,7 +116,6 @@ export function useRequestTools({
         <DialogContent finalFocus={returnTo}>
           <DialogHeader>
             <DialogTitle>{t('title')}</DialogTitle>
-            <DialogDescription>{t('description')}</DialogDescription>
           </DialogHeader>
           {external ? (
             <ExternalTools
@@ -282,6 +279,7 @@ function ExternalTools({
         ? current.filter((r) => r.name !== tool.name)
         : [...current, tool],
     );
+  const enabled = servers?.filter((server) => server.enabled !== false);
   const pending = refs.filter(
     (r) => !probes[r.serverId]?.tools.some((tool) => tool.name === r.name),
   );
@@ -292,13 +290,21 @@ function ExternalTools({
         {pending.map((ref) => (
           <Checkbox key={ref.name} label={ref.name} checked onToggle={() => toggle(ref)} />
         ))}
-        {!servers?.length ? (
+        {!enabled?.length ? (
           <p role="status" className="text-body">
-            {t(servers === null ? 'mcpFailed' : servers === undefined ? 'loading' : 'mcpEmpty')}
+            {t(
+              servers === null
+                ? 'mcpFailed'
+                : servers === undefined
+                  ? 'loading'
+                  : servers.length
+                    ? 'mcpDisabled'
+                    : 'mcpEmpty',
+            )}
           </p>
         ) : null}
         {api
-          ? servers?.map((server) => (
+          ? enabled?.map((server) => (
               <fieldset key={server.id} className="flex min-w-0 flex-col gap-2">
                 <legend className="mb-2 text-subtitle">{server.name}</legend>
                 <McpConnection

@@ -56,12 +56,8 @@ it('is one list of three rows, each layer named once, in the order a run applies
   ]);
   for (const name of [ladder.personal, ladder.project, ladder.run])
     expect(container.textContent?.split(name)).toHaveLength(2);
-  // What each layer covers and what it replaces stays said.
-  expect(rows.map((row) => row.querySelector('p')?.textContent)).toEqual([
-    ladder.personalHint,
-    ladder.projectHint,
-    ladder.runHint,
-  ]);
+  expect(rows.flatMap((row) => [...row.querySelectorAll('p')])).toHaveLength(0);
+  expect(container.textContent).toContain('Later choices override earlier defaults');
   expect(container.textContent).toContain(messages.Harness.ladderRule);
 });
 

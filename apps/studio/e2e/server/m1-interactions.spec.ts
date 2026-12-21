@@ -491,6 +491,7 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   await dialog.getByRole('button', { name: 'Add a model', exact: true }).click();
   await dialog.getByRole('button', { name: /^Model 3:/ }).click();
   await page.getByRole('option', { name: new RegExp(agentName) }).click();
+  await page.keyboard.press('Escape');
   const response = page.waitForResponse(
     (item) => item.request().method() === 'POST' && item.url().endsWith('/compare-launch'),
   );
@@ -829,14 +830,9 @@ test('attachments survive settings; the owned plan and question lead to one comp
   const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
   await model.click();
   const settings = page.getByRole('dialog', { name: 'Model settings', exact: true });
-  const policy = settings.getByRole('combobox', { name: 'Reasoning effort', exact: true });
-  await policy.click();
-  await page.getByRole('option', { name: 'Low', exact: true }).click();
-  await expect(policy).toHaveAttribute('aria-expanded', 'false');
-  await expect(settings.getByRole('tab', { name: 'Low', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  const low = settings.getByRole('radio', { name: 'Low', exact: true });
+  await low.click();
+  await expect(low).toBeChecked();
   await expect(model).toHaveAttribute('aria-description', /Low/);
   await page.keyboard.press('Escape');
   await expect(model).toBeFocused();

@@ -185,16 +185,20 @@ test('offers a newly discovered ACP model in the already open conversation', asy
   await expect(beta).toBeVisible();
   await beta.click();
   await expect(model).toHaveAccessibleName('Model: Beta');
-  const reasoning = page.getByRole('combobox', { name: 'Reasoning effort' });
-  await expect(reasoning).toBeVisible();
-  await reasoning.click();
-  await page.getByRole('option', { name: 'max', exact: true }).click();
-  await expect(reasoning).toContainText('max');
+  const reasoning = page.getByRole('radiogroup', { name: 'Reasoning effort' });
+  const max = reasoning.getByRole('radio', { name: 'max', exact: true });
+  await max.click();
+  await expect(max).toBeChecked();
+  await expect(model).toContainText('max');
   await page.getByRole('option', { name: /^Alpha,/ }).click();
-  await expect(reasoning).not.toContainText('max');
-  await reasoning.click();
-  await page.getByRole('option', { name: 'high', exact: true }).click();
-  await expect(reasoning).toContainText('high');
+  await expect(max).toHaveCount(0);
+  const high = reasoning.getByRole('radio', { name: 'high', exact: true });
+  await high.click();
+  await expect(high).toBeChecked();
+  await beta.click();
+  await expect(max).toBeChecked();
+  await page.getByRole('option', { name: /^Alpha,/ }).click();
+  await expect(high).toBeChecked();
 });
 
 test('signing in from Settings shows the connection and its models, never the token', async ({

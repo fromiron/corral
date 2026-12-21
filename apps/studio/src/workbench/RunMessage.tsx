@@ -183,7 +183,6 @@ export function RunMessage({
   const tm = useTranslations('MessageBody');
   const tp = useTranslations('Presence');
   const tturn = useTranslations('Turn');
-  const stepName = useStepName();
   const chatDensity = useStore(preferences, (state) => state.chatDensity);
   const [disclosure, setDisclosure] = useState<{
     runId: string;
@@ -333,6 +332,7 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
+  const stepName = useStepName(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
     () => buildTurnProcess(state.events, projection, {}, label),
@@ -443,7 +443,15 @@ export function RunMessage({
     if (text !== undefined) answersRead.current.set(result.artifactVersionId, text);
     // A later run's success can release a body this row read while the row still waits for its
     // turn's record, which keeps the answer: the text read stays until that record is read.
-    return text ?? (waitingForTurn ? answersRead.current.get(result.artifactVersionId) : undefined);
+    const shown =
+      text ?? (waitingForTurn ? answersRead.current.get(result.artifactVersionId) : undefined);
+    return projection.mode === 'mock' &&
+      shown &&
+      /^Simulated response from .+\. No model was called\. This example demonstrates the conversation flow; connect a model for an answer to your request\.$/.test(
+        shown,
+      )
+      ? tturn('simulatedReply')
+      : shown;
   };
   // What a model is writing right now, shown in the conversation; never a fact.
   // A turn finishing here hands its last reply (if any) over to the result once the result's
