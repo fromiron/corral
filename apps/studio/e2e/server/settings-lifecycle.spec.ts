@@ -1,3 +1,4 @@
+import { openSettings } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test('settings guard preserves failed edits and saves only their selected target', async ({
@@ -46,7 +47,8 @@ test('schedule drafts survive dismissals and a failed save in progress', async (
   page,
   corral,
 }) => {
-  await corral.open('/settings?section=schedules&projectId=default');
+  await corral.open('/projects/default');
+  await openSettings(page, 'Schedules');
   await page.getByRole('button', { name: 'New schedule' }).click();
   const dialog = page.getByRole('dialog', { name: 'New schedule' });
   const name = dialog.getByLabel('Name', { exact: true });
@@ -71,6 +73,17 @@ test('schedule drafts survive dismissals and a failed save in progress', async (
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
+    const address = page.url();
+    const general = page
+      .getByTestId('settings-sidebar')
+      .locator('a[href*="settings=general"]')
+      .first();
+    await general.evaluate((link: HTMLAnchorElement) => link.click());
+    await expect(page).toHaveURL(address);
+    await page.goBack();
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(address);
+    await expect(name).toHaveValue('Daily review');
   } finally {
     response.resolve();
   }

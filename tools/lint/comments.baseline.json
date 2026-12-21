@@ -545,7 +545,7 @@
     "apps/studio/src/workbench/SessionSearchDialog.tsx": 1,
     "apps/studio/src/workbench/SettingsContent.tsx": 1,
     "apps/studio/src/workbench/SettingsDialog.tsx": 8,
-    "apps/studio/src/workbench/SettingsLifecycle.tsx": 9,
+    "apps/studio/src/workbench/SettingsLifecycle.tsx": 7,
     "apps/studio/src/workbench/SettingsNavigation.tsx": 10,
     "apps/studio/src/workbench/Sidebar.tsx": 34,
     "apps/studio/src/workbench/StudioDesignKit.tsx": 4,

@@ -50,8 +50,11 @@ export function RenameSessionDialog({
       if (!result.ok) {
         if (result.error === 'revision_conflict') {
           const current = await repository.getSession(session.sessionId);
-          if (current) setConflict(current);
-          else setError(ts('notFound'));
+          setConflict(current);
+          if (!current) setError(ts('notFound'));
+        } else if (result.error === 'not_found') {
+          setConflict(null);
+          setError(ts('notFound'));
         } else setError(failureText(result));
         return;
       }

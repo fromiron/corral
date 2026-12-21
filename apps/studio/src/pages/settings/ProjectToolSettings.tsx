@@ -184,13 +184,13 @@ export function ProjectToolSettings({
                           setDraft(values);
                           setDialogOpen(true);
                         },
-                        onRemove: () => {
-                          addLsp.current?.focus();
-                          void work(() =>
+                        onRemove: async () => {
+                          const saved = await work(() =>
                             save(
                               (config?.lspServers ?? []).filter((server) => server.id !== tool.id),
                             ),
                           );
+                          if (saved) addLsp.current?.focus();
                         },
                       }
                     : {})}

@@ -21,7 +21,8 @@ import { useServices } from '../services.tsx';
 import { createSettingsTasks } from './settingsTasks.ts';
 
 type Form = { dirty: boolean; pending?: boolean; modal?: boolean; save?: () => Promise<boolean> };
-type Entry = { current: Form };
+export const SettingsOverlay = createContext(false);
+type Entry = { current: Form & { overlay: boolean } };
 type Prompt = { forms: Entry[]; resolve: (leave: boolean) => void };
 const Context = createContext<{
   active: boolean;
@@ -86,19 +87,17 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
         JSON.stringify(current.search) === JSON.stringify(next.search)
       )
         return false;
-      // The page under the dialog changing its own address (the session panel's frame) does not
-      // leave the dialog: the same screen with its settings parameters as they are.
-      const settingsOf = (search: unknown) => {
-        const { settings, settingsProject } = search as Record<string, unknown>;
-        return JSON.stringify([settings, settingsProject]);
-      };
-      if (
-        current.pathname === next.pathname &&
-        (current.search as Record<string, unknown>).settings !== undefined &&
-        settingsOf(current.search) === settingsOf(next.search)
-      )
-        return false;
-      return !(await confirm());
+      if (current.pathname !== next.pathname) return !(await confirm());
+      const from = current.search as Record<string, unknown>;
+      const to = next.search as Record<string, unknown>;
+      const keepPage = (from.settings || to.settings) && from.project === to.project;
+      const keepOverlay =
+        from.settings &&
+        from.settings === to.settings &&
+        from.settingsProject === to.settingsProject;
+      return !(await confirm(
+        [...forms].filter(({ current: form }) => (form.overlay ? !keepOverlay : !keepPage)),
+      ));
     },
     enableBeforeUnload: () =>
       [...forms].some((entry) => entry.current.dirty || entry.current.pending) ||
@@ -109,13 +108,18 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
 
 export function useConfirmSettingsLeave() {
   const lifecycle = useContext(Context);
-  return () => lifecycle?.confirm() ?? Promise.resolve(true);
+  const overlay = useContext(SettingsOverlay);
+  return () =>
+    lifecycle?.confirm([...lifecycle.forms].filter((entry) => entry.current.overlay === overlay)) ??
+    Promise.resolve(true);
 }
 
 export function useSettingsForm(form: Form) {
   const context = useContext(Context);
-  const entry = useRef(form);
-  entry.current = form;
+  const overlay = useContext(SettingsOverlay);
+  const scoped = { ...form, overlay };
+  const entry = useRef(scoped);
+  entry.current = scoped;
   const forms = context?.active ? context.forms : undefined;
   useEffect(() => {
     forms?.add(entry);

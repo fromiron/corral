@@ -138,9 +138,11 @@ export function DeploymentSettings({
                 setDraft(values);
                 setDialogOpen(true);
               }}
-              onRemove={() => {
-                add.current?.focus();
-                void work(() => save(deployments.filter((item) => item.id !== profile.id)));
+              onRemove={async () => {
+                const saved = await work(() =>
+                  save(deployments.filter((item) => item.id !== profile.id)),
+                );
+                if (saved) add.current?.focus();
               }}
             />
           ))}

@@ -939,6 +939,17 @@ test.describe('secretary failure', () => {
   });
 });
 
+async function renameMeeting(tab: Page, name: string) {
+  await tab
+    .getByRole('banner')
+    .getByRole('button', { name: /Actions for/ })
+    .click();
+  await tab.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
+  const dialog = tab.getByRole('dialog', { name: 'Rename conversation' });
+  await dialog.getByRole('textbox').fill(name);
+  return dialog;
+}
+
 test('renaming a meeting keeps a competing title until the conflict is acknowledged', async ({
   page,
   corral,
@@ -947,18 +958,8 @@ test('renaming a meeting keeps a competing title until the conflict is acknowled
   const id = await createMeeting(page, corral, false);
   const other = await page.context().newPage();
   await other.goto(page.url());
-  const rename = async (tab: Page, name: string) => {
-    await tab
-      .getByRole('banner')
-      .getByRole('button', { name: /Actions for/ })
-      .click();
-    await tab.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
-    const dialog = tab.getByRole('dialog', { name: 'Rename conversation' });
-    await dialog.getByRole('textbox').fill(name);
-    return dialog;
-  };
-  const first = await rename(page, 'Local draft');
-  const second = await rename(other, 'Other title');
+  const first = await renameMeeting(page, 'Local draft');
+  const second = await renameMeeting(other, 'Other title');
   await second.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(second).toBeHidden();
   await first.getByRole('button', { name: 'Save', exact: true }).click();
@@ -968,6 +969,50 @@ test('renaming a meeting keeps a competing title until the conflict is acknowled
   await first.getByRole('button', { name: 'Replace title' }).click();
   await expect(first).toBeHidden();
   expect((await session(page, id)).title).toBe('Local draft');
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+  ]);
+});
+
+test('a meeting deleted after a rename conflict no longer offers to overwrite its title', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const id = await createMeeting(page, corral, false);
+  const dialog = await renameMeeting(page, 'Local name');
+  const change = (method: 'PATCH' | 'DELETE') =>
+    page.evaluate(
+      async ({ method, id }) => {
+        const { csrfToken } = await (await fetch('/api/v1/session')).json();
+        const path = '/api/v1/sessions/' + id;
+        const current = await (await fetch(path)).json();
+        const response = await fetch(path, {
+          method,
+          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+          body: JSON.stringify({
+            expectedRevision: current.revision,
+            ...(method === 'PATCH' ? { title: 'Competing name' } : {}),
+          }),
+        });
+        return response.status;
+      },
+      { method, id },
+    );
+  expect(await change('PATCH')).toBe(200);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Competing name');
+  expect(await change('DELETE')).toBe(204);
+  const replace = dialog.getByRole('button', { name: 'Replace title', exact: true });
+  await replace.click();
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await expect(dialog.getByRole('textbox')).toHaveValue('Local name');
+  await expect(dialog.getByRole('alert')).toHaveText('This conversation is no longer available.');
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+    'Failed to load resource: the server responded with a status of 404 (Not Found)',
+  ]);
 });
 
 async function meetingWithSource(page: Page, corral: Harness) {
@@ -1024,6 +1069,7 @@ test('meeting file actions and close stay independently clickable at each width'
     await close.click();
     await expect(dialog).toBeHidden();
   }
+  expect(corral.errors).toEqual([]);
 });
 
 test('meeting file references insert at the caret, survive reload and preserve recipients', async ({
@@ -1066,4 +1112,5 @@ test('meeting file references insert at the caret, survive reload and preserve r
   await finishReplies(page, id, 1);
   const view = await meeting(page, id);
   expect(view.rounds[1]?.participantIds).toEqual([view.config.participants[1]?.participantId]);
+  expect(corral.errors).toEqual([]);
 });

@@ -90,8 +90,11 @@ it('keeps a deployment on cancel and on a failed confirmed removal', async () =>
   await act(async () => action('cancel')?.click());
   expect(saveProjectTools).not.toHaveBeenCalled();
   await act(async () => button('remove')?.click());
-  saveProjectTools.mockRejectedValueOnce(new Error('Offline'));
+  const pending = Promise.withResolvers<never>();
+  saveProjectTools.mockReturnValueOnce(pending.promise);
   await act(async () => action('remove')?.click());
+  expect(document.activeElement).not.toBe(button('add'));
+  await act(async () => pending.reject(new Error('Offline')));
   expect(saveProjectTools).toHaveBeenCalledOnce();
   expect(saveProjectTools).toHaveBeenCalledWith(
     'project',
@@ -100,6 +103,7 @@ it('keeps a deployment on cancel and on a failed confirmed removal', async () =>
   );
   expect(onChange).not.toHaveBeenCalled();
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('Offline');
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('remove')));
   expect(container.textContent).toContain('Preview');
 });
 

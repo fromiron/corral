@@ -291,12 +291,30 @@ it('cancelling setup review or failing trust never starts the command', async ()
   const f = await renderReview('untrusted');
   await f.press('Files.setupRun');
   await f.press('SharedConfig.dialog.cancel');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(f.automation.trustReviewSharedConfig).not.toHaveBeenCalled();
   expect(f.startSetup).not.toHaveBeenCalled();
   await f.press('Files.setupRun');
   f.automation.trustReviewSharedConfig.mockRejectedValueOnce(new Error('Trust failed'));
   await f.press('SharedConfig.dialog.trustAndRun');
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Trust failed');
+  expect(f.startSetup).not.toHaveBeenCalled();
+});
+
+it('keeps setup stopped when the reviewed files change while granting trust', async () => {
+  const f = await renderReview('untrusted');
+  await f.press('Files.setupRun');
+  f.automation.trustReviewSharedConfig.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'Changed'),
+  );
+  f.automation.reviewSharedConfig.mockResolvedValue({
+    ...config('untrusted'),
+    diskHash: 'a'.repeat(64),
+  });
+  await f.press('SharedConfig.dialog.trustAndRun');
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+    'SharedConfig.dialog.moved',
+  );
   expect(f.startSetup).not.toHaveBeenCalled();
 });
 

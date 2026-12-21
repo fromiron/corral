@@ -67,6 +67,7 @@ import {
   SettingsLeavePrompt,
   SettingsLifecycle,
   SettingsOperationStatus,
+  SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
 import { outsidePage, showsProjectSidebar, TopbarPath } from '../../workbench/TopbarPath.tsx';
@@ -601,7 +602,9 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               ) : null}
               <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
-                <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                <SettingsOverlay value>
+                  <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                </SettingsOverlay>
               ) : null}
             </SidebarProvider>
           </TopbarFit>

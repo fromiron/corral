@@ -403,6 +403,33 @@ it('says a change made elsewhere in place and reads the list again', async () =>
   expect(view.container.textContent).not.toContain('server words');
 });
 
+it('returns focus without deleting on Escape and preserves a schedule when removal fails', async () => {
+  const view = await shown([schedule()]);
+  await vi.waitFor(() => expect(view.row()).not.toBeNull());
+  await act(async () => view.row()?.click());
+  const confirm = () => must(document.querySelector<HTMLElement>('[role="dialog"]'));
+  const trigger = () =>
+    [...view.container.querySelectorAll('button')].find(
+      (button) => button.textContent === words.delete,
+    );
+  await view.press(words.delete);
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(words.cancel));
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(view.server.calls.some((call) => call.method === 'DELETE')).toBe(false);
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger()));
+  await view.press(words.delete);
+  view.server.refuse = { code: 'INTERNAL', status: 503 };
+  await view.press(words.delete, confirm());
+  await vi.waitFor(() => expect(view.container.querySelector('[role="alert"]')).not.toBeNull());
+  expect(view.container.textContent).toContain('Morning check');
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger()));
+});
+
 it('deletes only after the confirmation names the schedule', async () => {
   const view = await shown([schedule({ revision: 4 })]);
   await vi.waitFor(() => expect(view.row()).not.toBeNull());

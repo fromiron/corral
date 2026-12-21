@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { editModels, modelSettingsTab } from '../workbench.ts';
+import type { Page } from '@playwright/test';
+import { closeSettings, editModels, modelSettingsTab, openSettings } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Settings layout regressions from the workbench audit (#75 onwards) that need the server.
@@ -145,11 +146,7 @@ test('#80 a project settings page shows its target project as a visible scope', 
   expect(corral.errors).toEqual([]);
 });
 
-test('#81 typed evaluation requests survive switching Skills and leaving asks first', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/settings/skills');
+async function openSkillEvaluation(page: Page) {
   await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown, method = 'POST') => {
@@ -181,6 +178,41 @@ test('#81 typed evaluation requests survive switching Skills and leaving asks fi
   const panel = page.getByTestId('skill-quality');
   await panel.getByText('Evaluate, adopt and roll back', { exact: true }).click();
   const request = panel.getByRole('textbox', { name: 'Test request', exact: true }).first();
+  return { table, first, panel, request };
+}
+
+test('saves only settings over a library draft and restores the unsaved skill', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/library/skills');
+  const { request: input } = await openSkillEvaluation(page);
+  await input.fill('Still editing the skill');
+  const settings = await openSettings(page, 'Harnesses');
+  await settings.getByRole('button', { name: 'New Harness', exact: true }).click();
+  await settings.getByLabel('Harness name', { exact: true }).fill('Overlay only');
+  await settings.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
+  const guard = page.getByRole('dialog', { name: 'Unsaved settings' });
+  await guard.getByRole('button', { name: 'Save and continue' }).click();
+  await expect(page).toHaveURL(/settings=defaults/);
+  await expect(page.getByRole('combobox', { name: 'Personal default', exact: true })).toBeVisible();
+  await closeSettings(page);
+  await expect(input).toHaveValue('Still editing the skill');
+  const reload = page.waitForEvent('dialog').then(async (prompt) => {
+    await prompt.dismiss();
+    return prompt.type();
+  });
+  await page.evaluate(() => location.reload());
+  expect(await reload).toBe('beforeunload');
+  expect(corral.errors).toEqual([]);
+});
+
+test('#81 typed evaluation requests survive switching Skills and leaving asks first', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/settings/skills');
+  const { table, first, panel, request } = await openSkillEvaluation(page);
   await request.fill('Keep this unsent request');
   await table.getByRole('button', { name: 'second', exact: true }).click();
   await first.click();

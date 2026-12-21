@@ -105,10 +105,10 @@ export function SettingsRowRemove({
         variant="tertiary"
         tone="destructive"
         size="compact"
-        className="ml-auto"
-        disabled={disabled}
+        className="ml-auto aria-disabled:opacity-50"
+        aria-disabled={disabled}
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        onClick={() => !disabled && setOpen(true)}
       >
         <Trash2 aria-hidden />
         {label}
