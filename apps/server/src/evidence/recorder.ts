@@ -137,7 +137,7 @@ export class EvidenceRecorder implements EvidenceSink {
       ? true
       : this.refused.has(runId)
         ? false
-        : this.decided.get(runId);
+        : (this.decided.get(runId) ?? this.store.tierBDecision(runId));
     if (earlier !== undefined) return earlier;
     if (this.total + bytes > this.budget) {
       this.refused.set(runId, { sessionId, bytes });
@@ -152,7 +152,7 @@ export class EvidenceRecorder implements EvidenceSink {
   recoverTierB(runId: string, at: string, retainedBytes?: () => number) {
     if (this.runs.has(runId) || this.ending.has(runId)) return;
     if (!retainedBytes && !this.reserved.has(runId) && !this.refused.has(runId)) return;
-    if (this.store.hasTierBDecision(runId)) return;
+    if (this.store.tierBDecision(runId) !== undefined) return;
     const previousBytes = retainedBytes?.() ?? 0;
     if (retainedBytes && !previousBytes) return;
     this.total += previousBytes;
@@ -484,6 +484,7 @@ export class EvidenceRecorder implements EvidenceSink {
         return this.pruned();
       }
       this.store.release(target, now);
+      this.decided.set(target.runId, false);
       this.total = Math.max(0, this.total - target.bytes);
       setImmediate(() => this.pruneOne());
     } catch {

@@ -13,7 +13,7 @@ import {
 } from '@corral/contracts';
 import { buildRunRequest, openRunArchive } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
 import { createRunSession } from '../../../packages/react/src/run/session.ts';
@@ -138,6 +138,9 @@ async function boot(machine: Machine) {
           brief: 'Gather the relevant evidence.',
         })
       : runRequest({ commandId, sessionId, mode: 'live' });
+    return startAttempt(input);
+  };
+  const startAttempt = async (input: ReturnType<typeof runRequest>) => {
     const result = server.coordinator.startRun(input);
     expect(result.receipt.status, JSON.stringify(result.receipt.error)).toBe('applied');
     const attempt = await vi.waitFor(() => {
@@ -169,6 +172,7 @@ async function boot(machine: Machine) {
     send,
     session,
     start,
+    startAttempt,
     close,
     runs,
     records,
@@ -281,6 +285,26 @@ it.each(['manual', 'automatic', 'older selection'])(
   },
 );
 
+it('does not substitute a fresh run for an explicitly selected unreadable checkpoint', async () => {
+  const { before, sessionId, sourceId, point } = await source();
+  const after = await reboot(before);
+  after.db
+    .prepare('DELETE FROM artifact_texts WHERE run_id=? AND artifact_version_id=?')
+    .run(sourceId, point.manifestRef);
+  const [entry] = (await after.send('GET', `/runs/${sourceId}/runtime-checkpoints`)).body;
+  expect(entry).toMatchObject({ ready: false, blockers: ['checkpoint_corrupt'] });
+  const result = await after.send('POST', `/runs/${sourceId}/resume-runtime`, {
+    commandId: 'use_selected_checkpoint',
+    expectedSourceSeq: entry.sourceSeq,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  });
+  expect(result.body.receipt.error?.code).toBe('CAPABILITY_DENIED');
+  expect(after.runs(sessionId)).toHaveLength(1);
+  await after.drain();
+  await decision(after, sourceId, { status: 'continued', mode: 'fresh' });
+});
+
 function tierBBytes(server: Host, runId: string) {
   return server.store.listTierBBodies(runId).reduce((sum, body) => sum + body.bytes, 0);
 }
@@ -356,6 +380,44 @@ it('reserves space for a settled run before admitting evidence from an interrupt
   expect(
     (await after.send('GET', `/runs/${other.input.runId}/evidence`)).body.retention.tierB,
   ).toBe('released');
+});
+
+it('charges a meeting checkpoint when a later reply replaces it after restart', async () => {
+  const before = await boot(workspace());
+  const sessionId = await before.session();
+  const answer = async (host: Host, roundId: string) => {
+    const attempt = await host.startAttempt(
+      runRequest({
+        commandId: roundId,
+        sessionId,
+        mode: 'live',
+        main: agentConfig({ allowedCollaborationTools: [] }),
+        meeting: { sessionId, participantId: 'speaker', roundId },
+      }),
+    );
+    const { runId } = attempt.input;
+    const { modelCallId } = await checkpoint(attempt);
+    attempt.settle({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+    await vi.waitFor(() => {
+      expect(host.store.getRun(runId)?.projection.status).toBe('succeeded');
+      expect(
+        host.db.prepare('SELECT 1 FROM run_observations WHERE run_id=?').get(runId),
+      ).toBeDefined();
+    }, wait);
+    return runId;
+  };
+  const first = await answer(before, 'first');
+  const after = await reboot(before);
+  const total = () =>
+    after.db
+      .prepare('SELECT tier_b_bytes FROM session_evidence_bytes WHERE session_id=?')
+      .pluck()
+      .get(sessionId);
+  expect(total()).toBe(0);
+  await answer(after, 'second');
+  const bytes = tierBBytes(after, first);
+  expect(bytes).toBeGreaterThan(0);
+  expect(total()).toBe(bytes);
 });
 
 it('marks context partial when a checkpoint was skipped while a tool was open', async () => {
@@ -745,6 +807,7 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   const before = await boot(workspace());
   const id = await before.session();
   const parent = await before.start(id, true);
+  const { point } = await checkpoint(parent);
   const spawned = await parent.host.invokeTool({
     name: 'spawn_subagents',
     args: { tasks: [{ brief: 'Gather evidence.' }] },
@@ -763,6 +826,15 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   );
   const child = before.attempts.find((a) => a.input.assignment.kind === 'delegated')!.input;
   const after = await reboot(before);
+  const [entry] = (await after.send('GET', `/runs/${parent.input.runId}/runtime-checkpoints`)).body;
+  expect(entry).toMatchObject({ ready: false, blockers: ['unsupported_state'] });
+  const denied = await after.send('POST', `/runs/${parent.input.runId}/resume-runtime`, {
+    commandId: 'resume_before_child',
+    expectedSourceSeq: entry.sourceSeq,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  });
+  expect(denied.body.receipt.error?.code).toBe('CAPABILITY_DENIED');
   const explicit = await after.send('POST', `/runs/${parent.input.runId}/resume-runtime`, {
     commandId: 'resume_parent',
     expectedSourceSeq: after.store.getRun(parent.input.runId)!.projection.lastSeq,

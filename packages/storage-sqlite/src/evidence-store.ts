@@ -130,11 +130,13 @@ export class SqliteEvidenceStore {
       : null;
   }
 
-  hasTierBDecision(runId: string) {
-    return !!this.db
-      .prepare(`SELECT 1 FROM run_observations WHERE run_id=? AND tier_b_bytes>0
-      UNION ALL SELECT 1 FROM evidence_releases WHERE run_id=? LIMIT 1`)
+  tierBDecision(runId: string): boolean | undefined {
+    const kept = this.db
+      .prepare(`SELECT 0 FROM evidence_releases WHERE run_id=?
+      UNION ALL SELECT 1 FROM run_observations WHERE run_id=? AND tier_b_bytes>0 LIMIT 1`)
+      .pluck()
       .get(runId, runId);
+    return kept === undefined ? undefined : kept === 1;
   }
 
   finish(run: FinishedEvidence) {

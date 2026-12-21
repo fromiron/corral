@@ -1227,6 +1227,13 @@ export class Coordinator {
     );
   }
 
+  private canContinueFromCheckpoint(source: StoredRun) {
+    return (
+      source.snapshot.mode === 'live' &&
+      this.runtimeSupported(source.snapshot, source.snapshot.harnesses?.main, source.projection)
+    );
+  }
+
   private loadRuntimeCheckpoint(runId: string, checkpointId: string) {
     const source = this.store.getRun(runId);
     const record = source?.projection.runtimeCheckpoints?.[checkpointId];
@@ -1411,7 +1418,10 @@ export class Coordinator {
     if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'no such Run');
     const pending = this.continuations?.pending(runId)[0];
     if (!pending && this.store.retainedArtifactBodies(runId) !== null) return [];
-    const reason = pending ? this.continuationRefusal(source, pending) : null;
+    const reason = pending
+      ? (this.continuationRefusal(source, pending) ??
+        (this.canContinueFromCheckpoint(source) ? null : 'unsupported_state'))
+      : null;
     const events = pending ? this.store.readEvents(runId, 0) : [];
     const views: RuntimeCheckpointView[] = [];
     for (const record of Object.values(source.projection.runtimeCheckpoints ?? {}).reverse()) {
@@ -5229,11 +5239,13 @@ export class Coordinator {
       this.meetingContextBodies(run).filter((id) => isTierBBody(id) && kept.includes(id)),
     );
     const bodies = this.store.listTierBBodies(run.runId).filter((body) => context.has(body.id));
-    if (!bodies.length || this.admitTierB(run, bodies)) return;
-    this.store.retainArtifactBodies(
-      run.runId,
-      kept.filter((id) => !context.has(id)),
-    );
+    if (!bodies.length) return;
+    if (!this.admitTierB(run, bodies))
+      this.store.retainArtifactBodies(
+        run.runId,
+        kept.filter((id) => !context.has(id)),
+      );
+    this.recoverTierB(run);
   }
 
   private keptTierB(
@@ -5820,11 +5832,12 @@ export class Coordinator {
         ? source.projection.runtimeCheckpoints?.[checkpointId]
         : Object.values(source.projection.runtimeCheckpoints ?? {}).at(-1);
       let checkpoint: ReturnType<Coordinator['loadRuntimeCheckpoint']> | undefined;
-      if (record && source.snapshot.mode === 'live') {
+      if (record && this.canContinueFromCheckpoint(source)) {
         try {
           checkpoint = this.loadRuntimeCheckpoint(sourceRunId, record.checkpointId);
         } catch {}
       }
+      if (checkpointId && !checkpoint) return;
       const seq = checkpoint?.manifest.eventSeq ?? 0;
       if (hasNewerInstruction(source, seq, this.store.readEvents(sourceRunId, seq))) {
         if (checkpointId) return;
