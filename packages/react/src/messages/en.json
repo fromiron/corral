@@ -1707,6 +1707,8 @@
     "queueCount": "{count, plural, one {# queued request} other {# queued requests}}",
     "queueAttachments": "{count, plural, one {# attachment} other {# attachments}}",
     "editQueuedMessage": "Edit queued request: {text}",
+    "moveQueued": "Move to draft",
+    "moveQueuedMessage": "Move queued request to draft: {text}",
     "removeQueuedMessage": "Remove queued request: {text}",
     "collapseQueue": "Collapse queued requests",
     "collapse": "Collapse",
@@ -2952,6 +2954,7 @@
     "readLaunchAgain": "Read again",
     "editTool": "Edit",
     "removeTool": "Remove",
+    "removeToolTitle": "Remove the ‘{name}’ language server?",
     "lspId": "Language server ID",
     "lspName": "Language server name",
     "lspLanguages": "Language IDs",
@@ -5137,6 +5140,8 @@
       "title": "Push straight to {to}?",
       "count": "{count, plural, one {# commit goes} other {# commits go}} in without a pull request.",
       "unknown": "The commits go in without a pull request.",
+      "conversation": "In this conversation, the Git panel won’t ask again until you reload, even if the push fails.",
+      "attempt": "This confirms one push of this commit. Retrying requires confirmation.",
       "keep": "Keep as is"
     },
     "done": {
@@ -5645,6 +5650,7 @@
       "stopped_remote_unknown": "The local command stopped, but the external deployment result is unknown."
     },
     "settingsTitle": "Deployment configurations",
+    "removeTitle": "Remove the ‘{name}’ deployment configuration?",
     "edit": "Edit",
     "remove": "Remove",
     "add": "Add deployment",

@@ -81,6 +81,16 @@ it('editing language tools preserves deployment configuration with the same revi
     );
     expect(remove).toBeDefined();
     await act(async () => remove?.click());
+    expect(saveProjectTools).not.toHaveBeenCalled();
+    const action = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+        (button) => button.textContent === label,
+      );
+    await act(async () => action('Harness.cancelLsp')?.click());
+    expect(saveProjectTools).not.toHaveBeenCalled();
+    await act(async () => remove?.click());
+    await act(async () => action('Harness.removeTool')?.click());
+    expect(saveProjectTools).toHaveBeenCalledOnce();
     expect(saveProjectTools).toHaveBeenCalledWith('project', 3, {
       checks: [],
       mcpServers: [],

@@ -722,12 +722,10 @@ export function MeetingPage({
               path={openFile}
               noCopy={folder.access === 'direct'}
               endAction={
-                <DialogClose
-                  render={
-                    <Button variant="ghost" size="icon-compact" aria-label={common('close')} />
-                  }
-                >
-                  <X />
+                <DialogClose asChild>
+                  <Button variant="ghost" size="icon-compact" aria-label={common('close')}>
+                    <X />
+                  </Button>
                 </DialogClose>
               }
               onReference={(selection) => {

@@ -1014,7 +1014,7 @@ it('two independent composers use one queued identity and a conflicting loser ca
 it('editing a queued request puts its text back in the composer and dismisses the entry', async () => {
   const sessionId = 'queue_edit';
   const f = await mount(sessionId, active, [queuedEntry(captured)]);
-  await f.click(`Edit queued request: ${queuedEntry(captured).text}`);
+  await f.click(`Move queued request to draft: ${queuedEntry(captured).text}`);
   expect(
     f.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]')?.value,
   ).toBe('Use the captured source');

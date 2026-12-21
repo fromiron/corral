@@ -216,7 +216,7 @@ test.describe('a held run', () => {
       seen.add(name);
     }
     for (const text of texts) {
-      expect(seen).toContain(`Edit queued request: ${text}`);
+      expect(seen).toContain(`Move queued request to draft: ${text}`);
       expect(seen).toContain(`Remove queued request: ${text}`);
     }
     expect([...seen].filter((name) => name === 'Start now')).toHaveLength(1);
@@ -227,7 +227,9 @@ test.describe('a held run', () => {
     await expect(queue.getByText('Fourth saved')).toHaveCount(0);
     await summary.press('Space');
     await expect(queue.getByText('Fourth saved')).toBeVisible();
-    await queue.getByRole('button', { name: 'Edit queued request: Fourth saved' }).press('Escape');
+    await queue
+      .getByRole('button', { name: 'Move queued request to draft: Fourth saved' })
+      .press('Escape');
     await expect(summary).toBeFocused();
     await expect(summary).toHaveAttribute('aria-expanded', 'false');
     expect(corral.errors).toEqual([]);

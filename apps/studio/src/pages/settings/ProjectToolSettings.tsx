@@ -336,7 +336,13 @@ function ToolRow({
           </Button>
         ) : null}
         {onRemove ? (
-          <SettingsRowRemove label={t('removeTool')} disabled={busy} onClick={onRemove} />
+          <SettingsRowRemove
+            label={t('removeTool')}
+            title={t('removeToolTitle', { name })}
+            cancelLabel={t('cancelLsp')}
+            disabled={busy}
+            onConfirm={onRemove}
+          />
         ) : null}
       </SettingsRowActions>
     </SettingsRow>

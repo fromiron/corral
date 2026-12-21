@@ -96,7 +96,7 @@ it('shows one queued message with immediate controls and keeps auto start in its
   expect(view.container.textContent).toContain('1 message queued');
   expect(view.container.textContent).toContain('Summarize the report');
   expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
-  expect(view.buttons('Edit queued request: Summarize the report')).toHaveLength(1);
+  expect(view.buttons('Move queued request to draft: Summarize the report')).toHaveLength(1);
   expect(view.buttons('Remove queued request: Summarize the report')).toHaveLength(1);
   expect(view.container.querySelector('[role="switch"]')).toBeNull();
   await expand(view.container);
@@ -130,7 +130,7 @@ it('previews the next message, expands in saved order without reordering, and re
     expect(card.style.cursor).not.toBe('grab');
     expect(card.style.touchAction).not.toBe('none');
   }
-  const edit = view.buttons('Edit queued request: Then draft the reply')[0];
+  const edit = view.buttons('Move queued request to draft: Then draft the reply')[0];
   await act(async () => {
     edit?.focus();
     edit?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -171,7 +171,7 @@ it('keeps one saved request actionable beside a warning from the previous run', 
   expect(view.container.textContent).toContain(warning);
   expect(view.container.querySelector('[aria-expanded="false"]')).not.toBeNull();
   expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
-  expect(view.buttons('Edit queued request: Review the result')).toHaveLength(1);
+  expect(view.buttons('Move queued request to draft: Review the result')).toHaveLength(1);
   expect(view.buttons('Remove queued request: Review the result')).toHaveLength(1);
   const toggle = await expand(view.container);
   const details = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
@@ -179,14 +179,14 @@ it('keeps one saved request actionable beside a warning from the previous run', 
   expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
 });
 
-it('Start now, Edit and Remove call the existing handlers with the saved entry', async () => {
+it('Start now, Move to draft and Remove call the existing handlers with the saved entry', async () => {
   const first = entry('first', 'Summarize the report');
   const view = await mount([first]);
   const [start] = view.buttons(messages.Sessions.startNow);
   expect(start?.disabled).toBe(false);
   await act(async () => start?.click());
   expect(view.handlers.onStart).toHaveBeenCalledWith(first);
-  const [edit] = view.buttons('Edit queued request: Summarize the report');
+  const [edit] = view.buttons('Move queued request to draft: Summarize the report');
   await act(async () => edit?.click());
   expect(view.handlers.onEdit).toHaveBeenCalledWith(first);
   const [remove] = view.buttons('Remove queued request: Summarize the report');
@@ -344,7 +344,7 @@ it.each([
     });
     const f = await mount([first, restored], false, { running: true, autoStart: true });
     await expand(f.container);
-    const edit = f.buttons('Edit queued request: Restored')[0];
+    const edit = f.buttons('Move queued request to draft: Restored')[0];
     const card = edit?.closest('[data-queue-id]');
     expect(card?.textContent).toContain(label);
     expect(edit?.parentElement?.classList.contains('opacity-0')).toBe(false);

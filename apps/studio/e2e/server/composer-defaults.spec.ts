@@ -164,7 +164,7 @@ test('a second tab changes the send key while steering and queueing keep the dra
     await summary.tap();
     await expect(single.getByRole('button', { name: 'Send now' })).toHaveCount(2);
     await expect(
-      single.getByRole('button', { name: 'Edit queued request: Run the release checks' }),
+      single.getByRole('button', { name: 'Move queued request to draft: Run the release checks' }),
     ).toBeInViewport();
     await summary.tap();
     await expect(summary).toHaveAttribute('aria-expanded', 'false');

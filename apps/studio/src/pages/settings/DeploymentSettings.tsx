@@ -254,7 +254,13 @@ function DeploymentRow({
         <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>
           {t('edit')}
         </Button>
-        <SettingsRowRemove label={t('remove')} disabled={busy} onClick={onRemove} />
+        <SettingsRowRemove
+          label={t('remove')}
+          title={t('removeTitle', { name: profile.name })}
+          cancelLabel={t('cancel')}
+          disabled={busy}
+          onConfirm={onRemove}
+        />
       </SettingsRowActions>
     </SettingsRow>
   );

@@ -3,6 +3,7 @@ import {
   Collapse,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -13,7 +14,7 @@ import {
 } from '@corral/react/components';
 import { Plus, Trash2 } from '@corral/react/icons';
 import type { ReactNode, Ref, RefObject } from 'react';
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 
 export function SettingsRow({
@@ -81,25 +82,63 @@ export function SettingsRowActions({ children }: { children: ReactNode }) {
 
 export function SettingsRowRemove({
   label,
+  title,
+  description,
+  cancelLabel,
   disabled,
-  onClick,
+  onConfirm,
 }: {
   label: string;
+  title: string;
+  description?: string;
+  cancelLabel: string;
   disabled: boolean;
-  onClick: () => void;
+  onConfirm: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <Button
-      variant="tertiary"
-      tone="destructive"
-      size="compact"
-      className="ml-auto"
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <Trash2 aria-hidden />
-      {label}
-    </Button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <Button
+        ref={trigger}
+        variant="tertiary"
+        tone="destructive"
+        size="compact"
+        className="ml-auto"
+        disabled={disabled}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <Trash2 aria-hidden />
+        {label}
+      </Button>
+      <DialogContent
+        finalFocus={trigger}
+        initialFocus={cancel}
+        showCloseButton={false}
+        className="flex flex-col gap-4 p-6"
+      >
+        <DialogTitle>{title}</DialogTitle>
+        {description ? <DialogDescription>{description}</DialogDescription> : null}
+        <div className="flex justify-end gap-2">
+          <Button ref={cancel} variant="tertiary" onClick={() => setOpen(false)}>
+            {cancelLabel}
+          </Button>
+          <Button
+            tone="destructive"
+            disabled={disabled}
+            onClick={() => {
+              if (!open || disabled) return;
+              setOpen(false);
+              onConfirm();
+            }}
+          >
+            {label}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

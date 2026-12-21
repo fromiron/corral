@@ -9,7 +9,7 @@ import {
   Switch,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowUp, ListEnd, Pencil, X } from '@corral/react/icons';
+import { ArrowDown, ArrowUp, ListEnd, Pencil, X } from '@corral/react/icons';
 import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 
@@ -50,7 +50,7 @@ interface Row {
     run: () => void;
   } | null;
   busy?: boolean | undefined;
-  edit: () => void;
+  edit: { kind: 'moveToDraft' | 'inPlace'; run: () => void };
   remove: () => void;
 }
 
@@ -75,7 +75,7 @@ export function ComposerQueue({
             message: queue.message,
             detail: queue.recipients,
             send: queue.onSend ? { label: meeting('sendQueued'), run: queue.onSend } : null,
-            edit: queue.onEdit,
+            edit: { kind: 'inPlace', run: queue.onEdit },
             remove: queue.onRemove,
           },
         ]
@@ -96,7 +96,7 @@ export function ComposerQueue({
             detail: detail(entry),
             send,
             busy: queue.busy || promotion?.busy,
-            edit: () => queue.onEdit(entry),
+            edit: { kind: 'moveToDraft', run: () => queue.onEdit(entry) },
             remove: () => queue.onRemove(entry),
           };
         });
@@ -240,6 +240,7 @@ function QueueActions({ row }: { row: Row }) {
     busy,
     message: { text },
   } = row;
+  const move = edit.kind === 'moveToDraft';
   return (
     <SizeScope size="compact">
       <div className="flex shrink-0 items-center text-muted-foreground">
@@ -258,16 +259,16 @@ function QueueActions({ row }: { row: Row }) {
             </Button>
           </Tooltip>
         ) : null}
-        <Tooltip escapeThrough content={t('editQueued')}>
+        <Tooltip escapeThrough content={t(move ? 'moveQueued' : 'editQueued')}>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label={t('editQueuedMessage', { text })}
+            aria-label={t(move ? 'moveQueuedMessage' : 'editQueuedMessage', { text })}
             disabled={busy}
-            onClick={edit}
+            onClick={edit.run}
           >
-            <Pencil />
+            {move ? <ArrowDown /> : <Pencil />}
           </Button>
         </Tooltip>
         <Tooltip escapeThrough content={t('remove')}>

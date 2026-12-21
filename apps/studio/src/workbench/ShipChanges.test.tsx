@@ -311,6 +311,9 @@ it('shows the staged set, restores receipts on reopen and retries only the origi
 it('asks once before pushing the default branch and records the skipped PR step', async () => {
   const f = await setup('main');
   await click('Commit and push');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    'This confirms one push of this commit. Retrying requires confirmation.',
+  );
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('origin/main');
   expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit']);
   const push = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(

@@ -1707,6 +1707,8 @@
     "queueCount": "대기 요청 {count}개",
     "queueAttachments": "첨부 {count}개",
     "editQueuedMessage": "대기 요청 수정: {text}",
+    "moveQueued": "초안으로 옮기기",
+    "moveQueuedMessage": "대기 요청을 초안으로 옮기기: {text}",
     "removeQueuedMessage": "대기 요청 지우기: {text}",
     "collapseQueue": "대기 요청 접기",
     "collapse": "접기",
@@ -2952,6 +2954,7 @@
     "readLaunchAgain": "다시 읽기",
     "editTool": "편집",
     "removeTool": "제거",
+    "removeToolTitle": "‘{name}’ 언어 서버를 제거하시겠습니까?",
     "lspId": "언어 서버 ID",
     "lspName": "언어 서버 이름",
     "lspLanguages": "언어 ID",
@@ -5137,6 +5140,8 @@
       "title": "{to}에 바로 올리시겠습니까?",
       "count": "커밋 {count}개가 풀 리퀘스트 없이 들어갑니다.",
       "unknown": "커밋이 풀 리퀘스트 없이 들어갑니다.",
+      "conversation": "이 대화의 Git 패널에서는 올리기가 실패해도 화면을 새로고침할 때까지 다시 묻지 않습니다.",
+      "attempt": "이 커밋을 이번에 올릴 때만 적용합니다. 다시 시도하면 한 번 더 확인합니다.",
       "keep": "그대로 두기"
     },
     "done": {
@@ -5645,6 +5650,7 @@
       "stopped_remote_unknown": "로컬 명령은 중지됐지만 외부 배포 결과는 확인되지 않았습니다."
     },
     "settingsTitle": "배포 구성",
+    "removeTitle": "‘{name}’ 배포 구성을 삭제하시겠습니까?",
     "edit": "수정",
     "remove": "삭제",
     "add": "배포 구성 추가",

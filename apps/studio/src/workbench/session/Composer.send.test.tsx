@@ -903,7 +903,7 @@ describe('a queued request taken back to edit', () => {
       permission: 'accept_edits',
     });
     const edit = f.container.querySelector<HTMLButtonElement>(
-      `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', saved.text)}"]`,
+      `button[aria-label="${messages.Sessions.moveQueuedMessage.replace('{text}', saved.text)}"]`,
     );
     expect(edit).not.toBeNull();
     await act(async () => edit?.click());
@@ -2278,7 +2278,7 @@ describe('what a next request carries', () => {
       const edit = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
         (button) =>
           button.getAttribute('aria-label') ===
-          messages.Sessions.editQueuedMessage.replace('{text}', text),
+          messages.Sessions.moveQueuedMessage.replace('{text}', text),
       );
       expect(edit).toBeDefined();
       await act(async () => edit?.click());
@@ -2367,7 +2367,7 @@ describe('adding images while a run goes', () => {
     const edit = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) =>
         button.getAttribute('aria-label') ===
-        messages.Sessions.editQueuedMessage.replace('{text}', saved.text),
+        messages.Sessions.moveQueuedMessage.replace('{text}', saved.text),
     );
     await act(async () => edit?.click());
     expect(imageInput(f)?.disabled).toBe(false);
@@ -2632,7 +2632,7 @@ describe('a request taken back into the box', () => {
     const receipt = Promise.withResolvers<SessionResult>();
     f.repository.updateSessionEntry.mockReturnValueOnce(receipt.promise);
     const edit = f.container.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Edit queued request"]',
+      'button[aria-label^="Move queued request to draft"]',
     );
     await act(async () => {
       edit?.click();
@@ -2657,7 +2657,7 @@ describe('a request taken back into the box', () => {
     });
     await act(async () =>
       f.container
-        .querySelector<HTMLButtonElement>('button[aria-label^="Edit queued request"]')
+        .querySelector<HTMLButtonElement>('button[aria-label^="Move queued request to draft"]')
         ?.click(),
     );
     expect(f.box().value).toBe('Half typed');
@@ -2697,7 +2697,7 @@ describe('a request taken back into the box', () => {
     });
     await act(async () =>
       f.container
-        .querySelector<HTMLButtonElement>('button[aria-label^="Edit queued request"]')
+        .querySelector<HTMLButtonElement>('button[aria-label^="Move queued request to draft"]')
         ?.click(),
     );
     expect(f.repository.getSession).toHaveBeenCalledWith('session');
@@ -2711,7 +2711,7 @@ describe('a request taken back into the box', () => {
     const queued: SessionEntry = { ...saved, attachments: [NOTE], images: [IMAGE] };
     const f = await mount({ queued: [queued] });
     const edit = f.container.querySelector<HTMLButtonElement>(
-      `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', saved.text)}"]`,
+      `button[aria-label="${messages.Sessions.moveQueuedMessage.replace('{text}', saved.text)}"]`,
     );
     await act(async () => edit?.click());
     expect(f.box().value).toBe(`Half typed\n\n${saved.text}`);
@@ -2732,7 +2732,7 @@ describe('a request taken back into the box', () => {
     };
     const f = await mount({ queued: [queued] });
     const edit = f.container.querySelector<HTMLButtonElement>(
-      `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', queued.text)}"]`,
+      `button[aria-label="${messages.Sessions.moveQueuedMessage.replace('{text}', queued.text)}"]`,
     );
     await act(async () => edit?.click());
     const joined = `Look at @src/a.ts:L2-L4 here\n\n${queued.text}`;
@@ -3607,7 +3607,7 @@ it('refreshes a stale offer without sending to a different attempt and leaves th
   next.tasks.task_exec_writer!.activeExecutionId = 'other';
   await act(async () => f.store.setState({ projection: next }));
   expect(send()).toBeUndefined();
-  expect(f.container.querySelector('[aria-label^="Edit queued request"]')).not.toBeNull();
+  expect(f.container.querySelector('[aria-label^="Move queued request to draft"]')).not.toBeNull();
   expect(f.getReceipt).not.toHaveBeenCalled();
   expect(f.sendCommand).toHaveBeenCalledOnce();
   expect(f.startRun).not.toHaveBeenCalled();
@@ -3668,7 +3668,7 @@ it('leaves images, references and run-only requests in the queue without a send-
   ).toBe(false);
   for (const entry of queued) {
     expect(
-      f.container.querySelector(`[aria-label="Edit queued request: ${entry.text}"]`),
+      f.container.querySelector(`[aria-label="Move queued request to draft: ${entry.text}"]`),
     ).not.toBeNull();
     expect(
       f.container.querySelector(`[aria-label="Remove queued request: ${entry.text}"]`),

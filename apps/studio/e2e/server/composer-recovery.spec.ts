@@ -107,7 +107,9 @@ test('a delayed edit receipt restores one queued message to its own conversation
   await input.fill('Queued for editing');
   await input.press('Alt+Enter');
   await expect(input).toHaveValue('');
-  const edit = page.getByRole('button', { name: 'Edit queued request: Queued for editing' });
+  const edit = page.getByRole('button', {
+    name: 'Move queued request to draft: Queued for editing',
+  });
   await expect(edit).toBeEnabled();
   const writing = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
