@@ -936,3 +936,34 @@ test.describe('secretary failure', () => {
     expect(corral.errors).toEqual([]);
   });
 });
+
+test('renaming a meeting keeps a competing title until the conflict is acknowledged', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const id = await createMeeting(page, corral, false);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const rename = async (tab: Page, name: string) => {
+    await tab
+      .getByRole('banner')
+      .getByRole('button', { name: /Actions for/ })
+      .click();
+    await tab.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
+    const dialog = tab.getByRole('dialog', { name: 'Rename conversation' });
+    await dialog.getByRole('textbox').fill(name);
+    return dialog;
+  };
+  const first = await rename(page, 'Local draft');
+  const second = await rename(other, 'Other title');
+  await second.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(second).toBeHidden();
+  await first.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(first.getByRole('alert')).toContainText('Other title');
+  await expect(first.getByRole('textbox')).toHaveValue('Local draft');
+  expect((await session(page, id)).title).toBe('Other title');
+  await first.getByRole('button', { name: 'Replace title' }).click();
+  await expect(first).toBeHidden();
+  expect((await session(page, id)).title).toBe('Local draft');
+});

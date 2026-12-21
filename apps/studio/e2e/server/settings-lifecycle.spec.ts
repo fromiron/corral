@@ -41,3 +41,65 @@ test('settings guard preserves failed edits and saves only their selected target
   );
   expect(saved.binding).toBeNull();
 });
+
+test('schedule drafts survive dismissals and a failed save in progress', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/settings?section=schedules&projectId=default');
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New schedule' });
+  const name = dialog.getByLabel('Name', { exact: true });
+  await name.fill('Daily review');
+  const keep = page.getByRole('button', { name: 'Keep editing' });
+  await name.press('Escape');
+  await expect(keep).toBeVisible();
+  await keep.click();
+  await expect(name).toHaveValue('Daily review');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(keep).toBeVisible();
+  await keep.click();
+  await dialog.getByLabel('Request', { exact: true }).fill('Check changes');
+  const response = Promise.withResolvers<void>();
+  await page.route('**/api/v1/schedules', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await response.promise;
+    await route.fulfill({ status: 503, json: { error: { code: 'INTERNAL', message: 'Offline' } } });
+  });
+  try {
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+  } finally {
+    response.resolve();
+  }
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(name).toHaveValue('Daily review');
+  await expect(dialog.getByLabel('Request', { exact: true })).toHaveValue('Check changes');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test('leaving a skill draft in the library asks before navigating away', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects');
+  await page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('link', { name: 'Library' })
+    .click();
+  await page.getByRole('button', { name: 'Create skill', exact: true }).click();
+  const input = page.getByLabel('Display name', { exact: true });
+  await input.fill('Unfinished skill');
+  await page.evaluate(() => history.back());
+  const keep = page.getByRole('button', { name: 'Keep editing' });
+  await expect(keep).toBeVisible();
+  await keep.click();
+  await expect(input).toHaveValue('Unfinished skill');
+  await page.evaluate(() => history.back());
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+});
