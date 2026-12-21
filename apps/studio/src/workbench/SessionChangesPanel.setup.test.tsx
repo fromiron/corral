@@ -45,10 +45,6 @@ vi.mock('../pages/FilesViews.tsx', () => ({
   WorkingCopyPanel: () => null,
   useBinding: () => ({ binding: fixture.binding }),
 }));
-vi.mock(
-  '../pages/settings/SettingsPage.tsx',
-  () => import('../pages/settings/SharedConfigReview.tsx'),
-);
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
