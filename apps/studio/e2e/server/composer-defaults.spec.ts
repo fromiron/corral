@@ -50,7 +50,10 @@ test('a second tab changes the send key while steering and queueing keep the dra
       ).map((item) => item.text);
     await input.fill('Keep this with the current run');
     const settings = await openSettings(peer, 'General');
-    await expect(settings.getByRole('combobox', { name: 'When a run is active' })).toHaveCount(0);
+    const destination = settings.getByRole('combobox', { name: 'Send while a request is running' });
+    await expect(destination).toContainText('Add to current request');
+    await destination.click();
+    await peer.getByRole('option', { name: 'Queue as next request' }).click();
     await settings.getByRole('combobox', { name: 'Send with', exact: true }).click();
     await peer.getByRole('option', { name: 'Ctrl/⌘ + Enter' }).click();
     await closeSettings(peer);
@@ -81,6 +84,28 @@ test('a second tab changes the send key while steering and queueing keep the dra
     await input.press('Control+Enter');
     await expect.poll(directives).toEqual(['Keep this with the current run']);
     await expect(input).toHaveValue('');
+    await expect(input).toHaveAccessibleDescription(queueDescription);
+    await input.fill('Send the next report');
+    await input.press('Control+Enter');
+    await expect.poll(() => queued(page)).toEqual(['Send the next report']);
+    const single = page.getByRole('region', { name: 'Queued requests' });
+    await expect(single).toContainText('1 message queued');
+    const activity = page.getByTestId('activity-bar');
+    const disclosure = activity.locator('[data-activity-toggle]');
+    await expect(disclosure).toHaveCount(1);
+    await expect(activity.getByRole('region', { name: 'Queued requests' })).toBeVisible();
+    const singleHeight = await single.evaluate((el) => el.getBoundingClientRect().height);
+    expect(singleHeight).toBeGreaterThan(0);
+    expect(singleHeight).toBeLessThanOrEqual(40);
+    await expect(single.getByRole('switch')).toHaveCount(0);
+    await single
+      .getByRole('button', { name: 'Remove queued request: Send the next report' })
+      .click();
+    await expect.poll(() => queued(page)).toEqual([]);
+    await openSettings(peer, 'General');
+    await destination.click();
+    await peer.getByRole('option', { name: 'Add to current request' }).click();
+    await closeSettings(peer);
     await expect(input).toHaveAccessibleDescription(steer);
     await input.fill('Also review the settings');
     await input.press('Control+Enter');
@@ -130,6 +155,19 @@ test('a second tab changes the send key while steering and queueing keep the dra
     await expect
       .poll(() => queued(page))
       .toEqual(['Write the release notes', 'Run the release checks']);
+    const summary = single.getByRole('button', { name: /2 messages queued/ });
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(single).toContainText('Next: Write the release notes');
+    await expect(disclosure).toHaveCount(1);
+    expect(await single.evaluate((el) => el.getBoundingClientRect().height)).toBe(singleHeight);
+    await expect(single.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+    await summary.tap();
+    await expect(single.getByRole('button', { name: 'Send now' })).toHaveCount(2);
+    await expect(
+      single.getByRole('button', { name: 'Edit queued request: Run the release checks' }),
+    ).toBeInViewport();
+    await summary.tap();
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
     expect(corral.server.coordinator.listRuns()).toHaveLength(1);
     expect(corral.errors).toEqual([]);
   } finally {

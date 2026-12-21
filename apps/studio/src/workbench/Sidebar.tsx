@@ -468,7 +468,7 @@ const SessionRow = memo(function SessionRow({
         // Two full lines: the icon sits on the title's line.
         className={cn(
           SESSION_ROW[size.variant],
-          'items-start py-1 [&>svg]:mt-0.5',
+          'items-start py-1 active:bg-active [&>svg]:mt-0.5',
           workspaces &&
             !retained &&
             'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',

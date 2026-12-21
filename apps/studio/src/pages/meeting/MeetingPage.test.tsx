@@ -1832,9 +1832,12 @@ it('Stop ends the answering and waiting turns through the meeting command while 
   );
   await f.type('One more thing');
   expect(f.button('send')?.hasAttribute('disabled')).toBe(false);
-  // Something is written: Send keeps its place, and Stop is the activity bar's.
-  expect(f.button('stopRound')).toBeUndefined();
-  await act(async () => f.button('details')?.click());
+  expect(f.button('stopRound')).toBeDefined();
+  expect(f.container.querySelector('[data-activity-bar] [data-testid="composer-stop"]')).toBeNull();
+  expect(
+    f.container.querySelectorAll('[data-slot="composer-host"] [data-testid="composer-stop"]'),
+  ).toHaveLength(1);
+  expect(f.button('stop')).toBeUndefined();
   let finish: (value: { ok: boolean; outcome: string }) => void = () => {};
   f.meetings.stop.mockImplementationOnce(
     () =>
@@ -1842,10 +1845,10 @@ it('Stop ends the answering and waiting turns through the meeting command while 
         finish = resolve;
       }),
   );
-  await act(async () => f.button('stop')?.click());
+  await act(async () => f.button('stopRound')?.click());
   // On its way: not sent again.
-  expect(f.button('stop')?.hasAttribute('disabled')).toBe(true);
-  await act(async () => f.button('stop')?.click());
+  expect(f.button('stopRound')?.hasAttribute('disabled')).toBe(true);
+  await act(async () => f.button('stopRound')?.click());
   await act(async () => finish({ ok: true, outcome: 'updated' }));
   expect(f.meetings.stop).toHaveBeenCalledExactlyOnceWith('session_1', 'round_1');
   expect(f.meetings.send).not.toHaveBeenCalled();
@@ -1909,7 +1912,7 @@ describe('Stop that just took Send’s place', () => {
     await act(async () => finish({ ok: true, outcome: 'updated' }));
   });
 
-  it('once stopped, the focus goes to the message box, from Send’s place or the bar', async () => {
+  it('keeps Stop fixed while typing or clearing and returns focus to the message box', async () => {
     const answering = view({
       rounds: [{ ...firstRound(), active: true, answers: [answer('p1', 'running')] }],
     });
@@ -1920,14 +1923,14 @@ describe('Stop that just took Send’s place', () => {
     await act(async () => place.click());
     await act(async () => {});
     expect(document.activeElement).toBe(f.box);
-    // The bar's Stop: there while something is written, as Send's place is then Send
-    // (features/composer-flow.md "활동 바").
     await f.type('One more thing');
-    await act(async () => f.button('details')?.click());
-    expect(stopPlace(f)).toBeNull();
-    const bar = must(f.button('stop'), 'the bar’s Stop');
-    bar.focus();
-    await act(async () => bar.click());
+    expect(stopPlace(f)).toBe(place);
+    expect(f.button('send')).toBeDefined();
+    await f.type('');
+    expect(stopPlace(f)?.disabled).toBe(false);
+    await f.type('Still editing');
+    place.focus();
+    await act(async () => place.click());
     await act(async () => {});
     expect(document.activeElement).toBe(f.box);
   });
@@ -2158,6 +2161,10 @@ it('an earlier version’s waiting message stands in the conversation’s queue 
   const idle = await mount(view({ queued: waiting, rebuttal: null }));
   const card = must(idle.button('editQueuedMessage')?.closest('section'), 'the queue line');
   expect(card.getAttribute('aria-label')).toBe('queueHeading');
+  expect(card.querySelector('[data-activity-toggle]')).not.toBeNull();
+  expect(
+    idle.container.querySelectorAll('[data-activity-toggle], [data-slot="queue-summary"]'),
+  ).toHaveLength(1);
   expect(card.textContent).toContain('Left over');
   // Whom it is for, on its card; and no line of explanation under it.
   expect(card.textContent).toContain('to');

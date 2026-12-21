@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   closePanel,
+  disableQueueAutoStart,
   globalSearchButton,
   openActivity,
   openPanelTab,
@@ -62,7 +63,7 @@ test.describe('a held run', () => {
     const top = page.getByRole('banner');
     await expect(top.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
     await openActivity(page);
-    // A single Stop in the status header remains available even with activity details open.
+    // A single Stop in the composer remains available even with activity details open.
     const stop = sendPlaceStop(page);
     await expect(stop).toHaveCount(1);
     if (process.env.CORRAL_SCREENSHOT_DIR)
@@ -168,26 +169,29 @@ test.describe('a held run', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test('fans the queue out for the keyboard and shows each card’s actions as they take focus', async ({
+  test('expands the queue from the keyboard and keeps every saved action reachable', async ({
     page,
     corral,
   }) => {
     await holdRun(page, corral);
     const box = requestBox(page);
-    const texts = ['First saved', 'Second saved', 'Third saved', 'Fourth saved'];
+    const texts = ['First saved', 'Second saved', 'Third saved', 'Fourth saved'] as const;
 
-    for (const text of texts) {
+    const queue = page.getByRole('region', { name: 'Queued requests' });
+    for (const [index, text] of texts.entries()) {
       await box.fill(text);
       await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
       await box.press('Alt+Enter');
-      await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(text);
+      await expect(queue).toContainText(`${index + 1} message${index ? 's' : ''} queued`);
+      await expect(queue).toContainText(texts[0]);
     }
-    const queue = page.getByRole('region', { name: 'Queued requests' });
+    const summary = queue.getByRole('button', { name: /4 messages queued/ });
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(queue.getByText('Fourth saved')).toHaveCount(0);
+    await summary.press('Enter');
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
     // Left on, the server would start the first one when the run ends.
-    await queue
-      .getByRole('switch', { name: 'Start the next queued request when the run ends', exact: true })
-      .click();
-    // The card around a queued text (the text itself ignores the pointer).
+    await disableQueueAutoStart(page);
     const card = (text: string) => queue.getByText(text, { exact: true }).locator('..');
     // Once the run ends, Start now is offered on every card and joins the tab order.
     release();
@@ -196,8 +200,6 @@ test.describe('a held run', () => {
     for (const start of await queue.getByRole('button', { name: 'Start now', exact: true }).all())
       await expect(start).toBeEnabled();
     await page.mouse.move(0, 0);
-    // Collapsed, the cards past the peek are hidden.
-    await expect.poll(() => shown(card('Fourth saved'))).toBe(false);
     await queue
       .getByRole('switch', { name: 'Start the next queued request when the run ends', exact: true })
       .focus();
@@ -207,7 +209,6 @@ test.describe('a held run', () => {
       await page.keyboard.press('Tab');
       const focused = page.locator(':focus');
       if (!(await queue.locator(':focus').count())) break;
-      // Focus inside fans every card out.
       for (const text of texts) await expect.poll(() => shown(card(text))).toBe(true);
       await expect.poll(() => shown(focused)).toBe(true);
       const name = (await focused.getAttribute('aria-label')) ?? (await focused.innerText());
@@ -222,7 +223,13 @@ test.describe('a held run', () => {
     expect(starts).toBe(4);
     // Leaving the queue folds it again.
     await box.focus();
-    await expect.poll(() => shown(card('Fourth saved'))).toBe(false);
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(queue.getByText('Fourth saved')).toHaveCount(0);
+    await summary.press('Space');
+    await expect(queue.getByText('Fourth saved')).toBeVisible();
+    await queue.getByRole('button', { name: 'Edit queued request: Fourth saved' }).press('Escape');
+    await expect(summary).toBeFocused();
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
     expect(corral.errors).toEqual([]);
   });
 });

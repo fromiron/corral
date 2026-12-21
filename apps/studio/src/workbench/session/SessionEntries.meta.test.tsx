@@ -12,7 +12,7 @@ import {
   type SessionEntryDismissal,
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -45,9 +45,6 @@ vi.mock('../useCorralChat.ts', () => ({
     conversationTurn: null,
     bodyMetadataCurrent: true,
   }),
-}));
-vi.mock('../../pages/Workbench.tsx', () => ({
-  useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunResult.tsx', () => ({
@@ -113,6 +110,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -371,6 +369,21 @@ it('shows delivery without an execution picker', async () => {
   const f = await show(entry(), { record: record('delivered') });
   expect(f.status()?.querySelector('button,a')).toBeNull();
 });
+it('opens the original attempt for unknown delivery without resending into the current run', async () => {
+  const f = await show(entry(), {
+    record: record('delivery_unknown'),
+    runs: [summary('run_live', 'succeeded'), summary('run_next', 'running')],
+  });
+  expect(f.button(m.resend)).toBeUndefined();
+  const inspect = f.button(m.unknown);
+  expect(inspect?.getAttribute('aria-description')).toBe('View the original run record');
+  await act(async () => inspect!.click());
+  expect(f.onPanel).toHaveBeenCalledExactlyOnceWith('run', {
+    run: 'run_live',
+    execution: 'exec_writer',
+    view: 'run',
+  });
+});
 it('keeps the receipt concise even with same-name executions', async () => {
   const value = record('delivered', {}, (p) => {
     p.executions.exec_second = execution({ executionId: 'exec_second' });
@@ -397,6 +410,7 @@ it('resend goes the resend path and waits while a run is going', async () => {
     runs: [summary('run_live', 'succeeded'), summary('run_next', 'running')],
   });
   expect(busy.button(m.resend)?.disabled).toBe(true);
+  expect(busy.said()).toContain('Available when the current request ends');
 });
 
 it('every state is the same one line: one meta row holding time, actions and status, nothing beside it', async () => {

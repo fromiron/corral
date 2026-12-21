@@ -176,6 +176,22 @@ export function SettingsPage({
               />
             </section>
 
+            <section {...target('follow-up')} className="settings-row">
+              <div>
+                <h3>{t('followUp')}</h3>
+                <p>{t('followUpHint')}</p>
+              </div>
+              <Select
+                label={t('followUp')}
+                value={prefs.followUp}
+                onValueChange={(followUp) => changePreferences({ followUp })}
+                options={[
+                  { value: 'join', label: t('followUpJoin') },
+                  { value: 'queue', label: t('followUpQueue') },
+                ]}
+              />
+            </section>
+
             <section {...target('language')} className="settings-row">
               <div>
                 <h3>{t('language')}</h3>

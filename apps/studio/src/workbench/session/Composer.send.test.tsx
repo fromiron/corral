@@ -7,7 +7,13 @@ import type {
   RunReference,
   TextAttachment,
 } from '@corral/contracts';
-import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
+import type {
+  RunProjection,
+  RunSummary,
+  SessionEntry,
+  SessionResult,
+  WorkSession,
+} from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import type { AnswerAsRequest } from '@corral/react/components';
 import { Gate, runSnapshot } from '@corral/testkit';
@@ -203,7 +209,7 @@ async function mount({
       disconnect() {}
     },
   );
-  changePreferences({ sendKey: sendKey ?? 'enter' });
+  changePreferences({ sendKey: sendKey ?? 'enter', followUp: 'join' });
   // The run's command path, as the run store keeps it: an id, the command pending until its
   // receipt, then the transport.
   let issued = 0;
@@ -252,7 +258,7 @@ async function mount({
       ok: true,
       session: current,
     })),
-    updateSessionEntry: vi.fn(async () => ({ ok: true, session: current })),
+    updateSessionEntry: vi.fn(async (): Promise<SessionResult> => ({ ok: true, session: current })),
     updateSession: vi.fn(async (_sessionId: string, change: { autoStart?: boolean }) => {
       current = { ...current, ...change, revision: current.revision + 1 };
       return { ok: true, session: current };
@@ -466,6 +472,7 @@ it.each([true, false])(
           intent: 'queue',
           start: expect.objectContaining({ invokedSkill }),
         }),
+        expect.any(AbortSignal),
       );
       expect(f.sendCommand).not.toHaveBeenCalled();
     } else {
@@ -527,6 +534,45 @@ describe('sending while a run goes', () => {
     );
   });
 
+  it('uses the follow-up setting for the next draft and keeps explicit routing', async () => {
+    const f = await mount();
+    await f.type('Keep the current target');
+    await act(async () => changePreferences({ followUp: 'queue' }));
+    await f.press();
+    expect(f.sendCommand).toHaveBeenCalledOnce();
+    const input = f.box().closest('[data-slot="composer-host"]');
+    expect(input?.querySelector('[data-testid="composer-stop"]')).not.toBeNull();
+    expect(input?.textContent).not.toContain(messages.Composer.nextBadge);
+    await f.type('Do this afterwards');
+    expect(input?.textContent).toContain(messages.Composer.nextBadge);
+    await act(async () => changePreferences({ followUp: 'join' }));
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Do this afterwards' });
+    await act(async () => changePreferences({ followUp: 'queue' }));
+    await f.type('Send this one immediately');
+    const join = f.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${messages.Composer.activeMessage}"]`,
+    );
+    expect(join).toBeTruthy();
+    await act(async () => join?.click());
+    await f.press();
+    expect(f.sendCommand).toHaveBeenCalledTimes(2);
+    expect(steerPayload(f.sendCommand)).toMatchObject({ text: 'Send this one immediately' });
+    await f.type('Back to my default');
+    expect(sendWhy(f.container)).toBe(messages.Composer.destination.queue);
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Back to my default' });
+  });
+
+  it('starts immediately when idle with the queue default', async () => {
+    const f = await mount({ active: null });
+    await act(async () => changePreferences({ followUp: 'queue' }));
+    await f.type('An independent request');
+    await f.press();
+    expect(f.startRun).toHaveBeenCalledOnce();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'next' });
+  });
+
   it('uses the normal send key to steer and Alt+Enter to queue', async () => {
     const f = await mount();
     await f.type('Look at session.ts');
@@ -543,6 +589,7 @@ describe('sending while a run goes', () => {
         text: 'Then write the summary',
         start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
       }),
+      expect.any(AbortSignal),
     );
   });
 
@@ -597,6 +644,40 @@ describe('sending while a run goes', () => {
     await f.render(running);
     await f.press();
     expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
+  });
+
+  it('binds a follow-up typed after acceptance but before the run list refreshes', async () => {
+    const f = await mount({ active: null });
+    const refresh = Promise.withResolvers<void>();
+    await f.type('Start work');
+    fixture.invalidate.mockReturnValueOnce(refresh.promise);
+    try {
+      await f.press();
+      expect(f.box().value).toBe('');
+      await f.type('Follow up immediately');
+      expect(readComposerDraft('session').steering?.runId).toBe('run_new');
+    } finally {
+      await act(async () => refresh.resolve());
+    }
+    await f.render({ ...ended, runId: 'run_new' });
+    await f.press();
+    expect(f.startRun).toHaveBeenCalledOnce();
+    expect(f.box().value).toBe('Follow up immediately');
+    expect(f.container.textContent).toContain(messages.Composer.sendJoinAsNew);
+  });
+
+  it('keeps the queue preference for a draft typed while the accepted run is loading', async () => {
+    const f = await mount({ active: null });
+    await act(async () => changePreferences({ followUp: 'queue' }));
+    await f.type('Start work');
+    await f.press();
+    expect(f.box().value).toBe('');
+    await f.type('An independent task');
+    await act(async () => changePreferences({ followUp: 'join' }));
+    await f.render({ ...running, runId: 'run_new' });
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'An independent task' });
+    expect(f.sendCommand).not.toHaveBeenCalled();
   });
 
   it('requires an explicit new request if the run ended before sending', async () => {
@@ -694,10 +775,12 @@ describe('/goal with nothing after it', () => {
 });
 
 describe('the send button', () => {
-  it('keeps the send button named Send and describes the send', async () => {
+  it('keeps Stop fixed in the input and describes Send only beside a draft', async () => {
     const f = await mount();
-    expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
-    const stop = f.container.querySelector('[data-activity-bar] [data-testid="composer-stop"]');
+    expect(f.container.querySelector('button[aria-label="Send"]')).toBeNull();
+    const stop = f.container.querySelector(
+      '[data-slot="composer-host"] [data-testid="composer-stop"]',
+    );
     expect(stop?.getAttribute('aria-label')).toBe(messages.Activity.stop);
     await f.type('Keep going');
     const send = f.container.querySelector('button[aria-label="Send"]');
@@ -720,6 +803,29 @@ describe('queued requests', () => {
     start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
   };
 
+  it('shares one disclosure between activity and the queue, with Stop only in the input', async () => {
+    const f = await mount({
+      queued: [queuedEntry, { ...queuedEntry, entryId: 'entry_2', text: 'Check documentation' }],
+    });
+    const bar = f.container.querySelector('[data-activity-bar]');
+    expect(bar?.textContent).toContain('2 messages queued');
+    expect(bar?.textContent).toContain('Next: Run the tests too');
+    expect(bar?.textContent).not.toContain('Check documentation');
+    const toggle = bar?.querySelector<HTMLButtonElement>('[data-activity-toggle]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(
+      f.container.querySelectorAll('[data-activity-toggle], [data-slot="queue-summary"]'),
+    ).toHaveLength(1);
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(bar?.textContent).toContain('Check documentation');
+    expect(bar?.querySelector('[role="switch"]')).not.toBeNull();
+    expect(bar?.querySelector('[data-testid="composer-stop"]')).toBeNull();
+    expect(
+      f.container.querySelectorAll('[data-slot="composer-host"] [data-testid="composer-stop"]'),
+    ).toHaveLength(1);
+  });
+
   it('are not started by the page when the run ends: the server starts them', async () => {
     const f = await mount({ queued: [queuedEntry] });
     await f.render(ended);
@@ -730,6 +836,9 @@ describe('queued requests', () => {
 
   it('auto start is the session setting, saved with the session and read back', async () => {
     const f = await mount({ queued: [queuedEntry] });
+    await act(async () =>
+      f.container.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]')?.click(),
+    );
     const toggle = f.container.querySelector<HTMLElement>('[role="switch"]');
     expect(toggle?.getAttribute('aria-checked')).toBe('true');
     await act(async () => toggle?.click());
@@ -1019,6 +1128,9 @@ describe('the conversation’s permission mode', () => {
 describe('auto start', () => {
   it('has no switch in the browser demo, which has no server to start a saved request', async () => {
     const f = await mount({ queued: [saved], mode: 'browser' });
+    await act(async () =>
+      f.container.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]')?.click(),
+    );
     expect(
       f.container.querySelector(`section[aria-label="${messages.Sessions.queueHeading}"]`)
         ?.textContent,
@@ -1028,6 +1140,9 @@ describe('auto start', () => {
 
   it('shows the saved value at once and saves the next change on the revision it got', async () => {
     const f = await mount({ queued: [saved] });
+    await act(async () =>
+      f.container.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]')?.click(),
+    );
     const toggle = () => f.container.querySelector<HTMLElement>('[role="switch"]');
     await act(async () => toggle()?.click());
     // The session the page holds still says revision 3 and on; the save said 4 and off.
@@ -1074,7 +1189,7 @@ describe('while the run’s record is read', () => {
       f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.chipLabel}"]`),
     ];
     expect(settings()).toEqual([null]);
-    // Send's place keeps its button: Stop while nothing is written, Send once something is.
+    // Send appears beside Stop as soon as there is a message.
     expect(f.container.querySelector('[data-testid="composer-stop"]')).not.toBeNull();
     await f.type('Keep going');
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
@@ -1275,6 +1390,95 @@ describe('one request at a time', () => {
 });
 
 describe('the composer', () => {
+  async function retryLostSend(container: HTMLElement) {
+    const retry = [...container.querySelectorAll('button')].find(
+      (node) => node.textContent === messages.Refusal.retry,
+    );
+    expect(retry).toBeDefined();
+    await act(async () => retry?.click());
+  }
+
+  it('finds a queued send even after its run has finished', async () => {
+    const f = await mount();
+    f.repository.addSessionEntry.mockRejectedValueOnce(new Error('connection reset'));
+    await f.type('Review the diff');
+    await f.press({ altKey: true });
+    const queued = lastEntry(f.repository);
+    expect(queued).toMatchObject({ intent: 'queue', commandId: expect.any(String) });
+    await f.render(ended, {
+      ...baseSession,
+      entries: [{ ...saved, ...queued, state: 'started', runId: ended.runId }],
+    });
+    await retryLostSend(f.container);
+    expect(f.startRun).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).toHaveBeenCalledTimes(1);
+    expect(f.box().value).toBe('');
+  });
+
+  it.each(['retry', 'enter'])('recovers a lost start during execution by %s', async (action) => {
+    const f = await mount({ active: null });
+    f.startRun.mockRejectedValueOnce(new Error('connection reset'));
+    await f.type('Review the diff');
+    await f.press();
+    await f.render(running);
+    if (action === 'retry') await retryLostSend(f.container);
+    else await f.press();
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.startRun).toHaveBeenCalledTimes(2);
+    expect(f.startRun.mock.calls[1]?.[0]).toEqual(f.startRun.mock.calls[0]?.[0]);
+    expect(f.box().value).toBe('');
+  });
+
+  it('does not send the edited draft from a previous network warning', async () => {
+    const f = await mount({ active: null });
+    f.startRun.mockRejectedValueOnce(new Error('connection reset'));
+    await f.type('Review the diff');
+    await f.press();
+    await f.type('Keep this draft');
+    await retryLostSend(f.container);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.box().value).toBe('Keep this draft');
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ text: 'Keep this draft' });
+  });
+
+  it('checks only the original withdrawal after losing the cancel response', async () => {
+    const f = await mount();
+    const saved = Promise.withResolvers<Awaited<ReturnType<typeof f.repository.addSessionEntry>>>();
+    f.repository.addSessionEntry.mockReturnValueOnce(saved.promise);
+    const confirmed = Promise.withResolvers<void>();
+    const cancelStart = vi
+      .fn(async () => {
+        await confirmed.promise;
+        return { queue: 'withdrawn', start: null, cancellation: null };
+      })
+      .mockRejectedValueOnce(new Error('connection reset'));
+    Object.assign(fixture.services.transport as object, { cancelStart });
+    await f.type('Review the diff');
+    await f.press({ altKey: true });
+    const cancel = f.container.querySelector<HTMLButtonElement>(
+      '[data-slot="composer-run-header"]',
+    );
+    expect(cancel?.disabled).toBe(false);
+    await act(async () => cancel?.click());
+    await act(async () => saved.resolve({ ok: true, session: baseSession }));
+    const check = [...f.container.querySelectorAll('button')].find(
+      (node) => node.textContent === 'Check cancellation',
+    );
+    expect(check).toBeDefined();
+    await act(async () => check?.click());
+    expect(f.container.textContent).toContain(messages.Sessions.checkingCancellation);
+    await f.press();
+    await act(async () => confirmed.resolve());
+    expect(f.container.textContent).not.toContain(messages.Sessions.checkingCancellation);
+    expect(cancelStart).toHaveBeenCalledTimes(2);
+    expect(cancelStart.mock.calls[1]).toEqual(cancelStart.mock.calls[0]);
+    expect(f.repository.addSessionEntry).toHaveBeenCalledTimes(1);
+    expect(f.startRun).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Review the diff');
+    expect(f.container.textContent).toContain('Queued request cancelled');
+  });
+
   it('says when an interrupt was read at the next request instead', async () => {
     const f = await mount();
     await f.type('Stop');
@@ -1287,13 +1491,44 @@ describe('the composer', () => {
     f.sendCommand.mockRejectedValueOnce(new Error('connection reset'));
     await f.type('Stop');
     await f.press();
-    const retry = [...f.container.querySelectorAll('button')].find(
-      (node) => node.textContent === messages.Refusal.retry,
-    );
-    expect(retry).toBeDefined();
-    await act(async () => retry?.click());
+    await retryLostSend(f.container);
     expect(f.sendCommand).toHaveBeenCalledTimes(2);
     expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
+  });
+
+  it('distinguishes a pending message from the running job and keeps later edits', async () => {
+    const f = await mount();
+    const receipt = Promise.withResolvers<Awaited<ReturnType<typeof f.sendCommand>>>();
+    f.sendCommand.mockReturnValueOnce(receipt.promise);
+    await f.type('Check the dialog');
+    await f.press();
+    const pending = () =>
+      [...f.container.querySelectorAll('[role="status"]')].some(
+        (node) => node.textContent === 'Confirming message receipt…',
+      );
+    expect(pending()).toBe(true);
+    expect(f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-busy')).toBe(
+      'true',
+    );
+    expect(
+      f.container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]')?.disabled,
+    ).toBe(false);
+    await f.type('Another idea');
+    await f.press();
+    expect(f.sendCommand).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      receipt.resolve({
+        commandId: f.sendCommand.mock.calls[0]![0].commandId,
+        runId: running.runId,
+        status: 'queued',
+        acceptedSeq: 4,
+        target: 'execution:exec_writer',
+        requestedBoundary: 'next_request',
+        relatedEventIds: [],
+      }),
+    );
+    expect(pending()).toBe(false);
+    expect(f.box().value).toBe('Another idea');
   });
 
   it('sends nothing but spaces with no key', async () => {
@@ -1340,8 +1575,7 @@ describe('the composer', () => {
   );
 });
 
-// composer-flow.md "활동 바": with nothing written while the run goes, Send's place is Stop, which
-describe('Stop in the status panel', () => {
+describe('Stop in the composer', () => {
   const stop = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
   const cancels = (sendCommand: ReturnType<typeof vi.fn>) =>
@@ -1523,11 +1757,11 @@ describe('Stop in the status panel', () => {
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
   });
 
-  it('keeps Stop separate from Send while only spaces are written', async () => {
+  it('shows just Stop while only spaces are written', async () => {
     const f = await mount();
     await f.type('   ');
     expect(stop(f.container)).not.toBeNull();
-    expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
+    expect(f.container.querySelector('button[aria-label="Send"]')).toBeNull();
   });
 
   it('asks first while the run’s snapshot is not read yet', async () => {
@@ -1681,6 +1915,33 @@ describe('Stop in the status panel', () => {
     expect(stop(f.container)?.disabled).toBe(true);
   });
 
+  it('holds Stop again for each replacement run even while a draft is open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const f = await mount();
+      await f.type('Keep this draft');
+      const switchRun = async (runId: string) => {
+        await act(async () =>
+          f.store.setState({ runId, projection: projection(undefined, runId) }),
+        );
+        await f.render({ ...running, runId, requestId: runId });
+      };
+      await switchRun('run_second');
+      expect(stop(f.container)?.disabled).toBe(true);
+      await act(async () => vi.advanceTimersByTime(400));
+      await switchRun('run_third');
+      await act(async () => vi.advanceTimersByTime(599));
+      expect(stop(f.container)?.disabled).toBe(true);
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(stop(f.container)?.disabled).toBe(false);
+      await act(async () => stop(f.container)?.click());
+      expect(cancels(f.sendCommand)).toHaveLength(1);
+      expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({ runId: 'run_third' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('goes by the run’s command path and sends one cancel however often it is pressed', async () => {
     const f = await mount();
     let release = () => {};
@@ -1720,7 +1981,7 @@ describe('Stop in the status panel', () => {
             f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.click(),
           );
         expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
-        // The panel keeps Stop disabled for the same grace period after a send.
+        // The input keeps Stop disabled for the same grace period after a send.
         expect(stop(f.container)?.disabled).toBe(true);
         await act(async () => stop(f.container)?.click());
         expect(cancels(f.sendCommand)).toHaveLength(0);
@@ -1769,11 +2030,14 @@ describe('one Stop', () => {
       (button) => button.textContent === words,
     );
   const stops = (container: HTMLElement) => ({
-    slot: container.querySelectorAll('[data-activity-bar] [data-testid="composer-stop"]').length,
-    duplicate: barButton(container, messages.Activity.stop).length,
+    slot: container.querySelectorAll('[data-slot="composer-host"] [data-testid="composer-stop"]')
+      .length,
+    duplicate:
+      barButton(container, messages.Activity.stop).length +
+      container.querySelectorAll('[data-activity-bar] [data-testid="composer-stop"]').length,
   });
 
-  it('has Stop only on the panel while nothing is written', async () => {
+  it('has Stop only in the input while nothing is written', async () => {
     const f = await mount();
     await openBar(f.container);
     expect(barButton(f.container, messages.Activity.pause)).toHaveLength(0);
@@ -1788,15 +2052,21 @@ describe('one Stop', () => {
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
     await f.type('');
     expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
+    const stop = f.container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
+    expect(stop?.disabled).toBe(false);
+    await act(async () => stop!.click());
+    expect(f.sendCommand.mock.calls.map(([command]) => command.type)).toEqual(['cancel']);
   });
 
-  it('stops through the same path from the status panel while writing', async () => {
+  it('stops once from the input beside Send while writing', async () => {
     const f = await mount();
     await openBar(f.container);
     await f.type('Keep going');
     await act(async () =>
       f.container
-        .querySelector<HTMLButtonElement>('[data-activity-bar] [data-testid="composer-stop"]')
+        .querySelector<HTMLButtonElement>(
+          '[data-slot="composer-host"] [data-testid="composer-stop"]',
+        )
         ?.click(),
     );
     const cancels = f.sendCommand.mock.calls.filter(
@@ -1805,7 +2075,7 @@ describe('one Stop', () => {
     expect(cancels).toHaveLength(1);
   });
 
-  it('Stop stays in the panel while the run’s record loads', async () => {
+  it('Stop stays in the input while the run’s record loads', async () => {
     const f = await mount({
       runState: {
         runId: 'run_other',
@@ -1816,7 +2086,7 @@ describe('one Stop', () => {
     expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
   });
 
-  it('keeps Stop on the panel for a draft of attachments alone', async () => {
+  it('keeps Stop in the input for a draft of attachments alone', async () => {
     writeComposerDraft('session', {
       text: '',
       references: [],
@@ -1910,7 +2180,7 @@ describe('what a next request carries', () => {
     };
     const f = await mount({ active: null, queued: [entry] });
     const start = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === messages.Sessions.startNow,
+      (button) => button.getAttribute('aria-label') === messages.Sessions.startNow,
     );
     await act(async () => start?.click());
     await act(async () => {});
@@ -2355,6 +2625,86 @@ describe('a request taken back into the box', () => {
       references: [],
       attachments: [DRAFT_NOTE],
     });
+
+  it('waits for an edit receipt and merges the saved message once with what was typed meanwhile', async () => {
+    halfDraft();
+    const f = await mount({ queued: [saved] });
+    const receipt = Promise.withResolvers<SessionResult>();
+    f.repository.updateSessionEntry.mockReturnValueOnce(receipt.promise);
+    const edit = f.container.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Edit queued request"]',
+    );
+    await act(async () => {
+      edit?.click();
+      edit?.click();
+    });
+    expect(edit?.disabled).toBe(true);
+    expect(f.box().value).toBe('Half typed');
+    await f.type('Keep the later edit');
+    await act(async () => receipt.resolve({ ok: true, session: baseSession }));
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(f.box().value).toBe(`Keep the later edit\n\n${saved.text}`);
+    expect(readComposerDraft('session')).toMatchObject({ queue: true, attachments: [DRAFT_NOTE] });
+  });
+
+  it('leaves the draft alone when the saved message has already started in another tab', async () => {
+    halfDraft();
+    const f = await mount({ queued: [saved] });
+    f.repository.updateSessionEntry.mockResolvedValueOnce({
+      ok: false,
+      error: 'revision_conflict',
+      message: 'Already started',
+    });
+    await act(async () =>
+      f.container
+        .querySelector<HTMLButtonElement>('button[aria-label^="Edit queued request"]')
+        ?.click(),
+    );
+    expect(f.box().value).toBe('Half typed');
+    expect(readComposerDraft('session').attachments).toEqual([DRAFT_NOTE]);
+    expect(f.container.textContent).toContain('The queued request changed');
+    expect(f.startRun).not.toHaveBeenCalled();
+  });
+
+  it('reports an unconfirmed removal without changing the draft or retrying the write', async () => {
+    halfDraft();
+    const f = await mount({ queued: [saved] });
+    f.repository.updateSessionEntry.mockResolvedValueOnce({
+      ok: false,
+      error: 'storage_unavailable',
+      message: 'Connection lost',
+    });
+    await act(async () =>
+      f.container
+        .querySelector<HTMLButtonElement>('button[aria-label^="Remove queued request"]')
+        ?.click(),
+    );
+    expect(f.container.textContent).toContain('Could not confirm the queue change');
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(f.box().value).toBe('Half typed');
+  });
+
+  it('recovers a saved edit from its record when the response is lost', async () => {
+    const f = await mount({ queued: [saved] });
+    f.repository.updateSessionEntry.mockResolvedValueOnce({
+      ok: false,
+      error: 'storage_unavailable',
+      message: 'Connection lost',
+    });
+    f.repository.getSession.mockResolvedValueOnce({
+      ...baseSession,
+      entries: [{ ...saved, state: 'dismissed', dismissal: { by: 'person', reason: 'edited' } }],
+    });
+    await act(async () =>
+      f.container
+        .querySelector<HTMLButtonElement>('button[aria-label^="Edit queued request"]')
+        ?.click(),
+    );
+    expect(f.repository.getSession).toHaveBeenCalledWith('session');
+    expect(f.box().value).toBe(saved.text);
+    expect(readComposerDraft('session').queue).toBe(true);
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+  });
 
   it('taken back from the queue into a box that holds a draft, keeps the draft and its attachment', async () => {
     halfDraft();
@@ -3099,6 +3449,7 @@ describe('where the run works', () => {
       expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
         'session',
         expect.objectContaining({ intent: 'queue', state: 'queued' }),
+        expect.any(AbortSignal),
       ),
     );
     expect(workspaces.createWorktree).not.toHaveBeenCalled();
@@ -3199,8 +3550,11 @@ it('sends only an offered queued request to the displayed attempt, reads its los
     queued: entries,
     runState: { projection: currentQueueTarget() },
   });
+  await act(async () =>
+    f.container.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]')?.click(),
+  );
   const send = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(
-    (el) => el.textContent === 'Send now',
+    (el) => el.getAttribute('aria-label') === 'Send now',
   );
   expect(send).toHaveLength(1);
   expect(send[0]?.getAttribute('aria-description')).toBe(messages.Composer.activeMessage);
@@ -3242,7 +3596,7 @@ it('refreshes a stale offer without sending to a different attempt and leaves th
   });
   const send = () =>
     [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'Send now',
+      (b) => b.getAttribute('aria-label') === 'Send now',
     );
   f.sendCommand.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'));
   await act(async () => send()?.click());
@@ -3271,7 +3625,7 @@ it('a lost response with no receipt only retries the identical command when the 
   f.sendCommand.mockRejectedValue(new TypeError('network detail'));
   const send = () =>
     [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'Send now',
+      (b) => b.getAttribute('aria-label') === 'Send now',
     );
   await act(async () => send()?.click());
   expect(f.container.textContent).toContain('Couldn’t send this request now.');
@@ -3304,8 +3658,13 @@ it('leaves images, references and run-only requests in the queue without a send-
     queued,
     runState: { projection: currentQueueTarget() },
   });
+  await act(async () =>
+    f.container.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]')?.click(),
+  );
   expect(
-    [...f.container.querySelectorAll('button')].some((b) => b.textContent === 'Send now'),
+    [...f.container.querySelectorAll('button')].some(
+      (b) => b.getAttribute('aria-label') === 'Send now',
+    ),
   ).toBe(false);
   for (const entry of queued) {
     expect(

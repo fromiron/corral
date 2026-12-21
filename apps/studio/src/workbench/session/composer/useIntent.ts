@@ -1,22 +1,25 @@
 import { TERMINAL_RUN_STATUSES, TERMINAL_WORK_PHASES } from '@corral/contracts';
 import { type RunSummary, requestMode } from '@corral/core';
 import { type mainReceiver, resolveIntent, type SendKeyRole } from '../../composerIntent.ts';
+import type { Preferences } from '../../preferences.ts';
 import type { ComposerDraftState } from './useComposerDraft.ts';
 
 export function useComposerIntent({
   draft,
   receiver,
   ready,
-  ownActive,
+  runId,
   active,
+  followUp,
 }: {
+  followUp: Preferences['followUp'];
   draft: Pick<
     ComposerDraftState,
     'text' | 'setText' | 'queued' | 'setQueued' | 'steering' | 'setSteering' | 'skill'
   >;
   receiver: ReturnType<typeof mainReceiver>;
   ready: boolean;
-  ownActive: RunSummary | null;
+  runId: string | null;
   active: RunSummary | null;
 }) {
   const waiting = Boolean(
@@ -25,7 +28,9 @@ export function useComposerIntent({
         (active.work && !TERMINAL_WORK_PHASES.has(active.work.phase))),
   );
   const bound = draft.steering;
+  const defaultQueue = !!runId && !bound && followUp === 'queue';
   const queue =
+    defaultQueue ||
     !!draft.skill ||
     draft.queued ||
     !!requestMode(draft.text) ||
@@ -34,11 +39,10 @@ export function useComposerIntent({
     draft.text.trim() &&
     bound &&
     !queue &&
-    (bound.runId !== ownActive?.runId ||
-      (ready && bound.executionId && bound.executionId !== receiver?.id))
+    (bound.runId !== runId || (ready && bound.executionId && bound.executionId !== receiver?.id))
   );
   const forKey = (key: SendKeyRole) =>
-    resolveIntent({ running: !!ownActive, waiting, receiver, queue: queue || key === 'queue' });
+    resolveIntent({ running: !!runId, waiting, receiver, queue: queue || key === 'queue' });
   const { intent, unavailable } = forKey('send');
   const write = (value: string | ((current: string) => string)) => {
     draft.setText(value);
@@ -46,15 +50,16 @@ export function useComposerIntent({
     if (!value.trim()) {
       draft.setSteering(undefined);
       draft.setQueued(false);
-    } else if (ownActive && !queue && !bound && !draft.text.trim()) {
-      draft.setSteering({ runId: ownActive.runId, executionId: receiver?.id ?? null });
+    } else if (runId && !bound && !draft.text.trim()) {
+      if (defaultQueue) draft.setQueued(true);
+      else if (!queue) draft.setSteering({ runId, executionId: receiver?.id ?? null });
     }
   };
   const chooseQueue = (value = true) => {
     draft.setQueued(value);
     draft.setSteering(
-      !value && ownActive && draft.text.trim()
-        ? { runId: ownActive.runId, executionId: receiver?.id ?? null }
+      !value && runId && draft.text.trim()
+        ? { runId, executionId: receiver?.id ?? null }
         : undefined,
     );
   };
@@ -65,7 +70,7 @@ export function useComposerIntent({
     chooseQueue,
     changed,
     selectionUnavailable: unavailable,
-    loading: !ready && !!ownActive && !queue,
+    loading: !ready && !!runId && !queue,
     steerTarget: receiver?.id ?? '',
   };
 }

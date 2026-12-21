@@ -7,7 +7,7 @@ import {
   type SessionEntry,
   type WorkSession,
 } from '@corral/core';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -54,9 +54,6 @@ vi.mock('../../shortcutBindings.ts', async (original) => ({
   ...(await original<typeof import('../../shortcutBindings.ts')>()),
   useShortcutBindings() {},
 }));
-vi.mock('../Workbench.tsx', () => ({
-  useRemembered: (_key: string, initial: boolean) => useState(initial),
-}));
 vi.mock('../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/' }) }),
 }));
@@ -65,14 +62,6 @@ vi.mock('../../workbench/useModels.ts', () => ({
 }));
 vi.mock('../../workbench/useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
-}));
-// The activity bar has its own tests (ComposerActivity.test.tsx); here it only holds its place.
-vi.mock('../../workbench/session/ComposerActivity.tsx', () => ({
-  ComposerActivity: () => (
-    <div data-testid="activity-bar">
-      <div data-testid="composer-plan-fixture">Work plan</div>
-    </div>
-  ),
 }));
 vi.mock('../../workbench/ImageAttachments.tsx', () => ({
   ImageAttachmentPicker: () => null,
@@ -260,6 +249,7 @@ async function mount(
     const created = createStore<Record<string, unknown>>(() => ({
       runId,
       projection,
+      events: [],
       streamError: null,
       missingRunId: null,
       open: async () => {},
@@ -422,7 +412,7 @@ it('retries an uncertain queued snapshot with the same command identity and incl
   expect(edited.commandId).not.toBe(first.commandId);
 });
 
-it('leaves whole-run stop to the activity bar while composing a queued next request in the single input', async () => {
+it('keeps one whole-run Stop beside Send while composing a queued next request in the single input', async () => {
   const sessionId = 'stop_while_typing';
   writeComposerDraft(sessionId, {
     text: 'After this, summarize the result',
@@ -435,14 +425,13 @@ it('leaves whole-run stop to the activity bar while composing a queued next requ
   expect(f.container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(
     'After this, summarize the result',
   );
-  // The live run's Stop sits in the activity bar's panel, and in Send's place only while
-  // nothing is written: beside a draft, Send stays and no second Stop or Cancel appears.
   const stops = [...f.container.querySelectorAll('button')].filter(
     (button) =>
       button.textContent?.includes(messages.RunCommands.cancelRun) ||
       button.getAttribute('aria-label') === messages.Activity.stop,
   );
-  expect(stops).toHaveLength(0);
+  expect(stops).toHaveLength(1);
+  expect(stops[0]?.closest('[data-slot="composer-host"]')).not.toBeNull();
   expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
 });
 
@@ -837,10 +826,7 @@ it('still blocks a saved request when its selected live model is disconnected', 
     runId: run.runId,
   });
   await f.render(null, [queued]);
-  const start = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Start now',
-  );
-  await act(async () => start?.click());
+  await f.click('Start now');
   expect(f.transport.prepareRun).toHaveBeenCalledWith(
     expect.objectContaining({ choice: { modelProfile: 'missing' } }),
     expect.anything(),
@@ -1182,6 +1168,7 @@ it('a draft typed while idle waits behind a run of another session', async () =>
   expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
     sessionId,
     expect.objectContaining({ intent: 'queue', state: 'queued', text: 'Then check the docs' }),
+    expect.any(AbortSignal),
   );
 });
 

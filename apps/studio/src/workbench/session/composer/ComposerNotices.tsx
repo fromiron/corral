@@ -159,7 +159,16 @@ export function ComposerNotices({
           title={t('modelNotReady', { model: blockedModel })}
         />
       ) : null}
-      {refusal?.field === 'advisor' ? (
+      {refusal?.withdrawal ? (
+        <Banner status="warning" contrast="high" role="alert">
+          <BannerTitle>{refusal.message}</BannerTitle>
+          <BannerActions>
+            <Button variant="secondary" disabled={busy} onClick={onRetry}>
+              {t('checkCancellation')}
+            </Button>
+          </BannerActions>
+        </Banner>
+      ) : refusal?.field === 'advisor' ? (
         <RefusalHelp
           sessionId={sessionId}
           message={refusal.message}

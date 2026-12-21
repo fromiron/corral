@@ -56,9 +56,11 @@ test('registers and selects a language server and runs an SDK query under the co
     await page.getByRole('button', { name: 'Add language server', exact: true }).click();
     await page.getByLabel('Language server ID', { exact: true }).fill('typescript');
     await page.getByLabel('Language server name', { exact: true }).fill('Fixture server');
-    await page
-      .getByLabel('Language server command and arguments', { exact: true })
-      .fill('node\nlsp.mjs');
+    const command = page.getByLabel('Language server command and arguments', { exact: true });
+    await expect(command).toHaveAccessibleDescription(
+      /installed language server executable.*one argument each/,
+    );
+    await command.fill('node\nlsp.mjs');
     await page.getByLabel('Language IDs', { exact: true }).fill('typescript');
     await page.getByLabel('File extensions', { exact: true }).fill('.ts');
     await page.getByRole('button', { name: 'Save language server', exact: true }).click();

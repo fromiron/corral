@@ -7,7 +7,9 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
+  Tooltip,
 } from '@corral/react/components';
+import { ArrowUpRight } from '@corral/react/icons';
 import { isValidElement, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { editRequest, RefusalActions, RefusalOwner } from '../RefusalHelp.tsx';
@@ -40,6 +42,7 @@ export function EntryStatus({
   resendDropped,
   canResend,
   onResend,
+  onViewRun,
 }: {
   sessionId: string;
   entry: SessionEntry;
@@ -50,6 +53,7 @@ export function EntryStatus({
   resendDropped?: SessionEntryDismissal | undefined;
   canResend: boolean;
   onResend: () => void;
+  onViewRun?: (() => void) | undefined;
 }) {
   const t = useTranslations('Sessions');
   const status = useTranslations('Status');
@@ -90,7 +94,7 @@ export function EntryStatus({
       </Text>,
     );
   else if (steer) {
-    const line = steerLine(steer, t, sessionId, canResend, onResend);
+    const line = steerLine(steer, t, sessionId, canResend, onResend, onViewRun);
     if (line) parts.push(line);
   } else if (resendDropped)
     parts.push(
@@ -130,6 +134,7 @@ function steerLine(
   sessionId: string,
   canResend: boolean,
   onResend: () => void,
+  onViewRun?: () => void,
 ): ReactNode {
   switch (meta.kind) {
     case 'unread':
@@ -139,11 +144,37 @@ function steerLine(
       return <Text key="steer">{t(meta.kind === 'read' ? 'meta.read' : 'meta.interrupted')}</Text>;
     case 'carriedRefused':
       return <RefusalLine key="steer" sessionId={sessionId} entry={meta.carried} edit />;
+    case 'unknown':
+      return onViewRun ? (
+        <Tooltip key="steer" content={t('meta.inspectDelivery')}>
+          <Button
+            variant="ghost"
+            className={SHRINKS}
+            aria-description={t('meta.inspectDelivery')}
+            onClick={onViewRun}
+          >
+            <span>{t('meta.unknown')}</span>
+            <ArrowUpRight />
+          </Button>
+        </Tooltip>
+      ) : (
+        <Text key="steer">{t('meta.unknown')}</Text>
+      );
     case 'notDelivered':
       return (
         <span key="steer" className="flex min-w-0 flex-nowrap items-center gap-3">
-          <Text>{t('meta.notDelivered')}</Text>
-          <Button variant="ghost" className={LINE_BUTTON} disabled={!canResend} onClick={onResend}>
+          <Text>
+            {canResend
+              ? t('meta.notDelivered')
+              : `${t('meta.notDelivered')} · ${t('retryWhenIdle')}`}
+          </Text>
+          <Button
+            variant="ghost"
+            className={LINE_BUTTON}
+            disabled={!canResend}
+            aria-description={canResend ? undefined : t('retryWhenIdle')}
+            onClick={onResend}
+          >
             {t('meta.resend')}
           </Button>
         </span>

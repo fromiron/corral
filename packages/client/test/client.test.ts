@@ -38,6 +38,76 @@ const chunked = (...chunks: string[]) =>
 afterEach(() => vi.useRealTimers());
 
 describe('HTTP boundaries and replay', () => {
+  it('releases stalled run and delivery reads so the next refresh can recover', async () => {
+    let stalled = true;
+    const transport = new HttpSseTransport({
+      baseUrl: '',
+      receiptTimeoutMs: 20,
+      fetch: async (url, init) => {
+        if (!stalled) {
+          return Response.json(
+            String(url).endsWith('/runs')
+              ? [{ runId: 'run_test' }]
+              : { projection: { runId: 'run_test' } },
+          );
+        }
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.throwIfAborted();
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+            once: true,
+          });
+        });
+      },
+    });
+    await Promise.all([
+      expect(transport.listRuns()).rejects.toMatchObject({ name: 'TimeoutError' }),
+      expect(transport.getSnapshot('run_test')).rejects.toMatchObject({ name: 'TimeoutError' }),
+    ]);
+    stalled = false;
+    await expect(transport.listRuns()).resolves.toMatchObject([{ runId: 'run_test' }]);
+    await expect(transport.getSnapshot('run_test')).resolves.toMatchObject({
+      projection: { runId: 'run_test' },
+    });
+  }, 2000);
+
+  it('bounds queue save, removal and cancellation even while the server is silent', async () => {
+    const options = {
+      baseUrl: '',
+      receiptTimeoutMs: 20,
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith('/session')) return Response.json({ csrfToken: 'csrf' });
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.throwIfAborted();
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+            once: true,
+          });
+        });
+      },
+    };
+    const repository = new RestCorralRepository(options);
+    const transport = new HttpSseTransport(options);
+    const saved = await repository.addSessionEntry('session', {
+      intent: 'queue',
+      state: 'queued',
+      commandId: 'cmd_1',
+      text: 'Review',
+    });
+    expect(saved).toMatchObject({ ok: false, error: 'storage_unavailable' });
+    if (!saved.ok) expect(saved.message).not.toMatch(/Could not save|TimeoutError:/);
+    await expect(
+      repository.updateSessionEntry('session', 'entry_1', {
+        state: 'dismissed',
+        dismissal: { by: 'person', reason: 'removed' },
+      }),
+    ).resolves.toMatchObject({ ok: false, error: 'storage_unavailable' });
+    await expect(
+      transport.cancelStart({
+        sessionId: 'session',
+        commandId: 'cmd_1',
+        cancelCommandId: 'cancel_1',
+      }),
+    ).rejects.toMatchObject({ name: 'TimeoutError' });
+  }, 2000);
   it('uses the checked session for each new client only within the same connection', async () => {
     const exchanges: string[] = [];
     const transport =

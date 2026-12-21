@@ -116,6 +116,10 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getSessio
       signal?.throwIfAborted();
       return request('startRun', [input, context]);
     },
+    async getStartReceipt(commandId, signal) {
+      signal?.throwIfAborted();
+      return request('getStartReceipt', [commandId]);
+    },
     async prepareRun(input, signal) {
       const context = await demoContext(repository, input.sessionId);
       signal?.throwIfAborted();

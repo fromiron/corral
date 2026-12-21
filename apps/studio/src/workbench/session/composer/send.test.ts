@@ -78,10 +78,12 @@ function harness(overrides: Partial<SendDeps> = {}) {
     receipt: { commandId: 'cmd_fixed', accepted: true },
   }));
   const sendCommand = vi.fn(async (_command: unknown) => ({ commandId: 'cmd_fixed' }));
-  const addSessionEntry = vi.fn(async (_sessionId: string, _entry: unknown) => ({
-    ok: true as const,
-    session,
-  }));
+  const addSessionEntry = vi.fn(
+    async (_sessionId: string, _entry: unknown, _signal?: AbortSignal) => ({
+      ok: true as const,
+      session,
+    }),
+  );
   const landed: { entries: WorkSession['entries'] } = { entries: [] };
   const getSession = vi.fn(async (_sessionId: string) => ({ ...session, entries: landed.entries }));
   const store = createPendingSessionCommands();
@@ -103,6 +105,7 @@ function harness(overrides: Partial<SendDeps> = {}) {
     throughRunId: 'run_old',
     messages: {
       failed: (message: string) => `failed: ${message}`,
+      refreshFailed: 'Could not refresh this conversation.',
     },
     commands: {
       sessionId: 'session',
@@ -186,6 +189,100 @@ describe('composer send paths', () => {
     expect((await sending).sent).toBe(false);
     expect(h.startRun).not.toHaveBeenCalled();
     expect(h.deps.clearDraft).not.toHaveBeenCalled();
+  });
+  it('withdraws a queued save once, ignores late success and preserves the draft', async () => {
+    const h = harness();
+    const saved = Promise.withResolvers<Awaited<ReturnType<typeof h.addSessionEntry>>>();
+    const posted = Promise.withResolvers<void>();
+    h.addSessionEntry.mockImplementationOnce(() => {
+      posted.resolve();
+      return saved.promise;
+    });
+    const cancelStart = vi.fn(async () => ({
+      queue: 'withdrawn',
+      start: null,
+      cancellation: null,
+    }));
+    Object.assign(h.deps.services.transport, { cancelStart });
+    const sending = sendRequest(h.deps, input({ intent: 'queue' }));
+    await posted.promise;
+    for (let i = 0; i < 2; i++)
+      cancelPendingStart(h.deps.services, 'session', h.deps.pendingStart.current, () => 'stop');
+    saved.resolve({ ok: true, session });
+    expect((await sending).sent).toBe(false);
+    expect(h.addSessionEntry.mock.calls[0]?.[2]?.aborted).toBe(true);
+    expect(cancelStart).toHaveBeenCalledExactlyOnceWith({
+      commandId: 'cmd_fixed',
+      sessionId: 'session',
+      cancelCommandId: 'stop',
+      queueRevision: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+    expect(h.store.get('session')).toBeUndefined();
+  });
+  it('keeps the command when reading a response aborts without a person cancelling', async () => {
+    const h = harness();
+    h.startRun.mockRejectedValueOnce(new DOMException('Connection interrupted', 'AbortError'));
+    const result = await sendRequest(h.deps, input());
+    expect(result.sent).toBe(false);
+    expect(h.store.get('session')?.commandId).toBe('cmd_fixed');
+    expect(h.deps.setRefusal).toHaveBeenLastCalledWith(expect.objectContaining({ network: true }));
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it('retains a confirmed save when only the view refresh fails', async () => {
+    const h = harness({
+      invalidate: async () => {
+        throw new Error('refresh disconnected');
+      },
+    });
+    const result = await sendRequest(h.deps, input({ intent: 'queue' }));
+    expect(result.sent).toBe(true);
+    expect(h.deps.setRefusal).toHaveBeenLastCalledWith(null);
+    expect(h.deps.setError).toHaveBeenLastCalledWith('Could not refresh this conversation.');
+    expect(h.deps.onChange).toHaveBeenCalledOnce();
+    expect(h.deps.clearDraft).toHaveBeenCalledOnce();
+  });
+
+  it('reports an unconfirmed save without asserting that storage failed', async () => {
+    const h = harness();
+    Object.assign(h.deps.services.repository, {
+      addSessionEntry: async () => ({
+        ok: false,
+        error: 'storage_unavailable',
+        message: 'The server didn’t respond in time.',
+      }),
+    });
+    await sendRequest(h.deps, input({ intent: 'queue' }));
+    expect(h.deps.setRefusal).toHaveBeenLastCalledWith({
+      message: 'The server didn’t respond in time.',
+      network: true,
+    });
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it('recovers a start receipt before retrying a missing conversation entry', async () => {
+    const h = harness();
+    h.startRun.mockRejectedValueOnce(new Error('connection reset'));
+    await sendRequest(h.deps, input());
+    Object.assign(h.deps.services.transport, {
+      getStartReceipt: async () => ({
+        runId: 'run_active',
+        sessionId: 'session',
+        receipt: { commandId: 'cmd_fixed' },
+      }),
+    });
+    const recovered = await sendRequest(h.deps, input());
+    expect(recovered.startedRunId).toBe('run_active');
+    expect(h.startRun).toHaveBeenCalledTimes(1);
+    expect(h.addSessionEntry).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({
+        commandId: 'cmd_fixed',
+        state: 'started',
+        runId: 'run_active',
+      }),
+    );
   });
   it('sends the typed goal on an explicit new request and keeps it out of replayable entry starts', async () => {
     const h = harness({ session: { ...session, goalRevision: 7 } });
@@ -487,22 +584,26 @@ describe('composer send paths', () => {
     );
 
     expect(h.addSessionEntry).toHaveBeenCalledTimes(1);
-    expect(h.addSessionEntry).toHaveBeenCalledWith('session', {
-      intent: 'queue',
-      text: 'Write the plan',
-      state: 'queued',
-      commandId: 'cmd_fixed',
-      references,
-      attachments: [attachment],
-      images: [image],
-      permissionMode: 'ask',
-      // The server starts it with this snapshot when the run ends (features/composer-flow.md).
-      start: {
+    expect(h.addSessionEntry).toHaveBeenCalledWith(
+      'session',
+      {
+        intent: 'queue',
+        text: 'Write the plan',
+        state: 'queued',
+        commandId: 'cmd_fixed',
+        references,
+        attachments: [attachment],
+        images: [image],
         permissionMode: 'ask',
-        choice: { modelProfile: 'model-a' },
-        mode: 'live',
+        // The server starts it with this snapshot when the run ends (features/composer-flow.md).
+        start: {
+          permissionMode: 'ask',
+          choice: { modelProfile: 'model-a' },
+          mode: 'live',
+        },
       },
-    });
+      expect.any(AbortSignal),
+    );
     expect(h.startRun).not.toHaveBeenCalled();
     expect(h.sendCommand).not.toHaveBeenCalled();
     // Sent with the request, its images leave the box (features/composer-flow.md "합류 대상").
@@ -536,6 +637,33 @@ describe('composer send paths', () => {
     expect(h.addSessionEntry).toHaveBeenCalledTimes(1);
     expect(outcome.sent).toBe(true);
     expect(h.deps.clearDraft).toHaveBeenLastCalledWith(7, false, false);
+    expect(h.store.get('session')).toBeUndefined();
+  });
+
+  it('keeps the draft when a queued start was refused after the save response was lost', async () => {
+    const h = harness();
+    h.addSessionEntry.mockRejectedValueOnce(new Error('connection reset'));
+    await sendRequest(h.deps, input({ intent: 'queue' }));
+    h.landed.entries = [
+      {
+        entryId: 'entry_1',
+        intent: 'queue',
+        text: 'Write the plan',
+        createdAt: 'x',
+        state: 'refused',
+        runId: null,
+        executionId: null,
+        detail: 'The selected model is disconnected.',
+        commandId: 'cmd_fixed',
+      },
+    ];
+    const result = await sendRequest(h.deps, input({ intent: 'queue' }));
+    expect(result.sent).toBe(false);
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+    expect(h.deps.setRefusal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: 'The selected model is disconnected.', recorded: true }),
+    );
+    expect(h.addSessionEntry).toHaveBeenCalledTimes(1);
     expect(h.store.get('session')).toBeUndefined();
   });
 
@@ -622,6 +750,7 @@ describe('composer send paths', () => {
     expect(queued.addSessionEntry).toHaveBeenCalledWith(
       'session',
       expect.objectContaining({ state: 'queued', attachments: [quote] }),
+      expect.any(AbortSignal),
     );
   });
 

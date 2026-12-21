@@ -1,5 +1,5 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { newConversation, requestBox, stopRun } from '../workbench.ts';
+import { disableQueueAutoStart, newConversation, requestBox, stopRun } from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
@@ -162,12 +162,7 @@ for (const earlier of [true, false]) {
       await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
       await box.press('Alt+Enter');
       await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(queued);
-      const auto = page.getByRole('switch', {
-        name: 'Start the next queued request when the run ends',
-        exact: true,
-      });
-      await auto.click();
-      await expect(auto).not.toBeChecked();
+      await disableQueueAutoStart(page);
     } finally {
       release();
     }

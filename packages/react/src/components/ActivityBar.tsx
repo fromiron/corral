@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { useControllable } from '../hooks/use-controllable.ts';
+import { TriangleAlert } from '../icons.ts';
 import { fontWeights } from '../lib/font-weight.ts';
 import { spring } from '../lib/springs.ts';
 import type { PresenceTone } from '../run/presence.ts';
@@ -67,7 +68,13 @@ export interface ActivityBarLine {
     disabled?: boolean;
   };
   /** One action after the words: View, Retry, Review failed steps (a link, `render`). */
-  action?: { label: string; onClick?: () => void; render?: ReactElement; disabled?: boolean };
+  action?: {
+    label: string;
+    compactLabel?: string;
+    onClick?: () => void;
+    render?: ReactElement;
+    disabled?: boolean;
+  };
 }
 
 export interface ActivityBarRole {
@@ -99,6 +106,14 @@ export interface ActivityBarRole {
 export interface ActivityBarProps {
   /** Null while the session has no run: the bar says nothing, at its one height if `keepLine`. */
   line: ActivityBarLine | null;
+  queue?:
+    | {
+        label: string;
+        summary: ReactNode;
+        actions: ReactNode;
+        details: ReactNode;
+      }
+    | undefined;
   leading?: ReactNode;
   response?: ReactNode;
   showActivity?: boolean;
@@ -235,7 +250,8 @@ function StateWords({ state, said = true }: { state: ActivityState; said?: boole
 }
 
 export function ActivityBar({
-  line,
+  line: activity,
+  queue,
   leading,
   response,
   showActivity = false,
@@ -258,7 +274,11 @@ export function ActivityBar({
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
-  const foldable = Boolean(line && (response || roles.length || plan || context));
+  const line: ActivityBarLine | null =
+    activity ?? (queue ? { glyph: null, tone: 'neutral' } : null);
+  const foldable = Boolean(queue || (line && (response || roles.length || plan || context)));
+  const hasWords = !!(line?.state || line?.text || line?.parts || line?.startedAt);
+  const compactWarning = queue?.actions && line?.warning ? line.action?.compactLabel : null;
   const open = foldable && openState;
   const partsOnly = Boolean(line && !line.glyph && !line.state && !line.text && line.parts);
   const panelShown = open;
@@ -322,7 +342,7 @@ export function ActivityBar({
     )
       return;
     event.preventDefault();
-    if (panel.current?.contains(document.activeElement)) back();
+    if (queue || panel.current?.contains(document.activeElement)) back();
     setOpen(false);
   };
   const words = line ? [line.state?.text, line.text].filter(Boolean).join(' · ') : '';
@@ -367,6 +387,16 @@ export function ActivityBar({
       className={cn('flex min-w-0', response ? 'flex-col' : 'flex-col-reverse', className)}
       onKeyDown={onKeyDown}
       onKeyDownCapture={onKeyDownCapture}
+      onBlur={(event) => {
+        if (
+          queue &&
+          open &&
+          !response &&
+          event.relatedTarget instanceof Node &&
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setOpen(false);
+      }}
     >
       {/* The line comes first in the document, so focus reaches it before the panel it opens
           above itself. One height, whatever it says. The line and its words' boxes never
@@ -382,7 +412,7 @@ export function ActivityBar({
             : keepLine || line || end
               ? 'h-8'
               : 'h-0',
-          response && '@max-sm/composer-surface:gap-1 @max-sm/composer-surface:px-1',
+          (response || queue) && '@max-sm/composer-surface:gap-1 @max-sm/composer-surface:px-1',
         )}
       >
         {leading ? <span className="relative z-10 shrink-0">{leading}</span> : null}
@@ -390,15 +420,17 @@ export function ActivityBar({
           <>
             <span
               className={cn(
-                'flex min-w-0 flex-1 items-center gap-1.5 text-ui transition-none',
+                'flex min-w-0 items-center gap-1.5 text-ui transition-none',
+                queue && !hasWords ? (line.glyph ? 'shrink-0' : 'hidden') : 'flex-1',
                 line.warning ? 'text-warning' : 'text-foreground',
+                compactWarning && '@max-sm/composer-surface:sr-only',
               )}
             >
               {partsOnly ? null : <Mark glyph={line.glyph} tone={line.tone} />}
               {/* The words crossfade when they change, and swap at once with reduced motion;
                   the clock and counts tick in place. */}
               <span
-                hidden={partsOnly}
+                hidden={partsOnly || (!!queue && !line.state && !line.text)}
                 className={cn(
                   'relative flex min-w-0 items-center overflow-hidden transition-none',
                   // With decisions, the words take the room left, so it can be measured.
@@ -447,12 +479,26 @@ export function ActivityBar({
               <Button
                 size="compact"
                 variant="tertiary"
-                className="relative z-10 shrink-0"
+                className={cn(
+                  'relative z-10 shrink-0',
+                  compactWarning &&
+                    '@max-sm/composer-surface:me-auto @max-sm/composer-surface:px-2',
+                )}
                 disabled={line.action.disabled}
                 onClick={line.action.onClick}
                 {...(line.action.render ? { render: line.action.render } : {})}
               >
-                {line.action.label}
+                {compactWarning ? (
+                  <>
+                    <span className="hidden @sm/composer-surface:inline">{line.action.label}</span>
+                    <span className="inline-flex items-center gap-1 @sm/composer-surface:hidden">
+                      <TriangleAlert aria-hidden className="size-3.5 text-warning" />
+                      {compactWarning}
+                    </span>
+                  </>
+                ) : (
+                  line.action.label
+                )}
               </Button>
             ) : null}
             {approval ? (
@@ -499,6 +545,20 @@ export function ActivityBar({
                 </Button>
               </span>
             ) : null}
+            {queue ? (
+              <div
+                className={cn(
+                  'flex min-w-0 items-center gap-1.5 text-ui',
+                  hasWords ? 'max-w-1/2 min-w-7' : 'flex-1',
+                )}
+                data-slot="queue-preview"
+              >
+                {queue.summary}
+              </div>
+            ) : null}
+            {queue?.actions ? (
+              <div className="relative z-10 flex shrink-0 items-center">{queue.actions}</div>
+            ) : null}
             {end ? <span className="relative z-10 flex shrink-0 items-center">{end}</span> : null}
             {foldable ? (
               // The whole line is the toggle's hit area; what sits on it stays above.
@@ -506,9 +566,12 @@ export function ActivityBar({
                 ref={toggle}
                 type="button"
                 data-activity-toggle=""
+                data-slot={queue ? 'queue-summary' : undefined}
                 aria-expanded={open}
                 aria-controls={panelId}
-                aria-label={response ? sessions('neededNow') : t('details')}
+                aria-label={[response ? sessions('neededNow') : t('details'), queue?.label]
+                  .filter(Boolean)
+                  .join(' · ')}
                 onClick={() => setOpen(!open)}
                 className={cn(
                   'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
@@ -531,6 +594,7 @@ export function ActivityBar({
           )}
         >
           {response ? <div hidden={showActivity}>{response}</div> : null}
+          {open ? queue?.details : null}
           {!response || showActivity ? (
             <>
               {roles.length ? <RoleList roles={roles} /> : null}

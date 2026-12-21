@@ -1,4 +1,5 @@
-import { Elevated, InputMessage, Tooltip, useShape } from '@corral/react/components';
+import { Button, Elevated, InputMessage, Tooltip, useShape } from '@corral/react/components';
+import { Square } from '@corral/react/icons';
 import {
   cloneElement,
   type HTMLAttributes,
@@ -18,12 +19,9 @@ import type {
   PinItem,
 } from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
+import { useSettledAppearance } from '../settle.ts';
 
-// The composer's card (features/composer-flow.md "화면 틀"): the activity bar, what waits above
-// the input, the input, then one tool line with the add menu, the destination and Send.
-// A conversation and a meeting draw the same card; what
-// differs is the send target adapter, and which of the tools the place supports.
-
+// Conversations and meetings share the input and its actions. The host supplies the targets and tools.
 export interface SendTarget {
   badge: ReactNode;
   /** What Send does now, said where it is pressed; Send's name stays Send. */
@@ -46,22 +44,13 @@ export interface ComposerMenus {
   onPin?: (item: PinItem, start: number) => void;
 }
 
-/** Stop in Send's place while nothing is written and the work goes (composer-flow.md "활동 바"). */
 export interface ComposerStop {
+  targetId: string;
+  sentRevision: number | null;
   label: string;
-  disabled?: boolean;
+  disabled: boolean;
   onStop: () => void;
 }
-
-/**
- * Send's place is Stop: the work goes and nothing is written (spaces are nothing).
- * The card gives the kit input no files of its own, so a draft of attachments alone keeps Stop.
- */
-export const stopsSendPlace = (stoppable: boolean, text: string) => stoppable && !text.trim();
-
-/** The Stop in Send's place now, or null while Send's place is Send. */
-export const sendPlaceStop = (stop: ComposerStop | null | undefined, text: string) =>
-  stop && stopsSendPlace(true, text) ? stop : null;
 
 const DROP_EDGE = '0 0 0 1px var(--emphasis)';
 const noMentions = async (): Promise<MentionSearch> => ({ items: [], unread: [] });
@@ -86,7 +75,6 @@ export function ComposerCard({
   beforeTarget,
   afterTarget,
   settings,
-  activity,
   above,
   stop,
   pending = false,
@@ -117,14 +105,8 @@ export function ComposerCard({
   afterTarget?: ReactNode;
   /** The request's settings, before the destination. */
   settings?: ReactNode;
-  /**
-   * The activity bar, first in the card. A place that passes it, or `above`, draws the card as one
-   * raised surface the column's width, with the input inside it borderless.
-   */
-  activity?: ReactNode;
   /** Between the activity bar and the input: what waits to start, the next request's notes. */
   above?: ReactNode;
-  /** Send's place while nothing is written: Stop, for as long as this is set. */
   stop?: ComposerStop | null;
   pending?: boolean;
   dropping?: boolean;
@@ -133,8 +115,9 @@ export function ComposerCard({
     'onDragOver' | 'onDragLeave' | 'onDrop' | 'onKeyDown'
   >;
 }) {
-  const framed = activity !== undefined || above !== undefined;
-  const stopping = sendPlaceStop(stop, text);
+  const framed = above !== undefined;
+  const hasText = !!text.trim();
+  const settled = useSettledAppearance(stop ? `${stop.targetId}:${stop.sentRevision}` : false);
   const input = (
     <InputMessage
       toolbar="single"
@@ -163,30 +146,18 @@ export function ComposerCard({
         ...(maxLength ? { maxLength } : {}),
       }}
       sendDisabled={target.sendDisabled}
-      // The kit's own Stop takes Send's place while nothing is written and the work goes.
-      status={stopping ? 'streaming' : 'idle'}
-      {...(stopping ? { onStop: stopping.onStop } : {})}
       sendLabel={sendLabel}
       // A description that only repeats the name is not read twice.
       sendDescription={target.meaning === sendLabel ? undefined : target.meaning}
       rightSlot={
         <>
-          {target.badge}
+          {hasText ? target.badge : null}
           {target.menu}
         </>
       }
       renderAction={(action) => (
         <>
-          {stopping ? (
-            <Tooltip content={stopping.label}>
-              {cloneElement(action, {
-                'aria-label': stopping.label,
-                'aria-description': undefined,
-                'data-testid': 'composer-stop',
-                disabled: stopping.disabled,
-              } as Record<string, unknown>)}
-            </Tooltip>
-          ) : (
+          {!stop || hasText ? (
             <Tooltip content={target.meaning} shortcut={sendKeyLabel(sendKey)}>
               {pending
                 ? cloneElement(action, { loading: true, 'aria-busy': true } as Record<
@@ -195,7 +166,22 @@ export function ComposerCard({
                   >)
                 : action}
             </Tooltip>
-          )}
+          ) : null}
+          {stop ? (
+            <Tooltip content={stop.label}>
+              <Button
+                type="button"
+                variant={hasText ? 'secondary' : 'primary'}
+                size="icon-compact"
+                aria-label={stop.label}
+                data-testid="composer-stop"
+                disabled={stop.disabled || !settled}
+                onClick={stop.onStop}
+              >
+                <Square className="size-3 fill-current" />
+              </Button>
+            </Tooltip>
+          ) : null}
         </>
       )}
       contentSlot={notices}
@@ -234,14 +220,12 @@ export function ComposerCard({
   if (!framed) return input;
   return (
     <ComposerFrame dropping={dropping} handlers={dropHandlers}>
-      {activity}
       {above}
       {input}
     </ComposerFrame>
   );
 }
 
-/** The one raised surface the column's width around the activity bar, what waits and the input. */
 function ComposerFrame({
   children,
   dropping,

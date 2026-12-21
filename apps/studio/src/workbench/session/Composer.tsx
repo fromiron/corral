@@ -101,7 +101,6 @@ import { useModelProfiles } from '../useModels.ts';
 import { type FolderState, UNKNOWN_FOLDER } from '../WorkFolderNotice.tsx';
 import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
 import { ComposerActivity } from './ComposerActivity.tsx';
-import { ComposerQueue } from './ComposerQueue.tsx';
 import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
 import { AdvisorControl, openAdvisorControl } from './composer/AdvisorControl.tsx';
 import { AsideCard, useAside } from './composer/AsideCard.tsx';
@@ -136,11 +135,10 @@ import { useQueuedRequests } from './composer/queue.ts';
 import { useRequestTools } from './composer/RequestTools.tsx';
 import {
   type CommandSlot,
+  type ComposerSend,
   cancelPendingStart,
   newCommandId,
-  type PendingStart,
   pendingSessionCommands,
-  type Refusal,
   sendRequest,
 } from './composer/send.ts';
 import { useComposerDraft, useFileReference } from './composer/useComposerDraft.ts';
@@ -148,8 +146,8 @@ import { useComposerIntent } from './composer/useIntent.ts';
 import { useMainReceiver } from './composer/useRunState.ts';
 import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
+import { useSubmission } from './composer/useSubmission.ts';
 import type { PanelResponse } from './PendingTray.tsx';
-import { useSettledAppearance } from './settle.ts';
 import { useCommandSending, useStopAsks } from './useActivity.ts';
 import { pendingWork, type ResultActions, useWorkResponse } from './WorkResponse.tsx';
 
@@ -269,7 +267,28 @@ function SessionComposer({
     };
   }, []);
   const runMode = sessionRunMode(mode, live);
-  const [busy, setBusy] = useState(false);
+  const [localBusy, setBusy] = useState(false);
+  const {
+    busy: submitting,
+    pending,
+    sending,
+    pendingStart,
+    setSending,
+    acceptedRunId,
+    setAcceptedRun,
+    edited,
+    stageEdit,
+    consumeEdit,
+    starting,
+    setStarting,
+    confirmingMessage,
+    refusal,
+    setRefusal,
+    notice,
+    noticeRunId,
+    setNotice,
+  } = useSubmission(session.sessionId);
+  const busy = localBusy || submitting;
   const [pinning, setPinning] = useState(0);
   const pendingPins = useRef<PinSpan[]>([]);
   const nextPinId = useRef(0);
@@ -280,21 +299,22 @@ function SessionComposer({
   }
   const currentText = useRef('');
   const lastTrackedText = useRef(restored.text);
-  const [starting, setStarting] = useState(false);
-  const pendingStart = useRef<PendingStart | null>(null);
+  const [sentRevision, setSentRevision] = useState<number | null>(null);
   const cancelStart = useCallback(
     () => cancelPendingStart(services, session.sessionId, pendingStart.current, newCommandId),
-    [services, session.sessionId],
+    [services, session.sessionId, pendingStart],
   );
-  useEffect(() => () => cancelStart(), [cancelStart]);
+  useEffect(
+    () => () => {
+      if (!pendingStart.current?.queueEntry) cancelStart();
+    },
+    [cancelStart, pendingStart],
+  );
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [pasteStatus, setPasteStatus] = useState<
     'inline' | 'tooLarge' | 'full' | 'busy' | 'invalid' | null
   >(null);
   const inlinePasteKeyAt = useRef<number | null>(null);
-  // UX-04: why the last request did not start; the text stays in the box to send again.
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [queueOptionsOpen, setQueueOptionsOpen] = useState(false);
   const queueOptionsId = useId();
   const [autoModelOpen, setAutoModelOpen] = useState(false);
@@ -330,9 +350,6 @@ function SessionComposer({
   const admission = useWorktreeAdmission(session.sessionId, mounted);
   const input = useRef<HTMLTextAreaElement>(null);
   const connectModel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (session.entries.length === 0) input.current?.focus();
-  }, [session.entries.length]);
   const ownActive =
     active?.sessionId === session.sessionId && !TERMINAL_RUN_STATUSES.has(active.status)
       ? active
@@ -350,8 +367,6 @@ function SessionComposer({
     runs,
     pins: mode === 'server',
   });
-  const pending = useRef(pendingSessionCommands.get(session.sessionId) ?? null);
-  const sending = useRef(false);
   const commands: CommandSlot = {
     sessionId: session.sessionId,
     pending,
@@ -428,8 +443,15 @@ function SessionComposer({
         setNotice(tc('branchInputsUnavailable'));
     }
   }
-  const { text, attachments, setAttachments } = draft;
+  const { text, attachments, setAttachments, takeBack } = draft;
+  useEffect(() => {
+    if (edited && consumeEdit(edited)) takeBack(edited);
+    if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+    if (edited || session.entries.length === 0) input.current?.focus();
+  }, [edited, consumeEdit, takeBack, session.entries.length]);
   const { images, picked, setPicked, missing } = draft;
+  const unlistedRunId =
+    acceptedRunId && !runs.some((run) => run.runId === acceptedRunId) ? acceptedRunId : null;
   const {
     changed: joinTargetChanged,
     chooseQueue,
@@ -440,10 +462,11 @@ function SessionComposer({
     steerTarget,
     write,
   } = useComposerIntent({
-    receiver: offeredTarget,
+    followUp: prefs.followUp,
+    receiver: going ? offeredTarget : null,
     draft,
-    ready,
-    ownActive: going,
+    ready: Boolean(going && ready),
+    runId: going?.runId ?? unlistedRunId,
     active: waitingOn,
   });
   const feedbackText = useTranslations('FeedbackDraft');
@@ -514,6 +537,7 @@ function SessionComposer({
     messages: {
       failed,
       settingUp: refusalText('heldSetup'),
+      refreshFailed: t('refreshFailed'),
     },
     commands,
     pendingStart,
@@ -525,11 +549,55 @@ function SessionComposer({
     setError,
   };
 
-  // A refused or lost send is tried again the way it was sent.
+  const submit = async ({ input, settings }: ComposerSend) => {
+    setLowered(false);
+    const outcome = await sendRequest(
+      {
+        ...startDeps,
+        ...settings,
+        runMode,
+        onStarted: setAcceptedRun,
+        setBusy: (value) => setSending(value, value && input.intent === 'steer'),
+        setRefusal: (failure) => {
+          if (failure?.network && pending.current) pending.current.retry = { input, settings };
+          setRefusal(failure);
+        },
+        clearDraft: (sent, keepAttachments, keepImages) => {
+          if (settings.ownActive && draft.revision() === sent) setSentRevision(sent);
+          clearSentComposerDraft(session.sessionId, sent, keepAttachments, keepImages);
+        },
+      },
+      input,
+    );
+    if (outcome.unconfirmedWithdrawal && pending.current) {
+      pending.current.retry = { input, settings, withdrawal: outcome.unconfirmedWithdrawal };
+      setRefusal({ message: t('queueCancelUnknown'), withdrawal: true });
+    }
+    if (outcome.queueCancellation) {
+      setNotice(
+        t(outcome.queueCancellation === 'started' ? 'queueAlreadyStarted' : 'queueCancelled'),
+        outcome.startedRunId,
+      );
+    }
+    if (mounted.current) setLowered(outcome.lowered);
+  };
+
   const lastPick = useRef<SendKeyRole>('send');
   /** Send and every explicit shortcut resolve through the same destination table. */
-  const send = async (pick: SendKeyRole, readOnly = false) => {
+  const send = async (pick: SendKeyRole, action?: 'readOnly' | 'retry' | 'new') => {
     if (pinning) return;
+    const retry = pending.current?.retry;
+    if (action === 'retry' || (!action && retry?.input.revision === draft.revision())) {
+      if (busy || admission.busy || settingsSaving.current) return;
+      if (!retry || (!retry.withdrawal && retry.input.revision !== draft.revision())) {
+        setRefusal(null);
+        setNotice(first('hold'));
+        return;
+      }
+      setNotice(null);
+      return submit(retry);
+    }
+    const readOnly = action === 'readOnly';
     const typed = valueCommand(text, slashCommands);
     const next = typed?.command.slash === 'next';
     const dedicated = typed?.command.slash === 'plan' || typed?.command.slash === 'persistent';
@@ -591,7 +659,6 @@ function SessionComposer({
     }
     onSent?.();
     lastPick.current = pick;
-    setLowered(false);
     if (!goalControl && (readOnly || admits(how.intent))) {
       setBusy(true);
       const ready = readOnly ? await admission.dropCopy() : await admission.admit();
@@ -600,16 +667,14 @@ function SessionComposer({
       if (!ready) return;
       if (readOnly) setWorkPlace('direct');
     }
-    const outcome = await sendRequest(
-      {
-        ...startDeps,
-        ownActive,
-        runMode,
-        setRefusal,
-        clearDraft: (sent, keepAttachments, keepImages) =>
-          clearSentComposerDraft(session.sessionId, sent, keepAttachments, keepImages),
+    await submit({
+      settings: {
+        ownActive: ownActive ? { runId: ownActive.runId } : null,
+        choice,
+        tools: draft.tools,
+        throughRunId,
       },
-      {
+      input: {
         body,
         intent: goalControl ? 'next' : how.intent,
         delivery: how.delivery,
@@ -623,9 +688,8 @@ function SessionComposer({
           : {}),
         revision,
       },
-    );
+    });
     if (!mounted.current) return;
-    setLowered(outcome.lowered);
     if (goal?.kind === 'show') {
       if (session.goal) onGoalShown?.();
       else setNotice(tGoal('none'));
@@ -836,17 +900,19 @@ function SessionComposer({
   };
   // A run command on its way: Stop waits for its receipt, as the run record's controls do.
   const commandSending = useCommandSending(going?.runId ?? null);
-  const stopSettled = useSettledAppearance(Boolean(going) && !text.trim());
   const stop: ComposerStop | null = going
     ? {
         label: tActivity('stop'),
-        disabled: going.status === 'cancelling' || commandSending || !stopSettled,
+        targetId: going.runId,
+        sentRevision,
+        disabled: going.status === 'cancelling' || commandSending,
         onStop: stopRun,
       }
     : null;
   const queue = useQueuedRequests({
     deps: {
       ...startDeps,
+      setBusy: setSending,
       busy,
       active: Boolean(active || holder),
       settingsSaving,
@@ -854,7 +920,7 @@ function SessionComposer({
     runs,
     pending,
     resolvePendingMessage: t('resolvePendingBeforeRetry'),
-    onEdit: draft.takeBack,
+    onEdit: stageEdit,
   });
   const keys = useComposerKeys({ draft, entries: session.entries, write });
   if (lastTrackedText.current !== text) {
@@ -1350,18 +1416,18 @@ function SessionComposer({
       !requestMode(text) &&
       !/^\/next(?:\s|$)/u.test(text.trimStart()) ? (
         <Tooltip
-          content={draft.queued ? tc('activeMessage') : tc('actions.next')}
-          shortcut="Alt+Enter"
+          content={intent === 'queue' ? tc('activeMessage') : tc('actions.next')}
+          shortcut={intent === 'queue' ? undefined : 'Alt+Enter'}
         >
           <Button
             type="button"
             variant="ghost"
             size="icon-compact"
-            aria-label={draft.queued ? tc('activeMessage') : tc('actions.next')}
-            aria-pressed={draft.queued}
+            aria-label={intent === 'queue' ? tc('activeMessage') : tc('actions.next')}
+            aria-pressed={intent === 'queue'}
             disabled={busy}
             onClick={() => {
-              chooseQueue(!draft.queued);
+              chooseQueue(intent !== 'queue');
               input.current?.focus();
             }}
           >
@@ -1382,7 +1448,25 @@ function SessionComposer({
     <ComposerActivity
       sessionId={session.sessionId}
       ownActive={going}
-      stop={stop}
+      queue={
+        queued.length
+          ? {
+              queued,
+              autoStart,
+              autoStartShown: services.mode !== 'browser',
+              onAutoStartChange: (value) => void updateAutoStart(value),
+              running: Boolean(active || holder),
+              busy,
+              promotion: {
+                ...promotion,
+                description: offeredTarget ? tc('activeMessage') : undefined,
+              },
+              onStart: (entry) => void queue.start(entry),
+              onEdit: (entry) => void queue.edit(entry),
+              onRemove: (entry) => void queue.remove(entry),
+            }
+          : undefined
+      }
       response={response}
       onResume={() => void runCommand(runDeps, 'resume', ownActive?.runId)}
       onViewRun={onViewRun}
@@ -1394,6 +1478,7 @@ function SessionComposer({
   );
   const compose = (
     <ComposerCard
+      stop={stop}
       label={t('requestLabel')}
       placeholder={tc('placeholder')}
       describedBy={destinationId}
@@ -1502,7 +1587,7 @@ function SessionComposer({
               disabled={busy}
               onOutput={admission.openOutput}
               onRetry={workPlace === 'direct' ? prepareCopy : () => void send(lastPick.current)}
-              onReadOnly={() => void send(lastPick.current, true)}
+              onReadOnly={() => void send(lastPick.current, 'readOnly')}
             />
           ) : null}
           {confirmNewRequest ? (
@@ -1513,7 +1598,7 @@ function SessionComposer({
               <Button
                 variant="tertiary"
                 disabled={busy || Boolean(availableFor(forKey('queue').intent, true).unavailable)}
-                onClick={() => void send('queue')}
+                onClick={() => void send('queue', 'new')}
               >
                 {response?.kind === 'recover' ? tHarness('sendRecoveryDraft') : tc('sendJoinAsNew')}
               </Button>
@@ -1573,7 +1658,7 @@ function SessionComposer({
                 </>
               ) : null
             }
-            onRetry={() => void send(lastPick.current)}
+            onRetry={() => void send(lastPick.current, 'retry')}
             onAdvisor={openAdvisorControl}
             missingChipCount={missingChips.length}
             chips={chips}
@@ -1683,17 +1768,25 @@ function SessionComposer({
       }
       above={
         <>
-          <AsideCard
-            aside={aside}
-            modelLabel={profile?.label ?? choice.modelProfile}
-            inputRef={input}
-            onCite={addAttachment}
-          />
           <div
             data-slot="composer-notes"
             className="flex min-w-0 flex-nowrap items-center gap-1 px-1.5 empty:hidden"
           >
-            <ComposerHeader starting={starting} onCancelStart={cancelStart} />
+            <ComposerHeader
+              starting={submitting && pending.current?.retry?.withdrawal ? 'cancelling' : starting}
+              onCancelStart={() => {
+                setStarting('cancelling');
+                cancelStart();
+              }}
+            />
+            {confirmingMessage ? (
+              <span
+                role="status"
+                className="min-w-0 truncate px-2 text-caption text-muted-foreground"
+              >
+                {tc('confirmingMessage')}
+              </span>
+            ) : null}
             {held.length ? (
               <span role="status" className="min-w-0 truncate px-2 text-caption text-warning">
                 {tc('heldForNew', {
@@ -1704,30 +1797,20 @@ function SessionComposer({
           </div>
           {admission.output}
           <PreRun session={session} runMode={runMode} intent={intent} />
-          <ComposerQueue
-            queued={queued}
-            autoStart={autoStart}
-            // Auto start is the server's; the browser demo has none, so it has no such setting.
-            autoStartShown={services.mode !== 'browser'}
-            onAutoStartChange={(value) => void updateAutoStart(value)}
-            running={Boolean(active || holder)}
-            startDisabled={busy}
-            promotion={{
-              ...promotion,
-              description: offeredTarget ? tc('activeMessage') : undefined,
-            }}
-            onStart={(entry) => void queue.start(entry)}
-            onEdit={(entry) => void queue.edit(entry)}
-            onRemove={(entry) => void queue.remove(entry)}
-          />
         </>
       }
-      pending={admission.busy || waitingPermission.current !== null}
+      pending={confirmingMessage || admission.busy || waitingPermission.current !== null}
     />
   );
   return (
     <ComposerSurface.Shell>
       {activity}
+      <AsideCard
+        aside={aside}
+        modelLabel={profile?.label ?? choice.modelProfile}
+        inputRef={input}
+        onCite={addAttachment}
+      />
       {compose}
       {tools.dialog}
       <ComposerStatus
@@ -1735,6 +1818,7 @@ function SessionComposer({
         reasoningBlocked={reasoningBlocked}
         error={error}
         notice={notice}
+        onViewRun={noticeRunId && onViewRun ? () => onViewRun(noticeRunId) : undefined}
       />
       {lowered ? (
         <p role="status" className="sr-only">

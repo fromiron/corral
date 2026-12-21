@@ -2,6 +2,7 @@ import type { ModelChoice } from '@corral/contracts';
 import type { RunSummary, SessionEntry } from '@corral/core';
 import { entryStartReferences, queuedSessionCommandId } from '@corral/core';
 import { useEffect, useRef } from 'react';
+import { useTranslations } from 'use-intl';
 import type { StudioServices } from '../../../services.tsx';
 import { requestCommandSeed } from '../../modelChoice.ts';
 import { RESEND_REQUEST } from '../../RefusalHelp.tsx';
@@ -12,6 +13,7 @@ import {
   entryStart,
   PreparationError,
   type Ref,
+  StartCancelled,
   type StartDeps,
   type StartOutcome,
   startNext,
@@ -120,8 +122,7 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
     await deps.invalidate();
     deps.onChange();
   } catch (failure) {
-    if (failure instanceof DOMException && failure.name === 'AbortError')
-      clearPending(deps.commands);
+    if (failure instanceof StartCancelled) clearPending(deps.commands);
     else if (failure instanceof PreparationError) {
       clearPending(deps.commands);
       deps.setError(failure.problem.message);
@@ -229,6 +230,7 @@ export function useQueuedRequests({
   onEdit: (entry: SessionEntry) => void;
 }) {
   const { services, session } = deps;
+  const t = useTranslations('Sessions');
   const start = (entry: SessionEntry, resend = false) => startQueued(deps, entry, resend);
   const resend = useResendRequests(session.sessionId, deps.active, deps.setError);
   resend.resend.current = (entryId) =>
@@ -250,24 +252,49 @@ export function useQueuedRequests({
       },
       entryId,
     );
-  const remove = async (entry: SessionEntry) => {
-    await services.repository.updateSessionEntry(session.sessionId, entry.entryId, {
-      state: 'dismissed',
-      dismissal: { by: 'person', reason: 'removed' },
-    });
-    await deps.invalidate();
+  const dismiss = async (entry: SessionEntry, reason: 'edited' | 'removed') => {
+    const { sending } = deps.commands;
+    if (deps.busy || sending.current || entry.state !== 'queued') return;
+    sending.current = true;
+    deps.setBusy(true);
+    deps.setError(null);
+    try {
+      const { repository } = services;
+      const result = await repository
+        .updateSessionEntry(session.sessionId, entry.entryId, {
+          state: 'dismissed',
+          ...(reason === 'edited' ? { detail: 'edited' } : {}),
+          dismissal: { by: 'person', reason },
+        })
+        .catch(() => null);
+      const uncertain = !result || (!result.ok && result.error === 'storage_unavailable');
+      let confirmed = result?.ok === true;
+      if (uncertain) {
+        const current = await repository.getSession(session.sessionId).catch(() => null);
+        const saved = current?.entries.find((item) => item.entryId === entry.entryId);
+        confirmed =
+          current?.sessionId === session.sessionId &&
+          saved?.state === 'dismissed' &&
+          saved.commandId === entry.commandId &&
+          saved.dismissal?.by === 'person' &&
+          saved.dismissal.reason === reason;
+      }
+      if (!confirmed) deps.setError(t(uncertain ? 'queueChangeUnknown' : 'queueChanged'));
+      else if (reason === 'edited') onEdit(entry);
+      await deps.invalidate().catch(() => {
+        if (confirmed) deps.setError(t('refreshFailed'));
+      });
+      deps.onChange();
+    } finally {
+      sending.current = false;
+      deps.setBusy(false);
+    }
   };
-  /** Editing a queued task takes it back into the box; sending again records a new version. */
-  const edit = async (entry: SessionEntry) => {
-    onEdit(entry);
-    await services.repository.updateSessionEntry(session.sessionId, entry.entryId, {
-      state: 'dismissed',
-      detail: 'edited',
-      dismissal: { by: 'person', reason: 'edited' },
-    });
-    await deps.invalidate();
+  return {
+    start,
+    remove: (entry: SessionEntry) => dismiss(entry, 'removed'),
+    edit: (entry: SessionEntry) => dismiss(entry, 'edited'),
   };
-  return { start, remove, edit };
 }
 
 /** The session's resend state, and the handler a refused turn's "send again" reaches. */

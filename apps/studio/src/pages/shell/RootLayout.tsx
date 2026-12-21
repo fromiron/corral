@@ -106,6 +106,13 @@ function readSidebarLayout() {
   return matchMedia(wideDesktopQuery).matches ? 'wide' : 'compact';
 }
 
+function drawerDestination(href: string) {
+  if (!sessionIdInPath(href) || !href.includes('compose=')) return href;
+  const url = new URL(href, 'http://corral.local');
+  url.searchParams.delete('compose');
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) {
   useShortcutBindings();
   const navigate = useNavigate();
@@ -393,10 +400,11 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       for (const query of queries) query.removeEventListener('change', update);
     };
   }, []);
+  const destination = drawerDestination(location.href);
   useEffect(() => {
-    void location.href;
+    void destination;
     setMobileOpen(false);
-  }, [location.href]);
+  }, [destination]);
   // The narrow sidebar gives way to the palette or new-meeting dialog it opened, and leaves
   // focus to that dialog instead of pulling it back to the sidebar button.
   useEffect(() => {

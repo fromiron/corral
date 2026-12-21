@@ -367,8 +367,8 @@ test.describe('a long cross-review', () => {
     await expect(shortcut).toHaveCount(0);
     await expect(activity.getByText('Cross-review', { exact: true })).toBeVisible();
     await expect(activity).toContainText('model-b');
-    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(1);
     await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
     await expect(dialog).toContainText('preliminary responses');
     await expect(dialog.getByRole('tab', { name: 'Cross-review' })).toHaveCount(0);
@@ -595,15 +595,20 @@ test.describe('active meeting', () => {
     ).toBeVisible();
     expect((await meeting(page, id)).queued).toBeNull();
     expect(corral.server.coordinator.listRuns()).toHaveLength(2);
-    await page
-      .getByRole('textbox', { name: 'Meeting message', exact: true })
-      .fill('Still able to type');
+    const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+    const stop = page
+      .locator('[data-slot="composer-host"]')
+      .getByRole('button', { name: 'Stop answering', exact: true });
+    await expect(stop).toBeEnabled();
+    const stopX = await stop.evaluate((el) => el.getBoundingClientRect().x);
+    await box.fill('Still able to type');
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-    // Something is written: Send keeps its place, and Stop is the activity bar's.
-    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
+    expect(await stop.evaluate((el) => el.getBoundingClientRect().x)).toBe(stopX);
     const activity = page.getByTestId('activity-bar');
     await activity.getByRole('button', { name: 'Activity details', exact: true }).click();
-    await activity.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(activity.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
+    await expect(page.getByTestId('composer-stop')).toHaveCount(1);
+    await stop.click();
     replies.open();
     await expect
       .poll(async () => (await meeting(page, id)).rounds.every((round) => !round.active))

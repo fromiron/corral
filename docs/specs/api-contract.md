@@ -40,6 +40,7 @@
 
 | Method/path | 요청 | 응답·효과 |
 |---|---|---|
+| GET /start-commands/:commandId | — | 원래 시작 명령의 저장된 결과를 돌려준다. 아직 결과가 없으면 404다. 시작 응답을 잃은 클라이언트는 이 결과를 우선 확인한다. 결과가 없을 때만 같은 명령 ID와 원래 입력으로 시작을 다시 요청한다. |
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사를 확인한다. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다. 각 문제는 입력 항목 `field`와 시작 거절과 같은 `code`, `message`, 선택적 `reason`을 갖는다. [조언 모델](features/advisor.md) 문제는 준비와 시작 모두 `reason: advisor_model`로 구별한다. |
 | GET /work-requests/:id | — | 요청 revision, 시작 조건, 회차별 Run, 남은 조건과 결과 |
 | GET /work-requests/:id/reviews | — | [종료 후 한 번 검토](llm-runtime.md#독립-검토)의 대상 요청과 기준 버전, 별도 시도 기록. 각 시도의 `operationId`로 응답을 놓친 요청과 대조한다. 모델을 호출하지 않는다. |
@@ -135,7 +136,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET · POST /projects/:id/tasks | 조회 또는 `{commandId,expectedRevision,name,command}` | 조회는 `{revision,tasks}`, 등록은 `{revision,task:{taskId,name,command}}`다. 명령을 재전송하면 원래 결과를 돌려준다. 사본의 작업 조회는 `candidates.projectTasks`, 명시적 시작은 기존 몸체에 `projectTaskId`를 받는다. |
 | POST /projects/:id/commands | `{type:"pin_project",pinned,commandId,expectedRevision}` 또는 `{type:"remove_project",commandId,expectedRevision}` | 같은 명령의 원래 결과인 `{projectId,commandId,type,revision,pinnedAt,deletedAt}`를 읽는다. 고정과 제거는 각각 `project.meta-updated`와 `project.deleted`로 기록된다. 프로젝트 목록은 `pinnedAt`을 포함하고 제거된 프로젝트를 제외한다. |
 | POST /cli/runs | 명령 ID, 모드, 요청, 모델 | 인증한 CLI가 일반 대화와 같은 절차로 시작한다 |
-| POST /runs/:commandId/cancel | `{sessionId,cancelCommandId}` | 시작 전 취소는 세션 범위의 영구 명령으로 저장하고 시작을 중단한다. 아직 실행이 없는 경우 파일 준비를 기다리지 않고 취소를 확인한다. 원래 시작 명령을 확인한다. 이미 시작됐으면 기존 Coordinator에서 그 요청의 현재 회차나 후속 검토·승인·보완을 중지하며 `{start,cancellation}` receipt를 돌려줘 UI가 확정된 실행을 놓치지 않게 한다 |
+| POST /runs/:commandId/cancel | `{sessionId,cancelCommandId,queueRevision?}` | 시작 전 취소는 세션 범위의 영구 명령으로 저장하고 시작을 중단한다. 아직 실행이 없는 경우 파일 준비를 기다리지 않고 취소를 확인한다. 원래 시작 명령을 확인한다. 이미 시작됐으면 기존 Coordinator에서 그 요청의 현재 회차나 후속 검토·승인·보완을 중지하며 `{start,cancellation}` receipt를 돌려줘 UI가 확정된 실행을 놓치지 않게 한다. `queueRevision`이 있으면 [대기 저장 취소](#대기-저장-취소)만 한다. |
 | GET·PUT·PATCH·DELETE /projects/:id/workspace | PUT `{path}`, PATCH `{verifyCommands?}` | 작업 폴더 연결·검증 명령. Corral 데이터 안 폴더는 `CAPABILITY_DENIED`. 준비 명령의 필드는 [준비 명령](features/paddock-setup.md#계약) |
 | GET …/git/commits | head?, offset=0, limit=25 | 프로젝트 workspace 또는 세션 worktree에서 `{head,commits:[{sha,subject,committedAt}],nextOffset,truncated}`. 최대 100개, 한 페이지 최대 100개. unborn HEAD는 빈 목록이다. |
 | GET …/git/comparison | commit 또는 baseRef 중 하나, ignoreWhitespace=0/1, offset=0, limit=50, path?, from?, to? | 같은 범위에서 고른 커밋 또는 기준 브랜치를 비교한다. `{kind:"files",from,to,files:[{path,status,additions,deletions,binary}],nextOffset}` 또는 한 경로의 `{kind:"patch",from,to,path,patch,truncated,binary}`. 목록 한 페이지 최대 100개, 전체 메타데이터 16 MiB, 파일 패치 256 KiB다. 다음 페이지와 파일 조회에는 첫 응답의 from·to를 함께 보낸다. 바뀌면 409 REVISION_CONFLICT. |
@@ -478,6 +479,12 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 시작 이벤트와 스냅샷에 실제 권한과 출처를 기록한다. 공개 내보내기나 다른 대화의 결과로 권한을 복원하지 않는다.
 
 예약 목록·편집·지금 실행·회차 기록의 HTTP 계약은 [예약 실행](features/scheduled-runs.md#계약)을 따른다.
+
+### 대기 저장 취소
+
+`POST /runs/:commandId/cancel`에 `queueRevision`을 실으면 그 세션에서 그 명령으로 저장하는 대기 요청만 철회한다. 리비전은 세션 ID, 명령 ID와 불변 입력으로 계산한 `queueSubmissionRevision`이다. 저장보다 취소가 먼저 도착하면 같은 세션에서 그 명령의 늦은 저장을 재시작 뒤에도 거절한다. 저장된 항목은 전송 당시와 입력이 같고 여전히 조향하지 않은 대기 상태일 때만 사람의 제거로 접는다. 시작 준비가 진행 중이면 시작도 차단한다. 다른 입력이나 이미 조향한 항목은 변경하지 않는다.
+
+철회와 같은 철회의 재확인은 `{queue: "withdrawn", start: null, cancellation: null}`을 돌려준다. 시작이 먼저 확정됐으면 `{queue: "started", start, cancellation: null}`로 원래 시작 결과를 돌려준다. 다른 실행이나 이미 시작된 요청에 중지 명령을 보내지 않는다.
 
 ### 대기 항목을 실행 중인 시도에 보내기
 

@@ -100,6 +100,8 @@ function request(message: DemoRequest): Promise<unknown> {
   switch (message.method) {
     case 'startRun':
       return startRun(...message.args);
+    case 'getStartReceipt':
+      return Promise.resolve(coordinator.startResult(message.args[0]));
     case 'prepareRun':
       return starter.prepare(...message.args);
     case 'cancelStart':

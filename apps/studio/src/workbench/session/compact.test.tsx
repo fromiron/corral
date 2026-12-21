@@ -5,7 +5,7 @@ import { textAttachmentKey } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection } from '@corral/core';
 import { runSnapshot } from '@corral/testkit';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,9 +39,6 @@ vi.mock('@tanstack/react-router', () => ({
     invalidate: vi.fn(async () => {}),
     state: { location: { href: '/sessions/session' } },
   }),
-}));
-vi.mock('../../pages/Workbench.tsx', () => ({
-  useRemembered: (_key: string, initial: unknown) => useState(initial),
 }));
 vi.mock('../navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/' }) }),

@@ -20,6 +20,7 @@ describe('DW-02 workbench preferences', () => {
       sidebarWidth: 420,
       sidebarOpen: false,
       sendKey: 'enter',
+      followUp: 'join',
       notify: false,
       inAppNotifications: true,
       chatDensity: 'basic',
@@ -43,6 +44,7 @@ describe('DW-02 workbench preferences', () => {
         sidebarWidth: null,
         sidebarOpen: true,
         sendKey: 'enter',
+        followUp: 'join',
         notify: false,
         inAppNotifications: true,
         chatDensity: 'basic',
@@ -134,4 +136,21 @@ it('keeps in-app alerts on for legacy and malformed data, persists false and syn
   preferences.setState({ inAppNotifications: true });
   syncSharedPreferences({ key: PREFERENCES_KEY } as StorageEvent);
   expect(preferences.getState().inAppNotifications).toBe(false);
+});
+
+it('restores the saved follow-up destination and syncs changes across tabs', () => {
+  expect(parsePreferences('{"version":1,"followUp":"queue"}').followUp).toBe('queue');
+  expect(parsePreferences('{"version":1,"followUp":"unknown"}').followUp).toBe('join');
+  let stored: string | null = null;
+  vi.stubGlobal('localStorage', {
+    getItem: () => stored,
+    setItem: (_key: string, value: string) => {
+      stored = value;
+    },
+  });
+  changePreferences({ followUp: 'queue', sendKey: 'mod-enter' });
+  expect(parsePreferences(stored)).toMatchObject({ followUp: 'queue', sendKey: 'mod-enter' });
+  preferences.setState({ followUp: 'join' });
+  syncSharedPreferences({ key: PREFERENCES_KEY } as StorageEvent);
+  expect(preferences.getState().followUp).toBe('queue');
 });

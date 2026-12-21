@@ -144,6 +144,7 @@ import {
   prBlockDigest,
   queuedSessionCommandId,
   queueEntryRevision,
+  queueSubmissionRevision,
   RetiredArchiveFormat,
   redactCredentialsAndPaths,
   SessionAdvisor,
@@ -2938,11 +2939,23 @@ async function createCorralServer(
   })().catch((error: unknown) =>
     console.warn(`session queue: resume ${error instanceof Error ? error.name : 'unknown'}`),
   );
+  const queueSaveId = (sessionId: string, commandId: string) =>
+    'queue_save_' +
+    createHash('sha256')
+      .update(canonicalJson([sessionId, commandId]))
+      .digest('hex');
   app.post<{ Params: { commandId: string } }>(
     '/api/v1/runs/:commandId/cancel',
     async (request, reply) => {
       const body = parse(
-        z.strictObject({ sessionId: Identifier, cancelCommandId: Identifier }),
+        z.strictObject({
+          sessionId: Identifier,
+          cancelCommandId: Identifier,
+          queueRevision: z
+            .string()
+            .regex(/^[0-9a-f]{64}$/)
+            .optional(),
+        }),
         request,
         reply,
       );
@@ -2958,8 +2971,8 @@ async function createCorralServer(
         );
       if (body.cancelCommandId === commandId)
         return fail(reply, 'SCHEMA_INVALID', 'cancellation needs its own command ID');
-      if (!(await corrals.getSession(body.sessionId)))
-        return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
+      const session = corrals.session(body.sessionId);
+      if (!session) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
       const pending = pendingStarts.get(commandId);
       const previous = recordedStart(commandId);
       const run = previous?.runId ? coordinator.findRunSummary(previous.runId) : null;
@@ -2968,6 +2981,45 @@ async function createCorralServer(
         (run && run.sessionId !== body.sessionId)
       )
         return fail(reply, 'TARGET_NOT_FOUND', 'no such request in this session');
+      if (body.queueRevision) {
+        const entry = session.entries.find((item) => item.commandId === commandId);
+        const withdrawn = { queue: 'withdrawn', start: null, cancellation: null };
+        if (!entry) {
+          if (pending || previous || session.meeting)
+            return fail(reply, 'REVISION_CONFLICT', 'No matching queue submission.');
+          const fence = coordinator.cancelStart(
+            queueSaveId(body.sessionId, commandId),
+            body.sessionId,
+          );
+          if (fence.receipt.status !== 'cancelled')
+            return fail(reply, 'REVISION_CONFLICT', 'Could not withdraw the queue submission.');
+          return withdrawn;
+        }
+        if (
+          entry.intent !== 'queue' ||
+          entry.steering ||
+          entry.carriedFrom ||
+          entry.resend ||
+          entry.pullRequest ||
+          queueSubmissionRevision(body.sessionId, entry) !== body.queueRevision
+        )
+          return fail(reply, 'REVISION_CONFLICT', 'The queued request changed.');
+        if (previous?.runId) return { queue: 'started', start: previous, cancellation: null };
+        if (entry.state === 'dismissed' && entry.dismissal?.reason === 'removed') return withdrawn;
+        if (entry.state !== 'queued')
+          return fail(reply, 'REVISION_CONFLICT', 'The request is no longer queued.');
+        const fence = coordinator.cancelStart(commandId, body.sessionId);
+        if (fence.receipt.status !== 'cancelled')
+          return fail(reply, 'REVISION_CONFLICT', 'Could not withdraw the queue submission.');
+        pending?.controller.abort();
+        const saved = corrals.updateSessionEntryNow(body.sessionId, entry.entryId, {
+          state: 'dismissed',
+          dismissal: { by: 'person', reason: 'removed' },
+        });
+        if (!saved.ok) return sessionReply(reply, saved, false);
+        void sessionQueue?.onEntryQueued(body.sessionId);
+        return withdrawn;
+      }
       const stopped = coordinator.cancelStart(commandId, body.sessionId);
       pending?.controller.abort();
       if (stopped.receipt.error)
@@ -5519,6 +5571,13 @@ async function createCorralServer(
     async (request, reply) => {
       const body = parse(NewEntry, request, reply);
       if (!body) return reply;
+      if (
+        body.intent === 'queue' &&
+        body.commandId &&
+        recordedStart(queueSaveId(request.params.sessionId, body.commandId))?.receipt.status ===
+          'cancelled'
+      )
+        return fail(reply, 'REVISION_CONFLICT', 'The queue submission was withdrawn.');
       const saved = await corrals.addSessionEntry(request.params.sessionId, body);
       if (saved.ok && (body.intent === 'next' || body.intent === 'queue'))
         pullRequestWatch?.onPersonRequest(request.params.sessionId);
