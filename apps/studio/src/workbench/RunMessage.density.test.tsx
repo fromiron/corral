@@ -3,7 +3,7 @@ import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
 import { Menu, MenuPopup, MenuTrigger } from '@corral/react/components';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -67,13 +67,14 @@ async function render(status: 'running' | 'succeeded' = 'running', locale: 'en' 
   projection.status = status;
   const failed: RunProjection['executions'][string] = {
     executionId: 'exec',
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'writer',
     taskId: 'task',
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
+
     modelProfile: 'test',
     configRevision: 0,
     criteriaVersionId: null,
@@ -118,7 +119,7 @@ async function render(status: 'running' | 'succeeded' = 'running', locale: 'en' 
     criteriaVersionId: null,
     inputArtifactVersionIds: [],
   };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['result'] };
+  projection.output = { artifactVersionIds: ['result'] };
   const events: RunEvent[] = [
     {
       schemaVersion: '0.1',
@@ -136,7 +137,7 @@ async function render(status: 'running' | 'succeeded' = 'running', locale: 'en' 
   fixture.store = createRunSession({ sendCommand } as never);
   fixture.store.setState({
     runId: 'run_density',
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
     projection,
     events,
     streams: { call: { text: 'Currently drafting', next: 1, broken: false, completed: false } },
@@ -167,7 +168,8 @@ async function render(status: 'running' | 'succeeded' = 'running', locale: 'en' 
                 {
                   runId: 'run_density',
                   status,
-                  corralId: 'team',
+                  requestId: 'run_density',
+                  round: 1,
                   projectId: 'project',
                   sessionId: 'session',
                   startedAt: '2026-10-21T00:00:00Z',
@@ -322,7 +324,7 @@ it('changes only display density while keeping results, the decision and the fai
     if (toggle?.getAttribute('aria-expanded') === 'false') await act(async () => toggle.click());
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     expect(log()?.textContent).toContain('failed_tool');
-    expect(log()?.querySelector('[data-testid="team-activity"]')?.textContent).toContain(
+    expect(log()?.querySelector('[data-testid="agent-activity"]')?.textContent).toContain(
       'Execution failed visibly',
     );
   }
@@ -422,7 +424,7 @@ function succeeded(projection: RunProjection): RunProjection {
       ...projection.artifacts,
       final: { ...previous, artifactVersionId: 'final', version: 2, name: 'Final answer' },
     },
-    output: { nodeId: 'output', artifactVersionIds: ['final'] },
+    output: { artifactVersionIds: ['final'] },
   };
 }
 

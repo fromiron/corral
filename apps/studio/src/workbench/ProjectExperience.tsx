@@ -53,10 +53,9 @@ export function ProjectExperience({ projectId }: { projectId: string }) {
         sessionId: selected[0],
         source: { kind: 'experience', runId: selected[1], candidateId: candidate.candidateId },
         runNumber: null,
-        roleName: candidate.name,
+        agentName: candidate.name,
         verbatim: false,
-        role: null,
-        team: null,
+        skills: [],
       };
     });
   if (!automation || (candidates.state !== 'failed' && !candidates.value?.length)) return null;

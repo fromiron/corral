@@ -7,57 +7,28 @@ import {
   usageTotals,
   waitForProjection,
 } from '@corral/core';
-import { collaborationCorral, Gate, linearCorral } from '@corral/testkit';
+import { agentConfig, Gate, runRequest } from '@corral/testkit';
 import { fauxAssistantMessage, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { type Channel, memoryChannelPair } from '../src/channel.ts';
-import { LEGACY_PROTOCOL_VERSION as PROTOCOL_VERSION, StartFrame } from '../src/protocol.ts';
-import { ADVICE_DIRECTIVE_PREFIX, DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
+import { CORE_PROTOCOL_VERSION, StartFrame } from '../src/protocol.ts';
+import { CORRAL_DIRECTIVE_PREFIX, DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
 import { ACCESS_TOKEN, liveRuntime, recordingHost } from './harness.ts';
 
 const settled = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 
-/** Reads the artifact version id Corral returned for the last write_artifact call. */
-function lastArtifactVersion(context: { messages: unknown[] }): string {
-  for (const message of [...context.messages].reverse()) {
-    const result = message as {
-      role?: string;
-      toolName?: string;
-      content?: { type: string; text?: string }[];
-    };
-    if (result.role !== 'toolResult' || result.toolName !== 'write_artifact') continue;
-    for (const part of result.content ?? [])
-      if (part.type === 'text' && part.text) {
-        const value = JSON.parse(part.text) as { artifactVersionId?: string };
-        if (value.artifactVersionId) return value.artifactVersionId;
-      }
-  }
-  throw new Error('no write_artifact result in the transcript');
-}
-
-const writeThenSubmit = (text: string) => [
-  fauxAssistantMessage([fauxToolCall('write_artifact', { text })], { stopReason: 'toolUse' }),
-  (context: { messages: unknown[] }) =>
-    fauxAssistantMessage(
-      [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-      { stopReason: 'toolUse' },
-    ),
-  fauxAssistantMessage('Submitted.'),
-];
-
 async function liveRun(
   transport: ReturnType<typeof liveRuntime>['transport'],
-  roles?: (d: ReturnType<typeof linearCorral>) => void,
+  configure?: (request: ReturnType<typeof runRequest>) => void,
 ) {
-  const definition = linearCorral(['writer']);
-  roles?.(definition);
-  const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
+  const request = runRequest({
     commandId: 'cmd_live',
-    definition,
     mode: 'live',
+    main: agentConfig({ allowedCollaborationTools: [] }),
   });
+  configure?.(request);
+  const { runId, receipt } = await transport.startRun(request);
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   const events: RunEvent[] = [];
   const frames: StreamFrame[] = [];
@@ -66,8 +37,8 @@ async function liveRun(
 }
 
 describe('Pi adapter under the Coordinator', () => {
-  it('runs a live step: the model writes and submits through Corral tools', async () => {
-    const { transport, credentialCalls } = liveRuntime(writeThenSubmit('Final answer.'));
+  it('records the final reply and never stores the model credential', async () => {
+    const { transport, credentialCalls } = liveRuntime([fauxAssistantMessage('Final answer.')]);
     const { runId, events } = await liveRun(transport);
     const final = await waitForProjection(transport, runId, settled);
     expect(final.status).toBe('succeeded');
@@ -75,7 +46,7 @@ describe('Pi adapter under the Coordinator', () => {
     const output = final.output?.artifactVersionIds[0] ?? '';
     expect(await transport.getArtifactText(runId, output)).toBe('Final answer.');
     // One credential lookup per model request, and the token is in no event.
-    expect(credentialCalls).toEqual(['openai/faux-1', 'openai/faux-1']);
+    expect(credentialCalls).toEqual(['openai/faux-1']);
     await Promise.resolve();
     expect(JSON.stringify(events)).not.toContain(ACCESS_TOKEN);
     expect(events.find((event) => event.type === 'model.request_recorded')?.payload).toMatchObject({
@@ -88,7 +59,7 @@ describe('Pi adapter under the Coordinator', () => {
   });
 
   it('fails a run whose sign-in cannot be used as an authentication failure, with nothing sent', async () => {
-    const { transport, faux } = liveRuntime(writeThenSubmit('Never written.'), {
+    const { transport, faux } = liveRuntime([fauxAssistantMessage('Never written.')], {
       credentials: async () => {
         throw new Error('sign-in to OpenAI failed; sign in again');
       },
@@ -114,16 +85,20 @@ describe('Pi adapter under the Coordinator', () => {
       async (context) => {
         seen.push(sawDirective(context));
         await gate.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         seen.push(sawDirective(context));
-        return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-          { stopReason: 'toolUse' },
-        );
+        return fauxAssistantMessage('Cited.');
       },
       fauxAssistantMessage('Done.'),
     ]);
@@ -170,22 +145,33 @@ describe('Pi adapter under the Coordinator', () => {
       async (context) => {
         seen.push(JSON.stringify(context.messages));
         await gate.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        });
-      },
-      (context) => {
-        seen.push(JSON.stringify(context.messages));
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Second.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         seen.push(JSON.stringify(context.messages));
         return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-          { stopReason: 'toolUse' },
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Second.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
         );
+      },
+      (context) => {
+        seen.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage('Cited.');
       },
       fauxAssistantMessage('Done.'),
     ]);
@@ -261,22 +247,33 @@ describe('Pi adapter under the Coordinator', () => {
       async (context) => {
         seen.push(users(context));
         await gate.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        });
-      },
-      (context) => {
-        seen.push(users(context));
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Second.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         seen.push(users(context));
         return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-          { stopReason: 'toolUse' },
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Second.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
         );
+      },
+      (context) => {
+        seen.push(users(context));
+        return fauxAssistantMessage('Cited.');
       },
       fauxAssistantMessage('Done.'),
     ]);
@@ -350,12 +347,12 @@ describe('Pi adapter under the Coordinator', () => {
           requests.push(JSON.stringify(context.messages));
           return fauxAssistantMessage('Partial summ', { stopReason: 'length' });
         },
-        ...writeThenSubmit('Must not run uncompacted.'),
+        fauxAssistantMessage('Must not run uncompacted.'),
       ],
       { contextPolicy: policy },
     );
-    const { runId, events } = await liveRun(transport, (definition) => {
-      definition.input.brief = 'Keep this requirement. '.repeat(700);
+    const { runId, events } = await liveRun(transport, (request) => {
+      request.input.brief = 'Keep this requirement. '.repeat(700);
     });
     const final = await waitForProjection(transport, runId, settled);
     await Promise.resolve();
@@ -371,15 +368,18 @@ describe('Pi adapter under the Coordinator', () => {
     ]);
   });
 
-  it('a call the host refuses is blocked and never starts, though Pi saw it', async () => {
+  it('a read the host refuses is blocked and never starts, though Pi saw it', async () => {
     const { transport } = liveRuntime([
-      // An offered tool, but naming a version this execution never wrote.
-      fauxAssistantMessage([fauxToolCall('submit_result', { artifactVersionIds: ['artv_9999'] })], {
+      // An offered tool, but naming an inaccessible artifact version.
+      fauxAssistantMessage([fauxToolCall('read_artifact', { artifactVersionId: 'artv_9999' })], {
         stopReason: 'toolUse',
       }),
-      fauxAssistantMessage('I could not submit.'),
+      fauxAssistantMessage(''),
     ]);
-    const { runId, events } = await liveRun(transport);
+    const { runId, events } = await liveRun(
+      transport,
+      (request) => (request.main.allowedCollaborationTools = ['read_artifact']),
+    );
     const final = await waitForProjection(transport, runId, settled);
     await Promise.resolve();
     expect(final.status).toBe('failed');
@@ -389,7 +389,7 @@ describe('Pi adapter under the Coordinator', () => {
     expect(types).not.toContain('task.submitted');
   });
 
-  it('records a forced MCP request as blocked on a role with no harness and an empty selection', async () => {
+  it('records a forced MCP request as blocked on a request with no harness and an empty selection', async () => {
     const name = 'mcp__docs__echo';
     let offered: string[] = [];
     const { transport } = liveRuntime([
@@ -397,10 +397,10 @@ describe('Pi adapter under the Coordinator', () => {
         offered = getCurrentTools(context.messages).map((tool) => tool.name);
         return fauxAssistantMessage([fauxToolCall(name, {})], { stopReason: 'toolUse' });
       },
-      ...writeThenSubmit('Completed without MCP.'),
+      fauxAssistantMessage('Completed without MCP.'),
     ]);
-    const { runId, events } = await liveRun(transport, (definition) => {
-      definition.roles[0]!.mcpTools = [];
+    const { runId, events } = await liveRun(transport, (request) => {
+      request.main.mcpTools = [];
     });
     expect((await waitForProjection(transport, runId, settled)).status).toBe('succeeded');
     expect(offered).not.toContain(name);
@@ -425,23 +425,27 @@ describe('Pi adapter under the Coordinator', () => {
       },
     ]);
     const { runId } = await liveRun(transport, (d) => {
-      for (const role of d.roles) role.allowedWorkTools = [];
+      d.main.allowedWorkTools = [];
     });
     await waitForProjection(transport, runId, settled);
-    expect(offered).toEqual([['report_claims', 'submit_result']]);
+    expect(offered).toEqual([['report_claims']]);
   });
 
   it('keeps shell unavailable without a trusted harness while supporting the selected hashline syntax', async () => {
     const offered: string[][] = [];
     const { transport } = liveRuntime([
+      fauxAssistantMessage(
+        [fauxToolCall('load_tools', { names: ['read_hashline', 'edit_hashline'] })],
+        { stopReason: 'toolUse' },
+      ),
       (context) => {
         offered.push(getCurrentTools(context.messages).map((tool) => tool.name));
         return fauxAssistantMessage('No command launched.');
       },
     ]);
-    const { runId } = await liveRun(transport, (definition) => {
-      definition.roles[0]!.allowedWorkTools = ['read_file', 'write_file', 'run_command'];
-      definition.roles[0]!.editingMode = 'hashline';
+    const { runId } = await liveRun(transport, (request) => {
+      request.main.allowedWorkTools = ['read_file', 'write_file', 'run_command'];
+      request.main.editingMode = 'hashline';
     });
     await waitForProjection(transport, runId, settled);
     expect(offered[0]).toContain('read_hashline');
@@ -453,16 +457,20 @@ describe('Pi adapter under the Coordinator', () => {
   it('exposes registered document and search tools only when allowed', async () => {
     const offered: string[][] = [];
     const { transport } = liveRuntime([
+      fauxAssistantMessage(
+        [fauxToolCall('load_tools', { names: ['search', 'read_document', 'report_claims'] })],
+        { stopReason: 'toolUse' },
+      ),
       (context) => {
         offered.push(getCurrentTools(context.messages).map((tool) => tool.name));
         return fauxAssistantMessage('No external request needed.');
       },
     ]);
-    const { runId } = await liveRun(transport, (definition) => {
-      for (const role of definition.roles) role.allowedWorkTools = ['search', 'read_document'];
+    const { runId } = await liveRun(transport, (request) => {
+      request.main.allowedWorkTools = ['search', 'read_document'];
     });
     await waitForProjection(transport, runId, settled);
-    expect(offered).toEqual([['search', 'read_document', 'report_claims', 'submit_result']]);
+    expect(offered[0]?.sort()).toEqual(['load_tools', 'read_document', 'report_claims', 'search']);
   });
 
   it('the model sees only Corral tools: no shell or code tool exists', async () => {
@@ -475,7 +483,7 @@ describe('Pi adapter under the Coordinator', () => {
     ]);
     const { runId } = await liveRun(transport);
     await waitForProjection(transport, runId, settled);
-    expect(offered).toEqual([['write_artifact', 'report_claims', 'submit_result']]);
+    expect(offered).toEqual([['report_claims']]);
   });
 
   it('streams text to live subscribers and records normalized usage once per request', async () => {
@@ -499,24 +507,20 @@ describe('Pi adapter under the Coordinator', () => {
 });
 
 function startInput(): AgentStartInput {
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0];
-  if (!role) throw new Error('no role');
   return {
     runId: 'run_1',
     executionId: 'exec_1',
     taskId: 'task_1',
-    nodeId: 'writer',
+    purpose: 'main',
     attemptNo: 1,
-    role,
+    agent: agentConfig({ allowedCollaborationTools: [] }),
     modelProfile: 'model-a',
     mode: 'live',
     model: { profile: 'model-a', provider: 'openai', modelId: 'faux-1', auth: 'oauth' },
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'crit_0001',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [] },
+    assignment: { kind: 'main' },
     inputs: [{ name: 'brief', kind: 'run_input', artifactVersionId: null, text: 'Brief.' }],
   };
 }
@@ -548,7 +552,7 @@ describe('worker lifecycle and protocol checks', () => {
       participantId: 'participant_1',
     };
     const handle = await adapter.start(input, recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     const frame = StartFrame.parse(received.find((message) => message.type === 'start'));
     expect(frame.meeting).toEqual(input.meeting);
@@ -556,31 +560,14 @@ describe('worker lifecycle and protocol checks', () => {
     await handle.waitForSettlement();
   });
 
-  it('never sends a role’s description to the worker: the start frame is the same without it', async () => {
-    const frames: unknown[] = [];
-    for (const description of [undefined, 'Writes the summary. Use it after research.']) {
-      const { adapter, worker, received } = scriptedWorker();
-      const input = startInput();
-      if (description) input.role = { ...input.role, description };
-      const handle = await adapter.start(input, recordingHost().host);
-      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
-      await tick();
-      frames.push(StartFrame.parse(received.find((message) => message.type === 'start')));
-      worker.kill();
-      await handle.waitForSettlement();
-    }
-    expect(frames[1]).toEqual(frames[0]);
-    expect(JSON.stringify(frames[1])).not.toContain('Use it after research');
-  });
-
   it('file previews require read permission and app/browser tools require a trusted harness', async () => {
     for (const readable of [false, true]) {
       const { adapter, worker, received } = scriptedWorker();
       const input = startInput();
-      input.role.allowedWorkTools = ['preview_file', 'preview_app', 'preview_action'];
-      if (readable) input.role.allowedWorkTools.push('read_file');
+      input.agent.allowedWorkTools = ['preview_file', 'preview_app', 'preview_action'];
+      if (readable) input.agent.allowedWorkTools.push('read_file');
       const handle = await adapter.start(input, recordingHost().host);
-      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
       await tick();
       const frame = StartFrame.parse(received.find((message) => message.type === 'start'));
       expect(frame.tools.includes('preview_file')).toBe(readable);
@@ -591,16 +578,16 @@ describe('worker lifecycle and protocol checks', () => {
     }
   });
 
-  it('offers recall only to an opted-in session role', async () => {
+  it('offers recall only to an opted-in session agent', async () => {
     for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
       const { adapter, worker, received } = scriptedWorker();
       const input = startInput();
       if (option !== 'no-session') input.sessionId = 'session';
       else delete input.sessionId;
-      input.role.allowedWorkTools = option === 'disabled' ? [] : ['recall'];
-      if (option === 'external') input.role.externalAgentId = 'acp';
+      input.agent.allowedWorkTools = option === 'disabled' ? [] : ['recall'];
+      if (option === 'external') input.agent.externalAgentId = 'acp';
       const handle = await adapter.start(input, recordingHost().host);
-      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
       await tick();
       try {
         expect(
@@ -614,18 +601,18 @@ describe('worker lifecycle and protocol checks', () => {
       }
     }
   });
-  it('offers image generation only with role permission and a configured profile', async () => {
+  it('offers image generation only with agent permission and a configured profile', async () => {
     for (const enabled of [false, true]) {
       const { adapter, worker, received } = scriptedWorker();
       const input = startInput();
-      input.role.allowedWorkTools = ['generate_image'];
-      if (enabled) input.role.imageProfile = 'illustration';
+      input.agent.allowedWorkTools = ['generate_image'];
+      if (enabled) input.agent.imageProfile = 'illustration';
       const handle = await adapter.start(input, recordingHost().host);
-      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
       await tick();
       const frame = StartFrame.parse(received.find((message) => message.type === 'start'));
       expect(frame.tools.includes('generate_image')).toBe(enabled);
-      expect(frame.role.imageProfile).toBe(enabled ? 'illustration' : undefined);
+      expect(frame.agent.imageProfile).toBe(enabled ? 'illustration' : undefined);
       worker.kill();
       await handle.waitForSettlement();
     }
@@ -634,11 +621,11 @@ describe('worker lifecycle and protocol checks', () => {
   it('never persists a provider error containing request text or credentials', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     worker.send({
       type: 'settled',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       outcome: 'failed',
       error: 'credential=opaque-provider-secret body=private-user-text /home/private/input.md',
@@ -704,11 +691,11 @@ describe('worker lifecycle and protocol checks', () => {
   ])('keeps only the safe provider failure classification from %s', async (error, cause) => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     worker.send({
       type: 'settled',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       outcome: 'failed',
       error,
@@ -751,11 +738,11 @@ describe('worker lifecycle and protocol checks', () => {
     };
     const adapter = new PiAgentAdapter({ spawn: () => channel, credentials: async () => null });
     const handle = await adapter.start(startInput(), recordingHost().host);
-    receive({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    receive({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     receive({
       type: 'settled',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       outcome: 'cancelled',
     });
@@ -776,10 +763,10 @@ describe('worker lifecycle and protocol checks', () => {
       modelRequestDispatched: async (id) => void dispatched.push(id),
     });
     await adapter.start(startInput(), host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     worker.send({
       type: 'prepare_request',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       requestId: 'req_1',
     });
@@ -788,7 +775,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(dispatched).toEqual([]);
     worker.send({
       type: 'request_dispatched',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       modelCallId: 'call_1',
     });
@@ -807,10 +794,10 @@ describe('worker lifecycle and protocol checks', () => {
       },
     });
     await adapter.start(startInput(), host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     worker.send({
       type: 'prepare_request',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       requestId: 'req_1',
       logicalRequestId: 'request_1',
@@ -826,7 +813,7 @@ describe('worker lifecycle and protocol checks', () => {
     await adapter.start(startInput(), recordingHost().host);
     await tick();
     expect(received).toEqual([]);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     expect(received.map((f) => f.type)).toEqual(['start']);
     expect(JSON.stringify(received)).not.toContain(ACCESS_TOKEN);
@@ -835,10 +822,10 @@ describe('worker lifecycle and protocol checks', () => {
   it('fails the execution when the worker speaks for another execution', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     worker.send({
       type: 'prepare_request',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_other',
       requestId: 'req_1',
     });
@@ -851,7 +838,7 @@ describe('worker lifecycle and protocol checks', () => {
   it('fails the execution on a malformed frame, without echoing it', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     worker.send({ type: 'observe', secret: 'leaked-value' });
     const settlement = await handle.waitForSettlement();
     expect(settlement.outcome).toBe('failed');
@@ -873,11 +860,11 @@ describe('worker lifecycle and protocol checks', () => {
         credentials: async () => ACCESS_TOKEN,
       });
       const handle = await adapter.start(startInput(), recordingHost().host);
-      pair.worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      pair.worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
       await tick();
       pair.worker.send({
         type: 'request_dispatched',
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: CORE_PROTOCOL_VERSION,
         executionId: 'exec_1',
         modelCallId: 'call_1',
       });
@@ -895,18 +882,18 @@ describe('worker lifecycle and protocol checks', () => {
     async (chunk) => {
       const { adapter, worker } = scriptedWorker();
       const handle = await adapter.start(startInput(), recordingHost().host);
-      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
       await tick();
       worker.send({
         type: 'request_dispatched',
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: CORE_PROTOCOL_VERSION,
         executionId: 'exec_1',
         modelCallId: 'call_1',
       });
       if (chunk)
         worker.send({
           type: 'stream',
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: CORE_PROTOCOL_VERSION,
           executionId: 'exec_1',
           modelCallId: 'call_1',
           chunkIndex: 0,
@@ -914,7 +901,7 @@ describe('worker lifecycle and protocol checks', () => {
         });
       worker.send({
         type: 'settled',
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: CORE_PROTOCOL_VERSION,
         executionId: 'exec_1',
         outcome: 'failed',
         error: 'Stream ended without finish_reason',
@@ -931,17 +918,17 @@ describe('worker lifecycle and protocol checks', () => {
   it('fails, not cut, when the connection was refused before any response', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     worker.send({
       type: 'request_dispatched',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       modelCallId: 'call_1',
     });
     worker.send({
       type: 'settled',
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       outcome: 'failed',
       error: 'Connection error.',
@@ -957,7 +944,7 @@ describe('worker lifecycle and protocol checks', () => {
   it('fails, never completes, when the worker exits before settling', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     worker.kill();
     expect(await handle.waitForSettlement()).toEqual({
@@ -970,7 +957,7 @@ describe('worker lifecycle and protocol checks', () => {
   it('asks the worker to stop, and terminates it after the grace period', async () => {
     const { adapter, worker, received } = scriptedWorker(30);
     const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     await handle.cancel('user cancelled');
     expect(received.map((f) => f.type)).toContain('cancel');
@@ -988,123 +975,7 @@ describe('worker lifecycle and protocol checks', () => {
   });
 });
 
-describe('collaboration tools through Pi', () => {
-  /** One faux model playing every role, choosing its next move from the transcript. */
-  const team = (context: { messages: unknown[] }) => {
-    const messages = context.messages as {
-      role: string;
-      toolName?: string;
-      content?: { type: string; text?: string }[] | string;
-    }[];
-    const all = JSON.stringify(messages);
-    const role = /Act as the ([A-Za-z ]+)\./.exec(all)?.[1];
-    const results = messages.filter((m) => m.role === 'toolResult');
-    const resultOf = (name: string) => {
-      const found = results.find((r) => r.toolName === name);
-      const text = Array.isArray(found?.content)
-        ? found.content.map((c) => c.text ?? '').join('')
-        : '';
-      return found ? (JSON.parse(text || '{}') as Record<string, unknown>) : null;
-    };
-    const call = (name: string, args: Record<string, unknown>) =>
-      fauxAssistantMessage([fauxToolCall(name, args as Parameters<typeof fauxToolCall>[1])], {
-        stopReason: 'toolUse',
-      });
-    const writeThenSubmit = (text: string) => {
-      const written = resultOf('write_artifact');
-      if (!written) return call('write_artifact', { text });
-      if (!resultOf('submit_result')) {
-        return call('submit_result', { artifactVersionIds: [written.artifactVersionId] });
-      }
-      return fauxAssistantMessage('Done.');
-    };
-    switch (role) {
-      case 'Researcher': {
-        const spawned = resultOf('spawn_subagents');
-        if (!spawned) {
-          return call('spawn_subagents', {
-            tasks: [
-              { targetNodeId: 'helper', title: 'Option A', brief: 'Sources for option A.' },
-              { targetNodeId: 'helper', title: 'Option B', brief: 'Sources for option B.' },
-            ],
-          });
-        }
-        if (!resultOf('await_tasks')) return call('await_tasks', { taskIds: spawned.taskIds });
-        return writeThenSubmit('Notes from both helpers.');
-      }
-      case 'Research Helper':
-        return writeThenSubmit('One part of the notes.');
-      case 'Writer': {
-        const asked = resultOf('ask');
-        if (!asked)
-          return call('ask', { targetNodeId: 'respond', body: 'Which source is primary?' });
-        return writeThenSubmit(`Draft. Primary source: ${String(asked.body)}`);
-      }
-      case 'Source Responder':
-        if (!resultOf('reply')) return call('reply', { body: 'The 2024 statistics report.' });
-        return fauxAssistantMessage('Answered.');
-      default:
-        return fauxAssistantMessage(`unexpected role ${role}`);
-    }
-  };
-
-  it('a live team delegates, asks and answers through Pi tools', async () => {
-    const { transport } = liveRuntime(Array.from({ length: 60 }, () => team));
-    const { runId, events } = await liveRun(transport, (d) => {
-      const collab = collaborationCorral();
-      Object.assign(d, collab);
-    });
-    const final = await waitForProjection(transport, runId, settled);
-    await Promise.resolve();
-    expect(final.status).toBe('succeeded');
-    const helpers = (final.nodeExecutions.helper ?? []).map((id) => final.executions[id]);
-    expect(helpers).toHaveLength(2);
-    expect(helpers.every((h) => h?.parentExecutionId === final.nodeExecutions.research?.[0])).toBe(
-      true,
-    );
-    const [question] = Object.values(final.questions);
-    expect(question?.answer?.body).toBe('The 2024 statistics report.');
-    const draft = await transport.getArtifactText(runId, final.output?.artifactVersionIds[0] ?? '');
-    expect(draft).toBe('Draft. Primary source: The 2024 statistics report.');
-    expect(events.some((e) => e.type === 'tool.blocked')).toBe(false);
-  });
-});
-
-describe('reviews through Pi', () => {
-  it('tells a reviewer the exact target and criteria its review must name', async () => {
-    const prompts: string[] = [];
-    const { transport } = liveRuntime([
-      (context) => {
-        prompts.push(JSON.stringify(context.messages));
-        return fauxAssistantMessage('Nothing.');
-      },
-    ]);
-    const { runId } = await liveRun(transport, (d) => {
-      for (const role of d.roles) role.outputContract = 'review';
-    });
-    await waitForProjection(transport, runId, settled);
-    expect(prompts[0]).toContain('targetArtifactVersionId');
-    // The run's criteria version (crit_0001 with sequential ids) is spelled out for the model.
-    expect(prompts[0]).toContain('crit_0001');
-  });
-
-  it('tells a reviewer which criterion ids are valid, so its issues pass the schema (#20)', async () => {
-    const prompts: string[] = [];
-    const { transport } = liveRuntime([
-      (context) => {
-        prompts.push(JSON.stringify(context.messages));
-        return fauxAssistantMessage('Nothing.');
-      },
-    ]);
-    const { runId } = await liveRun(transport, (d) => {
-      for (const role of d.roles) role.outputContract = 'review';
-    });
-    await waitForProjection(transport, runId, settled);
-    expect(prompts[0]).toContain('c1 for the first criterion');
-  });
-});
-
-it('a directive delivered while legacy preparation waits is present in its permitted context', async () => {
+it('a directive delivered while Core preparation waits is present in its permitted context', async () => {
   const { createFauxCore } = await import('@earendil-works/pi-ai');
   const { runWorker } = await import('../src/worker.ts');
   const faux = createFauxCore({});
@@ -1191,7 +1062,7 @@ it('two plain directives waiting at start go in as two messages, each once', asy
   ]);
 });
 
-it("an advice goes in under its own heading, apart from and in order with the person's", async () => {
+it("a Corral note goes in under its own heading, apart from and in order with the person's", async () => {
   const { createFauxCore } = await import('@earendil-works/pi-ai');
   const { runWorker } = await import('../src/worker.ts');
   const faux = createFauxCore({});
@@ -1205,10 +1076,9 @@ it("an advice goes in under its own heading, apart from and in order with the pe
   const directives = [
     { directiveId: 'dir_user', text: 'Keep the API.', origin: 'user' as const },
     {
-      directiveId: 'dir_adv',
+      directiveId: 'dir_note',
       text: 'Check the dates.',
-      origin: 'advice' as const,
-      advice: { severity: 'concern' as const, from: 'Reviewer' },
+      origin: 'corral' as const,
     },
     { directiveId: 'dir_user2', text: 'Cite pages.', origin: 'user' as const },
   ];
@@ -1228,13 +1098,13 @@ it("an advice goes in under its own heading, apart from and in order with the pe
     .map((message) =>
       typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
     )
-    .filter((text) => text.includes(DIRECTIVE_PREFIX) || text.includes(ADVICE_DIRECTIVE_PREFIX));
+    .filter((text) => text.includes(DIRECTIVE_PREFIX) || text.includes(CORRAL_DIRECTIVE_PREFIX));
   expect(texts).toEqual([
     `${DIRECTIVE_PREFIX}dir_user): Keep the API.`,
-    `${ADVICE_DIRECTIVE_PREFIX}concern from Reviewer, dir_adv):\n> Check the dates.`,
+    `${CORRAL_DIRECTIVE_PREFIX}dir_note):\n> Check the dates.`,
     `${DIRECTIVE_PREFIX}dir_user2): Cite pages.`,
   ]);
-  expect(ADVICE_DIRECTIVE_PREFIX).not.toContain(DIRECTIVE_PREFIX);
+  expect(CORRAL_DIRECTIVE_PREFIX).not.toContain(DIRECTIVE_PREFIX);
 });
 
 it('directives an older host delivers with the permit go in as one message each', async () => {
@@ -1302,14 +1172,11 @@ it('the core worker waits for the person and sends the answer into the next mode
     ),
     (context) => {
       expect(JSON.stringify(context.messages)).toContain('A table');
-      return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Final answer.' })], {
-        stopReason: 'toolUse',
-      });
+      return fauxAssistantMessage('Final answer.');
     },
-    ...writeThenSubmit('Complete'),
   ]);
   const { runId, events } = await liveRun(transport, (d) =>
-    d.roles[0]!.allowedCollaborationTools.push('ask_user'),
+    d.main.allowedCollaborationTools.push('ask_user'),
   );
   const waiting = await waitForProjection(transport, runId, (p) => p.status === 'awaiting_user');
   const event = events.find((e) => e.type === 'user_input.requested');
@@ -1348,8 +1215,8 @@ it('Core recovers a provider overflow once through managed compaction', async ()
         requestId: null,
       }),
     },
-    fauxAssistantMessage('Keep the marker requirement and submit the final artifact.'),
-    ...writeThenSubmit('overflow recovered'),
+    fauxAssistantMessage('Keep the marker requirement and answer the request.'),
+    fauxAssistantMessage('overflow recovered'),
   ]);
   const { runId, events } = await liveRun(transport, (d) => {
     d.input.brief = 'Reference context. '.repeat(1000) + ' Save overflow recovered.';
@@ -1358,8 +1225,8 @@ it('Core recovers a provider overflow once through managed compaction', async ()
   expect(final.status).toBe('succeeded');
   expect(
     events.filter((e) => e.type === 'model.request_recorded').map((e) => e.payload.purpose),
-  ).toEqual(['turn', 'compaction', 'retry', 'turn']);
-  expect(Object.keys(final.modelCalls)).toHaveLength(4);
+  ).toEqual(['turn', 'compaction', 'retry']);
+  expect(Object.keys(final.modelCalls)).toHaveLength(3);
   const compactions = events.filter((e) => e.type === 'context.compaction_changed');
   expect(compactions.map((e) => [e.payload.phase, e.payload.trigger, e.commandId])).toEqual([
     ['started', 'automatic', undefined],
@@ -1378,12 +1245,12 @@ it('Core reports an automatic threshold compaction once, and nothing below the t
   const { transport } = liveRuntime(
     [
       fauxAssistantMessage('Summary that keeps the required task.'),
-      ...writeThenSubmit('After compact.'),
+      fauxAssistantMessage('After compact.'),
     ],
     { contextPolicy: policy },
   );
-  const { runId, events } = await liveRun(transport, (definition) => {
-    definition.input.brief = 'Keep this requirement. '.repeat(700);
+  const { runId, events } = await liveRun(transport, (request) => {
+    request.input.brief = 'Keep this requirement. '.repeat(700);
   });
   const final = await waitForProjection(transport, runId, settled);
   expect(final.status, JSON.stringify(final.executions)).toBe('succeeded');
@@ -1397,7 +1264,7 @@ it('Core reports an automatic threshold compaction once, and nothing below the t
   expect(completed.payload.modelCallIds).toHaveLength(1);
   expect(final.modelCalls[completed.payload.modelCallIds[0]!]).toBeDefined();
 
-  const small = liveRuntime(writeThenSubmit('No compaction.'), { contextPolicy: policy });
+  const small = liveRuntime([fauxAssistantMessage('No compaction.')], { contextPolicy: policy });
   const quiet = await liveRun(small.transport);
   expect((await waitForProjection(small.transport, quiet.runId, settled)).status).toBe('succeeded');
   expect(quiet.events.some((e) => e.type === 'context.compaction_changed')).toBe(false);
@@ -1418,18 +1285,25 @@ it('a Core worker run accepts manual compaction for the current attempt', async 
       async () => {
         entered.open();
         await hold.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       fauxAssistantMessage('Summary that keeps the required task.'),
-      ...writeThenSubmit('After compact.'),
+      fauxAssistantMessage('After compact.'),
     ],
     { contextPolicy: policy },
   );
-  const { runId, events } = await liveRun(transport, (definition) => {
-    expect(definition.roles[0]?.harness).toBeUndefined();
-    definition.input.brief = 'Keep this requirement. '.repeat(40);
+  const { runId, events } = await liveRun(transport, (request) => {
+    expect(request.main.harness).toBeUndefined();
+    request.input.brief = 'Keep this requirement. '.repeat(40);
   });
   await entered.wait();
   const running = await waitForProjection(transport, runId, (projection) =>

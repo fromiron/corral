@@ -1,19 +1,24 @@
 import { z } from 'zod';
-import { AutoModelChoice, AutoRoute } from './auto-team.ts';
+import { WorkOptions } from './commands.ts';
 import { PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { MeetingAnswerReference } from './meeting.ts';
+import { ModelChoice } from './model-choice.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
+import { RunStatus } from './states.ts';
+import { WorkPhase } from './work-request.ts';
 
-export const MeetingHandoffExecution = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('corral'), corralId: Identifier }),
-  z.strictObject({
-    kind: z.literal('auto'),
-    choice: AutoModelChoice,
-    advisor: z.strictObject({ modelProfile: Identifier }).optional(),
-  }),
-]);
+export const MeetingHandoffExecution = WorkOptions.pick({
+  choice: true,
+  harness: true,
+  reviewer: true,
+  checkIds: true,
+  userApproval: true,
+  maxContinuations: true,
+}).extend({
+  advisor: ModelChoice.pick({ modelProfile: true }).optional(),
+});
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 
 const Lineage = {
@@ -37,6 +42,7 @@ const Lineage = {
 export const MeetingHandoffOrigin = z.strictObject({
   ...Lineage,
   sourceSessionId: Identifier,
+  targetSessionId: Identifier,
   commandId: Identifier,
   decisionVersionId: Identifier,
 });
@@ -79,9 +85,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   action: z.enum(['draft', 'start']),
   execution: MeetingHandoffExecution,
   planOptions: PlanExecutionOptions.optional(),
-  autoRoute: AutoRoute.nullable().optional(),
-  /** The exact saved Corral revision selected for this request, never the session default. */
-  definitionRevision: z.int().min(1).nullable(),
+  requestId: Identifier.optional(),
   permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
   brief: z.string().min(1).max(20000),
@@ -97,7 +101,9 @@ export const MeetingHandoffReceipt = z.strictObject({
   targetTitle: z.string().max(200).optional(),
   result: z
     .strictObject({
-      status: z.string(),
+      runId: Identifier,
+      phase: WorkPhase,
+      status: RunStatus,
       artifactVersionId: Identifier.nullable(),
     })
     .nullable(),

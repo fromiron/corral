@@ -1,5 +1,4 @@
-import { Identifier } from '@corral/contracts';
-import type { CorralSummary, ProjectSummary } from '@corral/core';
+import type { ProjectSummary } from '@corral/core';
 
 import {
   Button,
@@ -9,12 +8,11 @@ import {
   TabPanel,
   Tabs,
   TabsList,
-  TermTooltip,
   tabStripItem,
   tabStripList,
 } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useReducer, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
@@ -25,54 +23,39 @@ import {
 } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { workHref } from '../../workbench/navigation.ts';
-import { LibraryAgents } from './LibraryAgents.tsx';
+
 import { LibraryResources } from './LibraryResources.tsx';
 import { LibrarySkills } from './LibrarySkills.tsx';
-import { LibraryTeams, LibraryTemplates } from './LibraryTeams.tsx';
 
-export const LIBRARY_VIEWS = ['teams', 'agents', 'skills', 'templates', 'resources'] as const;
+export const LIBRARY_VIEWS = ['skills', 'resources'] as const;
 export type LibraryView = (typeof LIBRARY_VIEWS)[number];
 
 export interface LibrarySearch {
   project?: string;
-  agent?: string;
   returnTo?: string;
-  /** Legacy creation links redirected by the router. */
-  draft?: boolean;
-  blank?: boolean;
 }
 
 export function validateLibrarySearch(search: Record<string, unknown>): LibrarySearch {
   const returnTo = workHref(search.returnTo);
-  const agent = Identifier.safeParse(search.agent);
   return {
-    ...(agent.success ? { agent: agent.data } : {}),
     ...(typeof search.project === 'string' && search.project && search.project.length <= 256
       ? { project: search.project }
       : {}),
     ...(returnTo ? { returnTo } : {}),
-    ...(search.blank === true || search.blank === 1 || search.blank === '1' ? { blank: true } : {}),
-    ...(search.draft === true || search.draft === 1 || search.draft === '1' ? { draft: true } : {}),
   };
 }
 
 const VIEW_ROUTES = {
-  teams: '/library/teams',
-  agents: '/library/agents',
   skills: '/library/skills',
-  templates: '/library/templates',
   resources: '/library/resources',
 } as const satisfies Record<LibraryView, string>;
 
 type LibraryData =
-  | { state: 'loading' }
-  | { state: 'failed' }
-  | { state: 'ready'; projects: ProjectSummary[]; corrals: CorralSummary[] };
+  { state: 'loading' } | { state: 'failed' } | { state: 'ready'; projects: ProjectSummary[] };
 
-export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined }) {
+export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefined }) {
   const t = useTranslations('Library');
   const tp = useTranslations('Projects');
-  const tw = useTranslations('Workspace');
   const location = useRouterState({ select: (state) => state.location });
   const search = validateLibrarySearch(location.search as Record<string, unknown>);
   const remembered = useCurrentProject();
@@ -86,9 +69,9 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
     let live = true;
     void projectsVersion;
     void reloads;
-    void Promise.all([repository.listProjects(), repository.list()]).then(
-      ([projects, corrals]) => {
-        if (live) setData({ state: 'ready', projects, corrals });
+    void repository.listProjects().then(
+      (projects) => {
+        if (live) setData({ state: 'ready', projects });
       },
       () => {
         if (live) setData({ state: 'failed' });
@@ -109,25 +92,9 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
     ...(search.returnTo ? { returnTo: search.returnTo } : {}),
   };
   const returnTo = search.returnTo;
-  // The Teams tab carries the project's team count; the list under it has no label of its own.
-  const teamCount =
-    data.state === 'ready'
-      ? data.corrals.filter((corral) => corral.projectId === projectId).length
-      : 0;
-  const viewLabel = (value: LibraryView) =>
-    value === 'teams' && teamCount ? `${t('view.teams')} ${teamCount}` : t(`view.${value}`);
-
   const content =
     view === 'skills' ? (
       <LibrarySkills key={projectId} projectId={projectId} toolbar={toolbar} />
-    ) : view === 'agents' ? (
-      <LibraryAgents
-        key={`${projectId}:${search.agent ?? ''}`}
-        projectId={projectId}
-        initialAgent={search.agent}
-        toolbar={toolbar}
-        archivedProject={Boolean(project?.archivedAt)}
-      />
     ) : data.state === 'failed' ? (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-destructive">
         <span>{t('loadFailed')}</span>
@@ -135,19 +102,7 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
           {t('retry')}
         </Button>
       </div>
-    ) : data.state === 'loading' ? null : view === 'teams' ? (
-      <LibraryTeams
-        key={projectId}
-        projectId={projectId}
-        project={project}
-        projects={data.projects}
-        corrals={data.corrals}
-        onChanged={reload}
-        toolbar={toolbar}
-      />
-    ) : view === 'templates' ? (
-      <LibraryTemplates projectId={projectId} project={project} />
-    ) : (
+    ) : data.state === 'loading' ? null : (
       <LibraryResources key={projectId} projectId={projectId} returnTo={returnTo} />
     );
 
@@ -161,46 +116,19 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
           }
           className="grid min-w-0 gap-6"
         >
-          <div
-            className={`@container flex min-w-0 items-center justify-between gap-3 ${view === 'agents' ? '' : 'flex-wrap'}`}
-          >
+          <div className="@container flex min-w-0 flex-wrap items-center justify-between gap-3">
             <TabsList aria-label={t('views')} className={tabStripList}>
-              {/* The Corral tab explains the term in its tooltip (glossary.md), under the tab and from
-                  its left edge, so it covers neither the page title above nor the sidebar; the list's index reaches the tab through it. */}
-              {LIBRARY_VIEWS.map((value) =>
-                value === 'teams' ? (
-                  <TermTooltip key={value} term="corral" value={value} side="bottom" align="start">
-                    <TabItem
-                      value={value}
-                      label={viewLabel(value)}
-                      data-view={value}
-                      className={tabStripItem}
-                    />
-                  </TermTooltip>
-                ) : (
-                  <TabItem
-                    key={value}
-                    value={value}
-                    label={viewLabel(value)}
-                    data-view={value}
-                    className={tabStripItem}
-                  />
-                ),
-              )}
+              {LIBRARY_VIEWS.map((value) => (
+                <TabItem
+                  key={value}
+                  value={value}
+                  label={t(`view.${value}`)}
+                  data-view={value}
+                  className={tabStripItem}
+                />
+              ))}
             </TabsList>
             <div className="flex flex-wrap items-center gap-2">
-              {/* An archived project gets no new teams. */}
-              {view === 'templates' && data.state === 'ready' && !project?.archivedAt ? (
-                <Button
-                  variant="tertiary"
-                  size="compact"
-                  render={
-                    <Link to="/corrals/new/edit" search={{ project: projectId, assistant: 1 }} />
-                  }
-                >
-                  {tw('draftFromGoal')}
-                </Button>
-              ) : null}
               {returnTo ? (
                 <Button
                   variant="ghost"
@@ -233,7 +161,7 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
                 />
               ) : null}
               {/* Each list view puts its own actions here, at the end of the one toolbar row. */}
-              {view === 'skills' || view === 'agents' || view === 'teams' ? (
+              {view === 'skills' ? (
                 <div className="flex flex-wrap items-center gap-2 empty:hidden" ref={setToolbar} />
               ) : null}
             </div>

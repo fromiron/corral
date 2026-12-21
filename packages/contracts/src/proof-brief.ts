@@ -131,7 +131,6 @@ export const VisualCompareBlock = z.strictObject({
 export type VisualCompareBlock = z.infer<typeof VisualCompareBlock>;
 const Finding = {
   runId: Identifier,
-  executionId: Identifier,
   round: z.int().nonnegative().nullable(),
   text: z.string(),
 };
@@ -152,9 +151,14 @@ export const CriteriaMatrixBlock = z.strictObject({
       meetingItemId: Identifier.optional(),
       meetingDissentCardIds: z.array(Identifier).optional(),
       reviewFindings: z.array(
-        z.strictObject({ ...Finding, severity: z.enum(['required', 'advisory']) }),
+        z.strictObject({
+          ...Finding,
+          attemptId: Identifier,
+          artifactVersionId: Identifier,
+          severity: z.enum(['required', 'advisory']),
+        }),
       ),
-      counterFindings: z.array(z.strictObject(Finding)),
+      counterFindings: z.array(z.strictObject({ ...Finding, executionId: Identifier })),
       linkedChecks: z.array(Check),
     }),
   ),

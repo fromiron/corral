@@ -11,8 +11,8 @@ function fixture() {
   const db = openDatabase(':memory:');
   databases.push(db);
   db.prepare(`INSERT INTO work_sessions
-    (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
-    VALUES ('session','default',NULL,'Terminal only','',0,1,'now','now',NULL,'[]')`).run();
+    (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
+    VALUES ('session','default','Terminal only','',0,1,'now','now',NULL,'[]')`).run();
   db.prepare(`INSERT INTO workspace_bindings
     (id,project_id,root_path,is_git,verify_json,created_at,updated_at)
     VALUES ('binding','default','/fixture-source',1,'[]','now','now')`).run();
@@ -68,8 +68,8 @@ it('lists unresolved terminal attention across projects while each project inbox
   db.prepare(`INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at)
     VALUES ('other','Other','',1,'now','now',NULL)`).run();
   db.prepare(`INSERT INTO work_sessions
-    (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
-    VALUES ('other_session','other',NULL,'Other terminal','',0,1,'now','now',NULL,'[]')`).run();
+    (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
+    VALUES ('other_session','other','Other terminal','',0,1,'now','now',NULL,'[]')`).run();
   db.prepare(`INSERT INTO workspace_bindings
     (id,project_id,root_path,is_git,verify_json,created_at,updated_at)
     VALUES ('other_binding','other','/other-source',1,'[]','now','now')`).run();

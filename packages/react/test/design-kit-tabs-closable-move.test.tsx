@@ -5,12 +5,12 @@ import { type ReactNode, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SidePanelFrame } from '../src/components/ui/side-panel-frame.tsx';
 import { TabsClosable, type TabsClosableTab } from '../src/components/ui/tabs-closable.tsx';
-import { STEP_DRAG_TYPE } from '../src/team-editor/TeamGraphCanvas.tsx';
+
+const OTHER_DRAG_TYPE = 'application/x-unrelated-drag';
 
 // session-panel.md S4: a terminal tab moves between the panel's strip and the dock's by drag. Two
 // strips share a group; only a tab the host marks movable crosses; the source hears onMoveOut and
-// the target onMoveIn, and nothing closes. The drag never becomes an HTML5 drag, so the team
-// editor's step drop targets never see it.
+// the target onMoveIn, and nothing closes. HTML5 drop targets should not see the gesture.
 
 const panelTabs: TabsClosableTab[] = [
   { id: 'files', label: '파일', icon: File },
@@ -304,20 +304,19 @@ it('clears the other strip’s line when the dragged tab’s strip goes away mid
   expect(spies.B.onMoveIn).not.toHaveBeenCalled();
 });
 
-it('is refused by a canvas that takes only the team editor’s step drags', () => {
+it('does not trigger a canvas that expects a different drag type', () => {
   const spies = { A: spiesFor(), B: spiesFor() };
   const entered = vi.fn();
   const accepted = vi.fn();
   const dropped = vi.fn();
   render(
     <Pair spies={spies}>
-      {/* As TeamGraphCanvas: it accepts a drag only when it carries the step type. */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: Stands in for the team editor's canvas, a drop target only. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: A drop target only. */}
       <div
         data-testid="canvas"
         onDragEnter={entered}
         onDragOver={(event) => {
-          if (!event.dataTransfer?.types.includes(STEP_DRAG_TYPE)) return;
+          if (!event.dataTransfer?.types.includes(OTHER_DRAG_TYPE)) return;
           event.preventDefault();
           accepted();
         }}

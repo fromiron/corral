@@ -2,7 +2,7 @@ import { usageOutsideModelCalls, usageTotals } from '@corral/core';
 import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { useAgentName } from '../run/advisor.ts';
+import { useExecutionLabel } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
 import { useRunCostText } from '../run/cost-text.ts';
 import { useRunDisplay } from '../run/display.tsx';
@@ -44,15 +44,15 @@ export function UsageInspector({
   const format = useFormatter();
   const headingId = useId();
   const projection = useRunDisplay(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
   // A conversation's own Outrider is named by the one word, never by its stored name.
-  const nameOf = useAgentName(definition);
+  const nameOf = useExecutionLabel(projection, snapshot);
   const costText = useRunCostText();
-  if (!projection || !definition) return null;
+  if (!projection || !snapshot) return null;
   const totals = usageTotals(projection);
   // Read as the Overview's usage detail reads it (chat-widgets-contract.md).
   const { input, inputUnreported } = reportedInput(projection);
-  const limits = projection.limits ?? definition.limits;
+  const limits = projection.limits ?? snapshot.limits;
   const usd = (micros: number) =>
     format.number(micros / 1_000_000, {
       style: 'currency',
@@ -60,13 +60,6 @@ export function UsageInspector({
       minimumFractionDigits: 2,
       maximumFractionDigits: 6,
     });
-  const roleOf = (executionId: string) => {
-    const nodeId = projection.executions[executionId]?.nodeId;
-    return nodeId && definition.nodes.some((node) => node.id === nodeId)
-      ? nameOf(nodeId)
-      : t('unknownRole');
-  };
-  const labelOf = nameOf;
   // Each agent's share, counted as the totals above are, so the rows add up to them.
   const agents = usageByAgent(projection);
   const estimate = preparedInput(projection);
@@ -181,12 +174,12 @@ export function UsageInspector({
             <TableBody>
               {agents.map((row, index) => (
                 <TableRow
-                  key={row.nodeId ?? ''}
+                  key={row.executionId ?? ''}
                   index={index}
-                  data-usage-agent={row.nodeId ?? undefined}
+                  data-usage-agent={row.executionId ?? undefined}
                 >
                   <TableCell className="text-foreground">
-                    {row.nodeId === null ? t('outsideAgents') : labelOf(row.nodeId)}
+                    {row.executionId === null ? t('outsideAgents') : nameOf(row.executionId)}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {row.reported
@@ -225,7 +218,7 @@ export function UsageInspector({
                     return (
                       <li key={call.modelCallId} data-testid={`usage-call-${call.modelCallId}`}>
                         <span>
-                          {t('requestName', { role: roleOf(call.executionId), number: index + 1 })}
+                          {t('requestName', { role: nameOf(call.executionId), number: index + 1 })}
                         </span>{' '}
                         ·{' '}
                         {output !== null
@@ -259,9 +252,7 @@ export function UsageInspector({
                       <span>
                         {record.kind === 'image'
                           ? t('imageRequestName', { number: imageNo.get(record.usageId) ?? 0 })
-                          : record.kind === 'external_acp'
-                            ? external('kind')
-                            : t('teamChoice')}
+                          : external('kind')}
                       </span>{' '}
                       ·{' '}
                       {record.kind === 'image'

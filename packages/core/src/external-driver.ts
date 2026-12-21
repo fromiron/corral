@@ -10,6 +10,7 @@ import {
   type ExternalPermissionOption,
   type ExternalPermissionOutcome,
   type ExternalPermissionRequest,
+  type ExternalPlan,
   type ExternalQuestionAnswer,
   type ExternalTerminalHandle,
   ExternalTerminalRequest,
@@ -167,6 +168,7 @@ type Draft<T extends RunEventType, P = EventPayload<T>> = {
   payload: P;
 };
 export type ExternalDraft =
+  | Draft<'external.collaboration_reported'>
   | Draft<'tool.requested'>
   | Draft<'effect.admitted'>
   | Draft<'tool.started'>
@@ -189,6 +191,7 @@ export interface ExternalHostPort {
   mode: PermissionMode;
   rules: ExternalRules | undefined;
   activePrompt(): string | undefined;
+  reportPlan(items: ExternalPlan): void;
   nextId(kind: 'tool_call' | 'effect'): string;
   owned(): boolean;
   commit(drafts: ExternalDraft[]): void;
@@ -220,8 +223,7 @@ interface ExternalCall {
 }
 
 type TerminalDecision =
-  | { kind: 'pending' | 'denied' | 'spent' }
-  | { kind: 'approved'; grant: ToolApprovalGrant };
+  { kind: 'pending' | 'denied' | 'spent' } | { kind: 'approved'; grant: ToolApprovalGrant };
 
 type ExternalHost = Pick<AgentHost, 'startExternalTerminal'> &
   Required<
@@ -229,6 +231,8 @@ type ExternalHost = Pick<AgentHost, 'startExternalTerminal'> &
       AgentHost,
       | 'answerExternalPermission'
       | 'askExternalQuestion'
+      | 'reportExternalPlan'
+      | 'reportExternalCollaboration'
       | 'reportExternalTool'
       | 'beforeExternalPrompt'
     >
@@ -349,6 +353,20 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
         }
       : {}),
     reportExternalTool: async (update) => report(update),
+    reportExternalCollaboration: async (report) => {
+      if (!port.owned() || !port.activePrompt()) return;
+      port.commit([
+        {
+          type: 'external.collaboration_reported',
+          actor: port.agent,
+          executionId,
+          payload: { executionId, report },
+        },
+      ]);
+    },
+    reportExternalPlan: async (id, items) => {
+      if (port.owned() && port.activePrompt() === id) port.reportPlan(items);
+    },
 
     beforeExternalPrompt: async (first) => {
       try {

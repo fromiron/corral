@@ -115,8 +115,8 @@ it('CTX-06 binds each request to its activated model snapshot, including inherit
     request('call_initial'),
     event('patch.committed', {
       patchId: 'patch_model',
-      kind: 'node_future',
-      scope: { nodeId: 'writer' },
+      kind: 'execution_future',
+      scope: { purpose: 'main' },
       before: {},
       after: { modelProfile: 'shared', modelSnapshot: rebound },
       controlRevision: 1,
@@ -125,8 +125,8 @@ it('CTX-06 binds each request to its activated model snapshot, including inherit
     request('call_new'),
     event('patch.committed', {
       patchId: 'patch_prompt',
-      kind: 'node_future',
-      scope: { nodeId: 'writer' },
+      kind: 'execution_future',
+      scope: { purpose: 'main' },
       before: {},
       after: { modelProfile: 'shared', prompt: 'Changed instructions' },
       controlRevision: 2,

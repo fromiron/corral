@@ -1,14 +1,13 @@
-import type { CorralDefinition, ModelProfileSnapshot, RunEvent } from '@corral/contracts';
+import type { ModelProfileSnapshot, RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Profiler } from 'react';
 import { IntlProvider } from 'use-intl';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import * as agentGraph from '../src/run/agent-graph.ts';
-import { useSteerTarget } from '../src/run/steer-target.ts';
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 beforeAll(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
@@ -21,21 +20,19 @@ beforeAll(() => {
 });
 afterAll(() => vi.restoreAllMocks());
 
-const team = () => researchTeamDraft();
-
 const execution = (
   executionId: string,
   nodeId: string,
   extra: Partial<RunProjection['executions'][string]> = {},
 ): RunProjection['executions'][string] => ({
   executionId,
-  nodeId,
-  taskId: `task_${executionId}`,
+  name: nodeId,
+  taskId: nodeId,
+  purpose: extra.parentExecutionId ? 'inspect' : 'main',
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -56,36 +53,26 @@ const model = (profile: string, modelId: string, provider = 'openai'): ModelProf
 
 const modelPatch = (
   patchId: string,
-  nodeId: string,
+  purpose: 'main' | 'inspect',
   revision: number,
   snapshot: ModelProfileSnapshot,
 ): RunProjection['patches'][string] => ({
   patchId,
-  kind: 'node_future',
-  scope: { nodeId },
+  kind: 'execution_future',
+  scope: { purpose },
   before: {},
   after: { modelProfile: snapshot.profile, modelSnapshot: snapshot },
   controlRevision: revision,
   executionIds: [],
-  iterationIds: [],
 });
 
-function renderCanvas(
-  definition: CorralDefinition,
-  projection: RunProjection,
-  onSelectNode = vi.fn(),
-) {
-  const session = sessionStore({ runId: 'run_canvas', definition, projection });
+function renderCanvas(projection: RunProjection, onSelectNode = vi.fn()) {
+  const session = sessionStore({ runId: 'run_canvas', projection });
   let commits = 0;
   const view = render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <Profiler id="run-canvas" onRender={() => commits++}>
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={onSelectNode}
-        />
+        <RunCanvas session={session} selectedNodeId={null} onSelectNode={onSelectNode} />
       </Profiler>
     </IntlProvider>,
   );
@@ -93,27 +80,106 @@ function renderCanvas(
 }
 
 describe('RunCanvas', () => {
+  it('offers one caller-specific consultation control on map and list, and only draws an actual reply', async () => {
+    const lead = execution('lead', 'author');
+    const worker = execution('worker', 'audit', { parentExecutionId: 'lead' });
+    const p = projectionWith({ executions: { lead, worker }, executionOrder: ['lead', 'worker'] });
+    for (const [index, caller] of [lead, worker, lead, lead].entries()) {
+      const id = `consult_${index}`;
+      const toolCallId = `ask_${index}`;
+      p.executions[id] = execution(id, id, {
+        purpose: 'advisor',
+        parentExecutionId: caller.executionId,
+        status: index === 1 ? 'active' : 'succeeded',
+        consultation: { toolCallId, questionRef: `advice_${id}` },
+      });
+      p.executionOrder.push(id);
+      p.toolCalls[toolCallId] = {
+        toolCallId,
+        executionId: caller.executionId,
+        status: 'requested',
+        name: 'ask_advisor',
+        phase: index === 1 ? 'running' : 'finished',
+        reason: null,
+        resultRef: index === 1 ? null : `result_${id}`,
+      };
+    }
+    const session = sessionStore({ runId: 'run_canvas', projection: p });
+    const canvas = (display: 'map' | 'list') => (
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <RunCanvas
+          session={session}
+          display={display}
+          selectedNodeId={null}
+          onSelectNode={() => {}}
+          renderNodePreview={(_id, { callerId }) => <output>{callerId ?? 'Everyone'}</output>}
+        />
+      </IntlProvider>
+    );
+    const view = render(canvas('map'));
+    expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(3);
+    const advisor = document.querySelector('[data-agent-id="consult_0"] button');
+    expect(advisor).toHaveTextContent('2 callers · 3 replies delivered');
+    expect(advisor).toHaveTextContent('model-a');
+    expect(document.querySelectorAll('[data-advice-question]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-advice-return]')).toHaveLength(1);
+    expect(
+      document.querySelector('[data-advice-question="audit"]')?.classList.contains('flow-dash'),
+    ).toBe(true);
+    expect(
+      document.querySelector('[data-advice-return="author"]')?.classList.contains('flow-dash'),
+    ).toBe(false);
+    const main = screen.getByRole('button', { name: /author.*3 consultations/ });
+    await act(async () => fireEvent.click(main));
+    expect((await screen.findByRole('dialog')).textContent).toContain('author');
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Close quick information' })),
+    );
+    const pending = p.executions.consult_1;
+    const asking = p.toolCalls.ask_1;
+    assert.isDefined(pending);
+    assert.isDefined(asking);
+    await act(async () =>
+      session.setState({
+        projection: {
+          ...p,
+          executions: {
+            ...p.executions,
+            consult_1: { ...pending, status: 'succeeded' },
+          },
+          toolCalls: {
+            ...p.toolCalls,
+            ask_1: { ...asking, phase: 'finished', resultRef: 'result_consult_1' },
+          },
+        },
+      }),
+    );
+    expect(document.querySelectorAll('[data-advice-return]')).toHaveLength(2);
+    expect(screen.getAllByText(messages.Advice.question)).toHaveLength(1);
+    expect(screen.getAllByText(messages.Advice.response)).toHaveLength(1);
+    expect(
+      document.querySelector('[data-advice-question="audit"]')?.classList.contains('flow-dash'),
+    ).toBe(false);
+    view.rerender(canvas('list'));
+    expect(screen.getByRole('button', { name: /author.*3 consultations/ })).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: /audit.*1 consultation/ })),
+    );
+    expect((await screen.findByRole('dialog')).textContent).toContain('audit');
+  });
   it('waits for the initial replay prefix before mounting observed nodes', async () => {
-    const { definition } = team();
     const projection = projectionWith({
       executions: { writer: execution('writer', 'write') },
       executionOrder: ['writer'],
-      nodeExecutions: { write: ['writer'] },
     });
     const session = sessionStore({
       runId: 'run_canvas',
-      definition,
       projection,
       initialLoadSeq: null,
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={() => {}}
-        />
+        <RunCanvas session={session} selectedNodeId={null} onSelectNode={() => {}} />
       </IntlProvider>,
     );
     await act(async () => {});
@@ -126,34 +192,25 @@ describe('RunCanvas', () => {
   });
 
   it('first arranges the complete initial prefix instead of retaining partial replay positions', async () => {
-    const { definition } = team();
     const root = execution('root', 'research', { status: 'active' });
     const helper = execution('helper', 'helper', { parentExecutionId: 'root' });
     const writer = execution('writer', 'write', { parentExecutionId: 'root' });
     const partial = projectionWith({
       executions: { root, helper },
       executionOrder: ['root', 'helper'],
-      nodeExecutions: { research: ['root'], helper: ['helper'] },
     });
     const complete = projectionWith({
       executions: { root, helper, writer },
       executionOrder: ['root', 'helper', 'writer'],
-      nodeExecutions: { research: ['root'], helper: ['helper'], write: ['writer'] },
     });
     const session = sessionStore({
       runId: 'run_canvas',
-      definition,
       projection: partial,
       initialLoadSeq: 3,
     });
     const canvas = (owner: typeof session) => (
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunCanvas
-          session={owner}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={() => {}}
-        />
+        <RunCanvas session={owner} selectedNodeId={null} onSelectNode={() => {}} />
       </IntlProvider>
     );
     const positions = () =>
@@ -168,25 +225,23 @@ describe('RunCanvas', () => {
     const afterReplay = positions();
     expect(Object.keys(afterReplay).sort()).toEqual(['helper', 'research', 'write']);
     view.unmount();
-    render(canvas(sessionStore({ runId: 'run_canvas', definition, projection: complete })));
+    render(canvas(sessionStore({ runId: 'run_canvas', projection: complete })));
     await act(async () => {});
     expect(positions()).toEqual(afterReplay);
   });
 
   it('shows one observed agent with its model and retry count and reports its exact node', async () => {
-    const { definition } = team();
     const onSelectNode = vi.fn();
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
           w1: execution('w1', 'write', {
-            taskId: 'write_task',
+            taskId: 'write',
             status: 'failed',
             modelProfile: 'observed-profile',
           }),
           w2: execution('w2', 'write', {
-            taskId: 'write_task',
+            taskId: 'write',
             attemptNo: 2,
             previousExecutionId: 'w1',
             status: 'active',
@@ -194,16 +249,13 @@ describe('RunCanvas', () => {
           }),
         },
         executionOrder: ['w1', 'w2'],
-        nodeExecutions: { write: ['w1', 'w2'] },
       }),
       onSelectNode,
     );
     await act(async () => {});
     const writer = document.querySelector('[data-agent-id="write"]');
     expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(1);
-    expect(writer?.textContent).toContain(
-      definition.nodes.find((node) => node.id === 'write')?.label,
-    );
+    expect(writer?.textContent).toContain('write');
     expect(writer?.textContent).toContain('observed-profile');
     expect(writer?.textContent).not.toContain('model-a');
     expect(writer?.textContent).toContain('2 executions');
@@ -218,54 +270,39 @@ describe('RunCanvas', () => {
     ).toBe(true);
     const button = writer?.querySelector('button');
     expect(button).toBeTruthy();
-    fireEvent.click(button as Element);
+    fireEvent.click(screen.getByText('observed-profile'));
     expect(onSelectNode).toHaveBeenCalledWith('write', button);
+    fireEvent.click(screen.getByText('write'));
+    expect(onSelectNode).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('group', { name: 'Run graph' })).toBeTruthy();
   });
 
-  it('shows concurrent waiting and failed tasks without drawing definition loop nodes', async () => {
-    const { definition } = team();
+  it('shows concurrent waiting and failed tasks with the same name independently', async () => {
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
-          failed: execution('failed', 'write', { status: 'failed' }),
+          failed: execution('failed', 'failed', { name: 'write', status: 'failed' }),
           waiting: execution('waiting', 'write', { status: 'waiting_message' }),
         },
         executionOrder: ['failed', 'waiting'],
-        nodeExecutions: { write: ['failed', 'waiting'] },
-        iterations: {
-          round: {
-            iterationId: 'round',
-            loopNodeId: 'review_loop',
-            no: 1,
-            criteriaVersionId: 'criteria',
-            parentIterationId: null,
-            outcome: 'revise',
-          },
-        },
-        loopIterations: { review_loop: ['round'] },
       }),
     );
     await act(async () => {});
-    const writer = document.querySelector('[data-agent-id="write"]');
-    expect(writer?.textContent).toContain('Waiting for a reply');
-    expect(writer?.textContent).toContain('Failed: 1');
-    expect(document.querySelector('[data-agent-id="review_loop"]')).toBeNull();
-    expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(1);
+    expect(document.querySelector('[data-agent-id="write"]')?.textContent).toContain(
+      'Waiting for a reply',
+    );
+    expect(document.querySelector('[data-agent-id="failed"]')?.textContent).toContain('Failed');
+    expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(2);
   });
 
   it('breathes an amber halo on an agent awaiting approval and none on a finished one', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
           writer: execution('writer', 'write', { status: 'waiting_approval' }),
           reviewer: execution('reviewer', 'review'),
         },
         executionOrder: ['writer', 'reviewer'],
-        nodeExecutions: { write: ['writer'], review: ['reviewer'] },
       }),
     );
     await act(async () => {});
@@ -278,13 +315,10 @@ describe('RunCanvas', () => {
   });
 
   it('names the model resolved for the observed execution profile', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: { writer: execution('writer', 'write', { modelProfile: 'used-profile' }) },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
         modelProfiles: {
           'used-profile': {
             profile: 'used-profile',
@@ -301,22 +335,19 @@ describe('RunCanvas', () => {
     expect(writer?.textContent).not.toContain('model-a');
   });
 
-  it('uses the latest matching node patch no later than the observed execution revision', async () => {
-    const { definition } = team();
+  it('uses the latest matching purpose patch no later than the observed execution revision', async () => {
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
           writer: execution('writer', 'write', { modelProfile: 'patched', configRevision: 2 }),
         },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
         modelProfiles: { 'model-a': model('model-a', 'initial-model') },
         patches: {
-          future: modelPatch('future', 'write', 3, model('patched', 'future-model')),
-          unrelated: modelPatch('unrelated', 'review', 2, model('patched', 'other-node-model')),
-          latest: modelPatch('latest', 'write', 2, model('patched', 'patched-model')),
-          older: modelPatch('older', 'write', 1, model('patched', 'older-model')),
+          future: modelPatch('future', 'main', 3, model('patched', 'future-model')),
+          unrelated: modelPatch('unrelated', 'inspect', 2, model('patched', 'other-purpose-model')),
+          latest: modelPatch('latest', 'main', 2, model('patched', 'patched-model')),
+          older: modelPatch('older', 'main', 1, model('patched', 'older-model')),
         },
       }),
     );
@@ -324,22 +355,19 @@ describe('RunCanvas', () => {
     const writer = document.querySelector('[data-agent-id="write"]');
     expect(writer?.textContent).toContain('patched-model');
     expect(writer?.textContent).not.toContain('future-model');
-    expect(writer?.textContent).not.toContain('other-node-model');
+    expect(writer?.textContent).not.toContain('other-purpose-model');
   });
 
   it('counts two actual models when one profile was changed between executions', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
           old: execution('old', 'write', { configRevision: 0 }),
           next: execution('next', 'write', { configRevision: 1 }),
         },
         executionOrder: ['old', 'next'],
-        nodeExecutions: { write: ['old', 'next'] },
         modelProfiles: { 'model-a': model('model-a', 'first-model') },
-        patches: { change: modelPatch('change', 'write', 1, model('model-a', 'second-model')) },
+        patches: { change: modelPatch('change', 'main', 1, model('model-a', 'second-model')) },
       }),
     );
     await act(async () => {});
@@ -349,16 +377,13 @@ describe('RunCanvas', () => {
   });
 
   it('deduplicates profiles resolved to the same provider and actual model', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
           a: execution('a', 'write', { modelProfile: 'profile-a' }),
           b: execution('b', 'write', { modelProfile: 'profile-b' }),
         },
         executionOrder: ['a', 'b'],
-        nodeExecutions: { write: ['a', 'b'] },
         modelProfiles: {
           'profile-a': model('profile-a', 'same-model'),
           'profile-b': model('profile-b', 'same-model'),
@@ -372,17 +397,14 @@ describe('RunCanvas', () => {
   });
 
   it('uses a model call revision when resolving its observed profile', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: {
           writer: execution('writer', 'write', { configRevision: 0, modelCallIds: ['call'] }),
         },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
         modelProfiles: { 'model-a': model('model-a', 'before-model') },
-        patches: { change: modelPatch('change', 'write', 1, model('model-a', 'called-model')) },
+        patches: { change: modelPatch('change', 'main', 1, model('model-a', 'called-model')) },
         modelCalls: {
           call: {
             modelCallId: 'call',
@@ -407,13 +429,10 @@ describe('RunCanvas', () => {
   });
 
   it('uses the OpenAI mark for an observed openai-codex provider', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: { writer: execution('writer', 'write') },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
         modelProfiles: { 'model-a': model('model-a', 'recorded-model', 'openai-codex') },
       }),
     );
@@ -422,63 +441,58 @@ describe('RunCanvas', () => {
     expect(button?.querySelector('svg[viewBox="0 0 24 24"]')).not.toBeNull();
   });
 
-  it('shows a recorded question target as requested even before that agent has an execution', async () => {
-    const { definition } = team();
-    renderCanvas(
-      definition,
-      projectionWith({
-        executions: { writer: execution('writer', 'write', { status: 'waiting_message' }) },
-        executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
-        questions: {
-          question: {
-            questionId: 'question',
-            taskId: 'answer_task',
-            senderExecutionId: 'writer',
-            targetNodeId: 'respond',
-            targetRoleId: 'responder',
-            body: 'Private question body',
-            artifactRefs: [],
-            deadline: '2026-11-07T00:00:00.000Z',
-            status: 'open',
-            answer: null,
-          },
+  it('draws a question only when its target execution is recorded', async () => {
+    const question = {
+      questionId: 'q',
+      taskId: 'respond',
+      senderExecutionId: 'writer',
+      targetExecutionId: 'responder',
+      body: 'Private',
+      artifactRefs: [],
+      deadline: '2026-11-07T00:00:00.000Z',
+      status: 'open' as const,
+      answer: null,
+    };
+    const writer = execution('writer', 'write', { status: 'waiting_message' });
+    const projection = projectionWith({
+      executions: { writer },
+      executionOrder: ['writer'],
+      questions: { q: question },
+    });
+    const { session } = renderCanvas(projection);
+    await act(async () => {});
+    expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-relation]')).toHaveLength(0);
+    const responder = execution('responder', 'respond', {
+      parentExecutionId: 'writer',
+      purpose: 'reply',
+      status: 'queued',
+    });
+    await act(async () =>
+      session.setState({
+        projection: {
+          ...projection,
+          executions: { writer, responder },
+          executionOrder: ['writer', 'responder'],
         },
       }),
     );
-    await act(async () => {});
-    expect(
-      [...document.querySelectorAll('[data-agent-id]')]
-        .map((node) => node.getAttribute('data-agent-id'))
-        .sort(),
-    ).toEqual(['respond', 'write']);
-    const target = document.querySelector('[data-agent-id="respond"]');
-    expect(target?.textContent).toMatch(/requested/i);
-    expect(target?.textContent).not.toContain('model-a');
-    const senderButton = document.querySelector('[data-agent-id="write"] button');
-    const targetButton = target?.querySelector('button');
-    const from = definition.nodes.find((node) => node.id === 'write')?.label;
-    const to = definition.nodes.find((node) => node.id === 'respond')?.label;
-    expect(senderButton).toHaveAccessibleDescription(`${from} → ${to}: Question 1`);
-    expect(targetButton).toHaveAccessibleDescription(`${from} → ${to}: Question 1`);
-    expect(['active', 'model', 'tool']).not.toContain(
-      target?.querySelector('[data-run-status]')?.getAttribute('data-run-status'),
+    expect(document.querySelector('[data-agent-id="respond"] [data-run-status]')).toHaveAttribute(
+      'data-run-status',
+      'queued',
     );
-    expect(screen.queryByText('Private question body')).toBeNull();
+    expect(document.querySelector('[data-source="write"][data-target="respond"]')).toBeTruthy();
   });
 
   it('says whether a waiting agent waits for an answer or an approval', async () => {
-    const { definition } = team();
     const waiting = (executionId: string, nodeId: string) =>
       execution(executionId, nodeId, { status: 'waiting_approval' });
     const session = sessionStore({
       runId: 'run_canvas',
-      definition,
       projection: projectionWith({
         status: 'awaiting_user',
         executions: { asker: waiting('asker', 'write'), tool: waiting('tool', 'research') },
         executionOrder: ['asker', 'tool'],
-        nodeExecutions: { write: ['asker'], research: ['tool'] },
         approvals: {
           approval_tool: {
             approvalId: 'approval_tool',
@@ -521,12 +535,7 @@ describe('RunCanvas', () => {
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={() => {}}
-        />
+        <RunCanvas session={session} selectedNodeId={null} onSelectNode={() => {}} />
       </IntlProvider>,
     );
     await act(async () => {});
@@ -538,22 +547,18 @@ describe('RunCanvas', () => {
     expect(label('research')).not.toContain(messages.Canvas.nodeStatus.waiting);
   });
 
-  it('shows an empty state instead of a definition graph when no agent work was observed', async () => {
-    const { definition } = team();
-    renderCanvas(definition, projectionWith({}));
+  it('shows an empty state when no agent work was observed', async () => {
+    renderCanvas(projectionWith({}));
     await act(async () => {});
     expect(document.querySelectorAll('[data-agent-id]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-relation]')).toHaveLength(0);
   });
 
   it('is read-only: nodes cannot be dragged and ports cannot be connected', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: { writer: execution('writer', 'write') },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
       }),
     );
     await act(async () => {});
@@ -564,25 +569,21 @@ describe('RunCanvas', () => {
   });
 
   it('draws the kit stage: centre-to-centre edges, elbows from the lead, parallel opposite lines', async () => {
-    const { definition } = team();
     const root = execution('root', 'research');
     const helper = execution('helper', 'helper', { parentExecutionId: 'root' });
     const writer = execution('writer', 'write', { parentExecutionId: 'root' });
     renderCanvas(
-      definition,
       projectionWith({
         status: 'succeeded',
         executions: { root, helper, writer },
         executionOrder: ['root', 'helper', 'writer'],
-        nodeExecutions: { research: ['root'], helper: ['helper'], write: ['writer'] },
         questions: {
           q: {
             questionId: 'q',
             taskId: 'task_answer',
             senderExecutionId: 'helper',
             targetExecutionId: 'writer',
-            targetNodeId: 'write',
-            targetRoleId: 'writer',
+
             body: 'Private',
             artifactRefs: [],
             deadline: '2026-11-07T00:00:00.000Z',
@@ -624,16 +625,14 @@ describe('RunCanvas', () => {
   });
 
   it("leaves the mark of a relation between an agent's own executions where its loop turns", async () => {
-    const { definition } = team();
     const live = projectionWith({
       executions: {
         writer: execution('writer', 'write'),
         again: execution('again', 'write', { parentExecutionId: 'writer' }),
       },
       executionOrder: ['writer', 'again'],
-      nodeExecutions: { write: ['writer', 'again'] },
     });
-    renderCanvas(definition, live);
+    renderCanvas(live);
     await act(async () => {});
     const loop = document.querySelector(
       'path[data-relation][data-source="write"][data-target="write"]',
@@ -643,15 +642,25 @@ describe('RunCanvas', () => {
       loop?.parentElement?.querySelector('[data-direction-marker]')?.getAttribute('transform') ??
         '',
     );
-    const centre = /translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/.exec(
-      document.querySelector<HTMLElement>('[data-agent-id="write"]')?.style.transform ?? '',
+    const curve =
+      loop
+        ?.getAttribute('d')
+        ?.match(/-?[\d.]+/g)
+        ?.map(Number) ?? [];
+    expect(curve).toHaveLength(8);
+    const midpoint = (axis: 0 | 1) =>
+      curve.reduce((sum, value, index) => {
+        if (index % 2 !== axis) return sum;
+        const weight = index < 2 || index >= 6 ? 1 : 3;
+        return sum + (value * weight) / 8;
+      }, 0);
+    expect(midpoint(1)).toBeLessThan(Number(curve[1]));
+    expect(Math.hypot(Number(at?.[1]) - midpoint(0), Number(at?.[2]) - midpoint(1))).toBeLessThan(
+      1,
     );
-    const turn = { x: Number(centre?.[1]) + 46, y: Number(centre?.[2] ?? 0) - 58 };
-    expect(Math.hypot(Number(at?.[1]) - turn.x, Number(at?.[2]) - turn.y)).toBeLessThan(6);
   });
 
-  it('colours work in progress, slowly greys finished relations and never flows a failure', async () => {
-    const { definition } = team();
+  it('colours work in progress and stops moving finished or failed relations', async () => {
     const root = execution('root', 'research', { status: 'active' });
     const helper = execution('helper', 'helper', { parentExecutionId: 'root', status: 'active' });
     const writer = execution('writer', 'write', { parentExecutionId: 'root' });
@@ -661,10 +670,9 @@ describe('RunCanvas', () => {
     });
     const question = {
       questionId: 'q',
-      taskId: 'task_answer',
+      taskId: 'respond',
       senderExecutionId: 'writer',
-      targetNodeId: 'respond',
-      targetRoleId: 'responder',
+      targetExecutionId: 'responder',
       body: 'Private',
       artifactRefs: [],
       deadline: '2026-11-07T00:00:00.000Z',
@@ -672,14 +680,17 @@ describe('RunCanvas', () => {
       answer: null,
     };
     const live = projectionWith({
-      executions: { root, helper, writer, reviewer },
-      executionOrder: ['root', 'helper', 'writer', 'reviewer'],
-      nodeExecutions: {
-        research: ['root'],
-        helper: ['helper'],
-        write: ['writer'],
-        review: ['reviewer'],
+      executions: {
+        root,
+        helper,
+        writer,
+        reviewer,
+        responder: execution('responder', 'respond', {
+          parentExecutionId: 'writer',
+          purpose: 'reply',
+        }),
       },
+      executionOrder: ['root', 'helper', 'writer', 'reviewer', 'responder'],
       questions: { q: question },
       artifacts: {
         notes: {
@@ -717,7 +728,7 @@ describe('RunCanvas', () => {
         },
       },
     });
-    const harness = renderCanvas(definition, live);
+    const harness = renderCanvas(live);
     await act(async () => {});
     const path = (source: string, target: string) =>
       document.querySelector(
@@ -734,9 +745,8 @@ describe('RunCanvas', () => {
     expect(path('write', 'research')?.getAttribute('stroke')).toBe('var(--success)');
     expect(path('write', 'respond')?.getAttribute('stroke')).toBe('var(--warning)');
     expect(path('research', 'review')?.getAttribute('stroke')).toBe('var(--destructive)');
-    // Every relation except a failure flows from sender to receiver; finished ones slowly.
-    expect(document.querySelectorAll('path.flow-dash:not(.flow-dash-slow)')).toHaveLength(3);
-    expect(path('research', 'write')?.classList.contains('flow-dash-slow')).toBe(true);
+    expect(document.querySelectorAll('path.flow-dash')).toHaveLength(3);
+    expect(path('research', 'write')?.classList.contains('flow-dash')).toBe(false);
     expect(path('research', 'review')?.classList.contains('flow-dash')).toBe(false);
     // Reduced motion stops the flow, so each line also carries a direction mark.
     expect(document.querySelectorAll('[data-direction-marker]')).toHaveLength(
@@ -760,7 +770,7 @@ describe('RunCanvas', () => {
     await act(async () =>
       harness.session.setState({ projection: { ...live, status: 'cancelled' } }),
     );
-    expect(document.querySelectorAll('path.flow-dash:not(.flow-dash-slow)')).toHaveLength(0);
+    expect(document.querySelectorAll('path.flow-dash')).toHaveLength(0);
     expect(state('research', 'helper')).toBe('settled');
     expect(state('research', 'review')).toBe('failed');
     expect(legend()).toEqual(['Failed', 'Completed']);
@@ -779,23 +789,16 @@ describe('RunCanvas', () => {
   });
 
   it('labels the selected agent relations with kind, count and direction', async () => {
-    const { definition } = team();
     const root = execution('root', 'research');
     const helper = execution('helper', 'helper', { parentExecutionId: 'root' });
     const projection = projectionWith({
       executions: { root, helper },
       executionOrder: ['root', 'helper'],
-      nodeExecutions: { research: ['root'], helper: ['helper'] },
     });
-    const session = sessionStore({ runId: 'run_canvas', definition, projection });
+    const session = sessionStore({ runId: 'run_canvas', projection });
     const canvas = (selectedNodeId: string | null) => (
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={selectedNodeId}
-          onSelectNode={() => {}}
-        />
+        <RunCanvas session={session} selectedNodeId={selectedNodeId} onSelectNode={() => {}} />
       </IntlProvider>
     );
     const view = render(canvas(null));
@@ -808,13 +811,10 @@ describe('RunCanvas', () => {
   });
 
   it('pans and zooms the stage without moving agents, and fits only on request', async () => {
-    const { definition } = team();
     renderCanvas(
-      definition,
       projectionWith({
         executions: { writer: execution('writer', 'write') },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
       }),
     );
     await act(async () => {});
@@ -841,13 +841,10 @@ describe('RunCanvas', () => {
   });
 
   it('run updates that leave node statuses alone do not re-render it', async () => {
-    const { definition } = team();
     const harness = renderCanvas(
-      definition,
       projectionWith({
         executions: { writer: execution('writer', 'write') },
         executionOrder: ['writer'],
-        nodeExecutions: { write: ['writer'] },
       }),
     );
     await act(async () => {});
@@ -867,13 +864,10 @@ describe('RunCanvas', () => {
   it('does not rebuild relationships for streams alone, but updates them for a changed projection', async () => {
     const build = vi.spyOn(agentGraph, 'buildRunAgentGraph');
     try {
-      const { definition } = team();
       const harness = renderCanvas(
-        definition,
         projectionWith({
           executions: { writer: execution('writer', 'write') },
           executionOrder: ['writer'],
-          nodeExecutions: { write: ['writer'] },
         }),
       );
       await act(async () => {});
@@ -905,24 +899,16 @@ describe('RunCanvas', () => {
         'active',
       );
       build.mockClear();
-      const renamed: CorralDefinition = {
-        ...definition,
-        nodes: definition.nodes.map((node) =>
-          node.id === 'write' ? { ...node, label: 'Renamed writer' } : node,
-        ),
-      };
-      harness.view.rerender(
-        <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <Profiler id="run-canvas" onRender={() => {}}>
-            <RunCanvas
-              session={harness.session}
-              definition={renamed}
-              selectedNodeId={null}
-              onSelectNode={() => {}}
-            />
-          </Profiler>
-        </IntlProvider>,
-      );
+      await act(async () => {
+        const projection = harness.session.getState().projection;
+        if (!projection?.executions.writer) throw new Error('writer missing');
+        harness.session.setState({
+          projection: {
+            ...projection,
+            executions: { writer: { ...projection.executions.writer, name: 'Renamed writer' } },
+          },
+        });
+      });
       expect(build.mock.calls.length).toBeGreaterThan(0);
       expect(document.querySelector('[data-agent-id="write"]')?.textContent).toContain(
         'Renamed writer',
@@ -930,27 +916,5 @@ describe('RunCanvas', () => {
     } finally {
       build.mockRestore();
     }
-  });
-});
-
-describe('steer target', () => {
-  it('an execution the run does not have is not replaced by another one', () => {
-    const session = sessionStore({
-      runId: 'run_target',
-      projection: projectionWith({
-        executions: { w1: execution('w1', 'write', { status: 'active' }) },
-        executionOrder: ['w1'],
-      }),
-    });
-    // The target is named in the screen language (a conversation's Advisor by its one word).
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        {children}
-      </IntlProvider>
-    );
-    const missing = renderHook(() => useSteerTarget(session, 'exec_9999'), { wrapper });
-    expect(missing.result.current).toBeNull();
-    const fallback = renderHook(() => useSteerTarget(session, null), { wrapper });
-    expect(fallback.result.current?.executionId).toBe('w1');
   });
 });

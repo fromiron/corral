@@ -48,7 +48,7 @@ import { rankCommands } from './commands.ts';
 import { newConversationTarget } from './compareEntry.ts';
 import { rememberDemoOrigin } from './demo/navigation.ts';
 import { desktop } from './desktop.tsx';
-import { currentProject, libraryProject, projectName } from './projects.ts';
+import { currentProject, projectName } from './projects.ts';
 import { useServices } from './services.tsx';
 import {
   bindingError,
@@ -68,7 +68,6 @@ import {
   shortcutKeys,
   shortcutLabel,
 } from './shortcuts.ts';
-import { WORKSPACE_TEMPLATES } from './templates.ts';
 import { ANNOTATE_SHORTCUT } from './workbench/browser/annotate.tsx';
 import { holdPages } from './workbench/browser/overlap.ts';
 import { returnFocusToPage } from './workbench/browser/pageFocus.ts';
@@ -466,17 +465,10 @@ export function Palette({
   const format = useFormatter();
   const navigate = useNavigate();
   const services = useServices();
-  const location = useRouterState({ select: (state) => state.location });
   const [query, setQuery] = useState(initialQuery);
   // Inside a project, session search starts there; anywhere else it starts on all projects.
   const here = projectId ?? currentProject();
   const hereProject = projects.find((project) => project.projectId === here);
-  const inLibrary = location.pathname.startsWith('/library/');
-  const crewProject = inLibrary
-    ? libraryProject(projects, location.search.project, currentProject())
-    : hereProject;
-  const crewTarget = crewProject?.projectId ?? here;
-  const canCreateCrew = !crewProject?.archivedAt && (!inLibrary || Boolean(crewProject));
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
   const searchAll = scope === 'all' || !hereProject;
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -500,18 +492,17 @@ export function Palette({
       () => {},
     );
     void Promise.all([
-      services.repository.list(),
       services.transport.listRuns(),
       services.repository.listProjects(),
       services.repository.listSessions(currentProject()),
     ]).then(
-      async ([corrals, runs, allProjects, projectSessions]) => {
+      async ([runs, allProjects, projectSessions]) => {
         const shownRuns = runs.slice(0, 20);
         const identities = await loadRunIdentities(
           shownRuns,
           runs,
           projectSessions,
-          (id) => services.transport.getRunDefinition(id),
+          (id) => services.transport.getRunSnapshot(id),
           false,
         );
         if (!live) return;
@@ -530,16 +521,6 @@ export function Palette({
                   navigate({ to: '/projects/$projectId', params: { projectId: p.projectId } }),
               }),
             ),
-          ...corrals.map(
-            (c): AppCommand => ({
-              id: `corral:${c.corralId}`,
-              title: t('openCorral', { name: c.name }),
-              group: t('groups.corrals'),
-              keywords: ['crew', '크루'],
-              run: () =>
-                navigate({ to: '/corrals/$corralId/edit', params: { corralId: c.corralId } }),
-            }),
-          ),
           ...shownRuns.map(
             (r): AppCommand => ({
               id: `run:${r.runId}`,
@@ -601,20 +582,6 @@ export function Palette({
 
   const commands = useMemo<AppCommand[]>(() => {
     if (mode === 'sessions') return sessionCommands;
-    const fromTemplate = WORKSPACE_TEMPLATES.map(
-      (id): AppCommand => ({
-        id: `template:${id}`,
-        title:
-          id === 'blank' ? t('newBlank') : t('newFromTemplate', { name: t(`templates.${id}`) }),
-        group: t('groups.create'),
-        run: () =>
-          navigate({
-            to: '/corrals/new/edit',
-            search:
-              id === 'blank' ? { project: crewTarget } : { project: crewTarget, template: id },
-          }),
-      }),
-    );
     const meeting: AppCommand[] = hereProject
       ? [
           {
@@ -626,14 +593,6 @@ export function Palette({
           },
         ]
       : [];
-    const draftTeam: AppCommand = {
-      id: 'create:team-draft',
-      title: t('draftTeam'),
-      group: t('groups.create'),
-      keywords: ['goal', 'team', 'draft', '목표', '팀', '초안'],
-      run: () =>
-        navigate({ to: '/corrals/new/edit', search: { project: crewTarget, assistant: 1 } }),
-    };
     const go: AppCommand[] = [
       {
         id: 'go:inbox',
@@ -662,12 +621,12 @@ export function Palette({
         id: 'go:library',
         title: t('library'),
         group: t('groups.go'),
-        keywords: ['teams', 'templates', 'resources', '팀'],
-        run: () => navigate({ to: '/library/teams' }),
+        keywords: ['skills', 'resources', '스킬', '리소스'],
+        run: () => navigate({ to: '/library/skills' }),
       },
       {
-        id: 'go:corrals',
-        title: t('goCorrals'),
+        id: 'go:workspace',
+        title: t('goWorkspace'),
         group: t('groups.go'),
         run: () => navigate({ to: '/' }),
       },
@@ -686,13 +645,6 @@ export function Palette({
           if (services.mode === 'server') rememberDemoOrigin();
           window.location.assign('/demo');
         },
-      },
-      {
-        id: 'go:replay',
-        title: t('goReplay'),
-        group: t('groups.go'),
-        keywords: ['replay', 'archive', 'record', '리플레이', '기록'],
-        run: () => navigate({ to: '/replay' }),
       },
       ...(services.mode === 'server'
         ? [
@@ -713,7 +665,6 @@ export function Palette({
       ...dynamic,
       ...go,
       ...meeting,
-      ...(canCreateCrew ? [draftTeam, ...fromTemplate] : []),
       ...(help ? [{ ...help, run: onHelp }] : []),
     ];
   }, [
@@ -721,8 +672,6 @@ export function Palette({
     sessionCommands,
     here,
     hereProject,
-    canCreateCrew,
-    crewTarget,
     dynamic,
     pullRequestsIn,
     registered,
@@ -1055,19 +1004,8 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
     { id: 'session', rows: commands(true) },
     {
       id: 'composer',
-      rows: local([
-        'send',
-        'interrupt',
-        'joinRun',
-        'queueNext',
-        'newline',
-        'recall',
-        'mention',
-        'slash',
-        'stash',
-      ]),
+      rows: local(['send', 'queueNext', 'newline', 'recall', 'mention', 'slash', 'stash']),
     },
-    { id: 'editor', rows: local(['save', 'undo', 'redo']) },
   ] as const;
   return (
     <div className="flex flex-col gap-5">

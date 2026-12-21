@@ -10,8 +10,7 @@ import {
 import type { Db } from '@corral/storage-sqlite';
 
 export type PrCommandResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; code: ErrorCode; reason: string; message: string };
+  { ok: true; value: T } | { ok: false; code: ErrorCode; reason: string; message: string };
 export const prFailure = (
   code: ErrorCode,
   reason: string,

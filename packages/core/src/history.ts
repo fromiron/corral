@@ -3,19 +3,19 @@ import { PublicArchive, publicTimeline } from './public-history.ts';
 export { publicProof, publicRunAt } from './public-history.ts';
 
 import {
-  AutoRoute,
+  AgentConfig,
   BinaryArtifact,
   BranchedFrom,
   ContentHash,
   ContinuedConversation,
   ConversationTurn,
-  CorralDefinition,
   EffectiveHarnessSnapshot,
+  HarnessBindingRef,
   Identifier,
   ImageGenerationProfile,
-  ImageInput,
   MeetingHandoffOrigin,
   MeetingRunOrigin,
+  ModelChoice,
   ModelProfileSnapshot,
   PermissionMode,
   PermissionModeSource,
@@ -25,18 +25,18 @@ import {
   RecoveryOf,
   ResumedFrom,
   RunEvent,
+  RunInput,
+  RunLimits,
   RunReferences,
-  RuntimeCheckpointManifest,
-  RuntimeCheckpointState,
-  SessionConversation,
+  SkillRef,
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { z } from 'zod';
 import { canReadArtifactBody } from './artifact-retention.ts';
 import { canonicalJson } from './canonical-json.ts';
-import { checkpointReferences, decodeContextCheckpoint } from './context-checkpoint.ts';
-import { definitionHash } from './definition-hash.ts';
+import { checkpointReferences } from './context-checkpoint.ts';
+import { specHash } from './definition-hash.ts';
 import { applyEvent, emptyProjection } from './projection.ts';
 import type { RunStore } from './store/run-store.ts';
 
@@ -44,9 +44,11 @@ import type { RunStore } from './store/run-store.ts';
 export const SESSION_CONVERSATION = 'session_conversation';
 
 const Snapshot = z.strictObject({
-  sharedOutriderNodeIds: z.array(Identifier).optional(),
-  artifactReviewNodeIds: z.array(Identifier).optional(),
-  requiredReviewSources: z.record(Identifier, z.array(Identifier)).optional(),
+  invokedSkill: SkillRef.extend({ name: z.string() }).optional(),
+  externalPolicy: HarnessBindingRef.optional(),
+  externalMcpSelections: z
+    .record(Identifier, EffectiveHarnessSnapshot.shape.projectTools.unwrap())
+    .optional(),
   meeting: MeetingRunOrigin.optional(),
   meetingHandoff: MeetingHandoffOrigin.optional(),
   aside: z.literal(true).optional(),
@@ -63,16 +65,18 @@ const Snapshot = z.strictObject({
   requestReferences: RunReferences.optional(),
   continuationTarget: ProviderContinuationTarget.optional(),
   providerHandoff: ProviderHandoffMetadata.optional(),
-  definition: CorralDefinition,
-  definitionHash: z.string().regex(/^[0-9a-f]{64}$/),
-  source: z
-    .strictObject({ corralId: Identifier, definitionRevision: z.int().positive() })
-    .nullable(),
+  requestId: Identifier,
+  round: z.int().positive(),
+  main: AgentConfig,
+  advisor: AgentConfig.optional(),
+  reviewer: ModelChoice.optional(),
+  input: RunInput,
+  limits: RunLimits,
+  specHash: ContentHash,
   criteriaVersionId: Identifier,
   mode: z.enum(['mock', 'live']),
   models: z.record(Identifier, ModelProfileSnapshot),
   harnesses: z.record(Identifier, EffectiveHarnessSnapshot).optional(),
-  autoRoute: AutoRoute.optional(),
   startedAt: z.iso.datetime(),
 });
 const PrivateArchive = z.strictObject({
@@ -89,7 +93,7 @@ const PrivateArchive = z.strictObject({
     )
     .optional(),
   format: z.literal('corral-history'),
-  formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  formatVersion: z.literal(3),
   unavailableBodyRefs: z.array(Identifier).optional(),
   conversationTurn: ConversationTurn.extend({
     artifactVersionId: Identifier.nullable(),
@@ -146,7 +150,7 @@ export function exportRunArchive(
       };
     }
     const versionIds = new Set([
-      ...(run.snapshot.definition.input.images ?? []).map((image) => image.imageId),
+      ...(run.snapshot.input.images ?? []).map((image) => image.imageId),
       ...(run.snapshot.resumedFrom ? [run.snapshot.resumedFrom.contextRef] : []),
       ...(run.snapshot.branchedFrom?.contextRef ? [run.snapshot.branchedFrom.contextRef] : []),
       ...(run.snapshot.meeting?.contextSource ? ['meeting_context'] : []),
@@ -221,27 +225,9 @@ export function exportRunArchive(
 export class RetiredArchiveFormat extends Error {
   readonly code = 'ARCHIVE_FORMAT_RETIRED';
   constructor() {
-    super('This private history format no longer carries readable permission evidence');
+    super('This private history archive uses an unsupported version');
   }
 }
-
-const retiredMode = PermissionMode.exclude(['legacy']).optional();
-const retiredHeader = z.object({
-  format: z.literal('corral-history'),
-  visibility: z.literal('private'),
-  snapshot: z.object({
-    permissionMode: retiredMode,
-    permissionModeSource: z.undefined().optional(),
-  }),
-  events: z.array(z.unknown()).min(1),
-});
-const retiredStart = z.object({
-  type: z.literal('run.started'),
-  payload: z.object({
-    permissionMode: retiredMode,
-    permissionModeSource: z.undefined().optional(),
-  }),
-});
 
 export function openRunArchive(input: unknown) {
   if (
@@ -249,15 +235,14 @@ export function openRunArchive(input: unknown) {
     typeof input === 'object' &&
     'formatVersion' in input &&
     'visibility' in input &&
-    !(input.visibility === 'private' ? [1, 2, 3] : [1]).includes(Number(input.formatVersion))
+    !(input.visibility === 'private' ? [3] : [1]).includes(Number(input.formatVersion))
   ) {
+    if (input.visibility === 'private' && [1, 2].includes(Number(input.formatVersion)))
+      throw new RetiredArchiveFormat();
     throw new Error(
       `Unsupported archive format version ${typeof input.formatVersion === 'number' ? input.formatVersion : '(invalid)'}`,
     );
   }
-  const old = retiredHeader.safeParse(input);
-  if (old.success && retiredStart.safeParse(old.data.events[0]).success)
-    throw new RetiredArchiveFormat();
   const archive = Archive.parse(input);
   for (const [index, event] of archive.events.entries()) {
     if (event.runSeq !== index + 1) throw new Error('archive event sequence is incomplete');
@@ -276,17 +261,16 @@ export function openRunArchive(input: unknown) {
     }
     return freeze(archive);
   }
-  if (archive.formatVersion === 1 && Object.keys(archive.media ?? {}).length)
-    throw new Error('generated media requires archive format version 2');
   const first = archive.events[0];
   if (first?.type !== 'run.started') throw new Error('archive has no run start');
   if (archive.lastSeq !== archive.events.length)
     throw new Error('archive event sequence is incomplete');
   const snapshot = archive.snapshot;
   if (
-    definitionHash(snapshot.definition) !== snapshot.definitionHash ||
-    first.payload.definitionHash !== snapshot.definitionHash ||
-    first.payload.corralId !== snapshot.definition.id ||
+    specHash(snapshot) !== snapshot.specHash ||
+    first.payload.specHash !== snapshot.specHash ||
+    first.payload.requestId !== snapshot.requestId ||
+    first.payload.round !== snapshot.round ||
     first.payload.mode !== snapshot.mode ||
     first.payload.permissionMode !== snapshot.permissionMode ||
     first.payload.permissionModeSource !== snapshot.permissionModeSource ||
@@ -295,7 +279,6 @@ export function openRunArchive(input: unknown) {
     canonicalJson(first.payload.checks ?? null) !== canonicalJson(snapshot.checks ?? null) ||
     canonicalJson(first.payload.imageProfiles ?? null) !==
       canonicalJson(snapshot.imageProfiles ?? null) ||
-    canonicalJson(first.payload.autoRoute ?? null) !== canonicalJson(snapshot.autoRoute ?? null) ||
     canonicalJson(first.payload.meeting ?? null) !== canonicalJson(snapshot.meeting ?? null) ||
     Boolean(first.payload.aside) !== Boolean(snapshot.aside) ||
     canonicalJson(first.payload.branchedFrom ?? null) !==
@@ -317,11 +300,10 @@ export function openRunArchive(input: unknown) {
         Object.values(snapshot.models).toSorted((a, b) => a.profile.localeCompare(b.profile)),
       ) ||
     Date.parse(first.recordedAt) < Date.parse(snapshot.startedAt) ||
-    first.payload.inputHash !==
-      bytesToHex(sha256(utf8ToBytes(canonicalJson(snapshot.definition.input))))
+    first.payload.inputHash !== bytesToHex(sha256(utf8ToBytes(canonicalJson(snapshot.input))))
   )
     throw new Error('archive snapshot does not match its run start');
-  if (archive.formatVersion === 3) {
+  {
     const projection = archive.events.reduce((projection, event) => {
       if (event.runId !== archive.runId) throw new Error('archive contains a different run');
       return applyEvent(projection, event);
@@ -330,7 +312,7 @@ export function openRunArchive(input: unknown) {
       snapshot.criteriaVersionId,
       ...Object.keys(projection.artifacts),
       ...recordReferences(archive.events),
-      ...(snapshot.definition.input.images ?? []).map((image) => image.imageId),
+      ...(snapshot.input.images ?? []).map((image) => image.imageId),
       ...(snapshot.conversation ? [SESSION_CONVERSATION] : []),
       ...(snapshot.resumedFrom ? [snapshot.resumedFrom.contextRef] : []),
       ...(snapshot.branchedFrom?.contextRef ? [snapshot.branchedFrom.contextRef] : []),
@@ -386,109 +368,6 @@ export function openRunArchive(input: unknown) {
       throw new Error('archive conversation turn changed');
     return freeze({ ...archive, projection });
   }
-  if (
-    archive.artifacts[snapshot.criteriaVersionId] !== snapshot.definition.input.criteria.join('\n')
-  )
-    throw new Error('archive initial criteria are inconsistent');
-  for (const id of recordReferences(archive.events)) {
-    if (!(id in archive.artifacts)) throw new Error('archive is missing a criteria version');
-  }
-  if (snapshot.resumedFrom)
-    RuntimeCheckpointState.parse(
-      JSON.parse(archive.artifacts[snapshot.resumedFrom.contextRef] ?? 'null'),
-    );
-  if (snapshot.conversation) {
-    const copied = SessionConversation.safeParse(
-      JSON.parse(archive.artifacts[SESSION_CONVERSATION] ?? 'null'),
-    );
-    if (
-      !copied.success ||
-      bytesToHex(sha256(utf8ToBytes(canonicalJson(copied.data)))) !==
-        snapshot.conversation.contextHash
-    )
-      throw new Error('archive session conversation changed');
-  }
-  if (snapshot.meeting?.contextSource) {
-    const state = RuntimeCheckpointState.parse(
-      JSON.parse(archive.artifacts.meeting_context ?? 'null'),
-    );
-    if (
-      bytesToHex(sha256(utf8ToBytes(canonicalJson(state)))) !==
-      snapshot.meeting.contextSource.contextHash
-    )
-      throw new Error('meeting context changed');
-  }
-  if (snapshot.branchedFrom?.contextRef) {
-    const state = RuntimeCheckpointState.parse(
-      JSON.parse(archive.artifacts[snapshot.branchedFrom.contextRef] ?? 'null'),
-    );
-    if (bytesToHex(sha256(utf8ToBytes(canonicalJson(state)))) !== snapshot.branchedFrom.contextHash)
-      throw new Error('branch context changed');
-  }
-  for (const reference of snapshot.definition.input.images ?? []) {
-    const image = ImageInput.parse(JSON.parse(archive.artifacts[reference.imageId] ?? 'null'));
-    const { data: _data, ...metadata } = image;
-    if (canonicalJson(metadata) !== canonicalJson(reference))
-      throw new Error('archive image identity changed');
-  }
-  for (const [id, text] of Object.entries(archive.artifacts)) {
-    if (archive.bodyHashes[id] !== bytesToHex(sha256(utf8ToBytes(text))))
-      throw new Error('archive body hash does not match');
-  }
-  if (Object.keys(archive.bodyHashes).length !== Object.keys(archive.artifacts).length)
-    throw new Error('archive body manifest is incomplete');
-  let projection = emptyProjection(archive.runId);
-  for (const event of archive.events) {
-    if (event.type === 'runtime.checkpoint_created') {
-      const manifest = RuntimeCheckpointManifest.parse(
-        JSON.parse(archive.artifacts[event.payload.manifestRef] ?? 'null'),
-      );
-      const storedState = JSON.parse(archive.artifacts[event.payload.contextRef] ?? 'null');
-      decodeContextCheckpoint(storedState, (id) => archive.artifacts[id] ?? null);
-      if (
-        manifest.runId !== archive.runId ||
-        manifest.checkpointId !== event.payload.checkpointId ||
-        manifest.contextRef !== event.payload.contextRef ||
-        bytesToHex(sha256(utf8ToBytes(canonicalJson(manifest)))) !== event.payload.manifestHash ||
-        bytesToHex(sha256(utf8ToBytes(canonicalJson(storedState)))) !== manifest.contextHash
-      )
-        throw new Error('archive runtime checkpoint changed');
-    }
-    if (event.runId !== archive.runId) throw new Error('archive contains a different run');
-    if (event.type === 'patch.committed' && event.payload.kind === 'criteria') {
-      const { criteriaVersionId, criteria } = event.payload.after;
-      if (
-        typeof criteriaVersionId !== 'string' ||
-        !Array.isArray(criteria) ||
-        !criteria.every((item) => typeof item === 'string') ||
-        archive.artifacts[criteriaVersionId] !== criteria.join('\n')
-      )
-        throw new Error('archive patched criteria are inconsistent');
-    }
-    projection = applyEvent(projection, event);
-  }
-  for (const id of Object.keys(projection.artifacts)) {
-    const text = archive.artifacts[id];
-    const artifact = projection.artifacts[id];
-    if (text === undefined || !artifact) throw new Error('archive is missing an artifact body');
-    const bytes = utf8ToBytes(text);
-    if (bytes.length !== artifact.byteLength || bytesToHex(sha256(bytes)) !== artifact.contentHash)
-      throw new Error('archive artifact content does not match its committed hash');
-    if (artifact.media) {
-      const blob = archive.media?.[id];
-      if (!blob || canonicalJson(blob.descriptor) !== canonicalJson(artifact.media))
-        throw new Error('archive generated image descriptor is missing or changed');
-      const binary = hexToBytes(blob.dataHex);
-      if (
-        binary.length !== artifact.media.bytes ||
-        bytesToHex(sha256(binary)) !== artifact.media.sha256
-      )
-        throw new Error('archive generated image content does not match its committed hash');
-    }
-  }
-  if (Object.keys(archive.media ?? {}).some((id) => !projection.artifacts[id]?.media))
-    throw new Error('archive contains unreferenced generated image bytes');
-  return freeze({ ...archive, projection });
 }
 
 function recordReferences(events: readonly RunEvent[]): Set<string> {
@@ -504,7 +383,6 @@ function recordReferences(events: readonly RunEvent[]): Set<string> {
     if (event.type === 'message.question_created') questions.add(event.payload.questionId);
     if (event.type === 'message.answer_committed') answered.add(event.payload.questionId);
     if ('criteriaVersionId' in event.payload) add(event.payload.criteriaVersionId);
-    if (event.type === 'review.stale') add(event.payload.newCriteriaVersionId);
     if (event.type === 'patch.committed' && event.payload.kind === 'criteria') {
       add(event.payload.before.criteriaVersionId);
       add(event.payload.after.criteriaVersionId);

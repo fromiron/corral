@@ -16,7 +16,7 @@ import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 
 // The conversation's advisor on the tool line (features/advisor.md "두는 곳" 대화, "보이는 곳"):
-// a small control beside the team menu that is quiet while off and plainly on once on, and a
+// a small control that is quiet while off and plainly on once on, and a
 // small popover to turn it on or off and choose its model from the conversation's model list.
 // Its tooltip names it Advisor with its state and says what an advisor is (features/term-hints.md);
 // the popover's switch is named Advisor too.

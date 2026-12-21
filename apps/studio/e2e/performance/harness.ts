@@ -1,46 +1,124 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentHost, CorralDefinition } from '@corral/contracts';
-import { startCorralServer } from '@corral/server';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import type { AgentHost } from '@corral/contracts';
+import { type CorralServer, startCorralServer } from '@corral/server';
+import { runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { test as base, expect } from '@playwright/test';
 import {
   openReadOnlyDatabase,
   SqliteRunStore,
 } from '../../../../packages/storage-sqlite/src/index.ts';
 
-const definition: CorralDefinition = linearCorral(
-  ['entry', ...Array.from({ length: 16 }, (_, i) => `agent_${i + 1}`)],
-  'performance_fixture',
-);
-for (const node of definition.nodes) {
-  if (node.type === 'agent' && node.id !== 'entry') node.parentId = 'loop';
+// Synthetic historical attempts exercise replay at a size exceeding live delegation limits.
+// Commit the drafts through the real validation, projection and SQLite transaction path.
+function seedHistory(
+  coordinator: CorralServer['coordinator'],
+  runId: string,
+  parentExecutionId: string,
+) {
+  const run = coordinator['live'].get(runId);
+  if (!run) throw new Error('Missing active performance run');
+  const drafts: Parameters<(typeof coordinator)['commit']>[1] = [];
+  for (let task = 1; task <= 19; task++) {
+    const taskId = `history_task_${task}`;
+    const name = `Inspection ${task}`;
+    drafts.push({
+      type: 'task.created',
+      taskId,
+      payload: {
+        taskId,
+        purpose: 'inspect',
+        name,
+        contract: 'text',
+        dependsOnTaskIds: [],
+        label: `Check section ${task}`,
+      },
+    });
+    const count = task <= 5 ? 6 : 5;
+    for (let attemptNo = 1; attemptNo <= count; attemptNo++) {
+      const executionId = `history_${task}_${attemptNo}`;
+      const modelCallId = `model_${executionId}`;
+      const profile = run.snapshot.main.modelProfile;
+      drafts.push(
+        {
+          type: 'execution.created',
+          taskId,
+          executionId,
+          payload: {
+            taskId,
+            executionId,
+            purpose: 'inspect',
+            name,
+            parentExecutionId,
+            attemptNo,
+            depth: 1,
+            modelProfile: profile,
+            ...(attemptNo > 1 ? { previousExecutionId: `history_${task}_${attemptNo - 1}` } : {}),
+          },
+        },
+        {
+          type: 'task.attempt_assigned',
+          taskId,
+          executionId,
+          payload: { taskId, executionId, attemptNo },
+        },
+        {
+          type: 'execution.state_changed',
+          executionId,
+          payload: {
+            executionId,
+            from: 'queued',
+            to: 'active',
+            activity: 'model',
+            waitingOn: null,
+          },
+        },
+        {
+          type: 'model.request_prepared',
+          executionId,
+          payload: {
+            executionId,
+            modelCallId,
+            contextSnapshotId: `context_${executionId}`,
+            profile,
+            configRevision: 0,
+            directiveIds: [],
+            inputArtifactVersionIds: [],
+          },
+        },
+        {
+          type: 'model.finished',
+          executionId,
+          payload: {
+            executionId,
+            modelCallId,
+            responseRef: null,
+            rawUsage: null,
+            certainty: 'reported',
+            normalizedUsage: {
+              inputTokens: 128,
+              outputTokens: 64,
+              cachedInputTokens: null,
+              reasoningTokens: null,
+            },
+          },
+        },
+        {
+          type: 'execution.settled',
+          executionId,
+          payload: { executionId, outcome: 'succeeded', terminationMode: 'normal' },
+        },
+      );
+    }
+    drafts.push({
+      type: 'task.completed',
+      taskId,
+      payload: { taskId, completionEvidence: 'Fixture inspection completed' },
+    });
+  }
+  coordinator['commit'](run, drafts);
 }
-const reviewer = definition.roles.at(-1);
-if (!reviewer) throw new Error('Fixture has no reviewer');
-reviewer.outputContract = 'review';
-definition.nodes.push(
-  { id: 'loop', type: 'loop', label: 'Repeat', maxIterations: 10 },
-  {
-    id: 'decision',
-    type: 'decision',
-    label: 'Review',
-    parentId: 'loop',
-    mode: 'review',
-    rule: 'review_verdict',
-    inputBindings: [{ kind: 'task_output', name: 'review', sourceNodeId: 'agent_16' }],
-  },
-);
-definition.controlEdges = [
-  { id: 'enter', source: 'entry', sourcePort: 'out', target: 'loop', targetPort: 'enter' },
-  { id: 'body', source: 'loop', sourcePort: 'body', target: 'agent_1', targetPort: 'in' },
-  ...definition.controlEdges.slice(1, -1),
-  { id: 'review', source: 'agent_16', sourcePort: 'out', target: 'decision', targetPort: 'in' },
-  { id: 'repeat', source: 'decision', sourcePort: 'revise', target: 'loop', targetPort: 'repeat' },
-  { id: 'pass', source: 'decision', sourcePort: 'pass', target: 'loop', targetPort: 'exit' },
-  { id: 'next', source: 'loop', sourcePort: 'next', target: 'output', targetPort: 'in' },
-];
 
 export const test = base.extend<{
   performanceServer: {
@@ -53,18 +131,16 @@ export const test = base.extend<{
 }>({
   performanceServer: async ({ page }, use) => {
     const workspace = mkdtempSync(join(tmpdir(), 'corral-performance-'));
-    let resolveReady!: (value: { host: AgentHost; runId: string }) => void;
-    const ready = new Promise<{ host: AgentHost; runId: string }>((resolve) => {
-      resolveReady = resolve;
-    });
-    let executions = 0;
-    // Real graph executions and commits; only agent/model answers are synthetic.
+    let resolveReady!: (value: { host: AgentHost; runId: string; executionId: string }) => void;
+    const ready = new Promise<{ host: AgentHost; runId: string; executionId: string }>(
+      (resolve) => {
+        resolveReady = resolve;
+      },
+    );
     const agents = new ScriptedAgentAdapter({
       turns: 0,
-      review: () => 'revise',
       async script(input, host) {
-        if (++executions !== 101) return null;
-        resolveReady({ host, runId: input.runId });
+        resolveReady({ host, runId: input.runId, executionId: input.executionId });
         return new Promise(() => {});
       },
     });
@@ -78,15 +154,10 @@ export const test = base.extend<{
     let stopFrames = () => {};
     let detach = () => {};
     try {
-      const started = server.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'cmd_perf_start',
-        definition,
-        mode: 'mock',
-      });
+      const started = server.coordinator.startRun(runRequest({ commandId: 'cmd_perf_start' }));
       if (!started.runId) throw new Error(JSON.stringify(started.receipt));
       const fixtureRunId = started.runId;
-      const { host, runId } = await Promise.race([
+      const { host, runId, executionId } = await Promise.race([
         ready,
         new Promise<never>((_, reject) => {
           const timer = setTimeout(
@@ -98,6 +169,7 @@ export const test = base.extend<{
       ]);
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
+      seedHistory(server.coordinator, runId, executionId);
       const old = await host.prepareModelRequest();
       const observation = {
         kind: 'model_completed' as const,
@@ -164,7 +236,7 @@ export const test = base.extend<{
           delayMs = milliseconds;
         },
         persisted() {
-          const db = openReadOnlyDatabase(join(workspace, '.corral/corral.db'));
+          const db = openReadOnlyDatabase(join(workspace, '.corral-state/corral.db'));
           try {
             const store = new SqliteRunStore(db);
             const stored = store.getRun(runId);

@@ -1,18 +1,7 @@
 import { fileURLToPath } from 'node:url';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runRequest } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import {
-  addCustomAgent,
-  closeSettings,
-  editorSettings,
-  modelSettingsTab,
-  newConversation,
-  newTeam,
-  openFlowGraph,
-  openLibraryTeams,
-  openSeatAdvanced,
-  requestBox,
-} from '../workbench.ts';
+import { closeSettings, modelSettingsTab, newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -30,6 +19,66 @@ async function post<T>(page: Page, path: string, body: unknown): Promise<T> {
       return res.json();
     },
     { path, body },
+  );
+}
+
+for (const changed of [false, true]) {
+  test(
+    changed
+      ? 'holds the first project request if the saved ACP model differs'
+      : 'sends the first project request once with the searched ACP model without native profiles',
+    async ({ page, corral }) => {
+      await corral.open('/');
+      const { agentId } = await post<{ agentId: string }>(page, '/external-agents', {
+        name: 'Project driver · High',
+        preset: 'custom',
+        command: [
+          process.execPath,
+          fileURLToPath(
+            new URL('../../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url),
+          ),
+        ],
+      });
+      await post(page, `/external-agents/${agentId}/discover-catalog`, {});
+      if (changed) {
+        await page.route('**/api/v1/sessions/*', (route) => {
+          if (route.request().method() !== 'PATCH') return route.continue();
+          const patch = route.request().postDataJSON();
+          patch.choice.externalAgent.config.model.value = 'default';
+          return route.continue({ postData: JSON.stringify(patch) });
+        });
+      } else {
+        await page.route('**/api/v1/model-profiles', (route) => route.fulfill({ json: [] }));
+      }
+      await page.goto(`${corral.server.url}/projects/default`);
+      const first = page.getByTestId('project-request');
+      const draft = '@say Project answer';
+      await first.getByRole('textbox', { name: 'First request' }).fill(draft);
+      const model = first.getByRole('button', { name: /^Model: / });
+      await model.click();
+      const search = page.getByRole('combobox', { name: 'Search models' });
+      await search.fill('hig');
+      await expect(page.getByRole('option')).toHaveCount(1);
+      await page.getByRole('option', { name: /^High, Project driver/ }).click();
+      await expect(model).toHaveAccessibleName('Model: High');
+      await search.press('Escape');
+      await first.getByRole('button', { name: 'Send', exact: true }).click();
+      const { coordinator } = corral.server;
+      if (changed) {
+        await expect(page.getByText(/Review the draft before sending/)).toBeVisible();
+        await expect(requestBox(page)).toHaveValue(draft);
+        expect(coordinator.listRuns()).toHaveLength(0);
+      } else {
+        await expect.poll(() => coordinator.listRuns().map((r) => r.status)).toEqual(['succeeded']);
+        const [run] = coordinator.listRuns();
+        expect(run && coordinator.getRunSnapshot(run.runId)?.main).toMatchObject({
+          externalAgentId: agentId,
+          externalAgentConfig: { model: { configId: 'model', value: 'high' } },
+        });
+        await expect(requestBox(page)).toHaveValue('');
+      }
+      expect(corral.errors).toEqual([]);
+    },
   );
 }
 
@@ -65,14 +114,11 @@ test('saves separate ACP model and effort choices for a participant and the secr
       .getByRole('option', { name: new RegExp(`^${name},`) })
       .click();
     await expect(field).toContainText(name);
-    await expect(field).toHaveAttribute('aria-expanded', 'false');
-    await field.click();
+    await expect(field).toHaveAttribute('aria-expanded', 'true');
     const picker = page.getByRole('dialog', { name: label, exact: true });
-    const effort = picker.getByRole('combobox', { name: 'Reasoning effort' });
+    const effort = picker.getByRole('radio', { name: level, exact: true });
     await effort.click();
-    await page.getByRole('option', { name: level, exact: true }).click();
-    await expect(effort).toContainText(level);
-    await expect(effort).toHaveAttribute('aria-expanded', 'false');
+    await expect(effort).toBeChecked();
     await expect(effort).toBeFocused();
     await picker.getByRole('combobox', { name: 'Search models' }).press('Escape');
     await expect(picker).toBeHidden();
@@ -121,18 +167,27 @@ test('ACP selection explains host access at narrow width and preserves the draft
   await expect(limits).toBeVisible();
   await model.press('Enter');
   const search = page.getByRole('combobox', { name: 'Search models' });
-  const reasoning = page.getByRole('combobox', { name: 'Reasoning effort' });
+  const reasoning = page.getByRole('radiogroup', { name: 'Reasoning effort' });
   await expect(reasoning).toBeVisible();
   await search.press('End');
   const panel = page.getByRole('dialog', { name: 'Model settings' });
-  const note = panel.getByText(/no Corral sandbox/i);
+  const note = panel.getByText(/may access files outside the worktree/i);
+  const scope = panel.getByRole('button', { name: 'Execution scope' });
+  await expect(scope).toHaveAttribute('aria-expanded', 'false');
   await expect(note).toBeInViewport({ ratio: 1 });
   expect(
     await note.evaluate(
       (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
     ),
   ).toBe(true);
-  await expect(note).toContainText('Not checked');
+  await expect(panel.getByRole('option', { name: /^Unprobed runner/ })).toContainText(
+    'Not checked',
+  );
+  await scope.focus();
+  await scope.press('Enter');
+  await expect(panel.getByText(/no Corral sandbox/i)).toBeInViewport();
+  await scope.press('Enter');
+  await search.focus();
   await search.press('Enter');
   await expect(model).toHaveAccessibleName('Model: Unprobed runner');
   await expect(model).toHaveAccessibleDescription(/no Corral sandbox/i);
@@ -181,26 +236,21 @@ test('keeps ACP reasoning independent for each comparison choice', async ({ page
   const field = dialog.getByRole('button', { name: /^Model 1:/ });
   await field.click();
   await page.getByRole('option', { name: /^Alpha,/ }).click();
-  await expect(field).toHaveAttribute('aria-expanded', 'false');
-  await field.click();
+  await expect(field).toHaveAttribute('aria-expanded', 'true');
   const selector = page.getByRole('dialog', { name: 'Model 1', exact: true });
-  const effort = selector.getByRole('combobox', { name: 'Reasoning effort' });
-  await expect(effort).toBeVisible();
+  const effort = selector.getByRole('radio', { name: 'high', exact: true });
   await effort.click();
-  await page.getByRole('option', { name: 'high', exact: true }).click();
-  await expect(effort).toContainText('high');
+  await expect(effort).toBeChecked();
   await expect(effort).toBeFocused();
   await selector.getByRole('combobox', { name: 'Search models' }).press('Escape');
   await expect(selector).toBeHidden();
   await dialog.getByRole('button', { name: /^Model 2:/ }).click();
   const second = page.getByRole('dialog', { name: 'Model 2', exact: true });
-  await expect(second.getByRole('combobox', { name: 'Reasoning effort' })).not.toContainText(
-    'high',
-  );
+  await expect(second.getByRole('radio', { name: /^high$/i, checked: true })).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 
-test('an unchecked connection stays unchecked in the role editor and Pi controls return with Corral', async ({
+test('an unchecked connection stays unchecked from Settings to the conversation model picker', async ({
   page,
   corral,
 }) => {
@@ -221,27 +271,148 @@ test('an unchecked connection stays unchecked in the role editor and Pi controls
   await expect(row).toContainText('Not checked');
   await expect(row).toContainText('Internal model requests');
   await closeSettings(page);
-  await openLibraryTeams(page);
-  await newTeam(page);
-  await openFlowGraph(page);
-  await addCustomAgent(page);
-  await openSeatAdvanced(page);
-  const settings = editorSettings(page);
-  const runner = settings.getByRole('combobox', { name: 'Run by' });
-  const harness = settings.getByRole('combobox', { name: 'Harnesses' });
-  await expect(harness).toBeVisible();
+  await newConversation(page);
+  const model = page.getByRole('button', { name: /^Model: / });
+  await model.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  const runner = picker.getByRole('option', { name: /^Offline runner/ });
+  await runner.hover();
+  const warning = picker.getByText(/may access files outside the worktree/i);
+  await expect(warning).toBeVisible();
+  await expect(runner).toContainText('Not checked');
   await runner.click();
-  await page.getByRole('option', { name: /Offline runner/ }).click();
-  await expect(runner).toHaveAccessibleDescription(/Not checked.*no Corral sandbox/i);
-  await expect(harness).toBeHidden();
-  await expect(settings.getByText(/Corral requests read-only mode/)).toBeVisible();
-  await expect(page.getByRole('listbox')).toHaveCount(0);
-  await runner.click();
-  await page.getByRole('option', { name: 'Corral (Pi)' }).click();
-  await expect(harness).toBeVisible();
-  await expect(runner).not.toHaveAccessibleDescription(/sandbox/i);
+  await expect(model).toHaveAccessibleName('Model: Offline runner');
+  await expect(model).toHaveAccessibleDescription(/no Corral sandbox/i);
+  await expect(page.getByRole('button', { name: /^Check remaining limits for / })).toBeHidden();
   expect(corral.errors).toEqual([]);
 });
+
+for (const protocol of ['v1', 'v2'] as const) {
+  test(`ACP ${protocol} keeps a skill grandchild's messages separate from its parentage`, async ({
+    corral,
+    page,
+  }, testInfo) => {
+    await corral.open('/');
+    const { agentId } = await post<{ agentId: string }>(page, '/external-agents', {
+      name: 'Reported collaboration',
+      preset: 'custom',
+      command: [
+        process.execPath,
+        fileURLToPath(
+          new URL('../../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url),
+        ),
+      ],
+      protocolPreference: protocol,
+      environment: [{ name: 'ACP_FIXTURE_CAPS', value: protocol }],
+    });
+    const {
+      session: { sessionId },
+    } = await post<{ session: { sessionId: string } }>(page, '/sessions', {
+      projectId: 'default',
+      title: 'Release checks',
+    });
+    const brief = 'Coordinate the release checks';
+    const started = corral.server.coordinator.startRun(
+      runRequest({
+        commandId: 'release-checks',
+        sessionId,
+        mode: 'live',
+        permissionMode: 'accept_checks',
+        input: { brief, criteria: ['Check the report.'] },
+        main: agentConfig({
+          name: 'Lead',
+          externalAgentId: agentId,
+          prompt: protocol === 'v2' ? '@nested-sessions-many' : '@nested\n@say finished',
+          allowedWorkTools: [],
+          allowedCollaborationTools: [],
+        }),
+      }),
+    );
+    if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
+    const runId = started.runId;
+    await post(page, `/sessions/${sessionId}/entries`, {
+      intent: 'next',
+      text: brief,
+      state: 'started',
+      runId,
+    });
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+      .toBe('succeeded');
+    const { projection } = corral.server.coordinator.getSnapshot(runId);
+    expect(projection.executionOrder).toHaveLength(1);
+    const [lead] = Object.values(projection.executions);
+    expect(Object.keys(lead?.reportedAgents ?? {})).toHaveLength(protocol === 'v2' ? 4 : 2);
+    expect(JSON.stringify([lead?.reportedAgents, lead?.reportedMessages])).not.toMatch(
+      /Private|fork-private|private-skill|orphan|second-fork/,
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await corral.open(`/sessions/${sessionId}?panel=run&run=${runId}&trace=true`);
+    const monitor = page.getByTestId('run-monitor');
+    const show = monitor.getByRole('tab', { name: 'Relationships' });
+    await show.click({ timeout: 5000 });
+    const graph = monitor.getByRole('group', { name: 'Run graph' });
+    const nodes = graph.locator('[data-agent-id]');
+    await expect(nodes).toHaveCount(protocol === 'v2' ? 5 : 3);
+    const skill = graph.getByRole('button', { name: /^Skill 2 ·/ });
+    await expect(skill).toHaveAccessibleDescription(
+      /Agent 1 → Skill 2.*Skill 2 → Lead.*2 messages/,
+    );
+    if (protocol === 'v2') {
+      await expect(skill).toHaveAccessibleDescription(/Skill 2 → Agent 3.*1 message/);
+      await expect(skill).toHaveAccessibleDescription(/Agent 3 → Skill 2.*1 message/);
+      const other = graph.getByRole('button', { name: /^Agent 4 ·/ });
+      await expect(other).toHaveAccessibleDescription(
+        /Agent 3 → Agent 4.*Agent 4 → Lead.*1 message/,
+      );
+      await expect(other).toHaveAccessibleDescription(/Agent 4 → Skill 2/);
+    }
+    await expect(graph).not.toContainText(/Private|fork-private|private-skill|orphan/);
+    const counts = graph.locator('[data-relationship-message]');
+    await expect(counts).toHaveCount(protocol === 'v2' ? 8 : 1);
+    expect(
+      await counts.evaluateAll((items) => {
+        const boxes = items.map((item) => item.getBoundingClientRect());
+        return boxes.some((a, i) =>
+          boxes
+            .slice(i + 1)
+            .some(
+              (b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top,
+            ),
+        );
+      }),
+    ).toBe(false);
+    await graph.screenshot({ path: testInfo.outputPath('reported.png'), animations: 'disabled' });
+    const direct = graph.getByRole('button', { name: /Skill 2 → Lead.*2 messages/ });
+    await direct.focus();
+    const reading = graph.locator('[data-relation-label]');
+    await expect(reading).toHaveCount(1);
+    await expect(reading).toContainText('Lead');
+    await direct.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(direct).toHaveAttribute('aria-pressed', 'true');
+    await expect(reading).toContainText('2 messages');
+    await direct.click();
+    await expect(direct).toHaveAttribute('aria-pressed', 'false');
+    await skill.click();
+    const info = page.getByRole('dialog');
+    await expect(info).toContainText('Agent 1');
+    await expect(info).toContainText('2 messages');
+    await page.reload();
+    await show.click();
+    await graph.getByRole('button', { name: 'List', exact: true }).click();
+    await expect(graph.locator('[data-graph-pane]')).toBeHidden();
+    await expect(graph.getByRole('button', { name: 'Skill 2', exact: true })).toBeVisible();
+    await expect(
+      graph.getByText('Reported by the external agent', { exact: true }).first(),
+    ).toBeVisible();
+    await expect(graph).toContainText('2 messages');
+    await graph.getByRole('button', { name: 'Map', exact: true }).click();
+    await expect(graph.locator('[data-graph-pane]')).toBeVisible();
+    await expect(direct).toBeVisible();
+    expect(corral.errors).toEqual([]);
+  });
+}
 
 for (const language of ['en', 'ko'] as const) {
   const ko = language === 'ko';
@@ -268,12 +439,10 @@ for (const language of ['en', 'ko'] as const) {
         projectId: 'default',
         title: ko ? '릴리스 노트 검토' : 'Release notes review',
       });
-      const definition = linearCorral(['reviewer']);
-      const role = definition.roles[0];
-      if (!role) throw new Error('Missing fixture role');
-      role.name = ko ? '리뷰어' : 'Reviewer';
-      role.externalAgentId = agentId;
-      role.prompt = failure
+      const brief = ko
+        ? '릴리스 노트와 변경 기록을 대조해 줘.'
+        : 'Compare the release notes with the changelog.';
+      const prompt = failure
         ? '@die'
         : [
             '@tool read notes.md',
@@ -284,22 +453,27 @@ for (const language of ['en', 'ko'] as const) {
               ? '@say 릴리스 노트의 변경 사항을 대조했습니다.'
               : '@say I compared the changes in the release notes.',
           ].join('\n');
-      role.allowedWorkTools = ['read_file', 'write_file'];
-      const started = corral.server.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'release-notes',
-        sessionId,
-        mode: 'live',
-        permissionMode: 'accept_checks',
-        definition,
-      });
+      const started = corral.server.coordinator.startRun(
+        runRequest({
+          commandId: 'release-notes',
+          sessionId,
+          mode: 'live',
+          permissionMode: 'accept_checks',
+          input: { brief, criteria: ['Report verified changes.'] },
+          main: agentConfig({
+            name: ko ? '리뷰어' : 'Reviewer',
+            externalAgentId: agentId,
+            prompt,
+            allowedWorkTools: ['read_file', 'write_file'],
+            allowedCollaborationTools: [],
+          }),
+        }),
+      );
       if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
       const runId = started.runId;
       await post(page, `/sessions/${sessionId}/entries`, {
         intent: 'next',
-        text: ko
-          ? '릴리스 노트와 변경 기록을 대조해 줘.'
-          : 'Compare the release notes with the changelog.',
+        text: brief,
         state: 'started',
         runId,
       });
@@ -402,8 +576,7 @@ for (const language of ['en', 'ko'] as const) {
       }
       if (!failure) {
         const tab = monitor.getByRole('tab', {
-          name: ko ? '워크플로우' : 'Workflow & graph',
-          exact: true,
+          name: ko ? /^이벤트 \d+$/ : /^Events \d+$/,
         });
         const close = monitor.getByRole('button', {
           name: ko ? '상세 닫기' : 'Close details',
@@ -413,10 +586,8 @@ for (const language of ['en', 'ko'] as const) {
         await page.keyboard.press('Enter');
         await tab.focus();
         await page.keyboard.press('Enter');
-        await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
-        await monitor.getByRole('tab', { name: ko ? '그래프' : 'Graph', exact: true }).focus();
-        await page.keyboard.press('Enter');
-        await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await expect(monitor.locator('[data-run-workspace-view="events"]')).toBeVisible();
         const trace = monitor.getByRole('tab', { name: ko ? '개요' : 'Overview', exact: true });
         await trace.focus();
         await page.keyboard.press('Enter');

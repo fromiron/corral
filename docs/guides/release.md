@@ -34,9 +34,9 @@ OpenAI OAuth 스모크는 추론을 지정하지 않은 두 프로필에서 짧�
 
 `pnpm deps:check`는 네트워크 호출이나 기록 갱신 없이 workspace의 직접 의존성 exact pin·설치 버전·라이선스·Node/peer 메타데이터를 `docs/dependency-lock.json`의 검토 기록과 대조한다. 새 버전은 기존 버전의 검토를 물려받지 않는다. 설치된 전체 전이 의존성도 실제 Node 버전과 각 패키지 위치에서 해석한 peer 버전으로 검사한다. optional peer는 미설치일 때만 생략하며 설치된 잘못된 버전은 실패한다. Node 지원 범위는 루트 `package.json`에서 확인한다. CI, 최종 검증과 Desktop 패키징은 [`.node-version`](../../.node-version)의 고정값을 사용한다.
 
-prerelease는 안정 버전이나 MIT 라이선스만으로 승인되지 않는다. 기존 개발 도구의 `@polka/url@1.0.0-next.29`와 `gensync@1.0.0-beta.2`만 정확한 버전·라이선스·출처·Node/peer 메타데이터와 검토 이유를 `reviewedPrereleases`에 기록했다. 어느 값이든 달라지면 다시 검토해야 한다. `deps:record`는 registry 사실만 갱신하며 이 예외를 생성하거나 변경하지 않는다. 의존성 변경자는 upstream 자료와 호환성 결과를 검토한 뒤 기록 변경을 함께 리뷰해야 한다.
+전이 의존성의 사전 출시 버전은 [의존성 기록](../dependency-lock.json)의 `reviewedPrereleases`에 정확한 버전·라이선스·출처·Node 및 peer 메타데이터와 검토 이유를 남긴다. 새 버전은 별도로 검토한다. `pnpm deps:record`는 직접 의존성의 registry 정보만 갱신하며 이 예외를 만들거나 바꾸지 않는다. registry에 저장소 정보가 빠져 있으면 upstream 배포 태그를 확인해 `reviewedSources`에 버전별 근거를 기록한다.
 
-이 검사는 npm의 [semver 7.8.5](https://www.npmjs.com/package/semver/v/7.8.5)를 사용한다. 기존 설치 버전을 직접 개발 의존성으로 명시했으며 ISC, Node ≥10, peer 없음이다. TypeScript 선언은 [@types/semver 7.8.0](https://www.npmjs.com/package/@types/semver/v/7.8.0)(MIT)이다. 둘 다 릴리스 도구 전용이라 Studio 런타임 번들에 추가되지 않는다. 설치된 버전의 README·타입·메타데이터를 확인했고 2026-10-15 `pnpm audit --json`은 알려진 취약점 0건을 반환했다. 이는 보안 보증이 아니며 이후 변경 시 다시 확인한다. Context7 도구는 이 세션에 없어 설치 버전 문서와 npm의 공식 registry 메타데이터를 사용했다.
+버전 범위 비교에는 [루트 개발 의존성](../../package.json)의 `semver`를 쓴다. 검사의 범위는 [검사 코드](../../tools/deps/check.ts)와 [출시 정책](../../tools/release/policy.ts)을 따른다.
 
 `pnpm release:inventory`는 설치된 pnpm dependency tree에서 production/dev 의존성 모두를 확인한다. `test-results/release/sbom.spdx.json`에는 package/version/purl/license와 source 후보가, `THIRD-PARTY-NOTICES.txt`에는 패키지가 배포한 최상위 LICENSE/NOTICE/COPYING 내용이 들어간다. pnpm 내부 설치 경로는 포함하지 않는다. 다른 OS의 설치되지 않은 optional dependency는 이 inventory에 포함하지 않으므로 배포할 각 플랫폼에서 다시 생성한다.
 

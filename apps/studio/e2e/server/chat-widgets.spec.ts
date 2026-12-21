@@ -1,7 +1,14 @@
 import type { RunEvent } from '@corral/contracts';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { activityBar, activityLine, closePanel, requestBox } from '../workbench.ts';
+import {
+  activityBar,
+  activityLine,
+  closePanel,
+  openPanelTab,
+  openTextSearch,
+  requestBox,
+} from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
 // Deterministic provider responses exercise the production adapter, Coordinator,
@@ -32,15 +39,11 @@ function current(corral: Harness) {
   return { runId: run.runId, ...corral.server.coordinator.getSnapshot(run.runId) };
 }
 
-function updatePlan(corral: Harness, completed: number, expectedRevision = completed) {
+function updatePlan(completed: number) {
   return fauxAssistantMessage(
     [
       fauxToolCall('update_plan', {
-        scope: 'execution',
-        expectedRevision,
-        criteriaVersionId: current(corral).projection.currentCriteriaVersionId,
         items: titles.map((title, index) => ({
-          id: `step_${index + 1}`,
           title,
           status: index < completed ? 'completed' : index === completed ? 'in_progress' : 'pending',
         })),
@@ -142,15 +145,15 @@ test('live plans, context, manual collapse and an answer use the primary session
     if (/\/runs\/[^/]+\/events$/.test(url.pathname)) subscriptions.push(url.pathname);
   });
   corral.fake?.setResponses([
-    loadTools('update_plan', 'ask_user'),
-    () => updatePlan(corral, 0),
+    loadTools('ask_user'),
+    () => updatePlan(0),
     async () => {
       await next.waiting;
-      return updatePlan(corral, 1);
+      return updatePlan(1);
     },
     async () => {
       await later.waiting;
-      return updatePlan(corral, 2);
+      return updatePlan(2);
     },
     async () => {
       await ask.waiting;
@@ -183,12 +186,11 @@ test('live plans, context, manual collapse and an answer use the primary session
     await expect(count).toHaveText('Plan 0/7');
     await expect(bar).toBeVisible();
     await expect(bar.getByRole('link')).toHaveCount(0);
-    // The run's record opens from its turn, not from the top bar.
-    await page.getByTestId('turn-run').last().click();
+    await openPanelTab(page, 'Trace');
     await expect
       .poll(() => new URL(page.url()).searchParams.get('run'))
       .toBe(current(corral).runId);
-    await expect(page.getByTestId('run-summary')).toBeVisible();
+    await expect(page.getByTestId('run-plan-strip')).toContainText(titles[0]!);
     await closePanel(page);
     // A new plan is one line: its count and current step. The person expands it.
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -196,14 +198,14 @@ test('live plans, context, manual collapse and an answer use the primary session
     await expect(plan.getByRole('listitem')).toHaveCount(0);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(plan.getByRole('listitem')).toHaveCount(5);
+    await expect(plan.getByRole('listitem')).toHaveCount(7);
     await expect(page.getByTestId('run-monitor')).toBeHidden();
     await page.screenshot({ path: testInfo.outputPath('composer-plan-restored.png') });
 
     const widgets = await openOverview(page);
     await expect(widgets).toBeVisible();
     await expect(widgets.getByTestId('overview-plan')).toHaveCount(0);
-    await expect(plan.getByRole('listitem')).toHaveCount(5);
+    await expect(plan.getByRole('listitem')).toHaveCount(7);
     expect(await widgets.evaluate((node) => !!node.closest('[data-testid="chat-timeline"]'))).toBe(
       false,
     );
@@ -226,9 +228,6 @@ test('live plans, context, manual collapse and an answer use the primary session
     expect(
       subscriptions.filter((path) => path.includes(`/runs/${current(corral).runId}/events`)),
     ).toHaveLength(1);
-
-    await plan.getByRole('button', { name: 'Show all 7', exact: true }).click();
-    await expect(plan.getByRole('listitem')).toHaveCount(7);
 
     const input = requestBox(page);
     await input.fill('다음 요청 日本語');
@@ -289,20 +288,24 @@ test('live plans, context, manual collapse and an answer use the primary session
     await question.getByRole('button', { name: 'Send answer' }).click();
     await expect(page.getByTestId('chat-result')).toContainText('ready for review');
     await expect.poll(() => current(corral).projection.status).toBe('succeeded');
-    await expect(count).toHaveText('Plan 2/7');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(count).toHaveCount(0);
+    await expect(plan).toHaveCount(0);
     await expect(bar).not.toHaveAttribute('data-line', 'waiting');
     await expect(input).toHaveValue('다음 요청 日本語');
 
-    // Settlement retains the reference metadata, without keeping a historical plan-body archive.
     const snapshot = current(corral);
     const ref = Object.values(snapshot.projection.workPlans ?? {})[0];
     expect(ref?.revision).toBe(3);
     if (!ref) throw new Error('The Coordinator must retain the plan reference');
     expect(ref.bodyRef).toBe(liveRef.bodyRef);
-    expect(corral.server.coordinator.getArtifactText(snapshot.runId, ref.bodyRef)).toBeNull();
-    await toggle.click();
-    await expect(plan.getByRole('listitem')).toHaveCount(7);
+    expect(corral.server.coordinator.getArtifactText(snapshot.runId, ref.bodyRef)).toContain(
+      titles[2],
+    );
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    const recorded = page.getByTestId('run-plan-strip');
+    await expect(recorded).toContainText(titles[2]!);
+    await recorded.getByRole('button').click();
+    await expect(page.getByTestId('run-plan-card')).toContainText(titles[6]!);
     expect(corral.errors).toEqual([]);
   } finally {
     next.release();
@@ -322,19 +325,13 @@ test.describe('serialized provider context', () => {
     if (!corral.endpoint) throw new Error('The local compatible endpoint is required');
     corral.endpoint.setReply(() => {
       request += 1;
-      if (request === 1)
-        return { toolCall: { name: 'load_tools', args: { names: ['update_plan', 'ask_user'] } } };
+      if (request === 1) return { toolCall: { name: 'load_tools', args: { names: ['ask_user'] } } };
       if (request === 2)
         return {
           toolCall: {
             name: 'update_plan',
             args: {
-              scope: 'execution',
-              expectedRevision: 0,
-              criteriaVersionId: current(corral).projection.currentCriteriaVersionId,
-              items: [
-                { id: 'answer', title: 'Check the request and answer', status: 'in_progress' },
-              ],
+              items: [{ title: 'Check the request and answer', status: 'in_progress' }],
             },
           },
         };
@@ -427,18 +424,21 @@ test('a newer result leaves the earlier result open and preserves the draft', as
   const earlierRunId = earlier.runId;
   const earlierResultId = earlier.projection.output?.artifactVersionIds[0];
   if (!earlierResultId) throw new Error('The first completed run must have a final result');
-  const earlierLink = page
-    .getByTestId('chat-timeline')
-    .getByRole('link', { name: 'Open in Results', exact: true })
-    .and(page.locator(`[href*="result=${encodeURIComponent(earlierResultId)}"]`));
+  const openEarlier = async () => {
+    const hits = await openTextSearch(page, 'Earlier result');
+    await hits.getByRole('switch', { name: 'Include private messages and results' }).check();
+    const earlierLink = hits
+      .getByRole('link')
+      .and(hits.locator(`[href*="result=${earlierResultId}"]`));
+    await earlierLink.click();
+  };
   const earlierBody = corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId);
   expect(earlierBody).toContain('Earlier result.');
   const earlierAuthor = earlier.projection.artifacts[earlierResultId]?.authorExecutionId;
   expect(earlierAuthor).toBeTruthy();
   const next = gate();
   corral.fake?.setResponses([
-    loadTools('update_plan'),
-    () => updatePlan(corral, 0),
+    () => updatePlan(0),
     async () => {
       await next.waiting;
       return fauxAssistantMessage('The next version is available.');
@@ -452,7 +452,7 @@ test('a newer result leaves the earlier result open and preserves the draft', as
     expect(activeRunId).not.toBe(earlierRunId);
     await requestBox(page).fill('Do not replace this draft.');
 
-    await earlierLink.click();
+    await openEarlier();
     await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
     await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
     await expect(page.getByTestId('result-body')).toContainText('Earlier result.');
@@ -464,15 +464,14 @@ test('a newer result leaves the earlier result open and preserves the draft', as
     await expect(toggle).toHaveText('Plan 0/7');
     await expect(requestBox(page)).toHaveValue('Do not replace this draft.');
     expect(current(corral).runId).toBe(activeRunId);
-    await earlierLink.click();
+    await openEarlier();
     await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
     await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
     await expect(page.getByTestId('result-body')).toContainText('Earlier result.');
 
     next.release();
     await expect.poll(() => current(corral).projection.status).toBe('succeeded');
-    // Ended, the run that was active is the last run, and the bar still reads its plan.
-    await expect(toggle).toHaveText(/^Plan \d+\/7$/);
+    await expect(toggle).toHaveCount(0);
     const laterAnswer = page
       .getByTestId('chat-result')
       .filter({ hasText: 'The next version is available.' });
@@ -495,7 +494,7 @@ test('a newer result leaves the earlier result open and preserves the draft', as
     await expect(earlierAnswer).toBeVisible();
     await expect(requestBox(page)).toHaveValue('Do not replace this draft.');
 
-    await earlierLink.click();
+    await openEarlier();
     await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
     await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
     await expect(page.getByTestId('result-body')).toHaveText('Earlier result.');
@@ -513,11 +512,10 @@ test('a finished checklist does not finish its run, and the plan stays one line 
   const completePlan = gate();
   const completeRun = gate();
   corral.fake?.setResponses([
-    loadTools('update_plan'),
-    () => updatePlan(corral, 0),
+    () => updatePlan(0),
     async () => {
       await completePlan.waiting;
-      return updatePlan(corral, 7, 1);
+      return updatePlan(7);
     },
     async () => {
       await completeRun.waiting;
@@ -540,8 +538,7 @@ test('a finished checklist does not finish its run, and the plan stays one line 
     completeRun.release();
     await expect.poll(() => current(corral).projection.status).toBe('succeeded');
     await expect(page.getByTestId('chat-result')).toContainText('final result');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(count).toHaveText('Plan 7/7');
+    await expect(count).toHaveCount(0);
     await expect(plan.getByRole('listitem')).toHaveCount(0);
     expect(corral.errors).toEqual([]);
   } finally {

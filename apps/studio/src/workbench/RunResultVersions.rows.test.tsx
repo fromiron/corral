@@ -20,8 +20,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const execution = (executionId: string, nodeId: string) =>
-  ({ executionId, nodeId, attemptNo: 1, iterationId: null }) as ExecutionView;
+const execution = (executionId: string, name: string) =>
+  ({
+    executionId,
+    name,
+    purpose: name === 'lead' ? 'main' : 'inspect',
+    attemptNo: 1,
+  }) as ExecutionView;
 const artifact = (id: string, name: string, authorExecutionId: string, kept = true) =>
   ({
     artifactVersionId: id,

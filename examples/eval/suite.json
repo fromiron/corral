@@ -12,12 +12,16 @@
   ],
   "variants": [
     {
-      "id": "single",
-      "corral": "single-agent.corral.json"
+      "id": "first",
+      "choice": {
+        "modelProfile": "model-a"
+      }
     },
     {
-      "id": "team",
-      "corral": "research-team-headless.corral.json"
+      "id": "second",
+      "choice": {
+        "modelProfile": "model-b"
+      }
     }
   ]
 }

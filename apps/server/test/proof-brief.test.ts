@@ -230,13 +230,14 @@ it('links only the checks named by a criterion finding and keeps the review verd
   const r = report('one', head, 'pass');
   const f = {
     runId: 'run1',
-    executionId: 'exec1',
+    attemptId: 'review',
+    artifactVersionId: 'answer',
     round: 1,
     text: 'Needs review',
     severity: 'required' as const,
     criterionId: 'c2',
     refs: [r.report.verificationId, 'invented'],
-    counter: false,
+    counter: false as const,
   };
   const matrix = criteriaMatrix(
     ['A', 'B'],

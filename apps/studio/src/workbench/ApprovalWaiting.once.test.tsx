@@ -24,7 +24,7 @@ import { topbarLayout } from './topbarTier.ts';
 import { actionRequired, presentContext } from './widgets/selectors.ts';
 import type { ChatWidgetModel } from './widgets/useChatWidgets.tsx';
 
-// The main area of a session conversation whose team run waits on one approval: the run's turn,
+// The main area of a session conversation whose request waits on one approval: the run's turn,
 // the needed-now tray at the timeline's end with the approval card, and the composer's activity
 // bar. The top bar has no run state (composer-flow.md "화면 틀").
 
@@ -86,7 +86,7 @@ afterEach(() => {
 });
 
 function waitingOnApproval(): RunProjection {
-  const projection = emptyProjection('run_team');
+  const projection = emptyProjection('run_main');
   projection.status = 'awaiting_user';
   projection.startedAt = '2026-11-09T00:00:00.000Z';
   projection.statusReason = 'approval_requested: user_action';
@@ -103,8 +103,8 @@ function waitingOnApproval(): RunProjection {
 /** The composer's model while only that approval waits, as useChatWidgets derives it. */
 function waitingModel(): ChatWidgetModel {
   return {
-    sessionId: 'session_team',
-    runId: 'run_team',
+    sessionId: 'session_main',
+    runId: 'run_main',
     live: true,
     lastRun: false,
     readState: 'ready',
@@ -139,11 +139,12 @@ function waitingModel(): ChatWidgetModel {
 
 const runs: RunSummary[] = [
   {
-    runId: 'run_team',
+    runId: 'run_main',
     status: 'awaiting_user',
-    corralId: 'team',
+    requestId: 'run_main',
+    round: 1,
     projectId: 'project',
-    sessionId: 'session_team',
+    sessionId: 'session_main',
     startedAt: '2026-11-09T00:00:00.000Z',
   },
 ];
@@ -153,7 +154,7 @@ async function mainArea(
   artifactTexts: Record<string, string> = {},
   more: Partial<RunSessionState> = {},
 ) {
-  fixture.store = sessionStore({ runId: 'run_team', projection, artifactTexts, ...more });
+  fixture.store = sessionStore({ runId: 'run_main', projection, artifactTexts, ...more });
   fixture.model = waitingModel();
   const container = document.createElement('div');
   document.body.append(container);
@@ -169,15 +170,9 @@ async function mainArea(
         <PendingTrayContext.Provider value={{ store: tray }}>
           <div data-chat-view>
             <div data-testid="chat-timeline">
-              <RunMessage
-                runId="run_team"
-                sessionId="session_team"
-                live
-                onOpenArtifact={vi.fn()}
-                runLine={<button type="button">Run #1</button>}
-              />
+              <RunMessage runId="run_main" sessionId="session_main" live onOpenArtifact={vi.fn()} />
               <PendingTray
-                sessionId="session_team"
+                sessionId="session_main"
                 runs={runs}
                 entries={[]}
                 onOpenArtifact={vi.fn()}
@@ -185,13 +180,8 @@ async function mainArea(
             </div>
             <div data-testid="chat-composer">
               <ComposerActivity
-                sessionId="session_team"
+                sessionId="session_main"
                 ownActive={runs[0] ?? null}
-                target={null}
-                targets={[]}
-                onJoin={vi.fn()}
-                onStop={vi.fn()}
-                onPause={vi.fn()}
                 onResume={vi.fn()}
               />
             </div>
@@ -224,7 +214,7 @@ it('says the run waits once (the run row) and shows the decision once (the card)
   const visible = visibleText(container);
   // "Waiting for you", not the start of "Waiting for your decision": once, on the run row's head.
   expect(count(visible, /Waiting for you(?!r)/g)).toBe(1);
-  const state = container.querySelectorAll('[data-presence-label="run:run_team"]');
+  const state = container.querySelectorAll('[data-presence-label="run:run_main"]');
   expect(state).toHaveLength(1);
   expect(state[0]?.closest('[data-chat-part="head"]')).not.toBeNull();
   expect(state[0]?.textContent).toBe(messages.Presence.state.awaiting_user);
@@ -266,20 +256,9 @@ const tool = (purpose: 'tool' | 'lsp' | 'check') => ({
 // stack.
 it.each([
   ['final output', { kind: 'final_output' }],
-  ['run limit', { kind: 'user_action', limit: { kind: 'loop_iterations', used: 3, max: 3 } }],
+  ['run limit', { kind: 'user_action', limit: { kind: 'questions', used: 3, max: 3 } }],
   ['decision', { kind: 'user_action' }],
-  [
-    'route',
-    {
-      kind: 'route',
-      routes: [
-        { id: 'route_a', label: 'Publish' },
-        { id: 'route_b', label: 'Revise' },
-      ],
-    },
-  ],
   ['check verdict', { kind: 'check' }],
-  ['breakpoint', { kind: 'breakpoint', nodeId: 'writer' }],
   ['tool permission', { kind: 'user_action', tool: tool('tool') }],
   ['language server change', { kind: 'check', tool: tool('lsp') }],
   ['check command', { kind: 'check', tool: tool('check') }],
@@ -328,19 +307,8 @@ it.each([
   ['check verdict', { kind: 'check' }, messages.Approvals.kind.check],
   [
     'run limit',
-    { kind: 'user_action', limit: { kind: 'loop_iterations', used: 3, max: 3 } },
+    { kind: 'user_action', limit: { kind: 'questions', used: 3, max: 3 } },
     messages.Approvals.kind.user_action,
-  ],
-  [
-    'route',
-    {
-      kind: 'route',
-      routes: [
-        { id: 'route_a', label: 'Publish' },
-        { id: 'route_b', label: 'Revise' },
-      ],
-    },
-    messages.Approvals.kind.route,
   ],
   ['language server change', { kind: 'check', tool: tool('lsp') }, messages.Approvals.lspHeading],
   ['check command', { kind: 'check', tool: tool('check') }, messages.Approvals.checkHeading],
@@ -375,41 +343,6 @@ it('says no state on the waiting line while the run row on screen says it', asyn
   expect(visibleText(line as HTMLElement)).not.toMatch(/Waiting for you(?!r)/);
 });
 
-it('names a paused step by its name, not its id, and decides it there', async () => {
-  const projection = waitingOnApproval();
-  projection.approvals.approval_1 = {
-    ...projection.approvals.approval_1,
-    kind: 'breakpoint',
-    nodeId: 'step_draft',
-  } as RunProjection['approvals'][string];
-  const definition = {
-    nodes: [{ id: 'step_draft', label: 'Draft' }],
-  } as unknown as RunSessionState['definition'];
-  const container = await mainArea(projection, {}, { definition });
-  await viewport.scroll(() => false);
-  const text = visibleText(bar(container) as HTMLElement);
-  const paused = messages.Approvals.kind.breakpoint.replace('{step}', 'Draft');
-  expect(text).toContain(paused);
-  expect(text).not.toContain('step_draft');
-  expect(decisions(container)).toEqual([
-    `${messages.Approvals.rejectAs.breakpoint} · ${paused}`,
-    `${messages.Approvals.approveAs.breakpoint} · ${paused}`,
-  ]);
-});
-
-it('leaves a paused step it cannot name to its card', async () => {
-  const projection = waitingOnApproval();
-  projection.approvals.approval_1 = {
-    ...projection.approvals.approval_1,
-    kind: 'breakpoint',
-    nodeId: 'step_draft',
-  } as RunProjection['approvals'][string];
-  const container = await mainArea(projection);
-  await viewport.scroll(() => false);
-  expect(visibleText(bar(container) as HTMLElement)).not.toContain('step_draft');
-  expect(decisions(container)).toEqual([]);
-});
-
 // A waiting command, as its card reads it from its body.
 const commandPlan = (text: string) =>
   toolPermissionPlan(
@@ -424,7 +357,7 @@ const commandPlan = (text: string) =>
     {
       operationId: 'command_1',
       hostId: 'local',
-      sessionId: 'session_team',
+      sessionId: 'session_main',
       workspaceBindingId: 'binding_1',
       worktreeId: 'worktree_1',
       rootIdentity: 'a'.repeat(64),
@@ -553,7 +486,8 @@ it('keeps the decisions on the line with the panel open, where a role row writes
   ] as const)
     projection.executions[id] = {
       executionId: id,
-      nodeId: node,
+      name: node,
+      purpose: id === projection.executionOrder[0] ? 'main' : 'inspect',
       taskId: `task_${id}`,
       status,
       attemptNo: 1,

@@ -2,14 +2,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { type Db, MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
+import { type Db, openDatabase } from '@corral/storage-sqlite';
 import { expect, it } from 'vitest';
 import { SessionSearch } from '../src/session-search.ts';
 
 function setup(path = ':memory:') {
   const db = openDatabase(path);
   db.prepare(
-    "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default',NULL,'Search fixture','',0,1,'x','x',NULL,'[]')",
+    "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default','Search fixture','',0,1,'x','x',NULL,'[]')",
   ).run();
   return db;
 }
@@ -28,9 +28,10 @@ function settledProjection(id: string, sources: string[]) {
 
 function addRun(db: Db, id: string, texts: string[]) {
   db.prepare(
-    "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES (?, 'team','hash','{}','succeeded',?,?,'2026-10-28T00:00:00Z','default','session_search')",
+    "INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES (?, ?,'hash','{}','succeeded',?,?,'2026-10-28T00:00:00Z','default','session_search')",
   ).run(
     id,
+    'request_' + id,
     texts.length,
     settledProjection(
       id,
@@ -85,35 +86,13 @@ it('folds identical whole bodies before pagination and retains every exact sourc
   }
 });
 
-it('reindexes original sources after reopening a database with the old derived cache', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'corral-search-migration-'));
+it('indexes original sources on demand after reopening a database', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'corral-search-reopen-'));
   const path = join(folder, 'state.sqlite');
   let db = setup(path);
   try {
     addRun(db, 'run_existing', ['Original Needle CASE']);
     const source = db.prepare('SELECT * FROM run_events').all();
-    db.exec(`
-      DROP TABLE session_search_v1;
-      DROP TABLE session_search_state_v1;
-      DROP TABLE session_triage_activity;
-      DROP TABLE session_triage_observations;
-      DROP INDEX run_events_by_recorded_at;
-      ALTER TABLE session_worktrees DROP COLUMN last_observed_branch;
-      ALTER TABLE session_worktrees DROP COLUMN created_branch;
-      ALTER TABLE work_sessions DROP COLUMN triage_json;
-      ALTER TABLE work_sessions DROP COLUMN triage_watermark;
-      ALTER TABLE work_sessions DROP COLUMN triage_evidence_at;
-      ALTER TABLE work_sessions DROP COLUMN triage_activity_watermark;
-      ALTER TABLE pull_request_watches DROP COLUMN copy_generation;
-      ALTER TABLE pull_request_watches DROP COLUMN repository;
-      ALTER TABLE pull_request_watches DROP COLUMN associated_head_sha;
-    `);
-    const legacy = MIGRATIONS.find((migration) => migration.name === '0018_private_session_search');
-    if (!legacy) throw new Error('Missing legacy search schema');
-    db.exec(legacy.sql);
-    db.exec(`INSERT INTO session_search_v1 VALUES ('old','session_search','run_existing',NULL,'run_existing_source_1',1,'artifact','original needle case');
-      INSERT INTO session_search_state_v1 VALUES ('run:run_existing','1');`);
-    db.pragma('user_version = 35');
     db.close();
     db = openDatabase(path);
     const search = new SessionSearch(db);
@@ -186,6 +165,27 @@ it('does not build or expose private source text without explicit opt-in, includ
     expect(
       db.prepare("SELECT count(*) AS n FROM session_search_v1 WHERE kind!='session'").get(),
     ).toEqual({ n: 0 });
+  } finally {
+    db.close();
+  }
+});
+
+it('indexes a late conversation turn once and keeps the total past the last page', () => {
+  const db = setup();
+  try {
+    addRun(db, 'run_late', ['First needle']);
+    const search = new SessionSearch(db);
+    const query = { query: 'needle', includeTranscript: true };
+    expect(search.search(query).total).toBe(1);
+    db.prepare('INSERT INTO conversation_turns VALUES (?,?)').run(
+      'run_late',
+      JSON.stringify({ runId: 'run_late', request: 'Later needle', answer: null }),
+    );
+    expect(search.search({ query: 'needle' }).total).toBe(0);
+    const updated = search.search(query);
+    expect(updated.hits.map((hit) => hit.excerpt)).toEqual(['Later needle\n', 'First needle']);
+    expect(search.search(query)).toEqual(updated);
+    expect(search.search({ ...query, offset: 50 })).toMatchObject({ total: 2, hits: [] });
   } finally {
     db.close();
   }

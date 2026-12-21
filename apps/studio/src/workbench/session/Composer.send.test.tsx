@@ -10,7 +10,7 @@ import type {
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import type { AnswerAsRequest } from '@corral/react/components';
-import { Gate, linearCorral } from '@corral/testkit';
+import { Gate, runSnapshot } from '@corral/testkit';
 import { act, createRef, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -26,7 +26,6 @@ import { editRequest } from '../RefusalHelp.tsx';
 import { readComposerDraft, writeComposerDraft } from '../sessionDraft.ts';
 import type { FolderState } from '../WorkFolderNotice.tsx';
 import { Composer } from './Composer.tsx';
-import { menuSends } from './composer/SendControls.tsx';
 
 // features/composer-flow.md "전송", "합류 대상", "대기 요청과 넘겨받기": what the composer sends
 // while a run goes, where it goes, and that the server, not the page, starts queued requests.
@@ -68,7 +67,6 @@ vi.mock('../navigation.ts', () => ({
 }));
 vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => fixture.profiles,
-  useTeamRoles: () => [],
 }));
 vi.mock('../useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
@@ -90,8 +88,7 @@ afterEach(async () => {
 const baseSession: WorkSession = {
   sessionId: 'session',
   projectId: 'project',
-  corralId: null,
-  auto: { modelProfile: 'model-a' },
+  choice: { modelProfile: 'model-a' },
   title: 'Session',
   objective: '',
   pinned: false,
@@ -105,17 +102,19 @@ const baseSession: WorkSession = {
 const running: RunSummary = {
   runId: 'run_live',
   status: 'running',
-  corralId: 'auto',
+  requestId: 'run_live',
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-11-13T00:00:00Z',
 };
 const ended: RunSummary = { ...running, status: 'succeeded' };
 
-function execution(id: string, nodeId: string, status: string) {
+function execution(id: string, shortName: string, status: string) {
   return {
     executionId: id,
-    nodeId,
+    name: shortName === 'writer' ? 'Writer' : shortName === 'review' ? 'Review' : shortName,
+    purpose: shortName === 'writer' ? 'main' : shortName === 'adv' ? 'advisor' : 'inspect',
     taskId: `task_${id}`,
     attemptNo: 1,
     status,
@@ -139,28 +138,11 @@ function projection(
   return value;
 }
 
-/**
- * A conversation turn: the Writer leads and calls the Review. A Crew flow runs both in order.
- */
-function definition(review: 'callable' | 'scheduled' = 'callable') {
-  const corral = linearCorral(['writer', 'review']);
-  return {
-    ...corral,
-    nodes: corral.nodes.map((node) =>
-      node.id === 'writer'
-        ? { ...node, label: 'Writer' }
-        : node.id === 'review' && node.type === 'agent'
-          ? { ...node, label: 'Review', invocation: review }
-          : node,
-    ),
-  };
-}
-const crewFlow = () => definition('scheduled');
-
 type RunState = {
   runId: string;
   projection: RunProjection | null;
-  definition: ReturnType<typeof definition> | null;
+  initialLoadSeq?: number | null | undefined;
+  snapshot: ReturnType<typeof runSnapshot> | null;
   streamError: string | null;
   missingRunId: string | null;
   open: (runId: string) => Promise<void>;
@@ -221,7 +203,7 @@ async function mount({
       disconnect() {}
     },
   );
-  changePreferences({ sendKey: sendKey ?? 'enter', followUp: 'join' });
+  changePreferences({ sendKey: sendKey ?? 'enter' });
   // The run's command path, as the run store keeps it: an id, the command pending until its
   // receipt, then the transport.
   let issued = 0;
@@ -244,7 +226,7 @@ async function mount({
   const store: StoreApi<RunState> = createStore<RunState>(() => ({
     runId: 'run_live',
     projection: projection(executions),
-    definition: definition(),
+    snapshot: runSnapshot(),
     streamError: null,
     missingRunId: null,
     events: [],
@@ -276,10 +258,9 @@ async function mount({
       return { ok: true, session: current };
     }),
   };
-  const startAuto = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
+  const startRun = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
     runId: 'run_new',
     receipt: { commandId: 'x', accepted: true },
-    autoRoute: null,
   }));
   const getReceipt = vi.fn(async (_runId: string, _commandId: string) => null as unknown);
   fixture.services = {
@@ -289,7 +270,9 @@ async function mount({
       sendCommand,
       getReceipt,
       getSnapshot: vi.fn(async () => ({ projection: store.getState().projection, seq: 1 })),
-      getRunDefinition: vi.fn(async () => definition()),
+      getRunSnapshot: vi.fn(async () => runSnapshot()),
+      prepareRun: vi.fn(async () => ({ ready: true, problems: [] })),
+      startRun,
     },
     runFor: () => store,
     retainRun: () => () => {},
@@ -298,7 +281,6 @@ async function mount({
     workspaceId: 'host',
     workspaces,
     automation,
-    startAuto,
     models,
     harnesses,
   };
@@ -319,8 +301,6 @@ async function mount({
             answerRef={answerRef}
             session={next}
             {...(branchDraft ? { branchDraft } : {})}
-            team={null}
-            corrals={[]}
             runs={run ? [run] : []}
             active={run}
             queued={queued}
@@ -356,24 +336,6 @@ async function mount({
     await act(async () => {});
   };
   const keysLine = () => container.querySelector('[data-slot="composer-keys"]');
-  const keyCount = () => container.querySelectorAll('[data-slot="composer-key"]').length;
-  // The menu beside Send, opened, and one of its items or the target list's.
-  const openSendMenu = async () => {
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[data-slot="composer-send-menu"]')?.click(),
-    );
-  };
-  const menuItem = (label: string) =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(
-      (node) => node.textContent?.includes(label),
-    );
-  const pickTarget = async (label: string) => {
-    await act(async () => targetButton()?.click());
-    await act(async () => menuItem(label)?.click());
-  };
-  // A frame passes, so focus given back after a menu closes has landed.
-  const frame = async () =>
-    act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   const targetButton = () =>
     container.querySelector<HTMLButtonElement>('[data-slot="composer-target"]');
   return {
@@ -385,18 +347,13 @@ async function mount({
     sendCommand,
     storeSend,
     repository,
-    startAuto,
+    startRun,
     render,
     type,
     press,
     keysLine,
-    keyCount,
     targetButton,
     box,
-    openSendMenu,
-    menuItem,
-    pickTarget,
-    frame,
   };
 }
 
@@ -493,9 +450,9 @@ it.each([true, false])(
     if (active)
       expect(
         f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
-      ).toBe(messages.Composer.sendAs.queue);
+      ).toBe(messages.Composer.destination.queue);
     if (!active) {
-      f.startAuto.mockRejectedValueOnce(new Error('lost response'));
+      f.startRun.mockRejectedValueOnce(new Error('lost response'));
       await f.press();
       expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeTruthy();
       expect(f.box().value).toBe('Check the build');
@@ -512,11 +469,11 @@ it.each([true, false])(
       );
       expect(f.sendCommand).not.toHaveBeenCalled();
     } else {
-      expect(f.startAuto).toHaveBeenCalledWith(
+      expect(f.startRun).toHaveBeenCalledWith(
         expect.objectContaining({ brief: 'Check the build', invokedSkill }),
         expect.anything(),
       );
-      expect(f.startAuto.mock.calls[1]?.[0]).toEqual(f.startAuto.mock.calls[0]?.[0]);
+      expect(f.startRun.mock.calls[1]?.[0]).toEqual(f.startRun.mock.calls[0]?.[0]);
     }
     expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeNull();
   },
@@ -548,9 +505,9 @@ it('keeps what was typed before the next frame after a skill is picked', async (
 });
 
 describe('sending while a run goes', () => {
-  it('the send key joins the execution writing the answer at its next request', async () => {
+  it('sends a normal message to the main agent immediately without asking for a target', async () => {
     const f = await mount();
-    expect(f.targetButton()?.textContent).toContain('Writer');
+    expect(f.targetButton()).toBeFalsy();
     await f.type('Run the tests too');
     await f.press();
     expect(f.sendCommand).toHaveBeenCalledTimes(1);
@@ -560,20 +517,20 @@ describe('sending while a run goes', () => {
       payload: {
         targetExecutionId: 'exec_writer',
         text: 'Run the tests too',
-        delivery: 'next_request',
+        delivery: 'interrupt',
       },
     });
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
       'session',
       expect.objectContaining({ intent: 'steer', state: 'sent', executionId: 'exec_writer' }),
     );
   });
 
-  it('the interrupt key interrupts, Alt+Enter queues a next request', async () => {
+  it('uses the normal send key to steer and Alt+Enter to queue', async () => {
     const f = await mount();
     await f.type('Look at session.ts');
-    await f.press({ ctrlKey: true });
+    await f.press();
     expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
     await f.type('Then write the summary');
     await f.press({ altKey: true });
@@ -584,36 +541,22 @@ describe('sending while a run goes', () => {
         intent: 'queue',
         state: 'queued',
         text: 'Then write the summary',
-        start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+        start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
       }),
     );
   });
 
-  it('with Mod+Enter as the send key, Mod+Shift+Enter interrupts', async () => {
+  it('respects Mod+Enter as the configured send key during work', async () => {
     const f = await mount({ sendKey: 'mod-enter' });
     await f.type('Shorter');
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
-    await f.press({ ctrlKey: true, shiftKey: true });
+    await f.press({ ctrlKey: true });
     expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
   });
 
-  it('keeps an explicit interrupt in the box rather than changing it to a join', async () => {
-    const f = await mount({ executions: { exec_writer: 'waiting_children' } });
-    expect(f.keysLine()?.textContent).not.toContain(messages.Composer.keyHint.interrupt);
-    await f.type('Shorter');
-    await f.press({ ctrlKey: true });
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
-    expect(f.box().value).toBe('Shorter');
-    expect(f.container.textContent).toContain(messages.Composer.interruptUnavailable);
-  });
-
-  it('says a waiting target reads the instruction after the decision', async () => {
+  it('delivers once a pending decision allows another model request', async () => {
     const f = await mount({ executions: { exec_writer: 'waiting_approval' } });
-    expect(f.targetButton()?.textContent).toContain(
-      messages.Composer.targetAwaiting.replace('{name}', 'Writer'),
-    );
     await f.type('Use the smaller fix');
     await f.press();
     expect(steerPayload(f.sendCommand)).toMatchObject({
@@ -622,149 +565,33 @@ describe('sending while a run goes', () => {
     });
   });
 
-  it('queues with every key while nothing can take an instruction, and says why on Send', async () => {
-    const f = await mount({ executions: { exec_writer: 'succeeded' } });
-    expect(f.targetButton()).toBeNull();
-    // The tool line holds no words for it (the keys already say Next); Send says why.
-    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
-    await f.type('Next thing');
-    expect(sendWhy(f.container)).toContain(messages.Composer.targetNone);
-    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
+  it('keeps a normal message when only an investigation remains and queues only on request', async () => {
+    const f = await mount({ executions: { exec_writer: 'succeeded', exec_research: 'active' } });
+    await f.type('Look again');
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
-      'session',
-      expect.objectContaining({ intent: 'queue', state: 'queued' }),
-    );
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Look again');
+    await f.press({ altKey: true });
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Look again' });
   });
 
-  it('carries a text attachment on a join', async () => {
+  it('carries a text attachment to the active agent', async () => {
     const attachment: TextAttachment = createTextAttachment('notes.md', 'text/markdown', 'notes');
     writeComposerDraft('session', {
       text: 'Use these notes',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [attachment],
     });
     const f = await mount();
     await f.press();
     expect(steerPayload(f.sendCommand)).toMatchObject({
-      delivery: 'next_request',
+      delivery: 'interrupt',
       attachments: [attachment],
     });
   });
 
-  it('/interrupt chooses an interrupt for the next send only', async () => {
-    const f = await mount();
-    await f.type('/');
-    const option = [...document.querySelectorAll('[role="option"]')].find((node) =>
-      node.textContent?.includes('/interrupt'),
-    );
-    expect(option, document.body.textContent ?? '').toBeDefined();
-    await act(async () => {
-      option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    await f.type('Stop and look at session.ts');
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
-  });
-});
-
-describe('the target', () => {
-  it('is a fixed badge while it is the only one, and opens the list when there is a choice', async () => {
-    const one = await mount();
-    const fixed = one.container.querySelector('[data-slot="composer-target"]');
-    expect(fixed?.textContent).toContain('Writer');
-    expect(fixed?.tagName).toBe('SPAN');
-    expect(fixed?.querySelector('button, [tabindex]')).toBeNull();
-    const several = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    const trigger = several.container.querySelectorAll('[data-slot="composer-target"]')[0];
-    expect(trigger?.tagName).toBe('BUTTON');
-    expect(trigger?.getAttribute('aria-label')).toBe('Join · Writer');
-    expect(trigger?.textContent).toBe('Join · Writer');
-    // The opening mark, as the tool line's other choices have.
-    expect(trigger?.querySelectorAll('svg')).toHaveLength(1);
-  });
-
-  it('binds the displayed run if an empty target pick expires before the first character', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    expect(f.targetButton()?.textContent).toContain('Review');
-    await act(async () => {
-      f.store.setState({
-        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
-      });
-    });
-    expect(f.targetButton()?.textContent).toContain('Writer');
-    await f.type('For the writer');
-    expect(readComposerDraft('session').joinRunId).toBe('run_live');
-    await f.render({ ...running, runId: 'run_two' });
-    await f.press();
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.box().value).toBe('For the writer');
-  });
-
-  it('is fixed once a chosen target has text; when it ends, sending is blocked, never moved', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await act(async () => f.targetButton()?.click());
-    const review = [...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')].find(
-      (node) => node.textContent?.includes('Review'),
-    ) as HTMLElement | undefined;
-    expect(review, document.body.textContent ?? '').toBeDefined();
-    await act(async () => review?.click());
-    await f.type('Check the edge case');
-    await act(async () => {
-      f.store.setState({
-        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
-      });
-    });
-    await f.press();
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
-    expect(f.container.querySelector('[data-testid="intent-blocked"]')).not.toBeNull();
-    // Only the keys usable now: the blocked join and interrupt are not offered, a next request is.
-    const keys = f.keysLine()?.textContent ?? '';
-    expect(keys).toContain(messages.Composer.keyHint.queue);
-    expect(keys).not.toContain(messages.Composer.keyHint.join);
-    expect(keys).not.toContain(messages.Composer.keyHint.interrupt);
-  });
-
-  it.each([
-    ['joins', running, { exec_writer: 'active' }, true],
-    // A saved next request carries its images: the server starts it with them.
-    ['saves a next request', running, { exec_writer: 'succeeded' }, false],
-    ['starts a new request', null, {}, false],
-  ] as const)(
-    'says images apply to a new request only while the send key %s',
-    async (_, active, executions, shown) => {
-      const image = {
-        kind: 'image_attachment' as const,
-        imageId: 'img_0123456789abcdef',
-        name: 'screen.png',
-        mime: 'image/png' as const,
-        bytes: 120,
-        sha256: 'a'.repeat(64),
-        width: 10,
-        height: 10,
-      };
-      const draft = {
-        text: 'Look at this screen',
-        intent: null,
-        target: null,
-        targetLabel: null,
-        references: [],
-        images: [image],
-      };
-      const held = messages.Composer.heldForNew.replace('{items}', messages.Composer.held.images);
-      writeComposerDraft('session', draft);
-      const f = await mount({ active, executions });
-      expect(f.container.textContent?.includes(held)).toBe(shown);
-    },
-  );
-
-  it('a draft without a chosen target joins the lead when a run starts', async () => {
+  it('a draft started while idle goes to the main agent when a run starts', async () => {
     const f = await mount({ active: null });
     await f.type('Keep going');
     await f.render(running);
@@ -772,12 +599,12 @@ describe('the target', () => {
     expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
   });
 
-  it('requires an explicit new request when the run list says the draft’s Join run ended', async () => {
+  it('requires an explicit new request if the run ended before sending', async () => {
     const g = await mount({ active: running });
     await g.type('Next part');
     await g.render(ended);
     await g.press();
-    expect(g.startAuto).not.toHaveBeenCalled();
+    expect(g.startRun).not.toHaveBeenCalled();
     expect(g.sendCommand).not.toHaveBeenCalled();
     expect(g.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(g.box().value).toBe('Next part');
@@ -786,7 +613,7 @@ describe('the target', () => {
     );
     expect(sendAsNew).toBeDefined();
     await act(async () => sendAsNew?.click());
-    expect(g.startAuto).toHaveBeenCalledTimes(1);
+    expect(g.startRun).toHaveBeenCalledTimes(1);
     expect(lastEntry(g.repository)).toMatchObject({ intent: 'next', text: 'Next part' });
   });
 });
@@ -799,7 +626,7 @@ describe('/goal with nothing after it', () => {
     await f.press();
     await vi.waitFor(() => expect(f.container.textContent).toContain(messages.Goal.none));
     expect(onGoalShown).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('opens the goal the conversation has', async () => {
@@ -816,7 +643,7 @@ describe('/goal with nothing after it', () => {
           maxContinuations: 5,
           roundNo: 1,
           phase: 'stopped',
-          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          judge: { modelProfile: 'model-a' },
           currentRunId: null,
           latestResultRunId: 'run_1',
           lastJudgement: null,
@@ -828,7 +655,7 @@ describe('/goal with nothing after it', () => {
     await f.press();
     await vi.waitFor(() => expect(onGoalShown).toHaveBeenCalledTimes(1));
     expect(f.container.textContent).not.toContain(messages.Goal.none);
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('while a run goes, keeps a goal to set in the box and says why, and still opens the goal', async () => {
@@ -844,7 +671,7 @@ describe('/goal with nothing after it', () => {
           maxContinuations: 5,
           roundNo: 1,
           phase: 'working',
-          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          judge: { modelProfile: 'model-a' },
           currentRunId: 'run_live',
           latestResultRunId: null,
           lastJudgement: null,
@@ -866,18 +693,7 @@ describe('/goal with nothing after it', () => {
   });
 });
 
-describe('the key line', () => {
-  it('is absent at rest and names all three shortcuts during a run', async () => {
-    const f = await mount({ active: null });
-    // Send's name already says what the send key does; its tooltip names the key.
-    expect(f.keysLine()).toBeNull();
-    await f.type('First question');
-    expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
-    await f.render(running);
-    for (const kind of ['join', 'interrupt', 'queue'] as const)
-      expect(f.keysLine()?.textContent).toContain(messages.Composer.keyHint[kind]);
-  });
-
+describe('the send button', () => {
   it('keeps the send button named Send and describes the send', async () => {
     const f = await mount();
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
@@ -886,7 +702,7 @@ describe('the key line', () => {
     await f.type('Keep going');
     const send = f.container.querySelector('button[aria-label="Send"]');
     expect(send).not.toBeNull();
-    expect(send?.getAttribute('aria-description')).toContain(messages.Composer.sendAs.join);
+    expect(send?.getAttribute('aria-description')).toBe(messages.Composer.activeMessage);
     expect(f.container.querySelector('[data-testid="composer-stop"]')).toBe(stop);
   });
 });
@@ -901,7 +717,7 @@ describe('queued requests', () => {
     runId: null,
     executionId: null,
     detail: null,
-    start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+    start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
   };
 
   it('are not started by the page when the run ends: the server starts them', async () => {
@@ -909,7 +725,7 @@ describe('queued requests', () => {
     await f.render(ended);
     await f.render(null);
     await act(async () => {});
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('auto start is the session setting, saved with the session and read back', async () => {
@@ -938,7 +754,7 @@ describe('queued requests', () => {
       'session',
       expect.objectContaining({
         intent: 'next',
-        start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+        start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
       }),
     );
   });
@@ -957,7 +773,6 @@ const saved: SessionEntry = {
   start: {
     permissionMode: 'accept_edits',
     choice: { modelProfile: 'model-a' },
-    team: 'none',
     mode: 'live',
   },
 };
@@ -985,12 +800,10 @@ describe('a queued request taken back to edit', () => {
     await act(async () => edit?.click());
     expect(f.box().value).toBe(saved.text);
     // The selected destination and Send agree.
-    expect(f.container.querySelector('[data-slot="composer-route"]')?.textContent).toContain(
-      messages.Composer.queueDestination,
-    );
+    expect(f.container.textContent).toContain(messages.Composer.nextBadge);
     expect(
       f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
-    ).toContain(messages.Composer.sendAs.queue);
+    ).toContain(messages.Composer.destination.queue);
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(lastEntry(f.repository)).toMatchObject({
@@ -1012,9 +825,9 @@ describe('sending with another tab open', () => {
     await f.type('First draft');
     localStorage.setItem(revision, 'other');
     localStorage.setItem(body, 'Second draft');
-    if (result === 'refused') f.startAuto.mockRejectedValueOnce(new Error('offline'));
+    if (result === 'refused') f.startRun.mockRejectedValueOnce(new Error('offline'));
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
     expect(readComposerDraft('session').text).toBe('Second draft');
     expect(localStorage.getItem(revision)).toBe('other');
     expect(f.box().value).toBe(result === 'accepted' ? '' : 'First draft');
@@ -1022,11 +835,11 @@ describe('sending with another tab open', () => {
 
   it('keeps a new revision with identical text while waiting for the receipt', async () => {
     const f = await mount({ active: null, executions: {} });
-    const receipt = Promise.withResolvers<Awaited<ReturnType<typeof f.startAuto>>>();
-    f.startAuto.mockReturnValueOnce(receipt.promise);
+    const receipt = Promise.withResolvers<Awaited<ReturnType<typeof f.startRun>>>();
+    f.startRun.mockReturnValueOnce(receipt.promise);
     await f.type('Same draft');
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
     const original = localStorage.getItem(body)!;
     localStorage.setItem(revision, 'edited');
     localStorage.setItem(body, 'Temporary edit');
@@ -1036,7 +849,6 @@ describe('sending with another tab open', () => {
       receipt.resolve({
         runId: 'run_new',
         receipt: { commandId: 'x', accepted: true },
-        autoRoute: null,
       }),
     );
     expect(f.box().value).toBe('');
@@ -1054,8 +866,8 @@ describe('the conversation’s permission mode', () => {
     const f = await mount({ active: null, executions: {}, permission: 'ask' });
     await f.type('Fix the login bug');
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
-    expect(f.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
+    expect(f.startRun.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
   });
 
   const words = messages.Composer.permissionMode;
@@ -1067,21 +879,23 @@ describe('the conversation’s permission mode', () => {
     });
     await f.type('Only with known permissions');
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.container.textContent).toContain(words.unread);
     f.permissions.unread = false;
     const reload = [...f.container.querySelectorAll('button')].find(
       (b) => b.textContent === words.reload,
     );
     await act(async () => reload?.click());
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
   });
 
   async function pendingPermission(active: RunSummary | null = null) {
-    const f = await mount({ active, executions: {}, permission: 'ask' });
     const gate = new Gate();
+    if (active)
+      writeComposerDraft('session', { text: 'Use this setting', queue: true, references: [] });
+    const f = await mount({ active, executions: {}, permission: 'ask' });
     f.permissions.hold = gate;
     const chip = f.container.querySelector<HTMLElement>(`[aria-label="${words.chipLabel}"]`)!;
     await act(async () => {
@@ -1126,17 +940,17 @@ describe('the conversation’s permission mode', () => {
     async (result) => {
       const f = await pendingPermission();
       await f.press();
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       await f.finish(result);
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       expect(f.box().value).toBe('Use this setting');
       expect(f.container.textContent).toContain(words.saveFailed);
       await f.finish('ok');
       await f.click(messages.Sessions.retry);
       expect(f.chip.textContent).toContain(words.accept_edits);
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       await f.press();
-      expect(f.startAuto).toHaveBeenCalledOnce();
+      expect(f.startRun).toHaveBeenCalledOnce();
     },
   );
 
@@ -1148,7 +962,7 @@ describe('the conversation’s permission mode', () => {
       if (action === 'cancel') await f.click('Cancel send');
       else await f.type('Later edit');
       await f.finish('ok');
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       expect(f.box().value).toBe(action === 'cancel' ? 'Use this setting' : 'Later edit');
     },
   );
@@ -1182,21 +996,21 @@ describe('the conversation’s permission mode', () => {
     });
     await f.type('Fix the login bug');
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.box().value).toBe('Fix the login bug');
     const cancel = [...f.container.querySelectorAll('button')].find(
       (b) => b.textContent === messages.Sessions.cancel,
     );
     await act(async () => cancel?.click());
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(f.container.textContent).not.toContain(failure);
   });
 
   it('is not pinned on a queued request while the conversation follows the default', async () => {
     const f = await mount({ executions: { exec_writer: 'succeeded' } });
     await f.type('Write the summary after');
-    await f.press();
+    await f.press({ altKey: true });
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', state: 'queued' });
     expect(lastEntry(f.repository)?.permissionMode).toBeUndefined();
   });
@@ -1233,32 +1047,47 @@ describe('while the run’s record is read', () => {
     projection: projection({ exec_other: 'active' }, 'run_other'),
   };
 
-  it('keeps the target and the keys in their place, empty', async () => {
-    const f = await mount({ runState: another });
-    expect(f.keyCount()).toBe(0);
-    expect(f.keysLine()).not.toBeNull();
+  it('keeps the draft without a delivery warning or a send to a partially loaded run', async () => {
+    const f = await mount({ runState: { projection: projection({}), initialLoadSeq: null } });
     expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
-    expect(f.targetButton()).toBeNull();
-    expect(f.container.querySelector('[data-slot="composer-target-pending"]')).not.toBeNull();
+    await f.type('Keep this draft');
+    await f.press();
+    await act(async () =>
+      f.store.setState({ projection: projection({ exec_earlier: 'active' }), initialLoadSeq: 42 }),
+    );
+    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
+    await f.press();
+    await act(async () =>
+      f.store.setState({ projection: projection(), initialLoadSeq: undefined }),
+    );
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Keep this draft');
+    await f.press();
+    expect(f.sendCommand).toHaveBeenCalledTimes(1);
+    expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
   });
 
   it('shows no request settings: what a send is is not known yet', async () => {
     const f = await mount({ runState: another });
     const settings = () => [
-      f.container.querySelector('[aria-label="Crew"]'),
       f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.chipLabel}"]`),
     ];
-    expect(settings()).toEqual([null, null]);
+    expect(settings()).toEqual([null]);
     // Send's place keeps its button: Stop while nothing is written, Send once something is.
     expect(f.container.querySelector('[data-testid="composer-stop"]')).not.toBeNull();
     await f.type('Keep going');
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
-    expect(settings()).toEqual([null, null]);
-    // A next request, the send key's fallback, does show them once nothing can take a join.
+    expect(settings()).toEqual([null]);
+    await act(async () =>
+      [...f.container.querySelectorAll('button')]
+        .find((b) => b.getAttribute('aria-label') === messages.Composer.actions.next)
+        ?.click(),
+    );
+    expect(settings().every(Boolean)).toBe(true);
     await act(async () =>
       f.store.setState({ runId: 'run_live', projection: projection({ exec_writer: 'succeeded' }) }),
     );
-    expect(settings().every(Boolean)).toBe(true);
   });
 
   it('the send key sends nothing, and nothing is sent once it is read', async () => {
@@ -1269,7 +1098,9 @@ describe('while the run’s record is read', () => {
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     await act(async () => f.store.setState({ runId: 'run_live', projection: projection() }));
-    expect(f.keyCount()).toBe(3);
+    expect(
+      f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled,
+    ).toBe(false);
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe('Keep going');
@@ -1283,19 +1114,18 @@ describe('while the run’s record is read', () => {
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'After this run' });
   });
 
-  it('a record that cannot be read takes a next request with the send key', async () => {
+  it('keeps a normal message if the active run could not be read', async () => {
     const f = await mount({ runState: { projection: null, streamError: 'lost' } });
-    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
     await f.type('After this run');
-    expect(sendWhy(f.container)).toContain(messages.Composer.targetNone);
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'After this run' });
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('After this run');
   });
 });
 
 describe('a run its record says ended, before the run list does', () => {
-  it('sends a recovered answer as its own request, leaving the held Join draft alone', async () => {
+  it('sends a recovered answer as its own request, leaving the held steering draft alone', async () => {
     const f = await mount();
     await f.type('This belongs to the original run');
     await f.render({ ...ended, status: 'interrupted' });
@@ -1304,14 +1134,14 @@ describe('a run its record says ended, before the run list does', () => {
       const result = await f.answerRef.current?.('q_layout', text, [[13, 7]]);
       expect(result).toBeNull();
     });
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({ brief: text });
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({ brief: text });
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(f.box().value).toBe('This belongs to the original run');
-    expect(readComposerDraft('session').joinRunId).toBe('run_live');
+    expect(readComposerDraft('session').steering?.runId).toBe('run_live');
   });
 
-  it('keeps a Join draft until its author explicitly sends it through the ended run as a new request', async () => {
+  it('keeps a steering draft until its author explicitly sends it through the ended run as a new request', async () => {
     const f = await mount();
     await f.type('Next part');
     await act(async () =>
@@ -1324,7 +1154,7 @@ describe('a run its record says ended, before the run list does', () => {
     expect(f.keysLine()).toBeNull();
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe('Next part');
     const confirm = [...f.container.querySelectorAll('button')].find(
@@ -1332,15 +1162,15 @@ describe('a run its record says ended, before the run list does', () => {
     );
     expect(confirm).toBeDefined();
     await act(async () => confirm?.click());
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: 'Next part',
       conversation: { throughRunId: 'run_live' },
     });
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'next', state: 'started' });
   });
 
-  it('remembers a Join draft across reopening when a different run is working', async () => {
+  it('remembers a steering draft across reopening when a different run is working', async () => {
     const before = await mount();
     await before.type('Continue the original run');
     await disposals.pop()?.();
@@ -1353,7 +1183,7 @@ describe('a run its record says ended, before the run list does', () => {
     expect(after.box().value).toBe('Continue the original run');
     await after.press();
     expect(after.sendCommand).not.toHaveBeenCalled();
-    expect(after.startAuto).not.toHaveBeenCalled();
+    expect(after.startRun).not.toHaveBeenCalled();
     expect(after.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(after.container.textContent).toContain('Send as new request');
   });
@@ -1365,267 +1195,82 @@ describe('a run its record says ended, before the run list does', () => {
     await f.press();
     expect(f.sendCommand.mock.calls.at(-1)?.[0]).toMatchObject({
       runId: running.runId,
-      payload: { targetExecutionId: 'exec_writer', delivery: 'next_request' },
+      payload: { targetExecutionId: 'exec_writer', delivery: 'interrupt' },
     });
   });
 });
 
-describe('the send menu', () => {
-  it('queues by default when configured and a dedicated join does not alter that default', async () => {
-    const f = await mount({ sendKey: 'mod-enter' });
-    await act(async () => changePreferences({ followUp: 'queue' }));
-    await f.type('Join me');
-    expect(sendWhy(f.container)).toContain(messages.Composer.sendAs.queue);
-    await f.press({ altKey: true, shiftKey: true });
-    expect(steerPayload(f.sendCommand)).toMatchObject({
-      delivery: 'next_request',
-      targetExecutionId: 'exec_writer',
+describe('one request at a time', () => {
+  it('lets a person toggle the queue while keeping the same input, then returns to steering', async () => {
+    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
+    const box = f.box();
+    await f.type('Test the mobile layout');
+    const queue = () =>
+      [...f.container.querySelectorAll('button')].find(
+        (button) => button.getAttribute('aria-label') === messages.Composer.actions.next,
+      );
+    expect(queue()).toBeDefined();
+    await act(async () => queue()?.click());
+    expect(f.box()).toBe(box);
+    expect(document.activeElement).toBe(box);
+    expect(readComposerDraft('session').queue).toBe(true);
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({
+      intent: 'queue',
+      state: 'queued',
+      text: 'Test the mobile layout',
     });
-    await f.type('Wait for this run');
-    await f.press({ ctrlKey: true });
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Wait for this run' });
-    expect(f.sendCommand).toHaveBeenCalledTimes(1);
-  });
-
-  it('protects a started draft across a preference change and resets after a successful send', async () => {
-    const f = await mount();
-    await f.type('This should still join');
-    await act(async () => changePreferences({ followUp: 'queue' }));
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
-    await f.type('And now queue');
-    expect(sendWhy(f.container)).toContain(messages.Composer.sendAs.queue);
-    await f.press();
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'And now queue' });
-  });
-
-  it('a one-off switch rechecks limits and never submits the selected action', async () => {
-    const f = await mount();
-    const long = 'x'.repeat(12001);
-    await f.type(long);
-    const button = () => f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
-    expect(button().disabled).toBe(true);
-    await f.openSendMenu();
-    await act(async () => f.menuItem(messages.Composer.sendAs.queue)?.click());
-    await f.frame();
-    expect(document.activeElement).toBe(f.box());
-    expect(f.box().value).toBe(long);
-    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
-    expect(button().disabled).toBe(false);
-    await f.press({ altKey: true, shiftKey: true });
     expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.box().value).toBe(long);
-    await act(async () => button().click());
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: long });
+    await f.type('Keep the dialog open');
+    await f.press();
+    expect(steerPayload(f.sendCommand)).toMatchObject({
+      targetExecutionId: 'exec_writer',
+      text: 'Keep the dialog open',
+    });
   });
-
-  it.each([null, running])(
-    'an explicit join cannot turn into a new or queued request without a target (%s)',
-    async (active) => {
-      const f = await mount({ active, executions: { exec_writer: 'succeeded' } });
-      await f.type('Join only');
-      await f.press({ altKey: true, shiftKey: true });
-      expect(f.sendCommand).not.toHaveBeenCalled();
-      expect(f.startAuto).not.toHaveBeenCalled();
-      expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
-      expect(f.box().value).toBe('Join only');
-      expect(f.container.textContent).toContain(messages.Composer.targetNone);
+  it('uses /next for a separate request and excludes the command from the text', async () => {
+    const f = await mount();
+    await f.type('/next Check the edge cases');
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({
+      intent: 'queue',
+      text: 'Check the edge cases',
+    });
+    expect(f.sendCommand).not.toHaveBeenCalled();
+  });
+  it.each(['plan', 'persistent'])(
+    'runs /%s for this message without a style picker or separate setup',
+    async (mode) => {
+      const f = await mount({ active: null });
+      const brief = '/' + mode + ' Review the login flow\nInclude recovery.';
+      await f.type(brief);
+      await f.press();
+      expect(f.startRun).toHaveBeenCalledTimes(1);
+      expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({ brief });
+      expect(lastEntry(f.repository)).toMatchObject({ text: brief, intent: 'next' });
+      expect(f.box().value).toBe('');
     },
   );
-
-  it('selects interrupt without sending until Send is pressed', async () => {
-    const f = await mount();
-    await f.type('Stop and look at session.ts');
-    await f.openSendMenu();
-    await act(async () => f.menuItem(messages.Composer.sendAs.interrupt)?.click());
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.box().value).toBe('Stop and look at session.ts');
-    await f.press();
-    expect(f.sendCommand).toHaveBeenCalledTimes(1);
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
-  });
-
-  it.each([
-    ['cannot be cut', { exec_writer: 'waiting_children' }, ['interrupt']],
-    ['none can take an instruction', { exec_writer: 'succeeded' }, ['join', 'interrupt']],
-  ] as const)('offers only the sends usable now when the target %s', async (_, executions, off) => {
-    const f = await mount({ executions });
-    await f.type('Shorter');
-    await f.openSendMenu();
-    for (const choice of ['join', 'interrupt', 'queue'] as const)
-      expect(
-        f.menuItem(messages.Composer.sendAs[choice])?.getAttribute('aria-disabled') === 'true',
-        choice,
-      ).toBe((off as readonly string[]).includes(choice));
-  });
-
-  it('is not offered while nothing runs: every send is a new request', async () => {
-    const f = await mount({ active: null });
-    expect(f.container.querySelector('button[data-slot="composer-send-menu"]')).toBeNull();
-    expect(menuSends('idle')).toEqual({ join: false, interrupt: false, queue: false });
-  });
-
-  it('gives the focus back to the box after Escape and after a send', async () => {
-    const f = await mount();
-    await f.type('Shorter');
-    await f.openSendMenu();
-    expect(f.menuItem(messages.Composer.sendAs.join)).toBeDefined();
-    await act(async () => {
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-    });
-    await f.frame();
-    expect(document.activeElement).toBe(f.box());
-    await f.openSendMenu();
-    await act(async () => f.menuItem(messages.Composer.sendAs.join)?.click());
-    await f.frame();
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(f.box());
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
-    expect(document.activeElement).toBe(f.box());
-  });
-
-  it.each([
-    ['Alt+Enter', 'key'],
-    ['the send menu’s Next request', 'menu'],
-  ] as const)('with a fixed target whose run ended, %s starts a new request', async (_, how) => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    await f.type('Check the edge case');
-    await f.render(ended);
-    expect(f.container.querySelector('[data-testid="intent-blocked"]')).not.toBeNull();
-    if (how === 'key') await f.press({ altKey: true });
-    else {
-      await f.openSendMenu();
-      await act(async () => f.menuItem(messages.Composer.sendAs.queue)?.click());
-      expect(f.startAuto).not.toHaveBeenCalled();
+  it.each(['plan', 'persistent'])(
+    'keeps /%s on its own queued request during work',
+    async (mode) => {
+      const f = await mount();
+      const brief = '/' + mode + ' Review the login flow';
+      await f.type(brief);
       await f.press();
-    }
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'next', text: 'Check the edge case' });
-  });
-});
-
-describe('a fixed target', () => {
-  it('lasts for the run it was picked in: a new run goes to its lead', async () => {
-    const both = { exec_writer: 'active', exec_review: 'active' };
-    const f = await mount({ executions: both });
-    await f.pickTarget('Review');
-    await act(async () =>
-      f.store.setState({ runId: 'run_two', projection: projection(both, 'run_two') }),
-    );
-    await f.render({ ...running, runId: 'run_two' });
-    await f.type('Start with the outline');
+      expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: brief });
+      expect(f.sendCommand).not.toHaveBeenCalled();
+    },
+  );
+  it('allows a long draft to go to the queue without silently truncating it', async () => {
+    const f = await mount();
+    const text = 'x'.repeat(12001);
+    await f.type(text);
     await f.press();
-    expect(f.sendCommand.mock.calls.at(-1)?.[0]).toMatchObject({
-      runId: 'run_two',
-      payload: { targetExecutionId: 'exec_writer' },
-    });
-  });
-
-  it('is let go when the text is cleared', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    await f.type('Check');
-    await f.type('');
-    await act(async () =>
-      f.store.setState({
-        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
-      }),
-    );
-    await f.type('Check the edge case');
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
-  });
-
-  it('is let go once sent', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    await f.type('Check the edge case');
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_review' });
-    await act(async () =>
-      f.store.setState({
-        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
-      }),
-    );
-    await f.type('And the docs');
-    await f.press();
-    expect(f.sendCommand).toHaveBeenCalledTimes(2);
-    expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
-  });
-
-  it('picked in the list gives the focus back to the box', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    await f.frame();
-    expect(f.targetButton()?.textContent).toContain('Review');
-    expect(document.activeElement).toBe(f.box());
-  });
-
-  it('that ended: Alt+Enter saves a next request', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    await f.type('Check the edge case');
-    await act(async () =>
-      f.store.setState({
-        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
-      }),
-    );
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.box().value).toBe(text);
     await f.press({ altKey: true });
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Check the edge case' });
-  });
-
-  it('that ended: the notice’s next request lets it go, back in the box, and the send key saves it', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await f.pickTarget('Review');
-    await f.type('Check the edge case');
-    await act(async () =>
-      f.store.setState({
-        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
-      }),
-    );
-    const banner = () => f.container.querySelector('[data-testid="intent-blocked"]');
-    const next = [...(banner()?.querySelectorAll('button') ?? [])].find(
-      (node) => node.textContent === messages.Composer.switchTo.next,
-    );
-    // A click focuses the button it presses; jsdom does not, so the test does.
-    await act(async () => {
-      next?.focus();
-      next?.click();
-    });
-    expect(banner()).toBeNull();
-    expect(document.activeElement).toBe(f.box());
-    await f.press();
-    expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Check the edge case' });
-  });
-});
-
-describe('the tool line', () => {
-  it.each([
-    ['the target cannot be cut', running, { exec_writer: 'waiting_children' }, 2],
-    ['the target can be cut', running, { exec_writer: 'active' }, 3],
-  ] as const)('lists each usable key once when %s', async (_, active, executions, count) => {
-    const f = await mount({ active, executions });
-    expect(f.keyCount()).toBe(count);
-  });
-
-  it('says nothing of a target while nothing runs', async () => {
-    const f = await mount({ active: null });
-    expect(f.targetButton()).toBeNull();
-    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
-  });
-
-  it.each([
-    ['joining', running, false],
-    ['starting a new request', null, true],
-  ] as const)('offers the team only for a request: %s', async (_, active, shown) => {
-    const f = await mount({ active });
-    expect(Boolean(f.container.querySelector('[aria-label="Crew"]'))).toBe(shown);
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text });
   });
 });
 
@@ -1633,7 +1278,7 @@ describe('the composer', () => {
   it('says when an interrupt was read at the next request instead', async () => {
     const f = await mount();
     await f.type('Stop');
-    await f.press({ ctrlKey: true });
+    await f.press();
     expect(f.container.textContent).toContain(messages.Composer.lowered);
   });
 
@@ -1641,7 +1286,7 @@ describe('the composer', () => {
     const f = await mount();
     f.sendCommand.mockRejectedValueOnce(new Error('connection reset'));
     await f.type('Stop');
-    await f.press({ ctrlKey: true });
+    await f.press();
     const retry = [...f.container.querySelectorAll('button')].find(
       (node) => node.textContent === messages.Refusal.retry,
     );
@@ -1668,67 +1313,14 @@ describe('the composer', () => {
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
   });
 
-  it('a send chosen with /interrupt lasts one send', async () => {
-    const f = await mount();
-    await f.type('/');
-    const option = [...document.querySelectorAll('[role="option"]')].find((node) =>
-      node.textContent?.includes('/interrupt'),
-    );
-    await act(async () => {
-      option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    await f.type('Stop');
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
-    await f.type('Then go on');
-    await f.press();
-    expect(f.sendCommand).toHaveBeenCalledTimes(2);
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
-  });
-
-  it.each([
-    ['nothing runs', null, {}, ['/next'], ['/interrupt', '/steer']],
-    [
-      'the target cannot be cut',
-      running,
-      { exec_writer: 'waiting_children' },
-      ['/next', '/steer'],
-      ['/interrupt'],
-    ],
-  ] as const)(
-    'lists the sends usable now as commands when %s',
-    async (_, active, executions, on, off) => {
-      const f = await mount({ active, executions });
-      await f.type('/');
-      const listed = [...document.querySelectorAll('[role="option"]')].map(
-        (node) => node.textContent ?? '',
-      );
-      for (const name of on)
-        expect(
-          listed.some((text) => text.includes(name)),
-          name,
-        ).toBe(true);
-      for (const name of off)
-        expect(
-          listed.some((text) => text.includes(name)),
-          name,
-        ).toBe(false);
-    },
-  );
-
   it.each([
     ['joins', running, { exec_writer: 'active' }, true],
-    // A saved next request carries its references: the server starts it with them.
-    ['saves a next request', running, { exec_writer: 'succeeded' }, false],
     ['starts a new request', null, {}, false],
   ] as const)(
     'says references apply to a new request only while the send key %s',
     async (_, active, executions, shown) => {
       writeComposerDraft('session', {
         text: 'Read @README.md first',
-        intent: null,
-        target: null,
-        targetLabel: null,
         references: [
           {
             id: 'file:readme',
@@ -1749,7 +1341,6 @@ describe('the composer', () => {
 });
 
 // composer-flow.md "활동 바": with nothing written while the run goes, Send's place is Stop, which
-// asks first only for a Crew flow: a conversation turn stops at once.
 describe('Stop in the status panel', () => {
   const stop = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
@@ -1760,11 +1351,11 @@ describe('Stop in the status panel', () => {
     [...container.querySelectorAll('[data-activity-bar] > div [data-activity-text]')].at(-1);
   const confirmButton = () =>
     [...(document.querySelector('[role="dialog"]')?.querySelectorAll('button') ?? [])].find(
-      (button) => button.textContent === messages.Reins.confirmCancelRun,
+      (button) => button.textContent === messages.RunCommands.confirmCancelRun,
     );
   const keepButton = () =>
     [...(document.querySelector('[role="dialog"]')?.querySelectorAll('button') ?? [])].find(
-      (button) => button.textContent === messages.Reins.keepRunning,
+      (button) => button.textContent === messages.RunCommands.keepRunning,
     );
   /**
    * What the dialog asks, by its title: the confirm button carries the same words, so the
@@ -1804,35 +1395,21 @@ describe('Stop in the status panel', () => {
     expect(stop(f.container)?.getAttribute('aria-label')).toBe(messages.Activity.stop);
     // What a send would do is not read out on Stop.
     expect(stop(f.container)?.hasAttribute('aria-description')).toBe(false);
-    // Only Send's place: the send menu keeps its own beside it.
-    expect(f.container.querySelector('[data-slot="composer-send-menu"]')).not.toBeNull();
+    expect(f.container.querySelector('[data-slot="composer-send-menu"]')).toBeNull();
     await act(async () => stop(f.container)?.click());
     expect(cancels(f.sendCommand)).toHaveLength(1);
     expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({ runId: 'run_live', type: 'cancel' });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('stops a conversation turn whose lead has called a helper at once, beside its Advisor', async () => {
-    const advised = projection({
-      exec_writer: 'active',
-      exec_review: 'active',
-      exec_adv: 'active',
-    });
-    (advised.executions.exec_adv as unknown as { advisor: true }).advisor = true;
-    const f = await mount({ runState: { projection: advised } });
-    await act(async () => stop(f.container)?.click());
-    expect(cancels(f.sendCommand)).toHaveLength(1);
-    expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({ runId: 'run_live', type: 'cancel' });
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
-
-  // composer-flow.md "활동 바": a stop given as a command (the palette, `/stop`, the shortcut)
-  // asks when Stop itself would, and only then.
-  it.each(['shortcut', 'slash'] as const)(
-    'a stop given as a command (%s) stops a conversation turn at once while its helper works',
+  it.each(['stop', 'shortcut', 'slash'] as const)(
+    'asks once before stopping concurrent work by %s, and stops the whole request on confirmation',
     async (way) => {
-      const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-      if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
+      const f = await mount({
+        executions: { exec_writer: 'active', exec_review: 'active', exec_adv: 'active' },
+      });
+      if (way === 'stop') await act(async () => stop(f.container)?.click());
+      else if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
       else {
         await f.type('/stop');
         const option = [...document.querySelectorAll('[role="option"]')].find((node) =>
@@ -1843,15 +1420,31 @@ describe('Stop in the status panel', () => {
           option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         });
       }
+      expect(cancels(f.sendCommand)).toHaveLength(0);
+      expect(asked()).toBe(messages.RunCommands.cancelRunQuestion);
+      await act(async () => confirmButton()?.click());
       expect(cancels(f.sendCommand)).toHaveLength(1);
+      expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({
+        runId: 'run_live',
+        type: 'cancel',
+        payload: { scope: { kind: 'run' } },
+      });
+      await until(() => !document.querySelector('[role="dialog"]'));
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     },
   );
 
+  it('stops at once when only the main execution remains', async () => {
+    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'succeeded' } });
+    await act(async () => stop(f.container)?.click());
+    expect(cancels(f.sendCommand)).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it.each(['stop', 'shortcut', 'slash'] as const)(
-    'asked by %s, a Crew flow with one working execution sends nothing until confirmed',
+    'asked by %s, a request without a loaded snapshot sends nothing until confirmed',
     async (way) => {
-      const f = await mount({ runState: { definition: crewFlow() } });
+      const f = await mount({ runState: { snapshot: null } });
       if (way === 'stop') await act(async () => stop(f.container)?.click());
       else if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
       else {
@@ -1864,7 +1457,7 @@ describe('Stop in the status panel', () => {
         });
       }
       expect(cancels(f.sendCommand)).toHaveLength(0);
-      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
+      expect(asked()).toBe(messages.RunCommands.cancelRunQuestion);
       await act(async () => confirmButton()?.click());
       expect(cancels(f.sendCommand)).toHaveLength(1);
     },
@@ -1876,7 +1469,7 @@ describe('Stop in the status panel', () => {
     async (way) => {
       const f = await mount({
         executions: { exec_writer: 'active', exec_review: 'active' },
-        runState: { definition: crewFlow() },
+        runState: { snapshot: null },
       });
       const ask = async () => {
         if (way === 'stop') await act(async () => stop(f.container)?.click());
@@ -1893,7 +1486,7 @@ describe('Stop in the status panel', () => {
         await act(async () => {});
       };
       await ask();
-      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
+      expect(asked()).toBe(messages.RunCommands.cancelRunQuestion);
       await until(() => document.activeElement === keepButton());
       expect(document.activeElement).toBe(keepButton());
       expect(nextTab(keepButton() as HTMLElement)).toBe(confirmButton());
@@ -1903,7 +1496,7 @@ describe('Stop in the status panel', () => {
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       expect(f.sendCommand).not.toHaveBeenCalled();
       expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
     },
   );
 
@@ -1912,10 +1505,10 @@ describe('Stop in the status panel', () => {
     try {
       const f = await mount({
         executions: { exec_writer: 'active', exec_review: 'active' },
-        runState: { definition: crewFlow() },
+        runState: { snapshot: null },
       });
       await act(async () => {});
-      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
+      expect(asked()).toBe(messages.RunCommands.cancelRunQuestion);
       await until(() => document.activeElement === keepButton());
       expect(document.activeElement).toBe(keepButton());
       expect(f.sendCommand).not.toHaveBeenCalled();
@@ -1937,7 +1530,7 @@ describe('Stop in the status panel', () => {
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
   });
 
-  it('asks first while the run’s definition is not read yet', async () => {
+  it('asks first while the run’s snapshot is not read yet', async () => {
     const f = await mount({
       runState: {
         runId: 'run_other',
@@ -1946,7 +1539,7 @@ describe('Stop in the status panel', () => {
     });
     await act(async () => stop(f.container)?.click());
     expect(cancels(f.sendCommand)).toHaveLength(0);
-    expect(asked()).toBe(messages.Reins.cancelRunQuestion);
+    expect(asked()).toBe(messages.RunCommands.cancelRunQuestion);
   });
 
   it('opens the run’s record before it sends to it', async () => {
@@ -2126,7 +1719,7 @@ describe('Stop in the status panel', () => {
           await act(async () =>
             f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.click(),
           );
-        expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
+        expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
         // The panel keeps Stop disabled for the same grace period after a send.
         expect(stop(f.container)?.disabled).toBe(true);
         await act(async () => stop(f.container)?.click());
@@ -2144,8 +1737,6 @@ describe('Stop in the status panel', () => {
   );
 });
 
-// composer-flow.md "활동 바": the open bar's roles take the join target, and its run controls
-// send by the run's command path.
 describe('the activity bar', () => {
   const openBar = async (container: HTMLElement) =>
     act(async () => container.querySelector<HTMLButtonElement>('[data-activity-toggle]')?.click());
@@ -2156,34 +1747,17 @@ describe('the activity bar', () => {
   const commands = (sendCommand: ReturnType<typeof vi.fn>, type: string) =>
     sendCommand.mock.calls.filter(([command]) => (command as { type?: string }).type === type);
 
-  it('pauses with Pause and resumes with Resume, through the run’s command path', async () => {
+  it('resumes a paused request through the run command path', async () => {
     const f = await mount();
     await openBar(f.container);
-    await act(async () => barButton(f.container, messages.Activity.pause)?.click());
-    expect(commands(f.sendCommand, 'pause')).toHaveLength(1);
     expect(commands(f.sendCommand, 'resume')).toHaveLength(0);
     await act(async () =>
       f.store.setState({ projection: projection({ exec_writer: 'active' }, 'run_live', 'paused') }),
     );
     await act(async () => barButton(f.container, messages.Activity.resume)?.click());
     expect(commands(f.sendCommand, 'resume')).toHaveLength(1);
-    expect(commands(f.sendCommand, 'pause')).toHaveLength(1);
-    expect(f.storeSend).toHaveBeenCalledTimes(2);
-  });
-
-  it('joins from a role row: the target moves there, the box takes the focus, the row says so', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await openBar(f.container);
-    const row = () => '[data-activity-role="exec_review"]';
-    const join = barButton(f.container, messages.Activity.join, row());
-    // Pressed with the focus on it, as a click or a key gives it.
-    join?.focus();
-    await act(async () => join?.click());
-    expect(document.activeElement).toBe(f.box());
-    expect(f.container.querySelector(row())?.textContent).toContain(messages.Activity.joinTarget);
-    await f.type('Check the tests');
-    await f.press();
-    expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_review' });
+    expect(commands(f.sendCommand, 'pause')).toHaveLength(0);
+    expect(f.storeSend).toHaveBeenCalledOnce();
   });
 });
 
@@ -2196,24 +1770,24 @@ describe('one Stop', () => {
     );
   const stops = (container: HTMLElement) => ({
     slot: container.querySelectorAll('[data-activity-bar] [data-testid="composer-stop"]').length,
-    reins: barButton(container, messages.Activity.stop).length,
+    duplicate: barButton(container, messages.Activity.stop).length,
   });
 
   it('has Stop only on the panel while nothing is written', async () => {
     const f = await mount();
     await openBar(f.container);
-    expect(barButton(f.container, messages.Activity.pause)).toHaveLength(1);
-    expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
+    expect(barButton(f.container, messages.Activity.pause)).toHaveLength(0);
+    expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
   });
 
   it('keeps Stop in the same place while editing and clearing a draft', async () => {
     const f = await mount();
     await openBar(f.container);
     await f.type('Keep going');
-    expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
+    expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
     await f.type('');
-    expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
+    expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
   });
 
   it('stops through the same path from the status panel while writing', async () => {
@@ -2239,22 +1813,19 @@ describe('one Stop', () => {
       },
     });
     await openBar(f.container);
-    expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
+    expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
   });
 
   it('keeps Stop on the panel for a draft of attachments alone', async () => {
     writeComposerDraft('session', {
       text: '',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [NOTE],
     } as never);
     const f = await mount();
     await openBar(f.container);
     expect(f.container.textContent).toContain(NOTE.name);
-    expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
+    expect(stops(f.container)).toEqual({ slot: 1, duplicate: 0 });
   });
 });
 
@@ -2276,9 +1847,6 @@ const FILE_REF: RunReference = { kind: 'file', path: 'src/a.ts', lines: { start:
 const withReferences = () =>
   writeComposerDraft('session', {
     text: 'Look at @src/a.ts:L2-L4 here',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [
       {
         id: 'file:src/a.ts:2-4',
@@ -2296,6 +1864,11 @@ describe('what a next request carries', () => {
   it('records its images and references with the request and clears them from the box', async () => {
     withReferences();
     const f = await mount({ executions: { exec_writer: 'succeeded' } });
+    await act(async () =>
+      [...f.container.querySelectorAll('button')]
+        .find((b) => b.getAttribute('aria-label') === messages.Composer.actions.next)
+        ?.click(),
+    );
     expect(f.container.textContent).not.toContain(HELD);
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
@@ -2318,7 +1891,7 @@ describe('what a next request carries', () => {
     const f = await mount({ active: null });
     await f.press();
     expect(
-      (f.startAuto.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
+      (f.startRun.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
     ).toEqual([FILE_REF, NOTE, IMAGE]);
     expect(lastEntry(f.repository)).toMatchObject({
       intent: 'next',
@@ -2341,9 +1914,10 @@ describe('what a next request carries', () => {
     );
     await act(async () => start?.click());
     await act(async () => {});
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(f.startAuto.mock.calls[0]?.[0]).toEqual({
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.startRun.mock.calls[0]?.[0]).toEqual({
       ...saved.start,
+      schemaVersion: '0.1',
       commandId: queuedSessionCommandId('session', entry),
       sessionId: 'session',
       brief: entry.text,
@@ -2386,9 +1960,6 @@ describe('what a next request carries', () => {
     );
     writeComposerDraft('session', {
       text: 'Fix these',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [note],
       images: [IMAGE],
@@ -2458,57 +2029,6 @@ describe('what a next request carries', () => {
       });
     },
   );
-});
-
-it('the tool line keeps the folder notice before where a send goes, and Send after it', async () => {
-  const f = await mount({ folder: { access: 'copy', git: true, setup: null } });
-  // Written, so Send holds its place (while a run goes and nothing is written, Stop does).
-  await f.type('Look at session.ts');
-  const line = [
-    ...f.container.querySelectorAll<HTMLElement>(
-      '[data-testid="folder-access"], [data-slot="composer-target"], button',
-    ),
-  ];
-  const notice = line.findIndex((node) => node.dataset.testid === 'folder-access');
-  const target = line.findIndex((node) => node.dataset.slot === 'composer-target');
-  expect(notice).toBeGreaterThanOrEqual(0);
-  expect(notice).toBeLessThan(target);
-  const send = line.findIndex((node) => node.getAttribute('aria-label') === 'Send');
-  expect(send).toBeGreaterThan(target);
-});
-
-it('a menu opened again before the focus comes back stays open, and the box does not take the focus', async () => {
-  const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-  // Closed by a pick, and opened again before the next frame.
-  // Frames are held from the close until the menu is open again: the frame the close planned
-  // comes after the reopening, as on a loaded machine.
-  await act(async () => f.targetButton()?.click());
-  await vi.waitFor(() => expect(f.menuItem('Review')).toBeDefined());
-  const held: FrameRequestCallback[] = [];
-  const realFrame = window.requestAnimationFrame;
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    held.push(callback);
-    return 0;
-  });
-  await act(async () => f.menuItem('Review')?.click());
-  expect(f.targetButton()?.textContent).toContain('Review');
-  await act(async () => f.targetButton()?.click());
-  await vi.waitFor(() => expect(f.targetButton()?.getAttribute('aria-expanded')).toBe('true'));
-  vi.stubGlobal('requestAnimationFrame', realFrame);
-  expect(held.length).toBeGreaterThan(0);
-  // The box never takes the focus from the open menu, not even for a moment.
-  let taken = false;
-  f.box().addEventListener('focus', () => {
-    taken = true;
-  });
-  await act(async () => {
-    for (const callback of held.splice(0)) callback(performance.now());
-  });
-  for (let frames = 0; frames < 5; frames++) await f.frame();
-  expect(document.querySelector('[role="menu"]')).not.toBeNull();
-  expect(f.targetButton()?.getAttribute('aria-expanded')).toBe('true');
-  expect(taken).toBe(false);
-  expect(document.activeElement).not.toBe(f.box());
 });
 
 // The picker turns a picked file into a PNG and saves it; jsdom has no canvas, so both are faked.
@@ -2715,9 +2235,6 @@ describe('files dropped on or pasted into the request box', () => {
     const api = uploads();
     writeComposerDraft('session', {
       text: '',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [],
       images: [saved('one.png'), saved('two.png')],
@@ -2827,7 +2344,7 @@ describe('a request taken back into the box', () => {
     comesBack();
     await f.press();
     expect(
-      (f.startAuto.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
+      (f.startRun.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
     ).toEqual([FILE_REF, RUN_REF, NOTE, IMAGE]);
   });
 
@@ -2835,9 +2352,6 @@ describe('a request taken back into the box', () => {
   const halfDraft = () =>
     writeComposerDraft('session', {
       text: 'Half typed',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [DRAFT_NOTE],
     });
@@ -2907,9 +2421,6 @@ describe('a request taken back into the box', () => {
   it('the up arrow in a box that holds only an attachment changes nothing', async () => {
     writeComposerDraft('session', {
       text: '',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [DRAFT_NOTE],
     });
@@ -2968,9 +2479,6 @@ describe('a request with too many references', () => {
       text: many(count)
         .map((item) => `@${item.label}`)
         .join(' '),
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: many(count),
       attachments: [NOTE],
     });
@@ -2981,10 +2489,11 @@ describe('a request with too many references', () => {
     ['a next request', running, { exec_writer: 'succeeded' }],
   ] as const)('says so before %s is sent, and sends nothing', async (_, active, executions) => {
     draftOf(20);
+    if (active) writeComposerDraft('session', { ...readComposerDraft('session'), queue: true });
     const f = await mount({ active, executions });
     expect(f.container.textContent).toContain(notice);
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(readComposerDraft('session').references).toHaveLength(20);
   });
@@ -2994,7 +2503,7 @@ describe('a request with too many references', () => {
     const f = await mount({ active: null });
     expect(f.container.textContent).not.toContain(messages.Composer.tooManyItems.split('{')[0]);
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -3030,7 +2539,7 @@ describe('a command that takes a value', () => {
     })),
     setModelContextWindow: vi.fn(async () => ({ modelContextWindows: [], revision: 'r2' })),
   });
-  const session = { ...baseSession, auto: { modelProfile: 'openai:gpt-6-luna' } };
+  const session = { ...baseSession, choice: { modelProfile: 'openai:gpt-6-luna' } };
   const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   // The composer keeps an empty live region for alerts; what it says is what counts.
   const alerts = (container: HTMLElement) =>
@@ -3050,7 +2559,7 @@ describe('a command that takes a value', () => {
       model: 'gpt-6-luna',
       contextWindow: 200_000,
     });
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe('');
     const said = 'GPT-6 Luna: context window 200,000 from the next run';
@@ -3063,8 +2572,8 @@ describe('a command that takes a value', () => {
 
   it('Send stays open for the command while a request could not go now', async () => {
     const models = modelSettings();
-    // A saved team that is gone holds every request back.
-    const f = await mount({ active: null, session: { ...session, corralId: 'gone' }, models });
+    fixture.profiles = [];
+    const f = await mount({ active: null, session, models });
     const sendButton = () =>
       f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
     await f.type('Write the summary');
@@ -3076,7 +2585,7 @@ describe('a command that takes a value', () => {
     expect(models.setModelContextWindow).toHaveBeenCalledWith(
       expect.objectContaining({ contextWindow: 200_000 }),
     );
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('a later error replaces the confirmation instead of standing under it', async () => {
@@ -3103,7 +2612,7 @@ describe('a command that takes a value', () => {
     );
     await settle();
     expect(models.setModelContextWindow).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(alerts(f.container)).toEqual([
       'Write a size like 200000, 200k or 1m, or off to clear it.',
     ]);
@@ -3119,10 +2628,10 @@ it('keeps the text and takes the focus to Connect a model when a send has no con
       reasoningCapabilities: null,
     },
   ];
-  const { container, type, press, startAuto } = await mount({ active: null, executions: {} });
+  const { container, type, press, startRun } = await mount({ active: null, executions: {} });
   await type('Fix the login bug');
   await press();
-  expect(startAuto).not.toHaveBeenCalled();
+  expect(startRun).not.toHaveBeenCalled();
   expect(container.querySelector('textarea')?.value).toBe('Fix the login bug');
   expect(document.activeElement?.textContent).toBe(messages.Composer.models.connect);
 });
@@ -3211,9 +2720,6 @@ it('starts a comparison on three model rows, one model twice, and sends the draf
   const attachment: TextAttachment = createTextAttachment('notes.md', 'text/markdown', 'notes');
   writeComposerDraft('session', {
     text: 'Compare with these notes',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
     attachments: [attachment],
   });
@@ -3244,7 +2750,7 @@ it('starts a comparison on three model rows, one model twice, and sends the draf
     'session',
     expect.objectContaining({
       prompt: 'Compare with these notes',
-      modelProfiles: ['model-a', 'model-b', 'model-a'],
+      choices: ['model-a', 'model-b', 'model-a'].map((modelProfile) => ({ modelProfile })),
       references: [attachment],
     }),
   );
@@ -3316,7 +2822,9 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
   await act(async () => thirdModel?.click());
   expect(thirdModel?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => (await pickerOption('Codex Fixture Model')).click());
-  expect(thirdModel?.getAttribute('aria-description')).toMatch(/ACP v1.*no Corral sandbox/is);
+  expect(thirdModel?.getAttribute('aria-description')).toMatch(
+    /no Corral sandbox.*outside the worktree/is,
+  );
   await act(async () => button('Start 3 runs')?.click());
   expect(compareLaunch.mock.calls[0]).toEqual([
     'session',
@@ -3386,9 +2894,6 @@ describe('where the run works', () => {
   };
   const DRAFT = {
     text: 'Fix the login bug',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
     attachments: [createTextAttachment('notes.md', 'text/markdown', 'notes')],
   };
@@ -3403,15 +2908,15 @@ describe('where the run works', () => {
       }),
     };
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
-    f.startAuto.mockImplementation(async () => {
+    f.startRun.mockImplementation(async () => {
       order.push('run');
-      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true }, autoRoute: null };
+      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true } };
     });
     expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
     expect(f.container.querySelector('[data-testid="folder-access"]')).toBeNull();
     await f.type('Fix the login bug');
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(workspaces.createWorktree).toHaveBeenCalledExactlyOnceWith('session');
     expect(order).toEqual(['worktree', 'run']);
   });
@@ -3466,7 +2971,7 @@ describe('where the run works', () => {
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     await f.type('Read the README');
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(workspaces.createWorktree).not.toHaveBeenCalled();
   });
 
@@ -3481,7 +2986,7 @@ describe('where the run works', () => {
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
     await f.press();
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe(DRAFT.text);
     expect(readComposerDraft('session')).toMatchObject({
@@ -3496,8 +3001,8 @@ describe('where the run works', () => {
     expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
 
     await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: DRAFT.text,
       references: DRAFT.attachments,
     });
@@ -3533,7 +3038,7 @@ describe('where the run works', () => {
       ),
     );
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined(), { timeout: 4000 });
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.box().value).toBe(DRAFT.text);
     expect(banner(f.container)?.textContent).toContain('exit 2');
 
@@ -3542,7 +3047,7 @@ describe('where the run works', () => {
 
     reads.push(copy(failedSetup), copy(setupOf('succeeded', { operationId: 'setup_again' })));
     await act(async () => action(f.container, messages.Composer.workPlace.tryAgain)?.click());
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce(), { timeout: 4000 });
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce(), { timeout: 4000 });
     expect(workspaces.startSetup).toHaveBeenCalledExactlyOnceWith(
       'session',
       expect.objectContaining({ target: { sessionId: 'session', copyGeneration: 4 } }),
@@ -3565,16 +3070,16 @@ describe('where the run works', () => {
       }),
     };
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
-    f.startAuto.mockImplementation(async () => {
+    f.startRun.mockImplementation(async () => {
       order.push('run');
-      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true }, autoRoute: null };
+      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true } };
     });
     await f.type('Fix the login bug');
     await f.press();
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(workspaces.removeWorktree).toHaveBeenCalledExactlyOnceWith('session', 4);
     expect(order).toEqual(['remove', 'run']);
   });
@@ -3643,7 +3148,7 @@ it('seeds the request branch composer once with the child inputs and preserves a
     composer: {
       text: 'Look at @src/main.ts',
       references: [NOTE, { kind: 'file', path: 'src/main.ts' }],
-      unavailableReferences: [{ kind: 'role', roleId: 'gone' }],
+      unavailableReferences: [{ kind: 'run', runId: 'gone' }],
     },
     files: { kind: 'current', source: 'none', head: null, tree: null },
   };
@@ -3659,15 +3164,15 @@ it('seeds the request branch composer once with the child inputs and preserves a
   await disposals.pop()?.();
   const opened = await mount({ active: null, branchDraft });
   expect(opened.box().value).toBe('');
-  expect(opened.startAuto).not.toHaveBeenCalled();
+  expect(opened.startRun).not.toHaveBeenCalled();
 });
 
 function currentQueueTarget() {
   const current = projection();
   current.tasks.task_exec_writer = {
     taskId: 'task_exec_writer',
-    nodeId: 'writer',
-    roleId: 'writer',
+    purpose: 'main',
+    name: 'Writer',
     contract: 'text',
     status: 'in_progress',
     activeExecutionId: 'exec_writer',
@@ -3698,7 +3203,7 @@ it('sends only an offered queued request to the displayed attempt, reads its los
     (el) => el.textContent === 'Send now',
   );
   expect(send).toHaveLength(1);
-  expect(send[0]?.getAttribute('aria-description')).toBe('Send to: Run #1 · Writer · Join');
+  expect(send[0]?.getAttribute('aria-description')).toBe(messages.Composer.activeMessage);
   f.sendCommand.mockRejectedValueOnce(new TypeError('lost response'));
   f.getReceipt.mockImplementation(async (_run, commandId) => ({
     commandId,
@@ -3722,7 +3227,7 @@ it('sends only an offered queued request to the displayed attempt, reads its los
   const id = f.sendCommand.mock.calls[0]?.[0].commandId;
   expect(f.getReceipt).toHaveBeenCalledWith('run_live', id);
   expect(f.sendCommand).toHaveBeenCalledTimes(1);
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
 });
 
@@ -3751,7 +3256,7 @@ it('refreshes a stale offer without sending to a different attempt and leaves th
   expect(f.container.querySelector('[aria-label^="Edit queued request"]')).not.toBeNull();
   expect(f.getReceipt).not.toHaveBeenCalled();
   expect(f.sendCommand).toHaveBeenCalledOnce();
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
 });
 
 it('a lost response with no receipt only retries the identical command when the person clicks again', async () => {
@@ -3848,7 +3353,7 @@ it('keeps a cleared text-only branch empty and keeps separately attached child r
   });
   expect(input.box().value).toBe('Use the previous result');
   await input.press();
-  expect(input.startAuto).toHaveBeenCalledWith(
+  expect(input.startRun).toHaveBeenCalledWith(
     expect.objectContaining({ brief: 'Use the previous result', references: [ref] }),
     expect.anything(),
   );

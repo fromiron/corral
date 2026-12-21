@@ -1,5 +1,5 @@
 import type { HarnessApi } from '@corral/client';
-import type { HarnessEntryView, RoleSkillRef } from '@corral/contracts';
+import type { HarnessEntryView } from '@corral/contracts';
 import { BUILTIN_SKILLS } from '@corral/core';
 import {
   Button,
@@ -18,7 +18,6 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
-import { useServices } from '../../services.tsx';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../chosenRow.ts';
 import { useSettingsNavigation } from '../navigation.ts';
 import { useSettingsTask } from '../SettingsLifecycle.tsx';
@@ -32,7 +31,7 @@ import { operationId } from './Target.tsx';
 
 type Editor = { importing?: boolean; entry?: HarnessEntryView };
 
-/** The bundled pack each bundled version is, by its hash (docs/specs/features/builtin-crew.md). */
+/** The bundled pack each bundled version is, by its hash (docs/specs/features/builtin-skills.md). */
 const BUNDLED_PACKS = new Map(BUILTIN_SKILLS.map((skill) => [skill.resourceHash, skill.pack]));
 
 type UsageData<T> = { state: 'loading' | 'failed' } | { state: 'ready'; value: T };
@@ -91,93 +90,6 @@ function UsageGroup({
   );
 }
 
-type SkillUser = { id: string; name: string; skills: RoleSkillRef[] | undefined };
-
-function ProjectUsageGroup({
-  group,
-  projectId,
-  selected,
-}: {
-  group: 'originals' | 'teams';
-  projectId: string;
-  selected: HarnessEntryView;
-}) {
-  const l = useTranslations('Library');
-  const { agents, repository } = useServices();
-  const load = useCallback(async (): Promise<SkillUser[]> => {
-    if (group === 'originals') {
-      const originals = await agents.list(projectId);
-      return originals.map(({ agentId, role }) => ({
-        id: agentId,
-        name: role.name,
-        skills: role.skills,
-      }));
-    }
-    const teams = (await repository.list()).filter((team) => team.projectId === projectId);
-    // get reads the current saved draft, even when it is not runnable yet.
-    const records = await Promise.all(teams.map((team) => repository.get(team.corralId)));
-    return records.flatMap((record) => {
-      if (!record) throw new Error('A listed team could not be read.');
-      if (record.projectId !== projectId) return [];
-      return [
-        {
-          id: record.corralId,
-          name: record.name,
-          skills: record.definition.roles.flatMap((role) => role.skills ?? []),
-        },
-      ];
-    });
-  }, [agents, repository, projectId, group]);
-  const [users, retry] = useUsageData(load);
-
-  const matches =
-    users.state === 'ready'
-      ? users.value.filter((user) =>
-          user.skills?.some(
-            (ref) => ref.resourceHash === selected.resourceHash && ref.entry === selected.entry,
-          ),
-        )
-      : [];
-  return (
-    <UsageGroup
-      label={l(`skills.${group}`)}
-      state={users.state}
-      failure={l(group === 'originals' ? 'skills.originalsFailed' : 'skills.teamsFailed')}
-      retry={retry}
-    >
-      {matches.length ? (
-        <ul>
-          {matches.map((user) => (
-            <li key={user.id}>
-              {group === 'originals' ? (
-                <Link
-                  className="underline"
-                  to="/library/agents"
-                  search={{ project: projectId, agent: user.id }}
-                >
-                  {user.name}
-                </Link>
-              ) : (
-                <Link
-                  className="underline"
-                  to="/corrals/$corralId/edit"
-                  params={{ corralId: user.id }}
-                >
-                  {user.name}
-                </Link>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-muted-foreground">
-          {l(group === 'originals' ? 'skills.noOriginals' : 'skills.noTeams')}
-        </p>
-      )}
-    </UsageGroup>
-  );
-}
-
 function SkillUsages({
   api,
   selected,
@@ -204,16 +116,6 @@ function SkillUsages({
   return (
     <section className="grid gap-2 text-body" aria-label={t('usage')}>
       <h3 className="text-subtitle">{t('usage')}</h3>
-      {navigation.projectId ? (
-        <>
-          <ProjectUsageGroup
-            group="originals"
-            projectId={navigation.projectId}
-            selected={selected}
-          />
-          <ProjectUsageGroup group="teams" projectId={navigation.projectId} selected={selected} />
-        </>
-      ) : null}
       <UsageGroup
         label={t('policies')}
         state={policies.state === 'ready' && !profiles ? 'failed' : policies.state}

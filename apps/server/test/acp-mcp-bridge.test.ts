@@ -2,14 +2,21 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import {
-  type RoleMcpToolRef,
+  HarnessApi,
+  HttpSseTransport,
+  ProjectAutomationApi,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
+import {
+  type CreateRunRequest,
+  type McpToolRef,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { InProcessTransport, type RunProjection, waitForProjection } from '@corral/core';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
@@ -54,30 +61,15 @@ const agentProgram = String.raw`
         const rejected = await rpc('tools/call', { name: sibling, arguments: {} });
         siblingBlocked = !!(rejected.error || rejected.result?.isError);
       }
-      let delegation;
-      if (names.includes('spawn_subagents')) {
-        const spawnTo = (targetNodeId) => rpc('tools/call', {
-          name: 'spawn_subagents', arguments: { tasks: [{ targetNodeId, brief: 'Return the fixture artifact.' }] },
-        });
-        const blocked = await spawnTo('unlinked');
-        const spawned = await spawnTo('helper');
-        const taskIds = JSON.parse(spawned.result?.content?.[0]?.text ?? '{}').taskIds;
-        const awaited = await rpc('tools/call', { name: 'await_tasks', arguments: { taskIds } });
-        const [task] = JSON.parse(awaited.result?.content?.[0]?.text ?? '{}').tasks ?? [];
-        const artifact = await rpc('tools/call', { name: 'read_artifact', arguments: {
-          artifactVersionId: task?.artifactVersionIds?.[0],
-        } });
-        delegation = {
-          outsideLinkBlocked: !!(blocked.error || blocked.result?.isError),
-          childStatus: task?.status,
-          childArtifact: JSON.parse(artifact.result?.content?.[0]?.text ?? '{}').text,
-        };
-      }
+      const delegation = await rpc('tools/call', {
+        name:'spawn_subagents', arguments:{tasks:[{brief:'Return a child artifact.'}]},
+      });
+      const delegationBlocked = !!(delegation.error || delegation.result?.isError);
       writeFileSync('result.txt', 'changed by fixture ACP after ' + opened + '\n');
       const report = await rpc('tools/call', { name: 'report_claims', arguments: {
         claims: [{ kind: 'files', text: 'Wrote the fixture result', cites: [{ ref: 'result.txt' }] }],
       } });
-      return JSON.stringify({ opened, names, selectedResult, siblingBlocked, claimAccepted: !!report.result && !report.result.isError, delegation });
+      return JSON.stringify({ opened, names, selectedResult, siblingBlocked, claimAccepted: !!report.result && !report.result.isError, delegationBlocked });
     } finally {
       relay.stdin.end();
     }
@@ -163,7 +155,6 @@ async function fixture() {
     live: {
       ...fake.live,
       defaultProfiles: async () => FAKE_PROFILES,
-      agents: () => new ScriptedAgentAdapter({ turns: 1, reply: () => 'Fixture child artifact' }),
     },
   };
   let server = await startCorralServer(serverOptions);
@@ -231,43 +222,33 @@ async function fixture() {
   });
   expect(trust.status).toBe(200);
 
-  const selected: RoleMcpToolRef = {
+  const selected: McpToolRef = {
     serverId: registered.id,
     name: `mcp__${registered.id}__echo`,
   };
 
-  async function run(selectUserTool: boolean, throughRunId?: string, delegate = false) {
-    const definition = linearCorral(['external']);
-    const role = definition.roles[0];
-    if (!role) throw new Error('Fixture role is unavailable');
-    role.externalAgentId = agent.agentId;
-    role.prompt = 'Write a result and report what changed.';
-    role.allowedWorkTools = ['write_file'];
-    if (selectUserTool) role.mcpTools = [selected];
-    if (delegate) {
-      const helper = linearCorral(['helper']);
-      const node = helper.nodes[0];
-      if (node?.type !== 'agent' || node.invocation !== 'scheduled')
-        throw new Error('Fixture helper is unavailable');
-      role.allowedCollaborationTools.push('spawn_subagents', 'await_tasks', 'read_artifact');
-      definition.roles.push(...helper.roles);
-      definition.nodes.push({ ...node, invocation: 'callable' });
-      definition.capabilityLinks.push({
-        id: 'delegate_helper',
-        kind: 'delegate',
-        sourceNodeId: 'external',
-        targetNodeId: 'helper',
-      });
-    }
-    const started = await server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: `cmd_acp_mcp_${crypto.randomUUID()}`,
-      mode: 'live',
-      permissionMode: 'auto',
-      definition,
-      sessionId,
-      ...(throughRunId ? { conversation: { throughRunId } } : {}),
+  async function run(selectUserTool: boolean, throughRunId?: string) {
+    const main = agentConfig({
+      modelProfile: 'acp-only',
+      externalAgentId: agent.agentId,
+      prompt: 'Write a result and report what changed.',
+      allowedWorkTools: ['write_file'],
+      allowedCollaborationTools: [],
+      ...(selectUserTool ? { mcpTools: [selected] } : {}),
     });
+    const started = server.coordinator.startRun(
+      runRequest({
+        commandId: `cmd_acp_mcp_${crypto.randomUUID()}`,
+        mode: 'live',
+        permissionMode: 'auto',
+        main,
+        sessionId,
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+      }),
+    );
+    return finish(started);
+  }
+  async function finish(started: { runId: string | null; receipt: unknown }) {
     if (!started.runId)
       throw new Error(`ACP run did not start: ${JSON.stringify(started.receipt)}`);
     const { runId } = started;
@@ -288,6 +269,20 @@ async function fixture() {
   }
   return {
     run,
+    finish,
+    transport: new HttpSseTransport(options),
+    harnesses: new HarnessApi(options),
+    automation: new ProjectAutomationApi(options),
+    request: {
+      schemaVersion: '0.1',
+      commandId: 'acp_mcp_http',
+      sessionId,
+      choice: { modelProfile: 'acp-only', externalAgent: { agentId: agent.agentId } },
+      mode: 'live',
+      permissionMode: 'auto',
+      brief: 'Write a result and report what changed.',
+      mcpTools: [selected],
+    } satisfies CreateRunRequest,
     selected,
     fake,
     async restart() {
@@ -301,9 +296,12 @@ async function fixture() {
 function expectClaims(
   result: { final: RunProjection; bundle: RunResultBundle; answer: string | null | undefined },
   opened: 'session/new' | 'session/resume',
-  selected?: RoleMcpToolRef,
+  selected?: McpToolRef,
 ) {
   expect(result.final.status, result.final.statusReason ?? undefined).toBe('succeeded');
+  expect(Object.values(result.final.executions).map((execution) => execution.purpose)).toEqual([
+    'main',
+  ]);
   expect(result.answer).toBe(
     JSON.stringify({
       opened,
@@ -311,6 +309,7 @@ function expectClaims(
       selectedResult: selected ? 'selected tool ran' : 'not selected',
       siblingBlocked: true,
       claimAccepted: true,
+      delegationBlocked: true,
     }),
   );
   expect(result.bundle).toMatchObject({
@@ -335,21 +334,61 @@ it.each([false, true])(
   },
 );
 
-it('delegates only through the ACP role’s capability link and returns the child artifact', async () => {
-  const current = await fixture();
-  const result = await current.run(false, undefined, true);
-  expect(result.final.status, result.final.statusReason ?? undefined).toBe('succeeded');
-  expect(JSON.parse(result.answer ?? '{}')).toMatchObject({
-    names: ['await_tasks', 'read_artifact', 'report_claims', 'spawn_subagents'],
-    delegation: {
-      outsideLinkBlocked: true,
-      childStatus: 'completed',
-      childArtifact: 'Fixture child artifact',
+it('checks explicit ACP MCP tools at HTTP preparation and starts only the authorized selection', async () => {
+  const { transport, request, selected, finish, fake } = await fixture();
+  expect(await transport.prepareRun(request)).toEqual({ ready: true, problems: [] });
+  for (const invalid of [
+    { ...request, choice: { modelProfile: 'model-a' } },
+    { ...request, taskScope: 'review_only' as const },
+    { ...request, mcpTools: [{ serverId: 'absent', name: 'mcp__absent__echo' }] },
+  ]) {
+    expect(await transport.prepareRun(invalid)).toMatchObject({
+      ready: false,
+      problems: [{ field: 'mcpTools', code: 'CAPABILITY_DENIED' }],
+    });
+    expect(
+      await transport.startRun({ ...invalid, commandId: `cmd_${crypto.randomUUID()}` }),
+    ).toMatchObject({ runId: null, receipt: { error: { code: 'CAPABILITY_DENIED' } } });
+  }
+  expectClaims(await finish(await transport.startRun(request)), 'session/new', selected);
+  expect(fake.seen.tokens).toEqual([]);
+  expect(fake.seen.hostRequests).toEqual([]);
+});
+
+it('keeps project command denials in effect when an external agent selects MCP tools', async () => {
+  const { transport, request, selected, finish, harnesses, automation } = await fixture();
+  const agent = await automation.registerExternalAgent({
+    preset: 'custom',
+    protocolPreference: 'v1',
+    command: [
+      process.execPath,
+      new URL('../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url).pathname,
+    ],
+  });
+  const command = 'echo restricted';
+  const profile = await harnesses.save('guarded', 0, {
+    name: 'Project policy',
+    policy: 'trusted-native',
+    allowedTools: ['run_command', selected.name],
+    mcpServerIds: [selected.serverId],
+    resources: [],
+    startupCommands: [],
+    permissionPolicy: {
+      default: 'ask',
+      rules: [{ tool: 'run_command', action: 'deny', arguments: { command } }],
     },
   });
-  const children = Object.values(result.final.executions).filter(
-    (execution) => execution.parentExecutionId,
-  );
-  expect(children).toHaveLength(1);
-  expect(children[0]?.nodeId).toBe('helper');
+  await harnesses.setDefault(await harnesses.default('project', 'default'), {
+    profileId: profile.profileId,
+    revision: profile.revision,
+  });
+  const guarded = {
+    ...request,
+    choice: { ...request.choice, externalAgent: { agentId: agent.agentId } },
+    brief: `@permit execute ${command}\n@say Reviewed`,
+  };
+  expect(await transport.prepareRun(guarded)).toEqual({ ready: true, problems: [] });
+  const result = await finish(await transport.startRun(guarded));
+  expect(result.final.status).toBe('succeeded');
+  expect(result.answer).toContain('permission:r1;');
 });

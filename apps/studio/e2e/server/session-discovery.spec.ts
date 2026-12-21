@@ -1,7 +1,6 @@
 import {
   globalSearchButton,
   newConversation,
-  openConversationDetails,
   openProject,
   openSessionSearch,
   openSettings,
@@ -273,14 +272,17 @@ test('search scopes lead to explicit private search and group matching entries b
   corral,
 }) => {
   await corral.open('/');
-  const details = await openConversationDetails(page);
-  await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Search fixture');
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await newConversation(page);
   await expect(requestBox(page)).toBeVisible();
   const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
   await page.evaluate(async (id) => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    for (const text of ['Find the moonstone request', 'A second moonstone request']) {
+    // The first request supplies the searchable title. Only the next two contain the private term.
+    for (const text of [
+      'Gem catalogue',
+      'Find the moonstone request',
+      'A second moonstone request',
+    ]) {
       const response = await fetch(`/api/v1/sessions/${id}/entries`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
@@ -290,6 +292,7 @@ test('search scopes lead to explicit private search and group matching entries b
     }
   }, sessionId);
   await page.reload();
+  await expect(page.getByRole('heading', { name: 'Gem catalogue', exact: true })).toBeVisible();
   // The sidebar's search field opens the palette on sessions: it finds titles and purposes in the
   // scope it shows, and message and result text is a separate search at the end of its list.
   const { palette, input } = await openSessionSearch(page);

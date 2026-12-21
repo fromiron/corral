@@ -6,14 +6,14 @@ export type ExecutionHandoff =
   | { kind: 'question'; id: string; targets: string[]; status: QuestionView['status'] };
 
 /**
- * What an execution sent, named by the receiving agents' node ids. Only recorded reads, model
+ * What an execution sent, named by the receiving executions. Only recorded reads, model
  * inputs and questions count; the receiver's own card never repeats them.
  */
 export function executionHandoffs(
   projection: RunProjection,
   executionId: string,
 ): ExecutionHandoff[] {
-  const nodeOf = (id: string) => projection.executions[id]?.nodeId;
+  const recorded = (id: string) => projection.executions[id]?.executionId;
   const unique = (ids: (string | undefined)[]) => [
     ...new Set(ids.filter((id): id is string => !!id)),
   ];
@@ -33,16 +33,14 @@ export function executionHandoffs(
       id: artifact.artifactVersionId,
       name: artifact.name,
       version: artifact.version,
-      targets: unique((consumers.get(artifact.artifactVersionId) ?? []).map(nodeOf)),
+      targets: unique((consumers.get(artifact.artifactVersionId) ?? []).map(recorded)),
     }));
   const questions: ExecutionHandoff[] = Object.values(projection.questions)
     .filter((question) => question.senderExecutionId === executionId)
     .map((question) => ({
       kind: 'question',
       id: question.questionId,
-      targets: unique([
-        question.targetExecutionId ? nodeOf(question.targetExecutionId) : question.targetNodeId,
-      ]),
+      targets: unique([recorded(question.targetExecutionId)]),
       status: question.status,
     }));
   return [...artifacts, ...questions];

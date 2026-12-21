@@ -1,15 +1,12 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { requestBox, startSession, teamFromTemplate } from './workbench.ts';
+import { newConversation, requestBox } from './workbench.ts';
 
 // Work sessions and input intents in the in-browser runtime.
 
-async function sessionWithTeam(page: Page, delay: number) {
+async function openSession(page: Page, delay: number) {
   await page.goto(`/?delay=${delay}`);
-  await teamFromTemplate(page);
-  await startSession(page, 'Compare two databases');
-  await expect(
-    page.getByRole('heading', { level: 2, name: 'Compare two databases' }),
-  ).toBeVisible();
+  await newConversation(page);
+  await expect(requestBox(page)).toBeVisible();
 }
 
 const box = requestBox;
@@ -22,26 +19,26 @@ const cards = (page: Page) => page.locator('article[data-testid^="entry-"]');
  */
 const status = (card: Locator, name: string) =>
   card
-    .getByRole('region', { name: /^Run #\d+$/ })
+    .getByRole('region', { name: 'Assistant reply' })
     .locator('[data-presence-label^="run:"]')
     .filter({ hasText: new RegExp(`^${name}$`) });
 
 test('a follow-up continues the conversation in a new run; an IME Enter sends nothing', async ({
   page,
 }) => {
-  await sessionWithTeam(page, 50);
+  await openSession(page, 50);
   await box(page).fill('Compare SQLite and Postgres');
-  await box(page).dispatchEvent('keydown', {
-    key: 'Enter',
-    isComposing: true,
-    keyCode: 229,
-    bubbles: true,
-  });
-  await expect(cards(page)).toHaveCount(0);
-  // The interrupt shortcut must not start a run when there is nothing to interrupt.
-  await box(page).press('Control+Enter');
-  await expect(box(page)).toHaveValue('Compare SQLite and Postgres');
-  await expect(cards(page)).toHaveCount(0);
+  for (const ctrlKey of [false, true]) {
+    await box(page).dispatchEvent('keydown', {
+      key: 'Enter',
+      ctrlKey,
+      isComposing: true,
+      keyCode: 229,
+      bubbles: true,
+    });
+    await expect(box(page)).toHaveValue('Compare SQLite and Postgres');
+    await expect(cards(page)).toHaveCount(0);
+  }
   await box(page).press('Enter');
   await expect(cards(page)).toHaveCount(1);
   await expect(cards(page).first()).toContainText('Started');
@@ -54,7 +51,7 @@ test('a follow-up continues the conversation in a new run; an IME Enter sends no
     'Send to: new run in this conversation · new request',
   );
   await box(page).fill('Now only for one writer');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await box(page).press('Control+Enter');
   await expect(cards(page)).toHaveCount(2);
   await expect(status(cards(page).nth(1), 'Completed')).toBeVisible({
     timeout: 20_000,
@@ -76,15 +73,16 @@ test('a follow-up continues the conversation in a new run; an IME Enter sends no
 test('while a run works, a request waits in the queue until a person starts it', async ({
   page,
 }) => {
-  await sessionWithTeam(page, 1500);
+  await openSession(page, 1500);
   await box(page).fill('First request');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(cards(page)).toHaveCount(1);
   // Busy: Send joins the run (composer-flow.md "전송"); Alt+Enter sends a next request, which
   // waits behind it.
-  await expect(box(page)).toHaveAccessibleDescription(/^Send to: Run #1 · .+ · Join$/);
-  await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+  await expect(box(page)).toHaveAccessibleDescription('Message the agent working on this request');
+
   await box(page).fill('Then summarise it');
+  await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
   await box(page).press('Alt+Enter');
   const queue = page.getByRole('region', { name: 'Queued requests' });
   await expect(queue).toContainText('Then summarise it');

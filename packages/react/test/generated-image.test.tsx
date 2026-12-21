@@ -37,7 +37,7 @@ function imageProjection() {
     },
   };
   projection.status = 'succeeded';
-  projection.output = { nodeId: 'output', artifactVersionIds: ['artv_image'] };
+  projection.output = { artifactVersionIds: ['artv_image'] };
   return projection;
 }
 

@@ -2,18 +2,17 @@ import type { Receipt, RunEvent, SteerCommand } from '@corral/contracts';
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   applyEvent,
   Coordinator,
   emptyProjection,
   InProcessTransport,
-  type RunProjection,
   waitForProjection,
 } from '../src/index.ts';
 
@@ -57,12 +56,7 @@ describe('Coordinator model-based property', () => {
           }),
         );
         const events: RunEvent[] = [];
-        const { runId } = await transport.startRun({
-          schemaVersion: '0.1',
-          commandId: 'cmd_start',
-          definition: linearCorral(['research', 'writer']),
-          mode: 'mock',
-        });
+        const { runId } = await transport.startRun(runRequest({ commandId: 'cmd_start' }));
         const id = runId ?? '';
         transport.subscribe(id, 0, { onEvent: (e) => events.push(e) });
 

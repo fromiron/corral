@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+
 import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
-import type { NewSession, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment } from '@corral/core';
 import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
@@ -20,7 +21,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { chooseNewSessionTeam } from '../../workbench/newSessionDraft.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { forgetSharedPresenceHolds } from '../../workbench/useSettledPresence.ts';
 import { WorkspacePage } from './WorkspacePage.tsx';
@@ -71,8 +71,7 @@ const project: ProjectSummary = {
 const session = (sessionId: string, title: string): WorkSession => ({
   sessionId,
   projectId: 'alpha',
-  corralId: null,
-  auto: null,
+  choice: null,
   title,
   objective: '',
   pinned: false,
@@ -119,10 +118,9 @@ beforeEach(() => {
   fixture.data = {
     project,
     projects: [project],
-    corrals: [],
     runs: [],
     sessions: [session('session_1', 'Fix the build'), session('session_2', 'Plan the release')],
-    totals: { corrals: 0, runs: 0 },
+    totals: { runs: 0 },
   };
   fixture.services = {
     mode: 'server',
@@ -188,7 +186,6 @@ async function render(entry = '/projects/alpha') {
         component: WorkspacePage,
       }),
       stub('/inbox'),
-      stub('/library/teams'),
       stub('/sessions/$sessionId'),
     ]),
     history: createMemoryHistory({ initialEntries: [entry] }),
@@ -301,19 +298,15 @@ it('keeps the tab strip scrolling inside itself under a short fade, tighter wher
   expect(list?.parentElement?.classList.contains('@container')).toBe(true);
 });
 
-it('draws New conversation and the button that opens its menu as one split button', async () => {
+it('starts a conversation with one action without a setup menu', async () => {
   const { container } = await render();
   const start = [...container.querySelectorAll('button')].find(
     (button) => button.textContent === 'New conversation',
   );
-  const more = container.querySelector('button[aria-label="More ways to start a conversation"]');
-  expect(start?.parentElement).toBe(more?.parentElement);
-  expect(start?.parentElement?.classList.contains('gap-px')).toBe(true);
-  expect(start?.classList.contains('rounded-r-none')).toBe(true);
-  expect(more?.classList.contains('rounded-l-none')).toBe(true);
-  const surface = (button: Element | null | undefined) => button?.querySelector('span')?.className;
-  expect(surface(start)).toBeTruthy();
-  expect(surface(more)).toBe(surface(start));
+  expect(start).toBeTruthy();
+  expect(
+    container.querySelector('button[aria-label="More ways to start a conversation"]'),
+  ).toBeNull();
 });
 
 it('heads the project with its folder state, pending count and actions', async () => {
@@ -332,9 +325,6 @@ it('heads the project with its folder state, pending count and actions', async (
   const buttons = [...container.querySelectorAll('button')].map((button) => button.textContent);
   expect(buttons).toContain('New conversation');
   expect(buttons.some((text) => text?.includes('New meeting'))).toBe(true);
-  expect(
-    container.querySelector('button[aria-label="More ways to start a conversation"]'),
-  ).toBeTruthy();
   // The sample-data preview is not a header action of its own.
   expect(
     [...container.querySelectorAll('a')].some((link) => link.textContent === 'Task board preview'),
@@ -373,46 +363,6 @@ it('keeps rename, archive and all projects in one more menu', async () => {
   expect(menu?.textContent).not.toMatch(/Task board|Preview/);
 });
 
-it('shows saved new-conversation details on the menu item that opens them', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-  fixture.data = {
-    ...fixture.data,
-    corrals: [{ corralId: 'team_1', name: 'Release crew', projectId: 'alpha' }],
-  };
-  const item = async (draft: { title: string; objective: string; corralId: string } | null) => {
-    for (const dispose of disposals.splice(0)) await dispose();
-    localStorage.clear();
-    if (draft) localStorage.setItem('corral:new-session:v1:alpha', JSON.stringify(draft));
-    const { container } = await render();
-    await act(async () =>
-      container
-        .querySelector<HTMLButtonElement>('button[aria-label="More ways to start a conversation"]')
-        ?.click(),
-    );
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-    const row = document.querySelector<HTMLElement>('[role="menu"] [role="menuitem"]');
-    return {
-      hint: row?.querySelector('[data-testid="new-conversation-draft"]')?.textContent ?? null,
-      name: row?.getAttribute('aria-label') ?? row?.textContent ?? '',
-    };
-  };
-  // Nothing saved: the item is its action alone.
-  expect(await item(null)).toMatchObject({ hint: null });
-  // The saved name, else the purpose's first line, else the team.
-  const named = await item({ title: 'Visible name', objective: 'A purpose', corralId: '' });
-  expect(named.hint).toBe('Visible name');
-  expect(named.name).toContain('Visible name');
-  expect(
-    (await item({ title: '', objective: 'Objective-only summary\nmore lines', corralId: '' })).hint,
-  ).toBe('Objective-only summary');
-  expect((await item({ title: '', objective: '', corralId: 'team_1' })).hint).toBe('Release crew');
-});
-
 it('says the pending count once, in the header', async () => {
   const { container } = await render();
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]');
@@ -443,9 +393,8 @@ it('shows one empty state holding the start when the project has no sessions', a
   // The old getting-started card and its separate sentence are gone.
   expect(container.textContent).not.toContain('Getting started');
   expect(panel.querySelectorAll('p').length).toBeLessThanOrEqual(1);
-  // The header's start moved into the box with its menu; New meeting stays in the header.
+  // The first message and a blank conversation both start here.
   expect(named(box, 'New conversation')).toHaveLength(1);
-  expect(named(box, messages.Workspace.newConversationMenu)).toHaveLength(1);
   expect(named(container, 'New conversation')).toHaveLength(1);
   expect(named(box, 'New meeting')).toHaveLength(0);
   expect(named(container, 'New meeting')).toHaveLength(1);
@@ -453,6 +402,9 @@ it('shows one empty state holding the start when the project has no sessions', a
   await act(async () => named(box, 'New conversation')[0]?.click());
   await settle();
   expect(createSession).toHaveBeenCalledTimes(1);
+  expect(createSession.mock.calls[0]).toEqual([
+    { projectId: 'alpha', title: messages.Sessions.new, autoTitle: true },
+  ]);
   expect(router.state.location.pathname).toBe('/sessions/session_9');
 });
 
@@ -478,7 +430,7 @@ it('keeps New conversation out of the header on every tab while nothing is liste
   expect(header()).toHaveLength(1);
 });
 
-it('puts the setup actions beside the start and keeps the sample in an archived project', async () => {
+it('offers setup only in a working project', async () => {
   fixture.data = { ...fixture.data, sessions: [] };
   fixture.services = { ...fixture.services, live: true, models: {} };
   const first = await render();
@@ -487,13 +439,11 @@ it('puts the setup actions beside the start and keeps the sample in an archived 
     (node) => node.getAttribute('aria-label') ?? node.textContent,
   );
   expect(names).toEqual([
-    messages.Composer.attachText,
+    messages.Composer.attachmentActions,
     messages.FirstRequest.open,
     messages.Sessions.send,
     'New conversation',
-    messages.Workspace.newConversationMenu,
     messages.Sessions.connectModel,
-    messages.ReplayArchive.sampleEntry,
     messages.Workspace.folder.settings,
   ]);
   for (const dispose of disposals.splice(0)) await dispose();
@@ -504,20 +454,17 @@ it('puts the setup actions beside the start and keeps the sample in an archived 
   const { container } = await render();
   expect(
     [...(emptyBox(container)?.querySelectorAll('button, a') ?? [])].map((node) => node.textContent),
-  ).toEqual([messages.ReplayArchive.sampleEntry]);
+  ).toEqual([]);
   expect(named(container, 'New conversation')).toHaveLength(0);
 });
 
-it('keeps the connection, sample and workspace settings actions when conversations exist', async () => {
+it('keeps the connection and workspace settings when conversations exist', async () => {
   fixture.services = { ...fixture.services, live: true, models: {} };
   const { container } = await render();
   const links = [...container.querySelectorAll<HTMLAnchorElement>('[role="tabpanel"] a')];
   expect(
     links.find((link) => link.textContent === messages.Sessions.connectModel)?.search,
   ).toContain('settings=models');
-  expect(
-    links.find((link) => link.textContent === messages.ReplayArchive.sampleEntry)?.href,
-  ).toContain('/replay?sample=true');
   expect(links.some((link) => link.search.includes('settings=workspace'))).toBe(true);
 });
 
@@ -529,11 +476,10 @@ it('opens the newest empty conversation instead of making another', async () => 
     ...extra,
   });
   const later = '2026-11-12T00:00:00.000Z';
-  localStorage.setItem('corral:team-mode:session_auto', JSON.stringify('auto'));
   const listSessions = vi.fn(async () => [
     blank('session_old', '2026-11-11T00:00:00.000Z'),
     blank('session_empty', '2026-11-11T12:00:00.000Z'),
-    // Not empty: asked something, archived, a meeting, a sub-session, a purpose or a team.
+    // A real draft, an existing request, a meeting or an existing project brief needs its own conversation.
     blank('session_asked', later, {
       entries: [{ entryId: 'e1' } as unknown as WorkSession['entries'][number]],
     }),
@@ -541,8 +487,6 @@ it('opens the newest empty conversation instead of making another', async () => 
     blank('session_meeting', later, { meeting: {} as WorkSession['meeting'] }),
     blank('session_child', later, { parentSessionId: 'session_old' }),
     blank('session_purpose', later, { objective: 'Ship it' }),
-    blank('session_team', later, { corralId: 'team_1' }),
-    blank('session_auto', later),
     blank('session_criteria', later, { criteria: ['Tests pass'] }),
     // A conversation someone named is not empty, even without a request.
     { ...session('session_named', 'Plan'), updatedAt: later },
@@ -710,7 +654,8 @@ const ran = (sessionId: string, status: RunSummary['status']): RunSummary => ({
   runId: `run_${sessionId}`,
   sessionId,
   projectId: 'alpha',
-  corralId: 'team',
+  requestId: `run_${sessionId}`,
+  round: 1,
   status,
   startedAt: at(9),
 });
@@ -1397,291 +1342,4 @@ it('never calls a fact or the criteria verified, confirmed or met, in either lan
     });
     expect(words).not.toMatch(/verified|confirmed|criteria met|검증됨|완료 확인|기준 충족/i);
   }
-});
-
-// Completion criteria on a new conversation (docs/specs/workbench.md#세션-완료-기준).
-async function type(field: HTMLTextAreaElement | HTMLInputElement | null, value: string) {
-  if (!field) throw new Error('no field');
-  const prototype =
-    field instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value);
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-function stubMedia() {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-}
-/** Opens the New conversation menu's "name, purpose and team first" form. */
-async function openDetails(container: HTMLElement) {
-  stubMedia();
-  const more = container.querySelector<HTMLButtonElement>(
-    `button[aria-label="${messages.Workspace.newConversationMenu}"]`,
-  );
-  await act(async () => more?.click());
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
-    row.textContent?.startsWith(messages.Workspace.detailsFirst),
-  );
-  expect(item).toBeTruthy();
-  await act(async () => item?.click());
-  await settle();
-  return document.querySelector<HTMLFormElement>(`form[aria-label="${messages.Sessions.new}"]`);
-}
-const criteriaField = () =>
-  document.querySelector<HTMLTextAreaElement>(
-    `textarea[aria-label="${messages.Sessions.criteria.label}"]`,
-  );
-const startChat = () =>
-  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === messages.Workspace.startChat,
-  );
-const describedError = (field: HTMLElement | null) => {
-  const id = field?.getAttribute('aria-describedby');
-  return id ? document.getElementById(id)?.textContent : undefined;
-};
-function creating(result?: () => Promise<unknown>) {
-  const createSession = vi.fn(
-    result ?? (async (_input: NewSession) => ({ ok: true, session: session('session_9', 'New') })),
-  );
-  fixture.services = {
-    ...fixture.services,
-    repository: { listSessions: vi.fn(async () => []), createSession },
-  };
-  return createSession;
-}
-
-it('saves the suggested team when starting its conversation, not before', async () => {
-  const save = vi.fn(async () => ({ ok: true, record: { corralId: 'new_team' } }));
-  const createSession = vi.fn(async () => ({ ok: true, session: session('session_9', 'New') }));
-  fixture.services.repository = {
-    list: async () => [],
-    listSessions: async () => [],
-    save,
-    createSession,
-  };
-  chooseNewSessionTeam('alpha', 'template:bug-fix');
-  const { container, router } = await render();
-  const form = await openDetails(container);
-  expect(form?.querySelector('[role="combobox"]')?.textContent).toContain('Bug fix');
-  expect(save).not.toHaveBeenCalled();
-  expect(createSession).not.toHaveBeenCalled();
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(save).toHaveBeenCalledOnce();
-  expect(save).toHaveBeenCalledWith(
-    expect.objectContaining({ projectId: 'alpha', expectedDefinitionRevision: null }),
-  );
-  expect(createSession).toHaveBeenCalledWith(
-    expect.objectContaining({ corralId: 'new_team', projectId: 'alpha' }),
-  );
-  expect(router.state.location.pathname).toBe('/sessions/session_9');
-});
-
-it('starts a conversation with its completion criteria, trimmed and without blank lines', async () => {
-  const createSession = creating();
-  const { container, router } = await render();
-  const form = await openDetails(container);
-  const field = criteriaField();
-  expect(field).toBeTruthy();
-  // The limits are not a standing hint.
-  expect(form?.textContent).not.toMatch(/\b20\b|\b200\b/);
-  expect(field?.getAttribute('aria-invalid')).toBeNull();
-  await type(field, '  The build passes  \n\n   \nDocs mention the new flag\n');
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(createSession).toHaveBeenCalledOnce();
-  expect(createSession.mock.calls[0]?.[0]).toMatchObject({
-    criteria: ['The build passes', 'Docs mention the new flag'],
-  });
-  expect(router.state.location.pathname).toBe('/sessions/session_9');
-  // The sent draft is cleared.
-  expect(
-    JSON.parse(localStorage.getItem('corral:new-session:v1:alpha') ?? '{}').criteria ?? '',
-  ).toBe('');
-});
-
-it('sends no criteria when none were written', async () => {
-  const createSession = creating();
-  const { container } = await render();
-  await openDetails(container);
-  await type(criteriaField(), '  \n ');
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(createSession).toHaveBeenCalledOnce();
-  expect(createSession.mock.calls[0]?.[0]).not.toHaveProperty('criteria');
-});
-
-it('keeps the criteria in the remembered draft through closing and opening the form', async () => {
-  const createSession = creating();
-  const { container } = await render();
-  await openDetails(container);
-  await type(criteriaField(), 'The build passes\n');
-  const close = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Close',
-  );
-  await act(async () => close?.click());
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
-  await settle();
-  expect(criteriaField()).toBeNull();
-  expect(JSON.parse(localStorage.getItem('corral:new-session:v1:alpha') ?? '{}')).toMatchObject({
-    criteria: 'The build passes\n',
-  });
-  // Saved criteria are never sent silently: New conversation shows them first.
-  const start = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === messages.Workspace.newConversation,
-  );
-  await act(async () => start?.click());
-  await settle();
-  expect(createSession).not.toHaveBeenCalled();
-  expect(criteriaField()?.value).toBe('The build passes\n');
-});
-
-it('says on the field when there are more than 20 criteria or a line over 200 characters, and sends nothing', async () => {
-  const createSession = creating();
-  const { container } = await render();
-  await openDetails(container);
-  const field = criteriaField();
-  const lines = (count: number) =>
-    Array.from({ length: count }, (_, index) => `Criterion ${index + 1}`);
-  // Twenty, with blank lines between them, is within the limit.
-  await type(field, lines(20).join('\n\n'));
-  expect(field?.getAttribute('aria-invalid')).toBeNull();
-  expect(describedError(field)).toBeUndefined();
-  await type(field, lines(21).join('\n'));
-  expect(field?.getAttribute('aria-invalid')).toBe('true');
-  expect(describedError(field)).toBe(messages.Sessions.criteria.tooMany.replace('{max}', '20'));
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(createSession).not.toHaveBeenCalled();
-  await type(field, `Short\n\n${'x'.repeat(201)}`);
-  expect(field?.getAttribute('aria-invalid')).toBe('true');
-  expect(describedError(field)).toBe(
-    messages.Sessions.criteria.tooLong.replace('{line}', '3').replace('{max}', '200'),
-  );
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(createSession).not.toHaveBeenCalled();
-  // Within the limits again, the error goes and the form starts the conversation.
-  await type(field, `Short\n${'x'.repeat(200)}`);
-  expect(field?.getAttribute('aria-invalid')).toBeNull();
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(createSession.mock.calls[0]?.[0]).toMatchObject({ criteria: ['Short', 'x'.repeat(200)] });
-});
-
-it('adds a line on Enter in the criteria field, also while composing, and never submits', async () => {
-  const createSession = creating();
-  const { container } = await render();
-  await openDetails(container);
-  const field = criteriaField();
-  for (const isComposing of [false, true]) {
-    const enter = new KeyboardEvent('keydown', {
-      key: 'Enter',
-      bubbles: true,
-      cancelable: true,
-      isComposing,
-    });
-    await act(async () => field?.dispatchEvent(enter));
-    expect(enter.defaultPrevented).toBe(false);
-  }
-  await settle();
-  expect(createSession).not.toHaveBeenCalled();
-  expect(criteriaField()).toBe(field);
-});
-
-it('heads the form with its title only and lets the placeholders tell a note from criteria', async () => {
-  const { container } = await render();
-  await openDetails(container);
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]') as HTMLElement;
-  // The title says a conversation is being named: the field is just Name.
-  const name = dialog.querySelector('input#new-session-title-alpha');
-  expect(name).toBeTruthy();
-  // The kit keeps a hidden bold copy of the label to reserve its width; read what is shown.
-  const label = dialog.querySelector('label[for="new-session-title-alpha"]')?.cloneNode(true);
-  expect(label).toBeTruthy();
-  for (const copy of (label as Element).querySelectorAll('[aria-hidden="true"]')) copy.remove();
-  expect(label?.textContent).toBe(messages.Sessions.nameLabel);
-  expect(messages.Sessions.nameLabel).toBe('Name');
-  expect(ko.Sessions.nameLabel).toBe('이름');
-  expect(dialog.textContent).not.toMatch(/Session name|never sent automatically/);
-  // No sentence under the title, and nothing describes the dialog by an id that is gone.
-  const described = dialog.getAttribute('aria-describedby');
-  for (const id of described?.split(' ') ?? []) expect(document.getElementById(id)).toBeTruthy();
-  expect(dialog.querySelector('[data-slot="dialog-description"]')).toBeNull();
-  // The purpose is a note that stays here; the criteria are what the agents work toward.
-  expect(
-    dialog.querySelector<HTMLTextAreaElement>('textarea#new-session-objective-alpha')?.placeholder,
-  ).toBe(messages.Sessions.objectivePlaceholder);
-  expect(messages.Sessions.objectivePlaceholder).toBe('A note that is not sent to agents');
-  expect(ko.Sessions.objectivePlaceholder).toBe('에이전트에게 보내지 않는 메모');
-  expect(criteriaField()?.placeholder).toBe(messages.Sessions.criteria.placeholder);
-  for (const catalog of [messages, ko])
-    expect(catalog.Sessions.criteria.placeholder).toMatch(/^(Example|예): /);
-});
-
-it('shows the default team choice by its own name when no team is chosen', async () => {
-  fixture.data = {
-    ...fixture.data,
-    corrals: [
-      {
-        corralId: 'corral_review',
-        projectId: 'alpha',
-        name: 'Review team',
-        definitionRevision: 1,
-        nodeCount: 2,
-        updatedAt: '2026-11-10T00:00:00.000Z',
-      },
-    ],
-  };
-  const { container } = await render();
-  await openDetails(container);
-  const team = () =>
-    document.querySelector<HTMLElement>(
-      `[role="combobox"][aria-label="${messages.Sessions.teamLabel}"]`,
-    );
-  expect(team()?.textContent).toContain(messages.Composer.teamNone);
-  expect(team()?.textContent).not.toContain(messages.Select.placeholder);
-  // Choosing a team and then the default again stores no team, as before.
-  const choose = async (label: string) => {
-    await act(async () => team()?.click());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) =>
-      row.textContent?.includes(label),
-    );
-    expect(option, label).toBeTruthy();
-    await act(async () => option?.click());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-  };
-  const stored = () =>
-    JSON.parse(localStorage.getItem('corral:new-session:v1:alpha') ?? '{}').corralId;
-  await choose('Review team');
-  expect(stored()).toBe('corral_review');
-  expect(team()?.textContent).toContain('Review team');
-  await choose(messages.Composer.teamAuto);
-  expect(stored()).toBe('auto:');
-  expect(team()?.textContent).toContain(messages.Composer.teamAuto);
-  await choose(messages.Composer.teamNone);
-  expect(stored()).toBe('');
-  expect(team()?.textContent).toContain(messages.Composer.teamNone);
-});
-
-it('keeps the typed criteria when the conversation could not be created', async () => {
-  const message = 'Completion criteria have up to 20 lines of 1 to 200 characters.';
-  const createSession = creating(async () => ({ ok: false, error: 'invalid', message }));
-  const { container } = await render();
-  await openDetails(container);
-  await type(criteriaField(), 'The build passes');
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(createSession).toHaveBeenCalledOnce();
-  expect(criteriaField()?.value).toBe('The build passes');
-  expect(document.body.textContent).toContain(message);
 });

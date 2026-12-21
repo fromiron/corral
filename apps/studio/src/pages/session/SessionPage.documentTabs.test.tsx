@@ -37,7 +37,7 @@ vi.setConfig({ testTimeout: 20_000 });
 
 const W = {
   files: messages.Docking.files,
-  runNumber: (n: number) => messages.Workbench.runNumber.replace('{number}', String(n)),
+  trace: messages.Docking.run,
   recovery: messages.Documents.recovery,
 };
 /** The copy the fixture's conversation has now, and one it had before. */
@@ -139,7 +139,7 @@ it('대화의 기억에 사본의 문서 a.ts와 b.ts 탭이 있고 지금 Paddo
   expect(entries(shell)).toBe(before);
 });
 
-it('대화의 기억에 사본의 문서 a.ts 탭과 실행 #1 탭이 이 순서로 있고 a.ts가 선택돼 있으며 a.ts에 저장하지 않은 초안이 남아 있고, 그 뒤 Paddock이 다시 만들어졌다 → 그 대화를 연다 → a.ts 탭이 버려진 자리에 파일 탭이 열려 선택되고 복구 카드에 a.ts의 초안이 보인다', async () => {
+it('대화의 기억에 사본의 문서 a.ts 탭과 트레이스 탭이 이 순서로 있고 a.ts가 선택돼 있으며 a.ts에 저장하지 않은 초안이 남아 있고, 그 뒤 Paddock이 다시 만들어졌다 → 그 대화를 연다 → a.ts 탭이 버려진 자리에 파일 탭이 열려 선택되고 복구 카드에 a.ts의 초안이 보인다', async () => {
   const { world: at, server } = await world();
   const runId = await at.startRun();
   server.keepDraft('a.ts', BEFORE);
@@ -147,24 +147,24 @@ it('대화의 기억에 사본의 문서 a.ts 탭과 실행 #1 탭이 이 순서
   await open(at, `/sessions/${at.sessionId}`);
   await until(() => tabNames()[0] === W.files);
 
-  expect(tabNames()).toEqual([W.files, W.runNumber(1)]);
+  expect(tabNames()).toEqual([W.files, W.trace]);
   expect(selectedName()).toBe(W.files);
   const card = () => side()?.querySelector(`section[aria-label="${W.recovery}"]`);
   await until(() => Boolean(card()));
   expect(card()?.querySelector('summary')?.textContent).toBe('a.ts');
 });
 
-it('대화의 기억에 사본의 문서 a.ts 탭과 실행 #1 탭이 있고 a.ts에는 저장하지 않은 초안이 없으며, 그 뒤 Paddock이 다시 만들어졌다 → 그 대화를 연다 → a.ts 탭은 버려지고 파일 탭은 열리지 않는다', async () => {
+it('대화의 기억에 사본의 문서 a.ts 탭과 트레이스 탭이 있고 a.ts에는 저장하지 않은 초안이 없으며, 그 뒤 Paddock이 다시 만들어졌다 → 그 대화를 연다 → a.ts 탭은 버려지고 파일 탭은 열리지 않는다', async () => {
   const { world: at } = await world();
   const runId = await at.startRun();
   remember(at.sessionId, [doc('a.ts', BEFORE), { kind: 'run', runId }], 'document:copy:a.ts');
   await open(at, `/sessions/${at.sessionId}`);
   await until(() => tabNames().length === 1);
 
-  expect(tabNames()).toEqual([W.runNumber(1)]);
-  expect(selectedName()).toBe(W.runNumber(1));
+  expect(tabNames()).toEqual([W.trace]);
+  expect(selectedName()).toBe(W.trace);
   await settle();
-  expect(tabNames()).toEqual([W.runNumber(1)]);
+  expect(tabNames()).toEqual([W.trace]);
 });
 
 it('대화의 기억에 사본의 문서 a.ts 탭이 있다 → 그 대화를 열고 a.ts를 읽지 못한다 → a.ts 탭은 남고 읽지 못한 까닭을 보인다', async () => {

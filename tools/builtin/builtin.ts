@@ -1,15 +1,10 @@
-// The bundled skills and agents, read from their canonical files
-// (docs/specs/features/builtin-crew.md, "생성과 검사"). `generate.ts` writes the outputs; the
+// The bundled skills, read from their canonical files
+// (docs/specs/features/builtin-skills.md, "생성과 검사"). `generate.ts` writes the outputs; the
 // ordinary tests call the same functions.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { scan, treeHash } from '../../apps/server/src/harness/resource-tree.ts';
-import { OutputContract } from '../../packages/contracts/src/definition.ts';
-import type { BuiltinAgent, BuiltinSkill } from '../../packages/core/src/builtin-crew.ts';
-import {
-  builtinAgentTools,
-  parseMarkdownAgent,
-} from '../../packages/core/src/markdown-agent-import.ts';
+import type { BuiltinSkill } from '../../packages/core/src/builtin-skills.ts';
 
 const REPOSITORY = join(import.meta.dirname, '..', '..');
 export const BUILTIN_ROOT = join(REPOSITORY, 'apps', 'server', 'resources', 'builtin');
@@ -19,7 +14,7 @@ export const BUILTIN_MODULE = join(
   'core',
   'src',
   'generated',
-  'builtin-crew.ts',
+  'builtin-skills.ts',
 );
 
 /** The bundled packs in manifest order, with the source label an install shows. */
@@ -30,12 +25,6 @@ const PACKS: Record<string, (version: string) => string> = {
   browser: (version) => `Corral browser verification ${version}`,
 };
 export const PACK_IDS = Object.keys(PACKS);
-
-/** The frontmatter of an agent file, and the tools it may name. */
-const AGENT_FIELDS = ['name', 'description', 'tools', 'skills', 'metadata'];
-const AGENT_TOOLS = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'code_graph'];
-const AGENT_METADATA = ['corral-output', 'corral-model-slot'];
-const MODEL_SLOTS = ['a', 'b'];
 
 export interface Frontmatter {
   keys: string[];
@@ -138,37 +127,6 @@ export function readPack(root: string, id: string, problems: string[]): Pack {
   return { id, directory, manifest, files, hash: treeHash(files), skills };
 }
 
-/** Problems with one agent file: anything the parser refuses or the spec does not allow. */
-export function agentProblems(
-  file: string,
-  source: string,
-  skillNames: ReadonlySet<string>,
-): string[] {
-  const where = `agents/${file}`;
-  const parsed = parseMarkdownAgent(source);
-  const problems = parsed.errors.map((error) => `${where}: ${error}`);
-  const keys = readFrontmatter(source).keys;
-  for (const key of keys)
-    if (!AGENT_FIELDS.includes(key)) problems.push(`${where}: field ${key} is not allowed`);
-  for (const key of AGENT_FIELDS)
-    if (!keys.includes(key)) problems.push(`${where}: field ${key} is missing`);
-  if (`${parsed.name}.md` !== file)
-    problems.push(`${where}: name ${parsed.name} is not the file name`);
-  for (const tool of parsed.tools)
-    if (!AGENT_TOOLS.includes(tool)) problems.push(`${where}: tool ${tool} is not allowed`);
-  for (const skill of parsed.skills)
-    if (!skillNames.has(skill)) problems.push(`${where}: skill ${skill} is not a built-in skill`);
-  for (const key of Object.keys(parsed.metadata))
-    if (!AGENT_METADATA.includes(key)) problems.push(`${where}: metadata ${key} is not allowed`);
-  const output = parsed.metadata['corral-output'];
-  if (!OutputContract.safeParse(output).success)
-    problems.push(`${where}: corral-output ${output ?? '(missing)'} is not an output contract`);
-  const slot = parsed.metadata['corral-model-slot'];
-  if (!MODEL_SLOTS.includes(slot ?? ''))
-    problems.push(`${where}: corral-model-slot ${slot ?? '(missing)'} is not a or b`);
-  return problems;
-}
-
 const SKILL_FIELDS = ['name', 'description', 'license', 'compatibility', 'metadata'];
 const SCRIPT = /\.(?:py|sh|bash|zsh|fish|ps1|bat|cmd|js|mjs|cjs|ts|mts|cts|rb|pl|php|exe)$/i;
 const USE = /(?:^|[.;]\s+)Use (?:when|for|to|before|after|if|while|on|in)\b/;
@@ -215,7 +173,7 @@ function filesUnder(directory: string, prefix = ''): string[] {
 }
 
 /**
- * Where a bundled pack or skill breaks the format (builtin-crew.md, "파일 형식").
+ * Where a bundled pack or skill breaks the format (builtin-skills.md, "파일 형식").
  * `exceptions: false` reports the upstream exceptions too, so each one can be shown to be needed.
  */
 export function skillFormatProblems(root = BUILTIN_ROOT, { exceptions = true } = {}): string[] {
@@ -276,7 +234,6 @@ export function skillFormatProblems(root = BUILTIN_ROOT, { exceptions = true } =
 export interface Builtin {
   packs: Pack[];
   skills: BuiltinSkill[];
-  agents: BuiltinAgent[];
   problems: string[];
 }
 
@@ -284,7 +241,7 @@ export interface Builtin {
 export function readBuiltin(root = BUILTIN_ROOT): Builtin {
   const problems: string[] = [];
   for (const name of readdirSync(root).sort())
-    if (statSync(join(root, name)).isDirectory() && name !== 'agents' && !PACK_IDS.includes(name))
+    if (statSync(join(root, name)).isDirectory() && !PACK_IDS.includes(name))
       problems.push(`${name}: a pack folder the generator does not list`);
   const packs = PACK_IDS.map((id) => readPack(root, id, problems));
   const skills: BuiltinSkill[] = [];
@@ -306,30 +263,7 @@ export function readBuiltin(root = BUILTIN_ROOT): Builtin {
         entry: skill.entry,
       });
     }
-  const names = new Set(skills.map((skill) => skill.name));
-  const agents: BuiltinAgent[] = [];
-  const agentFolder = join(root, 'agents');
-  for (const file of readdirSync(agentFolder).sort()) {
-    const source = readFileSync(join(agentFolder, file), 'utf8');
-    const found = agentProblems(file, source, names);
-    problems.push(...found);
-    if (found.length) continue;
-    const parsed = parseMarkdownAgent(source);
-    agents.push({
-      id: parsed.name,
-      description: parsed.description,
-      ...builtinAgentTools(parsed.tools),
-      outputContract: OutputContract.parse(parsed.metadata['corral-output']),
-      modelSlot: parsed.metadata['corral-model-slot'] === 'b' ? 'b' : 'a',
-      prompt: parsed.prompt,
-      // agentProblems has refused any name that is not a built-in skill.
-      skills: skills
-        .filter((skill) => parsed.skills.includes(skill.name))
-        .sort((a, b) => parsed.skills.indexOf(a.name) - parsed.skills.indexOf(b.name))
-        .map(({ name, resourceHash, entry }) => ({ name, resourceHash, entry })),
-    });
-  }
-  return { packs, skills, agents, problems };
+  return { packs, skills, problems };
 }
 
 export function renderManifest(packs: readonly Pack[]): string {
@@ -347,15 +281,13 @@ export function renderManifest(packs: readonly Pack[]): string {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-export function renderModule(skills: readonly BuiltinSkill[], agents: readonly BuiltinAgent[]) {
+export function renderModule(skills: readonly BuiltinSkill[]) {
   return [
     '// Generated by `pnpm builtin:generate` from apps/server/resources/builtin. Do not edit;',
     '// change the canonical files and generate again (`pnpm builtin:check` fails when stale).',
-    "import type { BuiltinAgent, BuiltinSkill } from '../builtin-crew.ts';",
+    "import type { BuiltinSkill } from '../builtin-skills.ts';",
     '',
     `export const BUILTIN_SKILLS: readonly BuiltinSkill[] = ${JSON.stringify(skills, null, 2)};`,
-    '',
-    `export const BUILTIN_AGENTS: readonly BuiltinAgent[] = ${JSON.stringify(agents, null, 2)};`,
     '',
   ].join('\n');
 }
@@ -371,7 +303,7 @@ export function builtinOutputs(options: { root?: string; module?: string } = {})
       { path: join(root, 'manifest.json'), text: renderManifest(builtin.packs) },
       {
         path: options.module ?? BUILTIN_MODULE,
-        text: renderModule(builtin.skills, builtin.agents),
+        text: renderModule(builtin.skills),
       },
     ],
   };

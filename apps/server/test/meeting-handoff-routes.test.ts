@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { criteriaMatrix, reviewInputs } from '../src/proof-brief/assemble.ts';
@@ -39,7 +39,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       collaborate: false,
       appendNotes: false,
       reply: (_turn, input) =>
-        input.role.name === 'Secretary' ? JSON.stringify(minutes) : 'The report is ready.',
+        input.agent.name === 'Secretary' ? JSON.stringify(minutes) : 'The report is ready.',
     }),
   });
   try {
@@ -109,7 +109,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       decisionVersionId: view.decisions?.[0]?.versionId,
       target: { kind: 'new', title: 'Work' },
       action: 'start',
-      execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+      execution: { choice: { modelProfile: 'model-a' } },
       mode: 'mock',
       targetHasDraft: false,
     };
@@ -135,10 +135,13 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       sourceSessionId: session.sessionId,
       criteriaItemMap: handoff.criteriaItemMap,
     });
-    const exported = await (await call('GET', `/api/v1/runs/${handoff.runId}/export`)).json();
+    const archive = `/api/v1/runs/${handoff.runId}/export`;
+    expect((await call('GET', archive)).status).toBe(404);
+    const exported = await (await call('POST', archive, {})).json();
     expect(exported.meetingDecision).toMatchObject({ linkedCriteria: 1, leftOut: 0 });
     expect(JSON.stringify(exported)).not.toContain(content.goal);
-    expect(handoff.autoRoute?.modelProfile).toBe('model-a');
+    expect(handoff.execution.choice.modelProfile).toBe('model-a');
+    expect(handoff.requestId).toBe(server.coordinator.getRunSnapshot(handoff.runId!)?.requestId);
     const replay = (await (await call('POST', `${path}/handoffs`, request)).json()) as {
       handoff: MeetingHandoffReceipt;
     };
@@ -149,20 +152,16 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     });
     const target = (await (
       await call('GET', `/api/v1/sessions/${handoff.targetSessionId}`)
-    ).json()) as { entries: unknown[]; corralId: null; auto: null };
-    expect(target).toMatchObject({ corralId: null, auto: null });
+    ).json()) as { entries: unknown[]; choice: null };
+    expect(target).toMatchObject({ choice: null });
     expect(target.entries).toHaveLength(1);
     expect(target.entries[0]).toMatchObject({ permissionMode: 'accept_checks' });
-    const team = await call('POST', '/api/v1/corrals', {
-      definition: linearCorral(['writer']),
-      projectId: 'default',
-    });
-    expect(team.status).toBe(201);
-    const { record } = await team.json();
     const saved = await call('POST', `${path}/handoffs`, {
       ...request,
       commandId: 'handoff_saved',
-      execution: { kind: 'corral', corralId: record.corralId },
+      execution: {
+        choice: { modelProfile: 'model-a' },
+      },
     });
     expect(saved.status).toBe(200);
     const savedReceipt = (await saved.json()).handoff;
@@ -174,14 +173,13 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
         'succeeded',
       ),
     );
-    const forkResponse = await call('POST', '/api/v1/runs', {
-      schemaVersion: '0.1',
-      commandId: 'fork_handoff_step',
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
-      mode: 'mock',
-      sessionId: savedReceipt.targetSessionId,
-      forkFrom: { runId: savedReceipt.runId, nodeId: 'writer' },
+    const point = { sourceRunId: savedReceipt.runId, requestStart: true };
+    const preview = await call('POST', '/api/v1/runs/branch/preview', point);
+    expect(preview.status).toBe(200);
+    const forkResponse = await call('POST', '/api/v1/runs/branch', {
+      ...point,
+      commandId: 'fork_handoff',
+      expectedHash: (await preview.json()).hash,
     });
     const fork = await forkResponse.json();
     expect(forkResponse.ok, JSON.stringify(fork)).toBe(true);
@@ -191,12 +189,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       criteriaItemMap: savedReceipt.criteriaItemMap,
       sourceSessionId: session.sessionId,
     });
-    const matrix = reviewInputs(
-      projection,
-      snapshot.definition,
-      snapshot.criteriaVersionId,
-      () => null,
-    );
+    const matrix = reviewInputs(projection, snapshot.input, snapshot.criteriaVersionId, () => null);
     expect(
       criteriaMatrix(matrix.lines, matrix.findings, matrix.verdict, '', [], matrix.itemMap).rows[0],
     ).toMatchObject({
@@ -206,12 +199,13 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     await vi.waitFor(() =>
       expect(server.coordinator.getSnapshot(fork.runId).projection.status).toBe('succeeded'),
     );
-    for (const runId of [savedReceipt.runId, fork.runId]) {
+    expect(snapshot.main.modelProfile).toBe('model-a');
+    for (const [runId, targetSessionId] of [
+      [savedReceipt.runId, savedReceipt.targetSessionId],
+      [fork.runId, fork.sessionId],
+    ]) {
       const bundle = await (
-        await call(
-          'GET',
-          `/api/v1/sessions/${savedReceipt.targetSessionId}/runs/${runId}/result-bundle`,
-        )
+        await call('GET', `/api/v1/sessions/${targetSessionId}/runs/${runId}/result-bundle`)
       ).json();
       expect(bundle.criteria.source).toEqual({
         sessionId: session.sessionId,
@@ -234,6 +228,10 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       },
       { timeout: 10_000 },
     );
+    expect(server.coordinator.getConversationTurn(handoff.runId!)?.answer).toEqual(
+      'The report is ready.',
+    );
+    const released = vi.spyOn(server.coordinator, 'getArtifactText').mockReturnValue(null);
     expect(
       (
         await call('POST', `${path}/handoffs/handoff_1/rediscuss`, {
@@ -242,8 +240,10 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
         })
       ).status,
     ).toBe(200);
+    released.mockRestore();
     const discussed = (await (await call('GET', path)).json()) as MeetingView;
     expect(discussed.rounds.at(-1)?.message).toContain('The report is ready.');
+    expect(discussed.rounds.at(-1)?.message).toContain('Rounds: 1');
   } finally {
     await server.close();
     rmSync(directory, { recursive: true, force: true });

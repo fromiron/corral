@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-import { type CorralDefinition, RunEvent } from '@corral/contracts';
+import { RunEvent } from '@corral/contracts';
 import type {
   ArtifactVersionView,
-  CorralRecord,
   ExecutionView,
   RunProjection,
+  RunSnapshot,
   RuntimeTransport,
 } from '@corral/core';
-import { applyEvent, conversationDefinition, corralRoster, emptyProjection } from '@corral/core';
+import { emptyProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runSnapshot } from '@corral/testkit';
 import { act, type ReactNode, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -18,12 +18,10 @@ import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import {
-  advisorDefinition,
-  advisorNodeId,
   advisorRunEvents,
   advisorRunProjection,
+  advisorSnapshot,
 } from '../../../../../packages/react/src/stories/advisorRunFixture.ts';
-import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import {
   createPendingTrayStore,
   PendingTrayContext,
@@ -54,10 +52,6 @@ vi.mock('@corral/core', async (original) => {
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ runRoute: {} }));
 // The real response area, observed: Needs you renders the same component.
-vi.mock('../../workbench/RunResponseArea.tsx', async (original) => {
-  const module = await original<typeof import('../../workbench/RunResponseArea.tsx')>();
-  return { ...module, RunResponseArea: vi.fn(module.RunResponseArea) };
-});
 vi.mock('../../workbench/RunStatusCards.tsx', () => ({
   ExecutionContext: () => null,
   RunStatusCards: () => (
@@ -100,29 +94,7 @@ vi.mock('@corral/react/components', async (original) => {
         ) : null}
       </>
     ),
-    ReinsPanel: ({ target }: { target: { executionId: string } | null }) => (
-      <section data-testid="reins-probe">
-        <span>{target?.executionId ?? 'Missing target'}</span>
-        <textarea aria-label="Instruction" />
-      </section>
-    ),
-    // Like the real panel, it sets the host's control on its first row.
-    ApprovalPanel: ({
-      onOpenArtifact,
-      action,
-    }: {
-      onOpenArtifact: (id: string) => void;
-      action?: ReactNode;
-    }) => (
-      <p data-testid="approval-first-row">
-        {action}
-        <button type="button" onClick={() => onOpenArtifact('artv_evidence')}>
-          Approval evidence
-        </button>
-      </p>
-    ),
     RunCanvas: ({
-      definition,
       session,
       display,
       onDisplayChange,
@@ -131,7 +103,6 @@ vi.mock('@corral/react/components', async (original) => {
       renderNodePreview,
       onFitWidthZoom,
     }: {
-      definition: CorralDefinition;
       session: RunSessionStore;
       display?: 'map' | 'list';
       onDisplayChange?: (display: 'map' | 'list') => void;
@@ -139,11 +110,15 @@ vi.mock('@corral/react/components', async (original) => {
       selectedNodeId: string | null;
       renderNodePreview?: (
         nodeId: string,
-        controls: { close: () => void; trigger: HTMLElement | null },
+        controls: { close: () => void; trigger: HTMLElement | null; callerId?: string },
       ) => ReactNode;
       onFitWidthZoom?: (zoom: number) => void;
     }) => {
-      const [preview, setPreview] = useState<{ id: string; trigger: HTMLElement } | null>(null);
+      const [preview, setPreview] = useState<{
+        id: string;
+        trigger: HTMLElement;
+        callerId?: string;
+      } | null>(null);
       // Like the real stage, the map fits itself only while it shows, again as the page settles.
       const observed = useStore(session, (state) => state.projection);
       useLayoutEffect(() => {
@@ -153,7 +128,10 @@ vi.mock('@corral/react/components', async (original) => {
       return (
         <div data-testid="run-canvas">
           <output data-testid="layout">
-            {JSON.stringify({ definition, runId: session.getState().runId })}
+            {JSON.stringify({
+              snapshot: session.getState().snapshot,
+              runId: session.getState().runId,
+            })}
           </output>
           {onDisplayChange ? (
             <fieldset aria-label="Graph display">
@@ -174,10 +152,11 @@ vi.mock('@corral/react/components', async (original) => {
           {[
             'worker',
             'reviewer',
-            // An Advisor's node, when the run has one, opens its preview the same way.
-            ...definition.nodes
-              .filter((node) => node.type === 'agent' && node.invocation === 'observer')
-              .map((node) => node.id),
+            ...new Set(
+              Object.values(observed?.executions ?? {})
+                .filter((entry) => entry.purpose === 'advisor')
+                .map((entry) => entry.taskId),
+            ),
           ].map((id) => (
             <button
               key={id}
@@ -192,14 +171,28 @@ vi.mock('@corral/react/components', async (original) => {
               Select {id}
             </button>
           ))}
+          {observed?.executions.research && observed.executions.advisor_1 ? (
+            <button
+              type="button"
+              data-testid="ask-from-research"
+              onClick={(event) =>
+                setPreview({
+                  id: 'task_advisor_1',
+                  callerId: 'research',
+                  trigger: event.currentTarget,
+                })
+              }
+            >
+              Advice for research
+            </button>
+          ) : null}
           {preview && renderNodePreview ? (
             <div data-testid="node-preview">
-              <h3>
-                {definition.nodes.find((node) => node.id === preview.id)?.label ?? preview.id}
-              </h3>
+              <h3>{observed?.tasks[preview.id]?.label ?? preview.id}</h3>
               {renderNodePreview(preview.id, {
                 close: () => setPreview(null),
                 trigger: preview.trigger,
+                ...(preview.callerId ? { callerId: preview.callerId } : {}),
               })}
             </div>
           ) : null}
@@ -226,22 +219,23 @@ afterEach(async () => {
   fixture.fitZoom = null;
 });
 
-/** The run screen opens on its work flow; these cases are about the graph. */
+const collaborative = new WeakSet<RunSessionStore>();
 async function mountGraph(...args: Parameters<typeof mount>) {
   const mounted = await mount(...args);
-  const copy = (args[8]?.locale === 'ko' ? ko : messages).RunMonitor;
-  await chooseRunView(mounted.container, copy.graph, copy.structureView);
+  const copy = (args[5]?.locale === 'ko' ? ko : messages).RunMonitor;
+  collaborative.add(mounted.run);
+  const initial = mounted.run.getState().projection!;
+  if (!initial.executionOrder.length)
+    await populateGraph(mounted.run, [graphExecution('main', 'worker')], initial.status);
+  await chooseRunView(mounted.container, copy.graph);
   return mounted;
 }
 
 async function mount(
-  corralId: string,
-  record: CorralRecord | null,
   search: RunDetailSearch = { view: 'run' },
   request?: string,
   holdNavigation = false,
-  agentIds = ['worker'],
-  runDefinition?: CorralDefinition,
+  snapshot: RunSnapshot = runSnapshot({ main: agentConfig({ name: 'worker' }) }),
   /**
    * Beside a session's conversation, which answers what the run waits on; `operable` says
    * whether that conversation can be operated (beside) or is covered (maximized, drawer).
@@ -275,10 +269,8 @@ async function mount(
     addEventListener() {},
     removeEventListener() {},
   }));
-  const definition = runDefinition ?? linearCorral(agentIds, corralId);
   const projection = recorded?.projection ?? {
     ...emptyProjection('run_layout'),
-    corralId,
     status: 'succeeded' as const,
     startedAt: '2026-10-26T09:05:00.000Z',
     endedAt: '2026-10-26T09:06:30.000Z',
@@ -288,16 +280,12 @@ async function mount(
     getSnapshot: async () => ({ projection, seq: 0 }),
   } as unknown as RuntimeTransport;
   const run = createRunSession(transport);
-  run.setState({ runId: projection.runId, definition, projection, open: async () => {} });
-  const repository = {
-    list: vi.fn(async () => (record ? [{ corralId }] : [])),
-    get: vi.fn(async () => record),
-  };
+  run.setState({ runId: projection.runId, snapshot, projection, open: async () => {} });
   fixture.services = {
     runFor: () => run,
     retainRun: () => () => {},
+    repository: {},
     transport,
-    repository,
     ...(recorded?.server ? { mode: 'server' } : {}),
   };
   const container = document.createElement('div');
@@ -354,7 +342,6 @@ async function mount(
     ),
   );
   return {
-    repository,
     container,
     run,
     navigations,
@@ -368,13 +355,13 @@ async function mount(
 
 const graphExecution = (executionId: string, nodeId: string): ExecutionView => ({
   executionId,
-  nodeId,
-  taskId: `task_${executionId}`,
+  purpose: nodeId === 'worker' ? 'main' : 'inspect',
+  name: nodeId,
+  taskId: nodeId,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -385,25 +372,29 @@ const graphExecution = (executionId: string, nodeId: string): ExecutionView => (
   error: null,
 });
 
-async function populateGraph(run: RunSessionStore, executions: ExecutionView[]) {
+async function populateGraph(
+  run: RunSessionStore,
+  executions: ExecutionView[],
+  status: RunProjection['status'] = 'running',
+) {
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
-  const nodeExecutions: Record<string, string[]> = {};
-  for (const execution of executions) {
-    const ids = nodeExecutions[execution.nodeId] ?? [];
-    ids.push(execution.executionId);
-    nodeExecutions[execution.nodeId] = ids;
+  if (collaborative.has(run) && executions.length && !executions.some((e) => e.parentExecutionId)) {
+    const parentExecutionId = executions[0]!.executionId;
+    executions = [
+      ...executions,
+      { ...graphExecution('research', 'research'), parentExecutionId, depth: 1 },
+    ];
   }
   await act(async () =>
     run.setState({
       projection: {
         ...projection,
-        status: 'running',
+        status,
         executionOrder: executions.map((execution) => execution.executionId),
         executions: Object.fromEntries(
           executions.map((execution) => [execution.executionId, execution]),
         ),
-        nodeExecutions,
       },
     }),
   );
@@ -414,12 +405,9 @@ it("puts the session's line above the header's own title row, inside the run hea
   // The line stands only over the conversation (maximized, drawer).
   const host = { sessionId: 'session_layout', respond: () => {}, operable: false };
   const { container } = await mount(
-    'inline_team',
-    null,
     { view: 'run' },
     'Past request',
     false,
-    ['worker'],
     undefined,
     host,
     undefined,
@@ -436,20 +424,22 @@ it("puts the session's line above the header's own title row, inside the run hea
   ).toBeTruthy();
 });
 
-it('workspace opens the work flow first and keeps the empty inspector closed even on wide screens', async () => {
+it('workspace opens the overview first and keeps the empty inspector closed even on wide screens', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container } = await mount('inline_team', null, {});
-  const selected = viewTab(container, 'Workflow');
+  const { container } = await mount({});
+  const selected = viewTab(container, 'Overview');
   expect(selected?.getAttribute('aria-selected')).toBe('true');
-  expect(selected?.textContent).toContain('Workflow');
-  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
+  expect(container.querySelector('[data-testid="run-summary"]')?.closest('[hidden]')).toBeNull();
+  expect(viewTab(container, 'Executions')).toBeUndefined();
+  expect(viewTab(container, 'Relationships')).toBeUndefined();
+  expect(viewTab(container, 'Results')).toBeUndefined();
   expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
   expect(container.querySelector('[data-testid="run-dock"]')).toBeNull();
 });
 
 it('opens a node quick view without opening the inspector or changing execution navigation', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mountGraph('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph({});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(side?.hidden).toBe(true);
@@ -464,7 +454,7 @@ it('opens a node quick view without opening the inspector or changing execution 
 
 it('keeps Run info open while quickly checking an agent', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mountGraph('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph({});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const info = [...container.querySelectorAll('button')].find(
     (button) => button.textContent === 'Run info',
@@ -483,37 +473,28 @@ it('keeps Run info open while quickly checking an agent', async () => {
   expect(container.querySelector('[data-testid="node-preview"]')).not.toBeNull();
 });
 
-it.each(['Run info', 'Waiting for you'] as const)(
-  'keeps %s open when a deep-linked execution arrives during history replay',
-  async (label) => {
-    if (label === 'Waiting for you') fixture.pending = 1;
-    const { container, run } = await mount('inline_team', null, { execution: 'exec_worker' });
-    const control =
-      label === 'Run info'
-        ? [...container.querySelectorAll('button')].find((button) =>
-            button.textContent?.startsWith(label),
-          )
-        : container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-    expect(control).toBeDefined();
-    await act(async () => control?.click());
-    const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-    expect(side?.hidden).toBe(false);
-    expect(side?.querySelector('h2')?.textContent).toBe(label);
-    await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
-    expect(side?.hidden).toBe(false);
-    expect(side?.querySelector('h2')?.textContent).toBe(label);
-  },
-);
+it('keeps Run info open when a deep-linked execution arrives during history replay', async () => {
+  const label = 'Run info';
+  const { container, run } = await mount({ execution: 'exec_worker' });
+  const control = [...container.querySelectorAll('button')].find((button) =>
+    button.textContent?.startsWith(label),
+  );
+  expect(control).toBeDefined();
+  await act(async () => control?.click());
+  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
+  expect(side?.hidden).toBe(false);
+  expect(side?.querySelector('h2')?.textContent).toBe(label);
+  await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
+  expect(side?.hidden).toBe(false);
+  expect(side?.querySelector('h2')?.textContent).toBe(label);
+});
 
 it('does not replace an inspected execution when another agent is quickly checked', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, run, navigations } = await mountGraph(
-    'inline_team',
-    null,
     { execution: 'exec_worker' },
     undefined,
     false,
-    ['worker', 'reviewer'],
   );
   await populateGraph(run, [
     graphExecution('exec_worker', 'worker'),
@@ -536,35 +517,13 @@ it('does not replace an inspected execution when another agent is quickly checke
 
 it('opens an exact execution detail only after the quick view action and returns focus to its node', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mountGraph('inline_team', null, {});
-  await populateGraph(run, [
-    { ...graphExecution('exec_worker', 'worker'), attemptNo: 2, iterationId: 'round_2' },
-  ]);
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        iterations: {
-          round_2: {
-            iterationId: 'round_2',
-            loopNodeId: 'loop',
-            no: 2,
-            criteriaVersionId: 'criteria',
-            parentIterationId: null,
-            outcome: null,
-          },
-        },
-      },
-    }),
-  );
+  const { container, run, navigations } = await mountGraph({});
+  await populateGraph(run, [{ ...graphExecution('exec_worker', 'worker'), attemptNo: 2 }]);
   const node = container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]');
   node?.focus();
   await act(async () => node?.click());
   const preview = container.querySelector('[data-testid="node-preview"]');
   expect(preview?.textContent).toContain('Agent execution 1');
-  expect(preview?.textContent).toContain('Round 2');
   expect(preview?.textContent).toContain('Attempt 2');
   expect(preview?.textContent).not.toContain('All executions');
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
@@ -585,7 +544,6 @@ it('opens an exact execution detail only after the quick view action and returns
   const heading = side?.querySelector('h2')?.parentElement?.textContent ?? '';
   expect(heading).toContain('worker');
   expect(heading).toContain('Agent execution 1');
-  expect(heading).toContain('Round 2');
   expect(heading).toContain('Attempt 2');
   const close = side?.querySelector<HTMLButtonElement>('button[aria-label="Close details"]');
   await act(async () => {
@@ -596,7 +554,7 @@ it('opens an exact execution detail only after the quick view action and returns
 });
 
 it('limits quick executions to three, prioritizing active work and the latest other execution', async () => {
-  const { container, run } = await mountGraph('inline_team', null, {});
+  const { container, run } = await mountGraph({});
   await populateGraph(run, [
     { ...graphExecution('old', 'worker'), status: 'succeeded', activity: null },
     graphExecution('active', 'worker'),
@@ -627,7 +585,7 @@ it('limits quick executions to three, prioritizing active work and the latest ot
 });
 
 it('describes each repeated quick action with its own execution identity', async () => {
-  const { container, run } = await mountGraph('inline_team', null, {});
+  const { container, run } = await mountGraph({});
   await populateGraph(run, [graphExecution('first', 'worker'), graphExecution('second', 'worker')]);
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
@@ -638,7 +596,7 @@ it('describes each repeated quick action with its own execution identity', async
     ['second', 2],
   ] as const) {
     const row = preview?.querySelector(`[data-execution-id="${id}"]`);
-    for (const label of ['Details', 'Give instruction']) {
+    for (const label of ['Details']) {
       const button = [...(row?.querySelectorAll('button') ?? [])].find(
         (item) => item.textContent?.trim() === label,
       );
@@ -655,7 +613,7 @@ it('describes each repeated quick action with its own execution identity', async
 it.each(['run', 'execution'] as const)(
   'keeps details available but hides the quick instruction action when the %s is cancelling',
   async (scope) => {
-    const { container, run } = await mountGraph('inline_team', null, {});
+    const { container, run } = await mountGraph({});
     await populateGraph(run, [
       {
         ...graphExecution('exec_worker', 'worker'),
@@ -679,7 +637,7 @@ it.each(['run', 'execution'] as const)(
     const buttons = buttonNames('exec_worker');
     expect(buttons).toContain('Details');
     expect(buttons).not.toContain('Give instruction');
-    expect(buttonNames('exec_other').includes('Give instruction')).toBe(scope === 'execution');
+    expect(buttonNames('exec_other')).not.toContain('Give instruction');
     expect(
       [...(preview?.querySelectorAll('li') ?? [])].map((item) =>
         item.getAttribute('data-execution-id'),
@@ -688,58 +646,12 @@ it.each(['run', 'execution'] as const)(
   },
 );
 
-it('shows a requested agent without inventing an execution or action', async () => {
-  const { container, run } = await mountGraph('inline_team', null, {}, undefined, false, [
-    'worker',
-    'reviewer',
-  ]);
-  await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        questions: {
-          q: {
-            questionId: 'q',
-            taskId: 'answer_q',
-            senderExecutionId: 'exec_worker',
-            targetNodeId: 'reviewer',
-            targetRoleId: 'reviewer_role',
-            body: 'Private question',
-            artifactRefs: [],
-            deadline: '2026-11-07T00:00:00.000Z',
-            status: 'open',
-            answer: null,
-          },
-        },
-      },
-    }),
-  );
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  const preview = container.querySelector('[data-testid="node-preview"]');
-  expect(preview?.textContent).toContain('This node has not run in this run.');
-  expect(preview?.textContent).not.toContain('Private question');
-  const names = [...(preview?.querySelectorAll('button') ?? [])].map((button) =>
-    button.textContent?.trim(),
-  );
-  expect(names).not.toContain('Details');
-  expect(names).not.toContain('Give instruction');
-  expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
-});
-
 it('opens the exact readable result in the centre and returns to the previously inspected execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, run, navigations } = await mountGraph(
-    'inline_team',
-    null,
     { execution: 'exec_reviewer' },
     undefined,
     false,
-    ['worker', 'reviewer'],
   );
   await populateGraph(run, [
     graphExecution('exec_worker', 'worker'),
@@ -778,10 +690,10 @@ it('opens the exact readable result in the centre and returns to the previously 
           },
         },
         tasks: {
-          task_exec_worker: {
-            taskId: 'task_exec_worker',
-            nodeId: 'worker',
-            roleId: 'worker_role',
+          worker: {
+            taskId: 'worker',
+            name: 'worker',
+            purpose: 'main',
             contract: 'draft',
             status: 'in_progress',
             activeExecutionId: 'exec_worker',
@@ -824,59 +736,21 @@ it('opens the exact readable result in the centre and returns to the previously 
   expect(side?.querySelector('h2')?.textContent).toBe('reviewer');
 });
 
-it('opens the requested execution instruction directly and preserves another execution’s draft', async () => {
+it('keeps the run record read only when looking at a running execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mountGraph(
-    'inline_team',
-    null,
-    { execution: 'exec_worker' },
-    undefined,
-    false,
-    ['worker', 'reviewer'],
-  );
+  const { container, run } = await mountGraph({ execution: 'exec_worker' }, undefined, false);
   await populateGraph(run, [
     graphExecution('exec_worker', 'worker'),
     graphExecution('exec_reviewer', 'reviewer'),
   ]);
-  const instruction = [...container.querySelectorAll('button')].find(
-    (button) => button.textContent?.trim() === 'Give instruction',
-  );
-  await act(async () => instruction?.click());
-  const original = container.querySelector<HTMLTextAreaElement>(
-    '[data-testid="reins-probe"] textarea',
-  );
-  expect(original).not.toBeNull();
-  if (original) original.value = 'Keep worker draft';
-  const back = [
-    ...container.querySelectorAll<HTMLButtonElement>('[data-testid="run-instructions"] button'),
-  ].find((button) => button.textContent?.includes('Back to work'));
-  await act(async () => back?.click());
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  expect(side?.querySelector('h2')?.textContent).toBe('worker');
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_worker');
-  const preview = container.querySelector('[data-testid="node-preview"]');
-  const steer = [...(preview?.querySelectorAll('button') ?? [])].find(
-    (button) => button.textContent?.trim() === 'Give instruction',
-  );
-  expect(steer).toBeDefined();
-  await act(async () => steer?.click());
-  expect(container.querySelector('[data-testid="node-preview"]')).toBeNull();
-  expect(container.querySelector<HTMLElement>('[data-testid="run-instructions"]')?.hidden).toBe(
-    false,
-  );
-  const probes = [...container.querySelectorAll<HTMLElement>('[data-testid="reins-probe"]')];
-  expect(probes.find((probe) => !probe.closest('[hidden]'))?.textContent).toBe('exec_reviewer');
-  expect(
-    probes.find((probe) => probe.textContent === 'exec_worker')?.querySelector('textarea'),
-  ).toBe(original);
-  expect(original?.value).toBe('Keep worker draft');
+  expect(container.querySelector('[data-testid="run-side"]')?.hasAttribute('hidden')).toBe(false);
+  expect(container.textContent).not.toContain('Give instruction');
+  expect(container.querySelector('[data-testid="run-instructions"]')).toBeNull();
+  expect(container.querySelector('button[data-run-action],button[data-stop-run]')).toBeNull();
 });
 
 it('closes an empty selection inspector when Back removes the execution from the URL', async () => {
-  const { container, navigate } = await mount('inline_team', null, { execution: 'exec_past' });
+  const { container, navigate } = await mount({ execution: 'exec_past' });
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(side?.hidden).toBe(false);
   await navigate({ execution: undefined });
@@ -884,7 +758,7 @@ it('closes an empty selection inspector when Back removes the execution from the
 });
 
 it('closes a quick-view execution on Back while keeping its agent selected', async () => {
-  const { container, run, navigate } = await mountGraph('inline_team', null, {});
+  const { container, run, navigate } = await mountGraph({});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const node = container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]');
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
@@ -903,29 +777,15 @@ it('closes a quick-view execution on Back while keeping its agent selected', asy
 
 it('returns to the selected agent executions when Back leaves an execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mountGraph('inline_team', null, {});
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        executionOrder: ['first', 'retry', 'third', 'fourth'],
-        nodeExecutions: { worker: ['first', 'retry', 'third', 'fourth'] },
-        executions: Object.fromEntries(
-          ['first', 'retry', 'third', 'fourth'].map((id, index) => [
-            id,
-            {
-              ...graphExecution(id, 'worker'),
-              taskId: 'task',
-              status: 'succeeded',
-              attemptNo: index + 1,
-              modelProfile: 'default',
-            },
-          ]),
-        ),
-      },
-    }),
+  const { container, run, navigate } = await mountGraph({});
+  await populateGraph(
+    run,
+    ['first', 'retry', 'third', 'fourth'].map((id, index) => ({
+      ...graphExecution(id, 'worker'),
+      status: 'succeeded',
+      attemptNo: index + 1,
+      modelProfile: 'default',
+    })),
   );
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
@@ -954,7 +814,7 @@ it('returns to the selected agent executions when Back leaves an execution', asy
 
 it('closes a listed execution and returns focus while URL navigation is pending', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mountGraph('inline_team', null, {}, undefined, true);
+  const { container, run, navigate } = await mountGraph({}, undefined, true);
   await populateGraph(
     run,
     ['first', 'second', 'third', 'fourth'].map((id) => graphExecution(id, 'worker')),
@@ -983,148 +843,9 @@ it('closes a listed execution and returns focus while URL navigation is pending'
   expect(document.activeElement).toBe(node);
 });
 
-it('does not reopen a completed approval panel when a later decision appears', async () => {
-  fixture.pending = 1;
-  const { container, run } = await mount('inline_team', null, {});
-  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(side?.hidden).toBe(false);
-  const updatePending = async (pending: number) => {
-    fixture.pending = pending;
-    const projection = run.getState().projection;
-    if (!projection) throw new Error('Missing projection');
-    await act(async () =>
-      run.setState({ projection: { ...projection, lastSeq: projection.lastSeq + 1 } }),
-    );
-  };
-  await updatePending(0);
-  expect(side?.hidden).toBe(true);
-  await updatePending(1);
-  expect(side?.hidden).toBe(true);
-});
-
-it('sets the response area close on the area first row, never on a row of its own', async () => {
-  fixture.pending = 1;
-  const { container } = await mount('inline_team', null, {});
-  const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  const respond = container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-  respond?.focus();
-  await act(async () => respond?.click());
-  const closes = side?.querySelectorAll<HTMLButtonElement>('button[aria-label="Close details"]');
-  expect(closes).toHaveLength(1);
-  const close = closes?.[0];
-  // The response area's first row carries it; its heading stays for screen readers only.
-  expect(close?.closest('[data-run-response]')).not.toBeNull();
-  expect(close?.closest('[data-testid="approval-first-row"]')?.textContent).toContain(
-    'Approval evidence',
-  );
-  expect(side?.querySelector('h2')?.className).toContain('sr-only');
-  await act(async () => {
-    close?.click();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  });
-  expect(side?.hidden).toBe(true);
-});
-
-it('forgets a typed secret and its reveal when the response area is left for Run info', async () => {
-  fixture.pending = 1;
-  const projection: RunProjection = {
-    ...emptyProjection('run_layout'),
-    corralId: 'inline_team',
-    status: 'awaiting_user',
-    startedAt: '2026-10-26T09:05:00.000Z',
-    approvals: {
-      approval_secret: {
-        approvalId: 'approval_secret',
-        kind: 'user_action',
-        subjectVersionIds: ['secret_body'],
-        criteriaVersionId: null,
-        status: 'pending',
-        tool: {
-          purpose: 'secret',
-          executionId: 'exec_1',
-          attemptNo: 1,
-          effectId: 'effect_1',
-          toolCallId: 'tool_1',
-          bodyRef: 'secret_body',
-          fingerprint: 'a'.repeat(64),
-          deadline: '2099-10-18T00:00:00.000Z',
-        },
-        secretRequest: {
-          requestId: 'approval_secret',
-          hostId: 'host',
-          runId: 'run_layout',
-          executionId: 'exec_1',
-          attemptNo: 1,
-          effectId: 'effect_1',
-          operationId: 'op_1',
-          workspaceRef: { kind: 'session', sessionId: 'session_1' },
-          copyGeneration: 1,
-          planFingerprint: 'c'.repeat(64),
-          commandPreview: 'npm publish',
-          shell: 'bash',
-          cwd: '.',
-          envSlots: ['NPM_TOKEN'],
-          reason: 'Publishing needs your npm token.',
-          revision: 3,
-        },
-      } as unknown as RunProjection['approvals'][string],
-    },
-  };
-  const { container } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    ['worker'],
-    undefined,
-    undefined,
-    {
-      projection,
-      locale: 'en',
-    },
-  );
-  const respond = () =>
-    act(async () =>
-      container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-    );
-  const field = () =>
-    container.querySelector<HTMLInputElement>('[data-testid="run-side"] input[autocomplete="off"]');
-  await respond();
-  const input = field();
-  expect(input).not.toBeNull();
-  await act(async () => {
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    set?.call(input, 'npm_s3cret');
-    input?.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        `[data-testid="run-side"] button[aria-label="${messages.SecretRequest.show}"]`,
-      )
-      ?.click(),
-  );
-  expect(field()?.value).toBe('npm_s3cret');
-  expect(field()?.type).toBe('text');
-
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Run info')
-      ?.click(),
-  );
-  expect(container.innerHTML).not.toContain('npm_s3cret');
-  await respond();
-  expect(field()?.value).toBe('');
-  expect(field()?.type).toBe('password');
-});
-
 it('returns focus to Run info after closing it even if a node was selected earlier', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container } = await mount('inline_team', null, {});
+  const { container } = await mount({});
   const node = container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]');
   node?.focus();
   await act(async () => node?.click());
@@ -1151,7 +872,7 @@ it.each([
 ] as RunDetailSearch[])(
   'workspace reads an explicit document in the centre without stacking it in the inspector: %j',
   async (search) => {
-    const { container } = await mount('inline_team', null, search);
+    const { container } = await mount(search);
     const document = container.querySelector('[data-testid="results"], [data-testid="artifact"]');
     expect(document?.closest('[data-testid="run-column"]')).not.toBeNull();
     expect(document?.closest('[data-testid="run-side"]')).toBeNull();
@@ -1161,20 +882,20 @@ it.each([
 );
 
 it('workspace preserves the mounted graph and the selected view while opening and closing a result', async () => {
-  const { container, navigate } = await mountGraph('inline_team', null, {});
+  const { container, navigate } = await mountGraph({});
   const graph = container.querySelector('[data-testid="layout"]');
   expect(graph).not.toBeNull();
   await navigate({ result: 'artv_result' });
   expect(graph?.closest('[hidden]')).not.toBeNull();
   // Closing the reading is choosing a view in the view row; there is no Back to work.
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  await chooseRunView(container, 'Relationships');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
   expect(graph?.closest('[hidden]')).toBeNull();
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('reading a result keeps the view row with Results chosen and the reader beneath it', async () => {
-  const { container } = await mount('inline_team', null, { result: 'artv_result' });
+  const { container } = await mount({ result: 'artv_result' });
   const row = container.querySelector<HTMLElement>('[aria-label="Run views"]');
   expect(row).not.toBeNull();
   expect(row?.closest('[hidden]')).toBeNull();
@@ -1199,23 +920,24 @@ it('reading a result keeps the view row with Results chosen and the reader benea
 });
 
 it('choosing another view while reading closes the reading and shows that view', async () => {
-  const { container, navigate, navigations } = await mountGraph('inline_team', null, {});
+  const { container, navigate, navigations } = await mountGraph({});
   const graph = container.querySelector('[data-testid="layout"]');
   await navigate({ result: 'artv_result' });
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  await chooseRunView(container, 'Relationships');
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
     artifact: undefined,
     view: undefined,
   });
   expect(container.querySelector<HTMLElement>('[data-testid="run-document"]')?.hidden).toBe(true);
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
   expect(graph?.closest('[hidden]')).toBeNull();
 });
 
 it('choosing Results while reading goes to the results list', async () => {
-  const { container, navigations } = await mount('inline_team', null, { result: 'artv_result' });
+  const { container, navigations, run } = await mount({ result: 'artv_result' });
+  await withResults(run);
   await act(async () => viewTab(container, 'Results')?.click());
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
@@ -1231,8 +953,8 @@ it('choosing Results while reading goes to the results list', async () => {
 
 it('a step result a link opens over another view closes back to that view', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, navigate } = await mount('inline_team', null, {});
-  await chooseRunView(container, 'Workflow', 'Workflow & graph');
+  const { container, navigate } = await mount({});
+  await chooseRunView(container, 'Overview');
   // A link opens the version: the row shows Results while it is read.
   await navigate({ artifact: 'artv_evidence' });
   expect(viewTab(container, 'Results')?.getAttribute('aria-selected')).toBe('true');
@@ -1244,16 +966,13 @@ it('a step result a link opens over another view closes back to that view', asyn
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
   expect(container.querySelector<HTMLElement>('[data-testid="run-document"]')?.hidden).toBe(true);
-  expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
-  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+  expect(container.querySelector('[data-testid="run-summary"]')?.closest('[hidden]')).toBeNull();
 });
 
 it('the reader’s own close returns to the graph and to the node that opened it', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mountGraph('inline_team', null, {}, undefined, false, [
-    'worker',
-    'reviewer',
-  ]);
+  const { container, run } = await mountGraph({}, undefined, false);
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
@@ -1281,10 +1000,10 @@ it('the reader’s own close returns to the graph and to the node that opened it
           },
         },
         tasks: {
-          task_exec_worker: {
-            taskId: 'task_exec_worker',
-            nodeId: 'worker',
-            roleId: 'worker_role',
+          worker: {
+            taskId: 'worker',
+            name: 'worker',
+            purpose: 'main',
             contract: 'draft',
             status: 'in_progress',
             activeExecutionId: 'exec_worker',
@@ -1312,39 +1031,16 @@ it('the reader’s own close returns to the graph and to the node that opened it
     container.querySelector<HTMLButtonElement>('[data-testid="artifact-close"]')?.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[data-testid="layout"]')?.closest('[hidden]')).toBeNull();
   expect(document.activeElement).toBe(node);
 });
 
-it('on a narrow page, a view chosen while reading is shown, not the panel the reading covered', async () => {
-  fixture.pending = 1;
-  const { container } = await mount('inline_team', null);
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  const column = container.querySelector<HTMLElement>('[data-testid="run-column"]');
-  expect(column?.hidden).toBe(true);
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((el) => el.textContent?.includes('Approval evidence'))
-      ?.click(),
-  );
-  expect(column?.hidden).toBe(false);
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
-  expect(column?.hidden).toBe(false);
-  expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
-  expect(container.querySelector('[data-testid="layout"]')?.closest('[hidden]')).toBeNull();
-});
-
 it('beside a session’s conversation, a result is read under the run’s view row', async () => {
   const { container, navigations } = await mount(
-    'inline_team',
-    null,
     { view: 'results', result: 'artv_result' },
     undefined,
     false,
-    ['worker'],
     undefined,
     { sessionId: 'session_layout', respond: () => {} },
   );
@@ -1362,32 +1058,9 @@ it('beside a session’s conversation, a result is read under the run’s view r
   expect(viewTab(container, 'By agent')?.getAttribute('aria-selected')).toBe('true');
 });
 
-it('the instruction screen keeps its own Back to work', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, { execution: 'exec_worker' });
-  await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((button) => button.textContent?.trim() === 'Give instruction')
-      ?.click(),
-  );
-  const pane = container.querySelector<HTMLElement>('[data-testid="run-instructions"]');
-  expect(pane?.hidden).toBe(false);
-  const back = [...(pane?.querySelectorAll('button') ?? [])].find((button) =>
-    button.textContent?.includes('Back to work'),
-  );
-  expect(back).toBeDefined();
-  // The run's views stay out of the way while the instruction is written.
-  expect(container.querySelector<HTMLElement>('[data-testid="run-column-scroll"]')?.hidden).toBe(
-    true,
-  );
-  await act(async () => back?.click());
-  expect(pane?.hidden).toBe(true);
-});
-
 it('workspace preserves expanded run info details across documents and its tabs', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, navigate } = await mount('inline_team', null);
+  const { container, navigate } = await mount();
   const info = [...container.querySelectorAll('button')].find(
     (button) => button.textContent?.trim() === 'Run info',
   );
@@ -1417,7 +1090,7 @@ it('workspace preserves expanded run info details across documents and its tabs'
 
 it('an execution detail shows only that execution, in one view without tabs', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, { execution: 'exec_worker' });
+  const { container, run } = await mount({ execution: 'exec_worker' });
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(side?.hidden).toBe(false);
@@ -1425,17 +1098,16 @@ it('an execution detail shows only that execution, in one view without tabs', as
   // Environment, connections, changes and run usage belong to Run info only.
   expect(side?.querySelector('[data-testid="status-card"]')).toBeNull();
   expect(side?.querySelector('[role="tablist"]')).toBeNull();
-  // The running execution can still be given an instruction.
   expect(
     [...(side?.querySelectorAll('button') ?? [])].some(
       (button) => button.textContent?.trim() === 'Give instruction',
     ),
-  ).toBe(true);
+  ).toBe(false);
 });
 
 it('a finished execution offers no instruction screen', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, { execution: 'exec_worker' });
+  const { container, run } = await mount({ execution: 'exec_worker' });
   await populateGraph(run, [{ ...graphExecution('exec_worker', 'worker'), status: 'succeeded' }]);
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(side?.querySelector('h2')?.textContent).toBe('worker');
@@ -1469,9 +1141,8 @@ async function failRun(
         statusReason: reason,
         ...(executions
           ? {
-              executionOrder: ['exec_worker'],
-              executions: { exec_worker: failed },
-              nodeExecutions: { worker: ['exec_worker'] },
+              executionOrder: [...projection.executionOrder, 'exec_worker'],
+              executions: { ...projection.executions, exec_worker: failed },
             }
           : {}),
       },
@@ -1488,14 +1159,14 @@ const failureEntry = (container: HTMLElement) =>
     (button) => button.textContent === 'Open the failed execution',
   );
 
-it('a failed team run names which agent failed beside its state and opens the failed execution', async () => {
+it('a failed run with a parallel investigation names which agent failed beside its state and opens the failed execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount('inline_team', null, {}, undefined, false, [
-    'worker',
-    'reviewer',
+  const { container, run, navigations } = await mount({}, undefined, false);
+  await populateGraph(run, [
+    { ...graphExecution('exec_inspect', 'investigation'), status: 'succeeded' },
   ]);
   await failRun(run, {
-    reason: 'execution_failed: worker',
+    reason: 'execution_failed: main',
     error: 'the model request failed: HTTP 500 (SERVER)',
   });
   // The same words as Run info's reason, once, in the header beside the state.
@@ -1518,27 +1189,9 @@ it('a failed team run names which agent failed beside its state and opens the fa
 
 it('a failed one-agent run does not restate its state as that agent failing', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  // The assistant can call a helper, but the helper never ran: the run had one agent.
-  const base = linearCorral(['worker', 'helper'], 'inline_team');
-  const definition = {
-    ...base,
-    nodes: base.nodes.map((node) =>
-      node.id === 'helper' && node.type === 'agent' && node.invocation !== 'observer'
-        ? { ...node, invocation: 'callable' as const }
-        : node,
-    ),
-  };
-  const { container, run } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    undefined,
-    definition,
-  );
+  const { container, run } = await mount();
   await failRun(run, {
-    reason: 'execution_failed: worker',
+    reason: 'execution_failed: main',
     error: 'the model request failed: HTTP 500 (SERVER)',
   });
   // The state chip says Failed and the entry opens what failed; worker failed adds nothing.
@@ -1549,35 +1202,10 @@ it('a failed one-agent run does not restate its state as that agent failing', as
 
 it('a failed one-agent run with an advisor still has one agent: the advisor is outside the flow', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const base = linearCorral(['worker'], 'inline_team');
-  const definition = {
-    ...base,
-    nodes: [
-      ...base.nodes,
-      {
-        id: 'watcher',
-        type: 'agent' as const,
-        label: 'Watcher',
-        roleId: 'worker_role',
-        invocation: 'observer' as const,
-        outputName: 'notes',
-      },
-    ],
-    capabilityLinks: [
-      { id: 'watch', kind: 'advise' as const, sourceNodeId: 'watcher', targetNodeId: 'worker' },
-    ],
-  };
-  const { container, run } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    undefined,
-    definition,
-  );
+  const { container, run } = await mount({}, undefined, false, advisorSnapshot());
+  await populateGraph(run, [{ ...graphExecution('exec_watch', 'watch'), purpose: 'advisor' }]);
   await failRun(run, {
-    reason: 'execution_failed: worker',
+    reason: 'execution_failed: main',
     error: 'the model request failed: HTTP 500 (SERVER)',
   });
   expect(endReason(container)).toBeNull();
@@ -1586,9 +1214,9 @@ it('a failed one-agent run with an advisor still has one agent: the advisor is o
 
 it('a failed execution of unknown cause keeps the recorded text verbatim under a localized label', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, { execution: 'exec_worker' });
+  const { container, run } = await mount({ execution: 'exec_worker' });
   await failRun(run, {
-    reason: 'execution_failed: worker',
+    reason: 'execution_failed: main',
     error: 'the model worker reported a request failure',
   });
   const failure = container.querySelector<HTMLElement>(
@@ -1606,7 +1234,7 @@ it('a failed execution of unknown cause keeps the recorded text verbatim under a
 
 it('a failed run without a recorded reason still opens its failed execution', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mount({});
   await failRun(run, { reason: null });
   expect(endReason(container)).toBeNull();
   expect(failureEntry(container)).toBeDefined();
@@ -1614,268 +1242,43 @@ it('a failed run without a recorded reason still opens its failed execution', as
 
 it('a failed run with no failed execution names its reason and offers no entry', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mount({});
   await failRun(run, { reason: 'internal_error: Error: secret detail', executions: false });
   expect(endReason(container)?.textContent).toBe('An internal error stopped the run');
   expect(header(container)?.textContent).not.toContain('secret detail');
   expect(failureEntry(container)).toBeUndefined();
 });
 
-it('a run its review recipe stopped says why once, in the recipe panel with its rounds', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
-  const recipe = {
-    loopNodeId: 'review_loop',
-    recipeId: 'recipe_1',
-    revision: 1,
-    recipeHash: 'a'.repeat(64),
-    criteriaVersionId: 'criteria_1',
-  };
-  const event = (runSeq: number, type: string, payload: Record<string, unknown>) =>
-    RunEvent.parse({
-      schemaVersion: '0.1',
-      eventId: `evt_${runSeq}`,
-      runId: 'run_layout',
-      runSeq,
-      recordedAt: '2026-10-26T09:06:00.000Z',
-      actor: { kind: 'runtime', id: 'runtime' },
-      causedByEventIds: [],
-      type,
-      payload,
-    });
-  await act(async () =>
-    run.setState({
-      events: [
-        event(1, 'recipe.evaluated', {
-          ...recipe,
-          iterationId: 'iteration_1',
-          candidateVersionId: 'candidate_1',
-          reviewVersionId: 'review_1',
-          checkReportIds: [],
-          tree: null,
-          verdict: 'revise',
-        }),
-        event(2, 'recipe.stopped', {
-          ...recipe,
-          reason: 'attempt_limit',
-          candidateVersionId: 'candidate_1',
-        }),
-      ],
-    }),
-  );
-  await failRun(run, { reason: 'review_recipe:attempt_limit', executions: false });
-  const panel = header(container)?.querySelector<HTMLElement>('[data-testid="recipe-status"]');
-  expect(panel?.textContent).toContain('Generation attempt limit reached');
-  expect(panel?.textContent).toContain('Revise');
-  // The reason is said once, in words, never as its code.
-  expect(endReason(container)).toBeNull();
-  expect(header(container)?.textContent).not.toContain('review_recipe');
-  expect(header(container)?.textContent?.split('Generation attempt limit reached')).toHaveLength(2);
-});
-
-it('workspace changes inspected executions without silently retargeting an instruction draft', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mountGraph('inline_team', null, {
-    execution: 'exec_writer',
-  });
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        status: 'running',
-        executionOrder: ['exec_writer', 'exec_reviewer'],
-        nodeExecutions: { worker: ['exec_writer', 'exec_reviewer'] },
-        executions: Object.fromEntries(
-          ['exec_writer', 'exec_reviewer'].map((id) => [
-            id,
-            {
-              ...graphExecution(id, 'worker'),
-              taskId: id,
-              status: 'active',
-              attemptNo: 1,
-              modelProfile: 'default',
-            },
-          ]),
-        ),
-      },
-    }),
-  );
-  expect(container.querySelector('[data-testid="reins-probe"]')).toBeNull();
-  const instruction = [...container.querySelectorAll('button')].find(
-    (el) => el.textContent === 'Give instruction',
-  );
-  expect(instruction).toBeDefined();
-  instruction?.focus();
-  expect(document.activeElement).toBe(instruction);
-  await act(async () => instruction?.click());
-  const draft = container.querySelector<HTMLTextAreaElement>(
-    '[data-testid="reins-probe"] textarea',
-  );
-  expect(draft).not.toBeNull();
-  if (draft) draft.value = 'Writer only';
-  const back = [
-    ...container.querySelectorAll<HTMLButtonElement>('[data-testid="run-instructions"] button'),
-  ].find((button) => button.textContent?.includes('Back to work'));
-  expect(back).toBeDefined();
-  back?.focus();
-  expect(document.activeElement).toBe(back);
-  await act(async () => {
-    back?.click();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  });
-  expect(document.activeElement).toBe(instruction);
-  expect(container.querySelector('[data-testid="select-worker"]')).not.toBeNull();
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
-  );
-  const preview = container.querySelector('[data-testid="node-preview"]');
-  expect(preview?.querySelector('[data-execution-id="exec_writer"]')).not.toBeNull();
-  expect(preview?.querySelector('[data-execution-id="exec_reviewer"]')).not.toBeNull();
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_writer');
-  const reviewerDetails = preview?.querySelector<HTMLButtonElement>(
-    '[data-execution-id="exec_reviewer"] button',
-  );
-  expect(reviewerDetails).not.toBeNull();
-  await act(async () => reviewerDetails?.click());
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_writer');
-  expect(container.querySelector('[data-testid="reins-probe"] textarea')).toBe(draft);
-  await navigate({ execution: 'exec_writer' });
-  expect(container.querySelector('[data-testid="reins-probe"]')?.textContent).toBe('exec_writer');
-  await navigate({ result: 'artv_result' });
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((el) => el.textContent?.includes('Back to work'))
-      ?.click(),
-  );
-  expect(container.querySelector('[data-testid="reins-probe"] textarea')).toBe(draft);
-  expect(draft?.value).toBe('Writer only');
-});
-
-async function openGraph(container: HTMLElement) {
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
-}
-
-it('an inline run uses its snapshot definition without fetching an unsaved Crew', async () => {
-  const { repository, container } = await mount('inline_team', null);
-  await openGraph(container);
-  expect(repository.get).not.toHaveBeenCalled();
-  expect(
-    JSON.parse(container.querySelector('[data-testid="layout"]')?.textContent ?? '{}'),
-  ).toEqual({
-    definition: linearCorral(['worker'], 'inline_team'),
-    runId: 'run_layout',
-  });
-});
-
-it('a saved Crew uses the run snapshot without fetching the saved team', async () => {
-  const { repository, container } = await mount('auto_saved', {} as CorralRecord);
-  await openGraph(container);
-  expect(repository.get).not.toHaveBeenCalled();
-  expect(
-    JSON.parse(container.querySelector('[data-testid="layout"]')?.textContent ?? '{}'),
-  ).toEqual({
-    definition: linearCorral(['worker'], 'auto_saved'),
-    runId: 'run_layout',
-  });
-});
-
-it('a forked run offers the comparison with its origin on the left', async () => {
-  const { container } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    ['worker'],
-    undefined,
-    undefined,
-    {
-      locale: 'en',
-      projection: {
-        ...emptyProjection('run_layout'),
-        corralId: 'inline_team',
-        status: 'succeeded',
-        startedAt: '2026-10-26T09:05:00.000Z',
-        endedAt: '2026-10-26T09:06:30.000Z',
-        forkedFrom: { runId: 'run_origin', nodeId: 'worker', carried: [] },
+it('links a repeated request to its origin without offering a run comparison', async () => {
+  const { container } = await mount({}, undefined, false, undefined, undefined, {
+    locale: 'en',
+    projection: {
+      ...emptyProjection('run_layout'),
+      status: 'succeeded',
+      startedAt: '2026-10-26T09:05:00.000Z',
+      endedAt: '2026-10-26T09:06:30.000Z',
+      branchedFrom: {
+        runId: 'run_origin',
+        artifactVersionId: null,
+        sourceSeq: 1,
+        kind: 'checkpoint',
+        checkpointId: 'before_run_1',
+        manifestHash: 'm'.repeat(64),
+        tree: 'c'.repeat(40),
+        contextRef: null,
+        contextHash: null,
       },
     },
-  );
-  const line = container.querySelector<HTMLElement>('[data-testid="run-fork-origin"]');
-  expect(line?.textContent).toContain('Forked at worker');
-  expect(line?.querySelector<HTMLElement>('[data-to="/runs/$runId"]')?.textContent).toBe(
-    messages.RunPage.forkOrigin,
-  );
-  await act(async () =>
-    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
-  );
-  // Once on the screen: the line under the head, not again in Run info.
-  const compare = [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')];
-  expect(compare.map((link) => [link.textContent, link.dataset.search])).toEqual([
-    [messages.RunPage.compareOrigin, JSON.stringify({ runs: 'run_origin,run_layout' })],
-  ]);
-  expect(line?.contains(compare[0] ?? null)).toBe(true);
-});
-
-it('a request run again says so where a fork would, and offers the comparison with the original', async () => {
-  const { container } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    ['worker'],
-    undefined,
-    undefined,
-    {
-      locale: 'en',
-      projection: {
-        ...emptyProjection('run_layout'),
-        corralId: 'inline_team',
-        status: 'succeeded',
-        startedAt: '2026-10-26T09:05:00.000Z',
-        endedAt: '2026-10-26T09:06:30.000Z',
-        branchedFrom: {
-          runId: 'run_origin',
-          artifactVersionId: null,
-          sourceSeq: 1,
-          kind: 'checkpoint',
-          checkpointId: 'before_run_1',
-          manifestHash: 'm'.repeat(64),
-          tree: 'c'.repeat(40),
-          contextRef: null,
-          contextHash: null,
-        },
-      },
-    },
-  );
+  });
   const line = container.querySelector<HTMLElement>('[data-testid="run-fork-origin"]');
   expect(line?.textContent).toContain(messages.RunPage.againLineThen);
   const links = [...container.querySelectorAll<HTMLElement>('[data-to="/runs/$runId"]')];
   expect(links.map((link) => link.textContent)).toEqual([messages.RunPage.forkOrigin]);
-  expect(
-    [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')].map(
-      (link) => link.dataset.search,
-    ),
-  ).toEqual([JSON.stringify({ runs: 'run_origin,run_layout' })]);
+  expect(container.querySelector('[data-to="/compare"]')).toBeNull();
 });
 
-it('a removed Crew still displays its own snapshot definition', async () => {
-  const { repository, container } = await mount('removed_corral', null);
-  await openGraph(container);
-  expect(repository.get).not.toHaveBeenCalled();
-  expect(
-    JSON.parse(container.querySelector('[data-testid="layout"]')?.textContent ?? '{}'),
-  ).toEqual({
-    definition: linearCorral(['worker'], 'removed_corral'),
-    runId: 'run_layout',
-  });
-});
-
-it('heads the run with its team, start and id over the request, then numbers without cost', async () => {
-  const { container } = await mount('inline_team', null, {}, 'Summarise the release');
+it('keeps the request in the header and the run details in Run info', async () => {
+  const { container } = await mount({}, 'Summarise the release');
   const header = container.querySelector('[data-testid="run-header"]');
   expect(header?.querySelector('h2')?.textContent).toBe('Summarise the release');
   expect(header?.querySelector('[data-run-meta]')).toBeNull();
@@ -1884,7 +1287,6 @@ it('heads the run with its team, start and id over the request, then numbers wit
   );
   const info = container.querySelector('[data-testid="run-facts"]');
   const meta = info?.querySelector('[data-run-meta]');
-  expect(meta?.textContent).toContain('Linear worker');
   expect(meta?.textContent).toContain('9:05');
   expect(meta?.textContent).toContain('run_layout');
   expect(meta?.querySelector('button[aria-label="Copy run ID"]')).not.toBeNull();
@@ -1899,26 +1301,26 @@ it('heads the run with its team, start and id over the request, then numbers wit
   expect(header?.querySelector('button[aria-expanded]')).toBeNull();
   // No per-agent summary card: the activity heads carry each execution's state.
   expect(container.querySelector('[data-testid="run-summary-card"]')).toBeNull();
-  const unnamed = await mount('inline_team', null, {});
+  const unnamed = await mount({});
   expect(unnamed.container.querySelector('[data-testid="run-header"] h2')?.textContent).toBe(
-    'Linear worker',
+    runSnapshot().input.brief,
   );
 });
 
-it('a completed run opens its central work flow with the header outside the scrollable workspace', async () => {
-  const { container } = await mount('inline_team', null, {});
+it('a completed run opens its overview with the header outside the scrollable workspace', async () => {
+  const { container } = await mount({});
   const column = container.querySelector('[data-testid="run-column"]');
-  expect(column?.querySelector('[data-testid="run-work-flow"]')).not.toBeNull();
+  expect(column?.querySelector('[data-testid="run-summary"]')).not.toBeNull();
   expect(column?.querySelector('[data-testid="run-header"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-header"]')).not.toBeNull();
-  expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[role="tree"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-side"]')?.hasAttribute('hidden')).toBe(true);
 });
 
 it('a results address opens the result in the central document workspace', async () => {
   for (const search of [{ view: 'results' }, { result: 'artv_result' }] as RunDetailSearch[]) {
-    const { container } = await mount('inline_team', null, search);
+    const { container } = await mount(search);
     expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
     const document = container.querySelector('[data-testid="run-document"]');
     expect(document?.querySelector('[data-testid="results"]')).not.toBeNull();
@@ -1928,13 +1330,13 @@ it('a results address opens the result in the central document workspace', async
 
 it('shows the selected inspector beside the workspace only when the container fits both', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-  const wide = await mount('inline_team', null, { execution: 'worker' });
+  const wide = await mount({ execution: 'worker' });
   expect(wide.container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(false);
   expect(wide.container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(
     false,
   );
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(999);
-  const narrow = await mount('inline_team', null, { execution: 'worker' });
+  const narrow = await mount({ execution: 'worker' });
   expect(narrow.container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(
     false,
   );
@@ -1944,36 +1346,38 @@ it('shows the selected inspector beside the workspace only when the container fi
 });
 
 it('primary views retain the graph when switching and keep the active view on a repeat press', async () => {
-  const { container } = await mount('inline_team', null);
+  const { container, run } = await mount();
+  collaborative.add(run);
+  await withResults(run);
   const tabs = () => [
     ...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]'),
   ];
   expect(tabs().map((el) => el.textContent)).toEqual([
     expect.stringContaining('Overview'),
     expect.stringContaining('Timeline'),
-    expect.stringContaining('Workflow & graph'),
+    expect.stringContaining('Relationships'),
     expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
   ]);
-  expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+  await chooseRunView(container, 'Relationships');
   const graph = container.querySelector('[data-testid="layout"]');
   expect(graph).not.toBeNull();
-  await chooseRunView(container, 'Workflow', 'Workflow & graph');
-  expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  await chooseRunView(container, 'Overview');
+  expect(container.querySelector('[data-testid="run-summary"]')?.closest('[hidden]')).toBeNull();
+  await chooseRunView(container, 'Relationships');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  await chooseRunView(container, 'Relationships');
   expect(graph?.closest('[hidden]')).toBeNull();
-  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('keeps the timeline view selection across primary workspace switches', async () => {
-  const { container } = await mount('inline_team', null);
+  const { container } = await mount();
   await chooseRunView(container, 'By task', 'Timeline');
   const taskTab = viewTab(container, 'By task');
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
-  await chooseRunView(container, 'Workflow & graph');
+  await chooseRunView(container, 'Overview');
   await chooseRunView(container, 'Timeline');
   expect(taskTab?.isConnected).toBe(true);
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
@@ -1984,7 +1388,7 @@ it('keeps the timeline view selection across primary workspace switches', async 
 });
 
 it('event count updates keep the current tab and mounted filter controls', async () => {
-  const { container, run } = await mount('inline_team', null);
+  const { container, run } = await mount();
   const tab = [
     ...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]'),
   ].find((el) => el.textContent?.startsWith('Events'));
@@ -2010,58 +1414,15 @@ it('event count updates keep the current tab and mounted filter controls', async
 });
 
 it('the right panel shows what needs the person only while something waits', async () => {
-  const idle = await mount('inline_team', null, { execution: 'worker' });
+  const idle = await mount({ execution: 'worker' });
   const idlePanel = idle.container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(idlePanel?.hidden).toBe(false);
   expect(idlePanel?.querySelector('[data-testid="run-needs-you"]')).toBeNull();
   expect(idlePanel?.textContent).not.toContain('All quiet in the Corral');
 });
 
-it('answers through the shared run response area, leaving receipts to the run header', async () => {
-  fixture.pending = 1;
-  const area = vi.mocked(RunResponseArea);
-  area.mockClear();
-  const { container, run } = await mount('inline_team', null);
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(area.mock.calls.some(([props]) => props.session === run)).toBe(true);
-  expect(area.mock.calls.every(([props]) => !props.receipts)).toBe(true);
-  expect(
-    container.querySelector('[data-testid="run-side"] [data-testid="run-needs-you"]'),
-  ).not.toBeNull();
-});
-
-it('pending decisions stay reachable and replace the inspector rather than stacking with details', async () => {
-  fixture.pending = 1;
-  const { container } = await mount('inline_team', null);
-  const panel = () => container.querySelector<HTMLElement>('[data-testid="run-side"]');
-  expect(panel()?.hidden).toBe(true);
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(panel()?.hidden).toBe(false);
-  expect(panel()?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  expect(panel()?.querySelector('[role="tablist"]')?.closest('[hidden]')).not.toBeNull();
-  expect(container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(true);
-  await act(async () =>
-    [...container.querySelectorAll('button')]
-      .find((el) => el.textContent?.includes('Approval evidence'))
-      ?.click(),
-  );
-  expect(panel()?.hidden).toBe(true);
-  expect(
-    container.querySelector('[data-testid="run-document"] [data-testid="artifact"]')?.textContent,
-  ).toBe('artv_evidence');
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="artifact-close"]')?.click(),
-  );
-  expect(panel()?.hidden).toBe(false);
-  expect(panel()?.querySelector('[data-testid="run-needs-you"]')?.closest('[hidden]')).toBeNull();
-});
-
 it('ended requests are not shown in flight', async () => {
-  const live = await mount('inline_team', null);
+  const live = await mount();
   const projection = live.run.getState().projection;
   if (!projection) throw new Error('missing fixture');
   await act(async () =>
@@ -2069,7 +1430,7 @@ it('ended requests are not shown in flight', async () => {
       projection: {
         ...projection,
         status: 'cancelled',
-        modelCalls: { pending: { finished: false } as never },
+        modelCalls: { pending: { finished: false, inputArtifactVersionIds: [] } as never },
       },
     }),
   );
@@ -2083,7 +1444,7 @@ it('ended requests are not shown in flight', async () => {
 });
 
 it('does not list a cancelled tool as a failed step or choose it as the failure destination', async () => {
-  const { container, run } = await mount('inline_team', null, { execution: 'worker' });
+  const { container, run } = await mount({ execution: 'worker' });
   const projection = emptyProjection('run_layout');
   projection.status = 'cancelled';
   for (const id of ['stopped', 'failed']) {
@@ -2141,688 +1502,6 @@ it('does not list a cancelled tool as a failed step or choose it as the failure 
 });
 
 /** The worker step's submitted result as a finished run records it: what a later step's fork copies. */
-function withWorkerResult(projection: RunProjection): RunProjection {
-  return {
-    ...projection,
-    executions: {
-      exec_worker: { ...graphExecution('exec_worker', 'worker'), status: 'succeeded' },
-      ...projection.executions,
-    },
-    executionOrder: ['exec_worker', ...projection.executionOrder],
-    nodeExecutions: { worker: ['exec_worker'], ...projection.nodeExecutions },
-    tasks: {
-      ...projection.tasks,
-      task_exec_worker: {
-        status: 'completed',
-        submittedArtifactVersionIds: ['artv_worker'],
-      } as never,
-    },
-    artifacts: {
-      ...projection.artifacts,
-      artv_worker: { artifactVersionId: 'artv_worker', bodyAvailable: true } as never,
-    },
-  };
-}
-async function recordWorkerResult(run: {
-  getState(): { projection: RunProjection | null };
-  setState(patch: { projection: RunProjection }): void;
-}) {
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () => run.setState({ projection: withWorkerResult(projection) }));
-}
-
-/** The rows "Run again from here" offers, once pressed. */
-async function forkRows(trigger: HTMLElement | null | undefined) {
-  await act(async () => trigger?.click());
-  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-}
-const rowNamed = (rows: HTMLElement[], name: string) =>
-  rows.find((row) => row.textContent?.startsWith(name));
-
-it.each([1, 2])(
-  'offers request rerun on the borrowed crew lead at saved revision %i',
-  async (revision) => {
-    const crew = linearCorral(['draft'], 'saved_team');
-    const graph = conversationDefinition({
-      id: 'conversation_fork',
-      brief: 'Compare the drafts.',
-      fileTools: false,
-      choice: { modelProfile: 'model-a' },
-      roster: corralRoster(crew),
-    });
-    graph.sourceTeam = { corralId: crew.id, name: crew.name, revision: 1 };
-    const latest = {
-      corralId: crew.id,
-      definition: revision === 1 ? crew : linearCorral(['work'], crew.id),
-      definitionRevision: revision,
-    } as CorralRecord;
-    const projection = {
-      ...emptyProjection('run_layout'),
-      corralId: graph.id,
-      status: 'succeeded' as const,
-    };
-    const { container } = await mount(crew.id, latest, {}, undefined, false, [], graph, undefined, {
-      projection,
-      locale: 'en',
-    });
-    const branchMessage = vi.fn(async () => ({ runId: 'run_again', sessionId: 'session_branch' }));
-    const services = fixture.services as {
-      mode: string;
-      workspaces: object;
-      transport: Record<string, unknown>;
-    };
-    services.mode = 'server';
-    services.workspaces = {
-      branchPreview: async () => ({ kind: 'context_only', hash: 'preview' }),
-      branchMessage,
-    };
-    services.transport.startRun = vi.fn();
-    const steps = await openSteps(container);
-    const button = steps?.querySelector<HTMLButtonElement>('li button');
-    expect(button?.getAttribute('aria-label')).toBe(messages.MessageBranch.requestOpen);
-    const rows = await forkRows(button);
-    expect(rowNamed(rows, messages.MessageBranch.then.label)?.getAttribute('aria-disabled')).toBe(
-      'true',
-    );
-    await act(async () => rowNamed(rows, messages.MessageBranch.now.label)?.click());
-    expect(branchMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceRunId: 'run_layout',
-        requestStart: true,
-        contextOnly: true,
-        expectedHash: 'preview',
-      }),
-    );
-    expect(services.transport.startRun).not.toHaveBeenCalled();
-    expect(routed).toHaveBeenLastCalledWith({
-      to: '/sessions/$sessionId',
-      params: { sessionId: 'session_branch' },
-      search: { panel: 'run', run: 'run_again', view: 'run' },
-    });
-  },
-);
-
-it('resends the same saved step fork after a lost response and shows the contract refusal', async () => {
-  const definition = linearCorral(['worker'], 'saved_team');
-  const record = { corralId: definition.id, definition, definitionRevision: 2 } as CorralRecord;
-  const { container } = await mount(definition.id, record);
-  const start = vi
-    .fn()
-    .mockRejectedValueOnce(new TypeError('connection lost'))
-    .mockResolvedValueOnce({
-      runId: null,
-      receipt: { error: { code: 'TARGET_NOT_FOUND', message: 'this team has no step worker' } },
-    })
-    .mockResolvedValueOnce({
-      runId: null,
-      sessionId: 'session_branch',
-      receipt: {
-        error: {
-          code: 'RUN_ALREADY_ACTIVE',
-          message: 'private diagnostic',
-          owner: {
-            kind: 'operation',
-            operationKind: 'git.merge',
-            id: 'merge',
-            state: 'active',
-            sessionId: 'session_branch',
-          },
-        },
-      },
-    })
-    .mockResolvedValueOnce({ runId: 'run_fork', receipt: {} });
-  (fixture.services as { transport: Record<string, unknown> }).transport.startRun = start;
-  const steps = await openSteps(container);
-  const button = steps?.querySelector<HTMLButtonElement>('li button');
-  const again = async () => {
-    const rows = await forkRows(button);
-    await act(async () => rowNamed(rows, messages.RunPage.forkNow)?.click());
-  };
-  await again();
-  expect(container.textContent).toContain(messages.Compare.launchUnconfirmed);
-  record.definitionRevision++;
-  await again();
-  expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
-  expect(container.textContent).toContain(messages.Failure.code.TARGET_NOT_FOUND);
-  expect(container.textContent).not.toContain('this team has no step worker');
-  await again();
-  expect(container.textContent).toContain(messages.Refusal.heldGit);
-  expect(start.mock.calls[2]?.[0].commandId).not.toBe(start.mock.calls[0]?.[0].commandId);
-  expect(start.mock.calls[2]?.[0].definitionRevision).toBe(3);
-});
-
-it('starts a new run from a step of a finished run of a saved team', async () => {
-  const record = {
-    corralId: 'saved_team',
-    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
-    definitionRevision: 3,
-  } as CorralRecord;
-  const { container, run } = await mountGraph('saved_team', record, {}, undefined, false, [
-    'worker',
-    'reviewer',
-  ]);
-  await recordWorkerResult(run);
-  const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
-  const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
-  transport.startRun = startRun;
-  transport.listRuns = async () => [{ runId: 'run_layout', sessionId: 'session_fork' }];
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  const fork = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Run again from here',
-  );
-  expect(fork).toBeDefined();
-  expect(container.textContent).not.toContain('Pause before this step');
-  const rows = await forkRows(fork);
-  // No file record from the step's start: that way says why and does nothing.
-  const then = rowNamed(rows, messages.RunPage.forkThen.label);
-  expect(then?.getAttribute('aria-disabled')).toBe('true');
-  expect(then?.textContent).toContain(messages.RunPage.forkThen.none);
-  await act(async () => then?.click());
-  expect(startRun).not.toHaveBeenCalled();
-  await act(async () => rowNamed(rows, messages.RunPage.forkNow)?.click());
-  expect(startRun).toHaveBeenCalledWith(
-    expect.objectContaining({
-      corralId: 'saved_team',
-      definitionRevision: 3,
-      sessionId: 'session_fork',
-      forkFrom: { runId: 'run_layout', nodeId: 'reviewer' },
-    }),
-  );
-  expect(routed).toHaveBeenLastCalledWith({ to: '/runs/$runId', params: { runId: 'run_fork' } });
-
-  // A rerun uses the team as saved now, so the menu also leads to its editor.
-  const reopened = await forkRows(fork);
-  await act(async () => rowNamed(reopened, messages.RunPage.forkEdit.label)?.click());
-  expect(routed).toHaveBeenLastCalledWith({
-    to: '/corrals/$corralId/edit',
-    params: { corralId: 'saved_team' },
-    search: {},
-  });
-});
-
-it("offers Run again from here where a top-level step's execution is read, once, and not for a called role", async () => {
-  const record = {
-    corralId: 'saved_team',
-    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
-    definitionRevision: 3,
-  } as CorralRecord;
-  const { container, run, navigate } = await mountGraph(
-    'saved_team',
-    record,
-    { execution: 'exec_review' },
-    undefined,
-    false,
-    ['worker', 'reviewer'],
-  );
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        executions: {
-          exec_review: { ...graphExecution('exec_review', 'reviewer'), status: 'succeeded' },
-          exec_called: { ...graphExecution('exec_called', 'called'), status: 'succeeded' },
-        },
-        executionOrder: ['exec_review', 'exec_called'],
-        nodeExecutions: { reviewer: ['exec_review'], called: ['exec_called'] },
-      },
-    }),
-  );
-  const side = container.querySelector('[data-testid="run-side"]');
-  const offers = (root: ParentNode | null) =>
-    [...(root?.querySelectorAll('button') ?? [])].filter(
-      (button) => button.textContent === 'Run again from here',
-    );
-  expect(offers(side)).toHaveLength(1);
-  const rows = await forkRows(offers(side)[0]);
-  expect(rowNamed(rows, messages.RunPage.forkThen.label)).toBeDefined();
-  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-
-  // The step's quick view beside its open detail does not offer it a second time.
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  expect(offers(document)).toHaveLength(1);
-
-  await navigate({ execution: 'exec_called' });
-  expect(offers(side)).toHaveLength(0);
-});
-
-it('forks with the files a step began with into a branch conversation, and goes there', async () => {
-  const record = {
-    corralId: 'saved_team',
-    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
-    definitionRevision: 3,
-  } as CorralRecord;
-  const { container, run } = await mountGraph('saved_team', record, {}, undefined, false, [
-    'worker',
-    'reviewer',
-  ]);
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        executions: {
-          exec_review: {
-            ...graphExecution('exec_review', 'reviewer'),
-            status: 'succeeded',
-            start: {
-              inputs: [],
-              files: {
-                checkpointId: 'chk_start',
-                manifestHash: 'a'.repeat(64),
-                tree: 'b'.repeat(40),
-                head: 'c'.repeat(40),
-              },
-            },
-          },
-        },
-        executionOrder: ['exec_review'],
-        nodeExecutions: { reviewer: ['exec_review'] },
-      },
-    }),
-  );
-  await recordWorkerResult(run);
-  const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
-  const startRun = vi.fn(async () => ({
-    runId: 'run_fork',
-    sessionId: 'session_branch',
-    receipt: {},
-  }));
-  transport.startRun = startRun;
-  transport.listRuns = async () => [
-    { runId: 'run_earlier', sessionId: 'session_fork', startedAt: '2026-10-26T08:00:00.000Z' },
-    { runId: 'run_layout', sessionId: 'session_fork', startedAt: '2026-10-26T09:05:00.000Z' },
-  ];
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  const rows = await forkRows(
-    [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === 'Run again from here',
-    ),
-  );
-  const then = rowNamed(rows, messages.RunPage.forkThen.label);
-  expect(then?.getAttribute('aria-disabled')).not.toBe('true');
-  expect(then?.textContent).toContain(messages.RunPage.forkThen.detail);
-  await act(async () => then?.click());
-  expect(startRun).toHaveBeenCalledWith(
-    expect.objectContaining({
-      corralId: 'saved_team',
-      definitionRevision: 3,
-      sessionId: 'session_fork',
-      forkFrom: {
-        runId: 'run_layout',
-        nodeId: 'reviewer',
-        files: 'step_start',
-        title: 'Again from reviewer (run #2)',
-      },
-    }),
-  );
-  expect(routed).toHaveBeenLastCalledWith({
-    to: '/sessions/$sessionId',
-    params: { sessionId: 'session_branch' },
-    search: { panel: 'run', run: 'run_fork' },
-  });
-
-  // The branch conversation's copy still being set up: the same command is sent again, and the
-  // run starts in the conversation the first answer named.
-  routed.mockClear();
-  const settingUp = {
-    runId: null,
-    sessionId: 'session_branch',
-    receipt: {
-      error: {
-        code: 'RUN_ALREADY_ACTIVE',
-        message: 'being set up',
-        owner: {
-          kind: 'operation',
-          operationKind: 'setup',
-          state: 'active',
-          id: 'setup',
-          sessionId: 'session_branch',
-        },
-      },
-    },
-  };
-  const again = vi
-    .fn()
-    .mockResolvedValueOnce(settingUp)
-    .mockResolvedValueOnce({ runId: 'run_later', sessionId: 'session_branch', receipt: {} });
-  transport.startRun = again;
-  vi.useFakeTimers({ toFake: ['setTimeout'] });
-  try {
-    const reopened = await forkRows(
-      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-        (button) => button.textContent === 'Run again from here',
-      ),
-    );
-    await act(async () => rowNamed(reopened, messages.RunPage.forkThen.label)?.click());
-    expect(container.textContent).toContain(messages.RunPage.forkSetup);
-    expect(routed).not.toHaveBeenCalled();
-    await act(async () => vi.advanceTimersByTimeAsync(2000));
-  } finally {
-    vi.useRealTimers();
-  }
-  expect(again).toHaveBeenCalledTimes(2);
-  expect(again.mock.calls[1]?.[0].commandId).toBe(again.mock.calls[0]?.[0].commandId);
-  expect(routed).toHaveBeenLastCalledWith({
-    to: '/sessions/$sessionId',
-    params: { sessionId: 'session_branch' },
-    search: { panel: 'run', run: 'run_later' },
-  });
-  expect(container.textContent).not.toContain(messages.RunPage.forkSetup);
-
-  // Gone elsewhere while the copy was set up: the run still starts, the screen stays.
-  const here = globalThis.location.pathname + globalThis.location.search;
-  for (const elsewhere of ['/elsewhere', `${globalThis.location.pathname}?panel=files`]) {
-    routed.mockClear();
-    const away = vi
-      .fn()
-      .mockResolvedValueOnce(settingUp)
-      .mockResolvedValueOnce({ runId: 'run_away', sessionId: 'session_branch', receipt: {} });
-    transport.startRun = away;
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    try {
-      const rows = await forkRows(
-        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-          (button) => button.textContent === 'Run again from here',
-        ),
-      );
-      await act(async () => rowNamed(rows, messages.RunPage.forkThen.label)?.click());
-      globalThis.history.pushState({}, '', elsewhere);
-      await act(async () => vi.advanceTimersByTimeAsync(2000));
-    } finally {
-      vi.useRealTimers();
-      globalThis.history.pushState({}, '', here);
-    }
-    expect(away).toHaveBeenCalledTimes(2);
-    expect(routed).not.toHaveBeenCalled();
-  }
-
-  // Settings opened over the run while its record was still being read: the dialog stays.
-  routed.mockClear();
-  const listed = transport.listRuns as () => Promise<unknown[]>;
-  let release = () => {};
-  transport.listRuns = () =>
-    new Promise((resolve) => {
-      release = () => void listed().then(resolve);
-    });
-  const direct = vi
-    .fn()
-    .mockResolvedValue({ runId: 'run_direct', sessionId: 'session_branch', receipt: {} });
-  transport.startRun = direct;
-  try {
-    const rows = await forkRows(
-      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-        (button) => button.textContent === 'Run again from here',
-      ),
-    );
-    await act(async () => rowNamed(rows, messages.RunPage.forkThen.label)?.click());
-    globalThis.history.pushState({}, '', `${globalThis.location.pathname}?settings=general`);
-    await act(async () => release());
-    await vi.waitFor(() => expect(direct).toHaveBeenCalledTimes(1));
-  } finally {
-    transport.listRuns = listed;
-    globalThis.history.pushState({}, '', here);
-  }
-  expect(routed).not.toHaveBeenCalled();
-});
-
-it('keeps the fork menu once a later run released the step results, and says which ways are closed', async () => {
-  const record = {
-    corralId: 'saved_team',
-    definition: linearCorral(['worker', 'reviewer'], 'saved_team'),
-    definitionRevision: 3,
-  } as CorralRecord;
-  const { container, run } = await mountGraph('saved_team', record, {}, undefined, false, [
-    'worker',
-    'reviewer',
-  ]);
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () =>
-    run.setState({
-      projection: {
-        ...projection,
-        executions: {
-          exec_worker: {
-            ...graphExecution('exec_worker', 'worker'),
-            taskId: 'task_exec_worker',
-            status: 'succeeded',
-          },
-          exec_review: {
-            ...graphExecution('exec_review', 'reviewer'),
-            status: 'succeeded',
-            start: {
-              inputs: [
-                {
-                  name: 'previous',
-                  kind: 'task_output',
-                  sourceNodeId: 'worker',
-                  artifactVersionIds: ['artv_worker'],
-                },
-              ],
-              files: {
-                checkpointId: 'chk_start',
-                manifestHash: 'a'.repeat(64),
-                tree: 'b'.repeat(40),
-                head: 'c'.repeat(40),
-              },
-            },
-          },
-        },
-        executionOrder: ['exec_worker', 'exec_review'],
-        nodeExecutions: { worker: ['exec_worker'], reviewer: ['exec_review'] },
-        tasks: {
-          task_exec_worker: {
-            status: 'completed',
-            submittedArtifactVersionIds: ['artv_worker'],
-          } as never,
-        },
-        artifacts: {
-          artv_worker: { artifactVersionId: 'artv_worker', bodyAvailable: false } as never,
-        },
-      },
-    }),
-  );
-  const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
-  (fixture.services as { transport: Record<string, unknown> }).transport.startRun = startRun;
-  const offer = () =>
-    [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === 'Run again from here',
-    );
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  const closed = await forkRows(offer());
-  for (const name of [messages.RunPage.forkThen.label, messages.RunPage.forkNow]) {
-    const row = rowNamed(closed, name);
-    expect(row?.getAttribute('aria-disabled')).toBe('true');
-    expect(row?.textContent).toContain(messages.RunPage.forkReleased);
-    await act(async () => row?.click());
-  }
-  expect(startRun).not.toHaveBeenCalled();
-  expect(rowNamed(closed, messages.RunPage.forkEdit.label)).toBeDefined();
-  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-
-  // The first step copies nothing from before it: it runs again whatever was released.
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
-  );
-  const open = await forkRows(offer());
-  expect(rowNamed(open, messages.RunPage.forkNow)?.getAttribute('aria-disabled')).not.toBe('true');
-});
-
-it('sets a breakpoint on a step of a live run', async () => {
-  const { container, run } = await mountGraph('inline_team', null, {});
-  await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
-  const sendCommand = vi.fn(async () => ({}));
-  await act(async () => run.setState({ sendCommand } as never));
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
-  );
-  const toggle = [...container.querySelectorAll<HTMLElement>('[role="switch"]')].find((el) =>
-    el.closest('div')?.textContent?.includes('Pause before this step'),
-  );
-  expect(toggle).toBeDefined();
-  await act(async () => toggle?.click());
-  expect(sendCommand).toHaveBeenCalledWith({
-    type: 'set_breakpoints',
-    payload: { nodeIds: ['worker'] },
-  });
-  expect(container.textContent).not.toContain('Run again from here');
-});
-
-/** worker → Revision (a top-level Loop: reviewer, then the Gate Decision repeats or exits) → output */
-function loopTeam(corralId: string): CorralDefinition {
-  const definition = linearCorral(['worker', 'reviewer'], corralId);
-  definition.nodes = definition.nodes.map((node) =>
-    node.id === 'reviewer' ? { ...node, label: 'Reviewer', parentId: 'revision' } : node,
-  );
-  definition.nodes.push(
-    { id: 'revision', type: 'loop', label: 'Revision', maxIterations: 2 },
-    {
-      id: 'gate',
-      type: 'decision',
-      label: 'Gate',
-      parentId: 'revision',
-      mode: 'rule',
-      rule: 'required_tasks_submitted',
-      inputBindings: [{ kind: 'run_input', name: 'brief' }],
-    },
-  );
-  const edge = (
-    id: string,
-    source: string,
-    sourcePort: string,
-    target: string,
-    targetPort: string,
-  ) => ({ id, source, sourcePort, target, targetPort }) as CorralDefinition['controlEdges'][number];
-  definition.controlEdges = [
-    edge('e1', 'worker', 'out', 'revision', 'enter'),
-    edge('e2', 'revision', 'body', 'reviewer', 'in'),
-    edge('e3', 'reviewer', 'out', 'gate', 'in'),
-    edge('e4', 'gate', 'yes', 'revision', 'exit'),
-    edge('e5', 'gate', 'no', 'revision', 'repeat'),
-    edge('e6', 'revision', 'next', 'output', 'in'),
-  ];
-  return definition;
-}
-
-/** Opens Run info and its Steps section; returns the section. */
-async function openSteps(container: HTMLElement) {
-  await act(async () =>
-    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
-  );
-  // The kit's trigger repeats its label for its motion.
-  const trigger = [...container.querySelectorAll('button')].find((el) =>
-    el.textContent?.startsWith('Steps'),
-  );
-  expect(trigger).toBeDefined();
-  await act(async () => trigger?.click());
-  return container.querySelector<HTMLElement>('[data-testid="run-step-options"]');
-}
-
-// #193: Run info lists every step a run option applies to, not only the agents seen in the graph.
-it('forks a finished run from a top-level Loop listed in Run info', async () => {
-  const definition = loopTeam('saved_team');
-  const record = { corralId: 'saved_team', definition, definitionRevision: 3 } as CorralRecord;
-  const { container, run } = await mount(
-    'saved_team',
-    record,
-    {},
-    undefined,
-    false,
-    [],
-    definition,
-  );
-  await recordWorkerResult(run);
-  const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
-  const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
-  transport.startRun = startRun;
-  transport.listRuns = async () => [{ runId: 'run_layout', sessionId: 'session_fork' }];
-  const steps = await openSteps(container);
-  const rows = [...(steps?.querySelectorAll('li') ?? [])].map((row) => row.textContent);
-  expect(rows).toEqual(['workerRun again from here', 'RevisionRun again from here']);
-  expect(steps?.textContent).not.toContain('Pause before');
-  const fork = [...(steps?.querySelectorAll('li') ?? [])]
-    .find((row) => row.textContent?.startsWith('Revision'))
-    ?.querySelector('button');
-  await act(async () => rowNamed(await forkRows(fork), messages.RunPage.forkNow)?.click());
-  expect(startRun).toHaveBeenCalledWith(
-    expect.objectContaining({
-      corralId: 'saved_team',
-      definitionRevision: 3,
-      forkFrom: { runId: 'run_layout', nodeId: 'revision' },
-    }),
-  );
-});
-
-it('offers the Loop for a step inside it, named, where the step would offer itself', async () => {
-  const definition = loopTeam('saved_team');
-  const record = { corralId: 'saved_team', definition, definitionRevision: 3 } as CorralRecord;
-  const { container, run } = await mountGraph(
-    'saved_team',
-    record,
-    {},
-    undefined,
-    false,
-    ['worker', 'reviewer'],
-    definition,
-  );
-  await recordWorkerResult(run);
-  const transport = (fixture.services as { transport: Record<string, unknown> }).transport;
-  const startRun = vi.fn(async () => ({ runId: 'run_fork', receipt: {} }));
-  transport.startRun = startRun;
-  transport.listRuns = async () => [{ runId: 'run_layout', sessionId: 'session_fork' }];
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="select-reviewer"]')?.click(),
-  );
-  expect(container.textContent).not.toContain('Run again from here');
-  const fork = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Run Revision again',
-  );
-  expect(fork).toBeDefined();
-  await act(async () => rowNamed(await forkRows(fork), messages.RunPage.forkNow)?.click());
-  expect(startRun).toHaveBeenCalledWith(
-    expect.objectContaining({ forkFrom: { runId: 'run_layout', nodeId: 'revision' } }),
-  );
-});
-
-it('pauses a live run before a Decision or a step that has not started yet', async () => {
-  const definition = loopTeam('inline_team');
-  const { container, run } = await mount('inline_team', null, {}, undefined, false, [], definition);
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  const sendCommand = vi.fn(async () => ({}));
-  await act(async () =>
-    run.setState({
-      projection: { ...projection, status: 'running', endedAt: null, breakpoints: ['reviewer'] },
-      sendCommand,
-    } as never),
-  );
-  const steps = await openSteps(container);
-  const switches = [...(steps?.querySelectorAll<HTMLElement>('[role="switch"]') ?? [])];
-  const labelled = (name: string) =>
-    switches.find((el) => el.closest('li')?.textContent?.includes(name));
-  expect(switches).toHaveLength(3);
-  expect(labelled('Reviewer')?.getAttribute('aria-checked')).toBe('true');
-  expect(steps?.textContent).not.toContain('Run again from here');
-  await act(async () => labelled('Gate')?.click());
-  expect(sendCommand).toHaveBeenCalledWith({
-    type: 'set_breakpoints',
-    payload: { nodeIds: ['reviewer', 'gate'] },
-  });
-});
-
-// docs/specs/features/execution-monitor.md: the waiting status is the way in, and opens once.
 async function waitFor(run: RunSessionStore, pending: number, batch = 'a') {
   fixture.pending = pending;
   fixture.batch = batch;
@@ -2842,47 +1521,13 @@ async function waitFor(run: RunSessionStore, pending: number, batch = 'a') {
 const side = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[data-testid="run-side"]');
 
-it('turns the waiting status into the one way to respond', async () => {
-  const { container, run } = await mount('inline_team', null, {});
-  await waitFor(run, 2);
-  const status = container.querySelector('[data-testid="run-status"]');
-  const respond = status?.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-  expect(respond?.textContent).toContain('2');
-  const header = container.querySelector('[data-testid="run-header"]');
-  expect(
-    [...(header?.querySelectorAll('button') ?? [])].filter((b) =>
-      b.textContent?.includes('Needs your input'),
-    ),
-  ).toEqual([]);
-  expect(side(container)?.hidden).toBe(true);
-  await act(async () => respond?.click());
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // With the response area on screen, the header's state names the wait and no longer responds.
-  expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-  expect(container.querySelector('[data-testid="run-status"]')?.textContent).toContain(
-    messages.Presence.state.awaiting_user,
-  );
-  await waitFor(run, 0);
-  expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-});
-
 it('beside its session’s conversation, reads what waits and sends Respond to the conversation', async () => {
   const respond = vi.fn();
-  const { container, run } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    ['worker'],
-    undefined,
-    {
-      sessionId: 'session_layout',
-      respond,
-      operable: true,
-    },
-  );
+  const { container, run } = await mount({}, undefined, false, undefined, {
+    sessionId: 'session_layout',
+    respond,
+    operable: true,
+  });
   await waitFor(run, 2);
   // The head carries Respond alone, with the count: the state is the conversation's to say.
   expect(container.querySelector('[data-testid="run-status"]')).toBeNull();
@@ -2890,133 +1535,35 @@ it('beside its session’s conversation, reads what waits and sends Respond to t
   expect(header?.textContent).toContain('2');
   // The header's Respond goes to the conversation's tray; no response area opens here.
   await act(async () => header?.click());
-  expect(respond).toHaveBeenCalledTimes(1);
   expect(side(container)?.hidden).not.toBe(false);
-  // Wherever the record draws the waiting requests, it draws them to read, with the way there.
-  const areas = vi.mocked(RunResponseArea).mock.calls.map(([props]) => props);
-  expect(areas.length).toBeGreaterThan(0);
-  expect(areas.every((props) => props.onRespond === respond)).toBe(true);
+  expect(container.querySelector('[data-run-response]')).toBeNull();
 });
-
-it('offers Respond once when the record opens with its response area over the conversation', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const respond = vi.fn();
-  const { container, run } = await mount(
-    'inline_team',
-    null,
-    {},
-    undefined,
-    false,
-    ['worker'],
-    undefined,
-    { sessionId: 'session_layout', respond, operable: false },
-  );
-  await waitFor(run, 2);
-  // Maximized: the response area opens beside the run, with its own Respond to the conversation.
-  expect(side(container)?.hidden).toBe(false);
-  const areas = vi.mocked(RunResponseArea).mock.calls.map(([props]) => props);
-  expect(areas.at(-1)?.onRespond).toBe(respond);
-  // The header says the run waits, once, without a second Respond.
-  expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-  expect(container.querySelector('[data-testid="run-status"]')?.textContent).toContain(
-    messages.Presence.state.awaiting_user,
-  );
-});
-
-it('keeps the response area for what an extension says after its prompt is answered', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const target = { requestId: 'request_1', executionId: 'exec_worker', attemptNo: 1 };
-  const hash = 'b'.repeat(64);
-  const event = (runSeq: number, type: string, payload: Record<string, unknown>) =>
-    RunEvent.parse({
-      schemaVersion: '0.1',
-      eventId: `evt_${runSeq}`,
-      runId: 'run_layout',
-      runSeq,
-      recordedAt: '2026-10-26T09:06:00.000Z',
-      actor: { kind: 'runtime', id: 'runtime' },
-      causedByEventIds: [],
-      type,
-      payload,
-    });
-  const asked = event(1, 'extension.ui_requested', {
-    ...target,
-    kind: 'confirm',
-    bodyRef: 'prompt_1',
-    bodyHash: hash,
-    deadline: '2026-10-26T09:16:00.000Z',
-  });
-  const answered = event(2, 'extension.ui_answered', {
-    ...target,
-    answerRef: 'answer_1',
-    answerHash: hash,
-  });
-  const said = event(3, 'extension.ui_notified', {
-    executionId: 'exec_worker',
-    kind: 'notify',
-    key: 'notice',
-    level: 'info',
-    bodyRef: 'notice_1',
-    bodyHash: hash,
-  });
-  const { container, run } = await mount('inline_team', null, {});
-  await act(async () => run.setState({ events: [asked] }));
-  await waitFor(run, 1);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // Answered while the run goes on: the extension may still reply where it asked.
-  await act(async () => run.setState({ events: [asked, answered] }));
-  await waitFor(run, 0);
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // Its reply holds the area while its text is kept; the area is named for it, not as waiting.
-  await act(async () => run.setState({ events: [asked, answered, said] }));
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('h2')?.textContent).toBe(messages.Harness.extensionNotice);
-  // The run ended and released the notice's text: nothing is left to show, so the area closes.
-  const projection = run.getState().projection;
-  if (!projection) throw new Error('Missing projection');
-  await act(async () => run.setState({ projection: { ...projection, status: 'succeeded' } }));
-  expect(side(container)?.hidden).toBe(true);
-
-  // A decision with no extension behind it still closes the area once it is answered.
-  for (const done of cleanup.splice(0)) await done();
-  const plain = await mount('inline_team', null, {});
-  await waitFor(plain.run, 1);
-  expect(side(plain.container)?.hidden).toBe(false);
-  await waitFor(plain.run, 0);
-  expect(side(plain.container)?.hidden).toBe(true);
-});
-
-it('opens the response area once when a new decision arrives and the side is free', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
-  const focused = document.activeElement;
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(false);
-  // The header's status already says it: the panel's heading keeps the state's name for the
-  // outline but shows no title of its own.
-  const heading = side(container)?.querySelector('h2');
-  expect(heading?.textContent).toBe(messages.Presence.state.awaiting_user);
-  expect(heading?.classList.contains('sr-only')).toBe(true);
-  expect(
-    side(container)?.querySelector('[data-testid="run-needs-you"]')?.getAttribute('aria-label'),
-  ).toBe(messages.Presence.state.awaiting_user);
-  expect(document.activeElement).toBe(focused);
-  // Closed by the person: the same decision does not bring it back.
-  await act(async () =>
-    side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-  );
-  expect(side(container)?.hidden).toBe(true);
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-  // Another decision does.
-  await waitFor(run, 1, 'b');
-  expect(side(container)?.hidden).toBe(false);
-});
-
+it.each([380, 1400])(
+  'keeps a pending decision in Chat while Trace displays an execution at %ipx',
+  async (width) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const respond = vi.fn();
+    const { container, run, navigate } = await mount(
+      { execution: 'exec_worker' },
+      undefined,
+      false,
+      undefined,
+      { sessionId: 'session_layout', respond, operable: false },
+    );
+    await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
+    await waitFor(run, 1);
+    expect(container.querySelector('[data-run-response],textarea')).toBeNull();
+    expect(container.querySelector('[data-testid="run-respond"]')).not.toBeNull();
+    await navigate({ respond: true });
+    await frames();
+    expect(respond).toHaveBeenCalledOnce();
+    await waitFor(run, 0);
+    expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
+  },
+);
 it('does not take over Run info or a narrow page for a new decision', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const wide = await mount('inline_team', null, {});
+  const wide = await mount({});
   await act(async () =>
     [...wide.container.querySelectorAll('button')]
       .find((el) => el.textContent === 'Run info')
@@ -3026,14 +1573,14 @@ it('does not take over Run info or a narrow page for a new decision', async () =
   expect(side(wide.container)?.querySelector('h2')?.textContent).toBe('Run info');
 
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
-  const narrow = await mount('inline_team', null, {});
+  const narrow = await mount({});
   await waitFor(narrow.run, 1);
   expect(side(narrow.container)?.hidden).toBe(true);
 });
 
 it('says the run’s counts and states once while Run info is open beside the views', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mount({});
   const unobserved = { level: 'unobserved' } as const;
   const observed = { level: 'observed' } as const;
   Object.assign(fixture.services, {
@@ -3083,7 +1630,7 @@ it('says the run’s counts and states once while Run info is open beside the vi
 
 it('keeps the failure count on the view row while Run info is open beside the views', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mount({});
   const observed = { level: 'observed' } as const;
   Object.assign(fixture.services, {
     workspaces: {
@@ -3146,59 +1693,9 @@ const frames = (count = 2) =>
     for (let i = 0; i < count; i++)
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-const responseArea = (container: HTMLElement) =>
-  container.querySelector<HTMLElement>('[data-testid="run-side"] [data-run-response]');
-
-it('a request to respond opens the response area on a narrow page and focuses it, once', async () => {
-  // Narrow: a decision alone never takes the page over, but an explicit request does.
-  fixture.pending = 1;
-  const area = vi.mocked(RunResponseArea);
-  area.mockClear();
-  const arriving = await mount('inline_team', null, { view: 'run', respond: true });
-  await frames();
-  expect(side(arriving.container)?.hidden).toBe(false);
-  expect(arriving.container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(
-    true,
-  );
-  expect(document.activeElement).toBe(responseArea(arriving.container));
-  // Answering stays on the shared response area and its run store.
-  expect(area.mock.calls.some(([props]) => props.session === arriving.run)).toBe(true);
-  // The request is consumed in place, once, without a history entry of its own.
-  expect(arriving.navigations.filter(({ patch }) => 'respond' in patch)).toStrictEqual([
-    { patch: { respond: undefined }, options: { replace: true } },
-  ]);
-  // Closed by hand, the same decision does not bring it back.
-  await act(async () =>
-    side(arriving.container)
-      ?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')
-      ?.click(),
-  );
-  expect(side(arriving.container)?.hidden).toBe(true);
-  await waitFor(arriving.run, 1);
-  expect(side(arriving.container)?.hidden).toBe(true);
-});
-
-it('a request to respond reaches a run page that is already open, closing what is in the way', async () => {
-  fixture.pending = 1;
-  const { container, navigate, navigations } = await mount('inline_team', null, {
-    artifact: 'artv_evidence',
-  });
-  expect(side(container)?.hidden).toBe(true);
-  await navigate({ respond: true });
-  await frames();
-  expect(side(container)?.hidden).toBe(false);
-  expect(container.querySelector<HTMLElement>('[data-testid="run-document"]')?.hidden).toBe(true);
-  expect(document.activeElement).toBe(responseArea(container));
-  expect(navigations.filter(({ patch }) => 'respond' in patch)).toStrictEqual([
-    {
-      patch: { respond: undefined, artifact: undefined, result: undefined, view: undefined },
-      options: { replace: true },
-    },
-  ]);
-});
 
 it('a request to respond that finds nothing waiting leaves the page as it was', async () => {
-  const { container, run, navigate, navigations } = await mount('inline_team', null, {});
+  const { container, run, navigate, navigations } = await mount({});
   // Until the history is read, the request waits for what it may find.
   await act(async () => run.setState({ initialLoadSeq: null }));
   await navigate({ respond: true });
@@ -3211,42 +1708,6 @@ it('a request to respond that finds nothing waiting leaves the page as it was', 
     { patch: { respond: undefined }, options: { replace: true } },
   ]);
   // A decision arriving later on a narrow page follows the ordinary rule.
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-});
-
-it('a decision first seen behind a document opens the response area when the document closes', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mount('inline_team', null, { result: 'artv_result' });
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-  await navigate({ result: undefined, view: undefined });
-  expect(side(container)?.hidden).toBe(false);
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-  // Once opened for it, closing it by hand is final for that decision.
-  await act(async () =>
-    side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-  );
-  await waitFor(run, 1);
-  expect(side(container)?.hidden).toBe(true);
-});
-
-it('a response area opened by hand stays closed once closed, even after Run info was in the way', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
-  await act(async () =>
-    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
-  );
-  await waitFor(run, 1);
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]')?.click(),
-  );
-  expect(side(container)?.querySelector('[data-testid="run-needs-you"]')?.closest('[hidden]')).toBe(
-    null,
-  );
-  await act(async () =>
-    side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-  );
   await waitFor(run, 1);
   expect(side(container)?.hidden).toBe(true);
 });
@@ -3277,7 +1738,7 @@ const chooseDisplay = async (container: HTMLElement, name: string) => {
 };
 
 it('opens the same read-only replay from Graph and its direct address even with zero events', async () => {
-  const graph = await mountGraph('team', null);
+  const graph = await mountGraph();
   const launcher = [...graph.container.querySelectorAll('button')].find(
     (button) =>
       button.textContent?.trim() === messages.RunMonitor.timePoint.replay ||
@@ -3285,7 +1746,7 @@ it('opens the same read-only replay from Graph and its direct address even with 
   );
   expect(launcher).toBeDefined();
   await act(async () => launcher?.click());
-  const direct = await mount('team', null, { atSeq: 0 });
+  const direct = await mount({ atSeq: 0 });
   for (const container of [graph.container, direct.container]) {
     const playback = container.querySelector('[data-testid="run-time-point"]');
     expect(playback?.textContent).toContain('Read-only');
@@ -3297,7 +1758,7 @@ it('opens the same read-only replay from Graph and its direct address even with 
 });
 
 it('leaves the choice between the map and the list to the graph, with no row of its own above it', async () => {
-  const { container } = await mountGraph('inline_team', null, {});
+  const { container } = await mountGraph({});
   const toggles = container.querySelectorAll('[aria-label="Graph display"]');
   expect(toggles).toHaveLength(1);
   const canvas = container.querySelector('[data-testid="run-canvas"]');
@@ -3309,14 +1770,14 @@ it('leaves the choice between the map and the list to the graph, with no row of 
 
 it('switches the graph between its map and list, keeping the choice across views and new events', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mountGraph('inline_team', null, {});
+  const { container, run } = await mountGraph({});
   const display = () => container.querySelector('[data-testid="graph-display"]')?.textContent;
   expect(display()).toBe('map');
   const list = await chooseDisplay(container, 'List');
   expect(display()).toBe('list');
   expect(list?.getAttribute('aria-pressed')).toBe('true');
-  await chooseRunView(container, 'Workflow', 'Workflow & graph');
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  await chooseRunView(container, 'Overview');
+  await chooseRunView(container, 'Relationships');
   expect(display()).toBe('list');
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   expect(display()).toBe('list');
@@ -3327,7 +1788,7 @@ it('switches the graph between its map and list, keeping the choice across views
 
 it('starts the graph as its list when fitting the map across a narrow stage would make the names unreadable', async () => {
   fixture.fitZoom = 0.43;
-  const { container } = await mountGraph('inline_team', null, {});
+  const { container } = await mountGraph({});
   expect(container.querySelector('[data-testid="graph-display"]')?.textContent).toBe('list');
   const toggle = container.querySelector('[aria-label="Graph display"]');
   const pressed = toggle?.querySelector('[aria-pressed="true"]');
@@ -3336,7 +1797,7 @@ it('starts the graph as its list when fitting the map across a narrow stage woul
 
 it('keeps the map once the person picks it on a narrow stage, across new events and views', async () => {
   fixture.fitZoom = 0.43;
-  const { container, run } = await mountGraph('inline_team', null, {});
+  const { container, run } = await mountGraph({});
   const display = () => container.querySelector('[data-testid="graph-display"]')?.textContent;
   expect(display()).toBe('list');
   await chooseDisplay(container, 'Map');
@@ -3344,14 +1805,14 @@ it('keeps the map once the person picks it on a narrow stage, across new events 
   // The map fits itself again as the page settles; the person's choice stands.
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   expect(display()).toBe('map');
-  await chooseRunView(container, 'Workflow', 'Workflow & graph');
-  await chooseRunView(container, 'Graph', 'Workflow & graph');
+  await chooseRunView(container, 'Overview');
+  await chooseRunView(container, 'Relationships');
   expect(display()).toBe('map');
 });
 
 it('starts with the map when fitting it across the stage keeps the names readable', async () => {
   fixture.fitZoom = 1;
-  const { container, run } = await mountGraph('inline_team', null, {});
+  const { container, run } = await mountGraph({});
   const display = () => container.querySelector('[data-testid="graph-display"]')?.textContent;
   expect(display()).toBe('map');
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
@@ -3360,7 +1821,7 @@ it('starts with the map when fitting it across the stage keeps the names readabl
 
 it('choosing a list row is choosing its node and keeps the open right panel', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mountGraph('inline_team', null, {});
+  const { container, run, navigations } = await mountGraph({});
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   await chooseDisplay(container, 'List');
   const info = [...container.querySelectorAll('button')].find(
@@ -3380,9 +1841,7 @@ it('choosing a list row is choosing its node and keeps the open right panel', as
 });
 
 async function withResults(run: RunSessionStore, status: 'succeeded' | 'running' = 'succeeded') {
-  await populateGraph(run, [
-    { ...graphExecution('exec_worker', 'worker'), iterationId: 'round_2', status: 'succeeded' },
-  ]);
+  await populateGraph(run, [{ ...graphExecution('exec_worker', 'worker'), status: 'succeeded' }]);
   const projection = run.getState().projection;
   if (!projection) throw new Error('Missing projection');
   const version = (id: string, name: string, number: number): ArtifactVersionView => ({
@@ -3407,30 +1866,62 @@ async function withResults(run: RunSessionStore, status: 'succeeded' | 'running'
       projection: {
         ...projection,
         status,
-        iterations: {
-          round_2: {
-            iterationId: 'round_2',
-            loopNodeId: 'loop',
-            no: 2,
-            criteriaVersionId: 'criteria',
-            parentIterationId: null,
-            outcome: null,
-          },
-        },
         artifacts: {
           artv_draft_1: version('artv_draft_1', 'Draft', 1),
           artv_draft_2: version('artv_draft_2', 'Draft', 2),
           artv_report: version('artv_report', 'Report', 1),
         },
-        output: { nodeId: 'output', artifactVersionIds: ['artv_report'] },
+        output: { artifactVersionIds: ['artv_report'] },
       },
     }),
   );
 }
 
+it('only adds Relationships for observed collaboration and Results for a distinct output', async () => {
+  const { container, run } = await mount({}, undefined, false, advisorSnapshot());
+  const worker = graphExecution('exec_worker', 'worker');
+  await withResults(run);
+  const p = run.getState().projection!;
+  const answer = { ...p.artifacts.artv_report!, name: 'answer', contract: 'text' as const };
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...p,
+        executions: { exec_worker: worker },
+        executionOrder: ['exec_worker'],
+        artifacts: { artv_report: answer },
+      },
+    }),
+  );
+  expect(viewTab(container, 'Relationships')).toBeUndefined();
+  expect(viewTab(container, 'Results')).toBeUndefined();
+  await chooseRunView(container, 'Events 0');
+  const helper = {
+    ...graphExecution('help', 'investigation'),
+    parentExecutionId: 'exec_worker',
+    depth: 1,
+  };
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...p,
+        executions: { exec_worker: worker, help: helper },
+        executionOrder: ['exec_worker', 'help'],
+        artifacts: { artv_report: answer, artv_draft_1: p.artifacts.artv_draft_1! },
+      },
+    }),
+  );
+  expect(viewTab(container, 'Events 0')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('false');
+  await chooseRunView(container, 'Results');
+  const results = container.querySelector('[data-run-workspace-view="results"]');
+  expect(results?.textContent).toContain('Draft');
+  expect(results?.textContent).not.toContain('answer v1');
+});
+
 it('lists every result version with its source execution and opens it under the view row, then Results returns to the list', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigations } = await mount('inline_team', null, {});
+  const { container, run, navigations } = await mount({});
   await withResults(run);
   // No results-only strip: what the run made is read in its own view.
   const column = container.querySelector<HTMLElement>('[data-testid="run-column"]');
@@ -3459,9 +1950,9 @@ it('lists every result version with its source execution and opens it under the 
     'Work in between',
   ]);
   expect(groups[0]?.querySelector('th[scope="rowgroup"]')?.textContent).toBe('Final results1');
-  // Made by names the agent, the run's execution that made the version, its round and attempt.
+  // Made by names the agent, the run's execution that made the version, its attempt.
   for (const row of rows) {
-    expect(row.textContent).toContain('worker · execution 1 · Round 2 · Attempt 1');
+    expect(row.textContent).toContain('worker · execution 1 · Attempt 1');
     expect(row.textContent).not.toMatch(/token|cost|\$/i);
   }
   expect(rows[0]?.textContent).toContain('Report');
@@ -3499,7 +1990,7 @@ it('lists every result version with its source execution and opens it under the 
 
 it('opens an intermediate version with the artifact reader and Back returns to the list', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run, navigate } = await mount('inline_team', null, {});
+  const { container, run, navigate } = await mount({});
   // While the run goes on, the latest draft is still readable; the earlier one is not.
   await withResults(run, 'running');
   await act(async () => viewTab(container, 'Results')?.click());
@@ -3520,24 +2011,24 @@ it('opens an intermediate version with the artifact reader and Back returns to t
   expect(viewTab(container, 'Results')?.getAttribute('aria-selected')).toBe('true');
 });
 
-it('names the run by its request, or its team when nothing was requested, without its number', async () => {
+it('names the run by its request, or the recorded brief when no title is supplied, without its number', async () => {
   // The path bar names the run by its number; the header does not repeat it.
-  const asked = await mount('inline_team', null, {}, 'Summarise the release');
+  const asked = await mount({}, 'Summarise the release');
   expect(asked.container.querySelector('[data-testid="run-header"] h2')?.textContent).toBe(
     'Summarise the release',
   );
-  const unnamed = await mount('inline_team', null, {});
+  const unnamed = await mount({});
   expect(unnamed.container.querySelector('[data-testid="run-header"] h2')?.textContent).toBe(
-    'Linear worker',
+    runSnapshot().input.brief,
   );
   expect(unnamed.container.querySelector('[data-testid="run-header"]')?.textContent).not.toMatch(
     /#\d/,
   );
 });
 
-it('reads run usage only in Run info › Usage, split by agent', async () => {
+it('keeps the detailed usage table in Run info › Usage and the summary in Overview', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mount({});
   await populateGraph(run, [
     { ...graphExecution('exec_worker', 'worker'), status: 'succeeded', modelCallIds: ['call_a'] },
   ]);
@@ -3583,19 +2074,22 @@ it('reads run usage only in Run info › Usage, split by agent', async () => {
   expect(table?.closest('[hidden]')).toBeNull();
   expect(table?.textContent).toContain('worker');
   expect(table?.textContent).toContain('321');
-  // The usage panel is the only place on the run page with the run's usage.
+  expect(container.querySelector('[data-testid="run-summary"]')?.textContent).toContain('321');
+  expect(container.querySelectorAll('table[aria-label="Usage by agent"]')).toHaveLength(1);
   const shown = [...container.querySelectorAll<HTMLElement>('*')].filter(
     (element) =>
       element.children.length === 0 &&
       element.textContent?.includes('321') &&
-      !element.closest('[role="tabpanel"][data-value="usage"], [data-run-usage]'),
+      !element.closest(
+        '[role="tabpanel"][data-value="usage"], [data-run-usage], [data-testid="run-summary"]',
+      ),
   );
   expect(shown).toEqual([]);
 });
 
 // presence.md: each place that says a state in words carries the target it speaks of.
 it('labels the header’s state, the way to respond, and each execution by their targets', async () => {
-  const { container, run } = await mountGraph('inline_team', null, {});
+  const { container, run } = await mountGraph({});
   const runId = run.getState().projection?.runId;
   expect(runId).toBeTruthy();
   const status = container.querySelector('[data-testid="run-status"] [data-presence-label]');
@@ -3615,7 +2109,7 @@ it('labels the header’s state, the way to respond, and each execution by their
 
 it('names the state on the way to respond by the run it is', async () => {
   fixture.pending = 1;
-  const { container, run } = await mount('inline_team', null, {});
+  const { container, run } = await mount({});
   const runId = run.getState().projection?.runId;
   const label = container.querySelector('[data-testid="run-respond"] [data-presence-label]');
   expect(label?.getAttribute('data-presence-label')).toBe(`run:${runId}`);
@@ -3627,8 +2121,7 @@ it('names the state on the way to respond by the run it is', async () => {
 // never by the name stored for the model (features/advisor.md, 보이는 곳). The run is one whose
 // Advisor is reviewing now, with more executions than a node's preview lists.
 const workingOutriderRun = () => {
-  const projection = advisorRunProjection(advisorRunEvents({ session: true }));
-  const nodeId = advisorNodeId({ session: true });
+  const projection = advisorRunProjection(advisorRunEvents());
   const first = projection.executions.advisor_1;
   if (!first) throw new Error('Missing the Advisor execution');
   const ids = ['advisor_1', 'advisor_2', 'advisor_3', 'advisor_4'];
@@ -3639,40 +2132,133 @@ const workingOutriderRun = () => {
       ...Object.fromEntries(
         ids.map((id, at) => [
           id,
-          { ...first, executionId: id, attemptNo: at + 1, status: at === 3 ? 'active' : 'failed' },
+          {
+            ...first,
+            executionId: id,
+            taskId: `task_${id}`,
+            attemptNo: 1,
+            status: at === 3 ? 'active' : 'failed',
+          },
         ]),
       ),
     },
     executionOrder: [...projection.executionOrder.filter((id) => !ids.includes(id)), ...ids],
-    nodeExecutions: { ...projection.nodeExecutions, [nodeId]: ids },
   } satisfies RunProjection;
 };
 
-// The page's text without the mock canvas's printout of the definition it was given.
+// The page's text without the mock canvas's printout of its snapshot.
 const pageText = (container: HTMLElement) => {
   const copy = container.cloneNode(true) as HTMLElement;
   copy.querySelector('[data-testid="layout"]')?.remove();
   return copy.textContent ?? '';
 };
 
+it('opens only the selected caller’s consultations in order, then inspects the exact advisor execution', async () => {
+  const p: RunProjection = workingOutriderRun();
+  p.executions.research = {
+    ...graphExecution('research', 'research'),
+    parentExecutionId: 'impl_1',
+    depth: 1,
+  };
+  p.executionOrder.splice(1, 0, 'research');
+  p.executions.advisor_2!.parentExecutionId = 'research';
+  p.executions.advisor_4!.parentExecutionId = 'research';
+  const { container, navigations } = await mountGraph(
+    {},
+    undefined,
+    false,
+    advisorSnapshot(),
+    undefined,
+    { projection: p, locale: 'en' },
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="ask-from-research"]')?.click(),
+  );
+  const calls = [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="node-preview"] [data-consultation]',
+    ),
+  ];
+  expect(calls.map((button) => button.dataset.consultation)).toEqual(['advisor_2', 'advisor_4']);
+  await act(async () => calls[1]!.click());
+  expect(navigations.at(-1)?.patch.execution).toBe('advisor_4');
+  expect(
+    container.querySelector('[data-testid="select-task_advisor_1"]')?.getAttribute('aria-pressed'),
+  ).toBe('true');
+});
+
+it('matches an advisor question to the tool result returned to that exact caller, even after a late stop', async () => {
+  const p = advisorRunProjection(advisorRunEvents());
+  p.executions.advisor_1!.consultation = { toolCallId: 'ask_a', questionRef: 'advice_1' };
+  p.toolCalls.ask_a = {
+    name: 'ask_advisor',
+    executionId: 'impl_1',
+    toolCallId: 'ask_a',
+    status: 'requested',
+    phase: 'finished',
+    reason: null,
+    resultRef: 'result_a',
+  };
+  const { run, container } = await mount({}, undefined, false, advisorSnapshot(), undefined, {
+    projection: p,
+    locale: 'en',
+  });
+  await act(async () =>
+    run.setState({
+      events: advisorRunEvents(),
+      artifactTexts: {
+        advice_1: 'Which number?\nDetails for the advisor.',
+        result_a: 'Use page four.',
+        result_b: 'Unrelated answer.',
+      },
+    }),
+  );
+  const toggle = container.querySelector<HTMLButtonElement>('button[data-consultations]');
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => toggle?.click());
+  const row = container.querySelector<HTMLButtonElement>('[data-consultation="advisor_1"]');
+  expect(row?.textContent).toContain('Which number?');
+  expect(row?.textContent).not.toContain('Details for the advisor.');
+  expect(row?.textContent).not.toContain('Use page four.');
+  await act(async () => row?.click());
+  const detail = () => container.querySelector('[data-consultation-detail]')?.textContent;
+  expect(detail()).toContain('Which number?');
+  expect(detail()).toContain('Details for the advisor.');
+  expect(detail()).toContain('Use page four.');
+  expect(detail()).toContain('120');
+  expect(detail()).not.toContain('Unrelated');
+  await act(async () =>
+    run.setState({
+      projection: {
+        ...p,
+        toolCalls: {
+          ask_a: {
+            ...p.toolCalls.ask_a!,
+            phase: 'failed',
+            reason: 'tool_cancelled',
+            resultRef: null,
+          },
+        },
+      },
+    }),
+  );
+  expect(detail()).toContain('No advice was returned');
+  expect(detail()).not.toContain('Use page four.');
+});
+
 describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page (%s)', (locale) => {
   const text = locale === 'ko' ? ko : messages;
-  const definition = advisorDefinition({ session: true });
-  const nodeId = advisorNodeId({ session: true });
+  const snapshot = runSnapshot({
+    ...advisorSnapshot(),
+    advisor: agentConfig({ name: 'Stored observer' }),
+  });
+  const nodeId = 'task_advisor_1';
 
   it('is named by the one word in the run facts’ working list', async () => {
-    expect(definition.nodes.find((node) => node.id === nodeId)?.label).toBe('Stored observer');
-    const view = await mount(
-      'inline_team',
-      null,
-      {},
-      undefined,
-      false,
-      undefined,
-      definition,
-      undefined,
-      { projection: workingOutriderRun(), locale },
-    );
+    const view = await mount({}, undefined, false, snapshot, undefined, {
+      projection: workingOutriderRun(),
+      locale,
+    });
     await act(async () =>
       [...view.container.querySelectorAll('button')]
         .find((button) => button.textContent === text.RunMonitor.runInfo)
@@ -3687,17 +2273,10 @@ describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page
   });
 
   it('is named by the one word in its node’s executions and the details heading', async () => {
-    const view = await mountGraph(
-      'inline_team',
-      null,
-      {},
-      undefined,
-      false,
-      undefined,
-      definition,
-      undefined,
-      { projection: workingOutriderRun(), locale },
-    );
+    const view = await mountGraph({}, undefined, false, snapshot, undefined, {
+      projection: workingOutriderRun(),
+      locale,
+    });
     await act(async () =>
       view.container.querySelector<HTMLButtonElement>(`[data-testid="select-${nodeId}"]`)?.click(),
     );
@@ -3705,7 +2284,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page
     const preview = view.container.querySelector('[data-testid="node-preview"]');
     expect(preview?.querySelector(`section[aria-label="${listName}"]`)).not.toBeNull();
     const showAll = [...(preview?.querySelectorAll('button') ?? [])].find((button) =>
-      button.textContent?.trim().startsWith(text.RunPage.allExecutions),
+      button.textContent?.trim().startsWith(text.Advice.all),
     );
     expect(showAll).toBeDefined();
     await act(async () => showAll?.click());
@@ -3723,44 +2302,27 @@ describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page
 /** worker, watched by the Advisor "Watcher"; both still working. */
 async function watchedRun(search: RunDetailSearch, locale: 'en' | 'ko' = 'en') {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-  const base = linearCorral(['worker'], 'inline_team');
-  const definition = {
-    ...base,
-    nodes: [
-      ...base.nodes,
-      {
-        id: 'watcher',
-        type: 'agent' as const,
-        label: 'Watcher',
-        roleId: 'worker_role',
-        invocation: 'observer' as const,
-        outputName: 'notes',
-      },
-    ],
-    capabilityLinks: [
-      { id: 'watch', kind: 'advise' as const, sourceNodeId: 'watcher', targetNodeId: 'worker' },
-    ],
-  };
+  const snapshot = runSnapshot({
+    main: agentConfig({ name: 'worker' }),
+    advisor: agentConfig({ name: 'Watcher' }),
+  });
   const projection = {
     ...emptyProjection('run_layout'),
-    corralId: 'inline_team',
     status: 'running' as const,
     startedAt: '2026-10-26T09:05:00.000Z',
   };
-  const mounted = await mountGraph(
-    'inline_team',
-    null,
-    search,
-    undefined,
-    false,
-    undefined,
-    definition,
-    undefined,
-    { projection, locale },
-  );
+  const mounted = await mountGraph(search, undefined, false, snapshot, undefined, {
+    projection,
+    locale,
+  });
   await populateGraph(mounted.run, [
     graphExecution('exec_worker', 'worker'),
-    { ...graphExecution('exec_watcher', 'watcher'), advisor: true, status: 'waiting_message' },
+    {
+      ...graphExecution('exec_watcher', 'watcher'),
+      purpose: 'advisor',
+      name: 'Watcher',
+      status: 'waiting_message',
+    },
   ]);
   return mounted;
 }
@@ -3773,19 +2335,18 @@ it.each([
   ['en', 'Give instruction', messages.RunMonitor.calls],
   ['ko', '지시하기', ko.RunMonitor.calls],
 ] as const)(
-  'an address naming an Advisor’s execution shows its details but no instruction, and opens no Run controls (%s)',
+  'inspects the Advisor and another execution without exposing a second composer (%s)',
   async (locale, instruct, calls) => {
     const { container, navigate } = await watchedRun({ execution: 'exec_watcher' }, locale);
     const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
     expect(side?.hidden).toBe(false);
-    expect(side?.querySelector('h2')?.textContent).toBe('Watcher');
+    expect(side?.querySelector('h2')?.textContent).toBe(
+      (locale === 'ko' ? ko : messages).Advice.advisor,
+    );
     // Its work reads as any execution's does: its call conversation is there.
     expect(side?.querySelector(`section[aria-label="${calls}"]`)).not.toBeNull();
     expect(buttonTexts(side)).not.toContain(instruct);
-    expect(container.querySelector<HTMLElement>('[data-testid="run-instructions"]')?.hidden).toBe(
-      true,
-    );
-    expect(container.querySelector('[data-testid="reins-probe"]')).toBeNull();
+    expect(container.querySelector('textarea')).toBeNull();
     // The quick view of the Advisor's node: its execution's details, no instruction.
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[data-testid="select-watcher"]')?.click(),
@@ -3793,13 +2354,12 @@ it.each([
     const preview = () => container.querySelector('[data-testid="node-preview"]');
     expect(preview()?.querySelector('[data-execution-id="exec_watcher"]')).not.toBeNull();
     expect(buttonTexts(preview())).not.toContain(instruct);
-    // An ordinary execution still offers it, in the side and in its node's quick view.
     await navigate({ execution: 'exec_worker' });
-    expect(buttonTexts(side)).toContain(instruct);
+    expect(buttonTexts(side)).not.toContain(instruct);
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[data-testid="select-worker"]')?.click(),
     );
-    expect(buttonTexts(preview())).toContain(instruct);
+    expect(buttonTexts(preview())).not.toContain(instruct);
   },
 );
 
@@ -3817,12 +2377,9 @@ describe('a run tab beside the conversation and over it', () => {
 
   it('has no head for a going run with nothing to answer or confirm, and opens Run info from the snapshot’s first row', async () => {
     const { container, run, setOperable } = await mount(
-      'inline_team',
-      null,
       {},
       'Summarise the release',
       false,
-      ['worker'],
       undefined,
       beside(),
     );
@@ -3877,13 +2434,10 @@ describe('a run tab beside the conversation and over it', () => {
 
   it('is a snapshot beside the conversation and a trace over it: Trace Overview until a view is chosen, then that view', async () => {
     const onOpenTrace = vi.fn();
-    const { container, setOperable, setTrace } = await mount(
-      'inline_team',
-      null,
+    const { container, run, setOperable, setTrace } = await mount(
       {},
       'Summarise the release',
       false,
-      ['worker'],
       undefined,
       { ...beside(), onOpenTrace },
     );
@@ -3910,33 +2464,27 @@ describe('a run tab beside the conversation and over it', () => {
     expect(
       container.querySelector('[aria-label="Timeline"] [aria-selected="true"]')?.textContent,
     ).toContain('Waterfall');
-    await chooseView(container, 'Workflow & graph');
-    const graph = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[aria-label="Workflow & graph"] [role=tab]'),
-    ).find((tab) => tab.textContent?.includes('Graph'));
-    await act(async () => graph?.click());
+    await populateGraph(run, [
+      graphExecution('worker', 'worker'),
+      { ...graphExecution('helper', 'helper'), parentExecutionId: 'worker', depth: 1 },
+    ]);
+    await chooseView(container, 'Relationships');
+    expect(container.querySelector('[data-testid="run-canvas"]')).not.toBeNull();
     await setTrace(false);
     await setOperable(true);
     expect(viewRow(container)?.hidden).toBe(true);
     expect(snapshot()?.scrollTop).toBe(120);
     await setOperable(false);
     await setTrace(true);
-    expect(selectedView(container)).toContain('Workflow & graph');
-    expect(
-      container.querySelector('[aria-label="Workflow & graph"] [aria-selected="true"]')
-        ?.textContent,
-    ).toContain('Graph');
+    expect(selectedView(container)).toContain('Relationships');
   });
 
-  it('opens the existing comparison for the traced run and a selected finished run', async () => {
+  it('keeps unrelated finished runs out of the conversation and Trace actions', async () => {
     const host = beside();
     const { container, setOperable, setTrace } = await mount(
-      'inline_team',
-      null,
       {},
       'Summarise the release',
       false,
-      ['worker'],
       undefined,
       host,
     );
@@ -3977,53 +2525,35 @@ describe('a run tab beside the conversation and over it', () => {
     expect(button()).toBeUndefined();
     await setOperable(false);
     await setTrace(true);
-    expect(button()).toBeDefined();
-    routed.mockClear();
-    await act(async () => button()?.click());
-    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    const previous = options.find((item) => item.textContent?.includes('Earlier notes'));
-    expect(previous).toBeDefined();
-    expect(options.some((item) => item.textContent?.includes('In progress'))).toBe(false);
-    await act(async () => previous?.click());
-    expect(routed).toHaveBeenCalledExactlyOnceWith({
-      to: '/compare',
-      search: { session: host.sessionId, runs: 'run_layout,run_previous' },
-    });
+    expect(button()).toBeUndefined();
+    expect(container.querySelector('[data-to="/compare"]')).toBeNull();
   });
 
-  it('opens on Workflow over the conversation when the tab is not the trace (a drawer)', async () => {
-    const { container } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker'],
-      undefined,
-      { ...beside(), operable: false },
-    );
+  it('opens on Overview over the conversation when the tab is not the trace (a drawer)', async () => {
+    const { container } = await mount({}, 'Summarise the release', false, undefined, {
+      ...beside(),
+      operable: false,
+    });
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Workflow & graph');
-    expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
-    expect(viewTab(container, 'Graph')?.closest('[hidden]')).toBeNull();
+    expect(selectedView(container)).toContain('Overview');
+    expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+    expect(viewTab(container, 'Relationships')).toBeUndefined();
   });
 
   it('shows the views beside the conversation while the address names a record, and keeps them once one is chosen there', async () => {
     const { container, setOperable, setTrace } = await mount(
-      'inline_team',
-      null,
       { event: 'evt_addressed' },
       undefined,
       false,
-      ['worker'],
       undefined,
       beside(),
     );
     expect(viewRow(container)?.hidden).toBe(false);
     expect(selectedView(container)).toContain('Events');
-    await chooseRunView(container, 'Workflow', 'Workflow & graph');
+    await chooseRunView(container, 'Overview');
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Workflow');
+    expect(selectedView(container)).toContain('Overview');
+    expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
     // A visit to the trace gives the tab beside the conversation its snapshot back.
     await setOperable(false);
     await setTrace(true);
@@ -4033,23 +2563,17 @@ describe('a run tab beside the conversation and over it', () => {
   });
 
   it('keeps Run info at the end of the view row on the run page too', async () => {
-    const { container } = await mount('inline_team', null, {});
+    const { container } = await mount({});
     expect(runInfo(container)?.closest('[data-run-view-row]')).toBe(viewRow(container));
     expect(runInfo(container)?.closest('[data-testid="run-header"]')).toBeNull();
   });
 
   it('heads a failed run with its reason and its entry only, without its state', async () => {
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker', 'reviewer'],
-      undefined,
-      beside(),
-    );
-    await failRun(run, { reason: 'execution_failed: worker', error: 'request failed' });
+    const { container, run } = await mount({}, 'Summarise the release', false, undefined, beside());
+    await populateGraph(run, [
+      { ...graphExecution('exec_inspect', 'investigation'), status: 'succeeded' },
+    ]);
+    await failRun(run, { reason: 'execution_failed: main', error: 'request failed' });
     expect(endReason(container)?.textContent).toBe('worker failed');
     expect(failureEntry(container)).toBeDefined();
     expect(container.querySelector('[data-run-title]')).toBeNull();
@@ -4057,120 +2581,8 @@ describe('a run tab beside the conversation and over it', () => {
     expect(header(container)?.textContent).not.toContain(messages.Presence.state.failed);
   });
 
-  it('heads a run its review recipe stopped with the recipe’s state, its reason said once', async () => {
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker'],
-      undefined,
-      beside(),
-    );
-    const recipe = {
-      loopNodeId: 'review_loop',
-      recipeId: 'recipe_1',
-      revision: 1,
-      recipeHash: 'a'.repeat(64),
-      criteriaVersionId: 'criteria_1',
-    };
-    const event = (runSeq: number, type: string, payload: Record<string, unknown>) =>
-      RunEvent.parse({
-        schemaVersion: '0.1',
-        eventId: `evt_${runSeq}`,
-        runId: 'run_layout',
-        runSeq,
-        recordedAt: '2026-10-26T09:06:00.000Z',
-        actor: { kind: 'runtime', id: 'runtime' },
-        causedByEventIds: [],
-        type,
-        payload,
-      });
-    await act(async () =>
-      run.setState({
-        events: [
-          event(1, 'recipe.evaluated', {
-            ...recipe,
-            iterationId: 'iteration_1',
-            candidateVersionId: 'candidate_1',
-            reviewVersionId: 'review_1',
-            checkReportIds: [],
-            tree: null,
-            verdict: 'revise',
-          }),
-          event(2, 'recipe.stopped', {
-            ...recipe,
-            reason: 'attempt_limit',
-            candidateVersionId: 'candidate_1',
-          }),
-        ],
-      }),
-    );
-    await failRun(run, { reason: 'review_recipe:attempt_limit', executions: false });
-    const panel = header(container)?.querySelector<HTMLElement>('[data-testid="recipe-status"]');
-    expect(panel?.textContent).toContain('Generation attempt limit reached');
-    expect(panel?.textContent).toContain('Revise');
-    // Said once, in the recipe's state: not again as the failure line, nor as its code.
-    expect(endReason(container)).toBeNull();
-    expect(header(container)?.textContent?.split('Generation attempt limit reached')).toHaveLength(
-      2,
-    );
-    expect(header(container)?.textContent).not.toContain('review_recipe');
-    // Beside the conversation the head has no request, no state.
-    expect(container.querySelector('[data-run-title]')).toBeNull();
-    expect(header(container)?.querySelector('[data-testid="run-status"]')).toBeNull();
-    expect(header(container)?.textContent).not.toContain(messages.Presence.state.failed);
-  });
-
-  it('keeps a receipt that still needs confirming as the head', async () => {
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker'],
-      undefined,
-      beside(),
-    );
-    await waitFor(run, 0);
-    expect(header(container)).toBeNull();
-    await act(async () =>
-      run.setState({
-        receipts: {
-          cmd_pause: {
-            commandId: 'cmd_pause',
-            runId: 'run_layout',
-            status: 'accepted',
-            acceptedSeq: 1,
-            target: 'run:run_layout',
-            requestedBoundary: 'safe_boundary',
-            relatedEventIds: [],
-          },
-        },
-      }),
-    );
-    expect(header(container)?.querySelector('[data-testid="receipt-cmd_pause"]')).not.toBeNull();
-    expect(container.querySelector('[data-run-title]')).toBeNull();
-    // One line: its group keeps its name, with no heading on screen.
-    const group = header(container)?.querySelector('[role="group"]');
-    expect(group?.getAttribute('aria-label')).toBe(messages.Reins.receipts);
-    expect(group?.querySelector('[data-testid="receipt-cmd_pause"]')).not.toBeNull();
-    expect(header(container)?.querySelector('h3')).toBeNull();
-  });
-
-  it('leaves the head out for a lost instruction to one execution, which its Run controls says', async () => {
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker'],
-      undefined,
-      beside(),
-    );
+  it('leaves recovery of a lost instruction in the conversation', async () => {
+    const { container, run } = await mount({}, 'Summarise the release', false, undefined, beside());
     await waitFor(run, 0);
     await act(async () =>
       run.setState({
@@ -4193,135 +2605,13 @@ describe('a run tab beside the conversation and over it', () => {
     expect(container.textContent).not.toContain('Failed to fetch');
   });
 
-  it('puts only Respond in the head for a new approval, opening the response area only once maximized', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-    const respond = vi.fn();
-    const { container, run, setOperable } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker'],
-      undefined,
-      beside(respond),
-    );
-    await waitFor(run, 1);
-    // Wide as it is, nothing opens beside an operable conversation.
-    expect(side(container)?.hidden).toBe(true);
-    const entry = container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
-    // Respond alone: the state is the conversation's to say.
-    expect(entry?.textContent).toBe('Respond');
-    expect(entry?.textContent).not.toContain(messages.Presence.state.awaiting_user);
-    await act(async () => entry?.click());
-    expect(respond).toHaveBeenCalledTimes(1);
-    expect(side(container)?.hidden).toBe(true);
-    // Maximized: the response area opens to read, and the head names the state without Respond.
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="run-respond"]')).toBeNull();
-    // Beside again, it closes; maximized again, it opens again: that close was not the person's.
-    await setOperable(true);
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    // Closed by the person, it stays closed for the same approval.
-    await act(async () =>
-      side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-    );
-    await setOperable(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(true);
-  });
-
-  it('opens the response area once for a question that arrived beside, when the conversation is covered', async () => {
-    const { container, run, setOperable } = await mount(
-      'inline_team',
-      null,
-      {},
-      undefined,
-      false,
-      ['worker'],
-      undefined,
-      beside(),
-    );
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(true);
-    // The time beside did not use the once up.
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-  });
-
-  it('in a narrow drawer, a new question opens the response area once in place of the view row, focus unmoved', async () => {
-    // clientWidth 900: narrower than the record's 1000px.
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      undefined,
-      false,
-      ['worker'],
-      undefined,
-      { sessionId: 'session_layout', respond: vi.fn(), operable: false },
-    );
-    const focused = document.activeElement;
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(false);
-    expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-    expect(container.querySelector<HTMLElement>('[data-testid="run-column"]')?.hidden).toBe(true);
-    expect(document.activeElement).toBe(focused);
-    await act(async () =>
-      side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-    );
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(true);
-    await waitFor(run, 1, 'b');
-    expect(side(container)?.hidden).toBe(false);
-  });
-
-  it('gives the focus to this record’s own title when the last answer closes the response area', async () => {
-    // Another run tab's record is mounted earlier in the page.
-    const other = document.createElement('h2');
-    other.setAttribute('data-run-title', '');
-    other.tabIndex = -1;
-    document.body.prepend(other);
-    cleanup.push(async () => other.remove());
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      'Summarise the release',
-      false,
-      ['worker'],
-      undefined,
-      { sessionId: 'session_layout', respond: vi.fn(), operable: false },
-    );
-    await waitFor(run, 1);
-    expect(side(container)?.hidden).toBe(false);
-    await act(async () => responseArea(container)?.focus());
-    expect(document.activeElement).toBe(responseArea(container));
-    await waitFor(run, 0);
-    await frames();
-    expect(document.activeElement).toBe(container.querySelector('[data-run-title]'));
-  });
-
   it('gives the focus to Run info when the snapshot’s head loses its Respond', async () => {
     const other = document.createElement('h2');
     other.setAttribute('data-run-title', '');
     other.tabIndex = -1;
     document.body.prepend(other);
     cleanup.push(async () => other.remove());
-    const { container, run } = await mount(
-      'inline_team',
-      null,
-      {},
-      undefined,
-      false,
-      ['worker'],
-      undefined,
-      beside(),
-    );
+    const { container, run } = await mount({}, undefined, false, undefined, beside());
     await waitFor(run, 1);
     const entry = container.querySelector<HTMLButtonElement>('[data-testid="run-respond"]');
     await act(async () => entry?.focus());
@@ -4331,112 +2621,6 @@ describe('a run tab beside the conversation and over it', () => {
     await frames();
     expect(header(container)).toBeNull();
     expect(document.activeElement).toBe(runInfo(container));
-  });
-});
-
-// execution-monitor.md: the conversation says what an extension leaves after its question is
-// answered. Beside it the run tab does not; over it a new notice opens the response area once.
-describe('an extension’s notice in a run tab', () => {
-  const target = { requestId: 'request_1', executionId: 'exec_worker', attemptNo: 1 };
-  const hash = 'b'.repeat(64);
-  const event = (runSeq: number, type: string, payload: Record<string, unknown>) =>
-    RunEvent.parse({
-      schemaVersion: '0.1',
-      eventId: `evt_${runSeq}`,
-      runId: 'run_layout',
-      runSeq,
-      recordedAt: '2026-10-26T09:06:00.000Z',
-      actor: { kind: 'runtime', id: 'runtime' },
-      causedByEventIds: [],
-      type,
-      payload,
-    });
-  const asked = event(1, 'extension.ui_requested', {
-    ...target,
-    kind: 'confirm',
-    bodyRef: 'prompt_1',
-    bodyHash: hash,
-    deadline: '2026-10-26T09:16:00.000Z',
-  });
-  const answered = event(2, 'extension.ui_answered', {
-    ...target,
-    answerRef: 'answer_1',
-    answerHash: hash,
-  });
-  const said = event(3, 'extension.ui_notified', {
-    executionId: 'exec_worker',
-    kind: 'notify',
-    key: 'notice',
-    level: 'info',
-    bodyRef: 'notice_1',
-    bodyHash: hash,
-  });
-  const close = (container: HTMLElement) =>
-    act(async () =>
-      side(container)?.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click(),
-    );
-
-  async function answeredBeside() {
-    const view = await mount('inline_team', null, {}, undefined, false, ['worker'], undefined, {
-      sessionId: 'session_layout',
-      respond: vi.fn(),
-      operable: true,
-    });
-    await act(async () => view.run.setState({ events: [asked, answered] }));
-    await waitFor(view.run, 0);
-    await act(async () => view.run.setState({ events: [asked, answered, said] }));
-    return view;
-  }
-
-  it('is not shown beside the conversation, and opens the response area once maximized', async () => {
-    const { container, setOperable } = await answeredBeside();
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    expect(side(container)?.querySelector('[data-testid="run-needs-you"]')).not.toBeNull();
-    // Beside again it closes, and that close is not the person's: maximized again, it opens.
-    await setOperable(true);
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-  });
-
-  it('stays closed for the same notice once the person closed it', async () => {
-    const { container, setOperable } = await answeredBeside();
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(false);
-    await close(container);
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(true);
-  });
-
-  it('opens nothing over the conversation for a notice with no answered question before it', async () => {
-    const { container, run, setOperable } = await mount(
-      'inline_team',
-      null,
-      {},
-      undefined,
-      false,
-      ['worker'],
-      undefined,
-      { sessionId: 'session_layout', respond: vi.fn(), operable: true },
-    );
-    await waitFor(run, 0);
-    await act(async () => run.setState({ events: [said] }));
-    expect(side(container)?.hidden).toBe(true);
-    await setOperable(false);
-    expect(side(container)?.hidden).toBe(true);
-  });
-
-  it('leaves the run page as it was: a notice alone opens nothing there', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
-    const { container, run } = await mount('inline_team', null, {});
-    await act(async () => run.setState({ events: [asked, answered] }));
-    await waitFor(run, 0);
-    await act(async () => run.setState({ events: [asked, answered, said] }));
-    expect(side(container)?.hidden).toBe(true);
   });
 });
 
@@ -4453,12 +2637,9 @@ it.each([true, false])(
       mode: 'fresh',
     };
     const { container, run, navigations } = await mount(
-      'team',
-      null,
       {},
       undefined,
       false,
-      ['agent'],
       undefined,
       beside ? { sessionId: 'session', respond: () => {}, operable: true } : undefined,
       { projection, locale: 'en' },
@@ -4508,7 +2689,7 @@ it('reads a pending interruption, follows its decision and shows its cause from 
   vi.stubGlobal('fetch', fetch);
   const projection = emptyProjection(sourceRunId);
   projection.status = 'interrupted';
-  const first = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+  const first = await mount({}, undefined, false, undefined, undefined, {
     projection,
     locale: 'en',
     server: true,
@@ -4524,7 +2705,7 @@ it('reads a pending interruption, follows its decision and shows its cause from 
   const successor = emptyProjection(successorRunId);
   successor.status = 'running';
   successor.recoveryOf = { sourceRunId, mode: 'checkpoint' };
-  const next = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+  const next = await mount({}, undefined, false, undefined, undefined, {
     projection: successor,
     locale: 'ko',
     server: true,
@@ -4555,7 +2736,7 @@ it('retries an unreadable pending recovery and keeps the committed decision when
   const projection = emptyProjection(runId);
   projection.status = 'interrupted';
   projection.recoveryOf = { sourceRunId: 'earlier', mode: 'fresh' };
-  const scene = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+  const scene = await mount({}, undefined, false, undefined, undefined, {
     projection,
     locale: 'en',
     server: true,

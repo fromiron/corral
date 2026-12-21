@@ -702,13 +702,4 @@ export class ReviewService {
       integration: r.integration,
     }));
   }
-
-  markExecutionOpened(runId: string, executionId: string) {
-    this.db
-      .prepare(
-        `INSERT INTO execution_views (run_id, execution_id, opened_at) VALUES (?,?,?)
-         ON CONFLICT (run_id, execution_id) DO UPDATE SET opened_at = excluded.opened_at`,
-      )
-      .run(runId, executionId, now(this.clock));
-  }
 }

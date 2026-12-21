@@ -7,7 +7,7 @@ export interface ObservedAgentModel {
   identified: boolean;
 }
 
-/** Resolve the pinned model at each execution/request revision, including node_future changes. */
+/** Resolve the pinned model at each execution/request revision, including execution_future changes. */
 export function observedAgentModels(
   projection: RunProjection | null,
   executionIds: readonly string[],
@@ -22,12 +22,13 @@ export function observedAgentModels(
       ? calls.map((call) => ({ profile: call.profile, revision: call.configRevision }))
       : [{ profile: execution.modelProfile, revision: execution.configRevision }];
     for (const record of records) {
+      if (!record.profile) continue;
       let snapshot = projection.modelProfiles[record.profile];
       let revision = -1;
       for (const patch of Object.values(projection.patches)) {
         if (
-          patch.kind !== 'node_future' ||
-          patch.scope.nodeId !== execution.nodeId ||
+          patch.kind !== 'execution_future' ||
+          patch.scope.purpose !== execution.purpose ||
           patch.controlRevision > record.revision ||
           patch.controlRevision <= revision
         )

@@ -18,6 +18,7 @@ import { Fragment } from 'react';
 import { useTranslations } from 'use-intl';
 import { useModelPrices } from '../../prices.ts';
 import { type StudioServices, useServices } from '../../services.tsx';
+import { AttemptRounds, latestAttempts, updatingAttempts } from '../AttemptRounds.tsx';
 import { attemptMemberModel } from '../attemptMemberModel.ts';
 import { ComparedContinuation } from '../ComparedContinuation.tsx';
 import { useModelProfiles } from '../useModels.ts';
@@ -58,7 +59,7 @@ async function readGroups(
   const runs = groups.length ? await transport.listRuns() : [];
   const statuses = new Map(runs.map((run) => [run.runId, run.status as string]));
   return Promise.all(
-    groups.map(async (group) => ({
+    groups.map(latestAttempts).map(async (group) => ({
       group,
       members: await Promise.all(
         group.members.map(async ({ runId, sessionId: memberSession }): Promise<MemberReading> => {
@@ -83,8 +84,10 @@ export function useAttemptGroups(sessionId: string, revision: string | number): 
     revision,
     () => readGroups(services, sessionId),
     (groups) =>
-      groups.some(({ members }) =>
-        members.some(({ status }) => status !== null && !ENDED.has(status)),
+      groups.some(
+        ({ group, members }) =>
+          updatingAttempts(group) ||
+          members.some(({ status }) => status !== null && !ENDED.has(status)),
       ),
   );
   return read.value ?? [];
@@ -127,6 +130,8 @@ export function AttemptGroupRow({
       modelKey: model?.key ?? null,
       modelRequestsUnobserved: !!member.externalAgent,
       status: read?.status ?? null,
+      phase: member.phase,
+      rounds: <AttemptRounds member={member} />,
       error: member.error?.message ?? null,
       bundle: read?.bundle ?? null,
       usage: member.externalAgent

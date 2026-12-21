@@ -5,7 +5,6 @@ import { useTranslations } from 'use-intl';
 const BY_CODE = {
   SCHEMA_INVALID: 'invalid',
   ARCHIVE_FORMAT_RETIRED: 'archiveRetired',
-  GRAPH_INVALID: 'graph',
   CAPABILITY_DENIED: 'denied',
   REPOSITORY_TRUST_REQUIRED: 'trust',
   MCP_TRUSTED_NATIVE_REQUIRED: 'mcpPolicy',

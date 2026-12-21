@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HarnessProfile, SkillEvaluationRequest } from '@corral/contracts';
-import { autoDefinition, Coordinator, executeOnce, InProcessTransport } from '@corral/core';
+import { Coordinator, executeOnce, InProcessTransport } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -45,7 +45,7 @@ async function fixture() {
   const profile: HarnessProfile = {
     name: 'Personal',
     policy: 'strict',
-    allowedTools: ['read', 'write_artifact', 'submit_result'],
+    allowedTools: ['read', 'read_artifact'],
     startupCommands: [],
     resources: [{ ...baseline, required: true, skillMode: 'auto' }],
   };
@@ -124,7 +124,7 @@ async function fixture() {
 }
 it('initialization failure records terminal evidence and archives its private profiles', async () => {
   const f = await fixture();
-  vi.spyOn(f.harness, 'sealEvaluationDefinition').mockImplementationOnce(() => {
+  vi.spyOn(f.harness, 'sealEvaluation').mockImplementationOnce(() => {
     throw new Error('injected seal failure');
   });
   expect(() => f.service.start(f.request)).toThrow('injected seal failure');
@@ -145,16 +145,11 @@ it('a failed evidence callback cancels its owned run', async () => {
   await expect(
     executeOnce(
       new InProcessTransport(f.coordinator),
-      autoDefinition({
-        id: 'callback-failure',
-        template: 'single',
-        brief: 'Test',
-        choice: { modelProfile: 'model' },
-        fileTools: false,
-      }),
+      { brief: 'Test', choice: { modelProfile: 'model' } },
       'mock',
       {
         signal: new AbortController().signal,
+        waitForChange: () => Promise.resolve(),
         onStart(runId) {
           id = runId;
           throw new Error('evidence write failed');

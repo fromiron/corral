@@ -17,7 +17,8 @@ it.each(['en', 'ko'] as const)(
     projection.executionOrder = ['lead'];
     projection.executions.lead = {
       executionId: 'lead',
-      nodeId: 'lead',
+      purpose: 'main',
+      name: 'lead',
       status: 'failed',
     } as (typeof projection.executions)[string];
     projection.artifacts.artv_report = {
@@ -61,7 +62,7 @@ it.each(['en', 'ko'] as const)(
           events={events}
           projection={projection}
           streams={{}}
-          label={(id) => id}
+          label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
         />
@@ -88,7 +89,8 @@ it.each(['en', 'ko'] as const)(
     projection.executionOrder = ['lead'];
     projection.executions.lead = {
       executionId: 'lead',
-      nodeId: 'lead',
+      purpose: 'main',
+      name: 'lead',
       status: 'succeeded',
     } as (typeof projection.executions)[string];
     const actor = { kind: 'agent', id: 'lead' };
@@ -209,7 +211,7 @@ it.each(['en', 'ko'] as const)(
           events={events}
           projection={projection}
           streams={{}}
-          label={(id) => id}
+          label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
         />
@@ -254,7 +256,8 @@ it('keeps a request’s reasoning in its request details', () => {
   projection.executionOrder = ['lead'];
   projection.executions.lead = {
     executionId: 'lead',
-    nodeId: 'lead',
+    purpose: 'main',
+    name: 'lead',
     status: 'succeeded',
     modelCallIds: ['c1'],
   } as unknown as (typeof projection.executions)[string];
@@ -288,7 +291,7 @@ it('keeps a request’s reasoning in its request details', () => {
         events={events}
         projection={projection}
         streams={{}}
-        label={(id) => id}
+        label={(purpose, recorded) => recorded ?? purpose}
         open
         onOpenChange={() => {}}
       />
@@ -312,7 +315,8 @@ it('shows each request’s applied level and wire check without opening the row'
   projection.executionOrder = ['lead'];
   projection.executions.lead = {
     executionId: 'lead',
-    nodeId: 'lead',
+    purpose: 'main',
+    name: 'lead',
     status: 'succeeded',
     modelCallIds: ['fixed', 'plain', 'missing'],
   } as unknown as (typeof projection.executions)[string];
@@ -366,7 +370,7 @@ it('shows each request’s applied level and wire check without opening the row'
         events={events}
         projection={projection}
         streams={{}}
-        label={(id) => id}
+        label={(purpose, recorded) => recorded ?? purpose}
         open
         onOpenChange={() => {}}
       />
@@ -405,7 +409,8 @@ it('lists routine reads directly and folds model requests while keeping each res
   projection.executionOrder = ['lead'];
   projection.executions.lead = {
     executionId: 'lead',
-    nodeId: 'lead',
+    purpose: 'main',
+    name: 'lead',
     status: 'succeeded',
     modelCallIds: ['m1', 'm2'],
   } as unknown as (typeof projection.executions)[string];
@@ -459,7 +464,8 @@ it('lists routine reads directly and folds model requests while keeping each res
   projection.executions.helper = {
     ...projection.executions.lead,
     executionId: 'helper',
-    nodeId: 'helper',
+    purpose: 'inspect',
+    name: 'helper',
     modelCallIds: [],
   } as (typeof projection.executions)[string];
   projection.artifacts.helper = {
@@ -479,7 +485,7 @@ it('lists routine reads directly and folds model requests while keeping each res
           events={events as RunEvent[]}
           projection={projection}
           streams={{}}
-          label={(id) => id}
+          label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
           toolTargets={
@@ -562,7 +568,8 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
   projection.executionOrder = ['lead'];
   projection.executions.lead = {
     executionId: 'lead',
-    nodeId: 'lead',
+    purpose: 'main',
+    name: 'lead',
     status: 'succeeded',
   } as (typeof projection.executions)[string];
   const events = [
@@ -592,7 +599,7 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
           events={events}
           projection={projection}
           streams={{}}
-          label={(id) => id}
+          label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
         />
@@ -632,7 +639,8 @@ it.each(['en', 'ko'] as const)(
     projection.executionOrder = ['lead'];
     projection.executions.lead = {
       executionId: 'lead',
-      nodeId: 'lead',
+      purpose: 'main',
+      name: 'lead',
       status: 'waiting_approval',
       attemptNo: 1,
     } as (typeof projection.executions)[string];
@@ -675,7 +683,7 @@ it.each(['en', 'ko'] as const)(
           events={events}
           projection={projection}
           streams={{}}
-          label={(id) => id}
+          label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
         />
@@ -714,7 +722,8 @@ function teamLog(shownRunId: string | null) {
   for (const id of ['lead', 'helper'])
     projection.executions[id] = {
       executionId: id,
-      nodeId: id,
+      purpose: id === 'lead' ? 'main' : 'inspect',
+      name: id,
       status: 'running',
     } as unknown as (typeof projection.executions)[string];
   const container = document.createElement('div');
@@ -725,7 +734,7 @@ function teamLog(shownRunId: string | null) {
           events={[]}
           projection={projection}
           streams={{}}
-          label={(id) => id}
+          label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
         />
@@ -739,17 +748,17 @@ function teamLog(shownRunId: string | null) {
   };
 }
 
-it('a role row says its state in words while no work flow of its run is on screen', () => {
+it('a role row says its state in words while no overview of its run is on screen', () => {
   expect(teamLog(null)).toEqual({ word: 'Working', mark: null });
   // The run's tab is selected, but a detail or a result covers its views.
   expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
   showRunView('run_team', 'graph');
   expect(teamLog('run_team')).toEqual({ word: 'Working', mark: null });
-  showRunView('run_team', 'flow');
+  showRunView('run_team', 'summary');
   expect(teamLog('run_other')).toEqual({ word: 'Working', mark: null });
 });
 
-it('a role row yields its state word to the work flow shown beside it, keeping the mark', () => {
-  showRunView('run_team', 'flow');
+it('a role row yields its state word to the overview shown beside it, keeping the mark', () => {
+  showRunView('run_team', 'summary');
   expect(teamLog('run_team')).toEqual({ word: null, mark: 'Working' });
 });

@@ -1,26 +1,22 @@
 # Corral — 상태·전이·통신 상세 설계
 
-현재 [구조](architecture.md)와 [실행 경계](execution-and-safety.md)를 설명하는 상세 계약이다. 인터페이스 코드 블록은 책임을 설명하는 개념 예시이며 설치된 Pi API나 그대로 컴파일할 코드가 아니다. 실제 타입·호출은 해당 패키지의 현재 소스·문서에서 확인한다.
+현재 [구조](architecture.md)와 [실행 경계](execution-and-safety.md)를 설명하는 상세 계약이다.
 
-후속 범위: 하네스는 [하네스 계약](harness-contract.md), host·명령·동시성은 [Desktop 계약](desktop-contract.md), UI는 [Workbench](workbench.md)를 따른다. 과거 단일 Run·도입 예정 가정을 이 범위에 적용하지 않는다.
+[하네스 계약](harness-contract.md)은 도구와 권한을, [Desktop 계약](desktop-contract.md)은 호스트·명령·동시성을, [Workbench](workbench.md)는 화면의 동작을 정한다.
 
 ## 1. 아키텍처 결정
 
-**React/Vite + Fastify + Run Coordinator + 코어 실행 계획 러너 + Pi agent-core worker + SQLite**를 채택한다. 실행 계획 러너와 Pi는 제품 상태의 독립 소유자가 아니다. XState·Redux·Temporal·Redis·LiteLLM을 동시에 추가하지 않는다.
-
-`@corral/core`의 `SequentialPlanRunner`는 `walkPlan`으로 검증된 정적 control flow를 순회하고 노드 실행을 Coordinator에 요청한다. Task·메시지·개입·사용량·산출물·Run terminal 상태는 Coordinator가 확정한다. 러너의 실행 반환은 성공의 제안이며, 필수 Task·승인·활성 후손 검증 없이 Run을 성공시킬 수 없다.
-
-제품의 pause/approval은 Coordinator의 취소 가능한 경계 대기다. 러너는 순회에 필요한 제어 상태만 보관한다.
+Coordinator가 요청의 각 회차를 시작하고 결과를 확정한다. Pi와 ACP는 작업을 실행하고 관측을 전달한다. 일시정지와 승인 대기 중에도 취소를 접수한다. 서버는 확정한 사건을 SQLite에 저장하고 Studio에 전달한다.
 
 ### 1.1 구성도
 
 ```mermaid
 flowchart TB
-  UI[Corral Studio: Canvas / Reins / Run views]
+  UI[Corral Studio: Chat / Changes / Trace]
   API[Fastify: commands / queries / SSE]
   C[Run Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
-  G[SequentialPlanRunner]
+  H[Host model transport]
   FX[Effect dispatcher]
   P[Pi workers]
   T[Registered tools]
@@ -29,11 +25,11 @@ flowchart TB
   C --> DB
   DB -->|committed events| API
   C --> FX
-  G -->|node requests| C
-  FX --> G
+  FX --> A[ACP driver]
+  A -->|observations| C
   FX --> P
   P -->|tool and context RPC| C
-  P --> M
+  P --> H --> M
   FX --> T
   P -->|observations| C
   T -->|results| C
@@ -43,8 +39,7 @@ flowchart TB
 
 | 데이터 | 쓰기 권한 | 캐시/사본 | 금지 |
 |---|---|---|---|
-| 정의 | DefinitionService 트랜잭션 | 편집기 draft | live Run에 draft를 직접 덮기 |
-| Run/Task/Execution/Approval | Coordinator | SQL projection, UI projection | Pi/GraphRunner가 직접 terminal 확정 |
+| 요청·Run·Task·Execution·Approval | Coordinator | SQL 투영, UI 투영 | 어댑터에서 직접 종료 확정 |
 | event seq·controlRevision | Coordinator | UI watermark | timestamp로 seq 대체 |
 | 외부 요청 permit·사용량 기록 | Coordinator | worker의 단회성 permit | worker가 자체 사용량 원장 만들기 |
 | 대화 컨텍스트 | 요청 전 Coordinator가 스냅샷 확정, Pi는 실행용 사본 | Pi 세션 | 과거 요청 snapshot 수정 |
@@ -55,23 +50,22 @@ flowchart TB
 
 ## 2. 모노레포와 의존 방향
 
-실제 패키지 지도와 상태 owner는 [구조](architecture.md)에 한 번만 관리한다. `contracts/core`는 DOM·React에 의존하지 않는다. Studio는 DB·Pi·credential 저장소에 직접 접근하지 않으며 Repository·adapter 경계를 따른다. 내부 workspace 패키지의 존재는 공개 SDK 호환성이나 npm 배포를 뜻하지 않는다.
+패키지별 역할과 의존 방향은 [구조](architecture.md)를 따른다. 내부 workspace 패키지의 존재는 공개 SDK 호환성이나 npm 배포를 뜻하지 않는다.
 
 ## 3. 식별자·revision·시간
 
 | 필드 | 의미 |
 |---|---|
-| `corralId` | 저장한 정의의 안정 ID |
-| `definitionRevision` | 의미 있는 정의 편집 순번 |
-| `definitionHash` | 정규화한 정의·내장 프롬프트의 SHA-256 |
-| `runId` | 실행 한 번 |
+| `requestId` | 접수한 WorkRequest ID |
+| `revision` | 해당 요청의 제어·결정을 보호하는 판 |
+| `round` | 같은 요청의 최초 회차 1부터 시작하는 번호 |
+| `runId` | 한 회차의 실행 ID |
 | `controlRevision` | 사용자가 패치/개입 정책을 변경할 때의 revision. token delta마다 바뀌지 않음 |
 | `runSeq` | 모든 영속 RunEvent의 순서, Run 내부에서 단조 증가 |
-| `nodeId` / `roleId` | 배치한 노드 / 역할 정의 |
+| `purpose` | 실행이 맡은 일과 허용 범위 |
 | `taskId` | 완료 대상 업무 |
 | `executionId` / `attemptNo` | 실제 시도 / 동일 업무의 시도 번호 |
-| `parentExecutionId` | 취소·소유 계보, 루프 그룹 깊이와 무관 |
-| `iterationId` / `iterationNo` | 검토 반복의 실행/회차 |
+| `parentExecutionId` | 하위 실행의 취소·소유 계보 |
 | `modelCallId` / `toolCallId` | 요청/도구 실행. retry는 새 ID |
 | `commandId` | 클라이언트가 생성하는 멱등 명령 ID |
 | `effectId` | 외부 효과의 단회 실행 ID |
@@ -81,39 +75,19 @@ flowchart TB
 
 ID는 주입 가능한 UUID 생성기로 만들고 순서는 ID가 아니라 runSeq로 판단한다. wall 시각은 ISO UTC, timeout은 monotonic clock을 사용한다. UI에서 로컬 시간으로 변환한다. 테스트는 Clock/ID provider를 주입한다.
 
-정규화는 객체 키 정렬·정의용 배열의 안정 순서·UTF-8 직렬화를 명세한다. `NaN`, 함수, undefined, 날짜 객체 같은 JSON 외 타입은 거절한다. 사용자 secret·실행 시각을 definitionHash에 넣지 않는다. 실제 provider/model ID와 단가·기능 해석은 RunSnapshot에 별도로 고정한다.
+명령 입력은 정규화한 JSON을 해시한다. 객체 키를 정렬하고 순서가 의미 있는 배열은 보존한다. `NaN`, 함수 등 JSON으로 표현할 수 없는 값은 거절한다. 사용자 비밀은 사본에 넣지 않는다. 모델과 단가·기능 해석은 실행 당시 값으로 고정한다.
 
-## 4. 정의와 compiler
+## 4. 실행 입력
 
-### 4.1 JSON이 canonical format
+대화에 접수한 [요청과 회차](llm-runtime.md#요청과-회차)는 전송 시점의 입력과 설정을 고정한다. 이후 설정 변경은 이미 접수한 요청에 소급하지 않는다.
 
-기본 확장자는 `.corral.json`이다. D&D 에디터가 이 정의를 생성한다. YAML은 MVP의 필수 입력이 아니다. 코드로 정의를 만들 수 있지만 그것이 유일한 설계 방식이 되어서는 안 된다.
-
-정의에는 `schemaVersion, id, name, entryNodeId, input, roles, nodes, controlEdges, capabilityLinks, limits`를 둔다. 노드 위치는 저장하지 않는다. 편집기와 실행 화면이 정의에서 계산한다. prompt는 MVP에서 정의 안의 문자열로 저장한다. 나중에 파일 참조를 도입할 경우 Run 시작 시 본문까지 snapshot해야 한다.
-
-역할: `id, prompt, modelProfile, allowedWorkTools, outputContract`. Agent node는 `roleId, invocation, inputBindings, outputName, parentId?, retry?`를 가진다. 동일 역할의 여러 노드를 구분해 patch를 적용할 수 있다. 노드 종류별 필드는 [팀 그래프 모델](features/team-graph.md#정의-스키마)을 따른다.
-
-### 4.2 compiler 파이프라인
-
-`JSON parse → version/schema validation → team reference resolution → references/ports validation → containment·box-boundary validation → cycle·parallel-merge validation → capability reachability → input binding validation → runtime support check → IR lowering → plan summary`.
-
-참조 팀은 주입한 정의 출처(`CompileOptions.resolveTeam`)에서 읽어 따로 컴파일하고, 그 계획을 팀 노드 아래에 둔다. compiler는 저장소를 직접 열지 않는다. 사용자가 넣은 코드/함수를 eval하지 않는다. `review`·`approval`·`rule` Decision의 rule은 `review_verdict`, `required_tasks_submitted`, `human_approval`의 enum으로만 선택한다. `check`는 등록 검사, `router`는 이름 붙인 route 중 모델의 선택으로 분기한다. 수식 언어는 없다.
-
-상자 소속은 `parentId`로 묶고, 경계·순환·루프 완결성·병렬 합류 규칙은 [팀 그래프 모델의 구조 규칙](features/team-graph.md#구조-규칙)을 따른다. `repeat`가 회차 상한·정체에 걸리면 Loop의 한도 정책을 따르고, 소진되면 `exhausted`로 간다. 연결이 없으면 Run이 실패한다([루프 실행](features/team-graph.md#루프-실행)).
-
-GraphRunner의 node callback은 `requestExecution(runId,nodeId,iterationId)`를 요청한다. 동일 계획 활성화가 실수로 재진입해도 activationKey의 unique 제약으로 Task를 중복 생성하지 않는다. 재시도는 Corral의 시도 계약으로만 처리한다.
-
-### 4.3 일반 분기와 병렬의 범위
-
-정적 병렬 분기와 Join(`all`·`any`)의 의미는 [팀 그래프 모델](features/team-graph.md)이 정한다. 동적 병렬성은 명시적 child tasks와 전체 합류(`all`)로 제공한다.
-
-“그림은 자유롭게 그리고 실행은 다른 방식으로 한다”는 일은 없다. **정의할 수 있는 구성 중 실행하지 않는 것은 편집 중에 드러내고, 실행하는 구성은 그린 의미대로 실행**한다.
+Coordinator는 각 실행 목적에 맞게 `ExecutionSpec`을 만든다. 일반 대화와 회의는 주 작업 하나로 시작한다. 검사에 모델 설정이나 프롬프트가 필요하지 않다. 위임과 질문은 실제로 요청을 접수했을 때만 작업과 실행을 만든다.
 
 ## 5. Coordinator 명령 처리
 
 ### 5.1 원자적 경계
 
-Run당 직렬 command mailbox를 둔다. 한 명령 처리에서 네트워크/worker completion을 await하지 않는다. 오래 걸리는 작업은 effect로 넘기고, 완료 관측은 새 command로 돌아온다.
+Coordinator는 요청과 그 회차별 명령을 직렬로 처리한다. 네트워크와 작업자 종료를 기다리는 동안 명령 처리를 막지 않는다. 오래 걸리는 작업은 효과로 넘기고, 완료 관측은 새 명령으로 돌아온다.
 
 ```text
 1. 세션/actor/대상/명령 스키마 확인
@@ -134,7 +108,7 @@ commit 실패 시 외부 효과를 시작하지 않는다. storage가 쓰기 불
 
 command는 의도, event는 확정된 사실, effect는 프로그램 밖에서 수행할 일이다. `cancel_requested`는 사실이지만 `cancelled`와 다르다. 모델이 “완료”라고 말한 메시지는 관측이며 Task completion 확정 명령을 대체하지 않는다.
 
-`commandId`가 같고 payload가 다르면 HTTP 409 `IDEMPOTENCY_CONFLICT`. controlRevision이 오래되었으면 409 `STALE_CONTROL_REVISION`. 취소는 같은 scope에 멱등이며 급한 전체 취소를 불필요한 revision 충돌로 막지 않는다. 대상 runId/executionId 존재·권한은 반드시 검사한다.
+같은 범위에서 접수하거나 거절한 `commandId`를 다른 payload로 다시 쓰면 HTTP 409 `IDEMPOTENCY_CONFLICT`다. controlRevision이 다르면 409 `STALE_CONTROL_REVISION`이다. 단, Run 전체를 취소할 때는 현재보다 오래된 controlRevision도 받는다. 취소는 같은 scope에 멱등이며 대상 runId/executionId 존재·권한은 반드시 검사한다.
 
 ### 5.3 외부 효과의 보장
 
@@ -142,7 +116,7 @@ command는 의도, event는 확정된 사실, effect는 프로그램 밖에서 �
 
 분산 공급자의 ‘정확히 한 번 실행’은 보장하지 않는다. timeout으로 성공 여부가 불명확한 요청을 조용히 자동 재시도하지 않는다. 읽기 성격의 안전한 요청에만 명시된 재시도 정책을 적용하고 매번 새 modelCallId와 사용량을 기록한다.
 
-crash 이후 pending effect를 자동 재발행하지 않는다. 실행 기록용 effect intent는 남기지만 recovery 정책은 Run interrupted다. 향후 crash resume을 도입할 때 별도 설계해야 한다.
+프로세스 중단 뒤 미확정 효과를 자동 재발행하지 않는다. [중단된 작업 이어가기](features/interrupted-work.md)는 같은 요청 안에서 원래 실행의 관측과 종료를 확인한 뒤 별도의 후속 실행을 접수한다.
 
 ### 5.4 Admission gate와 observer
 
@@ -152,12 +126,12 @@ crash 이후 pending effect를 자동 재발행하지 않는다. 실행 기록�
 |---|---|---|---|
 | `model.request` | 모델 슬롯을 잡기 전 | 없음(설정한 gate만) | `limit.reached` 후 승인 대기, 반려 시 실행 실패 |
 | `tool.pre_boundary` | 안전 경계 대기 전 | `question_open@1` | reply는 `observation.late` + `TARGET_TERMINAL`, 그 밖은 `tool.blocked` |
-| `tool.authorize` | 경계에서 제안 시 | `role_allowlist@1`, `limits@1` | `tool.blocked`, 필요 시 `limit.reached` |
-| `tool.execute` | 실행 직전 재검사 | `role_allowlist@1`, `limits@1` | 실행 거절 |
+| `tool.authorize` | 경계에서 제안 시 | 도구 허용 범위, 한도 | `tool.blocked`, 필요 시 `limit.reached` |
+| `tool.execute` | 실행 직전 재검사 | 도구 허용 범위, 한도 | 실행 거절 |
 
-`role_allowlist`는 도구 이름·인자 형식·capability link·소유·읽기 범위를, `limits`는 위임 깊이·spawn·상주 용량·질문 수·산출물 크기를 본다. 도구마다 형식·권한 검사가 한도 검사보다 먼저였으므로 둘로 나눠도 검사 순서는 그대로다. 요청별 출력 상한은 gate가 아니라 Coordinator가 모델 능력과 남은 컨텍스트로 계산한다.
+도구 이름·인자 형식·목적별 허용 범위·소유·읽기 범위를 확인한 뒤 위임·상주 용량·질문 수·산출물 크기 한도를 확인한다. 요청별 출력 상한은 Coordinator가 모델 능력과 남은 컨텍스트로 계산한다.
 
-gate는 읽기 전용 view를 받는 동기 순수 함수다. 첫 거절에서 멈추고, 예외는 `POLICY_ERROR` 거절이다. view는 깊은 읽기 전용 proxy이며 쓰기는 예외가 된다. commit된 사실은 frozen이라 proxy는 같은 종류의 빈 shadow를 감싸고 실제 값을 읽어 온다(frozen 속성에 다른 객체를 돌려줄 수 없는 Proxy 불변식 때문). observer(`model.prepared`, `model.finished`, `tool.finished`)는 commit 뒤 비동기로 실행되며 Coordinator가 fence를 확인한 sink로만 기록한다. 안전 경계·슬롯·승인 생성·ID·commit은 gate가 아니다. 기본 집합은 리팩터 전 golden 이벤트 열(`packages/core/test/golden/`)과 바이트 단위로 같아야 한다.
+gate는 읽기 전용 view를 받는 동기 순수 함수다. 첫 거절에서 멈추고, 예외는 `POLICY_ERROR` 거절이다. view는 깊은 읽기 전용 proxy이며 쓰기는 예외가 된다. commit된 사실은 frozen이라 proxy는 같은 종류의 빈 shadow를 감싸고 실제 값을 읽어 온다(frozen 속성에 다른 객체를 돌려줄 수 없는 Proxy 불변식 때문). observer(`model.prepared`, `model.finished`, `tool.finished`)는 commit 뒤 비동기로 실행되며 Coordinator가 fence를 확인한 sink로만 기록한다. 안전 경계·슬롯·승인 생성·ID·commit은 gate가 아니다.
 
 ## 6. Run·Execution·Task 상태
 
@@ -165,7 +139,7 @@ gate는 읽기 전용 view를 받는 동기 순수 함수다. 첫 거절에서 �
 
 `created → validating → running`. 일반 제어 상태는 `running / pausing / paused / awaiting_user / cancelling`. 종료 상태는 `succeeded / failed / cancelled / interrupted`.
 
-Run 상태를 자식들의 단순 OR로 만들지 않는다. 일부 자식이 메시지를 기다리고 다른 자식이 실행 중이면 Run은 running이다. 사람의 답을 기다리는 승인이 하나라도 열려 있으면 awaiting_user다. 이때도 그 승인을 기다리는 단계만 멈추고 다른 분기와 실행은 계속 진행한다([팀 그래프 모델](features/team-graph.md#병렬-실행)). pausing/cancelling은 명시적 사용자 명령의 상태이며 자동 추론하지 않는다.
+자식이 메시지를 기다리는 동안 다른 실행은 일할 수 있다. 사람의 답을 기다리는 승인이 열리면 Run은 `awaiting_user`다. 그 응답을 기다리는 실행만 멈춘다. 일시정지와 취소는 명시적 제어 상태다. Run의 종료만으로 상위 [요청](llm-runtime.md#요청과-회차)의 완료를 추론하지 않는다.
 
 ```mermaid
 stateDiagram-v2
@@ -200,46 +174,27 @@ WaitingOn에는 `kind, targetIds, reasonCode, since, deadline, required`를 둔�
 
 ### 6.3 Task
 
-Task는 역할 소유와 실행 시도 소유를 구별한다. `assignedRoleId`는 고정, `activeExecutionId`는 시도마다 바뀔 수 있다. Task를 cancel하면 그 Task의 active attempt와 소유 후손을 cancel한다.
-
-범위 취소의 영수증과 확인 이벤트를 확정한 뒤 부모의 대기를 풀고 해당 시도를 끝낸다. 종료 후 복구는 새 요청이나 가능한 단계의 다시 실행으로 한다.
+Task는 수행할 업무와 부모 관계를 고정한다. `activeExecutionId`는 시도마다 바뀔 수 있다. 작업을 취소하면 현재 시도와 소유한 후손을 취소한다. [범위 취소](features/steering.md#필수-작업의-범위-취소)를 확정한 뒤에 부모의 대기를 푼다.
 
 ## 7. Pi Adapter와 worker 프로토콜
 
 ### 7.1 채택 범위
 
-기본 실행은 Pi **agent-core + pi-ai**를 사용한다. 역할에 바인딩된 하네스는 worker 안에서 **coding-agent SDK**를 사용한다. [어댑터 의존성](../../packages/adapter-pi/package.json)에서 Pi 라이브러리의 버전을 함께 고정한다. 프로젝트 자동 탐색과 내장 셸·파일 도구는 끄고, 핀 고정 리소스와 Corral broker만 제공한다. SDK provider가 받은 최종 context를 기록하고 요청마다 host permit을 받는다. agent-core는 request 준비, 도구 전후 훅, 이벤트, 취소 연결점을 제공한다. 정확한 호출 순서는 잠근 버전의 소스로 contract test한다. [S06]
+기본 실행은 Pi **agent-core + pi-ai**를 사용한다. 실행에 고정된 하네스는 worker 안에서 **coding-agent SDK**를 사용한다. [어댑터 의존성](../../packages/adapter-pi/package.json)에서 Pi 라이브러리의 버전을 함께 고정한다. 프로젝트 자동 탐색과 내장 셸·파일 도구는 끄고, 핀 고정 리소스와 Corral broker만 제공한다. SDK provider가 받은 최종 context를 기록하고 요청마다 host permit을 받는다. agent-core는 request 준비, 도구 전후 훅, 이벤트, 취소 연결점을 제공한다. 정확한 호출 순서는 잠근 버전의 소스로 contract test한다.
 
 broker의 `read`는 Pi가 줄 단위로 나눠 보여줄 수 있게 파일 전체 본문을 worker에 넘긴다. `edit`는 바꿀 원문을 정확히 제시하므로 같은 내용의 파일을 일부라도 읽었으면 허용하고, 파일 전체를 바꾸는 `write`와 `write_file`은 모든 범위를 읽은 뒤에만 허용한다. 읽은 뒤 파일이 바뀌면 둘 다 거부한다.
 
-parent 서버는 authoritative 상태를, child worker는 하나의 Pi 실행 컨텍스트와 provider 연결을 가진다. child process는 정리·장애 격리용이며 신뢰할 수 없는 플러그인을 안전하게 실행하는 sandbox는 아니다. worker에는 요청에 필요한 provider 자격 증명(API 키 또는 host가 갱신한 OAuth access token)과 런타임 설정만 전달하며, refresh token은 host 밖으로 보내지 않는다. 실모델 연결은 최소 localhost 세션·Origin/Host 검사를 먼저 갖춘 상태에서만 활성화하며, P8까지 인증 없는 공개 live endpoint를 임시 운영하지 않는다.
+호스트는 실행 상태와 [인증·요청 전송](llm-runtime.md#request-ownership-and-transport)을 소유한다. 작업자는 실행 컨텍스트와 허용된 도구만 갖는다. 별도 프로세스는 종료·장애를 격리한다. 신뢰하지 않은 확장 코드를 실행할 보안 경계로 쓰지 않는다.
 
 ### 7.2 Corral 포트
 
-```ts
-interface AgentAdapter {
-  start(input: AgentStartInput, host: AgentHost): Promise<AgentHandle>;
-}
-interface AgentHandle {
-  cancel(reason: string): Promise<void>;
-  waitForSettlement(): Promise<AgentSettlement>;
-  pushDirective?(directive: DeliveredDirective): void; // 다음 요청에 실을 지시가 생겼음을 알린다
-  interrupt?(directive: DeliveredDirective): void; // 진행 중인 모델 응답을 끊고 지시를 다음 요청에 싣게 한다
-  requestCompaction?(commandId: string): void;
-}
-interface AgentHost {
-  prepareModelRequest(record?: ModelRequestRecord, preparation?: RequestPreparation): Promise<RequestPermit>;
-  modelRequestDispatched?(modelCallId: string): Promise<void>;
-  pendingDirectives?(): DeliveredDirective[];
-  authorizeTool(proposal: ToolProposal): Promise<ToolAuthorization>;
-  executeTool(toolCallId: string): Promise<ToolOutcome>;
-  invokeTool(proposal: ToolProposal): Promise<ToolOutcome>;
-  observe(observation: AgentObservation): Promise<void>;
-  streamText(delta: TextDelta): void;
-}
-```
+[실행 포트](../../packages/contracts/src/ports.ts)에서 세 인터페이스를 정의한다.
 
-정본은 `packages/contracts/src/ports.ts`다. 일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([Reins](features/reins.md)).
+- `AgentAdapter.start`는 실행 입력과 호스트를 받아 `AgentHandle`을 돌려준다.
+- `AgentHandle`은 취소와 종료 확인을 맡는다. 지시 전달·끼어들기·압축 요청 지원 여부는 어댑터에 따라 다르다.
+- `AgentHost`는 요청 준비와 실제 전송 보고, 도구 허가와 실행, 관측과 텍스트 스트리밍을 구분한다.
+
+일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([실행 제어](features/steering.md)).
 
 지시 큐는 worker 내부의 유일한 비가시 상태로 두지 않는다. Coordinator가 directive 상태를 보관하고 request permit을 발급할 때 실제 요청 snapshot을 확정한다. Pi의 steering hook은 이 확정된 지시를 전달하는 수단이지 command 성공의 근거 자체가 아니다.
 
@@ -247,9 +202,7 @@ interface AgentHost {
 
 `request.proposed → admission/context snapshot → worker dispatch → response stream → finalized usage/message → tool proposals → next request`.
 
-도구 호출 순서는 첫 MVP에서 인스턴스 안에서는 sequential로 고정한다. 여러 child worker는 병렬 실행한다. 이 선택으로 지시 전달·대기·취소의 경계를 단순화한다. 병렬 tool batch의 전체 구현은 후속 작업으로 둔다.
-
-`beforeToolCall`보다 `tool_execution_start`가 먼저 올 수 있으므로 Pi start를 곧바로 `tool.executing`으로 변환하지 않는다. `tool.requested`, `tool.allowed|blocked`, `tool.started`, `tool.finished`를 Corral에서 따로 정의한다. 차단된 도구에 실행 성공 기록이 생기지 않는 것이 P0의 필수 계약 테스트다. [S06]
+독립된 조사 실행은 병렬로 진행할 수 있다. 각 실행 안에서 작업자 관측과 실제 도구 실행을 구분한다. Pi의 `tool_execution_start`가 먼저 오더라도 Corral이 승인하고 시작하기 전에는 실행됐다고 기록하지 않는다. 차단된 도구에는 성공 기록이 생기지 않는다.
 
 ### 7.4 IPC
 
@@ -261,7 +214,7 @@ stderr와 stdout을 프로토콜로 혼용하지 않는다. 구조화 IPC 채널
 
 cancel은 먼저 Coordinator의 admission fence를 기록하고, worker에 Abort를 전달하며 backend tool fetch도 abort한다. 10초 안에 정리되지 않은 worker는 종료시킨다. child의 child를 worker가 직접 만들지 않고 모든 spawn을 host가 수행하므로 후손 registry가 완전해야 한다.
 
-worker가 killed라도 원격 서비스의 실제 처리 완료 여부는 모를 수 있다. usage를 unknown으로 남기고 명확한 오류 상태를 제공한다. Pi 전체 API와 결합이 지나치게 커지면 adapter contract를 유지한 채 더 낮은 pi-ai 경계로 내리는 설계 변경을 검토할 수 있지만, 자동으로 자체 LLM loop를 추가하지 않는다.
+작업자가 종료된 뒤에도 원격 처리 여부는 모를 수 있다. 사용량은 미확인으로 남기고 원인을 기록한다.
 
 ## 8. 스케줄링·협업 프로토콜
 
@@ -277,18 +230,19 @@ resident worker는 총 활성/대기 instance 12개로 제한한다. 동적 spaw
 
 | 도구 | 입력 요약 | 서버 측 효과 |
 |---|---|---|
-| `spawn_subagents` | targetNodeId + title + task brief 목록 | 허용 link·depth·총량 검사 후 child Task/Execution 생성. `title`은 [작업 이름](features/delegation-view.md#계약)으로 남는다 |
+| `spawn_subagents` | title과 조사할 내용 목록 | [병렬 조사](features/delegation-view.md) 범위와 한도 내에서 자식 작업·실행 생성 |
 | `await_tasks` | 소유 child taskId 목록 | all 완료 또는 구조화된 실패/취소 결과 |
-| `ask` | 허용 targetNodeId, body, 관련 버전 | Question + response Task 생성 후 답변 대기 |
+| `ask` | 허용한 수신자, 질문과 근거 참조 | 해당 질문에 대한 응답 대기 |
 | `reply` | questionId, body, evidence | 열린 질문/담당 검증 후 단회 응답 |
 | `read_artifact` | scope 안의 artifactId/version | 해석된 버전과 read event |
-| `submit_result` | 허용 artifactVersionIds | 입력·출력 계약 검증 후 공식 출력 확정 |
+| `submit_review` | [독립 검토](llm-runtime.md#독립-검토)의 판정과 근거 | 검토 시도와 고정한 대상에 귀속 |
+| `run_check` | 등록 검사 참조 | [해당 실행의 검사 기록](features/proof-brief.md#필수-검사-근거) |
 
-일반 도구는 `search`, `read_document`, `write_artifact`. 역할에 필요한 protocol tool만 노출한다. 모델은 runId/owner/depth 값을 생성하지 않는다. 서버가 context에서 채운다.
+실행 목적별로 필요한 도구만 제공한다. 요청과 실행 소유자, 시도와 권한은 호스트가 고정한다. 모델이 전달한 인자로 이를 바꿀 수 없다.
 
 ### 8.3 질문 응답
 
-질문 한 번당 새 응답 Task를 생성한다. responder에게 전체 팀 대화가 아니라 질문·명시한 근거·해당 Role prompt만 전달한다. 질문자의 자식 실행으로 기록하며 callable target node의 설정을 적용한다. 이미 끝난 researcher 세션을 재사용하지 않는 이유는 컨텍스트·취소 소유권을 단순화하기 위해서다.
+질문에는 한 번만 응답한다. 응답에 별도 실행이 필요하면 질문자의 자식으로 기록한다. 응답 실행에는 질문과 명시적으로 허용한 근거만 전달한다. 다른 실행의 비공개 대화나 권한을 상속하지 않는다.
 
 `reply`가 먼저, cancel이 나중에 확정되면 답변 결과는 보존하되 이후 Task 상태 정책을 적용한다. cancel/timeout이 먼저 확정되면 늦은 reply는 `message.reply_ignored` 감사 기록으로만 남긴다. 동일 답변을 두 번 submit해도 질문자가 두 번 깨어나지 않는다.
 
@@ -300,35 +254,15 @@ resident worker는 총 활성/대기 instance 12개로 제한한다. 동적 spaw
 
 ### 9.1 ContextSnapshot
 
-snapshot은 `executionId, modelCallId, rolePromptHash, configRevision, criteriaVersionId, orderedDirectiveIds, orderedMessageIds, resolvedArtifactRefs, modelProfileResolution, toolsHash, inputSummaryHash`를 포함한다. 실제 요청 메시지는 로컬 private 기록으로 보관하되 기본 공개 export에는 포함하지 않는다.
+컨텍스트에는 실행과 호출 ID, 목적과 지침 해시, 설정과 기준 버전, 순서대로 실은 지시와 메시지, 해석된 산출물 참조, 실제 모델, 허용한 도구와 입력 요약의 해시를 기록한다. 요청 본문은 로컬 비공개 기록으로 보관하고 기본 공개 내보내기에서 제외한다.
 
 directive 내용은 snapshot에서 역추적 가능해야 한다. 스냅샷은 새 모델 호출마다 불변으로 만든다. provider가 입력을 처리했다는 확정이 없으면 delivered/unknown 구분을 남긴다. 모델이 실제로 지시를 지켰다는 증거는 별도의 평가다.
 
-### 9.2 버전 바인딩 규칙
+### 9.2 버전과 결과
 
-| binding | 해석 시점 | 예시 |
-|---|---|---|
-| run_input | Run 시작 | 사용자가 입력한 brief |
-| task_output | 지정 선행 작업의 제출 완료 | reviewer가 이번 writer의 draft를 읽음 |
-| previous_iteration_output | 다음 회차 시작 | writer가 직전 draft/review를 읽음 |
-| explicit_version | 명령/정의에서 지정 | 검토 대상 draft@1 |
-| question_answer | 답변 확정 | 질문자의 다음 컨텍스트 |
+접수한 입력과 지시, 명시적으로 허용한 자료, 확정된 자식 작업의 제출과 답변만 각각의 입력 경계에서 해석한다. 읽은 버전은 해당 실행 시도와 함께 기록한다. ‘최신’으로 조회했더라도 다음 호출에서 같은 버전을 가정하지 않는다. 보완은 직전 회차에서 확정한 버전과 실패 근거를 읽는다.
 
-루프 안의 작업이 루프 안의 다른 작업을 `task_output`으로 읽으면, 둘이 함께 들어 있는 모든 루프의 같은 회차에서 그 작업이 마지막으로 완료 제출한 것을 읽는다. 함께 들어 있는 루프가 없으면(앞서 끝난 다른 루프의 작업) 그 작업이 마지막으로 완료 제출한 것을 읽는다.
-
-루프 안에 놓인 Output은 닿은 회차에서 출처를 읽는다. 출처마다 위 `task_output` 규칙을 적용한다: 함께 든 모든 루프의 같은 회차에서 마지막으로 완료 제출한 것, 함께 든 루프가 없으면 마지막으로 완료 제출한 것이다. 그 회차에 제출하지 않은 출처는 결과에 들어가지 않고, 들어갈 버전이 하나도 없으면 Run이 실패한다. [제출 전 필수 검토](features/shared-outrider.md#제출-전-필수-검토)의 후보도 같은 회차에서 읽으며, 그 후보 버전마다 통과가 있어야 한다. 사람의 승인을 기다린 뒤 다시 확인할 때도 처음 읽은 회차를 쓴다. 최상위 Output은 회차 구분 없이 읽는다.
-
-루프 안의 작업이 다른 작업을 `previous_iteration_output`으로 읽으면, 읽는 작업과 내는 작업이 함께 들어 있는 가장 안쪽 루프에서 같은 진입의 바로 앞 회차에 그 작업이 마지막으로 완료 제출한 것을 읽는다. 그 회차 안쪽의 루프에서 돈 실행도 그 회차에 속한다. 그 루프의 1회차이거나 내는 작업이 그 회차에 돌지 않았으면 값이 없다. 그래서 안쪽 루프에 다시 들어온 작업은 같은 안쪽 루프의 작업이 앞 진입에서 낸 것을 받지 않고, 바깥 루프의 작업이 바깥 앞 회차에 낸 것은 받는다. 바깥 루프의 작업은 안쪽 루프의 작업이 바깥 앞 회차에서 마지막으로 낸 것을 받는다.
-
-예외는 [제출 전 필수 검토](features/shared-outrider.md#제출-전-필수-검토)가 감싼 생산자가 자기 결과를 읽는 바인딩 하나다. 검토 Loop의 1회차에서는 검토 Loop를 감싼 바로 바깥 루프의 앞 회차에서 읽는다. 검토 Loop는 사람이 그린 구조가 아니므로, 바깥에서 돌려보낸 생산자는 감싸기 전과 같이 자기 지난 결과에서 이어 고친다. 검토자의 수정 의견은 검토 Loop의 같은 진입 안에서만 넘어온다. 같은 작성자의 산출물이 앞 버전을 잇는 계보도 같은 회차 선택을 따른다.
-
-반복 시작의 pin은 **이전 회차에서 넘어오는 값**에만 적용한다. pin에는 바인딩이 실제로 넘기는 버전만 적는다. 한 번에 여러 버전을 제출한 작업에서 바인딩이 넘기는 것은 첫 버전이다. 바깥 루프의 앞 회차에서 넘어오는 값은 안쪽 루프의 작업이 읽는 것이라도 바깥 회차가 시작될 때 고정한다. 이번 회차 writer의 새 출력은 reviewer 시작 시 task_output으로 별도 해석한다. 전역 latest에 의존하지 않는다. 허용된 API에서 latest를 받더라도 조회 시점에 실제 버전으로 고정해 read event에 남긴다.
-
-### 9.3 제출·완료·사용자 승인
-
-`write_artifact`가 만들어낸 초안은 바로 control flow에 노출하지 않는다. `submit_result`가 출력 계약을 통과해야 Task의 공식 output이 된다. reviewer Task의 제출이 유효한 review schema여도 그 verdict가 pass인지 별도로 판단한다.
-
-Final Approval은 draftVersionId + reviewVersionId + criteriaVersionId를 묶은 대상을 가진다. 함께 묶는 검토는 확정하려는 버전을 대상으로 기록된 검토 가운데, 낡지 않았고 현재 기준을 쓴 것 중 가장 최근에 기록된 것이다. 판정이 무엇이든 같다. Corral이 읽지 못해 판정 불가로 기록한 검토도 포함한다: 승인하는 사람이 보는 것은 그 버전에 대한 마지막 검토 시도다. 같은 검토를 다시 기록하면 그 기록이 가장 최근이다. 그런 검토가 없으면 검토 없이 묶는다. 기준 patch는 Loop가 아직 종료되지 않은 상태에서만 허용하며 다음 회차 기준으로 적용한다. 리뷰 시도의 고정 후보와 기준으로 본래 판정을 보존하고 현재 기준과의 일치를 따로 기록한다. [기본 길](features/team-graph.md#검토의-기본-길)이 허용한 때만 해당 Loop 본문을 다시 돈다. 이미 Loop가 종료되어 Final Approval에 도달했다면 기준 변경은 `CRITERIA_CHANGE_REQUIRES_NEW_RUN`으로 거절한다. 완료한 그래프 구간을 몰래 되돌리지 않는다. Loop 내부의 승인 요청은 기준 변경 시 stale로 바꾸고 새 대상 snapshot으로 다시 만든다. UI에서 ‘승인’만 눌러 새 버전이 자동 포함되지 않는다.
+산출물 초안은 제출과 구별한다. [최종 답변](llm-runtime.md#publication)은 Coordinator가 원래 호출을 참조하는 불변 결과로 확정한다. 그 뒤 필요한 [독립 검토](llm-runtime.md#독립-검토)와 [결과 채택](features/steering.md#요청-제어와-결과-채택)은 해당 버전과 그 기준에만 귀속된다.
 
 ## 10. 사용량·patch·경합
 
@@ -342,9 +276,9 @@ modelCallFinished 이벤트 재전송이 비용을 두 번 더하지 않는다. 
 
 ### 10.2 패치 충돌
 
-패치에는 `expectedControlRevision`, `scope`, `effectiveBoundary`, `changes`를 포함한다. 같은 node의 prompt를 동시에 수정한 두 명령은 하나만 먼저 확정하고 나머지는 conflict로 돌려준다. 단일 사용자라도 탭 두 개에서 충돌할 수 있다.
+미래 설정 변경은 현재 대상과 `expectedControlRevision`을 확인한다. 같은 대상의 설정을 두 창에서 동시에 바꾸면 먼저 확정된 것만 적용하고 나머지에는 충돌을 알린다.
 
-queued execution의 설정 freeze는 `execution.activated` 시점이다. 생성되었어도 아직 활성화하지 않은 미래 실행은 patch 적용 대상이다. active execution은 모델/role config가 고정되며 새 자연어 directive만 다음 request로 받을 수 있다.
+아직 활성화하지 않은 실행의 설정은 `execution.activated` 시점에 고정한다. 이미 시작한 실행은 모델이나 권한을 바꾸지 않고 새 지시를 다음 모델 요청에 받을 수 있다. 확정한 입력·결과와 기준을 덮어쓰지 않는다.
 
 ### 10.3 경합 표
 
@@ -354,59 +288,22 @@ queued execution의 설정 freeze는 `execution.activated` 시점이다. 생성�
 | steer vs execution finish | finish 먼저 | TARGET_TERMINAL, 새 작업/다음 회차 안내 |
 | cancel vs tool completion | cancel 먼저 | 감사·usage만 허용, Task 부활 금지 |
 | reply vs question timeout | timeout 먼저 | late reply ignored |
-| approve vs criteria patch | patch 먼저 | STALE_APPROVAL |
+| 결과 채택과 대상 변경 | 대상 변경 먼저 | 현재 대상 재확인 요구, 승인 미기록 |
 | 범위 취소 뒤 늦은 결과 | 확인된 현재 시도의 취소 우선 | 원래 시도의 사용량과 관측만 기록 |
-| D&D template edit vs live Run | 별개 definition revision | Run base snapshot 불변 |
 
 ## 11. SQLite 데이터 모델
 
-DB는 로컬 디스크에 둔다. 네트워크 파일시스템의 WAL 지원을 가정하지 않는다. `foreign_keys=ON`, WAL, 적절한 busy timeout, 강한 동기화 설정을 명시하고 실제 driver 테스트를 한다. SQLite의 트랜잭션/WAL 기능을 사용하되, 외부 모델 호출까지 DB 원자성이 확장된다고 해석하지 않는다. [S20–S22]
+DB는 로컬 디스크에 둔다. 네트워크 파일시스템의 WAL 지원을 가정하지 않는다. `foreign_keys=ON`, WAL, 적절한 busy timeout, 강한 동기화 설정을 명시하고 실제 driver 테스트를 한다. SQLite의 트랜잭션/WAL 기능을 사용하되, 외부 모델 호출까지 DB 원자성이 확장된다고 해석하지 않는다.
 
-| 테이블 | 핵심 필드·제약 |
-|---|---|
-| corrals | id, name, current_revision |
-| definition_versions | corral_id + revision UNIQUE, definition_hash, canonical_json |
-| documents | id, source, content_hash, text_body, imported_at, owner_scope |
-| runs | id, base_definition_hash, snapshot_json, status, control_revision, last_seq, process_epoch |
-| commands | run_id + command_id UNIQUE, payload_hash, receipt_json |
-| run_events | run_id + seq UNIQUE, event_id UNIQUE, type, entity refs, cause_ids_json, payload_json |
-| executions | id, run_id, node_id, role_id, task_id, attempt, parent_id, epoch, config_revision, status |
-| tasks | id, run_id, assigned_role_id, active_execution_id, status, output_refs_json, revision |
-| messages | id, type, task_id, sender_id, target_id, question_id, body, status |
-| artifact_versions | artifact_id + version UNIQUE, task_id, author_id, content_hash, text_body, lineage_json |
-| directives | id, target_scope_json, status, content, receipt_seq, delivery_model_call_id |
-| run_patches | id, run_id, control_revision UNIQUE per run, before_after_json, effective_scope |
-| approvals | id, target_snapshot_hash, status, resolved_by, resolution_command_id UNIQUE |
-| model_calls | id, execution_id, permit_id UNIQUE, context_snapshot_id, lifecycle, raw_usage_json |
-| effect_intents | effect_id UNIQUE, owner_scope, epoch, kind, status, payload_ref |
-| context_snapshots | id, execution_id, model_call_id UNIQUE, canonical_json, hash |
+새 프로필의 빈 DB에서 시작한다. 기존 사용자 데이터나 작업 폴더를 변경하지 않는다. 독립 서버의 기본 사본은 사용자 데이터 디렉터리 안의 `playbook-profile/worktrees`에 둔다. 명시한 `worktreeRoot`는 그대로 쓴다.
 
-외래키와 UNIQUE로 가능한 불변식을 DB에서도 강제한다. 변경 가능한 현재 상태 테이블은 events로 재구성 가능해야 한다. 스키마 마이그레이션은 버전별로 검증하며, 실제 사용자 DB에 `push`로 즉흥적인 구조 변경을 하지 않는다.
+영속 기록에는 요청과 회차의 귀속, 요청 revision, 실행별 스냅샷, 작업과 시도, 부모 실행, 명령 ID와 내용 해시·영수증, 순번이 있는 사건, 효과와 소유자, 모델 호출과 컨텍스트, 지시, 승인과 대상, 불변 산출물 버전이 포함된다. 같은 명령의 재전송과 같은 회차의 재진입은 기존 기록을 가리킨다. 원본과 현재 투영을 같은 트랜잭션에서 갱신한다. 테이블과 제약은 [SQLite 저장소](../../packages/storage-sqlite/src/database.ts)가 정한다.
 
 ## 12. HTTP·SSE 계약
 
-### 12.1 API 표
+### 12.1 전송과 적용
 
-| Method / path | 입력·결과 | 제약 |
-|---|---|---|
-| GET `/api/v1/health` | 버전·기능·process epoch | secret 없음 |
-| POST `/api/v1/session` | [bootstrap 인증 계약](api-contract.md) | localhost/Origin 검증 |
-| GET/POST `/api/v1/corrals` | 목록/새 정의 | schema validation |
-| GET/PUT `/api/v1/corrals/:id` | 정의 저장·불러오기 | If-Match definition revision |
-| GET `/api/v1/corrals/:id/revisions/:revision` | 저장된 정의 revision 하나 | 참조 팀 확인·열기 |
-| POST `/api/v1/corrals/validate` | 정의 → 오류·실행 계획 요약 | 실행 효과 없음 |
-| POST `/api/v1/runs` | corralId + definitionRevision + 입력 + mode + commandId | run 생성 멱등성·한 개 active 제한 |
-| GET `/api/v1/runs/:id/snapshot` | projection + lastSeq | 일관된 DB snapshot |
-| GET `/api/v1/runs/:id/events?after=N` | SSE 또는 JSON page | 커서·순서 보장 |
-| POST `/api/v1/runs/:id/commands` | typed command → receipt | commandId 필수 |
-| GET `/api/v1/runs/:id/commands/:commandId` | 결과 재조회 | 응답 유실 복구 |
-| GET `/api/v1/runs/:id/artifacts/:id/versions/:n` | immutable body+metadata | 범위·접근 확인 |
-| POST `/api/v1/documents/import` | text/Markdown/허용 URL | size·URL 정책 |
-| POST `/api/v1/runs/:id/export` | redacted archive | private transcript는 별도 opt-in |
-
-HTTP 202는 명령을 접수했다는 뜻일 뿐 적용 완료가 아니다. receipt에는 `acceptedSeq, status, target, requestedBoundary, appliedRevision?, deliveryIds?, rejection?`를 반환한다. UI는 확정 event 또는 receipt 조회로 상태를 갱신한다.
-
-실행 제어에 optimistic success UI를 사용하지 않는다. 버튼은 전송 직후 pending으로 바뀌되, 실제 paused/cancelled 배지는 서버의 확정 사실을 따른다.
+경로, 스키마와 영수증은 [API 계약](api-contract.md)을 따른다. UI는 명령을 보낸 뒤 대기 표시를 하고 [실행 제어](features/steering.md)의 확정 사실을 읽어 일시정지·취소·완료 상태를 갱신한다.
 
 ### 12.2 SSE 재연결
 
@@ -422,27 +319,13 @@ slow client queue가 상한을 넘으면 무제한 메모리 축적 대신 연�
 
 ### 13.1 데이터 소유
 
-Zustand의 editor store는 draft definition과 되돌리기 기록, 실행 projection store는 정규화된 read model, Reins store는 form/pending command, stream store는 진행 중 텍스트를 가진다. TanStack Query는 정의 목록·과거 기록·문서 상세 같은 요청 캐시를 맡는다. 동일한 live Run의 진실을 Query와 Zustand 두 곳에서 독립적으로 변경하지 않는다.
+작성창이 전송할 초안을 소유한다. 실행 화면은 서버에서 확정한 기록을 읽는다.
 
-팀 편집기 캔버스는 정의와 접힘 상태에서 계산한 배치를 그린다. 편집은 순수 명령으로 새 초안을 만들고, 배치가 바뀌면 그려진 위치에서 새 위치로 옮겨 간다. 실행 화면의 그래프는 nodeId별 작은 selector를 구독한다. [S02, S08]
+### 13.2 렌더링과 접근성
 
-### 13.2 컴포넌트
+[실행 기록](features/execution-monitor.md)은 관측된 실행 단위와 위임 관계, 검사, 회차를 표시한다. 긴 기록은 보이는 범위 위주로 그린다. 화면 갱신을 묶어도 영속 순서와 명령 영수증을 잃지 않는다.
 
-`TeamEditor`, `StructureTree`, `TeamGraphCanvas`, `InspectorSheet`, 명령 메뉴, `ExecutionTree`, `WaitingReasonLink`, `TaskBoard`, `MessageThread`, `ArtifactDiff`, `ReinsPanel`, `DirectiveReceipt`, `UsageInspector`, `ApprovalCard`를 분리한다.
-
-처음부터 공개 UI 라이브러리가 되는 것은 아니지만 `packages/react`에 제품용 컴포넌트와 Storybook story를 둔다. 노드의 안/밖 선택 상태, 길어진 이름, 대기/취소/오류, 좁은 폭, keyboard focus를 각각 story로 만든다.
-
-### 13.3 렌더링·레이아웃
-
-Canvas를 대형 채팅 메시지 렌더링과 분리한다. Timeline/실행 트리는 TanStack Virtual을 사용해 가상화하고, 전체 트리 flatten은 memoized selector로 계산한다. 이벤트는 16~50ms 단위로 화면 반영을 모을 수 있지만 영속 순서와 제어 receipt를 누락하지 않는다.
-
-편집기의 팀 그래프 배치는 [팀 편집기 배치](../../packages/react/src/team-editor/layout.ts) 하나가 정한다. 배치는 graph compiler와 결합하지 않고 실행 이벤트 때문에 바뀌지 않는다. 실행 화면의 관계도와 작업 흐름은 정의 그래프가 아니라 관측된 관계로 배치하며([실행 기록 관찰](features/execution-monitor.md)), 편집기와는 이동·확대 무대([GraphViewport](../../packages/react/src/components/GraphViewport.tsx))만 함께 쓴다. 캔버스는 외부 그래프 라이브러리 없이 디자인 키트로 그린다. Undo/Redo·멀티선택은 자체 command history로 구현한다.
-
-### 13.4 접근성
-
-드래그 이외에 팔레트 버튼·명령 메뉴와 포트별 연결 대상 선택을 둔다. 키보드 focus와 그래프 선택을 구별하며 Reins에서 Escape 시 원래 실행 항목으로 복귀한다. 상태 설명은 aria-live에 매 token마다 읽히지 않게 중요 전이만 알린다.
-
-IME composing 동안 Enter는 전송·저장·노드 단축키를 실행하지 않는다. 색과 애니메이션은 보조이며 prefers-reduced-motion에서 흐르는 선 애니메이션을 끈다. 자동 접근성 검사만으로 접근성을 모두 보장한다고 보고하지 않는다. [S03, S18]
+작성창은 키보드만으로도 전송·대기·중지를 조작할 수 있다. IME 조합 중에는 전송하지 않는다.
 
 ## 14. 보안 경계와 자료 읽기
 
@@ -450,21 +333,17 @@ IME composing 동안 Enter는 전송·저장·노드 단축키를 실행하지 �
 
 local bootstrap token의 수명과 교환은 [API 인증 계약](api-contract.md)을 따른다. 로그/URL query에 secret을 남기지 않는다. UI·API same-origin을 기본으로 하며 CORS wildcard는 금지한다. state-changing request는 session+CSRF+Origin 검증을 수행한다. DNS rebinding을 고려해 Host allowlist를 둔다.
 
-외부 문서 fetch는 HTTPS, URL canonicalization, 모든 A/AAAA 주소 검사, private/link-local/loopback/metadata 차단, 리다이렉트 hop마다 재검사, 실제 연결 주소 pinning, 응답 크기·압축 해제 크기·time limit, 허용 MIME을 적용한다. 사용자가 승인한 URL이어도 네트워크 안전 검증을 건너뛰지 않는다. [S24]
+외부 문서 fetch는 HTTPS, URL canonicalization, 모든 A/AAAA 주소 검사, private/link-local/loopback/metadata 차단, 리다이렉트 hop마다 재검사, 실제 연결 주소 pinning, 응답 크기·압축 해제 크기·time limit, 허용 MIME을 적용한다. 사용자가 승인한 URL이어도 네트워크 안전 검증을 건너뛰지 않는다.
 
 MVP 자료는 등록한 text/Markdown와 안전하게 추출한 HTML text다. PDF·Office parser·OCR는 제품 runtime에는 넣지 않는다. source import 과정에서 script·외부 리소스를 실행하지 않는다. jsdom/Readability를 사용하면 resource loading과 script execution을 켜지 않으며 파서 기능이 보안 sandbox를 대체하지 않는다.
 
-등록 문서 검색은 로컬에서 실행한다. [공개 웹 검색](features/web-research.md)은 Corral 서버가 관리하는 Ketch CLI에서 실행하고, 결과 검증과 본문 수집은 입력 레지스트리가 맡는다. [S25]
+등록 문서 검색은 로컬에서 실행한다. [공개 웹 검색](features/web-research.md)은 Corral 서버가 관리하는 Ketch CLI에서 실행하고, 결과 검증과 본문 수집은 입력 레지스트리가 맡는다.
 
-## 15. 확장 포트와 보류 기준
+## 15. 모델과 도구의 적용 경계
 
-`GraphRunner`와 `AgentAdapter`는 분리한다. 코어 러너가 맡는 순회와 Pi가 맡는 모델/도구 세션을 변경해도 public command/event contract가 변하지 않게 한다. 다만 adapter 교체만으로 모든 프레임워크 내부를 관측할 수 있다고 약속하지 않는다.
+`AgentAdapter`는 모델·도구 관측을 [실행 제어](features/steering.md)에 연결한다. [ACP](features/acp-adapter.md)의 내부 작업처럼 볼 수 없는 값은 미확인으로 남긴다.
 
-기술 스파이크 실패 시 순서는 **계약 재확인 → 해당 adapter만 수정 → 기반 변경 검토**다. 상태 계약을 약화하거나 D&D를 제외하는 것은 해결책이 아니다.
-
-## 역할 추론 적용 경계
-
-요청 전 비동기 판정 준비와 최종 동기 admission/commit을 분리한다. 관찰 observer는 요청을 변경하지 않는다. 고정된 모델 capability와 역할 정책을 요청 permit, 두 Pi worker 및 최종 payload 검증까지 전달한다. 편집기의 Run 연결과 실행 모드 선호값은 workspace/project/team/session 범위를 지킨다.
+비동기 준비와 마지막 동기 검증·커밋을 분리한다. 관찰자는 요청을 변경하지 않는다. 고정된 모델 기능과 실행 목적별 권한을 요청 permit, 두 Pi worker와 최종 payload 검증까지 전달한다.
 
 ### 리소스 관리
 

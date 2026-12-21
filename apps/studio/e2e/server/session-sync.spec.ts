@@ -175,8 +175,9 @@ test.describe('shared automatic queue', () => {
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('running');
       // Alt+Enter sends a next request, which waits behind the run.
-      await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+
       await requestBox(page).fill('Run this queued item once');
+      await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
       await requestBox(page).press('Alt+Enter');
       await second.goto(page.url());
       for (const tab of [page, second]) {
@@ -189,8 +190,9 @@ test.describe('shared automatic queue', () => {
           exact: true,
         });
         await expect(auto).toHaveAttribute('aria-checked', 'true');
-        await tab.route('**/api/v1/runs/auto', async (route) => {
-          starts.push(route.request().postDataJSON().brief);
+        await tab.route('**/api/v1/runs', async (route) => {
+          if (route.request().method() === 'POST')
+            starts.push(route.request().postDataJSON().brief);
           await route.continue();
         });
       }

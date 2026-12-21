@@ -87,6 +87,7 @@ export async function evaluateCodingTools(
   const suite = CodingEvalSuite.parse(raw),
     root = mkdtempSync(join(tmpdir(), 'corral-coding-eval-'));
   const now = options.now ?? (() => performance.now());
+  const clock = options.clock ?? systemClock;
   const results: CodingEvalReport['results'] = [];
   const cancellation = {
     get aborted() {
@@ -120,7 +121,7 @@ export async function evaluateCodingTools(
       let method: Method = 'full_write';
       const service = new WorkspaceService({
         db,
-        clock: options.clock ?? systemClock,
+        clock,
         worktreeRoot: join(root, `copies-${index}`),
         forbidden: [],
         edit: async (request) => {
@@ -135,12 +136,21 @@ export async function evaluateCodingTools(
           options.signal.throwIfAborted();
           const sessionId = `session_${method}`,
             runId = `run_${method}`;
+          const at = clock.nowIso();
           db.prepare(
-            "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES (?, 'default', NULL, 'Fixture', '', 0, 1, 'x', 'x', NULL, '[]')",
-          ).run(sessionId);
+            `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, entries_json)
+             VALUES (?, 'default', 'Fixture', '', 0, 1, ?, ?, '[]')`,
+          ).run(sessionId, at, at);
           db.prepare(
-            "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES (?,'c','h','{}','running',0,'{}','x','default',?)",
-          ).run(runId, sessionId);
+            `INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
+             VALUES (?,?,?,'{}','running',0,'{}',?,'default',?)`,
+          ).run(
+            runId,
+            `request_${method}`,
+            hash(JSON.stringify({ method, fixture })),
+            at,
+            sessionId,
+          );
           const copy = await service.createWorktree(sessionId, 'default');
           const file = join(service.copyOf(sessionId)!.worktree, 'fixture.txt');
           if (readFileSync(file, 'utf8') !== fixture.before)

@@ -1,17 +1,15 @@
 import type { SharedConfigStatus, SharedItem } from '@corral/contracts';
 
-export type SharedKind = 'crews' | 'skills' | 'checks' | 'scenarios';
-export const SHARED_KINDS: readonly SharedKind[] = ['crews', 'skills', 'checks', 'scenarios'];
+export type SharedKind = 'skills' | 'checks' | 'scenarios';
+export const SHARED_KINDS: readonly SharedKind[] = ['skills', 'checks', 'scenarios'];
 
 const ITEM_KIND: Record<SharedItem['kind'], SharedKind> = {
-  crew: 'crews',
   skill: 'skills',
   check: 'checks',
   scenario: 'scenarios',
 };
 
 export function kindOfPath(path: string): SharedKind | null {
-  if (path.startsWith('crews/')) return 'crews';
   if (path.startsWith('skills/')) return 'skills';
   if (path === 'checks.json') return 'checks';
   if (path === 'scenarios.json') return 'scenarios';
@@ -30,8 +28,6 @@ export function itemKey(item: SharedItem): string {
 
 export function itemName(item: SharedItem): string {
   switch (item.kind) {
-    case 'crew':
-      return item.definition.name;
     case 'skill':
       return item.name;
     case 'check':

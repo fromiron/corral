@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type EventOf, RunEvent } from '@corral/contracts';
 import { applyEvent, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -34,7 +34,7 @@ function event<K extends RunEvent['type']>(
 const created = (
   seq: number,
   executionId: string,
-  nodeId: string,
+  name: string,
   ms: number,
   extra: { parent?: string; attempt?: number; previous?: string } = {},
 ) =>
@@ -43,13 +43,14 @@ const created = (
     'execution.created',
     {
       executionId,
-      nodeId,
-      taskId: `task_${nodeId}`,
+      name,
+      purpose: name === 'lead' ? 'main' : 'inspect',
+      taskId: `task_${name}`,
       attemptNo: extra.attempt ?? 1,
       previousExecutionId: extra.previous,
       parentExecutionId: extra.parent ?? null,
       depth: extra.parent ? 1 : 0,
-      iterationId: null,
+
       modelProfile: 'model-a',
     },
     ms,
@@ -104,7 +105,7 @@ function fixture() {
     ),
   ] as RunEvent[];
   const projection = events.reduce(applyEvent, emptyProjection(RUN));
-  return { events, projection, definition: linearCorral(['lead', 'writer']) };
+  return { events, projection, snapshot: runSnapshot() };
 }
 
 const roots: (() => void)[] = [];

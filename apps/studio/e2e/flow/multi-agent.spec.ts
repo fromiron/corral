@@ -1,4 +1,3 @@
-import type { CorralDefinition } from '@corral/contracts';
 import { defaultReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
@@ -15,88 +14,16 @@ import {
   shot,
 } from './scene.ts';
 
-// Scene ② several roles at once (docs/guides/testing.md "흐름 장면"; features/composer-flow.md "활동
-// 바"): a team whose plan branches to three roles in parallel (the way of
-// e2e/server/team-graph.spec.ts), each role's first reply held, so the three work at once. The
-// closed activity bar names no role whose state is already on screen; opened, it joins a role in
-// two presses. The roles are then let go one at a time, and each finishing moves no item or
-// session row already on screen, leaves the input line where it is, and puts no target's state
-// name on screen twice. The scene runs again with reduced motion.
-
 const BRANCHES = [
-  { node: 'research', name: 'Researcher' },
-  { node: 'build', name: 'Implementer' },
-  { node: 'check', name: 'Reviewer' },
+  { label: 'Sources for part 1', brief: 'Find primary sources for part 1.', name: 'Investigator' },
+  { label: 'Sources for part 2', brief: 'Find primary sources for part 2.', name: 'Investigator' },
 ] as const;
 
-/** The held first reply of each branch, by node; set before each run of the scene. */
+/** The held first reply of each branch, by task; set before each run of the scene. */
 let gates = new Map<string, ReturnType<typeof hold>>();
 
-const role = (id: string, name: string) => ({
-  id: `${id}_role`,
-  name,
-  prompt: `Act as ${name}.`,
-  modelProfile: 'model-a',
-  allowedWorkTools: ['write_artifact'],
-  allowedCollaborationTools: ['submit_result'],
-  outputContract: 'text' as const,
-});
-const agent = (id: string, label: string, from: string | null) => ({
-  id,
-  type: 'agent' as const,
-  label,
-  roleId: `${id}_role`,
-  invocation: 'scheduled' as const,
-  inputBindings: from
-    ? [{ kind: 'task_output' as const, name: 'previous', sourceNodeId: from }]
-    : [{ kind: 'run_input' as const, name: 'brief' }],
-  outputName: 'text',
-});
-const edge = (source: string, target: string) => ({
-  id: `${source}_out_${target}_in`,
-  source,
-  sourcePort: 'out',
-  target,
-  targetPort: 'in',
-});
-
-const definition = {
-  schemaVersion: '0.1',
-  id: 'three_at_once',
-  name: 'Three at once',
-  entryNodeId: 'plan',
-  input: { brief: 'Find why login is slow and fix it.', criteria: ['Say what changed.'] },
-  roles: [role('plan', 'Planner'), ...BRANCHES.map((branch) => role(branch.node, branch.name))],
-  nodes: [
-    agent('plan', 'Plan', null),
-    ...BRANCHES.map((branch) => agent(branch.node, branch.name, 'plan')),
-    { id: 'meet', type: 'join', label: 'Meet', policy: 'all' },
-    {
-      id: 'output',
-      type: 'output',
-      label: 'Output',
-      inputBindings: [{ kind: 'task_output', name: 'final', sourceNodeId: 'build' }],
-      requireApproval: false,
-    },
-  ],
-  controlEdges: [
-    ...BRANCHES.map((branch) => edge('plan', branch.node)),
-    ...BRANCHES.map((branch) => edge(branch.node, 'meet')),
-    edge('meet', 'output'),
-  ],
-  capabilityLinks: [],
-  limits: {
-    maxDelegationDepth: 2,
-    maxModelConcurrency: 6,
-    maxSpawns: 12,
-    maxQuestions: 6,
-    questionTimeoutMs: 120_000,
-  },
-} as CorralDefinition;
-
-/** Saves the team, opens a session on it and starts a simulated run there. */
-async function startTeamRun(page: Page) {
-  return page.evaluate(async (definition) => {
+async function startInvestigation(page: Page) {
+  return page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
       const response = await fetch(`/api/v1${path}`, {
@@ -107,29 +34,31 @@ async function startTeamRun(page: Page) {
       if (!response.ok) throw new Error(`setup ${path}: ${response.status}`);
       return response.json();
     };
-    const saved = await call('/corrals', { definition });
     const { session } = await call('/sessions', {
       projectId: 'default',
-      title: 'Three at once',
-      corralId: saved.record.corralId,
+      title: 'Parallel investigations',
     });
     const started = await call('/runs', {
       schemaVersion: '0.1',
-      commandId: 'flow-three-at-once',
+      commandId: 'flow-investigations',
       sessionId: session.sessionId,
-      corralId: saved.record.corralId,
-      definitionRevision: saved.record.definitionRevision,
       mode: 'mock',
+      choice: { modelProfile: 'model-a' },
+      brief: 'Check the two sources.',
     });
     return { sessionId: session.sessionId as string, runId: started.runId as string };
-  }, definition);
+  });
 }
 
 test.use({
+  investigations: true,
   agentReply: {
     reply: defaultReply,
     beforeReply: async (turn, input) => {
-      const gate = gates.get(input.nodeId);
+      const assignment = input.assignment;
+      if (assignment.kind !== 'delegated') return;
+      const task = BRANCHES.find((b) => b.brief === assignment.brief);
+      const gate = task && gates.get(task.label);
       if (turn !== 1 || !gate) return;
       gate.reach();
       await gate.opened;
@@ -139,26 +68,32 @@ test.use({
 
 for (const reduced of [false, true]) {
   const SCENE = reduced ? 'multi-agent-reduced-motion' : 'multi-agent';
-  test(`② three roles at once: the bar names none on screen, joins in two presses, and each finishing moves nothing${reduced ? ', reduced motion' : ''}`, async ({
+  test(`② two investigators at once: the bar keeps steering on the main agent, and each finishing moves nothing${reduced ? ', reduced motion' : ''}`, async ({
     page,
     corral,
   }) => {
     test.setTimeout(180_000);
-    gates = new Map(BRANCHES.map((branch) => [branch.node, hold()]));
+    gates = new Map(BRANCHES.map((branch) => [branch.label, hold()]));
     try {
       await page.setViewportSize({ width: 1280, height: 800 });
       if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
       await corral.open('/');
-      const { sessionId, runId } = await startTeamRun(page);
+      const { sessionId, runId } = await startInvestigation(page);
       const projection = () => corral.server.coordinator.getSnapshot(runId).projection;
-      const executionOf = (node: string) => projection().nodeExecutions[node]?.[0] ?? '';
+      const executionOf = (label: string) => {
+        const p = projection();
+        return (
+          Object.values(p.executions).find((e) => p.tasks[e.taskId]?.label === label)
+            ?.executionId ?? ''
+        );
+      };
       const state = (node: string) => projection().executions[executionOf(node)]?.status;
-      // The three branches work at once, each held at its first reply.
-      await Promise.all(BRANCHES.map((branch) => gates.get(branch.node)?.reached));
+      // Both investigators work at once, each held at its first reply.
+      await Promise.all(BRANCHES.map((branch) => gates.get(branch.label)?.reached));
       await corral.open(`/sessions/${sessionId}`);
       await expect(page.locator('[data-chat-item]').first()).toBeVisible();
       await waitForStill(page);
-      for (const branch of BRANCHES) expect(state(branch.node)).toBe('active');
+      for (const branch of BRANCHES) expect(state(branch.label)).toBe('active');
       await checkLabels(page, SCENE, 'three working');
       await shot(page, SCENE, 'three-working');
 
@@ -170,7 +105,7 @@ for (const reduced of [false, true]) {
         const closed = (await activityLine(page).innerText()).trim();
         const said = BRANCHES.map((branch) => ({
           name: branch.name,
-          onScreen: visible.includes(`execution:${executionOf(branch.node)}`),
+          onScreen: visible.includes(`execution:${executionOf(branch.label)}`),
           named: closed.includes(branch.name),
         }));
         sayings.push({ where, closed, visible, said });
@@ -193,30 +128,20 @@ for (const reduced of [false, true]) {
       await checkLabels(page, SCENE, 'log open');
       await shot(page, SCENE, 'log-open');
 
-      // Join a role from the bar in two presses: open the panel, then its Join.
       const bar = activityBar(page);
       const toggle = bar.locator('[data-activity-toggle]');
       await toggle.focus();
       await page.keyboard.press('Enter');
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       // A row for each working role.
-      await expect(bar.locator('[data-activity-role]')).toHaveCount(BRANCHES.length);
+      await expect(bar.locator('[data-activity-role]')).toHaveCount(BRANCHES.length + 1);
       await checkLabels(page, SCENE, 'panel open');
       const target = BRANCHES[1];
-      const join = bar.getByRole('button', {
-        name: msg('Activity.joinRole', { name: target.name }),
-        exact: true,
-      });
-      await join.focus();
-      await page.keyboard.press('Enter');
-      await expect(page.locator('[data-slot="composer-target"]').first()).toContainText(
-        target.name,
-      );
-      await expect(bar.locator(`[data-activity-role="${executionOf(target.node)}"]`)).toContainText(
-        msg('Activity.joinTarget'),
-      );
-      await expect(requestBox(page)).toBeFocused();
-      await shot(page, SCENE, 'joined');
+      const branch = bar.locator(`[data-activity-role="${executionOf(target.label)}"]`);
+      await expect(branch).toContainText(target.label);
+      await expect(branch.getByRole('button', { name: /Join/ })).toHaveCount(0);
+      await expect(requestBox(page)).toHaveAccessibleDescription(msg('Composer.activeMessage'));
+      await shot(page, SCENE, 'investigating');
       // The panel closes again before the roles finish.
       await toggle.focus();
       await page.keyboard.press('Enter');
@@ -226,13 +151,13 @@ for (const reduced of [false, true]) {
       // The roles finish one at a time.
       for (const [index, branch] of BRANCHES.entries()) {
         const last = index === BRANCHES.length - 1;
-        await measure(page, SCENE, `${branch.node}-finishes`, async () => {
-          gates.get(branch.node)?.open();
-          await expect.poll(() => state(branch.node), { timeout: 30_000 }).toBe('succeeded');
+        await measure(page, SCENE, `${index + 1}-finishes`, async () => {
+          gates.get(branch.label)?.open();
+          await expect.poll(() => state(branch.label), { timeout: 30_000 }).toBe('succeeded');
           if (last)
             await expect.poll(() => projection().status, { timeout: 30_000 }).toBe('succeeded');
         });
-        await checkLabels(page, SCENE, `${branch.node} finished`);
+        await checkLabels(page, SCENE, `${branch.label} finished`);
       }
       await checkChrome(page, SCENE, 'end');
       await shot(page, SCENE, 'end');

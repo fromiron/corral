@@ -4,7 +4,9 @@ import type { Harness } from './harness.ts';
 
 /** Bulk fixtures write only to the harness's generated database, never lifting API limits. */
 export function seedWorkspace(corral: Harness, populate: (db: DatabaseSync) => void) {
-  const db = new DatabaseSync(join(corral.workspace, '.corral', 'corral.db'), { timeout: 5_000 });
+  const db = new DatabaseSync(join(corral.workspace, '.corral-state', 'corral.db'), {
+    timeout: 5_000,
+  });
   try {
     db.exec('BEGIN IMMEDIATE');
     populate(db);

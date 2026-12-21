@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { providerFailure } from '../src/ported/dsh/retry.ts';
 import {
-  LEGACY_PROTOCOL_VERSION,
-  PROTOCOL_VERSION,
+  CORE_PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkWorkerFrame,
   WorkerFrame,
 } from '../src/protocol.ts';
@@ -29,10 +29,10 @@ it('keeps a usage limit’s class and reset when its text is too long for the fr
     failure: { code: 'QUOTA', status: 429, resetAt: '2026-11-25T10:42:00.000Z' },
   });
   const frame = { type: 'settled', executionId: 'ex_1', outcome: 'failed', ...settled };
-  expect(
-    WorkerFrame.safeParse({ ...frame, protocolVersion: LEGACY_PROTOCOL_VERSION }).success,
-  ).toBe(true);
-  expect(SdkWorkerFrame.safeParse({ ...frame, protocolVersion: PROTOCOL_VERSION }).success).toBe(
+  expect(WorkerFrame.safeParse({ ...frame, protocolVersion: CORE_PROTOCOL_VERSION }).success).toBe(
     true,
   );
+  expect(
+    SdkWorkerFrame.safeParse({ ...frame, protocolVersion: SDK_PROTOCOL_VERSION }).success,
+  ).toBe(true);
 });

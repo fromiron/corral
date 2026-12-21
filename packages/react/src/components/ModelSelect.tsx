@@ -3,6 +3,7 @@ import {
   type AgentMark,
   type ModelOption,
   ModelPicker,
+  type ModelPickerProps,
   type ModelPickerReasoning,
 } from './index.ts';
 
@@ -54,6 +55,14 @@ export function profileChoices(
     const own = !connection && profile.modelId !== profile.profileId ? profile.profileId : '';
     const option: ModelOption = {
       id: profile.profileId,
+      ...(profile.provider
+        ? {
+            source: {
+              id: `pi:${profile.provider}`,
+              label: profile.providerName || profile.provider,
+            },
+          }
+        : {}),
       name:
         profile.modelName ??
         (profile.modelId && profile.providerName ? profile.modelId : profile.label),
@@ -79,7 +88,7 @@ export function profileChoices(
 }
 
 /**
- * A model chosen in a form (a team role, a meeting participant, a schedule): a field that opens
+ * A model chosen in a form (a meeting participant, a schedule): a field that opens
  * the searchable, grouped model list. A saved value that is no longer listed stays visible as a
  * choice that cannot be picked again.
  */
@@ -91,6 +100,7 @@ export function ModelSelect({
   onValueChange,
   disabled = false,
   reasoning,
+  catalog,
   missingLabel,
   placeholder,
   open,
@@ -105,6 +115,7 @@ export function ModelSelect({
   onValueChange: (value: string) => void;
   disabled?: boolean;
   reasoning?: ModelPickerReasoning | null;
+  catalog?: ModelPickerProps['catalog'];
   /** The note on a saved value that is not listed. */
   missingLabel?: string;
   /** The trigger's text while nothing is chosen. */
@@ -135,7 +146,8 @@ export function ModelSelect({
       trigger="field"
       footer={false}
       reasoning={reasoning ?? null}
-      closeOnSelect
+      closeOnSelect={!catalog}
+      {...(catalog ? { catalog } : {})}
       {...(open !== undefined ? { open } : {})}
       {...(onOpenChange ? { onOpenChange } : {})}
       {...(placeholder ? { placeholder } : {})}

@@ -5,8 +5,8 @@ import type {
   RunCommand,
   RunEvent,
 } from '@corral/contracts';
-import { collaborationCorral, FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
-import fc from 'fast-check';
+import { FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
+import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import type { AdmissionConfig } from '../src/index.ts';
 import {
@@ -20,16 +20,13 @@ import {
   waitForProjection,
 } from '../src/index.ts';
 import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 async function drain() {
   for (let i = 0; i < 100; i++) await Promise.resolve();
 }
 
-async function setup(
-  definition = linearCorral(['writer']),
-  cancelSettles = true,
-  admission?: AdmissionConfig,
-) {
+async function setup(definition = runRequest(), cancelSettles = true, admission?: AdmissionConfig) {
   const clock = new FakeClock();
   const hosts: AgentHost[] = [];
   const settles: ((result: AgentSettlement) => void)[] = [];
@@ -58,12 +55,7 @@ async function setup(
     policy: SPEC_HARD_CAPS,
   });
   const transport = new InProcessTransport(coordinator);
-  const start = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    definition,
-    mode: 'mock',
-  });
+  const start = coordinator.startRun({ ...definition, commandId: 'start' });
   if (!start.runId) throw new Error(JSON.stringify(start.receipt.error));
   const runId = start.runId;
   const events: RunEvent[] = [];
@@ -97,12 +89,12 @@ const observe = (host: AgentHost, id: string, outputTokens: number | null) =>
 
 describe('Coordinator model requests', () => {
   it('workers queued for a model slot pause and resume within the concurrency limit', async () => {
-    const definition = collaborationCorral();
+    const definition = investigationRequest();
     definition.limits = { ...definition.limits, maxModelConcurrency: 1 };
     const s = await setup(definition);
     await s.host().invokeTool({
       name: 'spawn_subagents',
-      args: { tasks: [1, 2].map((part) => ({ targetNodeId: 'helper', brief: `Part ${part}` })) },
+      args: { tasks: [1, 2].map((part) => ({ brief: `Part ${part}` })) },
     });
     await drain();
     const first = await s.host().prepareModelRequest();
@@ -133,12 +125,12 @@ describe('Coordinator model requests', () => {
   });
 
   it('cancelling a worker queued for a model slot rejects its request without consuming a slot', async () => {
-    const definition = collaborationCorral();
+    const definition = investigationRequest();
     definition.limits = { ...definition.limits, maxModelConcurrency: 1 };
     const s = await setup(definition);
     await s.host().invokeTool({
       name: 'spawn_subagents',
-      args: { tasks: [1, 2].map((part) => ({ targetNodeId: 'helper', brief: `Part ${part}` })) },
+      args: { tasks: [1, 2].map((part) => ({ brief: `Part ${part}` })) },
     });
     await drain();
     const children = Object.values(s.projection().executions).filter((e) => e.depth === 1);
@@ -209,7 +201,7 @@ describe('Coordinator model requests', () => {
   });
 
   it('the ten-second cleanup deadline fails unconfirmed termination without false confirmation', async () => {
-    const s = await setup(linearCorral(['writer']), false);
+    const s = await setup(runRequest(), false);
     await s.host().prepareModelRequest();
     s.send('cancel', { scope: { kind: 'run' }, reason: 'stop' }, 'cancel');
     s.clock.advance(9_999);
@@ -337,26 +329,23 @@ describe('Coordinator model requests', () => {
   });
 
   it('a paused question consumes only its remaining logical timeout after resume', async () => {
-    const definition = collaborationCorral();
+    const definition = investigationRequest();
     definition.limits = { ...definition.limits, questionTimeoutMs: 1_000 };
-    const researcher = definition.roles.find((role) => role.id === 'researcher');
-    if (!researcher) throw new Error('fixture researcher missing');
-    researcher.allowedCollaborationTools.push('ask');
-    definition.capabilityLinks.push({
-      id: 'research_question',
-      kind: 'question',
-      sourceNodeId: 'research',
-      targetNodeId: 'respond',
-    });
     const s = await setup(definition);
-    const question = s
-      .host()
-      .invokeTool({ name: 'ask', args: { targetNodeId: 'respond', body: 'Evidence?' } });
+    expect(
+      (
+        await s
+          .host()
+          .invokeTool({ name: 'spawn_subagents', args: { tasks: [{ brief: 'Check evidence' }] } })
+      ).ok,
+    ).toBe(true);
+    await drain();
+    const question = s.host(1).invokeTool({ name: 'ask', args: { body: 'Evidence?' } });
     await drain();
     s.clock.advance(400);
     s.send('pause', { scope: 'run' }, 'pause');
     const responderRequest = s
-      .host(1)
+      .host()
       .prepareModelRequest()
       .catch(() => null);
     await drain();
@@ -368,7 +357,7 @@ describe('Coordinator model requests', () => {
     const resumedDeadline = new Date(Date.parse(s.clock.nowIso()) + 600).toISOString();
     expect(Object.values(s.projection().questions)[0]?.deadline).toBe(resumedDeadline);
     expect(
-      s.projection().executions[s.projection().executionOrder[0] ?? '']?.waitingOn?.deadline,
+      s.projection().executions[s.projection().executionOrder[1] ?? '']?.waitingOn?.deadline,
     ).toBe(resumedDeadline);
     s.clock.advance(599);
     expect(Object.values(s.projection().questions)[0]?.status).toBe('open');
@@ -381,10 +370,10 @@ describe('Coordinator model requests', () => {
   });
 
   it('concurrent workers wait through one no-progress intervention instead of failing each other', async () => {
-    const s = await setup(collaborationCorral(), true, NO_PROGRESS_APPROVAL);
+    const s = await setup(investigationRequest(), true, NO_PROGRESS_APPROVAL);
     await s.host().invokeTool({
       name: 'spawn_subagents',
-      args: { tasks: [{ targetNodeId: 'helper', brief: 'Part' }] },
+      args: { tasks: [{ brief: 'Part' }] },
     });
     await drain();
     for (let turn = 0; turn < 6; turn++) {
@@ -588,12 +577,7 @@ describe('Coordinator model requests', () => {
           },
         },
       });
-      const start = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'injected',
-        definition: linearCorral(['writer']),
-        mode: 'mock',
-      });
+      const start = coordinator.startRun(runRequest({ commandId: 'injected' }));
       if (!start.runId) throw new Error('run did not start');
       await drain();
       const request = await host.prepareModelRequest();

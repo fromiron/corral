@@ -45,7 +45,7 @@ export const SkillEvaluationCase = z.strictObject({
   activationPassed: z.boolean().nullable(),
   output: z.string().max(4096).nullable(),
   outputTruncated: z.boolean(),
-  definitionHash: ContentHash.nullable(),
+  specHash: ContentHash.nullable(),
   harnessHashes: z.array(ContentHash),
   modelHashes: z.array(ContentHash),
   modelCalls: z.int().min(0),

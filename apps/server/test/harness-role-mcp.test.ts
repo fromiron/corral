@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HarnessProfile, RegisteredMcpServer } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock, linearCorral } from '@corral/testkit';
+import { agentConfig, FakeClock } from '@corral/testkit';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import {
   docsEcho,
@@ -33,7 +33,7 @@ const profile: HarnessProfile = {
   name: 'External tools',
   policy: 'trusted-native',
   resources: [],
-  allowedTools: ['submit_result', ...inheritedMcpNames],
+  allowedTools: ['read_artifact', ...inheritedMcpNames],
   mcpServerIds: ['docs', 'other'],
   startupCommands: [],
 };
@@ -61,16 +61,14 @@ it.each(roleMcpCases)('$title', (row) => {
       lspServers: [],
       mcpServers: servers.map((s) => (s.id === 'docs' ? { ...s, enabled: false } : s)),
     });
-  const definition = linearCorral(['researcher']);
-  const [role] = definition.roles;
-  if (!role) throw new Error('fixture requires a role');
-  if (row.binding !== 'none') role.harness = row.binding === 'strict' ? strict : native;
-  if (row.picks) role.mcpTools = row.picks;
-  const result = service.preview(role, project);
-  const resolve = () => service.resolve(role.harness, definition, role.id);
+  const agent = agentConfig();
+  if (row.binding !== 'none') agent.harness = row.binding === 'strict' ? strict : native;
+  if (row.picks) agent.mcpTools = row.picks;
+  const result = service.preview({ ...agent, purpose: 'main' }, project);
+  const resolve = () => service.resolve(agent.harness, agent);
   if (row.problem) {
     const mcpProblem = {
-      roleId: role.id,
+      purpose: 'main',
       tools: row.picks?.map((ref) => ({ ...ref, reason: row.problem })),
     };
     expect(result).toEqual({ snapshot: null, problem: null, mcpProblem });
@@ -84,73 +82,74 @@ it.each(roleMcpCases)('$title', (row) => {
     expect(service.store.listProfiles()).toHaveLength(2);
     return;
   }
-  expect(result.snapshot?.allowedTools).toEqual(['submit_result', ...row.offered]);
+  expect(result.snapshot?.allowedTools).toEqual(['read_artifact', ...row.offered]);
   expect(result.snapshot?.projectTools?.mcpServerIds ?? []).toEqual(row.servers);
   if (!row.picks) expect(result).toEqual(service.preview(native, project));
 });
 
-it('pins different roles independently, and upper layers can remove but not add a picked tool', () => {
-  const definition = linearCorral(['researcher', 'writer']);
-  const [researcher, writer] = definition.roles;
-  if (!researcher || !writer) throw new Error('fixture requires both roles');
-  researcher.harness = writer.harness = native;
-  researcher.mcpTools = [docsEcho];
-  writer.mcpTools = [docsEdit];
-  const before = service.resolve(native, definition, researcher.id);
-  const other = service.resolve(native, definition, writer.id);
+it('pins separate requests independently, and upper layers can remove but not add a picked tool', () => {
+  const readRequest = agentConfig({ harness: native, mcpTools: [docsEcho] });
+  const editRequest = agentConfig({ harness: native, mcpTools: [docsEdit] });
+  const before = service.resolve(native, readRequest);
+  const other = service.resolve(native, editRequest);
   if (!before || !other) throw new Error('both snapshots must be pinned');
-  expect(before.allowedTools).toEqual(['submit_result', docsEcho.name]);
-  expect(other.allowedTools).toEqual(['submit_result', docsEdit.name]);
+  expect(before.allowedTools).toEqual(['read_artifact', docsEcho.name]);
+  expect(other.allowedTools).toEqual(['read_artifact', docsEdit.name]);
   expect(before.snapshotHash).not.toBe(other.snapshotHash);
   const narrowed = { profileId: 'narrow', revision: 1 };
   service.saveProfile(narrowed.profileId, 0, {
     ...profile,
-    allowedTools: ['submit_result', docsEcho.name],
+    allowedTools: ['read_artifact', docsEcho.name],
     mcpServerIds: ['docs'],
   });
   service.setDefault('project', project, 0, narrowed);
   const result = service.preview(
-    { id: 'combined', harness: native, mcpTools: [docsEcho, docsEdit, otherSearch] },
+    { purpose: 'main' as const, harness: native, mcpTools: [docsEcho, docsEdit, otherSearch] },
     project,
   );
   expect(result).toEqual({
     snapshot: null,
     problem: null,
     mcpProblem: {
-      roleId: 'combined',
+      purpose: 'main',
       tools: [
         { ...docsEdit, reason: 'tool_not_allowed' },
         { ...otherSearch, reason: 'server_not_selected' },
       ],
     },
   });
-  const explicit = service.preview(researcher, project).snapshot;
+  const explicit = service.preview({ ...readRequest, purpose: 'main' }, project).snapshot;
   expect(explicit?.allowedTools).toEqual(before.allowedTools);
   expect(explicit?.snapshotHash).toBe(service.preview(native, project).snapshot.snapshotHash);
 });
 
 it('empty picks and selected skills use the skills base; nonempty picks never inherit a native policy', () => {
   service.setDefault('project', project, 0, native);
-  const role = { id: 'uses_skills', skills: [], mcpTools: [] };
-  expect(service.preview(role, project).snapshot?.policy).toBe('strict');
-  expect(service.preview({ ...role, mcpTools: [docsEcho] }, project)).toEqual({
+  const agent = { purpose: 'main' as const, skills: [], mcpTools: [] };
+  expect(service.preview(agent, project).snapshot?.policy).toBe('strict');
+  expect(service.preview({ ...agent, mcpTools: [docsEcho] }, project)).toEqual({
     snapshot: null,
     problem: null,
-    mcpProblem: { roleId: role.id, tools: [{ ...docsEcho, reason: 'execution_policy_required' }] },
+    mcpProblem: { purpose: 'main', tools: [{ ...docsEcho, reason: 'execution_policy_required' }] },
   });
 });
 
 it('reports both a missing skill and the tools a strict default prevents', () => {
   service.setDefault('project', project, 0, strict);
   const missing = { resourceHash: '0'.repeat(64), entry: 'SKILL.md' };
-  const role = { id: 'combined', harness: native, skills: [missing], mcpTools: [docsEcho] };
-  expect(service.preview(role, project)).toEqual({
+  const agent = {
+    purpose: 'main' as const,
+    harness: native,
+    skills: [missing],
+    mcpTools: [docsEcho],
+  };
+  expect(service.preview(agent, project)).toEqual({
     snapshot: null,
     problem: {
-      roleId: role.id,
+      purpose: 'main',
       reason: 'unusable_skills',
       entries: [{ ...missing, reason: 'missing' }],
     },
-    mcpProblem: { roleId: role.id, tools: [{ ...docsEcho, reason: 'execution_policy_required' }] },
+    mcpProblem: { purpose: 'main', tools: [{ ...docsEcho, reason: 'execution_policy_required' }] },
   });
 });

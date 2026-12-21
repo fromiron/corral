@@ -18,13 +18,14 @@ import { join } from 'node:path';
 import { HarnessApi, RestCorralRepository, TerminalsApi, WorkspacesApi } from '@corral/client';
 import {
   type AgentHost,
+  type AgentStartInput,
   type ReportClaimsArgs,
   type VerificationOwner,
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
 import { usageTotals } from '@corral/core';
-import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
+import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -66,7 +67,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
     writeFileSync(join(original, path), contents);
   git('add', '.');
   git('commit', '-qm', 'base');
-  let during: (host: AgentHost) => Promise<unknown> | void = () => {};
+  let during: (host: AgentHost, input: AgentStartInput) => Promise<unknown> | void = () => {};
   const clock = new FakeClock(stamp);
   const server = await startCorralServer({
     workspace,
@@ -89,7 +90,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
       script: async (_input, host) => {
         const permit = await host.prepareModelRequest();
         await host.modelRequestDispatched?.(permit.modelCallId);
-        await during(host);
+        await during(host, _input);
         await host.observe({
           kind: 'model_completed',
           modelCallId: permit.modelCallId,
@@ -100,7 +101,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
       },
     }),
   });
-  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+  const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
   cleanups.push(async () => {
     db.close();
     await server.close();
@@ -142,14 +143,13 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
   let serial = 0;
   const start = (action: typeof during = () => {}, forSession = sessionId) => {
     during = action;
-    return post(`${api}/runs/auto`, {
+    return post(`${api}/runs`, {
       schemaVersion: '0.1',
       commandId: `cmd_result_${++serial}`,
       sessionId: forSession,
       brief: `private request ${serial}`,
       choice: { modelProfile: 'model-a' },
       mode: 'mock',
-      team: 'none',
       permissionMode: 'auto',
     });
   };
@@ -241,6 +241,9 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
     api,
     start,
     finishRun,
+    duringRun: (fn: typeof during) => {
+      during = fn;
+    },
     command,
     count,
     bundle: (run: string) => get(`/runs/${run}/result-bundle`),
@@ -337,7 +340,7 @@ function seedPair(s: Fixture, id: string, from: string, to: string) {
       'INSERT INTO proof_captures(session_id,scenario_id,scenario_revision,block_json) VALUES(?,?,1,?)',
     )
     .run(s.sessionId, 'page', JSON.stringify(block));
-  const dir = join(s.workspace, '.corral', 'proof-brief', 'images', hash(s.sessionId));
+  const dir = join(s.workspace, '.corral-state', 'proof-brief', 'images', hash(s.sessionId));
   mkdirSync(dir, { recursive: true });
   for (const img of [pair.base, pair.head]) {
     s.db
@@ -399,10 +402,8 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   assert(later.from && later.to);
   const firstSnapshot = s.server.coordinator.getRunSnapshot(first);
   assert(firstSnapshot);
-  expect(firstSnapshot.definition.input.criteria).toEqual(['First criterion']);
-  expect(s.server.coordinator.getRunSnapshot(second)?.definition.input.criteria).toEqual([
-    'Second criterion',
-  ]);
+  expect(firstSnapshot.input.criteria).toEqual(['First criterion']);
+  expect(s.server.coordinator.getRunSnapshot(second)?.input.criteria).toEqual(['Second criterion']);
   const version = firstSnapshot.criteriaVersionId;
   expect(scope.to).not.toBe(scope.from);
   expect(later.to).not.toBe(scope.to);
@@ -645,7 +646,6 @@ it('keeps finished review evidence in the result while the approved conversation
         state: 'pending',
       },
     ],
-    recipeStopReason: null,
     sessionReview: {
       check: { verificationId: 'failed_check', name: 'Unit', tree, state: 'failed' },
       integration: { integrationId: 'partial_apply', state: 'partial' },
@@ -661,26 +661,6 @@ it('keeps finished review evidence in the result while the approved conversation
   expect(s.db.prepare('SELECT needs FROM pull_request_watches WHERE session_id=?').get(id)).toEqual(
     { needs: 'remarks' },
   );
-});
-
-it('keeps a terminal recipe stop reason on its own finished Run after another Run starts', async () => {
-  const s = await setup(false);
-  const stopped = await s.finishRun();
-  s.db
-    .prepare(`UPDATE runs SET status='failed',
-    projection_json=json_set(projection_json,'$.status','failed','$.statusReason','review_recipe:attempt_limit')
-    WHERE id=?`)
-    .run(stopped);
-  expect.soft((await s.ws.inbox('default')).map((i) => i.kind)).toEqual([]);
-  expect
-    .soft(await (await s.bundle(stopped)).json())
-    .toMatchObject({ status: 'failed', recipeStopReason: 'attempt_limit' });
-  const next = await s.finishRun();
-  expect(await (await s.bundle(stopped)).json()).toMatchObject({
-    recipeStopReason: 'attempt_limit',
-    sessionReview: null,
-  });
-  expect(await (await s.bundle(next)).json()).toMatchObject({ recipeStopReason: null });
 });
 
 it('feeds both badges the union of project rows, including uncertain outcomes after the Run ended and no queued request', async () => {
@@ -726,9 +706,9 @@ it('feeds both badges the union of project rows, including uncertain outcomes af
   s.db.prepare('UPDATE work_sessions SET auto_start=0 WHERE id=?').run(sid);
   for (const status of ['paused', 'awaiting_user', 'pausing', 'failed']) {
     s.db
-      .prepare(`INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
-      SELECT ?,corral_id,definition_hash,snapshot_json,?,0,projection_json,?,?,? FROM runs WHERE id=?`)
-      .run(status, status, at, project.project.projectId, sid, ended);
+      .prepare(`INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
+      SELECT ?,?,spec_hash,snapshot_json,?,0,projection_json,?,?,? FROM runs WHERE id=?`)
+      .run(status, 'request_' + status, status, at, project.project.projectId, sid, ended);
   }
   s.db
     .prepare(`INSERT INTO review_decisions
@@ -1266,7 +1246,7 @@ it('returns a cancelled Run with its recorded change and never approves it by re
   const { runId } = await started.json();
   try {
     await atEdit.wait();
-    const cancel = await s.post(`${s.api}/runs/auto/cmd_result_1/cancel`, {
+    const cancel = await s.post(`${s.api}/runs/cmd_result_1/cancel`, {
       sessionId: s.sessionId,
       cancelCommandId: 'cancel_first',
     });
@@ -1447,14 +1427,13 @@ it('shows an unapplied dependency inherited from a parent with the parent Run in
   });
   expect(opened.status).toBe(201);
   const { sessionId } = await opened.json();
-  const child = await s.post(s.api + '/runs/auto', {
+  const child = await s.post(s.api + '/runs', {
     schemaVersion: '0.1',
     commandId: 'child_run',
     sessionId,
     brief: 'Read the inherited file',
     choice: { modelProfile: 'model-a' },
     mode: 'mock',
-    team: 'none',
     permissionMode: 'auto',
   });
   expect(child.status).toBe(201);
@@ -1879,7 +1858,7 @@ it('moves a claim from pending to backed when its same-command background check 
   });
 });
 
-it('does not expose private relative paths, criteria, advice or filesystem errors in the real public export', async () => {
+it('does not expose private relative paths, criteria or filesystem errors in the real public export', async () => {
   const s = await setup();
   const current = await s.repo.getSession(s.sessionId);
   assert(current);
@@ -1897,24 +1876,6 @@ it('does not expose private relative paths, criteria, advice or filesystem error
   });
   const evidence = await (await s.call(`${s.api}/runs/${id}/evidence`)).json();
   expect(evidence.reads).toMatchObject([{ path: 'PRIVATE_FILENAME.txt' }]);
-  const projection = s.server.coordinator.getSnapshot(id).projection;
-  const execution = projection.executionOrder[0];
-  assert(execution);
-  const note = {
-    adviceId: 'advice_private',
-    observerExecutionId: execution,
-    targetExecutionId: execution,
-    severity: 'concern',
-    delivery: 'preserve',
-    directiveId: null,
-    note: 'PRIVATE_ADVICE',
-    acceptedSeq: 1,
-  };
-  s.db
-    .prepare(
-      "UPDATE runs SET projection_json=json_set(projection_json,'$.advice',json(?)) WHERE id=?",
-    )
-    .run(JSON.stringify({ advice_private: note }), id);
   const bundle = await (await s.bundle(id)).json();
   expect(bundle.observation).toMatchObject({
     modelRequests: { level: 'unobserved' },
@@ -1922,14 +1883,6 @@ it('does not expose private relative paths, criteria, advice or filesystem error
   });
   expect(bundle.retention).toEqual({ tierB: 'kept', releasedAt: null });
   expect(bundle.criteria.rows[0].text).toBe('PRIVATE_CRITERION');
-  expect(bundle.advice).toMatchObject([
-    { adviceId: 'advice_private', targetExecutionId: execution, personRead: false },
-  ]);
-  expect(s.db.prepare('SELECT 1 FROM execution_views WHERE run_id=?').get(id)).toBeUndefined();
-  await s.post(s.api + '/runs/' + id + '/executions/' + execution + '/opened', {});
-  expect(await (await s.bundle(id)).json()).toMatchObject({
-    advice: [{ adviceId: 'advice_private', personRead: true }],
-  });
 
   io.beforeMutation = async () => {
     throw new Error('PRIVATE_WRITE_ERROR');
@@ -1942,13 +1895,7 @@ it('does not expose private relative paths, criteria, advice or filesystem error
   const archive = await s.post(s.api + '/runs/' + id + '/export', {});
   expect(archive.status).toBe(200);
   const exported = await archive.text();
-  for (const secret of [
-    'PRIVATE_FILENAME',
-    'PRIVATE_CRITERION',
-    'PRIVATE_ADVICE',
-    'PRIVATE_WRITE_ERROR',
-    s.root,
-  ])
+  for (const secret of ['PRIVATE_FILENAME', 'PRIVATE_CRITERION', 'PRIVATE_WRITE_ERROR', s.root])
     expect(exported).not.toContain(secret);
 });
 
@@ -1975,9 +1922,6 @@ it.each(['consent', 'unknown_write'] as const)(
     s.db.exec(
       'DROP TRIGGER ' + (stop === 'consent' ? 'fixture_stop_before' : 'fixture_stop_after'),
     );
-    const schema = MIGRATIONS.findIndex((m) => m.name === '0074_run_results');
-    expect(schema).toBeGreaterThan(0);
-    s.db.pragma('user_version=' + schema);
     const call = await s.reopen();
     const res = await call('/integrations/' + cmd.operationId);
     expect(res.status).toBe(200);
@@ -2101,7 +2045,7 @@ it('captures the end while the writer still owns its copy before the next queued
       intent: 'queue',
       state: 'queued',
       text: 'Next',
-      start: { mode: 'mock', team: 'none', choice: { modelProfile: 'model-a' } },
+      start: { mode: 'mock', choice: { modelProfile: 'model-a' } },
     });
     assert(entry.ok);
     finish.open();
@@ -2229,31 +2173,49 @@ it('ties the verdict to both the visible candidate and its final criteria versio
   const run = await s.finishRun();
   const snapshot = s.server.coordinator.getRunSnapshot(run);
   assert(snapshot);
-  const review = (candidate: string, version: string, verdict: string, id: string) => ({
-    targetVersionId: candidate,
+  const review = (
+    candidate: string,
+    version: string,
+    verdict: 'pass' | 'revise' | 'inconclusive',
+    id: string,
+    runId = run,
+  ) => ({
+    attemptId: id,
+    modelProfile: 'model-a',
+    status: 'submitted',
+    target: { runId, artifactVersionId: candidate },
     criteriaVersionId: version,
-    verdict,
-    reviewVersionId: id,
-    issues: [],
+    submission: {
+      attemptId: id,
+      criteriaVersionId: version,
+      artifactVersionId: candidate,
+      verdict,
+      summary: 'Checked.',
+      findings:
+        verdict === 'revise' ? [{ criterion: 1, issue: 'Update', evidenceRefs: [candidate] }] : [],
+      evidenceRefs: [candidate],
+    },
   });
   s.db
     .prepare(
-      "UPDATE runs SET projection_json=json_set(projection_json,'$.output',json(?),'$.reviews',json(?)) WHERE id=?",
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.output',json(?)) WHERE id=?",
     )
-    .run(
-      JSON.stringify({ nodeId: 'output', artifactVersionIds: ['candidate_a'] }),
-      JSON.stringify({
-        review_a: review('candidate_a', snapshot.criteriaVersionId, 'pass', 'review_a'),
-        other_candidate: review(
-          'candidate_b',
-          snapshot.criteriaVersionId,
-          'revise',
-          'other_candidate',
-        ),
-        other_version: review('candidate_a', 'criteria_old', 'inconclusive', 'other_version'),
-      }),
-      run,
-    );
+    .run(JSON.stringify({ artifactVersionIds: ['candidate_a'] }), run);
+  const reviews = [
+    review('candidate_a', snapshot.criteriaVersionId, 'pass', 'review_a'),
+    review('candidate_b', snapshot.criteriaVersionId, 'revise', 'other_candidate'),
+    review('candidate_a', 'criteria_old', 'inconclusive', 'other_version'),
+    review('candidate_a', snapshot.criteriaVersionId, 'revise', 'another_run', 'unrelated'),
+    {
+      ...review('candidate_a', snapshot.criteriaVersionId, 'revise', 'after_stop'),
+      status: 'cancelled',
+    },
+  ];
+  s.db
+    .prepare(
+      "UPDATE work_requests SET record_json=json_set(record_json,'$.reviews',json(?)) WHERE request_id=?",
+    )
+    .run(JSON.stringify(reviews), snapshot.requestId);
   expect((await (await s.bundle(run)).json()).criteria).toMatchObject({
     candidateVersionId: 'candidate_a',
     versionId: snapshot.criteriaVersionId,
@@ -2584,6 +2546,8 @@ it('reads prior pinned trees and unchanged named end files within one private re
   const a = await s.finishRun({ 'one.txt': 'first accepted' });
   const b = await s.finishRun({
     'two.txt': 'second',
+    'reviewable.txt': 'text\n'.repeat(9000),
+    'too-large.txt': 'text\n'.repeat(13500),
     'private.key': 'SECRET_KEY',
     '.env': 'PASSWORD_PRIVATE',
     'unicode.txt': '한글'.repeat(100),
@@ -2602,6 +2566,11 @@ it('reads prior pinned trees and unchanged named end files within one private re
   const future = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: later });
   assert(future.endTree);
   const args = { observationId: end.observationId, maxFiles: 32, maxBytes: 32768 };
+  const load = (path: string, maxBytes: number) =>
+    s.evidence.readPinnedChanges({ ...args, paths: [path], maxBytes });
+  expect((await load('reviewable.txt', 32768)).status).toBe('truncated');
+  expect((await load('reviewable.txt', 65536)).status).toBe('complete');
+  expect((await load('too-large.txt', 100000)).status).toBe('truncated');
   const named = await s.evidence.readPinnedChanges({ ...args, paths: ['one.txt', 'two.txt'] });
   expect(named.status).toBe('complete');
   expect(named.files).toMatchObject([
@@ -2655,7 +2624,7 @@ it('reads prior pinned trees and unchanged named end files within one private re
   expect(stale).not.toHaveBeenCalled();
 });
 
-it('qualifies only the settled check of the admitted copy and attempt even when an isolated arm and a manual check have the same tree', async () => {
+it('qualifies only the settled check of the admitted copy and attempt even when another session and a manual check have the same tree', async () => {
   const s = await evidenceFixture();
   const run = await s.finishRun();
   const end = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: run });
@@ -2663,12 +2632,11 @@ it('qualifies only the settled check of the admitted copy and attempt even when 
   const projection = s.server.coordinator.getSnapshot(run).projection;
   const exec = projection.executions[projection.executionOrder[0]!]!;
   const scope = { kind: 'session_paddock', sessionId: s.sessionId };
-  for (const kind of ['owned', 'arm', 'attempt', 'unsettled', 'generation', 'manual']) {
+  for (const kind of ['owned', 'session', 'attempt', 'unsettled', 'generation', 'manual']) {
     const id = 'check_' + kind,
       executionId = 'exec_' + kind,
       effectId = 'effect_' + kind;
-    const arm = { kind: 'run_arm_paddock', runId: run, splitActivationId: 'split_a', armIndex: 1 };
-    const workspace = kind === 'arm' ? arm : scope;
+    const workspace = kind === 'session' ? { ...scope, sessionId: 'another_session' } : scope;
     seedCheck(
       s,
       id,
@@ -3173,7 +3141,9 @@ it('accepts sign-in data only on the host and checks project, lease, selection, 
   expect((await s.ws.proofBrief(s.sessionId)).authProfiles ?? []).toEqual([]);
   expect(s.count('proof_captures')).toBe(0);
   expect(
-    readFileSync(join(s.workspace, '.corral', 'corral.db')).includes('synthetic-session-marker'),
+    readFileSync(join(s.workspace, '.corral-state', 'corral.db')).includes(
+      'synthetic-session-marker',
+    ),
   ).toBe(false);
 });
 
@@ -3209,7 +3179,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
         existsSync(
           join(
             s.workspace,
-            '.corral',
+            '.corral-state',
             'proof-brief',
             'images',
             hash(s.sessionId),
@@ -3263,3 +3233,256 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
     }
   },
 );
+
+async function requiredRun(
+  s: Fixture,
+  checkIds: string[],
+  options: { userApproval?: boolean; maxContinuations?: number } = {},
+  until: 'checking' | 'succeeded' = 'succeeded',
+) {
+  const body = {
+    schemaVersion: '0.1',
+    commandId: 'with_conditions',
+    sessionId: s.sessionId,
+    brief: 'Propose a fix.',
+    mode: 'mock',
+    permissionMode: 'auto',
+    choice: { modelProfile: 'model-a' },
+    checkIds,
+    ...options,
+  };
+  const prepared = await (await s.post(s.api + '/runs/prepare', body)).json();
+  expect(prepared).toMatchObject({ ready: true });
+  const response = await s.post(s.api + '/runs', body);
+  const started = (await response.json()) as { requestId: string; runId: string };
+  expect(started).toMatchObject({ runId: expect.any(String), requestId: expect.any(String) });
+  const read = () => s.server.coordinator.getWorkRequest(started.requestId)!;
+  await vi.waitFor(
+    () =>
+      until === 'checking'
+        ? expect(read().phase).toBe('checking')
+        : expect(s.server.coordinator.getSnapshot(started.runId).projection.status).toBe(
+            'succeeded',
+          ),
+    { timeout: 8000 },
+  );
+  return { read, ...started };
+}
+
+it('refuses to adopt an edited tree and keeps the saved output and file review independent', async () => {
+  const s = await setup();
+  const { read, requestId, runId } = await requiredRun(s, [], { userApproval: true });
+  const { target, revision, approval } = read();
+  expect(target?.tree).toMatch(/^[a-f0-9]+$/);
+  writeFileSync(join(s.copy, 'other.txt'), 'changed after completion');
+  const command = {
+    commandId: 'decision',
+    requestId,
+    runId,
+    target,
+    revision,
+    attemptId: approval!.attemptId,
+    action: 'adopt',
+  };
+  const result = await s.post(s.api + '/work-requests/' + requestId + '/commands', command);
+  expect(await result.json()).toMatchObject({
+    status: 'rejected',
+    error: { code: 'APPROVAL_STALE' },
+  });
+  expect(read()).toMatchObject({ phase: 'unverified', reason: 'target_changed', target });
+  expect(s.count('review_decisions')).toBe(0);
+  expect(s.count('integrations')).toBe(0);
+});
+
+async function registerChecks(s: Fixture, cases: Record<string, string>, trusted = true) {
+  for (const [id, content] of Object.entries(cases))
+    writeFileSync(join(s.copy, id + '.cjs'), content);
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    {
+      checks: Object.keys(cases).map((id) => ({
+        id,
+        name: ('Check ' + id).slice(0, 80),
+        argv: [process.execPath, id + '.cjs'],
+        timeoutMs: 5000,
+      })),
+      lspServers: [],
+      previewServices: [],
+      visualScenarios: [],
+    },
+  );
+  if (trusted) {
+    const config = await (await s.get('/shared-config')).json();
+    expect(config.diskHash).toBeTruthy();
+    const accepted = await s.post(s.base + '/shared-config/trust', {
+      expectedHash: config.diskHash,
+    });
+    expect(accepted.ok).toBe(true);
+  }
+}
+
+it('runs a required check on the host without a second model and links its verified result', async () => {
+  const s = await setup();
+  await registerChecks(s, { test: "console.log('checked')" });
+  const { read, runId } = await requiredRun(s, ['test']);
+  await vi.waitFor(() => expect(read()).toMatchObject({ phase: 'completed' }));
+  const result = await (await s.bundle(runId)).json();
+  expect(result.checks).toMatchObject([
+    { commandId: 'test', verdict: 'pass', qualifiesForRunEnd: true },
+  ]);
+  const projection = s.server.coordinator.getSnapshot(runId).projection;
+  expect(Object.values(projection.executions).map((e) => e.purpose)).toEqual(['main', 'check']);
+  expect(read().checks).toMatchObject([
+    { runId, commandId: 'test', verificationId: result.checks[0].verificationId, verdict: 'pass' },
+  ]);
+});
+
+it('collects both failing checks before asking for one revision and never asks for adoption', async () => {
+  const s = await setup();
+  await registerChecks(s, { unit: 'process.exit(1)', integration: 'process.exit(1)' });
+  const { read } = await requiredRun(s, ['unit', 'integration'], {
+    userApproval: true,
+    maxContinuations: 1,
+  });
+  await vi.waitFor(
+    () => expect(['unverified', 'failed', 'completed', 'needs_revision']).toContain(read().phase),
+    { timeout: 12000 },
+  );
+  expect(read(), JSON.stringify([read().reason, read().checks])).toMatchObject({
+    phase: 'needs_revision',
+    round: 2,
+    remainingContinuations: 0,
+  });
+  expect(read().checks?.map((c) => [c.commandId, c.verdict])).toEqual([
+    ['unit', 'fail'],
+    ['integration', 'fail'],
+    ['unit', 'fail'],
+    ['integration', 'fail'],
+  ]);
+  expect(read().approval).toBeUndefined();
+  expect(s.server.coordinator.listRuns()).toHaveLength(2);
+}, 20000);
+
+it('prechecks the exact registered command and working copy without giving it trust or starting a run', async () => {
+  const s = await setup();
+  await registerChecks(s, { test: "console.log('do not execute')" }, false);
+  const request = {
+    schemaVersion: '0.1',
+    commandId: 'untrusted',
+    sessionId: s.sessionId,
+    mode: 'mock',
+    brief: 'Check the file.',
+    choice: { modelProfile: 'model-a' },
+    checkIds: ['test'],
+  };
+  const preview = await (await s.post(s.api + '/runs/prepare', request)).json();
+  expect(preview).toMatchObject({
+    ready: false,
+    problems: [{ field: 'checkIds', code: 'REPOSITORY_TRUST_REQUIRED' }],
+  });
+  const start = await (await s.post(s.api + '/runs', request)).json();
+  expect(start.receipt.error).toMatchObject({ code: preview.problems[0].code });
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+  expect(s.count('verifications')).toBe(0);
+});
+
+it('checks the corrected tree in a second run and preserves the first failing verification', async () => {
+  const s = await setup();
+  await registerChecks(s, {
+    test: `if (require('node:fs').readFileSync('base.txt','utf8') !== 'fixed') {
+      console.log('x'.repeat(5010));
+      console.error('Expected: fixed, received: initial', process.cwd(), 'Authorization: Bearer xyzFakeBearer1234');
+      process.exit(1)
+    }`,
+  });
+  let count = 0;
+  let revision = '';
+  s.duringRun((_, input) => {
+    if (++count === 2) {
+      revision = input.inputs.find((x) => x.name === 'Revision request')?.text ?? '';
+      writeFileSync(join(s.copy, 'base.txt'), 'fixed');
+    }
+  });
+  const { read, runId } = await requiredRun(s, ['test'], { maxContinuations: 2 });
+  await vi.waitFor(() => expect(read().phase).toBe('completed'), { timeout: 9000 });
+  expect(read()).toMatchObject({
+    round: 2,
+    remainingContinuations: 1,
+    checks: [
+      { runId, verdict: 'fail' },
+      { runId: read().currentRunId, verdict: 'pass' },
+    ],
+  });
+  expect.soft(revision).toContain('Expected: fixed, received: initial');
+  expect(revision).not.toContain('xyzFakeBearer1234');
+  expect(revision).not.toContain(s.copy);
+  expect(revision.length).toBeLessThan(4500);
+  expect(JSON.stringify(read())).not.toContain('Expected: fixed, received: initial');
+  expect(read().checks?.map((x) => x.name)).toEqual(['Check test', 'Check test']);
+  expect(read().checks![0]!.tree).not.toBe(read().checks![1]!.tree);
+  const first = await (await s.bundle(runId)).json();
+  expect(first.checks).toMatchObject([{ qualifiesForRunEnd: true, verdict: 'fail' }]);
+}, 15000);
+
+it('stops when registered input trust changes during the main execution and explains the missing check', async () => {
+  const s = await setup();
+  const id = 'check_' + 'x'.repeat(114);
+  await registerChecks(s, { [id]: "console.log('safe')" });
+  s.duringRun(() => writeFileSync(join(s.copy, id + '.cjs'), "console.log('other')"));
+  const { read } = await requiredRun(s, [id], { maxContinuations: 1 });
+  expect(read()).toMatchObject({
+    phase: 'unverified',
+    reason: 'REPOSITORY_TRUST_REQUIRED',
+    checks: [
+      { commandId: id, reason: 'REPOSITORY_TRUST_REQUIRED', executionId: expect.any(String) },
+    ],
+    remainingContinuations: 1,
+  });
+  expect(s.count('verifications')).toBe(0);
+});
+
+it('cancels a running host check without starting a revision, second check or adoption', async () => {
+  const s = await setup();
+  await registerChecks(s, {
+    slow: 'setTimeout(()=>process.exit(1),4500)',
+    second: 'process.exit(0)',
+  });
+  const { read, runId } = await requiredRun(
+    s,
+    ['slow', 'second'],
+    { maxContinuations: 2, userApproval: true },
+    'checking',
+  );
+  const coordinator = s.server.coordinator;
+  const p = () => coordinator.getSnapshot(runId).projection;
+  await vi.waitFor(
+    () =>
+      expect(
+        Object.values(p().toolCalls).some(
+          (call) => call.name === 'run_check' && call.phase === 'running',
+        ),
+      ).toBe(true),
+    { timeout: 3000 },
+  );
+  const receipt = coordinator.submit({
+    schemaVersion: '0.1',
+    commandId: 'stop_check',
+    type: 'cancel',
+    runId,
+    expectedControlRevision: p().controlRevision,
+    payload: { scope: { kind: 'run' }, reason: 'user' },
+  });
+  expect(receipt.status).not.toBe('rejected');
+  await vi.waitFor(() => expect(read().phase).toBe('cancelled'), { timeout: 5000 });
+  expect(p().status).toBe('cancelled');
+  expect(read().round).toBe(1);
+  expect(read().approval).toBeUndefined();
+  expect(
+    Object.values(p().executions).filter((execution) => execution.purpose === 'check'),
+  ).toHaveLength(1);
+  const bundle = await (await s.bundle(runId)).json();
+  expect(
+    bundle.checks.some((check: { qualifiesForRunEnd: boolean }) => check.qualifiesForRunEnd),
+  ).toBe(false);
+}, 15000);

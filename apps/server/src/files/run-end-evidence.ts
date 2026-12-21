@@ -7,16 +7,17 @@ import {
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
   VerificationReport,
+  type WorkCheck,
   type WorkspaceRef,
   type WorkspaceTarget,
 } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type Db, directCheckpointDirectory } from '@corral/storage-sqlite';
 import { proofLabel } from '../proof-brief/extra-block.ts';
 import { observedFilePath } from './direct-checkpoints.ts';
 import { gitText } from './git.ts';
 import { digest, treeEnv, treeFiles } from './integration-files.ts';
-import type { JoinPath } from './join-apply.ts';
+import type { RestorePath } from './restore-paths.ts';
 import type { WorkspaceService } from './service.ts';
 import { readGitBlob } from './user-git.ts';
 
@@ -55,7 +56,7 @@ export async function retainedRunStart(db: Db, row: RunEvidenceRow, root: string
 
 export type DirectPaths = {
   incomplete: boolean;
-  files: JoinPath[];
+  files: RestorePath[];
   restorePointUnavailable?: RestorePointUnavailable;
 };
 export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths {
@@ -74,14 +75,14 @@ export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths
     LEFT JOIN file_checkpoints p ON p.id=json_extract(c.owner_json,'$.directCheckpointId')
     WHERE c.session_id=? AND c.run_id=? ORDER BY c.rowid`)
     .all(row.session_id, row.run_id);
-  const paths = new Map<string, JoinPath>(),
+  const paths = new Map<string, RestorePath>(),
     gaps = new Set<string>();
   const unavailable = commands.find((c) => c.unavailable)?.unavailable;
   if (unavailable) return { incomplete: true, files: [], restorePointUnavailable: unavailable };
   for (const c of commands) {
     if (!c.changes || !c.confirmed || c.identity !== row.original_id)
       return { incomplete: true, files: [] };
-    for (const entry of JSON.parse(c.changes) as JoinPath[]) {
+    for (const entry of JSON.parse(c.changes) as RestorePath[]) {
       const prior = paths.get(entry.path);
       if (prior && canonicalJson(prior.after) !== canonicalJson(entry.before)) gaps.add(entry.path);
       paths.set(entry.path, { ...entry, before: prior ? prior.before : entry.before });
@@ -138,7 +139,7 @@ export function readDirectRunSnapshot(
         updatedAt: string;
       }
     >(`SELECT kind,path,to_path toPath,before_hash beforeHash,after_hash afterHash,created_at createdAt,updated_at updatedAt
-    FROM file_operations WHERE session_id=? AND (? IS NULL OR run_id=?) AND state='applied' AND workspace_ref_json IS NULL
+    FROM file_operations WHERE session_id=? AND (? IS NULL OR run_id=?) AND state='applied'
     ORDER BY created_at,rowid`)
     .all(sessionId, runId, runId);
   const before = new Map<string, string | null>(),
@@ -165,8 +166,7 @@ export function readDirectRunSnapshot(
   };
 }
 export type TargetValidation<T> =
-  | { status: 'current'; value: T }
-  | { status: 'target_changed' | 'unavailable' };
+  { status: 'current'; value: T } | { status: 'target_changed' | 'unavailable' };
 type Point = {
   kind: 'before_run' | 'after_run';
   checkpointId: string;
@@ -207,7 +207,7 @@ export interface RunEndObservation {
   reason: 'not_finished' | 'not_recorded' | 'snapshot_missing' | 'direct_incomplete' | null;
   before: Point | null;
   after: Point | null;
-  observedPaths: JoinPath[];
+  observedPaths: RestorePath[];
   checks: Check[];
 }
 type ChangeReason =
@@ -268,7 +268,7 @@ export function qualifiedEndCheck(
   if (
     !execution ||
     execution.attemptNo !== owner.attemptNo ||
-    execution.workspaceRef?.kind === 'run_arm_paddock' ||
+    (execution.workspaceRef && execution.workspaceRef.sessionId !== row.session_id) ||
     effect?.status !== 'settled' ||
     effect.scope !== owner.executionId ||
     effect.kind !== 'tool' ||
@@ -347,6 +347,80 @@ export class RunEndEvidence {
     this.files = files;
     this.copiesRoot = copiesRoot;
   }
+  failedCheckOutput(check: WorkCheck) {
+    if (check.verdict !== 'fail' || !check.verificationId) return;
+    return this.db
+      .prepare<[string, string, string], { text: string }>(
+        `SELECT json_extract(report_json,'$.output.text') text FROM verifications
+       WHERE id=? AND command_id=? AND json_extract(report_json,'$.owner.runId')=?`,
+      )
+      .get(check.verificationId, check.commandId, check.runId)?.text;
+  }
+
+  selectedChecks(
+    projection: RunProjection,
+    tree: string | null,
+    selection: NonNullable<RunSnapshot['checks']>,
+    final: boolean,
+  ): WorkCheck[] {
+    const { runId } = projection;
+    const row = this.db
+      .prepare<[string], RunEvidenceRow>('SELECT * FROM result_run_targets WHERE run_id=?')
+      .get(runId);
+    const reports = this.db
+      .prepare<[string], { report: string; name: string }>(
+        `SELECT json_extract(command_json,'$.name') name, json_set(report_json,'$.output.text','') report FROM verifications
+       WHERE json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`,
+      )
+      .all(runId);
+    const latest = new Map<string, { report: VerificationReport; name: string }>();
+    for (const record of reports) {
+      const parsed = VerificationReport.safeParse(JSON.parse(record.report));
+      if (parsed.success && parsed.data.owner.kind === 'execution')
+        latest.set(parsed.data.commandId, { report: parsed.data, name: record.name });
+    }
+    return selection.checkIds.map((commandId): WorkCheck => {
+      const entry = latest.get(commandId);
+      const r = entry?.report;
+      const missing = {
+        runId,
+        commandId,
+        ...(entry?.name && r?.configRevision === selection.revision ? { name: entry.name } : {}),
+        verdict: 'unverified',
+      } as const;
+      const host = Object.values(projection.executions).findLast(
+        (e) => e.purpose === 'check' && projection.tasks[e.taskId]?.checkId === commandId,
+      );
+      if (host && host.status !== 'succeeded')
+        return {
+          ...missing,
+          executionId: host.executionId,
+          reason: host.status === 'cancelled' ? 'cancelled' : (host.error ?? 'not_run'),
+        };
+      if (!r || r.owner.kind !== 'execution') return { ...missing, reason: 'not_run' };
+      const result = {
+        ...missing,
+        verificationId: r.verificationId,
+        executionId: r.owner.executionId,
+        tree: r.tree,
+        configRevision: r.configRevision,
+        fingerprint: r.fingerprint,
+      };
+      if (r.configRevision !== selection.revision)
+        return { ...result, reason: 'configuration_changed' };
+      if (!r.cleanupConfirmed) return { ...result, reason: 'cleanup_unconfirmed' };
+      if (r.timedOut) return { ...result, reason: 'timed_out' };
+      if (r.state !== 'completed') return { ...result, reason: r.state };
+      if (!tree || (final && (!row?.end_confirmed || row.end_tree !== tree || !row.start_tree)))
+        return { ...result, reason: 'snapshot_missing' };
+      if (r.tree !== tree || !r.targetUnchanged) return { ...result, reason: 'target_changed' };
+      const check = qualifiedEndCheck(this.db, row, projection, tree, r);
+      if (!check || (r.verdict !== 'pass' && r.verdict !== 'fail'))
+        return { ...result, reason: 'unverified' };
+      return { ...result, verdict: r.verdict };
+    });
+  }
+
   private observation(id: string) {
     return this.db
       .prepare<[string], RunEvidenceRow>('SELECT * FROM result_run_targets WHERE observation_id=?')
@@ -541,7 +615,7 @@ export class RunEndEvidence {
     if (observation.availability === 'unavailable' || row.source === 'none')
       return unavailable('snapshot_missing');
     let root: string,
-      paths: JoinPath[],
+      paths: RestorePath[],
       reason: ChangeReason | null = null;
     const names = input.paths && [...new Set(input.paths)];
     if (row.source === 'direct') {
@@ -587,7 +661,7 @@ export class RunEndEvidence {
     const limit = (n: number, max: number) =>
       Number.isFinite(n) ? Math.max(0, Math.min(max, Math.floor(n))) : 0;
     const maxFiles = limit(input.maxFiles, 32);
-    let remaining = limit(input.maxBytes, 32768);
+    let remaining = limit(input.maxBytes, 65536);
     const files: PinnedFile[] = [];
     for (const p of paths.sort((a, b) => order(a.path, b.path))) {
       if (!observedFilePath(p.path) || proofLabel(p.path) !== p.path) {
@@ -599,7 +673,7 @@ export class RunEndEvidence {
         break;
       }
       let complete = true;
-      const excerpt = async (entry: JoinPath['before']): Promise<string | null> => {
+      const excerpt = async (entry: RestorePath['before']): Promise<string | null> => {
         if (!entry) return null;
         if (entry.mode !== '100644' && entry.mode !== '100755') {
           reason ??= 'unsupported';

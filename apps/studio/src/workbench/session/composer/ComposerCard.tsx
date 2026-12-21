@@ -24,11 +24,6 @@ import type { Preferences } from '../../preferences.ts';
 // A conversation and a meeting draw the same card; what
 // differs is the send target adapter, and which of the tools the place supports.
 
-/**
- * Where a send goes and what each key sends: the adapter between the one composer and what it
- * sends to. A conversation's is the join target ("합류 대상"); a meeting's is its recipients (the
- * send table's meeting row, where no Join is offered).
- */
 export interface SendTarget {
   badge: ReactNode;
   /** What Send does now, said where it is pressed; Send's name stays Send. */
@@ -59,9 +54,7 @@ export interface ComposerStop {
 }
 
 /**
- * Send's place is Stop: the work goes and nothing is written (spaces are nothing). This is the
- * one rule for it: the card hands the kit input its streaming state and Stop by it, and a place
- * offers Stop among the Reins controls only while it is not Stop (composer-flow.md "활동 바").
+ * Send's place is Stop: the work goes and nothing is written (spaces are nothing).
  * The card gives the kit input no files of its own, so a draft of attachments alone keeps Stop.
  */
 export const stopsSendPlace = (stoppable: boolean, text: string) => stoppable && !text.trim();

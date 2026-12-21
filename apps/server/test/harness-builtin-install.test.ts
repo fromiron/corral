@@ -8,7 +8,7 @@ import { afterEach, expect, it } from 'vitest';
 import { HarnessService } from '../src/harness/service.ts';
 
 // Fixture packs stand in for apps/server/resources/builtin so these tests do not depend on the
-// shipped packs' contents (docs/specs/features/builtin-crew.md, "설치").
+// shipped packs' contents (docs/specs/features/builtin-skills.md, "설치").
 const roots: string[] = [];
 const databases: Db[] = [];
 afterEach(() => {
@@ -221,14 +221,15 @@ it('a new bundled version links and archives earlier bundled entries a person ha
   expect(second.store.entryManagement(s.entry(copy.hash, 'kept'))).toEqual(handled.copy);
   await second.installBuiltins();
   expect(second.store.entryManagement(s.entry(v1, 'retired')).managementRevision).toBe(1);
-  // A team pinned to the earlier version still resolves it.
+  // A request pinned to the earlier version still resolves it.
   const pinned = { resourceHash: v1, entry: 'skills/retired/SKILL.md' };
-  const snapshot = second.preview({ id: 'writer', skills: [pinned] }, 'default').snapshot!;
+  const snapshot = second.preview({ purpose: 'main' as const, skills: [pinned] }, 'default')
+    .snapshot!;
   expect(snapshot.resources).toContainEqual(
     expect.objectContaining({ hash: v1, skillName: 'retired', selectedByRole: true }),
   );
   // Library skills now come from the new version only.
-  const library = second.preview({ id: 'writer', skills: [] }, 'default').snapshot!;
+  const library = second.preview({ purpose: 'main' as const, skills: [] }, 'default').snapshot!;
   expect(library.resources.find((r) => r.skillName === 'added')?.hash).toBe(v2);
   expect(library.resources.some((r) => r.hash === v1)).toBe(false);
 });
@@ -246,7 +247,7 @@ it('links a same-named earlier bundled entry to its new version', async () => {
   });
 });
 
-it('a team pinned to an earlier bundled skill keeps it, not the same-named new version', async () => {
+it('a request pinned to an earlier bundled skill keeps it, not the same-named new version', async () => {
   const s = setup();
   const v1 = await s.pack('alpha', '1.0.0', { kept: 'old', sibling: 'old' });
   await s.service().installBuiltins();
@@ -254,12 +255,13 @@ it('a team pinned to an earlier bundled skill keeps it, not the same-named new v
   const service = s.service();
   await service.installBuiltins();
   const pinned = { resourceHash: v1, entry: 'skills/kept/SKILL.md' };
-  const snapshot = service.preview({ id: 'writer', skills: [pinned] }, 'default').snapshot!;
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [pinned] }, 'default')
+    .snapshot!;
   const kept = snapshot.resources.filter((resource) => resource.skillName === 'kept');
   expect(kept).toEqual([expect.objectContaining({ hash: v1, selectedByRole: true })]);
   const read = service.readSkill(snapshot, 'skills/kept/SKILL.md');
   expect(read).toMatchObject({ resourceHash: v1, text: expect.stringMatching(/old$/) });
-  // A sibling the role did not pin comes from the library, which offers the new version.
+  // A sibling the agent did not pin comes from the library, which offers the new version.
   expect(service.readSkill(snapshot, 'skills/sibling/SKILL.md')).toMatchObject({
     resourceHash: v2,
   });
@@ -344,8 +346,8 @@ it('a new bundled version installs in the state a person left the earlier one in
   expect(second.entries().some((entry) => entry.resourceHash === next.beta)).toBe(false);
   expect(second.store.packageManagement(next.gamma).status).toBe('enabled');
   expect(second.store.getResource(next.gamma)?.trustedAt).toBeNull();
-  // None of them reaches a role, and the earlier versions are still superseded.
-  const library = second.preview({ id: 'writer', skills: [] }, 'default').snapshot!;
+  // None of them reaches an agent, and the earlier versions are still superseded.
+  const library = second.preview({ purpose: 'main' as const, skills: [] }, 'default').snapshot!;
   expect(library.resources.map((resource) => resource.skillName)).toEqual([]);
   expect(second.store.entryManagement(s.entry(alpha, 'one')).successor).toEqual(
     s.entry(next.alpha, 'one'),
@@ -376,7 +378,7 @@ it('a skill a person archived or replaced with their own copy stays so in the ne
   expect(archived('hidden')).toEqual(expect.any(String));
   expect(archived('plain')).toBeNull();
   // The person's edited copy is the one roles receive afterwards.
-  const library = second.preview({ id: 'writer', skills: [] }, 'default').snapshot!;
+  const library = second.preview({ purpose: 'main' as const, skills: [] }, 'default').snapshot!;
   const from = (name: string) => library.resources.find((r) => r.skillName === name)?.hash;
   expect(from('kept')).toBe(copy.hash);
   expect(from('plain')).toBe(v2);

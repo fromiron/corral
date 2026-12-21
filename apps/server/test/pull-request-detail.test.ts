@@ -159,7 +159,7 @@ async function fixture() {
     port: 0,
     gh,
   });
-  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   cleanups.push(async () => {
     db.close();
     await server.close();

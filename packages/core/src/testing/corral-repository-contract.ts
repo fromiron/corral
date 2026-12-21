@@ -1,247 +1,99 @@
-import { CorralDefinition, type SharedOutrider } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
-import researchTeam from '../../../../examples/research-team.corral.json' with { type: 'json' };
 import { createTextAttachment } from '../attachments.ts';
-import { definitionHash } from '../definition-hash.ts';
 import { type CorralRepository, DEFAULT_PROJECT_ID } from '../repository/index.ts';
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const team = () => CorralDefinition.parse(researchTeam);
-
-/**
- * Behaviour every CorralRepository must share: the browser store and the
- * server's SQLite store. Imported definitions and duplicates receive new `corral_…` ids.
- */
 export function describeCorralRepositoryContract(
   name: string,
   makeRepository: () => CorralRepository,
 ) {
   describe(`CorralRepository contract: ${name}`, () => {
-    it.each<SharedOutrider['targets']>([{ kind: 'all' }, { kind: 'selected', nodeIds: ['write'] }])(
-      'preserves shared Outrider scope, bindings, and grants across reads and copies',
-      async (targets) => {
-        const repo = makeRepository();
-        const definition: CorralDefinition = {
-          ...team(),
-          sharedOutrider: {
-            modelProfile: 'model-a',
-            principles: 'Check assumptions.',
-            targets,
-          },
-        };
-        const created = await repo.save({ definition, expectedDefinitionRevision: null });
-        if (!created.ok) throw new Error(created.message);
-        const { corralId, definitionRevision } = created.record;
-        const expected = { ...definition, id: corralId };
-        expect((await repo.get(corralId))?.definition).toEqual(expected);
-        expect(await repo.getRevision(corralId, definitionRevision)).toEqual(expected);
-        const duplicate = await repo.duplicate(corralId, 'Research copy');
-        if (!duplicate.ok) throw new Error(duplicate.message);
-        expect((await repo.get(duplicate.record.corralId))?.definition).toEqual({
-          ...definition,
-          id: duplicate.record.corralId,
-          name: 'Research copy',
-        });
-      },
-    );
-    it('saving an unchanged definition keeps its revision; a change makes a new one', async () => {
+    it('keeps queued model and verification choices when the conversation changes', async () => {
       const repo = makeRepository();
-      const created = await repo.save({
-        definition: team(),
-        expectedDefinitionRevision: null,
+      const created = await repo.createSession({
+        projectId: DEFAULT_PROJECT_ID,
+        title: 'Corrections',
       });
       if (!created.ok) throw new Error(created.message);
-      expect(created.record).toMatchObject({ definitionRevision: 1 });
-      expect(created.record.corralId).toMatch(/^corral_/);
-      expect(created.record.definition.id).toBe('corral_0001');
-      expect(created.record.definitionHash).toBe(definitionHash(created.record.definition));
-
-      const saved = created.record.definition;
-      const again = await repo.save({ definition: clone(saved), expectedDefinitionRevision: 1 });
-      if (!again.ok) throw new Error(again.message);
-      expect(again.record).toMatchObject({ definitionRevision: 1 });
-      expect(again.changed).toEqual({ definition: false });
-
-      const edited = clone(saved);
-      (edited.roles[0] as { prompt: string }).prompt += ' Use primary sources only.';
-      const afterEdit = await repo.save({
-        definition: edited,
-        expectedDefinitionRevision: 1,
+      const { sessionId, revision } = created.session;
+      const choice = { modelProfile: 'custom-one' };
+      const updatedChoice = await repo.updateSession(sessionId, {
+        expectedRevision: revision,
+        choice,
       });
-      if (!afterEdit.ok) throw new Error(afterEdit.message);
-      expect(afterEdit.record).toMatchObject({ definitionRevision: 2 });
-      expect(afterEdit.changed).toEqual({ definition: true });
-    });
-
-    it('refuses a save based on an older definition revision (two tabs)', async () => {
-      const repo = makeRepository();
-      const created = await repo.save({
-        definition: team(),
-        expectedDefinitionRevision: null,
-      });
-      if (!created.ok) throw new Error('create failed');
-      const edited = { ...created.record.definition, name: 'Edited in tab A' };
-      await repo.save({
-        definition: edited,
-        expectedDefinitionRevision: 1,
-      });
-      const stale = await repo.save({
-        definition: created.record.definition,
-        expectedDefinitionRevision: 1,
-      });
-      expect(stale).toMatchObject({ ok: false, error: 'revision_conflict' });
-    });
-
-    it('reads each saved definition revision, and nothing for one never saved', async () => {
-      const repo = makeRepository();
-      const created = await repo.save({
-        definition: team(),
-        expectedDefinitionRevision: null,
-      });
-      if (!created.ok) throw new Error(created.message);
-      const { corralId } = created.record;
-      const edited = { ...created.record.definition, name: 'Second revision' };
-      const second = await repo.save({
-        definition: edited,
-        expectedDefinitionRevision: 1,
-      });
-      if (!second.ok) throw new Error(second.message);
-      expect((await repo.getRevision(corralId, 1))?.name).toBe(team().name);
-      expect((await repo.getRevision(corralId, 2))?.name).toBe('Second revision');
-      expect(await repo.getRevision(corralId, 3)).toBeNull();
-      expect(await repo.getRevision('corral_missing', 1)).toBeNull();
-    });
-
-    it('lists, reads, duplicates under a new id, and removes', async () => {
-      const repo = makeRepository();
-      const created = await repo.save({
-        definition: team(),
-        expectedDefinitionRevision: null,
-      });
-      if (!created.ok) throw new Error('create failed');
-      const copy = await repo.duplicate(created.record.corralId, 'Research copy');
-      if (!copy.ok) throw new Error(copy.message);
-      expect(copy.record.corralId).not.toBe(created.record.corralId);
-      expect(copy.record.definition.id).toBe(copy.record.corralId);
-      expect(copy.record).toMatchObject({ name: 'Research copy', definitionRevision: 1 });
-
-      expect((await repo.list()).map((c) => c.name).sort()).toEqual(
-        ['Research copy', team().name].sort(),
-      );
-      await repo.remove(created.record.corralId);
-      expect(await repo.get(created.record.corralId)).toBeNull();
-      expect(await repo.list()).toHaveLength(1);
-    });
-
-    it('saves work in progress that is not runnable yet', async () => {
-      const repo = makeRepository();
-      const empty = {
-        ...team(),
-        entryNodeId: '',
-        roles: [],
-        nodes: [],
-        controlEdges: [],
-        capabilityLinks: [],
+      if (!updatedChoice.ok) throw new Error(updatedChoice.message);
+      expect(await repo.getSession(sessionId)).toMatchObject({ choice });
+      const entry = {
+        intent: 'queue' as const,
+        state: 'queued' as const,
+        commandId: 'send_first',
+        text: 'Fix login',
+        start: { choice, mode: 'mock' as const, checkIds: ['login'] },
       };
-      const result = await repo.save({
-        definition: empty,
-        expectedDefinitionRevision: null,
+      const queued = await repo.addSessionEntry(sessionId, entry);
+      if (!queued.ok) throw new Error(queued.message);
+      const other = { modelProfile: 'custom-two' };
+      const changed = await repo.updateSession(sessionId, {
+        expectedRevision: queued.session.revision,
+        choice: other,
       });
-      expect(result.ok).toBe(true);
-    });
-
-    describe('stable creation', () => {
-      it('saves the requested id once, while a normal import still gets a fresh id', async () => {
-        const repo = makeRepository();
-        const project = await repo.createProject({ name: 'Drafts' });
-        if (!project.ok) throw new Error(project.message);
-        const definition = { ...team(), id: 'corral_editor-draft' };
-        const request = {
-          definition,
-          createId: definition.id,
-          projectId: project.project.projectId,
-          expectedDefinitionRevision: null,
-        };
-        const first = await repo.save(request);
-        if (!first.ok) throw new Error(first.message);
-        expect(first.record).toMatchObject({
-          corralId: definition.id,
-          projectId: request.projectId,
-          definitionRevision: 1,
-          definition,
-        });
-        expect(await repo.save(request)).toEqual({ ...first, changed: { definition: false } });
-        const imported = await repo.save({ definition, expectedDefinitionRevision: null });
-        if (!imported.ok) throw new Error(imported.message);
-        expect(imported.record.corralId).not.toBe(definition.id);
-        expect(await repo.list()).toHaveLength(2);
-      });
-
-      it('compares the unfinished first revision, not the current or runnable definition', async () => {
-        const repo = makeRepository();
-        const first = await repo.save({
-          definition: { ...team(), entryNodeId: '', nodes: [], roles: [], controlEdges: [] },
-          expectedDefinitionRevision: null,
-        });
-        if (!first.ok) throw new Error(first.message);
-        const { corralId, definition } = first.record;
-        expect(await repo.getRevision(corralId, 1)).toBeNull();
-        const second = await repo.save({
-          definition: { ...team(), id: corralId },
-          expectedDefinitionRevision: 1,
-        });
-        if (!second.ok) throw new Error(second.message);
-        const request = { createId: corralId, definition, expectedDefinitionRevision: null };
-        expect(await repo.save(request)).toEqual({ ...second, changed: { definition: false } });
-        expect(await repo.save({ ...request, definition: second.record.definition })).toMatchObject(
-          {
-            ok: false,
-            error: 'revision_conflict',
-          },
-        );
-        expect(await repo.get(corralId)).toEqual(second.record);
-        expect(await repo.getRevision(corralId, 3)).toBeNull();
-        expect(await repo.list()).toHaveLength(1);
-      });
-
-      it('refuses to claim the same id in another project without creating or moving it', async () => {
-        const repo = makeRepository();
-        const first = await repo.save({ definition: team(), expectedDefinitionRevision: null });
-        const project = await repo.createProject({ name: 'Elsewhere' });
-        if (!first.ok || !project.ok) throw new Error('setup failed');
-        expect(
-          await repo.save({
-            createId: first.record.corralId,
-            definition: first.record.definition,
-            expectedDefinitionRevision: null,
-            projectId: project.project.projectId,
-          }),
-        ).toMatchObject({ ok: false, error: 'revision_conflict' });
-        expect(await repo.get(first.record.corralId)).toEqual(first.record);
-        expect(await repo.list()).toHaveLength(1);
+      if (!changed.ok) throw new Error(changed.message);
+      expect(
+        await repo.updateSession(sessionId, { expectedRevision: revision, choice }),
+      ).toMatchObject({ ok: false, error: 'revision_conflict' });
+      expect(await repo.addSessionEntry(sessionId, entry)).toMatchObject({ ok: true });
+      expect(
+        await repo.addSessionEntry(sessionId, {
+          ...entry,
+          start: { ...entry.start, checkIds: ['other'] },
+        }),
+      ).toMatchObject({ ok: false });
+      expect(await repo.getSession(sessionId)).toMatchObject({
+        choice: other,
+        entries: [{ start: entry.start }],
       });
     });
-
+    it('rejects malformed choices and checks before saving or queueing a request', async () => {
+      const repo = makeRepository();
+      const made = await repo.createSession({ projectId: DEFAULT_PROJECT_ID, title: 'Bounded' });
+      if (!made.ok) throw new Error(made.message);
+      const { sessionId, revision } = made.session;
+      expect(
+        await repo.updateSession(sessionId, {
+          expectedRevision: revision,
+          choice: { modelProfile: '' },
+        }),
+      ).toMatchObject({ ok: false, error: 'invalid' });
+      expect(
+        await repo.addSessionEntry(sessionId, {
+          intent: 'queue',
+          state: 'queued',
+          text: 'Verify',
+          start: { mode: 'mock', choice: { modelProfile: 'test' }, checkIds: ['../invalid'] },
+        }),
+      ).toMatchObject({ ok: false, error: 'invalid' });
+      expect(await repo.getSession(sessionId)).toMatchObject({
+        revision,
+        entries: [],
+      });
+    });
     describe('projects', () => {
-      const create = (repo: CorralRepository, projectId?: string) =>
-        repo.save({
-          definition: team(),
-          expectedDefinitionRevision: null,
-          ...(projectId ? { projectId } : {}),
-        });
-
-      it('starts with the default project, and new Corrals belong to it', async () => {
+      it('starts with the default project, and stores conversations in it', async () => {
         const repo = makeRepository();
         const projects = await repo.listProjects();
         expect(projects.map((p) => [p.projectId, p.name, p.archivedAt])).toEqual([
           [DEFAULT_PROJECT_ID, '', null],
         ]);
-        const created = await create(repo);
+        const created = await repo.createSession({
+          projectId: DEFAULT_PROJECT_ID,
+          title: 'Conversation',
+        });
         if (!created.ok) throw new Error(created.message);
-        expect(created.record.projectId).toBe(DEFAULT_PROJECT_ID);
-        expect((await repo.list())[0]?.projectId).toBe(DEFAULT_PROJECT_ID);
+        expect(created.session.projectId).toBe(DEFAULT_PROJECT_ID);
+        expect((await repo.listSessions(DEFAULT_PROJECT_ID))[0]?.sessionId).toBe(
+          created.session.sessionId,
+        );
       });
-
       it('creates projects without a folder, told apart by id even with one name', async () => {
         const repo = makeRepository();
         const a = await repo.createProject({ name: '  Docs  ', description: 'Writing' });
@@ -259,28 +111,6 @@ export function describeCorralRepositoryContract(
         });
       });
 
-      it('creates a Corral in the project asked for, and its copy stays there', async () => {
-        const repo = makeRepository();
-        const project = await repo.createProject({ name: 'Research' });
-        if (!project.ok) throw new Error(project.message);
-        const created = await create(repo, project.project.projectId);
-        if (!created.ok) throw new Error(created.message);
-        expect(created.record.projectId).toBe(project.project.projectId);
-        const copy = await repo.duplicate(created.record.corralId, 'Copy');
-        if (!copy.ok) throw new Error(copy.message);
-        expect(copy.record.projectId).toBe(project.project.projectId);
-        // A later save keeps the project.
-        const saved = await repo.save({
-          definition: { ...created.record.definition, name: 'Renamed' },
-          expectedDefinitionRevision: 1,
-        });
-        expect(saved.ok && saved.record.projectId).toBe(project.project.projectId);
-        expect(await create(repo, 'project_missing')).toMatchObject({
-          ok: false,
-          error: 'not_found',
-        });
-      });
-
       it('renames and archives with a revision, and never archives the default', async () => {
         const repo = makeRepository();
         const created = await repo.createProject({ name: 'Old' });
@@ -294,9 +124,12 @@ export function describeCorralRepositoryContract(
         });
         const archived = await repo.updateProject(id, { archived: true, expectedRevision: 2 });
         expect(archived.ok && archived.project.archivedAt).toBeTruthy();
-        // Archived is hidden, not deleted: it is still listed, and Corrals cannot be made there.
         expect((await repo.listProjects()).some((p) => p.projectId === id)).toBe(true);
-        expect(await create(repo, id)).toMatchObject({ ok: false, error: 'not_found' });
+        expect(await repo.createSession({ projectId: id, title: 'Hidden' })).toMatchObject({
+          ok: false,
+          error: 'not_found',
+        });
+        expect(await repo.listSessions(id)).toEqual([]);
         const restored = await repo.updateProject(id, { archived: false, expectedRevision: 3 });
         expect(restored.ok && restored.project.archivedAt).toBeNull();
         expect(
@@ -305,35 +138,6 @@ export function describeCorralRepositoryContract(
         expect(
           await repo.updateProject('project_missing', { name: 'x', expectedRevision: 1 }),
         ).toMatchObject({ ok: false, error: 'not_found' });
-      });
-
-      it('moves a Corral to another project, but not to a missing or archived one', async () => {
-        const repo = makeRepository();
-        const created = await create(repo);
-        const target = await repo.createProject({ name: 'Target' });
-        const archived = await repo.createProject({ name: 'Archived' });
-        if (!created.ok || !target.ok || !archived.ok) throw new Error('setup failed');
-        await repo.updateProject(archived.project.projectId, {
-          archived: true,
-          expectedRevision: 1,
-        });
-        const corralId = created.record.corralId;
-        const moved = await repo.moveCorral(corralId, target.project.projectId);
-        expect(moved.ok && moved.record.projectId).toBe(target.project.projectId);
-        expect(moved.ok && moved.record.definitionRevision).toBe(1);
-        expect((await repo.get(corralId))?.projectId).toBe(target.project.projectId);
-        expect(await repo.moveCorral(corralId, archived.project.projectId)).toMatchObject({
-          ok: false,
-          error: 'not_found',
-        });
-        expect(await repo.moveCorral(corralId, 'project_missing')).toMatchObject({
-          ok: false,
-          error: 'not_found',
-        });
-        expect(await repo.moveCorral('corral_missing', DEFAULT_PROJECT_ID)).toMatchObject({
-          ok: false,
-          error: 'not_found',
-        });
       });
     });
     describe('work sessions', () => {
@@ -378,7 +182,7 @@ export function describeCorralRepositoryContract(
         );
       });
 
-      it('explicit, renamed and legacy titles survive later requests even when named New session', async () => {
+      it('explicit and renamed titles survive later requests even when named New session', async () => {
         const repo = makeRepository();
         for (const autoTitle of [false, true]) {
           const made = await repo.createSession({
@@ -563,40 +367,23 @@ export function describeCorralRepositoryContract(
         }
       });
 
-      it('new sessions are auto; the auto model and reasoning save with a revision; a team keeps its team', async () => {
+      it('saves the model and reasoning with a session revision', async () => {
         const repo = makeRepository();
-        const auto = await repo.createSession({ projectId: 'default', title: 'Quick question' });
-        if (!auto.ok) throw new Error(auto.message);
-        expect(auto.session).toMatchObject({ corralId: null, auto: null });
-        const chosen = await repo.updateSession(auto.session.sessionId, {
-          auto: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } },
+        const created = await repo.createSession({ projectId: 'default', title: 'Quick question' });
+        if (!created.ok) throw new Error(created.message);
+        expect(created.session).toMatchObject({ choice: null });
+        const chosen = await repo.updateSession(created.session.sessionId, {
+          choice: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } },
           expectedRevision: 1,
         });
-        expect(chosen.ok && chosen.session.auto).toEqual({
+        expect(chosen.ok && chosen.session.choice).toEqual({
           modelProfile: 'model-b',
           reasoning: { mode: 'fixed', level: 'high' },
         });
-        expect((await repo.getSession(auto.session.sessionId))?.auto).toEqual({
+        expect((await repo.getSession(created.session.sessionId))?.choice).toEqual({
           modelProfile: 'model-b',
           reasoning: { mode: 'fixed', level: 'high' },
         });
-        const entry = await repo.addSessionEntry(auto.session.sessionId, {
-          intent: 'next',
-          text: 'What is a run?',
-          state: 'started',
-          runId: 'run_1',
-          auto: { template: 'single', source: 'model' },
-        });
-        expect(entry.ok && entry.session.entries[0]?.auto).toEqual({
-          template: 'single',
-          source: 'model',
-        });
-        const team = await repo.createSession({
-          projectId: 'default',
-          title: 'With a team',
-          corralId: 'corral_x',
-        });
-        expect(team.ok && team.session).toMatchObject({ corralId: 'corral_x', auto: null });
       });
 
       it('a meeting keeps its participants and rounds; a work session never becomes one', async () => {
@@ -663,14 +450,17 @@ export function describeCorralRepositoryContract(
         ).toMatchObject({ ok: false, error: 'invalid' });
       });
 
-      it('a stale revision or a malformed auto choice saves nothing', async () => {
+      it('a stale revision or a malformed model choice saves nothing', async () => {
         const repo = makeRepository();
         const created = await repo.createSession({ projectId: 'default', title: 'S' });
         if (!created.ok) throw new Error(created.message);
         const id = created.session.sessionId;
-        await repo.updateSession(id, { auto: { modelProfile: 'model-a' }, expectedRevision: 1 });
+        await repo.updateSession(id, { choice: { modelProfile: 'model-a' }, expectedRevision: 1 });
         expect(
-          await repo.updateSession(id, { auto: { modelProfile: 'model-b' }, expectedRevision: 1 }),
+          await repo.updateSession(id, {
+            choice: { modelProfile: 'model-b' },
+            expectedRevision: 1,
+          }),
         ).toMatchObject({ ok: false, error: 'revision_conflict' });
         for (const bad of [
           { modelProfile: '' },
@@ -678,10 +468,10 @@ export function describeCorralRepositoryContract(
           { modelProfile: 'model-a', tools: ['shell'] },
         ]) {
           expect(
-            await repo.updateSession(id, { auto: bad as never, expectedRevision: 2 }),
+            await repo.updateSession(id, { choice: bad as never, expectedRevision: 2 }),
           ).toMatchObject({ ok: false, error: 'invalid' });
         }
-        expect((await repo.getSession(id))?.auto).toEqual({ modelProfile: 'model-a' });
+        expect((await repo.getSession(id))?.choice).toEqual({ modelProfile: 'model-a' });
       });
 
       it('a work session keeps trimmed completion criteria under its revision', async () => {
@@ -783,15 +573,15 @@ export function describeCorralRepositoryContract(
         });
       });
 
-      it('an auto session saves provider default and retains the actual reasoning of completed entries', async () => {
+      it('saves provider default separately from an explicit request choice', async () => {
         const repo = makeRepository();
         const created = await repo.createSession({ projectId: 'default', title: 'S' });
         if (!created.ok) throw new Error(created.message);
         const saved = await repo.updateSession(created.session.sessionId, {
-          auto: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' } },
+          choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' } },
           expectedRevision: 1,
         });
-        expect(saved.ok && saved.session.auto).toEqual({
+        expect(saved.ok && saved.session.choice).toEqual({
           modelProfile: 'model-a',
           reasoning: { mode: 'provider_default' },
         });
@@ -802,10 +592,12 @@ export function describeCorralRepositoryContract(
           intent: 'next' as const,
           text: 'Hi',
           state: 'started' as const,
-          auto: {
-            template: 'single' as const,
-            source: 'model' as const,
-            reasoning: 'low' as const,
+          start: {
+            mode: 'mock' as const,
+            choice: {
+              modelProfile: 'model-a',
+              reasoning: { mode: 'fixed' as const, level: 'low' as const },
+            },
           },
         };
         const entry = await repo.addSessionEntry(created.session.sessionId, request);
@@ -817,11 +609,7 @@ export function describeCorralRepositoryContract(
         expect(
           await repo.addSessionEntry(created.session.sessionId, { ...request, text: 'Changed' }),
         ).toMatchObject({ ok: false });
-        expect(entry.ok && entry.session.entries[0]?.auto).toEqual({
-          template: 'single',
-          source: 'model',
-          reasoning: 'low',
-        });
+        expect(entry.ok && entry.session.entries[0]?.start).toEqual(request.start);
       });
 
       it('a queued text snapshot keeps its source through duplicate acceptance and start', async () => {
@@ -898,7 +686,7 @@ export function describeCorralRepositoryContract(
         };
         const references = [
           { kind: 'file' as const, path: 'src/a.ts', lines: { start: 2, end: 4 } },
-          { kind: 'role' as const, roleId: 'writer' },
+          { kind: 'file' as const, path: 'src/b.ts' },
         ];
         const request = {
           commandId: 'cmd_queue_image',
@@ -986,9 +774,9 @@ export function describeCorralRepositoryContract(
         expect((await repo.getSession(id))?.entries).toHaveLength(2);
       });
 
-      it('a queued auto request keeps its routing explanation and reasoning when started', async () => {
+      it('keeps the pinned harness when the queued request starts', async () => {
         const repo = makeRepository();
-        const created = await repo.createSession({ projectId: 'default', title: 'Auto queue' });
+        const created = await repo.createSession({ projectId: 'default', title: 'Tools queue' });
         if (!created.ok) throw new Error(created.message);
         const id = created.session.sessionId;
         const queued = await repo.addSessionEntry(id, {
@@ -1012,27 +800,17 @@ export function describeCorralRepositoryContract(
             harness: { profileId: 'trusted_tools', revision: 4 },
           }),
         ).toMatchObject({ ok: false, error: 'invalid' });
-        const auto = {
-          harness: { profileId: 'trusted_tools', revision: 3 },
-          template: 'single' as const,
-          source: 'model' as const,
-          reason: 'A short question',
-          modelProfile: 'model-a',
-          requestedReasoning: { mode: 'route' as const },
-          reasoning: 'medium' as const,
-          reasoningSource: 'fallback' as const,
-        };
         const updated = await repo.updateSessionEntry(
           id,
           queued.session.entries[0]?.entryId ?? '',
           {
             state: 'started',
-            runId: 'run_auto_queue',
-            auto,
+            runId: 'run_queued',
           },
         );
-        expect(updated.ok && updated.session.entries[0]?.auto).toEqual(auto);
-        expect((await repo.getSession(id))?.entries[0]?.auto).toEqual(auto);
+        const harness = { profileId: 'trusted_tools', revision: 3 };
+        expect(updated.ok && updated.session.entries[0]?.harness).toEqual(harness);
+        expect((await repo.getSession(id))?.entries[0]?.harness).toEqual(harness);
       });
 
       it('saves the session advisor, off by default, and refuses a malformed one', async () => {
@@ -1089,7 +867,6 @@ export function describeCorralRepositoryContract(
         const start = {
           choice: { modelProfile: 'model-a' },
           mode: 'mock' as const,
-          team: 'none' as const,
           permissionMode: 'ask' as const,
         };
         const queued = await repo.addSessionEntry(id, {
@@ -1193,7 +970,7 @@ export function describeCorralRepositoryContract(
         expect(again.ok && again.session.entries).toEqual(first.session.entries);
         for (const changed of [
           { ...entry, start: { ...start, choice: { modelProfile: 'model-b' } } },
-          { ...entry, start: { ...start, team: 'auto' as const } },
+          { ...entry, start: { ...start, mode: 'live' as const } },
           { ...entry, carriedFrom: 'directive_two' },
           (({ start: _start, ...rest }) => rest)(entry),
           (({ carriedFrom: _from, ...rest }) => rest)(entry),

@@ -35,13 +35,7 @@ export function editRequest(
 
 /** What helps after a refusal of this kind; the one list both the composer and the meta line use. */
 export type RefusalAction =
-  | 'openTerminal'
-  | 'connect'
-  | 'chooseAdvisor'
-  | 'chooseImageModel'
-  | 'retry'
-  | 'queue'
-  | 'edit';
+  'openTerminal' | 'connect' | 'chooseAdvisor' | 'chooseImageModel' | 'retry' | 'queue' | 'edit';
 
 export function refusalActions(
   kind: RefusalKind,
@@ -72,6 +66,7 @@ export const REFUSAL_DIAGNOSTICS = new Set<RefusalKind>([
 export interface RefusalProps {
   message: string;
   code?: string | undefined;
+  reason?: CommandError['reason'];
   network?: boolean;
   onEdit?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
@@ -90,8 +85,7 @@ export interface RefusalProps {
 /** The buttons that help after a refusal, in the order `refusalActions` gives. */
 export function RefusalActions({
   message,
-  code,
-  network = false,
+  kind,
   onEdit,
   onRetry,
   onQueue,
@@ -99,7 +93,7 @@ export function RefusalActions({
   sessionId,
   owner,
   quiet,
-}: RefusalProps) {
+}: RefusalProps & { kind: RefusalKind }) {
   const t = useTranslations('Refusal');
   // The variant each action has where it is the next step; on a quiet line, all are ghost.
   const look = (variant: 'primary' | 'tertiary') =>
@@ -107,7 +101,6 @@ export function RefusalActions({
       ? ({ variant: 'ghost', className: quiet } as const)
       : ({ variant, className: 'shrink-0' } as const);
   const navigation = useSettingsNavigation();
-  const kind = refusalKind({ code, message, network, owner });
   const terminalSession = owner?.sessionId ?? sessionId;
   return refusalActions(kind, {
     terminal: Boolean(terminalSession),
@@ -197,9 +190,9 @@ export function RefusalOwner({
  * person's language, the runtime's own words kept for detail, and only the actions that help.
  */
 export function RefusalHelp(props: RefusalProps) {
-  const { message, code, network = false, owner } = props;
+  const { message, code, owner } = props;
   const t = useTranslations('Refusal');
-  const kind = refusalKind({ code, message, network, owner });
+  const kind = refusalKind(props);
   return (
     <div
       role="alert"
@@ -222,7 +215,7 @@ export function RefusalHelp(props: RefusalProps) {
         </p>
       )}
       <div className="flex flex-wrap gap-1">
-        <RefusalActions {...props} />
+        <RefusalActions {...props} kind={kind} />
       </div>
     </div>
   );

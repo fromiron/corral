@@ -53,10 +53,9 @@ const context: ProposalContext = {
   sessionId: 'session',
   source: { kind: 'intervention', runId: 'run_1', directiveId: 'directive_1' },
   runNumber: 2,
-  roleName: 'Writer',
+  agentName: 'Writer',
   verbatim: true,
-  role: { id: 'writer', skills: [] },
-  team: { corralId: 'crew_1', name: 'Docs crew', revision: 3 },
+  skills: [],
 };
 
 const evalContext: EvalContext = {
@@ -155,14 +154,14 @@ it('drafts for the first open target, says past runs are untouched, and retries 
     .mockRejectedValueOnce(new ApiError(503, 'UNKNOWN', 'lost'))
     .mockImplementation(async () =>
       proposal(
-        { source: context.source, target: { kind: 'crew', corralId: 'crew_1', roleId: 'writer' } },
-        { status: 'applied', resultRevision: 4 },
+        { source: context.source, target: { kind: 'worktree', path: 'AGENTS.md' } },
+        { status: 'applied' },
       ),
     );
   await open({ createHarnessProposal, applyHarnessProposal }, 'propose');
   expect(createHarnessProposal).toHaveBeenCalledWith('session', {
     source: context.source,
-    target: { kind: 'crew', corralId: 'crew_1', roleId: 'writer' },
+    target: { kind: 'worktree', path: 'AGENTS.md' },
   });
   expect(document.querySelector('[data-proposal-fact]')?.textContent).toBe(
     messages.Proposals.untouched,
@@ -170,13 +169,15 @@ it('drafts for the first open target, says past runs are untouched, and retries 
   expect(document.querySelector('[data-origin="yours"]')?.textContent).toBe(
     messages.Proposals.origin.yours,
   );
-  await act(async () => button(messages.Proposals.applyLibrary)?.click());
+  await act(async () => button(messages.Proposals.applyWorktree)?.click());
   expect(document.body.textContent).toContain('lost');
-  await act(async () => button(messages.Proposals.applyLibrary)?.click());
+  await act(async () => button(messages.Proposals.applyWorktree)?.click());
   const ids = applyHarnessProposal.mock.calls.map((call) => call[2]);
   expect(ids).toHaveLength(2);
   expect(ids[0]).toBe(ids[1]);
-  expect(document.body.textContent).toContain('Saved as revision 4 of Docs crew.');
+  expect(document.body.textContent).toContain(
+    messages.Proposals.applied.worktree.replace('{path}', 'AGENTS.md'),
+  );
 });
 
 it('stops applying a stale draft until it is drafted again', async () => {
@@ -192,36 +193,12 @@ it('stops applying a stale draft until it is drafted again', async () => {
     },
     'propose',
   );
-  await act(async () => button(messages.Proposals.applyLibrary)?.click());
+  await act(async () => button(messages.Proposals.applyWorktree)?.click());
   expect(document.body.textContent).toContain(messages.Proposals.stale);
-  expect(button(messages.Proposals.applyLibrary)?.disabled).toBe(true);
+  expect(button(messages.Proposals.applyWorktree)?.disabled).toBe(true);
   await act(async () => button(messages.Proposals.redraft)?.click());
   expect(createHarnessProposal).toHaveBeenCalledTimes(2);
-  expect(button(messages.Proposals.applyLibrary)?.disabled).toBe(false);
-});
-
-it('keeps a Crew from shared config read-only and drafts nothing when no target is open', async () => {
-  worktree = null;
-  const createHarnessProposal = vi.fn();
-  await open(
-    {
-      createHarnessProposal,
-      sharedConfig: async () =>
-        ({
-          state: 'trusted',
-          trustedItems: [{ kind: 'crew', path: 'crews/docs.json', definition: { id: 'crew_1' } }],
-        }) as never,
-    },
-    'propose',
-  );
-  const target = messages.Proposals.targets.role
-    .replace('{role}', 'Writer')
-    .replace('{crew}', 'Docs crew');
-  expect(document.body.textContent).toContain(
-    messages.Proposals.sharedTarget.replace('{target}', target),
-  );
-  expect(createHarnessProposal).not.toHaveBeenCalled();
-  expect(button(messages.Proposals.applyLibrary)?.disabled).toBe(true);
+  expect(button(messages.Proposals.applyWorktree)?.disabled).toBe(false);
 });
 
 it('says when the text is already there and does not offer to apply it', async () => {
@@ -231,7 +208,7 @@ it('says when the text is already there and does not offer to apply it', async (
         proposal(input, { alreadyPresent: true, diff: '' }),
     },
     'propose',
-    { ...context, team: null },
+    context,
   );
   expect(document.body.textContent).toContain(
     messages.Proposals.same.replace('{target}', 'AGENTS.md · worktree'),
@@ -239,7 +216,7 @@ it('says when the text is already there and does not offer to apply it', async (
   expect(button(messages.Proposals.applyWorktree)?.disabled).toBe(true);
 });
 
-it("targets a shared skill's file in the worktree, never a Crew file", async () => {
+it("targets a shared skill's file in the worktree", async () => {
   const createHarnessProposal = vi.fn(async (_session: string, input: CreateProposal) =>
     proposal(input),
   );
@@ -260,15 +237,12 @@ it("targets a shared skill's file in the worktree, never a Crew file", async () 
       sharedConfig: async () =>
         ({
           state: 'trusted',
-          items: [
-            { kind: 'crew', path: 'crews/docs.json', definition: { id: 'crew_other' } },
-            { kind: 'skill', path: 'skills/review/SKILL.md', name: 'review', content: '' },
-          ],
+          items: [{ kind: 'skill', path: 'skills/review/SKILL.md', name: 'review', content: '' }],
           trustedItems: [],
         }) as never,
     },
     'propose',
-    { ...context, team: null },
+    context,
   );
   await act(async () => document.querySelector<HTMLElement>('[role="combobox"]')?.click());
   const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];

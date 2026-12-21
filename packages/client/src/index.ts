@@ -191,12 +191,8 @@ export type { StartPreviewInput, WorkspacePreview } from './preview.ts';
 export { type CommandRecovery, createStartRecovery, type StartRecovery } from './recovery.ts';
 
 import {
-  type AutoModelChoice,
-  type AutoRoute,
+  type AgentHarnessPreview,
   CommandError,
-  type ConversationSource,
-  type CorralDefinition,
-  type CreateLibraryAgent,
   type CreateRunRequest,
   type ErrorCode,
   type HarnessBindingRef,
@@ -206,14 +202,13 @@ import {
   type HarnessEntryView,
   type HarnessManagementState,
   type HarnessPreview,
-  type HarnessPreviewRole,
+  type HarnessPreviewInput,
   type HarnessProfile,
   type HarnessProfileRevision,
   type HarnessProfileView,
   type HarnessPublish,
   type HarnessResource,
   type HarnessResourceView,
-  LibraryAgent,
   type LspProposal,
   type LspProposalSummary,
   type ManagedHook,
@@ -229,29 +224,24 @@ import {
   RecoverySettings,
   type RegisteredCheck,
   type RegisteredMcpServer,
-  type ReviewRecipeRevision,
-  type RoleHarnessPreview,
+  ReviewHistory,
+  type ReviewOnce,
   type RunCommand,
   RunEvent,
-  type RunReference,
+  type RunReadiness,
   SessionPermissionSetting,
-  type StartFrom,
-  type StartRunRequest,
   type StreamFrame,
-  type TeamAssistantRequest,
-  type TeamAssistantResponse,
   TerminalStreamMessage,
   type TextAttachment,
-  type UpdateLibraryAgent,
   type VerificationReport,
+  type WorkCommand,
+  WorkRequest,
+  WorkReview,
 } from '@corral/contracts';
 import type {
-  AgentLibrary,
-  AgentLibraryResult,
-  AutoStartResult,
-  CorralRecord,
+  CancelStartRequest,
+  CancelStartResult,
   CorralRepository,
-  CorralSummary,
   MeetingResult,
   NewSession,
   NewSessionEntry,
@@ -260,12 +250,9 @@ import type {
   ProjectSummary,
   RunArchive,
   RunSnapshot,
-  RunStats,
   RunSummary,
   RuntimeSnapshot,
   RuntimeTransport,
-  SaveRequest,
-  SaveResult,
   SessionChange,
   SessionEntryChange,
   SessionLocation,
@@ -279,38 +266,6 @@ import type {
 } from '@corral/core';
 
 export type { SessionTitle };
-
-/** POST /api/v1/runs/auto. */
-export interface AutoRunStart {
-  invokedSkill?: import('@corral/contracts').RoleSkillRef;
-  goal?: import('@corral/contracts').ConversationGoalInput;
-  harness?: import('@corral/contracts').HarnessBindingRef;
-  permissionMode?: import('@corral/contracts').PermissionMode;
-  taskScope?: 'work' | 'review_only';
-  verificationScope?: 'targeted' | 'release';
-  commandId: string;
-  sessionId: string;
-  brief: string;
-  choice: AutoModelChoice;
-  mode: 'mock' | 'live';
-  startFrom?: StartFrom;
-  /** the session's turns through this ended run. */
-  conversation?: ConversationSource;
-  /** the conversation lead alone, with the auto roster, or with a saved Corral's roles. */
-  team?: 'none' | 'auto' | { corralId: string; flow?: true };
-  references?: RunReference[];
-}
-
-export interface AutoCancelRequest {
-  commandId: string;
-  sessionId: string;
-  cancelCommandId: string;
-}
-
-export interface AutoCancelResult {
-  start: AutoStartResult | null;
-  cancellation: Receipt | null;
-}
 
 // Studio's side of the local server. Same contracts as the in-process
 // runtime: the transport runs the shared RuntimeTransport suite against a real server.
@@ -372,7 +327,7 @@ const navigationReads = new WeakMap<
   WeakMap<typeof fetch, Map<string, NavigationRead>>
 >();
 const navigationPath =
-  /^\/(?:projects|corrals|runs|inbox|model-profiles|external-agents|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
+  /^\/(?:projects|runs|inbox|model-profiles|external-agents|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
 
 function callerError(failure: unknown) {
   if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
@@ -808,14 +763,13 @@ export async function hasSession(options: HttpOptions): Promise<boolean> {
 // ── runtime transport ────────────────────────────────────────────────────────
 
 const RECONNECT_DELAYS_MS = [250, 500, 1000, 2000, 4000];
-const MAX_RECENT_RUN_DEFINITIONS = 16;
-type RunDefinitionRecord = Pick<RunSnapshot, 'definition' | 'source'>;
+const MAX_RECENT_RUN_RECORDS = 16;
 
 export class HttpSseTransport implements RuntimeTransport {
   private readonly http: Http;
   private readonly recovery?: { commands: CommandRecovery; starts?: StartRecovery };
-  private readonly pendingAutoIds = new Map<string, string>();
-  private readonly runDefinitions = new Map<string, Promise<RunDefinitionRecord | null>>();
+  private readonly pendingStartIds = new Map<string, string>();
+  private readonly runRecords = new Map<string, Promise<RunSnapshot | null>>();
 
   constructor(
     options: HttpOptions,
@@ -832,7 +786,7 @@ export class HttpSseTransport implements RuntimeTransport {
   private async recoverStart(
     path: string,
     request: { commandId: string },
-  ): Promise<(StartRunResult & { autoRoute?: AutoRoute | null }) | null> {
+  ): Promise<StartRunResult | null> {
     const starts = this.recovery?.starts;
     if (!starts) return null;
     starts.pending(path, request);
@@ -841,37 +795,46 @@ export class HttpSseTransport implements RuntimeTransport {
     );
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
-    const result = (await response.json()) as StartRunResult & { autoRoute?: AutoRoute | null };
+    const result = (await response.json()) as StartRunResult;
     if (result.receipt?.commandId !== request.commandId)
       throw new Error('Start receipt identity mismatch.');
     starts.confirmed(request.commandId);
     return result;
   }
 
-  async startRun(request: StartRunRequest | CreateRunRequest): Promise<StartRunResult> {
-    if ('definition' in request) {
-      return {
-        runId: null,
-        receipt: refused(request.commandId, 'SCHEMA_INVALID', 'save the Corral first'),
-      };
-    }
-    // Standalone Editor RunControls creates a new view/ID after reload. Recover the exact
-    // unresolved saved-revision request before considering it a new Run.
-    request = this.recovery?.starts?.prepare('/runs', request) ?? request;
-    const recovered = await this.recoverStart('/runs', request);
-    if (recovered) return recovered;
-    const response = await this.http.request('/runs', {
+  prepareRun(request: CreateRunRequest, signal?: AbortSignal): Promise<RunReadiness> {
+    return this.http.json('/runs/prepare', {
       method: 'POST',
       body: JSON.stringify(request),
+      signal,
     });
-    const body = (await response.json()) as Partial<StartRunResult> & { error?: ApiError };
-    if (!body.receipt) throw await apiErrorFrom(response, body);
-    this.recovery?.starts?.confirmed(request.commandId);
-    return {
-      runId: body.runId ?? null,
-      receipt: body.receipt,
-      ...(body.sessionId ? { sessionId: body.sessionId } : {}),
-    };
+  }
+
+  async startRun(request: CreateRunRequest, signal?: AbortSignal): Promise<StartRunResult> {
+    const callerId = request.commandId;
+    request = this.recovery?.starts?.prepare('/runs', request) ?? request;
+    if (callerId !== request.commandId) this.pendingStartIds.set(callerId, request.commandId);
+    try {
+      const recovered = await this.recoverStart('/runs', request);
+      if (recovered) return recovered;
+      const response = await this.http.request('/runs', {
+        method: 'POST',
+        body: JSON.stringify(request),
+        signal,
+      });
+      const body = (await response.json()) as StartRunResult;
+      if (!body.receipt) {
+        if (response.status >= 400 && response.status < 500)
+          this.recovery?.starts?.confirmed(request.commandId);
+        throw await apiErrorFrom(response, body);
+      }
+      if (body.receipt.commandId !== request.commandId)
+        throw new Error('Start receipt identity mismatch.');
+      this.recovery?.starts?.confirmed(request.commandId);
+      return body;
+    } finally {
+      this.pendingStartIds.delete(callerId);
+    }
   }
 
   async sendCommand(command: RunCommand): Promise<Receipt> {
@@ -949,38 +912,6 @@ export class HttpSseTransport implements RuntimeTransport {
     return { runId: body.runId ?? null, receipt: body.receipt };
   }
 
-  /** A request in an auto session: the runtime chooses the template and starts it. */
-  async startAuto(
-    request: AutoRunStart,
-    signal?: AbortSignal,
-  ): Promise<StartRunResult & { autoRoute: AutoRoute | null }> {
-    const callerId = request.commandId;
-    request = this.recovery?.starts?.prepare('/runs/auto', request) ?? request;
-    if (callerId !== request.commandId) this.pendingAutoIds.set(callerId, request.commandId);
-    try {
-      const recovered = await this.recoverStart('/runs/auto', request);
-      if (recovered) return { ...recovered, autoRoute: recovered.autoRoute ?? null };
-      const response = await this.http.request('/runs/auto', {
-        method: 'POST',
-        body: JSON.stringify({ schemaVersion: '0.1', ...request }),
-        ...(signal ? { signal } : {}),
-      });
-      const body = (await response.json()) as Partial<StartRunResult> & {
-        autoRoute?: AutoRoute | null;
-        error?: ApiError;
-      };
-      if (!body.receipt) throw await apiErrorFrom(response, body);
-      this.recovery?.starts?.confirmed(request.commandId);
-      return {
-        runId: body.runId ?? null,
-        receipt: body.receipt,
-        autoRoute: body.autoRoute ?? null,
-      };
-    } finally {
-      this.pendingAutoIds.delete(callerId);
-    }
-  }
-
   goalHistory(
     sessionId: string,
     goalId: string,
@@ -1000,9 +931,9 @@ export class HttpSseTransport implements RuntimeTransport {
     });
   }
 
-  cancelAuto({ commandId, ...body }: AutoCancelRequest): Promise<AutoCancelResult> {
-    commandId = this.pendingAutoIds.get(commandId) ?? commandId;
-    return this.http.json(`/runs/auto/${encodeURIComponent(commandId)}/cancel`, {
+  cancelStart({ commandId, ...body }: CancelStartRequest): Promise<CancelStartResult> {
+    commandId = this.pendingStartIds.get(commandId) ?? commandId;
+    return this.http.json(`/runs/${encodeURIComponent(commandId)}/cancel`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
@@ -1042,43 +973,78 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json('/runs');
   }
 
-  async getRunDefinition(runId: string): Promise<CorralDefinition | null> {
-    return (await this.runDefinitionRecord(runId))?.definition ?? null;
+  async reviewHistory(requestId: string): Promise<ReviewHistory> {
+    return ReviewHistory.parse(
+      await this.http.json(`/work-requests/${encodeURIComponent(requestId)}/reviews`),
+    );
+  }
+  private async modelOperation<T>(
+    path: string,
+    input: ReviewOnce,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    const request = { method: 'POST', body: JSON.stringify(input) };
+    try {
+      return await this.http.json<T>(path, { ...request, signal });
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+      await this.http.json(path + '/cancel', request);
+      throw signal.reason;
+    }
+  }
+  async reviewOnce(
+    requestId: string,
+    input: ReviewOnce,
+    signal?: AbortSignal,
+  ): Promise<WorkReview> {
+    return WorkReview.parse(
+      await this.modelOperation(
+        `/work-requests/${encodeURIComponent(requestId)}/reviews`,
+        input,
+        signal,
+      ),
+    );
+  }
+  async controlWork(command: WorkCommand): Promise<Receipt> {
+    const response = await this.http.request(
+      `/work-requests/${encodeURIComponent(command.requestId)}/commands`,
+      { method: 'POST', body: JSON.stringify(command) },
+    );
+    const body = (await response.json()) as Receipt;
+    if (!('status' in body)) throw await apiErrorFrom(response, body);
+    return body;
   }
 
-  async getRunSource(runId: string): Promise<RunSnapshot['source']> {
-    return (await this.runDefinitionRecord(runId))?.source ?? null;
+  async getWorkRequest(requestId: string): Promise<WorkRequest | null> {
+    const response = await this.http.request(`/work-requests/${encodeURIComponent(requestId)}`);
+    if (response.status === 404) return null;
+    if (!response.ok) throw await apiError(response);
+    return WorkRequest.parse(await response.json());
   }
 
-  private async runDefinitionRecord(runId: string): Promise<RunDefinitionRecord | null> {
-    const cached = this.runDefinitions.get(runId);
+  async getRunSnapshot(runId: string): Promise<RunSnapshot | null> {
+    const cached = this.runRecords.get(runId);
     if (cached) return cached;
-    const path = `/runs/${encodeURIComponent(runId)}`;
+    const path = `/runs/${encodeURIComponent(runId)}/record`;
     const request = this.http.request(path).then(async (response) => {
       if (response.status === 404) return null;
       if (!response.ok) throw await apiError(response);
-      const { definition, source } = (await response.json()) as RunDefinitionRecord;
-      return { definition, source };
+      return (await response.json()) as RunSnapshot;
     });
     // Both readers share the immutable response, including while its request is in flight.
-    if (this.runDefinitions.size >= MAX_RECENT_RUN_DEFINITIONS) {
-      const oldest = this.runDefinitions.keys().next();
-      if (!oldest.done) this.runDefinitions.delete(oldest.value);
+    if (this.runRecords.size >= MAX_RECENT_RUN_RECORDS) {
+      const oldest = this.runRecords.keys().next();
+      if (!oldest.done) this.runRecords.delete(oldest.value);
     }
-    this.runDefinitions.set(runId, request);
-    let record: RunDefinitionRecord | null = null;
+    this.runRecords.set(runId, request);
+    let record: RunSnapshot | null = null;
     try {
       record = await request;
       return record;
     } finally {
-      if (!record && this.runDefinitions.get(runId) === request) this.runDefinitions.delete(runId);
+      if (!record && this.runRecords.get(runId) === request) this.runRecords.delete(runId);
     }
-  }
-
-  getRunStats(corralId: string, definitionRevision: number): Promise<RunStats> {
-    return this.http.json(
-      `/corrals/${encodeURIComponent(corralId)}/revisions/${definitionRevision}/stats`,
-    );
   }
 
   exportRun(runId: string, options: { privateTranscript?: boolean } = {}): Promise<RunArchive> {
@@ -1219,25 +1185,62 @@ async function readSse(
 ) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const limit = 2 * 1024 * 1024;
   let buffer = '';
+  let carry = '';
+  let trailingCR = 0;
+  let bytes = 0;
+  let domainLine: boolean | undefined;
+  const append = (part: string, tail = '', cr = 0) => {
+    const readingHeader = buffer.length < 128;
+    buffer += part;
+    if ((buffer.length + tail.length) * 3 + cr <= limit) return;
+    if (allowLargeDomain) {
+      if (domainLine === undefined || readingHeader) domainLine = singleDomainLine(buffer);
+      else if (part.includes('\n')) domainLine = false;
+      if (domainLine && ((tail === '\n' && cr <= 1) || !tail.includes('\n'))) {
+        bytes = 0;
+        return;
+      }
+    }
+    bytes += encoder.encode(bytes ? part : buffer).byteLength;
+    const tailBytes = cr + (tail ? encoder.encode(tail).byteLength : 0);
+    if (bytes + tailBytes > limit)
+      throw new InvalidEventStream('event stream frame exceeds the size limit');
+  };
   try {
     while (!stopped()) {
       const { value, done } = await reader.read();
       if (done) return;
-      buffer = (buffer + decoder.decode(value, { stream: true })).replaceAll('\r\n', '\n');
-      let end = buffer.indexOf('\n\n');
+      const decoded = decoder.decode(value, { stream: true });
+      if (!/[^\r]/.test(decoded) && !carry.includes('\r')) {
+        trailingCR += decoded.length;
+        append('', carry, trailingCR);
+        continue;
+      }
+      let chunk = (carry + '\r'.repeat(trailingCR) + decoded).replaceAll('\r\n', '\n');
+      let end = chunk.indexOf('\n\n');
       while (end >= 0 && !stopped()) {
-        const block = buffer.slice(0, end);
-        checkFrameSize(block, allowLargeDomain);
-        buffer = buffer.slice(end + 2);
-        const frame = parseFrame(block);
+        append(chunk.slice(0, end));
+        const frame = parseFrame(buffer);
+        buffer = '';
+        bytes = 0;
+        domainLine = undefined;
+        chunk = chunk.slice(end + 2);
         if (frame) {
           const rendered = receive(frame);
           if (rendered) await rendered;
         }
-        end = buffer.indexOf('\n\n');
+        end = chunk.indexOf('\n\n');
       }
-      checkFrameSize(buffer, allowLargeDomain);
+      const unresolved = chunk.indexOf('\r\n');
+      let boundary = unresolved < 0 ? chunk.length : unresolved;
+      while (chunk[boundary - 1] === '\r') boundary--;
+      trailingCR = unresolved < 0 ? chunk.length - boundary : 0;
+      if (chunk[boundary - 1] === '\n') boundary--;
+      carry = chunk.slice(boundary, chunk.length - trailingCR);
+      append(chunk.slice(0, boundary), carry, trailingCR);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -1246,12 +1249,10 @@ async function readSse(
 
 class InvalidEventStream extends Error {}
 
-function checkFrameSize(block: string, allowLargeDomain: boolean) {
+function singleDomainLine(block: string): boolean {
   // A committed record can exceed its HTTP input (patches contain before + after).
   const header = /^(?:id: \d+\n)?event: domain\ndata: /.exec(block.slice(0, 128));
-  if (allowLargeDomain && header && block.indexOf('\n', header[0].length) === -1) return;
-  if (new TextEncoder().encode(block).byteLength > 2 * 1024 * 1024)
-    throw new InvalidEventStream('event stream frame exceeds the size limit');
+  return !!header && block.indexOf('\n', header[0].length) === -1;
 }
 
 function previewCandidates(data: string): PortCandidate[] | undefined {
@@ -1275,19 +1276,6 @@ function parseFrame(block: string): { event: string; data: string } | null {
     if (field === 'data') data.push(value);
   }
   return data.length > 0 ? { event, data: data.join('\n') } : null;
-}
-
-function refused(commandId: string, code: ErrorCode, message: string): Receipt {
-  return {
-    commandId,
-    runId: 'none',
-    status: 'rejected',
-    acceptedSeq: null,
-    target: 'run:none',
-    requestedBoundary: 'immediate',
-    relatedEventIds: [],
-    error: { code, message },
-  };
 }
 
 async function apiErrorFrom(response: Response, body: unknown): Promise<ApiError> {
@@ -1443,79 +1431,6 @@ export class TerminalsApi {
   }
 }
 
-const libraryAgentList = LibraryAgent.array();
-
-function libraryAgentPath(projectId: string, agentId?: string): string {
-  const collection = `/projects/${encodeURIComponent(projectId)}/agents`;
-  return agentId === undefined ? collection : `${collection}/${encodeURIComponent(agentId)}`;
-}
-
-export class RestAgentLibrary implements AgentLibrary {
-  private readonly http: Http;
-
-  constructor(options: HttpOptions) {
-    this.http = new Http(options);
-  }
-
-  async list(projectId: string): Promise<LibraryAgent[]> {
-    try {
-      return libraryAgentList.parse(await this.http.json(libraryAgentPath(projectId)));
-    } catch {
-      throw new Error('Could not read the agent library.');
-    }
-  }
-
-  async get(projectId: string, agentId: string): Promise<LibraryAgent | null> {
-    try {
-      return LibraryAgent.parse(await this.http.json(libraryAgentPath(projectId, agentId)));
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return null;
-      throw new Error('Could not read the library agent.');
-    }
-  }
-
-  create(projectId: string, input: CreateLibraryAgent): Promise<AgentLibraryResult> {
-    return this.write(libraryAgentPath(projectId), 'POST', input);
-  }
-
-  update(
-    projectId: string,
-    agentId: string,
-    change: UpdateLibraryAgent,
-  ): Promise<AgentLibraryResult> {
-    return this.write(libraryAgentPath(projectId, agentId), 'PATCH', change);
-  }
-
-  private async write(
-    path: string,
-    method: 'POST' | 'PATCH',
-    input: CreateLibraryAgent | UpdateLibraryAgent,
-  ): Promise<AgentLibraryResult> {
-    try {
-      const response = await this.http.request(path, { method, body: JSON.stringify(input) });
-      if (response.ok) return { ok: true, agent: LibraryAgent.parse(await response.json()) };
-      if (response.status === 400)
-        return { ok: false, error: 'invalid', message: 'Invalid agent library request.' };
-      if (response.status === 404)
-        return { ok: false, error: 'not_found', message: 'Project or agent not found.' };
-      if (response.status === 409) {
-        const { code } = await apiError(response);
-        if (code === 'REVISION_CONFLICT')
-          return { ok: false, error: 'revision_conflict', message: 'The agent revision changed.' };
-        if (code === 'IDEMPOTENCY_CONFLICT')
-          return {
-            ok: false,
-            error: 'operation_conflict',
-            message: 'The operation ID was already used for a different request.',
-          };
-      }
-    } catch {
-      // Transport and decode failures can contain private request or response data.
-    }
-    return { ok: false, error: 'storage_unavailable', message: 'Agent library unavailable.' };
-  }
-}
-
 // ── Corral repository ────────────────────────────────────────────────────────
 
 export class RestCorralRepository implements CorralRepository {
@@ -1523,56 +1438,6 @@ export class RestCorralRepository implements CorralRepository {
 
   constructor(options: HttpOptions) {
     this.http = new Http(options);
-  }
-
-  list(): Promise<CorralSummary[]> {
-    return this.http.json('/corrals');
-  }
-
-  async get(corralId: string): Promise<CorralRecord | null> {
-    const response = await this.http.request(`/corrals/${encodeURIComponent(corralId)}`);
-    if (response.status === 404) return null;
-    if (!response.ok) throw await apiError(response);
-    return (await response.json()) as CorralRecord;
-  }
-
-  async getRevision(corralId: string, definitionRevision: number) {
-    const response = await this.http.request(
-      `/corrals/${encodeURIComponent(corralId)}/revisions/${definitionRevision}`,
-    );
-    if (response.status === 404) return null;
-    if (!response.ok) throw await apiError(response);
-    return (await response.json()) as CorralDefinition;
-  }
-
-  save(request: SaveRequest): Promise<SaveResult> {
-    const body = { definition: request.definition };
-    if (request.expectedDefinitionRevision === null)
-      return this.write('/corrals', 'POST', {
-        ...body,
-        ...(request.projectId ? { projectId: request.projectId } : {}),
-        createId: request.createId,
-      });
-    if (request.createId !== undefined)
-      return Promise.resolve({
-        ok: false,
-        error: 'validation_error',
-        message: 'createId is only valid on the first save.',
-      });
-    return this.write(`/corrals/${encodeURIComponent(request.definition.id)}`, 'PUT', body, {
-      'if-match': `"${request.expectedDefinitionRevision}"`,
-    });
-  }
-
-  duplicate(corralId: string, name: string): Promise<SaveResult> {
-    return this.write(`/corrals/${encodeURIComponent(corralId)}/duplicate`, 'POST', { name });
-  }
-
-  async remove(corralId: string): Promise<void> {
-    const response = await this.http.request(`/corrals/${encodeURIComponent(corralId)}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok && response.status !== 404) throw await apiError(response);
   }
 
   listProjects(): Promise<ProjectSummary[]> {
@@ -1589,10 +1454,6 @@ export class RestCorralRepository implements CorralRepository {
       'PATCH',
       change,
     ) as Promise<ProjectResult>;
-  }
-
-  moveCorral(corralId: string, projectId: string): Promise<SaveResult> {
-    return this.write(`/corrals/${encodeURIComponent(corralId)}/project`, 'PUT', { projectId });
   }
 
   listSessions(projectId: string): Promise<WorkSession[]> {
@@ -1750,33 +1611,6 @@ export class RestCorralRepository implements CorralRepository {
               : 'storage_unavailable';
     return { ok: false, error: kind, message: error.message };
   }
-
-  private async write(
-    path: string,
-    method: string,
-    body: unknown,
-    headers: Record<string, string> = {},
-  ): Promise<SaveResult> {
-    let response: Response;
-    try {
-      response = await this.http.request(path, { method, headers, body: JSON.stringify(body) });
-    } catch (error) {
-      return {
-        ok: false,
-        error: 'storage_unavailable',
-        message: `Could not save: ${String(error)}`,
-      };
-    }
-    if (response.ok) return (await response.json()) as SaveResult;
-    const error = await apiError(response);
-    if (response.status === 400 && error.code === 'SCHEMA_INVALID')
-      return { ok: false, error: 'validation_error', message: error.message };
-    if (response.status === 404) return { ok: false, error: 'not_found', message: error.message };
-    if (response.status === 409) {
-      return { ok: false, error: 'revision_conflict', message: error.message };
-    }
-    return { ok: false, error: 'storage_unavailable', message: error.message };
-  }
 }
 
 // ── models ───────────────────────────────────────────────────────────
@@ -1931,7 +1765,7 @@ export interface EndpointConfig {
   }[];
 }
 
-/** `.corral/config.json`'s model keys, with the revision a save must start from. */
+/** `.corral-state/config.json`'s model keys, with the revision a save must start from. */
 export interface ModelContextWindow {
   provider: string;
   model: string;
@@ -2097,14 +1931,6 @@ export class ModelsApi {
     });
   }
 
-  assistTeam(request: TeamAssistantRequest, signal?: AbortSignal): Promise<TeamAssistantResponse> {
-    return this.http.json('/team-assistant', {
-      method: 'POST',
-      signal,
-      body: JSON.stringify(request),
-    });
-  }
-
   /**
    * Fetches an endpoint's `/models` again from the saved address. The revision is the config the
    * person is looking at; a changed config answers REVISION_CONFLICT and sends nothing.
@@ -2131,7 +1957,7 @@ export class ModelsApi {
 
 // ── work folders and file changes ──────────────────────────────────
 
-export type { HarnessPreview, RoleHarnessPreview } from '@corral/contracts';
+export type { AgentHarnessPreview, HarnessPreview } from '@corral/contracts';
 
 export interface McpProbeResult {
   executionTrust?: import('@corral/contracts').RegisteredExecutionRecord;
@@ -2466,15 +2292,6 @@ export class HarnessApi {
   projectTools(projectId: string): Promise<ProjectToolConfigRevision | null> {
     return this.http.json(`/harness/projects/${encodeURIComponent(projectId)}/tools`);
   }
-  criteriaFiles(
-    projectId: string,
-    paths: string[],
-  ): Promise<ReviewRecipeRevision['criteriaFiles']> {
-    return this.http.json(`/harness/projects/${encodeURIComponent(projectId)}/criteria-files`, {
-      method: 'POST',
-      body: JSON.stringify({ paths }),
-    });
-  }
   saveProjectTools(
     projectId: string,
     expectedRevision: number,
@@ -2544,20 +2361,20 @@ export class HarnessApi {
     runOverride?: HarnessBindingRef,
   ): Promise<HarnessPreview>;
   preview(
-    role: HarnessPreviewRole,
+    agent: HarnessPreviewInput,
     projectId: string,
     runOverride?: HarnessBindingRef,
-  ): Promise<RoleHarnessPreview>;
+  ): Promise<AgentHarnessPreview>;
   preview(
-    input: HarnessBindingRef | HarnessPreviewRole,
+    input: HarnessBindingRef | HarnessPreviewInput,
     projectId: string,
     runOverride?: HarnessBindingRef,
-  ): Promise<RoleHarnessPreview> {
+  ): Promise<AgentHarnessPreview> {
     const selection =
       'profileId' in input
         ? { binding: input }
         : {
-            roleId: input.id,
+            purpose: input.purpose,
             target: input.target,
             binding: input.harness,
             skills: input.skills,
@@ -3085,13 +2902,8 @@ export class ProjectAutomationApi {
   ): Promise<{ session: import('@corral/core').StoredWorkSession; copyGeneration: number }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/pr-review/refresh`, 'POST', input);
   }
-  reviewSharedConfig(
-    sessionId: string,
-    armId?: string,
-  ): Promise<import('@corral/contracts').SharedConfigStatus> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/shared-config${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
-    );
+  reviewSharedConfig(sessionId: string): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config`);
   }
   registeredExecutions(runId: string): Promise<{
     executions: NonNullable<import('@corral/contracts').SharedConfigStatus['executions']>;
@@ -3106,24 +2918,16 @@ export class ProjectAutomationApi {
   }
   revokeReviewSharedConfig(
     sessionId: string,
-    armId?: string,
   ): Promise<import('@corral/contracts').SharedConfigStatus> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/shared-config/revoke${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
-      'POST',
-      {},
-    );
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config/revoke`, 'POST', {});
   }
   trustReviewSharedConfig(
     sessionId: string,
     expectedHash: string,
-    armId?: string,
   ): Promise<import('@corral/contracts').SharedConfigStatus> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/shared-config/trust${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
-      'POST',
-      { expectedHash },
-    );
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config/trust`, 'POST', {
+      expectedHash,
+    });
   }
   prImages(
     projectId: string,
@@ -3298,25 +3102,6 @@ export class WorkspacesApi {
 
   constructor(options: HttpOptions) {
     this.http = new Http(options);
-  }
-  exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
-    return this.send(`/runs/${encodeURIComponent(runId)}/export`);
-  }
-  joinBranches(
-    runId: string,
-  ): Promise<{ branches: { splitActivationId: string; armIndex: number; branch: string }[] }> {
-    return this.send(`/runs/${encodeURIComponent(runId)}/join-branches`);
-  }
-  materializeJoinBranches(
-    runId: string,
-    splitActivationId: string,
-    armIndices?: number[],
-  ): Promise<{ branches: { armIndex: number; branch: string }[] }> {
-    return this.send(
-      `/runs/${encodeURIComponent(runId)}/join-worktrees/${encodeURIComponent(splitActivationId)}/materialize-branches`,
-      'POST',
-      armIndices ? { armIndices } : {},
-    );
   }
   registerInteractiveCanvas(registration: {
     html: string;
@@ -4400,12 +4185,6 @@ export class WorkspacesApi {
   }
   allInbox?(): Promise<NeedsYouItem[]> {
     return this.send('/inbox');
-  }
-  async executionOpened(runId: string, executionId: string): Promise<void> {
-    await this.send(
-      `/runs/${encodeURIComponent(runId)}/executions/${encodeURIComponent(executionId)}/opened`,
-      'POST',
-    );
   }
   /** Each unarchived session's latest recorded check, decision and applying; read only. */
   sessionEvidence(projectId: string): Promise<SessionEvidenceView[]> {

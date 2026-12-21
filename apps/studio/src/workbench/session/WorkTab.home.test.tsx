@@ -14,7 +14,6 @@ import { SessionChat } from './SessionChat.tsx';
 import type { SessionConnection } from './SessionConnection.tsx';
 
 type ComposerProps = {
-  home?: boolean;
   onWorkFolder?: () => void;
   onFolderAction?: () => void;
   folder?: { access: string };
@@ -134,8 +133,7 @@ afterEach(() => {
 const session = (entries: SessionEntry[] = []): WorkSession => ({
   sessionId: 'session_home',
   projectId: 'project',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 'New conversation',
   objective: '',
   pinned: false,
@@ -176,8 +174,6 @@ async function show(
         <SessionChat
           connection={{ lost: false, retry: () => {} }}
           session={value}
-          team={null}
-          corrals={[]}
           runs={runs}
           active={active}
           liveRunId={liveRunId}
@@ -194,19 +190,18 @@ async function show(
   return container;
 }
 
-it('an empty session centers its title above the composer, which offers start suggestions', async () => {
+it('an empty session centers its title above the composer', async () => {
   const container = await show(session());
   expect(container.querySelector('[data-empty-centered]')).not.toBeNull();
   const heading = container.querySelector('h2');
   expect(heading?.textContent).toBe(messages.Desktop.homeTitle);
   const composer = container.querySelector('[data-testid="composer"]');
-  // The composer comes directly after the title, and knows it is the home composition.
+  // The composer comes directly after the title.
   expect(
     heading && composer
       ? heading.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING
       : 0,
   ).toBeTruthy();
-  expect(fixture.composer.at(-1)?.home).toBe(true);
   // No explanatory caption under the title.
   expect(container.querySelectorAll('section p')).toHaveLength(0);
 });
@@ -229,7 +224,6 @@ it('returns to the conversation layout once a request exists', async () => {
   expect(container.querySelector('[data-empty-centered]')).toBeNull();
   expect(container.querySelector('h2')).toBeNull();
   expect(container.textContent).toContain('First request');
-  expect(fixture.composer.at(-1)?.home).toBe(false);
 });
 
 it('offers the folder step in the composer row, and does not repeat it above the conversation', async () => {
@@ -271,8 +265,6 @@ it('the session chat leaves a lost connection to the composer’s activity bar, 
         <SessionChat
           connection={{ lost: true, retry }}
           session={session([entry])}
-          team={null}
-          corrals={[]}
           runs={[]}
           active={null}
           liveRunId={null}
@@ -305,7 +297,8 @@ it('the session chat leaves a lost connection to the composer’s activity bar, 
 const run = (runId: string): RunSummary => ({
   runId,
   status: 'running',
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: 'session_home',
   startedAt: '2026-11-09T00:00:00Z',
@@ -440,7 +433,8 @@ it('links the living source once and names its own numbered request and selected
     runId,
     projectId: 'project',
     sessionId: 'parent',
-    corralId: 'crew',
+    requestId: runId,
+    round: 1,
     startedAt: `2026-11-09T00:0${i}:00Z`,
     status: 'succeeded',
   }));

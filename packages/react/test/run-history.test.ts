@@ -6,12 +6,7 @@ import {
   InProcessTransport,
   waitForProjection,
 } from '@corral/core';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   eventsThrough,
@@ -51,13 +46,13 @@ function created(seq = 1, id = 'exec_first', attempt = 1, ms = 0) {
     'execution.created',
     {
       executionId: id,
-      nodeId: 'worker',
+      purpose: 'main',
+      name: 'worker',
       taskId: 'task_work',
       attemptNo: attempt,
       previousExecutionId: attempt > 1 ? 'exec_first' : undefined,
       parentExecutionId: null,
       depth: 0,
-      iterationId: `iter_${attempt}`,
       modelProfile: 'model-a',
     },
     ms,
@@ -92,7 +87,8 @@ describe('historical Run projection', () => {
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_history',
-      definition: linearCorral(['worker']),
+      choice: { modelProfile: 'model-a' },
+      brief: 'Summarize',
       mode: 'mock',
     });
     if (!runId) throw new Error('run missing');
@@ -154,7 +150,7 @@ describe('historical Run projection', () => {
 });
 
 describe('observed execution time', () => {
-  it('keeps retries and iterations separate and clips open state segments to the prefix horizon', () => {
+  it('keeps attempts separate and clips open state segments to the prefix horizon', () => {
     const records: RunEvent[] = [
       created(),
       changed(2, 'queued', 'active', 10, 'model'),
@@ -180,7 +176,6 @@ describe('observed execution time', () => {
     expect(intervals[0]).toMatchObject({
       executionId: 'exec_first',
       attemptNo: 1,
-      iterationId: 'iter_1',
       startedAt: at(0),
       endedAt: at(50),
       finished: true,
@@ -201,7 +196,6 @@ describe('observed execution time', () => {
     expect(intervals[1]).toMatchObject({
       executionId: 'exec_retry',
       attemptNo: 2,
-      iterationId: 'iter_2',
       startedAt: at(60),
       endedAt: at(100),
       endSeq: 8,

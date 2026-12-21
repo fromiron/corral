@@ -16,15 +16,15 @@ document.getElementById('open').onclick = () => window.corralDesktop.openWorkspa
 document.getElementById('close').onclick = () => window.corralDesktop.window('close');
 function failureText(problem) {
   const damaged = {
-    '.corral/config.json': ko
-      ? '.corral/config.json을 읽을 수 없습니다. 고치거나 사본으로 되돌리세요. 옆으로 옮기면 기본 설정으로 열리고, 그 안의 모델 프로필·엔드포인트·한도는 쓰이지 않습니다.'
-      : '.corral/config.json cannot be read. Fix it or restore a copy; moving it aside opens the workspace with default settings, without the model profiles, endpoints and limits saved in it.',
-    '.corral/corral.db': ko
-      ? '.corral/corral.db가 손상됐습니다. 백업으로 되돌리세요. -wal·-shm 파일과 함께 옆으로 옮기면 빈 작업 공간으로 열리고, 그 안의 세션과 실행 기록은 잃습니다.'
-      : '.corral/corral.db is damaged. Restore it from a backup; moving it aside with its -wal and -shm files opens an empty workspace, and the sessions and run history in it are lost.',
-    '.corral/workspace-id': ko
-      ? '.corral/workspace-id가 손상됐습니다. 옆으로 옮기면 Corral이 새로 만듭니다. 세션과 실행은 남습니다.'
-      : '.corral/workspace-id is damaged. Move it aside and Corral makes a new one; sessions and runs are kept.',
+    '.corral-state/config.json': ko
+      ? '.corral-state/config.json을 읽을 수 없습니다. 고치거나 사본으로 되돌리세요. 옆으로 옮기면 기본 설정으로 열리고, 그 안의 모델 프로필·엔드포인트·한도는 쓰이지 않습니다.'
+      : '.corral-state/config.json cannot be read. Fix it or restore a copy; moving it aside opens the workspace with default settings, without the model profiles, endpoints and limits saved in it.',
+    '.corral-state/corral.db': ko
+      ? '.corral-state/corral.db가 손상됐습니다. 백업으로 되돌리세요. -wal·-shm 파일과 함께 옆으로 옮기면 빈 작업 공간으로 열리고, 그 안의 세션과 실행 기록은 잃습니다.'
+      : '.corral-state/corral.db is damaged. Restore it from a backup; moving it aside with its -wal and -shm files opens an empty workspace, and the sessions and run history in it are lost.',
+    '.corral-state/workspace-id': ko
+      ? '.corral-state/workspace-id가 손상됐습니다. 옆으로 옮기면 Corral이 새로 만듭니다. 세션과 실행은 남습니다.'
+      : '.corral-state/workspace-id is damaged. Move it aside and Corral makes a new one; sessions and runs are kept.',
   };
   const file = typeof problem?.file === 'string' ? problem.file : null;
   switch (problem?.kind) {

@@ -1,54 +1,58 @@
-import { expect, test } from '@playwright/test';
-import { startTestRun } from './workbench.ts';
+import { openExecutionTrace } from './run-fixtures.ts';
+import { expect, test } from './server/harness.ts';
+import { lastRunSucceeded, newConversation, requestBox } from './workbench.ts';
 
 // The Run page on a phone-width screen: one primary area at a time, nothing off-screen.
 
-test.use({ viewport: { width: 375, height: 812 } });
+test.use({ investigations: true, viewport: { width: 375, height: 812 } });
 
 const graph = (page: import('@playwright/test').Page) =>
   page.getByRole('group', { name: 'Run graph' });
 
-async function finishedRun(page: import('@playwright/test').Page) {
-  await page.goto('/demo?template=starter&delay=100');
-  await startTestRun(page);
-  await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 20_000 });
-  await page.getByRole('link', { name: 'Open run page' }).click();
-  await expect(page).toHaveURL(/\/runs\//);
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
-}
+test.beforeEach(async ({ page, corral }) => {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1350, height: 880 });
+  await corral.open('/');
+  await newConversation(page);
+  await requestBox(page).fill('Investigate missing notes.');
+  await requestBox(page).press('Enter');
+  await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20000 });
+  if (size) await page.setViewportSize(size);
+  await openExecutionTrace(page);
+});
 
 async function showGraph(page: import('@playwright/test').Page) {
   await page
-    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
-    .getByRole('tab', { name: 'Graph', exact: true })
+    .getByRole('tablist', { name: 'Run views', exact: true })
+    .getByRole('tab', { name: 'Relationships', exact: true })
     .click();
   await expect(graph(page)).toBeVisible();
+  await graph(page).getByRole('button', { name: 'Map', exact: true }).click();
 }
 
 test('a narrow Run page shows one panel at a time and never scrolls sideways', async ({ page }) => {
-  await finishedRun(page);
   const monitor = page.getByTestId('run-monitor');
-  const views = monitor.getByRole('tablist', { name: 'Workflow & graph', exact: true });
+  const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
   await expect(views).toBeVisible();
-  const activity = monitor.getByTestId('run-work-flow');
-  const flow = monitor.getByRole('tabpanel', { name: 'Workflow', exact: true });
-  // The run opens on its work flow; the graph is drawn only once it is chosen.
+  const activity = monitor.getByTestId('trace-ledger');
+  const flow = monitor.locator('[data-run-workspace-view="summary"]');
+  // The run opens on its overview; the graph is drawn only once it is chosen.
   await expect(flow).toBeVisible();
   await expect(activity).toBeVisible();
   await expect(graph(page)).toHaveCount(0);
   const side = monitor.getByRole('complementary', { name: 'Details', exact: true });
   await expect(side).toBeHidden();
-  // The chosen workspace view replaces the work flow; it is not a second dock below it.
-  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+  // The chosen workspace view replaces the overview; it is not a second dock below it.
+  await views.getByRole('tab', { name: 'Relationships', exact: true }).click();
   await expect(graph(page)).toBeVisible();
   await expect(activity).toBeHidden();
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await views.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(flow).toBeVisible();
   await expect(graph(page)).toBeHidden();
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await views.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(flow).toBeVisible();
 
-  const selected = activity.getByRole('button', { name: / · exec_/ }).first();
+  const selected = activity.locator('button.trace-ledger-main').first();
   await selected.click();
   await expect(side).toBeVisible();
   await expect(activity).toBeHidden();
@@ -58,7 +62,7 @@ test('a narrow Run page shows one panel at a time and never scrolls sideways', a
   await side.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(side).toBeHidden();
   await expect(selected).toBeFocused();
-  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+  await views.getByRole('tab', { name: 'Relationships', exact: true }).click();
   await expect(graph(page)).toBeVisible();
 
   const overflow = await page.evaluate(
@@ -71,10 +75,9 @@ test('a narrow Run page shows one panel at a time and never scrolls sideways', a
 test('the primary graph fits a short window and keeps its zoom across view and size changes', async ({
   page,
 }) => {
-  await finishedRun(page);
   await showGraph(page);
   const monitor = page.getByTestId('run-monitor');
-  const views = monitor.getByRole('tablist', { name: 'Workflow & graph', exact: true });
+  const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
   // First opening must fit the graph to a real canvas, not to a hidden zero-size panel.
   await expect
     .poll(() =>
@@ -108,9 +111,9 @@ test('the primary graph fits a short window and keeps its zoom across view and s
     .click();
   await expect(viewport).not.toHaveAttribute('style', initial ?? '');
   const preferred = await viewport.getAttribute('style');
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await views.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(graph(page)).toBeHidden();
-  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+  await views.getByRole('tab', { name: 'Relationships', exact: true }).click();
   await expect(viewport).toHaveAttribute('style', preferred ?? '');
 
   await page.setViewportSize({ width: 375, height: 420 });
@@ -136,16 +139,20 @@ test('the primary graph fits a short window and keeps its zoom across view and s
 
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(viewport).toHaveAttribute('style', preferred ?? '');
-  await views.getByRole('tab', { name: 'Graph', exact: true }).focus();
+  await views.getByRole('tab', { name: 'Relationships', exact: true }).focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(views.getByRole('tab', { name: 'Workflow', exact: true })).toHaveAttribute(
+  await expect(views.getByRole('tab', { name: 'Timeline', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.keyboard.press('ArrowLeft');
+  await expect(views.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
 });
 
 test('graph controls remain reachable after resizing to a short phone window', async ({ page }) => {
-  await finishedRun(page);
   await showGraph(page);
   const canvas = graph(page);
   await canvas.getByRole('button', { name: /^fit view$/i }).click();
@@ -158,7 +165,6 @@ test.describe('touch inspection', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
   test('run information remains reachable by touch', async ({ page }) => {
-    await finishedRun(page);
     await page.getByRole('button', { name: 'Run info', exact: true }).tap();
     await expect(
       page.getByTestId('run-side').getByRole('heading', { name: 'Run info', exact: true }),
@@ -168,11 +174,10 @@ test.describe('touch inspection', () => {
   test('a single execution opens in a fitted popover and returns from details to its node', async ({
     page,
   }, testInfo) => {
-    await finishedRun(page);
     await showGraph(page);
     const monitor = page.getByTestId('run-monitor');
     const canvas = graph(page);
-    const node = canvas.locator('[data-agent-id]').getByRole('button');
+    const node = canvas.locator('[data-agent-id]').getByRole('button', { name: /^Assistant ·/ });
     await expect(node).toHaveCount(1);
     await node.tap();
     const popup = page.locator('[data-slot="popover-popup"]');

@@ -1,6 +1,6 @@
 import type { RunEvent } from '@corral/contracts';
 import type { TransportHandlers } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRunSession } from '../src/run/session.ts';
 import { keepUnsentAnswer, onUnsentAnswer, unsentAnswer } from '../src/run/unsentAnswers.ts';
@@ -41,7 +41,7 @@ async function follow(runId: string) {
     return () => {};
   });
   const store = createRunSession({
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe,
   } as never);
   void store.getState().open(runId);

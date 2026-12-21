@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, loadTools, test } from '../server/harness.ts';
+import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
 import { createProbe, measureChrome, type ShiftResult, waitForStill } from './probe.ts';
 
@@ -135,13 +135,13 @@ for (const scene of [
       };
       corral.fake?.setResponses([
         fauxAssistantMessage('A first short answer.'),
-        loadTools('update_plan'),
+
         async () => {
           reply.reach();
           await reply.opened;
           const run = runs()[1];
           if (!run) throw new Error('missing second run');
-          const { projection } = corral.server.coordinator.getSnapshot(run.runId);
+
           return fauxAssistantMessage(
             [
               {
@@ -149,10 +149,7 @@ for (const scene of [
                 text: `${'The reply keeps growing while it streams in. '.repeat(8)}${ending}`,
               },
               fauxToolCall('update_plan', {
-                scope: 'execution',
-                expectedRevision: 0,
-                criteriaVersionId: projection.currentCriteriaVersionId,
-                items: [{ id: 'answer', title: 'Answer the request', status: 'completed' }],
+                items: [{ title: 'Answer the request', status: 'completed' }],
               }),
             ],
             { stopReason: 'toolUse' },

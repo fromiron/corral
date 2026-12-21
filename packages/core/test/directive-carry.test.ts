@@ -2,7 +2,7 @@ import type { AgentAdapter, DirectiveOrigin, RunCommand } from '@corral/contract
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -26,7 +26,7 @@ import {
 } from '../src/index.ts';
 
 // A user directive its target never read is carried into the session's queue only when the
-// target succeeded (features/reins.md, "읽히지 못한 지시의 넘겨받기").
+// target succeeded (features/steering.md, "읽히지 못한 지시의 넘겨받기").
 
 const later = (globalThis as unknown as { setTimeout(fn: () => void, ms: number): unknown })
   .setTimeout;
@@ -80,12 +80,7 @@ function setup(options: { fail?: boolean; interrupts?: boolean; store?: InMemory
     agents,
   });
   const transport = new InProcessTransport(coordinator);
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['research']),
-  });
+  const started = coordinator.startRun(runRequest({ commandId: 'start' }));
   const runId = started.runId ?? '';
   const send = (type: RunCommand['type'], payload: unknown, commandId: string) =>
     coordinator.submit({ schemaVersion: '0.1', runId, commandId, type, payload } as RunCommand);
@@ -217,7 +212,7 @@ it('does not carry a directive from advice', async () => {
         [directiveId ?? '']: { ...projection.directives[directiveId ?? ''], origin },
       },
     }) as RunProjection;
-  expect(carriedDirectives(withOrigin('advice'))).toEqual([]);
+  expect(carriedDirectives(withOrigin('corral'))).toEqual([]);
   expect(carriedDirectives(withOrigin('user'))).toHaveLength(1);
 });
 
@@ -235,13 +230,7 @@ it('a directive already read is not carried', async () => {
     }),
   });
   const transport = new InProcessTransport(coordinator);
-  const runId =
-    coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition: linearCorral(['research']),
-    }).runId ?? '';
+  const runId = coordinator.startRun(runRequest({ commandId: 'start' })).runId ?? '';
   const p = await waitForProjection(transport, runId, (q) => Object.keys(q.modelCalls).length > 0);
   coordinator.submit({
     schemaVersion: '0.1',
@@ -298,7 +287,6 @@ it('carries each directive as it expires, in send order, without waiting for ear
 const START: SessionEntryStart = {
   choice: { modelProfile: 'model-a' },
   mode: 'mock',
-  team: 'none',
   permissionMode: 'ask',
 };
 const entry = (entryId: string, extra: Partial<SessionEntry>): SessionEntry => ({
@@ -315,8 +303,7 @@ const entry = (entryId: string, extra: Partial<SessionEntry>): SessionEntry => (
 const session = (entries: SessionEntry[]): WorkSession => ({
   sessionId: 's1',
   projectId: 'default',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 't',
   objective: '',
   pinned: false,
@@ -389,7 +376,6 @@ it('records one carried entry per directive, however often it is carried', async
   };
   const repo = createKeyValueCorralRepository(store, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const created = await repo.createSession({ projectId: 'default', title: 'Carry' });
   if (!created.ok) throw new Error(created.message);

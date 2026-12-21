@@ -1,12 +1,10 @@
 import { z } from 'zod';
-import { CorralDefinition } from './definition.ts';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { McpServerDraft } from './harness-management.ts';
 import { Identifier } from './ids.ts';
 import { RegisteredCheck } from './project-tools.ts';
 import { VisualScenarioConfig } from './proof-brief.ts';
 export const SharedItem = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('crew'), path: ResourcePath, definition: CorralDefinition }),
   z.strictObject({
     kind: z.literal('skill'),
     path: ResourcePath,
@@ -84,7 +82,6 @@ export interface SharedConfigStatus {
   items: SharedItem[];
   trustedItems: SharedItem[];
   commands: (RegisteredCheck & { trusted: boolean; digest?: string })[];
-  arms?: { id: string; label: string }[];
   executions?: {
     recordId: string;
     operationId: string | null;

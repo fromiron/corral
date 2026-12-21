@@ -251,7 +251,7 @@ test.describe('long settings pages', () => {
   });
 });
 
-test('#88 both default screens show the same four-step ladder and mark which step is edited', async ({
+test('#88 both default screens show the same three-step ladder and mark which step is edited', async ({
   page,
   corral,
 }) => {
@@ -263,11 +263,10 @@ test('#88 both default screens show the same four-step ladder and mark which ste
     // Later pages reuse the session cookie.
     await page.goto(`${corral.server.url}${path}`);
     const ladder = page.getByRole('list', { name: 'Which Harness a run uses', exact: true });
-    await expect(ladder.getByRole('listitem')).toHaveCount(4);
+    await expect(ladder.getByRole('listitem')).toHaveCount(3);
     await expect(ladder.getByRole('listitem').locator('h4')).toHaveText([
       'Personal default',
       'Project default',
-      'Crew role',
       'This run',
     ]);
     await expect(ladder.locator('[aria-current="step"] h4')).toHaveText(here);

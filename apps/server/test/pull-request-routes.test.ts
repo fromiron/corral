@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import {
+  HttpSseTransport,
+  ProjectAutomationApi,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
 import {
   CommandError,
   DEFAULT_PR_BODY_SETTINGS,
@@ -12,7 +17,7 @@ import {
 } from '@corral/contracts';
 import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
@@ -334,16 +339,17 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     kind: 'open',
     evidenceBlock: { state: 'written', headSha: head },
   });
-  const recording = await server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'proof_export',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-    sessionId,
-  });
+  const recording = await server.coordinator.startRun(
+    runRequest({
+      commandId: 'proof_export',
+      mode: 'mock',
+      sessionId,
+    }),
+  );
   assert(recording.runId);
   const captured = await workspaces.proofBrief(sessionId);
-  const exported = await workspaces.exportRunArchive(recording.runId);
+  const exported = await new HttpSseTransport(options).exportRun(recording.runId);
+  if (exported.visibility !== 'public') throw new Error('Expected a redacted public record');
   expect(exported.proofBrief).toMatchObject({
     headTree: captured.headTree,
     baseTree: captured.baseTree,
@@ -354,7 +360,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   const comparisonGroup = await workspaces.compareLaunch(sessionId, {
     commandId: 'compare_for_pr',
     prompt: 'Compare this change without publishing the request.',
-    modelProfiles: ['model-a', 'model-b', 'model-a'],
+    choices: ['model-a', 'model-b', 'model-a'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
   });
   const comparisonSide = comparisonGroup.sides[2];
@@ -381,7 +387,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
       changes: { kind: 'snapshot', to: comparisonTree },
     }),
   );
-  const db = openReadOnlyDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = openReadOnlyDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   try {
     await vi.waitFor(() =>
       expect(

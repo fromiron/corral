@@ -53,7 +53,15 @@ it('refuses missing and changed result bodies instead of silently capturing them
 
 it('lists the project work runs newest first by title and request, leaving meeting answers out', () => {
   const run = (runId: string, sessionId: string | null, startedAt: string, projectId = 'p') =>
-    ({ runId, sessionId, startedAt, projectId, status: 'succeeded', corralId: 'c' }) as RunSummary;
+    ({
+      runId,
+      sessionId,
+      startedAt,
+      projectId,
+      status: 'succeeded',
+      requestId: runId,
+      round: 1,
+    }) as RunSummary;
   const session = (sessionId: string, extra: Partial<WorkSession> = {}) =>
     ({
       sessionId,

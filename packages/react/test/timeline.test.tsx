@@ -6,7 +6,7 @@ import { IntlProvider } from 'use-intl';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { Timeline } from '../src/components/Timeline.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 beforeAll(() => {
   // The virtual list measures its scroll box; give it a size in jsdom.
@@ -34,13 +34,14 @@ const execution = (
   attemptNo = 1,
 ): RunProjection['executions'][string] => ({
   executionId,
-  nodeId,
+  name: nodeId,
+  purpose: 'main',
   taskId: 'task_write',
   attemptNo,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
+
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -77,8 +78,7 @@ function event(
 }
 
 function renderEvents(fill = false, onOpenExecution?: (id: string) => void, headed = true) {
-  const { definition } = researchTeamDraft();
-  const writer = definition.nodes.find((node) => node.id === 'write')?.label ?? 'write';
+  const writer = 'write';
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <Timeline
@@ -87,7 +87,6 @@ function renderEvents(fill = false, onOpenExecution?: (id: string) => void, head
         {...(onOpenExecution ? { onOpenExecution } : {})}
         session={sessionStore({
           runId: 'run_events',
-          definition,
           projection: projectionWith({
             startedAt: '2026-11-07T00:00:00.000Z',
             executions: {
@@ -198,7 +197,6 @@ it('opens the execution an event belongs to', async () => {
 });
 
 function renderAt(cursorSeq: number | undefined, onViewAt: (seq: number) => void) {
-  const { definition } = researchTeamDraft();
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <Timeline
@@ -208,7 +206,6 @@ function renderAt(cursorSeq: number | undefined, onViewAt: (seq: number) => void
         {...(cursorSeq === undefined ? {} : { cursorSeq })}
         session={sessionStore({
           runId: 'run_events',
-          definition,
           projection: projectionWith({ startedAt: '2026-11-07T00:00:00.000Z' }),
           events: [event(1, 'exec_a', 0), event(2, 'exec_b', 65), event(3, 'exec_b', 70)],
         })}
@@ -260,25 +257,7 @@ it(
   },
 );
 
-const draftV1: RunProjection['artifacts'][string] = {
-  artifactVersionId: 'draft_v1',
-  artifactId: 'draft',
-  version: 1,
-  parentVersionId: null,
-  name: 'Draft',
-  contract: 'text',
-  contentHash: 'sha256:draft',
-  byteLength: 12,
-  authorExecutionId: 'exec_a',
-  modelCallId: null,
-  contextSnapshotId: null,
-  submitted: true,
-  configRevision: 0,
-  criteriaVersionId: null,
-  inputArtifactVersionIds: [],
-};
-
-function defaulted(runSeq: number): RunEvent {
+function finalized(runSeq: number): RunEvent {
   return {
     schemaVersion: '0.1',
     eventId: `evt_${runSeq}`,
@@ -287,41 +266,20 @@ function defaulted(runSeq: number): RunEvent {
     recordedAt: new Date(Date.UTC(2026, 10, 7, 0, 2, 0)).toISOString(),
     causedByEventIds: [],
     actor: { kind: 'runtime', id: 'coordinator' },
-    type: 'workflow.default_selected',
-    payload: {
-      activationId: 'act_review',
-      nodeId: 'review',
-      iterationId: null,
-      splitActivationId: null,
-      armIndex: null,
-      attemptNo: 1,
-      controlRevision: 0,
-      site: 'review',
-      reasonCode: 'review_recheck_once',
-      action: 'take_revise',
-      evidenceRefs: [
-        { kind: 'artifact', id: 'draft_v1' },
-        { kind: 'check_result', id: 'check_result_1' },
-        { kind: 'check_result', id: 'check_result_2' },
-      ],
-    },
+    type: 'output.finalized',
+    payload: { artifactVersionIds: ['draft_v1'], approvalId: null },
   } as RunEvent;
 }
 
-function renderDefaulted(
-  props: { selectedSeq?: number; onOpenArtifact?: (id: string) => void } = {},
-) {
-  const { definition } = researchTeamDraft();
+function renderFinalized(props: { selectedSeq?: number } = {}) {
   const session = sessionStore({
     runId: 'run_events',
-    definition,
     projection: projectionWith({
       startedAt: '2026-11-07T00:00:00.000Z',
       executions: { exec_a: execution('exec_a', 'write'), exec_b: execution('exec_b', 'write', 2) },
       executionOrder: ['exec_a', 'exec_b'],
-      artifacts: { draft_v1: draftV1 },
     }),
-    events: [event(1, 'exec_a', 0), event(2, 'exec_b', 65), defaulted(3)],
+    events: [event(1, 'exec_a', 0), event(2, 'exec_b', 65), finalized(3)],
   });
   const ui = (next: typeof props) => (
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
@@ -338,28 +296,9 @@ const chosenSeq = () =>
     .find((row) => within(row).getByRole('button').getAttribute('aria-pressed') === 'true')?.dataset
     .seq;
 
-it('says a default path as a sentence and lists the evidence it used in words', async () => {
-  const opened: string[] = [];
-  renderDefaulted({ onOpenArtifact: (id) => opened.push(id) });
-  const row = screen.getAllByTestId('timeline-row')[2] as HTMLElement;
-  expect(row.textContent).toContain(messages.Events.defaultPath.reviewRecheck);
-  await act(async () => fireEvent.click(within(row).getByRole('button')));
-  const evidence = within(screen.getByTestId('timeline-selected')).getByRole('region', {
-    name: 'Evidence used',
-  });
-  expect(evidence.textContent).toContain('Result · Draft v1');
-  expect(evidence.textContent).toContain('Check result · 2');
-  expect(evidence.textContent).not.toContain('draft_v1');
-  expect(evidence.textContent).not.toContain('check_result_1');
-  await act(async () =>
-    fireEvent.click(within(evidence).getByRole('button', { name: 'Open Draft v1' })),
-  );
-  expect(opened).toEqual(['draft_v1']);
-});
-
 it('an event chosen from outside opens chosen, even when the filters hid it', SLOW, async () => {
   const user = userEvent.setup();
-  const { rerender } = renderDefaulted();
+  const { rerender } = renderFinalized();
   await user.click(screen.getByRole('combobox', { name: 'Actor' }));
   await user.click(await screen.findByRole('option', { name: 'Agent' }, SLOW));
   expect(screen.getAllByTestId('timeline-row')).toHaveLength(2);
@@ -367,6 +306,6 @@ it('an event chosen from outside opens chosen, even when the filters hid it', SL
   expect(screen.getAllByTestId('timeline-row')).toHaveLength(3);
   expect(chosenSeq()).toBe('3');
   expect(screen.getByTestId('timeline-selected').textContent).toContain(
-    messages.Events.defaultPath.reviewRecheck,
+    messages.Events.outputFinalized,
   );
 });

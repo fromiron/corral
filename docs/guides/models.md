@@ -1,6 +1,8 @@
 # Model connections
 
-Connect model providers on the **Connections** tab of the **Models** settings. To open the built screens from a source checkout, run `pnpm serve` or `pnpm corral dev`; to use them while editing the screens, run `pnpm dev --live`. `pnpm dev --live` does not build Studio; open the `http://localhost:5173/#bootstrap=…` link it prints in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)). Credentials are stored only in `credentials.json` (mode 0600) in the user configuration folder outside the workspace: `$XDG_CONFIG_HOME/corral` or `~/.config/corral`, and `%APPDATA%\corral` on Windows. They never appear in Corral definitions, SQLite, events, exports or the screens.
+Connect model providers on the **Connections** tab of the **Models** settings. From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse an existing build. For hot reload, run `pnpm dev --live` and open the `http://localhost:5173/#bootstrap=…` link printed in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
+
+Corral stores credentials in `credentials.json` (mode 0600) outside the workspace. The default folder is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile` on Unix and `%APPDATA%\corral\playbook-profile` on Windows. Set `CORRAL_CONFIG_DIR` to specify a different folder. Credentials stay out of the project, SQLite, events, exports and screens.
 
 A Korean version of this guide is in [models.ko.md](models.ko.md).
 
@@ -17,7 +19,7 @@ You choose between subscription sign-in and an API key. Whether a subscription m
 
 ## Profiles
 
-A profile is a name given to a model (`model-a`, `model-b` and so on). Default teams refer to models by these names, and each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
+A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral-state/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
 
 ```json
 {
@@ -87,7 +89,7 @@ Add the endpoint and a profile. This connection uses a Hive service API key, not
 
 Choosing API key access shows a key field. Saving stores the settings first and keeps the key in the separate credential store. If only the key fails to save, the input stays so you can save again. A blank key keeps the existing key, and a stored key is never loaded back into the field.
 
-`hive` is the connection ID that profiles refer to, and `Hive` is an optional display name; the display name may be left blank. Keep the existing OpenAI profiles and add the new one. Never put the key in a chat or in `.corral/config.json`. VA1 accounts use `https://api-va1.thehive.ai/api/v3`; when the origin changes, enter the key for that address again.
+`hive` is the connection ID that profiles refer to, and `Hive` is an optional display name; the display name may be left blank. Keep the existing OpenAI profiles and add the new one. Never put the key in a chat or in `.corral-state/config.json`. VA1 accounts use `https://api-va1.thehive.ai/api/v3`; when the origin changes, enter the key for that address again.
 
 These are the entries to add to each array of the existing settings. Do not overwrite the existing arrays.
 
@@ -148,6 +150,6 @@ Besides the entered values, the screen shows the effective values, their sources
 
 Core and the SDK use the same compaction engine. It uses the SDK's public request-preparation hook and session compaction entries, and it never runs alongside the SDK's internal automatic compaction or retry. This setting does not raise the provider's actual context limit.
 
-The values are fixed for a run before its first automatic-choice call. If the settings change during a run, later roles, sub-agents and resumed support keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
+Corral fixes these values before the first model call. If you change the settings during a run, later calls and parallel investigations in that run keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
 
 If another setting is saved while you edit, saving the earlier draft is refused as a conflict. The input stays, but cancel and reopen to edit from the latest settings. A failed save never changes the policy of a run already in progress.

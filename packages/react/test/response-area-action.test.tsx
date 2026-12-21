@@ -19,13 +19,14 @@ const approval = (approvalId: string, status: ApprovalView['status']): ApprovalV
 
 const execution: ExecutionView = {
   executionId: 'exec_1',
-  nodeId: 'writer',
+  name: 'writer',
+  purpose: 'main',
   taskId: 'task_1',
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
+
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,

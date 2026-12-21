@@ -17,26 +17,31 @@ import {
 } from '@corral/client';
 import {
   type ChangeOrigin,
+  type CheckExecution,
+  type CheckPlan,
   type FileImage,
   OBSERVATION_KEYS,
-  RecipeStopReason,
   type RunIntegrationReceipt,
   type RunIntegrationRevert,
   type RunResultBundle,
   type SessionResultReview,
   TERMINAL_RUN_STATUSES,
+  type VerificationReport,
   type WholeCopyApply,
   type WholeCopyPlan,
   type WholeCopyPlanFile,
+  type WorkCheck,
   type WorkspaceTarget,
 } from '@corral/contracts';
 import {
   canonicalJson,
-  exportRunArchive,
   type FileTools,
+  type RegisteredDispatch,
   type RunStore,
   rankFuzzy,
+  runChecks,
   runVerdict,
+  sha256Hex,
   type ToolCancellation,
   ToolRefusal,
   usageTotals,
@@ -46,11 +51,11 @@ import { diffLines } from '@corral/react/diff';
 // The browser demo's work folder: the same flow as the local server's
 // on files kept in memory, so the demo shows multi-file changes, review,
 // decisions, applying and reverting without a server. A page reload starts it again, as it
-// does demo runs. Checks run commands, which a browser cannot: they say so.
+// does demo runs. The example login check reads this in-memory copy without launching a process.
 
 type Files = Map<string, string>;
 
-/** Paths as the server's broker accepts them: relative, inside, never .git or .corral. */
+/** Paths as the server's broker accepts them: relative, inside, without reserved folders. */
 function safeRelative(input: string): string {
   if (!input || input.includes('\0') || input.includes('\\') || input.startsWith('/'))
     throw new ToolRefusal('SCHEMA_INVALID', 'use a relative path with / separators');
@@ -58,7 +63,7 @@ function safeRelative(input: string): string {
   if (parts.length === 0) throw new ToolRefusal('SCHEMA_INVALID', 'the path names no file');
   if (parts.some((p) => p === '..'))
     throw new ToolRefusal('CAPABILITY_DENIED', 'paths may not leave the working copy');
-  if (parts.some((p) => p.toLowerCase() === '.git' || p.toLowerCase() === '.corral'))
+  if (parts.some((p) => ['.git', '.corral', '.corral-state'].includes(p.toLowerCase())))
     throw new ToolRefusal('CAPABILITY_DENIED', 'that folder is not part of the working copy');
   return parts.join('/');
 }
@@ -103,6 +108,10 @@ const treeId = (files: Files) =>
       .join('\n'),
   );
 
+export const loginFix = {
+  path: 'src/logout.ts',
+  text: 'export const logout = () => ({ session: null });\n',
+};
 const EXAMPLE_FOLDER: [string, string][] = [
   ['README.md', '# Release notes\n\nNotes for each version live in `notes/`.\n'],
   ['notes/1.3.md', '# 1.3\n\n- Faster start\n- Fixed the export dialog\n'],
@@ -127,6 +136,8 @@ interface Copy {
 }
 
 export class DemoWorkspace implements FileTools {
+  korean = false;
+  private readonly reports = new Map<string, VerificationResultView>();
   private readonly store: RunStore;
   private readonly bindings = new Map<string, Binding>();
   private readonly copies = new Map<string, Copy>();
@@ -290,6 +301,26 @@ export class DemoWorkspace implements FileTools {
 
   // ── run snapshots (the server does this around POST /runs) ──────────────────
 
+  recordRunTarget(runId: string, sessionId: string) {
+    const start = this.runStarting(sessionId);
+    if (start) this.runStarted(runId, sessionId, start);
+  }
+  captureRunEnd(runId: string) {
+    const entry = this.runTrees.get(runId);
+    if (entry) return Promise.resolve(this.runStarting(entry.sessionId));
+  }
+  recordRunEnd(runId: string, tree: string | null) {
+    const entry = this.runTrees.get(runId);
+    if (entry && tree) entry.end = tree;
+  }
+  worktreeScope(sessionId: string) {
+    const copy = this.copies.get(sessionId);
+    return copy ? sessionId + ':' + copy.copyGeneration : null;
+  }
+  ownedWorktree(runId: string) {
+    const entry = this.runTrees.get(runId);
+    return entry ? this.worktreeScope(entry.sessionId) : null;
+  }
   runStarting(sessionId: string | undefined): string | null {
     if (!sessionId) return null;
     const c = this.copies.get(sessionId);
@@ -321,9 +352,6 @@ export class DemoWorkspace implements FileTools {
     if (c) entry.end = this.keep(c.files);
   }
 
-  exportRunArchive(runId: string) {
-    return exportRunArchive(this.store, runId);
-  }
   runSnapshots(sessionId: string) {
     return [...this.runTrees.entries()]
       .filter(([, v]) => v.sessionId === sessionId)
@@ -497,8 +525,123 @@ export class DemoWorkspace implements FileTools {
     return null;
   }
 
-  verifications(_sessionId: string): VerificationResultView[] {
-    return [];
+  verifications(sessionId: string): VerificationResultView[] {
+    const tree = this.runStarting(sessionId);
+    return [...this.reports.values()]
+      .filter((r) => r.report?.sessionId === sessionId)
+      .map((r) => ({ ...r, stale: r.tree !== tree }))
+      .reverse();
+  }
+  projectChecks(sessionId: string, checkIds: string[]) {
+    const target = this.copyTarget(sessionId);
+    if (!target || checkIds.some((id) => id !== 'demo-login'))
+      throw new Error('Unknown demo check');
+    return {
+      projectId: target.projectId,
+      revision: 1,
+      hash: hash64('demo-login'),
+      checkIds,
+      lspServerIds: [],
+    };
+  }
+  async planCheck(input: CheckExecution): Promise<CheckPlan> {
+    const sessionId = this.runTrees.get(input.runId)?.sessionId;
+    const tree = this.runStarting(sessionId);
+    if (!tree || input.commandId !== 'demo-login')
+      throw new ToolRefusal('CAPABILITY_DENIED', 'No demo login check');
+    return {
+      commandId: input.commandId,
+      name: this.korean ? '모의 검사 · 로그아웃 후 재로그인' : 'Demo · Sign in after logout',
+      argv: ['demo-login'],
+      timeoutMs: 1000,
+      configRevision: 1,
+      fingerprint: input.selection.hash,
+      tree,
+    };
+  }
+  async runCheck(
+    input: CheckExecution,
+    plan: CheckPlan,
+    _approved: string | null,
+    cancellation: ToolCancellation,
+    authorize?: RegisteredDispatch,
+  ) {
+    const { runId, executionId, attemptNo, effectId, commandId } = input;
+    const sessionId = this.runTrees.get(runId)?.sessionId;
+    if (!sessionId || this.runStarting(sessionId) !== plan.tree || cancellation.aborted)
+      throw new ToolRefusal('REVISION_CONFLICT', 'Demo copy changed.');
+    authorize?.();
+    const passed = this.copy(sessionId).files.get(loginFix.path) === loginFix.text;
+    const text = this.korean
+      ? passed
+        ? '모의 검사 통과. 로그아웃하면 세션이 지워지고 다시 로그인할 수 있습니다.'
+        : '모의 검사 실패. 다시 로그인할 때 이전 세션이 남아 있습니다. 로그아웃 시 세션을 지워야 합니다.'
+      : passed
+        ? 'Simulated check passed. Logging out clears the session. You can sign in again.'
+        : 'Simulated check failed. Signing in again reuses the previous session. Clear the session on logout.';
+    const time = new Date().toISOString();
+    const report: VerificationReport = {
+      verificationId: this.id('login'),
+      owner: { kind: 'execution', runId, executionId, attemptNo, effectId },
+      sessionId,
+      commandId,
+      configRevision: plan.configRevision,
+      fingerprint: plan.fingerprint,
+      tree: plan.tree,
+      state: 'completed',
+      verdict: passed ? 'pass' : 'fail',
+      exitCode: passed ? 0 : 1,
+      signal: null,
+      timedOut: false,
+      cleanupConfirmed: true,
+      targetUnchanged: true,
+      durationMs: 0,
+      startedAt: time,
+      endedAt: time,
+      output: {
+        text,
+        bytes: new TextEncoder().encode(text).length,
+        hash: sha256Hex(text),
+        truncated: false,
+      },
+    };
+    this.reports.set(runId, {
+      verificationId: report.verificationId,
+      commandId,
+      name: plan.name,
+      argv: plan.argv,
+      tree: report.tree,
+      state: passed ? 'passed' : 'failed',
+      exitCode: report.exitCode,
+      signal: null,
+      timedOut: false,
+      durationMs: 0,
+      output: text,
+      startedAt: time,
+      endedAt: time,
+      stale: false,
+      report,
+    });
+    return { ...report, stale: false };
+  }
+  workChecks(runId: string, tree: string | null): WorkCheck[] {
+    const check = this.reports.get(runId);
+    const report = check?.report;
+    if (!report || report.tree !== tree || report.owner.kind !== 'execution') return [];
+    const { commandId, verificationId, configRevision, fingerprint, verdict } = report;
+    return [
+      {
+        runId,
+        commandId,
+        name: check.name,
+        tree,
+        verificationId,
+        configRevision,
+        fingerprint,
+        executionId: report.owner.executionId,
+        verdict: verdict === 'pass' || verdict === 'fail' ? verdict : 'unverified',
+      },
+    ];
   }
 
   verify(): never {
@@ -874,8 +1017,16 @@ export class DemoWorkspace implements FileTools {
       .at(-1);
     if (latest?.runId !== runId) return null;
     const last = this.integrationsList.filter((i) => i.sessionId === sessionId).at(-1);
+    const check = this.verifications(sessionId).find((v) => !v.stale);
     return {
-      check: null,
+      check: check
+        ? {
+            verificationId: check.verificationId,
+            name: check.name,
+            tree: check.tree,
+            state: check.state,
+          }
+        : null,
       integration:
         last && last.state !== 'uncertain'
           ? { integrationId: last.integrationId, state: last.state }
@@ -887,11 +1038,29 @@ export class DemoWorkspace implements FileTools {
   runResultBundle(sessionId: string, runId: string): RunResultBundle {
     const { projection } = this.finished(sessionId, runId);
     const entry = this.runTrees.get(runId);
-    const recipe =
-      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
-        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
-        : null;
     const usage = usageTotals(projection);
+    const check = this.reports.get(runId);
+    const checks: RunResultBundle['checks'] = [];
+    if (check?.report) {
+      const { verificationId, commandId, configRevision, fingerprint, tree, state, verdict } =
+        check.report;
+      checks.push({
+        verificationId,
+        commandId,
+        configRevision,
+        fingerprint,
+        tree,
+        state,
+        verdict,
+        name: check.name,
+        match: 'run',
+        matchesFinalTree: tree === entry?.end,
+        qualifiesForRunEnd:
+          tree === entry?.end &&
+          check.report.cleanupConfirmed &&
+          check.report.targetUnchanged === true,
+      });
+    }
     const changes: RunResultBundle['changes'] =
       entry?.start && entry.end
         ? {
@@ -912,11 +1081,11 @@ export class DemoWorkspace implements FileTools {
       ownerUnconfirmed: false,
       changes,
       verdict: runVerdict(projection, {
-        checks: { kind: 'unconfigured' },
+        checks: runChecks(checks, [], !!check),
         changedFilesCount: changes.kind === 'snapshot' ? changes.files.length : null,
         evidenceAuthority: 'simulated',
       }),
-      checks: [],
+      checks,
       criteria: { versionId: null, candidateVersionId: null, rows: [], latestVerdict: null },
       captures: [],
       restorePoint: null,
@@ -930,20 +1099,7 @@ export class DemoWorkspace implements FileTools {
           revert: i.revert && { state: i.revert.state },
         })),
       proposals: [],
-      recipeStopReason: recipe?.success ? recipe.data : null,
       sessionReview: this.sessionReview(sessionId, runId),
-      advice: Object.values(projection.advice ?? {}).map((a) => {
-        const directive = a.directiveId ? projection.directives[a.directiveId] : null;
-        return {
-          adviceId: a.adviceId,
-          targetExecutionId: a.targetExecutionId,
-          severity: a.severity,
-          delivery: a.delivery,
-          directiveStatus: directive?.status ?? null,
-          note: a.note ?? directive?.text ?? null,
-          personRead: false,
-        };
-      }),
       observation: Object.fromEntries(
         OBSERVATION_KEYS.map((key) => [
           key,

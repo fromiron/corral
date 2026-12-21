@@ -1,7 +1,8 @@
 import { createServer } from 'node:net';
 import { basename, dirname } from 'node:path';
 
-export type WorkspaceFile = '.corral/config.json' | '.corral/corral.db' | '.corral/workspace-id';
+export type WorkspaceFile =
+  '.corral-state/config.json' | '.corral-state/corral.db' | '.corral-state/workspace-id';
 
 export type StartupProblem =
   | { kind: 'damaged'; file: WorkspaceFile; detail?: string }
@@ -35,8 +36,8 @@ const codeOf = (error: unknown) =>
 
 function workspaceLabel(path: unknown): string | null {
   if (typeof path !== 'string') return null;
-  if (basename(path) === '.corral') return '.corral';
-  if (basename(dirname(path)) === '.corral') return `.corral/${basename(path)}`;
+  if (basename(path) === '.corral-state') return '.corral-state';
+  if (basename(dirname(path)) === '.corral-state') return `.corral-state/${basename(path)}`;
   return null;
 }
 
@@ -64,11 +65,11 @@ export function startupMessage(problem: StartupProblem): string {
   switch (problem.kind) {
     case 'damaged':
       return {
-        '.corral/config.json': `.corral/config.json cannot be read${problem.detail ? ` (${problem.detail})` : ''}. Fix it or restore a copy; moving it aside opens the workspace with default settings, without the model profiles, endpoints and limits saved in it.`,
-        '.corral/corral.db':
-          '.corral/corral.db is damaged. Restore it from a backup; moving it aside with its -wal and -shm files opens an empty workspace, and the sessions and run history in it are lost.',
-        '.corral/workspace-id':
-          '.corral/workspace-id is damaged. Move it aside and Corral makes a new one; sessions and runs are kept.',
+        '.corral-state/config.json': `.corral-state/config.json cannot be read${problem.detail ? ` (${problem.detail})` : ''}. Fix it or restore a copy; moving it aside opens the workspace with default settings, without the model profiles, endpoints and limits saved in it.`,
+        '.corral-state/corral.db':
+          '.corral-state/corral.db is damaged. Restore it from a backup; moving it aside with its -wal and -shm files opens an empty workspace, and the sessions and run history in it are lost.',
+        '.corral-state/workspace-id':
+          '.corral-state/workspace-id is damaged. Move it aside and Corral makes a new one; sessions and runs are kept.',
       }[problem.file];
     case 'denied':
       return `Corral cannot read or write ${problem.file ?? 'the workspace folder'}. Give this user access to it, then start again.`;

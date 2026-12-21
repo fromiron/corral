@@ -1,8 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { linearCorral } from '@corral/testkit';
+import { fauxAssistantMessage } from '@corral/server/testing';
 import { lastRunSucceeded, maximizePanel, panelTabNamed, restorePanel } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -27,68 +26,59 @@ test.describe('extension input during an SDK run', () => {
         `export default pi=>pi.on('session_start',async(_e,ctx)=>{ const ok=await ctx.ui.confirm('Continue the test run?','Only the local fake model is used.'); if(!ok) throw new Error('declined'); ctx.ui.notify('Input received.'); });`,
       );
       await corral.open('/settings/harness');
-      const definition = linearCorral(['writer']);
-      definition.roles[0]!.modelProfile = 'model-b';
-      definition.roles[0]!.harness = { profileId: 'ui-test', revision: 1 };
-      const started = await page.evaluate(
-        async ({ source, definition }) => {
-          const { csrfToken } = await (await fetch('/api/v1/session')).json();
-          const call = async (path: string, body: unknown, method = 'POST') => {
-            const response = await fetch(`/api/v1${path}`, {
-              method,
-              headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-              body: JSON.stringify(body),
-            });
-            if (!response.ok) throw new Error(`setup failed: ${path} ${response.status}`);
-            return response.json();
-          };
-          const review = await call('/harness/reviews', { source, kind: 'local' });
-          const resource = await call('/harness/resources', { reviewId: review.reviewId });
-          await call(`/harness/resources/${resource.hash}/trust`, { trusted: true }, 'PUT');
-          await call(
-            '/harness/profiles/ui-test',
-            {
-              expectedRevision: 0,
-              profile: {
-                name: 'UI test',
-                policy: 'trusted-native',
-                resources: [
-                  {
-                    resourceHash: resource.hash,
-                    entry: 'extension.ts',
-                    kind: 'extension',
-                    required: true,
-                  },
-                ],
-                allowedTools: ['write_artifact', 'submit_result'],
-                startupCommands: [],
-              },
+      const started = await page.evaluate(async (source) => {
+        const { csrfToken } = await (await fetch('/api/v1/session')).json();
+        const call = async (path: string, body: unknown, method = 'POST') => {
+          const response = await fetch(`/api/v1${path}`, {
+            method,
+            headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) throw new Error(`setup failed: ${path} ${response.status}`);
+          return response.json();
+        };
+        const review = await call('/harness/reviews', { source, kind: 'local' });
+        const resource = await call('/harness/resources', { reviewId: review.reviewId });
+        await call(`/harness/resources/${resource.hash}/trust`, { trusted: true }, 'PUT');
+        await call(
+          '/harness/profiles/ui-test',
+          {
+            expectedRevision: 0,
+            profile: {
+              name: 'UI test',
+              policy: 'trusted-native',
+              resources: [
+                {
+                  resourceHash: resource.hash,
+                  entry: 'extension.ts',
+                  kind: 'extension',
+                  required: true,
+                },
+              ],
+              allowedTools: ['read_artifact'],
+              startupCommands: [],
             },
-            'PUT',
-          );
-          const saved = await call('/corrals', {
-            definition,
-          });
-          const workSession = await call('/sessions', {
-            projectId: 'default',
-            title: 'SDK context',
-            corralId: saved.record.corralId,
-          });
-          const result = await call('/runs', {
-            schemaVersion: '0.1',
-            commandId: 'start-ui-test',
-            sessionId: workSession.session.sessionId,
-            corralId: saved.record.corralId,
-            definitionRevision: saved.record.definitionRevision,
-            mode: 'live',
-          });
-          return {
-            runId: result.runId as string,
-            sessionId: workSession.session.sessionId as string,
-          };
-        },
-        { source, definition },
-      );
+          },
+          'PUT',
+        );
+        const workSession = await call('/sessions', {
+          projectId: 'default',
+          title: 'SDK context',
+        });
+        const result = await call('/runs', {
+          schemaVersion: '0.1',
+          commandId: 'start-ui-test',
+          sessionId: workSession.session.sessionId,
+          choice: { modelProfile: 'model-b' },
+          brief: 'Confirm the startup prompt.',
+          harness: { profileId: 'ui-test', revision: 1 },
+          mode: 'live',
+        });
+        return {
+          runId: result.runId as string,
+          sessionId: workSession.session.sessionId as string,
+        };
+      }, source);
       // The model's reply waits until the notice has been seen: a notice the extension leaves
       // after its answer stays while the run is live (execution-monitor.md: "확장이 물은 것에 답한
       // 뒤 확장이 남긴 알림은 실행이 살아 있거나 그 글이 보관된 동안 응답 영역에 남는다").
@@ -99,55 +89,33 @@ test.describe('extension input during an SDK run', () => {
       corral.fake?.setResponses([
         async () => {
           await held;
-          return fauxAssistantMessage(
-            [fauxToolCall('write_artifact', { text: 'The confirmed result.' })],
-            { stopReason: 'toolUse' },
-          );
+          return fauxAssistantMessage('The confirmed result.');
         },
-        (context) => {
-          const written = context.messages.findLast(
-            (message) => message.role === 'toolResult' && message.toolName === 'write_artifact',
-          );
-          const content =
-            written?.role === 'toolResult'
-              ? written.content.find((part) => part.type === 'text')
-              : undefined;
-          const { artifactVersionId } = JSON.parse(content?.text ?? '{}') as {
-            artifactVersionId?: string;
-          };
-          if (!artifactVersionId) throw new Error('write_artifact did not answer with a version');
-          return fauxAssistantMessage(
-            [fauxToolCall('submit_result', { artifactVersionIds: [artifactVersionId] })],
-            { stopReason: 'toolUse' },
-          );
-        },
-        fauxAssistantMessage('Done.'),
       ]);
       try {
         await page.goto(
           `${corral.server.url}/sessions/${started.sessionId}?panel=run&run=${started.runId}&view=run`,
         );
-        // Maximized, the record has the room to read the request; its Respond restores the panel
-        // and the conversation's needed-now tray answers it.
         await maximizePanel(page);
         const detail = page.getByTestId('run-monitor');
-        await expect(detail.getByText('Continue the test run?', { exact: true })).toBeVisible();
-        await detail.getByTestId('respond-in-conversation').click();
+        await expect(detail.getByTestId('run-respond')).toHaveAccessibleName(
+          'Waiting for you · Respond',
+        );
+        await detail.getByTestId('run-respond').click();
         const needsYou = page.locator('[data-pending-tray]');
         await expect(needsYou).toBeFocused();
         await expect(needsYou.getByText('Continue the test run?', { exact: true })).toBeVisible();
         await needsYou.getByRole('button', { name: 'Confirm', exact: true }).click();
         // The extension's notice stands in the conversation, where the person answered; the run's
         // record beside it does not say it again.
-        await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+        await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
         await expect(needsYou.getByText('Input received.', { exact: false })).toBeVisible();
         await expect(
           detail.getByText('Input received.', { exact: false }).filter({ visible: true }),
         ).toHaveCount(0);
-        await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-description', 'Working');
-        // Maximized over the conversation, the record's response area opens once with it.
+        await expect(detail.getByTestId('run-respond')).toHaveCount(0);
         await maximizePanel(page);
-        await expect(detail.getByText('Input received.', { exact: false })).toBeVisible();
+        await expect(detail.getByRole('button', { name: 'Confirm' })).toHaveCount(0);
         await restorePanel(page);
         release();
         await expect(lastRunSucceeded(page)).toBeVisible();

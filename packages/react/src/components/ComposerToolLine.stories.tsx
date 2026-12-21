@@ -1,9 +1,7 @@
-import type { AutoModelChoice } from '@corral/contracts';
-import type { CorralSummary } from '@corral/core';
+import type { ModelChoice } from '@corral/contracts';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
-import { savedCrew } from '../../../../apps/studio/src/workbench/crewSelection.ts';
 import { AdvisorControl } from '../../../../apps/studio/src/workbench/session/composer/AdvisorControl.tsx';
 import {
   ComposerCard,
@@ -12,7 +10,6 @@ import {
 import {
   AttachMenu,
   RequestTools,
-  TeamChoice,
 } from '../../../../apps/studio/src/workbench/session/composer/ComposerTools.tsx';
 import type { ProfileInfo } from '../../../../apps/studio/src/workbench/useModels.ts';
 import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widgets/OverviewWidgets.story-fixture.tsx';
@@ -20,7 +17,7 @@ import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widge
 // composer-flow.md "화면 틀" and "전송": shortcuts appear on demand. The model can shrink,
 // but icon buttons keep their square and a chosen permission keeps its name.
 
-const LONG = 'provider-a/reasoning-model-2026-10-preview-with-long-context';
+const LONG = 'provider-a/reasoning-model-2026-10-preview-with-long-context-and-extended-thinking';
 
 function profilesNamed(label: string): ProfileInfo[] {
   return [
@@ -45,21 +42,16 @@ const target: SendTarget = {
 function ToolLine({
   width,
   name,
-  team,
   policy,
 }: {
   width: number;
   name: string;
-  team?: string;
   policy?: 'accept_edits';
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState('');
-  const [choice, setChoice] = useState<AutoModelChoice>({ modelProfile: 'first' });
+  const [choice, setChoice] = useState<ModelChoice>({ modelProfile: 'first' });
   const profiles = profilesNamed(name);
-  const corral = team
-    ? ({ corralId: 'team', name: team, definitionRevision: 1 } as CorralSummary)
-    : null;
   return (
     <OverviewStoryRouter>
       <div style={{ width }} data-testid="column">
@@ -76,6 +68,7 @@ function ToolLine({
           attach={
             <AttachMenu
               onAddReference={fn()}
+              toolsDisabled={false}
               serverMode
               imagesDisabled={false}
               textDisabled={false}
@@ -86,17 +79,6 @@ function ToolLine({
           }
           afterTarget={
             <>
-              <TeamChoice
-                projectId="project"
-                team={corral}
-                selection={corral ? savedCrew(corral.corralId) : 'none'}
-                corrals={corral ? [corral] : []}
-                policyChosen={policy !== undefined}
-                disabled={false}
-                open={false}
-                onOpenChange={() => {}}
-                onSelect={() => {}}
-              />
               <AdvisorControl
                 value={null}
                 unknown={false}
@@ -115,15 +97,14 @@ function ToolLine({
               projectId="demo"
               harnesses={null}
               intent="next"
-              showModel
               browserMode={false}
               externalAgents={false}
-              autoChoice={choice}
+              choice={choice}
               profiles={profiles}
               busy={false}
               modelOpen={false}
               onModelOpenChange={() => {}}
-              onAutoChange={setChoice}
+              onChoiceChange={setChoice}
               permission={{
                 sessionId: 'session',
                 default: { mode: 'auto', source: 'builtin' },
@@ -222,7 +203,20 @@ export const ChosenPolicyKeepsItsName: Story = {
     expect(permission.getBoundingClientRect().right).toBeLessThanOrEqual(
       lineEnd(canvasElement) + 0.5,
     );
-    expect(drawn(canvasElement.querySelector('[data-team-mark]'))).toBe(true);
+    const canvas = within(canvasElement);
+    const attachments = canvas.getByRole('button', { name: 'Attachments' });
+    attachments.focus();
+    await userEvent.keyboard('{Enter}');
+    const popup = within(canvasElement.ownerDocument.body);
+    const menuItem = await popup.findByRole('menuitem', { name: /Reference a file/ });
+    expect(menuItem).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(menuItem).not.toBeInTheDocument());
+    expect(attachments).toHaveFocus();
+    canvas.getByRole('textbox', { name: 'Request' }).focus();
+    await waitFor(() =>
+      expect(popup.queryByRole('tooltip', { hidden: true })).not.toBeInTheDocument(),
+    );
     expect(name?.clientWidth ?? 0).toBeLessThan(name?.scrollWidth ?? 0);
   },
 };
@@ -248,7 +242,7 @@ export const ShortNameShowsTheHint: Story = {
 };
 
 export const ChipCutToAStub: Story = {
-  args: { width: 316, policy: 'accept_edits', team: 'Release crew' },
+  args: { width: 282, policy: 'accept_edits' },
   play: async ({ canvasElement }) => {
     const trigger = within(canvasElement).getByRole('button', { name: /^Model(: .+)?$/ });
     const permission = permissionSelect(canvasElement);
@@ -267,11 +261,9 @@ export const ChipCutToAStub: Story = {
   },
 };
 
-const TEAM = 'Release review crew for the October branch';
-
 // A 516px column gives the 464px left slot of a 632px conversation column in the app.
-export const LongTeamAndModelNames: Story = {
-  args: { width: 516, team: TEAM },
+export const LongModelName: Story = {
+  args: { width: 516 },
   play: async ({ canvasElement }) => {
     expect(window.matchMedia('(min-width: 40rem)').matches).toBe(true);
     const canvas = within(canvasElement);
@@ -281,7 +273,7 @@ export const LongTeamAndModelNames: Story = {
     const selects = [
       ...canvasElement.querySelectorAll<HTMLElement>('[data-slot="select-trigger"]'),
     ];
-    const teamChip = selects[0] as HTMLElement;
+
     const permission = (selects[selects.length - 1] as HTMLElement).getBoundingClientRect();
     // The permission select ends inside the line and nothing lies over it.
     expect(permission.right).toBeLessThanOrEqual(slot.right + 0.5);
@@ -290,20 +282,12 @@ export const LongTeamAndModelNames: Story = {
       permission.top + permission.height / 2,
     );
     expect(selects[selects.length - 1]?.contains(atPermission)).toBe(true);
-    // The team name is cut; its whole text is the term tooltip's state, which is also the chip's
-    // description, and the chip keeps its own name.
-    expect(teamChip).toHaveAccessibleName('Crew');
-    expect(teamChip).toHaveAccessibleDescription(expect.stringContaining(TEAM));
-    const teamName = [...teamChip.querySelectorAll<HTMLElement>('span')].find(
-      (el) => el.textContent === TEAM && el.children.length === 0,
-    );
-    expect(teamName?.scrollWidth).toBeGreaterThan(teamName?.clientWidth ?? 0);
     // The model chip still shows its marks.
     const model = canvas.getByRole('button', { name: /^Model(: .+)?$/ }).getBoundingClientRect();
     expect(model.width).toBeGreaterThanOrEqual(56);
     // One row.
     const attach = canvas.getByRole('button', { name: 'Attachments' }).getBoundingClientRect();
-    for (const box of [model, permission, teamChip.getBoundingClientRect()])
+    for (const box of [model, permission])
       expect(box.top + box.height / 2).toBeCloseTo(attach.top + attach.height / 2, 0);
   },
 };

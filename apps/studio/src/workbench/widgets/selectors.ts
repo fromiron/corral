@@ -101,197 +101,12 @@ export function widgetReadState(input: {
           : 'loading';
 }
 
-export interface PlanRef {
-  scope: 'execution' | 'team';
-  executionId: string;
-  attemptNo: number;
-  revision: number;
-  criteriaVersionId: string;
-  bodyRef: string;
-  bodyHash: string;
-}
-
-export interface PlanItem {
-  id: string;
-  title: string;
-  status: 'pending' | 'in_progress' | 'completed';
-}
-
-export interface PlanBody {
-  revision: number;
-  executionId: string;
-  attemptNo: number;
-  criteriaVersionId: string;
-  scope: 'execution' | 'team';
-  items: PlanItem[];
-}
-
-export type PlanBodyView =
-  | { state: 'loading' }
-  | { state: 'error' }
-  | { state: 'mismatch' }
-  | { state: 'stale-criteria'; plan: PlanBody; completed: number; total: number }
-  | {
-      state: 'ready';
-      plan: PlanBody;
-      completed: number;
-      total: number;
-      runFinished: boolean;
-      planFinished: boolean;
-    };
-
-export function planBodyStatus(input: {
-  ref: PlanRef;
-  parsed: PlanBody | null;
-  textPresent: boolean;
-  failed: boolean;
-  hashMatches: boolean | null;
-  currentCriteriaVersionId: string | null;
-  runStatus?: string;
-}): PlanBodyView {
-  if (input.failed) return { state: 'error' };
-  if (!input.textPresent) return { state: 'loading' };
-  if (!input.parsed) return { state: 'error' };
-  const parsed = input.parsed;
-  const same =
-    parsed.revision === input.ref.revision &&
-    parsed.executionId === input.ref.executionId &&
-    parsed.attemptNo === input.ref.attemptNo &&
-    parsed.criteriaVersionId === input.ref.criteriaVersionId &&
-    parsed.scope === input.ref.scope;
-  if (!same || input.hashMatches === false) return { state: 'mismatch' };
-  if (input.hashMatches === null) return { state: 'loading' };
-  const completed = parsed.items.filter((item) => item.status === 'completed').length;
-  const total = parsed.items.length;
-  if (
-    input.currentCriteriaVersionId &&
-    parsed.criteriaVersionId !== input.currentCriteriaVersionId
-  ) {
-    return { state: 'stale-criteria', plan: parsed, completed, total };
-  }
-  const runEnded = ENDED_KINDS.has(runKind(input.runStatus) ?? 'working');
-  return {
-    state: 'ready',
-    plan: parsed,
-    completed,
-    total,
-    runFinished: runEnded,
-    planFinished: total > 0 && completed === total,
-  };
-}
-
-export function workPlanPreferenceKey(input: {
-  sessionId: string;
-  runId: string;
-  scope: string;
-  owner: string;
-  attempt: number;
-}) {
-  return `corral:work-plan:v1:${input.sessionId}:${input.runId}:${input.scope}:${input.owner}:${input.attempt}`;
-}
-
-/** Auto opens while the run is not a success. A manual open or closed choice stays. */
-export function workPlanOpen(preference: 'auto' | 'open' | 'closed') {
-  // A plan starts as one line (count and current step); the person chooses to expand it.
-  return preference === 'open';
-}
-
 export interface ExecutionFact {
   executionId: string;
-  roleId: string;
-  roleName: string;
+  name: string;
   status: string;
   ended: boolean;
   attemptNo?: number;
-}
-
-export interface PlanChoice {
-  key: string;
-  label: string;
-  live: boolean;
-  lastTeam: boolean;
-  status: string;
-  attemptNo: number;
-  ref: PlanRef;
-}
-
-export function selectPresentedPlan(input: {
-  plans: PlanRef[];
-  executions: ExecutionFact[];
-  manualKey: string | null;
-}): {
-  selected: PlanRef | null;
-  selectedKey: string | null;
-  choices: PlanChoice[];
-  auto: boolean;
-  multiple: boolean;
-} {
-  const choices: PlanChoice[] = [];
-  for (const ref of input.plans) {
-    if (ref.scope === 'team') {
-      const owner = input.executions.find((execution) => execution.executionId === ref.executionId);
-      const ownerEnded = owner ? owner.ended : true;
-      choices.push({
-        key: 'team',
-        label: 'team',
-        live: !ownerEnded,
-        lastTeam: ownerEnded,
-        status: owner?.status ?? 'unknown',
-        attemptNo: ref.attemptNo,
-        ref,
-      });
-    } else {
-      const execution = input.executions.find((item) => item.executionId === ref.executionId);
-      choices.push({
-        key: ref.executionId,
-        label: execution?.roleName ?? ref.executionId,
-        live: Boolean(execution && !execution.ended),
-        lastTeam: false,
-        status: execution?.status ?? 'unknown',
-        attemptNo: ref.attemptNo,
-        ref,
-      });
-    }
-  }
-  const manual = input.manualKey ? choices.find((choice) => choice.key === input.manualKey) : null;
-  if (input.manualKey) {
-    return {
-      selected: manual?.ref ?? null,
-      selectedKey: input.manualKey,
-      choices,
-      auto: false,
-      multiple: choices.length > 1,
-    };
-  }
-  // Creation order is stable; latest event order must not make the selected role hop.
-  // A working child has priority over a parent waiting for that child.
-  const liveExecutions = input.executions.filter((execution) => !execution.ended);
-  const hasPlan = (execution: ExecutionFact) =>
-    choices.some((choice) => choice.key === execution.executionId);
-  const liveExecution =
-    liveExecutions.find((execution) => isActive(execution.status) && hasPlan(execution)) ??
-    liveExecutions.find(hasPlan);
-  const liveChoice = liveExecution
-    ? choices.find((choice) => choice.key === liveExecution.executionId)
-    : null;
-  const team = choices.find((choice) => choice.key === 'team');
-  const selected =
-    liveChoice ??
-    (team?.live ? team : null) ??
-    (liveExecutions.length === 0
-      ? ([...input.executions]
-          .reverse()
-          .map((execution) => choices.find((choice) => choice.key === execution.executionId))
-          .find(Boolean) ?? team)
-      : null) ??
-    null;
-  return {
-    selected: selected?.ref ?? null,
-    selectedKey: selected?.key ?? null,
-    choices,
-    auto: true,
-    multiple: choices.length > 1,
-  };
 }
 
 export interface ContextCall {
@@ -309,7 +124,7 @@ export interface ContextCall {
   providerInput: number | null;
   providerCacheRead: number | null;
   providerOutput: number | null;
-  roleLabel?: string;
+  agentLabel?: string;
   modelLabel?: string;
   method?: string;
   omissions?: string[];
@@ -372,7 +187,7 @@ export interface ContextPresentation {
   executionId: string | null;
   modelCallId: string | null;
   recordedAt: string | null;
-  roleLabel: string | null;
+  agentLabel: string | null;
   modelLabel: string | null;
   coverage: ContextCall['coverage'] | null;
   completeness: ContextCall['completeness'];
@@ -415,7 +230,7 @@ export function presentContext(input: {
     executionId: input.selectedExecutionId,
     modelCallId: null,
     recordedAt: null,
-    roleLabel: null,
+    agentLabel: null,
     modelLabel: null,
     coverage: null,
     completeness: 'unmeasured',
@@ -469,7 +284,7 @@ export function presentContext(input: {
       executionId: call.executionId,
       modelCallId: call.modelCallId,
       recordedAt: call.recordedAt,
-      roleLabel: call.roleLabel ?? null,
+      agentLabel: call.agentLabel ?? null,
       modelLabel: call.modelLabel ?? null,
       coverage: call.coverage,
       completeness: call.completeness,
@@ -610,7 +425,7 @@ export function effectAttention(projection: RunProjection | null) {
 function withoutAdvisors(projection: RunProjection): RunProjection {
   const advisors = new Set(
     Object.values(projection.executions).flatMap((execution) =>
-      execution.advisor ? [execution.executionId] : [],
+      execution.purpose === 'advisor' ? [execution.executionId] : [],
     ),
   );
   if (!advisors.size) return projection;
@@ -656,7 +471,7 @@ export function currentAgentExecutions(projection: RunProjection | null) {
   return [...latest.values()].map((last) => {
     const activeId = projection.tasks[last.taskId]?.activeExecutionId;
     const active = activeId ? projection.executions[activeId] : undefined;
-    return active?.taskId === last.taskId && active.nodeId === last.nodeId ? active : last;
+    return active?.taskId === last.taskId && active.purpose === last.purpose ? active : last;
   });
 }
 
@@ -774,7 +589,6 @@ export function usageSummary(projection: RunProjection | null): UsageSummary | n
   };
 }
 
-/** the session's statistics under the composer, from each turn's Coordinator usage. */
 export interface SessionStats {
   turns: number;
   steps: number;

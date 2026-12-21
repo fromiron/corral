@@ -1,12 +1,17 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as previewAdapter from '@corral/adapter-pi';
-import type { AgentHost, EffectiveHarnessSnapshot, ToolDescriptor } from '@corral/contracts';
-import { Coordinator, InMemoryRunStore } from '@corral/core';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import type {
+  AgentConfig,
+  AgentHost,
+  EffectiveHarnessSnapshot,
+  ToolDescriptor,
+} from '@corral/contracts';
+import { buildRunRequest, Coordinator, InMemoryRunStore } from '@corral/core';
+import { FakeClock, Gate, SequentialIdFactory } from '@corral/testkit';
 import {
   LATEST_PROTOCOL_VERSION,
   McpTimeoutError,
@@ -160,6 +165,20 @@ it('refuses traversal, private files, unsupported content, foreign paths and rev
   expect(sanitized).toContain('src="image.svg"');
   revoke();
   expect((await fetch(preview.url)).status).toBe(404);
+});
+
+it('rejects hard-linked preview pages before opening and on every asset request', async () => {
+  const { root, service } = await setup();
+  const outside = await mkdtemp(join(tmpdir(), 'corral-outside-'));
+  cleanup.push(() => rm(outside, { recursive: true, force: true }));
+  const preview = await service.start('session_1', { path: 'site/index.html' });
+  await link(join(root, 'site', 'index.html'), join(outside, 'alias.html'));
+  await link(join(root, 'site', 'image.svg'), join(root, 'second.svg'));
+  expect((await fetch(preview.url)).status).toBe(404);
+  expect((await fetch(new URL('image.svg', preview.url))).status).toBe(404);
+  await expect(service.start('session_1', { path: 'site/index.html' })).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
 });
 
 it('a reader preview serves its pinned snapshot while a writer changes the live copy', async () => {
@@ -345,7 +364,11 @@ async function startPreviewRun(permissionMode: 'auto' | 'accept_checks') {
     store = new InMemoryRunStore(),
     ready = new Gate(),
     done = new Gate();
-  const names = ['preview_file', 'preview_action', 'read_file'];
+  const names = [
+    'preview_file',
+    'preview_action',
+    'read_file',
+  ] satisfies AgentConfig['allowedWorkTools'];
   const tools: ToolDescriptor[] = names.map((name) => ({
     name,
     source: 'corral',
@@ -387,16 +410,18 @@ async function startPreviewRun(permissionMode: 'auto' | 'accept_checks') {
       },
     },
   });
-  const definition = linearCorral(['reader']);
-  Object.assign(definition.roles[0]!, { harness: harness.binding, allowedWorkTools: names });
-  const start = coordinator.startRun({
+  const request = buildRunRequest({
     schemaVersion: '0.1',
-    commandId: 'preview',
     sessionId: 'session_1',
-    definition,
+    commandId: 'preview',
     mode: 'mock',
     permissionMode,
+    brief: 'Open preview.',
+    choice: { modelProfile: 'model-a' },
+    harness: harness.binding,
   });
+  request.main.allowedWorkTools = [...names];
+  const start = coordinator.startRun(request);
   if (!start.runId) throw new Error(start.receipt.error?.message);
   const runId = start.runId;
   await ready.wait();

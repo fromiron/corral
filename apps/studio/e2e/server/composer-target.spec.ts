@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { linearCorral } from '@corral/testkit';
 import {
   activityBar,
   closePanel,
@@ -18,7 +17,6 @@ import {
   requestBox,
   restorePanel,
   runGoing,
-  selectPanelTab,
   slash,
   stopConfirmation,
   stopRun,
@@ -304,20 +302,22 @@ test.describe('viewed and active execution', () => {
         page.getByTestId('chat-composer').getByRole('button', { name: 'View active run' }),
       ).toHaveCount(0);
       // While Run #2 goes the send key joins it.
-      await expect(page.getByTestId('composer-destination')).toContainText('Send to: Run #2');
-      await expect(page.getByTestId('composer-destination')).toContainText('· Join');
+      await expect(page.getByTestId('composer-destination')).toHaveText(
+        'Message the agent working on this request',
+      );
       // `/next` picks a next request once; it waits behind the active run.
       await slash(page, 'next');
-      await box.fill('Keep this next request');
+      await expect(box).toHaveValue('/next ');
+      await box.pressSequentially('Keep this next request');
       await expect(page.getByTestId('composer-destination')).toHaveText(
         'Send to: after the current run in this conversation · next request',
       );
       await page.screenshot({ path: testInfo.outputPath('composer-active-run.png') });
       // The active run's record, then back to the conversation alone.
-      await openPanelTab(page, 'Runs', { run: 2 });
+      await openPanelTab(page, 'Trace', { run: 2 });
       await closePanel(page);
       await expect(runGoing(page)).toBeVisible();
-      await expect(box).toHaveValue('Keep this next request');
+      await expect(box).toHaveValue('/next Keep this next request');
       await expect(page.getByTestId('composer-destination')).toHaveText(
         'Send to: after the current run in this conversation · next request',
       );
@@ -355,7 +355,7 @@ test.describe('viewed and active execution', () => {
       await expect(runGoing(page)).toBeVisible();
       const second = corral.server.coordinator.listRuns()[0];
       if (!second || second.runId === first.runId) throw new Error('Active run missing');
-      await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+      await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
       await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(first.runId);
 
       const cancellations: { runId: string; type: string }[] = [];
@@ -384,7 +384,7 @@ test.describe('viewed and active execution', () => {
   // session goes, one line above the header names that run and leads to it, over the
   // conversation (maximized or a drawer) and only while that run has no tab; beside the
   // conversation, which says the active run, the record does not.
-  test('the run record of a past run names the active run on one line and opens it', async ({
+  test('the run record of a past request returns to current work in the same tab', async ({
     page,
     corral,
   }, testInfo) => {
@@ -408,46 +408,45 @@ test.describe('viewed and active execution', () => {
       const second = corral.server.coordinator.listRuns()[0];
       if (!second || second.runId === first.runId) throw new Error('Active run missing');
 
-      // Run #1 chosen in the "+" list's run history: the active Run #2 has no tab.
-      await openPanelTab(page, 'Runs', { run: 1 });
-      const record = panelContent(page, 'Run #1');
+      await openPanelTab(page, 'Trace', { run: 1 });
+      const record = panelContent(page, 'Trace');
       const line = record.getByTestId('run-active-elsewhere');
       await expect(record.getByTestId('run-monitor')).toBeVisible();
       // The top bar's path ends at the conversation: no run there.
       await expect(page.getByRole('banner').getByRole('button', { name: /Run #\d/ })).toHaveCount(
         0,
       );
-      await expect(line).toContainText('Viewing run #1');
-      await expect(line.getByRole('button')).toHaveAccessibleName('View current run #2');
+      await expect(line).toHaveAccessibleName('Back to current work');
       await maximizePanel(page);
       await expect(line).toBeVisible();
-      await expect(line).toContainText('View current run #2');
-      await expect(line.getByRole('button')).toHaveCount(1);
+      await expect(record.locator('[data-trace-requests]')).toHaveCSS(
+        'height',
+        await line.evaluate((button) => getComputedStyle(button).height),
+      );
       // On a narrow header the line keeps its control on screen. Without room beside the
       // conversation the panel withdraws, and its toggle brings it back as a drawer.
       await restorePanel(page);
       await page.setViewportSize({ width: 390, height: 844 });
       await panelToggle(page).click();
-      await expect(
-        line.getByRole('button', { name: 'View current run #2', exact: true }),
-      ).toBeInViewport();
+      await expect(line).toBeInViewport();
       await page.screenshot({ path: testInfo.outputPath('run-active-elsewhere-narrow.png') });
-      // The line opens the active run's tab, which takes the focus (features/session-panel.md
-      // 접근성); Run #1's tab stays.
-      await line.getByRole('button', { name: 'View current run #2', exact: true }).click();
+      await line.click();
       await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(second.runId);
-      await expect(panelTabNamed(page, 'Run #2')).toBeFocused();
-      await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'false');
+      await expect(panelTabNamed(page, 'Trace')).toBeFocused();
+      await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
       // The active run's own record has no such line.
-      await expect(panelContent(page, 'Run #2').getByTestId('run-monitor')).toBeVisible();
-      await expect(panelContent(page, 'Run #2').getByTestId('run-active-elsewhere')).toHaveCount(0);
-      await selectPanelTab(page, 'Run #1');
+      await expect(panelContent(page, 'Trace').getByTestId('run-monitor')).toBeVisible();
+      await expect(panelContent(page, 'Trace').getByTestId('run-active-elsewhere')).toHaveCount(0);
+      await record.locator('[data-trace-requests]').click();
+      await page.locator('[data-run-history-row]').last().click();
       await expect(record.getByTestId('run-monitor')).toBeVisible();
-      await expect(line.getByRole('button')).toHaveAccessibleName('View current run #2');
+      await expect(line).toHaveAccessibleName('Back to current work');
       await page.setViewportSize({ width: 1280, height: 800 });
       // Choosing it changed neither the draft nor where the composer sends.
       await closePanel(page);
-      await expect(page.getByTestId('composer-destination')).toContainText('Send to: Run #2');
+      await expect(page.getByTestId('composer-destination')).toHaveText(
+        'Message the agent working on this request',
+      );
       expect(corral.errors).toEqual([]);
     } finally {
       releaseReply();
@@ -464,8 +463,15 @@ test.describe('viewed and active execution', () => {
       const box = requestBox(page);
       await box.fill('Initial local request');
       await box.press('Enter');
-      await expect(page.getByTestId('composer-destination')).toContainText('Run #1');
+      await expect(page.getByTestId('composer-destination')).toHaveText(
+        'Message the agent working on this request',
+      );
       await box.fill('Only for the first run');
+      const send = page.getByRole('button', { name: 'Send', exact: true });
+      await expect(page.getByRole('button', { name: 'Send as the next request' })).toHaveCSS(
+        'height',
+        await send.evaluate((button) => getComputedStyle(button).height),
+      );
       releaseReply();
       const action = page.getByRole('button', { name: 'Send as new request', exact: true });
       await expect(action).toBeVisible();
@@ -494,7 +500,7 @@ test.describe('viewed and active execution', () => {
       releaseReply();
     }
   });
-  test('Join remains a draft if the Run ends while typing or a replacement starts before reload', async ({
+  test('A steering message remains a draft if the request ends while typing or a replacement starts before reload', async ({
     page,
     corral,
   }, testInfo) => {
@@ -505,7 +511,9 @@ test.describe('viewed and active execution', () => {
       const box = requestBox(page);
       await box.fill('Initial local request');
       await box.press('Enter');
-      await expect(page.getByTestId('composer-destination')).toContainText('Run #1');
+      await expect(page.getByTestId('composer-destination')).toHaveText(
+        'Message the agent working on this request',
+      );
       await box.fill('Only for the first run');
       await expect(box).toHaveValue('Only for the first run');
       const original = corral.server.coordinator.listRuns()[0];
@@ -521,16 +529,11 @@ test.describe('viewed and active execution', () => {
       const sessionPath = new URL(page.url()).pathname;
       await page.reload();
       await expect(confirm).toBeVisible();
+      await openPanelTab(page, 'Trace', { run: 1 });
+      await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
       const base = corral.server.url;
       const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
       const session = await (await page.request.get(`${base}/api/v1${sessionPath}`)).json();
-      const headers = { origin: base, 'x-corral-csrf': csrfToken };
-      const saved = await page.request.post(`${base}/api/v1/corrals`, {
-        headers,
-        data: { definition: linearCorral(['writer']), projectId: session.projectId },
-      });
-      expect(saved.ok()).toBe(true);
-      const { record } = await saved.json();
       holdReply();
       const response = await page.request.post(`${base}/api/v1/runs`, {
         headers: { origin: base, 'x-corral-csrf': csrfToken },
@@ -538,8 +541,8 @@ test.describe('viewed and active execution', () => {
           schemaVersion: '0.1',
           commandId: 'replacement-run',
           sessionId: session.sessionId,
-          corralId: record.corralId,
-          definitionRevision: record.definitionRevision,
+          choice: { modelProfile: 'model-a' },
+          brief: 'Replacement request.',
           mode: 'mock',
         },
       });
@@ -548,19 +551,18 @@ test.describe('viewed and active execution', () => {
       await expect.poll(() => status(replacement)).toBe('running');
       await page.reload();
       await expect(confirm).toBeVisible();
-      await expect(
-        page
-          .getByTestId('run-active-elsewhere')
-          .getByRole('button', { name: 'View current run #2', exact: true }),
-      ).toBeVisible();
+      await expect(page.locator('[data-trace-requests]')).toBeVisible();
+      await expect(page.getByTestId('run-active-elsewhere')).toHaveCount(0);
+      await openPanelTab(page, 'Trace', { run: 1 });
+      await expect(page.getByTestId('run-active-elsewhere')).toHaveAccessibleName(
+        'Back to current work',
+      );
       const toolLine = page.getByTestId('chat-composer');
       await expect(toolLine.locator('[data-slot="composer-target-pending"]')).toHaveCount(0);
       await expect(toolLine.locator('[data-slot="composer-target"]')).toHaveCount(0);
       await expect(toolLine.locator('[data-slot="composer-keys"]')).toHaveCount(0);
       await expect(toolLine.locator('[data-slot="composer-send-menu"]')).toHaveCount(0);
-      await expect(box).toHaveAccessibleDescription(
-        'The run you were joining is no longer the current run.',
-      );
+      await expect(box).toHaveAccessibleDescription('The work you were responding to has ended.');
       const mutations: string[] = [];
       page.on('request', (req) => {
         if (req.method() === 'POST') mutations.push(new URL(req.url()).pathname);

@@ -3,12 +3,7 @@ import type { FileToolName } from './definition.ts';
 import { ResourcePath } from './harness.ts';
 
 export type BrokerFileToolName =
-  | FileToolName
-  | 'read'
-  | 'edit'
-  | 'write'
-  | 'read_hashline'
-  | 'edit_hashline';
+  FileToolName | 'read' | 'edit' | 'write' | 'read_hashline' | 'edit_hashline';
 
 export const ReadBatchArgs = z.strictObject({
   items: z

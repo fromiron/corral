@@ -1,15 +1,16 @@
 import type {
-  AutoRoute,
+  AgentConfig,
   BranchedFrom,
   ContinuedConversation,
   ConversationGrant,
   ConversationTurn,
-  CorralDefinition,
   EffectiveHarnessSnapshot,
+  ExecutionPurpose,
   ImageAttachment,
   ImageGenerationProfile,
   MeetingHandoffOrigin,
   MeetingRunOrigin,
+  ModelChoice,
   ModelProfileSnapshot,
   PermissionMode,
   PermissionModeSource,
@@ -18,9 +19,14 @@ import type {
   Receipt,
   ResumedFrom,
   RunEvent,
+  RunInput,
+  RunLimits,
   RunReference,
   RunStatus,
+  SkillRef,
+  WorkRequest,
 } from '@corral/contracts';
+import { TERMINAL_WORK_PHASES } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { isTierBBody } from '../artifact-retention.ts';
 import type { RunProjection } from '../projection.ts';
@@ -32,36 +38,32 @@ import type { RunProjection } from '../projection.ts';
 
 /** What a run was started with, fixed for its whole life. */
 export interface RunSnapshot {
-  invokedSkill?: import('@corral/contracts').RoleSkillRef & { name: string; nodeId: string };
-  /** Callable workers created from shared consultation policies in this run's expanded copy. */
-  sharedOutriderNodeIds?: string[];
-  /** Shared responders permitted to review an explicitly named version in this run. */
-  artifactReviewNodeIds?: string[];
-  /** Strict decision IDs and candidate sources, including those in expanded, pinned teams. */
-  requiredReviewSources?: Record<string, string[]>;
+  invokedSkill?: SkillRef & { name: string };
+  requestId: string;
+  round: number;
+  externalPolicy?: import('@corral/contracts').HarnessBindingRef;
+  input: RunInput;
+  main: AgentConfig;
+  advisor?: AgentConfig;
+  reviewer?: ModelChoice;
+  limits: RunLimits;
+  specHash: string;
   imageProfiles?: Record<string, ImageGenerationProfile>;
   permissionMode: PermissionMode;
   permissionModeSource: PermissionModeSource;
   recoveryOf?: import('@corral/contracts').RecoveryOf;
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
-  /** The definition as run, with the run input applied. Later edits never reach it. */
-  definition: CorralDefinition;
-  definitionHash: string;
-  /** The saved revision it came from; null for inline definitions (in-process runtime). */
-  source: { corralId: string; definitionRevision: number } | null;
   /** Immutable version of the completion criteria the run started with. */
   criteriaVersionId: string;
   mode: 'mock' | 'live';
   /** What each model profile resolved to at start; the run never re-resolves. */
   models: Record<string, ModelProfileSnapshot>;
-  /** Role IDs to pinned harnesses; absent for legacy runs. */
+  /** Pinned harnesses by execution purpose. */
   harnesses?: Record<string, EffectiveHarnessSnapshot>;
   externalMcpSelections?: Record<string, NonNullable<EffectiveHarnessSnapshot['projectTools']>>;
-  /** The session project's checks the run's check Decisions run; absent when it has none. */
+
   checks?: NonNullable<EffectiveHarnessSnapshot['projectTools']>;
-  /** The auto choice the definition came from; absent for chosen teams. */
-  autoRoute?: AutoRoute;
   /** the meeting answer this Run is. */
   meeting?: MeetingRunOrigin;
   meetingHandoff?: MeetingHandoffOrigin;
@@ -88,27 +90,41 @@ export interface StoredCommand {
   scope: string;
   commandId: string;
   payloadHash: string;
-  /** Original auto request identity, including refusals that have no run snapshot. */
+  /** Original request identity, including refusals that have no run snapshot. */
   originalRequestHash?: string;
   receipt: Receipt;
   runId: string | null;
   directiveId: string | null;
 }
 
+export function workIndicator(work: WorkRequest | undefined) {
+  if (!work) return undefined;
+  const rules = work.options;
+  if (!(rules.checkIds?.length || rules.reviewer || rules.userApproval || rules.goal))
+    return undefined;
+  const { phase, paused, revision } = work;
+  return { phase, paused, revision };
+}
+
+export type RunListScope = { sessionId: string } | { runId: string };
+
 export interface RunSummary {
+  work?: Pick<WorkRequest, 'phase' | 'revision' | 'paused'> | undefined;
   runId: string;
   status: RunStatus;
-  corralId: string;
+  requestId: string;
+  round: number;
   startedAt: string;
   /**
    * The project the run started in, fixed at start. Null where the store does not
-   * record it (the in-browser runtime): the Corral's project stands in.
+   * record it (the in-browser runtime): the project is unknown.
    */
   projectId: string | null;
   /** The work session it belongs to, or null. */
   sessionId: string | null;
   aside?: true;
   hasPendingInteractions?: true;
+  manualReviewCount?: number;
 }
 
 export interface StoredConversationTurn extends ConversationTurn {
@@ -145,12 +161,16 @@ export interface StoredConversationGrant
     ConversationGrantKey {
   summary?: string;
   originEventId: string;
-  roleId: string;
+  purpose: ExecutionPurpose;
 }
 
 export type GrantRetirement = 'revoked' | 'superseded';
 
 export interface RunStore {
+  getWorkRequest(requestId: string): WorkRequest | null;
+  putWorkRequest(request: WorkRequest): void;
+  listWorkRequests(): WorkRequest[];
+  pendingWorkRequests(sessionId?: string): WorkRequest[];
   listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
   putConversationGrant(grant: StoredConversationGrant): void;
   retireConversationGrant(
@@ -181,7 +201,7 @@ export interface RunStore {
   putConversationFiles(runId: string, files: StoredConversationSummary['ledger']['files']): void;
   getRun(runId: string): StoredRun | null;
   /** Newest first. */
-  listRuns(): RunSummary[];
+  listRuns(scope?: RunListScope): RunSummary[];
   readEvents(runId: string, afterSeq: number, limit?: number): RunEvent[];
   getCommand(scope: string, commandId: string): StoredCommand | null;
   getArtifactText(runId: string, artifactVersionId: string): string | null;
@@ -190,6 +210,7 @@ export interface RunStore {
 
 /** Store for tests and the in-browser runtime. Rolls back by restoring a copy on failure. */
 export class InMemoryRunStore implements RunStore {
+  private requests = new Map<string, WorkRequest>();
   private runs = new Map<string, StoredRun>();
   private events = new Map<string, RunEvent[]>();
   private commands = new Map<string, StoredCommand>();
@@ -209,6 +230,7 @@ export class InMemoryRunStore implements RunStore {
     const saved = {
       conversationGrants: new Map(this.conversationGrants),
       runs: new Map(this.runs),
+      requests: new Map(this.requests),
       events: new Map([...this.events].map(([k, v]) => [k, [...v]])),
       commands: new Map(this.commands),
       artifacts: new Map(this.artifacts),
@@ -255,6 +277,29 @@ export class InMemoryRunStore implements RunStore {
     const row = this.conversationGrants.get(id);
     if (row?.state === 'active') this.conversationGrants.set(id, { ...row, state: reason });
     return !!row;
+  }
+
+  getWorkRequest(requestId: string) {
+    const request = this.requests.get(requestId);
+    return request ? (JSON.parse(JSON.stringify(request)) as WorkRequest) : null;
+  }
+
+  putWorkRequest(request: WorkRequest) {
+    this.requests.set(request.requestId, JSON.parse(JSON.stringify(request)));
+  }
+
+  pendingWorkRequests(sessionId?: string) {
+    return [...this.requests.values()]
+      .filter(
+        (work) =>
+          (!sessionId || work.sessionId === sessionId) && !TERMINAL_WORK_PHASES.has(work.phase),
+      )
+      .reverse()
+      .map((work) => this.getWorkRequest(work.requestId)!);
+  }
+
+  listWorkRequests() {
+    return [...this.requests.keys()].reverse().map((id) => this.getWorkRequest(id)!);
   }
 
   insertRun(run: StoredRun) {
@@ -366,11 +411,23 @@ export class InMemoryRunStore implements RunStore {
   }
 
   /** Newest first. */
-  listRuns(): RunSummary[] {
-    return [...this.runs.values()].reverse().map((run) => ({
+  listRuns(scope?: RunListScope): RunSummary[] {
+    const runs: StoredRun[] = [];
+    if (scope && 'runId' in scope) {
+      const run = this.runs.get(scope.runId);
+      if (run) runs.push(run);
+    } else {
+      for (const run of this.runs.values())
+        if (!scope || run.sessionId === scope.sessionId) runs.push(run);
+    }
+    return runs.reverse().map((run) => ({
       runId: run.runId,
       status: run.projection.status,
-      corralId: run.snapshot.definition.id,
+      requestId: run.snapshot.requestId,
+      round: run.snapshot.round,
+      ...(this.requests.get(run.snapshot.requestId)?.currentRunId === run.runId
+        ? { work: workIndicator(this.requests.get(run.snapshot.requestId)) }
+        : {}),
       startedAt: run.snapshot.startedAt,
       projectId: null,
       sessionId: run.sessionId ?? null,

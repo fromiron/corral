@@ -1,4 +1,4 @@
-import type { AutoModelChoice } from '@corral/contracts';
+import type { ModelChoice } from '@corral/contracts';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useState } from 'react';
 import { expect, fn, waitFor, within } from 'storybook/test';
@@ -53,7 +53,7 @@ const meta = {
     onOpenChange: fn(),
   },
   render: function ControlledPicker(args) {
-    const [value, setValue] = useState<AutoModelChoice>(args.value);
+    const [value, setValue] = useState<ModelChoice>(args.value);
     const [open, setOpen] = useState(args.open);
     return (
       <div className="h-24 w-80 max-w-full overflow-hidden p-3" data-testid="composer-scroll">
@@ -96,23 +96,25 @@ export const AllEfforts: Story = {
   play: async ({ canvasElement, userEvent, args }) => {
     await waitForPopup(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    const tabs = page.getByRole('tablist', { name: 'Effort' });
-    const high = within(tabs).getByRole('tab', { name: /^High$/ });
+    const choices = page.getByRole('radiogroup', { name: 'Reasoning effort' });
+    const high = within(choices).getByRole('radio', { name: /^High$/ });
     high.focus();
     await userEvent.keyboard('{End}');
-    await expect(within(tabs).getByRole('tab', { name: 'Maximum' })).toHaveFocus();
+    await expect(within(choices).getByRole('radio', { name: 'Maximum' })).toHaveFocus();
     await expect(args.onChange).toHaveBeenLastCalledWith({
       modelProfile: 'first',
       reasoning: { mode: 'fixed', level: 'max' },
     });
     await waitForPopup(canvasElement);
     const assertVisibleMaximum = async () => {
-      const maximum = page.getByRole('tab', { name: 'Maximum', selected: true });
+      const maximum = page.getByRole('radio', { name: 'Maximum', checked: true });
       await waitFor(() => {
-        const { left, right } = maximum.getBoundingClientRect();
-        const strip = page.getByRole('tablist', { name: 'Effort' }).parentElement;
-        if (!strip) throw new Error('Missing effort tab strip');
+        const { left, right, top, bottom } = maximum.getBoundingClientRect();
+        const strip = page.getByRole('radiogroup', { name: 'Reasoning effort' }).parentElement;
+        if (!strip) throw new Error('Missing reasoning list');
         const bounds = strip.getBoundingClientRect();
+        expect(top).toBeGreaterThanOrEqual(bounds.top);
+        expect(bottom).toBeLessThanOrEqual(bounds.bottom);
         expect(left).toBeGreaterThanOrEqual(bounds.left);
         expect(right).toBeLessThanOrEqual(bounds.right);
       });
@@ -154,24 +156,18 @@ export const KeyboardAndContainment: Story = {
       reasoning: { mode: 'fixed', level: 'high' },
     });
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(within(dialog).getByRole('tab', { name: 'High · Unsupported' })).toHaveAttribute(
-      'aria-selected',
+    await expect(within(dialog).getByRole('radio', { name: 'High · Unsupported' })).toHaveAttribute(
+      'aria-checked',
       'true',
     );
-    await userEvent.click(within(dialog).getByRole('tab', { name: 'Low' }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Low' }));
     await expect(args.onChange).toHaveBeenLastCalledWith({
       modelProfile: 'second',
       reasoning: { mode: 'fixed', level: 'low' },
     });
-    const policy = within(dialog).getByRole('combobox', { name: 'Reasoning effort' });
-    await userEvent.click(policy);
-    await waitFor(() => expect(page.getByRole('option', { name: 'Not specified' })).toBeVisible(), {
-      timeout: 10_000,
-    });
-    await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(policy).toHaveAttribute('aria-expanded', 'false'));
+    await expect(page.getByRole('radio', { name: 'Not specified' })).toBeVisible();
     await expect(dialog).toBeVisible();
-    await waitFor(() => expect(policy).toHaveFocus());
+    await expect(page.getByRole('radio', { name: 'Low', checked: true })).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(page.queryByRole('dialog')).toBeNull());
     await expect(trigger).toHaveFocus();
@@ -237,7 +233,7 @@ export const LongNameSingleToolbar: Story = {
           leftSlot={
             <>
               <button type="button" className="h-7 px-1.5" data-testid="sibling-chip">
-                Team
+                Worktree
               </button>
               <span className="ml-auto flex min-w-0 items-center gap-1.5">
                 <AutoModelMenu {...args} />

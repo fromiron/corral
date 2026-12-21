@@ -5,13 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-test('dependency recording includes spike/live manifests, multiple pinned versions and optional dependencies', () => {
+test('dependency recording includes package and live manifests, multiple pinned versions and optional dependencies', () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-deps-record-'));
   try {
     for (const path of [
       'apps/service',
-      'packages',
-      'spikes/legacy',
+      'packages/client',
       'tests/live',
       'tools/deps',
       'docs',
@@ -26,7 +25,7 @@ test('dependency recording includes spike/live manifests, multiple pinned versio
       dependencies: { 'fixture-lib': '2.0.0' },
     });
     manifest('apps/service', { name: 'service', dependencies: { 'fixture-lib': '2.0.0' } });
-    manifest('spikes/legacy', { name: 'legacy', dependencies: { 'fixture-lib': '1.0.0' } });
+    manifest('packages/client', { name: 'client', dependencies: { 'fixture-lib': '1.0.0' } });
     manifest('tests/live', { name: 'live', optionalDependencies: { 'fixture-client': '3.0.0' } });
     copyFileSync(
       join(import.meta.dirname, '../deps/record.ts'),

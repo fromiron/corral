@@ -31,9 +31,11 @@ import { useShape } from '../../lib/shape-context.tsx';
 import { type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
-import { Select, SelectContent, SelectItem, SelectTrigger } from '../ui/select.tsx';
+import { Button } from '../ui/button.tsx';
+import { RadioGroup, RadioItem } from '../ui/radio-group.tsx';
 import { Switch } from '../ui/switch.tsx';
 import { TabItem, Tabs, TabsList } from '../ui/tabs.tsx';
+import { Tooltip } from '../ui/tooltip.tsx';
 import { type AgentMark, Keycap, resolveMark, SizeScope } from './agent-primitives.tsx';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -67,6 +69,8 @@ export interface ModelOption {
   markText?: string;
   /** Confirmed to take images: the row shows the image mark, named by `labels.image`. */
   imageInput?: boolean;
+  source?: { id: string; label: string };
+  groupDetail?: string;
   triggerTag?: string;
   notice?: string;
 }
@@ -84,8 +88,6 @@ export type ModelEffort = 'low' | 'medium' | 'high';
 export interface ModelPickerChoice {
   value: string;
   label: string;
-  /** Concise current-value label for the setting row. The menu keeps the full label. */
-  shortLabel?: string;
   disabled?: boolean;
 }
 
@@ -95,8 +97,7 @@ export interface ModelPickerReasoning {
   value: string;
   options: readonly ModelPickerChoice[];
   onValueChange: (value: string) => void;
-  /** Present only when a concrete effort is selected; the kit owns its folding tabs. */
-  effort?: { label: string; value: string; options: readonly ModelPickerChoice[] };
+  effort?: string;
 }
 
 export interface ModelPickerLabels {
@@ -151,7 +152,17 @@ export interface ModelPickerProps extends Omit<HTMLAttributes<HTMLDivElement>, '
   size?: SizeVariant;
   /** Disables the trigger and choices even if an externally controlled popup stays open. */
   disabled?: boolean;
-  /** Actual host policies in the kit's setting row and conditional effort tabs. Null hides settings. */
+  catalog?: {
+    favorites: string[];
+    toggleFavorite: (id: string) => void;
+    all: string;
+    starred: string;
+    noFavorites: string;
+    noEligible: string;
+    warning: string;
+    scope: string;
+    favorite: (name: string) => string;
+  };
   reasoning?: ModelPickerReasoning | null;
   /** Actual host context in the source footer instead of model metrics. */
   footerText?: string;
@@ -225,16 +236,16 @@ function Glyph({ model, small }: { model: ModelOption; small?: boolean }) {
 
 /** A row of the list: a group heading or an option (by its index in `models`). */
 type ListRow =
-  | { kind: 'group'; key: string; label: string }
+  | { kind: 'group'; key: string; label: string; detail: string | undefined }
   | { kind: 'option'; key: string; index: number; position: number; double: boolean };
-type RowKind = 'group' | 'single' | 'double';
+type RowKind = 'detail' | 'group' | 'single' | 'double';
 const kindOf = (row: ListRow): RowKind =>
-  row.kind === 'group' ? 'group' : row.double ? 'double' : 'single';
+  row.kind === 'group' ? (row.detail ? 'detail' : 'group') : row.double ? 'double' : 'single';
 
 /** Row heights before the first rendered row of each kind is measured. */
 const ESTIMATE: Record<'default' | 'compact', Record<RowKind, number>> = {
-  default: { group: 28, single: 36, double: 48 },
-  compact: { group: 26, single: 32, double: 44 },
+  default: { detail: 46, group: 28, single: 36, double: 48 },
+  compact: { detail: 42, group: 26, single: 32, double: 44 },
 };
 /** The list's height before it is laid out (and in environments without layout). */
 const FALLBACK_VIEWPORT = 320;
@@ -251,22 +262,29 @@ function matches(model: ModelOption, query: string) {
 }
 
 /** The visible options in order, with a heading wherever the group changes. */
-function listRows(models: ModelOption[], query: string): ListRow[] {
+function listRows(models: ModelOption[], query: string, indices: number[]): ListRow[] {
   const rows: ListRow[] = [];
   let group: string | undefined;
   let position = 0;
-  models.forEach((model, index) => {
-    if (!matches(model, query)) return;
-    if (model.group !== undefined && model.group !== group)
-      rows.push({ kind: 'group', key: `group:${index}`, label: model.group });
-    group = model.group;
+  indices.forEach((index) => {
+    const model = models[index];
+    if (!model || !matches(model, query)) return;
+    const heading = [model.group, model.groupDetail].filter(Boolean).join(' · ');
+    if (model.group !== undefined && heading !== group)
+      rows.push({
+        kind: 'group',
+        key: `group:${index}`,
+        label: model.group,
+        detail: model.groupDetail,
+      });
+    group = heading;
     position++;
     rows.push({
       kind: 'option',
       key: model.id,
       index,
       position,
-      double: Boolean(model.description),
+      double: Boolean(model.description && !model.groupDetail),
     });
   });
   return rows;
@@ -384,12 +402,129 @@ function Fold({ open, children }: { open: boolean; children: ReactNode }) {
   );
 }
 
+function ScopeNotice({
+  catalog,
+  notice,
+  description,
+}: {
+  catalog: ModelPickerProps['catalog'];
+  notice: string;
+  description: string | undefined;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const size = useSize();
+  const Info = useIcons().info;
+  return (
+    <div
+      className={cn(
+        'shrink-0 border-t border-border px-3 py-1 text-muted-foreground',
+        size.type.caption,
+      )}
+    >
+      {catalog && (
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1">{catalog.warning}</span>
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            className="shrink-0"
+            aria-description={description}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <Info aria-hidden className="size-3.5" />
+            {catalog.scope}
+          </Button>
+        </div>
+      )}
+      {(!catalog || expanded) && (
+        <p className="max-h-[24dvh] overflow-y-auto py-1 whitespace-pre-line [overflow-wrap:anywhere]">
+          {notice}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ReasoningPanel({
+  reasoning,
+  disabled,
+  name,
+  favorite,
+}: {
+  reasoning: ModelPickerReasoning;
+  disabled: boolean;
+  name: string | undefined;
+  favorite: ReactNode;
+}) {
+  const size = useSize();
+  const selectedIndex = reasoning.options.findIndex((item) => item.value === reasoning.value);
+  const reveal = useCallback((node: HTMLDivElement | null) => {
+    const list = node?.closest<HTMLElement>('[data-reasoning-list]');
+    if (!node || !list) return;
+    const bounds = list.getBoundingClientRect();
+    const item = node.getBoundingClientRect();
+    if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+    else if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+  }, []);
+  return (
+    <div className="flex min-h-24 min-w-0 flex-col border-t border-border sm:w-[36%] sm:border-t-0 sm:border-l">
+      <div
+        className={cn(
+          'flex min-h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3',
+          size.type.caption,
+        )}
+      >
+        <span className="shrink-0" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {reasoning.label}
+        </span>
+        <span className="ml-auto truncate text-muted-foreground" title={name}>
+          {name}
+        </span>
+        {favorite}
+      </div>
+      <div
+        data-reasoning-list=""
+        className="max-h-[23dvh] min-h-0 overflow-y-auto overscroll-contain p-1 sm:max-h-none"
+      >
+        <RadioGroup
+          className="w-full"
+          aria-label={reasoning.ariaLabel}
+          selectedIndex={selectedIndex}
+        >
+          {reasoning.options.map((option, index) => {
+            const locked = disabled || option.disabled;
+            return (
+              <RadioItem
+                key={option.value}
+                index={index}
+                label={option.label}
+                aria-disabled={locked || undefined}
+                ref={index === selectedIndex ? reveal : null}
+                className={cn(
+                  'h-auto min-h-9 py-1.5 [overflow-wrap:anywhere] [&>span]:min-w-0',
+                  locked && 'cursor-not-allowed',
+                )}
+                onSelect={() => {
+                  if (!locked && index !== selectedIndex) reasoning.onValueChange(option.value);
+                }}
+              />
+            );
+          })}
+        </RadioGroup>
+      </div>
+    </div>
+  );
+}
+
 // ─── Component ───────────────────────────────────────────────────────────────
 
 const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'>>(
   (
     {
       models,
+      catalog,
       disabled = false,
       reasoning,
       footerText,
@@ -440,18 +575,8 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       onValueChange,
     );
     const [open, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
-    const selectedEffort = reasoning?.effort?.value;
-    const revealEffort = useCallback(
-      (strip: HTMLDivElement | null) => {
-        if (!strip || !open || !selectedEffort || strip.scrollWidth <= strip.clientWidth) return;
-        const tab = strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-        if (!tab) return;
-        const start = tab.offsetLeft - 2;
-        const end = tab.offsetLeft + tab.offsetWidth + 2 - strip.clientWidth;
-        strip.scrollLeft = Math.max(end, Math.min(strip.scrollLeft, start));
-      },
-      [open, selectedEffort],
-    );
+    const Star = icons.star;
+    const Layers = icons.layers;
     const [thinking, setThinking] = useControllable(
       thinkingProp,
       defaultThinking,
@@ -478,7 +603,28 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const searching = Boolean(search) && models.length > 0;
     const [query, setQuery] = useState('');
     const q = query.trim().toLowerCase();
-    const rows = useMemo(() => listRows(models, q), [models, q]);
+    const [filter, setFilter] = useState('all');
+    const { sources, favorites, indicesFor } = useMemo(() => {
+      const sources = new Map<string, ModelOption>();
+      const byId = new Map<string, number>();
+      models.forEach((model, index) => {
+        if (model.source && !sources.has(model.source.id)) sources.set(model.source.id, model);
+        byId.set(model.id, index);
+      });
+      const favorites = (catalog?.favorites ?? []).flatMap((id) => byId.get(id) ?? []);
+      const indicesFor = (source: string) =>
+        source === 'favorites'
+          ? favorites
+          : models.flatMap((model, index) =>
+              source === 'all' || model.source?.id === source ? [index] : [],
+            );
+      return { sources, favorites, indicesFor };
+    }, [models, catalog?.favorites]);
+    const scope = filter === 'favorites' || sources.has(filter) ? filter : 'all';
+    const rows = useMemo(
+      () => listRows(models, q, indicesFor(scope)),
+      [models, q, scope, indicesFor],
+    );
     const optionCount = useMemo(() => rows.filter((row) => row.kind === 'option').length, [rows]);
     const rowOf = useMemo(() => {
       const map = new Map<number, number>();
@@ -516,31 +662,29 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
 
     const current = models[selectedIndex];
     const highlighted = models[active] ?? current;
-    const notice = highlighted?.notice ?? current?.notice;
+    const subject = highlighted?.notice ? highlighted : current;
+    const notice = subject?.notice;
     const preview = pointing && !current?.notice && notice;
     const pinned = Boolean(notice && !preview);
     // A form field says what to choose while it is empty; the chip only when there is nothing.
     const triggerName =
       current?.name ??
       (selected || (triggerKind === 'field' || models.length === 0 ? placeholder : '') || '');
-    const thinkingShown =
-      reasoning === undefined
-        ? thinking
-        : Boolean(reasoning?.effort && reasoning.effort.value !== 'off');
+    const thinkingShown = reasoning === undefined && thinking;
     const optionId = (index: number) => `${id}-opt-${index}`;
     // A field shows the model's description beside its name, so the trigger's name says it too.
-    // A chip shows only the name; a model it cannot choose says why in the trigger's description.
     const fieldDescription = triggerKind === 'field' ? current?.description : undefined;
     const externalField = triggerKind === 'field' && current?.triggerTag && !current.disabled;
-    const effortName = reasoning?.effort?.options.find((o) => o.value === reasoning.value)?.label;
-    const fieldHint = externalField ? effortName : fieldDescription;
+    const effortName = reasoning?.effort;
+    const fieldHint = effortName ?? (externalField ? undefined : fieldDescription);
     const triggerLabel = labels.trigger(
-      [triggerName, fieldDescription].filter(Boolean).join(' · '),
+      [[triggerName, effortName].filter(Boolean).join(' '), fieldDescription]
+        .filter(Boolean)
+        .join(' · '),
     );
     const triggerNote =
       [
         triggerDescription,
-        externalField && effortName ? `${reasoning?.label} · ${effortName}` : '',
         current?.notice,
         current?.disabled && !fieldDescription ? current.description : '',
       ]
@@ -553,8 +697,10 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       const row = rowOf.get(index);
       if (!list || row === undefined) return;
       const height = list.clientHeight || viewport;
-      const top = rows[row - 1]?.kind === 'group' ? (tops[row - 1] ?? 0) : (tops[row] ?? 0);
-      const bottom = (tops[row] ?? 0) + (heights[row] ?? 0);
+      const start = tops[row] ?? 0;
+      const bottom = start + (heights[row] ?? 0);
+      const heading = rows[row - 1]?.kind === 'group' ? tops[row - 1] : undefined;
+      const top = heading !== undefined && bottom - heading <= height ? heading : start;
       let next = list.scrollTop;
       if (center) next = Math.max(0, top - (height - (bottom - top)) / 2);
       else if (top < next) next = top;
@@ -569,7 +715,10 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     // selection keeps the active row and the query.
     const recenter = useRef(false);
     useLayoutEffect(() => {
-      if (!open) return;
+      if (!open) {
+        setFilter('all');
+        return;
+      }
       setActiveId(selected || null);
       setPointing(false);
       setQuery('');
@@ -580,13 +729,14 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     useLayoutEffect(() => {
       const list = listRef.current;
       if (!list) return;
-      if (list.clientHeight && list.clientHeight !== viewport) setViewport(list.clientHeight);
-      if (recenter.current && open) {
+      const resized = list.clientHeight > 0 && list.clientHeight !== viewport;
+      if (resized) setViewport(list.clientHeight);
+      if (open && (recenter.current || (resized && !pointing && active === selectedIndex))) {
         recenter.current = false;
         if (selectedIndex >= 0) reveal(selectedIndex, true);
       }
       const next: Partial<Record<RowKind, number>> = {};
-      for (const kind of ['group', 'single', 'double'] as const) {
+      for (const kind of ['group', 'detail', 'single', 'double'] as const) {
         if (measured[kind] !== undefined) continue;
         const el = list.querySelector<HTMLElement>(`[data-row-kind="${kind}"]`);
         if (el?.offsetHeight) next[kind] = el.offsetHeight;
@@ -640,13 +790,13 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       else if (e.key === 'End') move(enabled.at(-1));
       else if (e.key === 'Enter' || (e.key === ' ' && !searching)) {
         e.preventDefault();
-        pick(active);
+        if (at >= 0) pick(active);
       }
     };
 
-    const changeQuery = (next: string) => {
+    const changeQuery = (next: string, source = scope) => {
       setQuery(next);
-      const nextRows = listRows(models, next.trim().toLowerCase());
+      const nextRows = listRows(models, next.trim().toLowerCase(), indicesFor(source));
       const first = nextRows.find((row) => row.kind === 'option' && !models[row.index]?.disabled);
       setActive(first?.kind === 'option' ? first.index : -1);
       setPointing(false);
@@ -691,9 +841,9 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           <div
             key={row.key}
             aria-hidden
-            data-row-kind="group"
+            data-row-kind={kindOf(row)}
             className={cn(
-              'absolute inset-x-0 flex items-end px-2 pb-1 text-muted-foreground',
+              'absolute inset-x-0 flex flex-col justify-end px-2 pb-1 text-muted-foreground',
               size.type.caption,
             )}
             style={style}
@@ -701,6 +851,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             <span className="truncate" style={{ fontVariationSettings: fontWeights.semibold }}>
               {row.label}
             </span>
+            {row.detail && (
+              <span title={row.detail} className="truncate">
+                {row.detail}
+              </span>
+            )}
           </div>,
         );
         continue;
@@ -717,6 +872,9 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           role="option"
           data-row-kind={kindOf(row)}
           aria-selected={isSel}
+          aria-keyshortcuts={
+            favorites.slice(0, 9).includes(i) ? `Control+${favorites.indexOf(i) + 1}` : undefined
+          }
           aria-description={m.notice}
           aria-setsize={optionCount}
           aria-posinset={row.position}
@@ -758,7 +916,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               <span className="truncate">{m.name}</span>
               {isSel && <Check className="size-3.5 shrink-0" strokeWidth={2} aria-hidden />}
             </span>
-            {m.description ? (
+            {m.description && !m.groupDetail ? (
               <>
                 {' '}
                 <span className={cn('truncate text-muted-foreground', size.type.caption)}>
@@ -767,6 +925,14 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               </>
             ) : null}
           </span>
+          {favorites.includes(i) &&
+            (favorites.indexOf(i) < 9 ? (
+              <span aria-hidden className={cn('shrink-0 text-muted-foreground', size.type.caption)}>
+                Ctrl+{favorites.indexOf(i) + 1}
+              </span>
+            ) : (
+              <Star className="size-3.5 fill-current" aria-hidden />
+            ))}
           {m.imageInput ? (
             <span
               data-mark="image"
@@ -813,6 +979,45 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     flush();
 
     const field = triggerKind === 'field';
+    const browse = catalog && searching;
+    const favorite = catalog && current && !current.disabled && (
+      <Tooltip content={catalog.favorite(current.name)}>
+        <Button
+          type="button"
+          size="icon-compact"
+          variant="ghost"
+          aria-label={catalog.favorite(current.name)}
+          aria-pressed={favorites.includes(selectedIndex)}
+          disabled={disabled}
+          onClick={() => catalog.toggleFavorite(current.id)}
+        >
+          <Star
+            aria-hidden
+            className={cn('size-4', favorites.includes(selectedIndex) && 'fill-current')}
+          />
+        </Button>
+      </Tooltip>
+    );
+    const filterButton = (key: string, name: string, icon: ReactNode) => (
+      <Tooltip key={key} content={name}>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          aria-label={name}
+          aria-pressed={key === scope}
+          className={cn('shrink-0', key === scope && 'bg-active text-foreground')}
+          disabled={disabled}
+          onClick={() => {
+            setFilter(key);
+            changeQuery('', key);
+            searchRef.current?.focus();
+          }}
+        >
+          {icon}
+        </Button>
+      </Tooltip>
+    );
     return (
       <PopoverPrimitive.Root
         open={open}
@@ -885,10 +1090,17 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                 </motion.span>
               </AnimatePresence>
             </span>
-            {field && fieldHint ? (
+            {fieldHint ? (
               <>
                 {' '}
-                <span className="min-w-0 max-w-[45%] shrink truncate text-muted-foreground">
+                <span
+                  title={fieldHint}
+                  className={cn(
+                    'min-w-0 max-w-[45%] truncate text-muted-foreground',
+                    !field && 'shrink-0',
+                    size.type.caption,
+                  )}
+                >
                   {fieldHint}
                 </span>
               </>
@@ -934,11 +1146,32 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                 initialFocus={searching ? searchRef : listRef}
                 finalFocus={triggerRef}
                 data-slot="model-picker-popup"
+                onKeyDown={(event) => {
+                  if (
+                    !catalog ||
+                    event.nativeEvent.isComposing ||
+                    !event.ctrlKey ||
+                    event.altKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    !/^[1-9]$/.test(event.key)
+                  )
+                    return;
+                  event.stopPropagation();
+                  event.preventDefault();
+                  const index = favorites[Number(event.key) - 1];
+                  if (index === undefined || disabled || models[index]?.disabled) return;
+                  setFilter('favorites');
+                  changeQuery('', 'favorites');
+                  pick(index);
+                }}
                 className={cn(
                   'group/picker outline-none [--model-picker-enter-y:4px] data-[side=bottom]:[--model-picker-enter-y:-4px]',
-                  field
-                    ? 'w-[max(var(--anchor-width),min(360px,calc(100vw-32px)))]'
-                    : 'w-[min(320px,calc(100vw-32px))]',
+                  browse
+                    ? 'w-[min(38rem,calc(100vw-24px))]'
+                    : field
+                      ? 'w-[max(var(--anchor-width),min(360px,calc(100vw-32px)))]'
+                      : 'w-[min(320px,calc(100vw-32px))]',
                 )}
               >
                 <motion.div
@@ -957,139 +1190,176 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                     offset={2}
                     className={cn(
                       'max-h-(--available-height) overflow-y-auto',
-                      pinned && 'flex flex-col',
+                      (pinned || browse) && 'flex flex-col',
                       shape.container,
                     )}
                   >
-                    <div className={cn('p-1', pinned && 'flex min-h-0 flex-col')}>
-                      {searching && search ? (
-                        <div
-                          className={cn(
-                            'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border/60',
-                            size.control,
-                            size.gap,
-                            size.variant === 'compact' ? 'px-2.5' : 'px-3',
+                    <div
+                      className={cn(
+                        browse &&
+                          'flex min-h-0 flex-col sm:flex-row sm:h-[min(22rem,52dvh)] sm:min-h-36',
+                      )}
+                    >
+                      {browse && (
+                        <div className="flex shrink-0 gap-1 overflow-auto border-b border-border p-1 sm:w-12 sm:flex-col sm:items-center sm:border-r sm:border-b-0">
+                          {filterButton(
+                            'all',
+                            catalog.all,
+                            <Layers className="size-4" aria-hidden />,
                           )}
-                        >
-                          <SearchIcon
-                            size={size.icon}
-                            strokeWidth={1.5}
-                            aria-hidden
-                            className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
-                          />
-                          <input
-                            ref={searchRef}
-                            type="text"
-                            role="combobox"
-                            aria-expanded
-                            aria-controls={`${id}-list`}
-                            aria-autocomplete="list"
-                            aria-activedescendant={activeDrawn ? optionId(active) : undefined}
-                            aria-label={search.label}
-                            placeholder={search.placeholder ?? search.label}
-                            autoComplete="off"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            disabled={disabled}
-                            value={query}
-                            onChange={(event) => changeQuery(event.target.value)}
-                            onKeyDown={onListKey}
-                            onFocus={() => setKeyboard(true)}
-                            onBlur={() => setKeyboard(false)}
-                            // rounded-none: a :focus-visible radius would clip the caret.
-                            className={cn(
-                              'min-w-0 flex-1 rounded-none bg-transparent text-foreground placeholder:text-muted-foreground outline-none font-[inherit] disabled:opacity-50',
-                              size.field,
-                              size.variant === 'compact' ? 'leading-5' : 'leading-6',
-                            )}
-                          />
-                        </div>
-                      ) : (
-                        <div
-                          className={cn(
-                            'flex h-7 items-center justify-between gap-3 px-2 pt-1 text-muted-foreground',
-                            size.type.caption,
+                          {filterButton(
+                            'favorites',
+                            catalog.starred,
+                            <Star
+                              className={cn('size-4', scope === 'favorites' && 'fill-current')}
+                              aria-hidden
+                            />,
                           )}
-                        >
-                          <span id={`${id}-label`}>{labels.model}</span>
-                          {showHints && (
-                            <span className="grid grid-cols-[repeat(3,40px)] gap-2" aria-hidden>
-                              {['Speed', 'Quality', 'Cost'].map((c) => (
-                                <span key={c} className="flex justify-center whitespace-nowrap">
-                                  {c}
-                                </span>
-                              ))}
-                            </span>
+                          {[...sources].map(([key, model]) =>
+                            filterButton(key, model.source?.label ?? key, <Glyph model={model} />),
                           )}
                         </div>
                       )}
-
                       <div
-                        ref={listRef}
-                        id={`${id}-list`}
-                        role="listbox"
-                        tabIndex={searching ? -1 : 0}
-                        {...(searching
-                          ? { 'aria-label': labels.model }
-                          : {
-                              'aria-labelledby': `${id}-label`,
-                              'aria-activedescendant': activeDrawn ? optionId(active) : undefined,
-                            })}
-                        aria-disabled={disabled || undefined}
-                        data-pointing={pointing || undefined}
-                        onKeyDown={searching ? undefined : onListKey}
-                        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-                        onFocus={(event) => {
-                          if (!searching)
-                            setKeyboard(event.currentTarget.matches(':focus-visible'));
-                        }}
-                        onBlur={() => {
-                          if (!searching) setKeyboard(false);
-                        }}
-                        onPointerLeave={() => {
-                          setPointing(false);
-                          if (!q) setActive(selectedIndex);
-                        }}
                         className={cn(
-                          'relative max-h-80 overflow-y-auto overscroll-contain outline-none',
-                          pinned && 'min-h-[min(5rem,25dvh)]',
-                          shape.item,
+                          'min-w-0 p-1',
+                          browse && 'flex min-h-28 flex-1 flex-col',
+                          !browse && pinned && 'flex min-h-0 flex-col',
                         )}
                       >
-                        <div className="relative" style={{ height: total }}>
-                          {box && (
-                            <motion.div
-                              aria-hidden
-                              className={cn(
-                                'pointer-events-none absolute inset-x-0 top-0 bg-hover',
-                                shape.bg,
-                              )}
-                              style={{ height: box.height }}
-                              initial={false}
-                              animate={{ y: box.top, opacity: showHighlight ? 1 : 0 }}
-                              transition={spring.moderate}
-                            />
-                          )}
-                          {drawn}
-                        </div>
-                        {models.length === 0 && (
-                          <p className={cn(size.type.caption, 'px-2 py-2 text-muted-foreground')}>
-                            {labels.empty}
-                          </p>
-                        )}
-                        {models.length > 0 && rows.length === 0 && search ? (
-                          <p
+                        {searching && search ? (
+                          <div
                             className={cn(
-                              size.type.caption,
-                              'px-2 py-2 text-muted-foreground [overflow-wrap:anywhere]',
+                              'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border/60',
+                              size.control,
+                              size.gap,
+                              size.variant === 'compact' ? 'px-2.5' : 'px-3',
                             )}
                           >
-                            {search.noMatch(query.trim())}
-                          </p>
-                        ) : null}
-                      </div>
-                      {reasoning !== undefined ? (
-                        reasoning ? (
+                            <SearchIcon
+                              size={size.icon}
+                              strokeWidth={1.5}
+                              aria-hidden
+                              className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
+                            />
+                            <input
+                              ref={searchRef}
+                              type="text"
+                              role="combobox"
+                              aria-expanded
+                              aria-controls={`${id}-list`}
+                              aria-autocomplete="list"
+                              aria-activedescendant={activeDrawn ? optionId(active) : undefined}
+                              aria-label={search.label}
+                              placeholder={search.placeholder ?? search.label}
+                              autoComplete="off"
+                              autoCorrect="off"
+                              spellCheck={false}
+                              disabled={disabled}
+                              value={query}
+                              onChange={(event) => changeQuery(event.target.value)}
+                              onKeyDown={onListKey}
+                              onFocus={() => setKeyboard(true)}
+                              onBlur={() => setKeyboard(false)}
+                              // rounded-none: a :focus-visible radius would clip the caret.
+                              className={cn(
+                                'min-w-0 flex-1 rounded-none bg-transparent text-foreground placeholder:text-muted-foreground outline-none font-[inherit] disabled:opacity-50',
+                                size.field,
+                                size.variant === 'compact' ? 'leading-5' : 'leading-6',
+                              )}
+                            />
+                            {!reasoning && favorite}
+                          </div>
+                        ) : (
+                          <div
+                            className={cn(
+                              'flex h-7 items-center justify-between gap-3 px-2 pt-1 text-muted-foreground',
+                              size.type.caption,
+                            )}
+                          >
+                            <span id={`${id}-label`}>{labels.model}</span>
+                            {showHints && (
+                              <span className="grid grid-cols-[repeat(3,40px)] gap-2" aria-hidden>
+                                {['Speed', 'Quality', 'Cost'].map((c) => (
+                                  <span key={c} className="flex justify-center whitespace-nowrap">
+                                    {c}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div
+                          ref={listRef}
+                          id={`${id}-list`}
+                          role="listbox"
+                          tabIndex={searching ? -1 : 0}
+                          {...(searching
+                            ? { 'aria-label': labels.model }
+                            : {
+                                'aria-labelledby': `${id}-label`,
+                                'aria-activedescendant': activeDrawn ? optionId(active) : undefined,
+                              })}
+                          aria-disabled={disabled || undefined}
+                          data-pointing={pointing || undefined}
+                          onKeyDown={searching ? undefined : onListKey}
+                          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+                          onFocus={(event) => {
+                            if (!searching)
+                              setKeyboard(event.currentTarget.matches(':focus-visible'));
+                          }}
+                          onBlur={() => {
+                            if (!searching) setKeyboard(false);
+                          }}
+                          onPointerLeave={() => {
+                            setPointing(false);
+                            if (!q && rowOf.has(selectedIndex)) setActive(selectedIndex);
+                          }}
+                          className={cn(
+                            'relative max-h-80 overflow-y-auto overscroll-contain outline-none',
+                            browse && 'min-h-16 max-h-[28dvh] sm:max-h-none sm:flex-1',
+                            !browse && pinned && 'min-h-[min(5rem,25dvh)]',
+                            shape.item,
+                          )}
+                        >
+                          <div className="relative" style={{ height: total }}>
+                            {box && (
+                              <motion.div
+                                aria-hidden
+                                className={cn(
+                                  'pointer-events-none absolute inset-x-0 top-0 bg-hover',
+                                  shape.bg,
+                                )}
+                                style={{ height: box.height }}
+                                initial={false}
+                                animate={{ y: box.top, opacity: showHighlight ? 1 : 0 }}
+                                transition={spring.moderate}
+                              />
+                            )}
+                            {drawn}
+                          </div>
+                          {models.length === 0 && (
+                            <p className={cn(size.type.caption, 'px-2 py-2 text-muted-foreground')}>
+                              {labels.empty}
+                            </p>
+                          )}
+                          {models.length > 0 && rows.length === 0 && search ? (
+                            <p
+                              className={cn(
+                                size.type.caption,
+                                'px-2 py-2 text-muted-foreground [overflow-wrap:anywhere]',
+                              )}
+                            >
+                              {catalog && scope === 'favorites' && !favorites.length
+                                ? models.some((model) => !model.disabled)
+                                  ? catalog.noFavorites
+                                  : catalog.noEligible
+                                : search.noMatch(query.trim())}
+                            </p>
+                          ) : null}
+                        </div>
+                        {reasoning === undefined && (
                           <div className="mt-1 grid shrink-0 border-t border-border pt-1">
                             <div className="flex items-center gap-2.5 pl-2">
                               <Brain
@@ -1097,166 +1367,73 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                                 strokeWidth={1.5}
                                 aria-hidden
                               />
-                              <span className={cn('min-w-0 flex-1', size.type.body)}>
-                                {reasoning.label}
-                              </span>
-                              <div className="min-w-0 max-w-[65%]">
-                                <Select
-                                  size="compact"
-                                  value={String(
-                                    reasoning.options.findIndex(
-                                      (option) => option.value === reasoning.value,
-                                    ),
-                                  )}
-                                  onValueChange={(index) => {
-                                    const option = reasoning.options[Number(index)];
-                                    if (!disabled && option && !option.disabled)
-                                      reasoning.onValueChange(option.value);
-                                  }}
-                                  disabled={disabled}
-                                  items={reasoning.options.map((option, index) => ({
-                                    value: String(index),
-                                    label: option.shortLabel ?? option.label,
-                                  }))}
-                                >
-                                  <SelectTrigger
-                                    aria-label={reasoning.ariaLabel}
-                                    variant="borderless"
-                                    className="min-w-0 max-w-full"
-                                  />
-                                  <SelectContent align="end">
-                                    {reasoning.options.map((option, index) => (
-                                      <SelectItem
-                                        key={option.value}
-                                        index={index}
-                                        value={String(index)}
-                                        disabled={option.disabled}
-                                      >
-                                        {option.label}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                            </div>
-                            <Fold open={Boolean(reasoning.effort)}>
-                              {reasoning.effort ? (
-                                <div
-                                  className={cn(
-                                    'flex items-center gap-2.5 pt-0.5 pr-2 pb-1.5',
-                                    reasoning.effort.options.length > 5 ? 'pl-2' : 'pl-[38px]',
-                                  )}
-                                >
-                                  <span
-                                    className={cn(
-                                      'shrink-0 text-muted-foreground',
-                                      size.type.body,
-                                      reasoning.effort.options.length > 5 && 'sr-only',
-                                    )}
-                                  >
-                                    {reasoning.effort.label}
-                                  </span>
-                                  <Tabs
-                                    ref={revealEffort}
-                                    value={reasoning.effort.value}
-                                    onValueChange={(next) => {
-                                      const option = reasoning.effort?.options.find(
-                                        (item) => item.value === next,
-                                      );
-                                      if (!disabled && option && !option.disabled)
-                                        reasoning.onValueChange(next);
-                                    }}
-                                    size="compact"
-                                    className="min-w-0 overflow-x-auto"
-                                  >
-                                    {/* The inset track needs full foreground for its compact labels. */}
-                                    <TabsList
-                                      aria-label={reasoning.effort.label}
-                                      className="w-max [--muted-foreground:var(--foreground)]"
-                                    >
-                                      {reasoning.effort.options.map((option) => (
-                                        <TabItem
-                                          key={option.value}
-                                          value={option.value}
-                                          label={option.label}
-                                          disabled={disabled || option.disabled}
-                                        />
-                                      ))}
-                                    </TabsList>
-                                  </Tabs>
-                                </div>
-                              ) : null}
-                            </Fold>
-                          </div>
-                        ) : null
-                      ) : (
-                        <div className="mt-1 grid shrink-0 border-t border-border pt-1">
-                          <div className="flex items-center gap-2.5 pl-2">
-                            <Brain
-                              className="size-4 shrink-0 text-muted-foreground"
-                              strokeWidth={1.5}
-                              aria-hidden
-                            />
-                            <Switch
-                              label="Extended thinking"
-                              checked={thinking}
-                              onToggle={() => setThinking(!thinking)}
-                              size="compact"
-                              className="min-w-0 flex-1 flex-row-reverse justify-between pl-0"
-                            />
-                          </div>
-                          <Fold open={thinking}>
-                            <div className="flex items-center gap-2.5 pt-0.5 pr-2 pb-1.5 pl-[38px]">
-                              <span
-                                id={`${id}-effort`}
-                                className={cn(
-                                  'min-w-0 flex-1 text-muted-foreground',
-                                  size.type.body,
-                                )}
-                              >
-                                Effort
-                              </span>
-                              <Tabs
-                                value={effort}
-                                onValueChange={(v) => setEffort(v as ModelEffort)}
+                              <Switch
+                                label="Extended thinking"
+                                checked={thinking}
+                                onToggle={() => setThinking(!thinking)}
                                 size="compact"
-                                aria-labelledby={`${id}-effort`}
-                              >
-                                <TabsList>
-                                  {EFFORTS.map((e) => (
-                                    <TabItem key={e.value} value={e.value} label={e.label} />
-                                  ))}
-                                </TabsList>
-                              </Tabs>
+                                className="min-w-0 flex-1 flex-row-reverse justify-between pl-0"
+                              />
                             </div>
-                          </Fold>
-                          <div className="flex items-center gap-2.5 pl-2">
-                            <Globe
-                              className="size-4 shrink-0 text-muted-foreground"
-                              strokeWidth={1.5}
-                              aria-hidden
-                            />
-                            <Switch
-                              label="Web search"
-                              checked={web}
-                              onToggle={() => setWeb(!web)}
-                              size="compact"
-                              className="min-w-0 flex-1 flex-row-reverse justify-between pl-0"
-                            />
+                            <Fold open={thinking}>
+                              <div className="flex items-center gap-2.5 pt-0.5 pr-2 pb-1.5 pl-[38px]">
+                                <span
+                                  id={`${id}-effort`}
+                                  className={cn(
+                                    'min-w-0 flex-1 text-muted-foreground',
+                                    size.type.body,
+                                  )}
+                                >
+                                  Effort
+                                </span>
+                                <Tabs
+                                  value={effort}
+                                  onValueChange={(v) => setEffort(v as ModelEffort)}
+                                  size="compact"
+                                  aria-labelledby={`${id}-effort`}
+                                >
+                                  <TabsList>
+                                    {EFFORTS.map((e) => (
+                                      <TabItem key={e.value} value={e.value} label={e.label} />
+                                    ))}
+                                  </TabsList>
+                                </Tabs>
+                              </div>
+                            </Fold>
+                            <div className="flex items-center gap-2.5 pl-2">
+                              <Globe
+                                className="size-4 shrink-0 text-muted-foreground"
+                                strokeWidth={1.5}
+                                aria-hidden
+                              />
+                              <Switch
+                                label="Web search"
+                                checked={web}
+                                onToggle={() => setWeb(!web)}
+                                size="compact"
+                                className="min-w-0 flex-1 flex-row-reverse justify-between pl-0"
+                              />
+                            </div>
                           </div>
-                        </div>
+                        )}
+                      </div>
+
+                      {reasoning && (
+                        <ReasoningPanel
+                          reasoning={reasoning}
+                          disabled={disabled}
+                          name={current?.name}
+                          favorite={favorite}
+                        />
                       )}
                     </div>
-
-                    {pinned ? (
-                      <div
-                        className={cn(
-                          'shrink-0 border-t border-border px-3 py-2 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]',
-                          size.type.caption,
-                        )}
-                      >
-                        {notice}
-                      </div>
+                    {pinned && notice ? (
+                      <ScopeNotice
+                        key={String(open) + subject?.id}
+                        description={subject?.source?.label ?? subject?.name}
+                        notice={notice}
+                        catalog={catalog}
+                      />
                     ) : null}
                     {footer && (!notice || preview) ? (
                       <div
@@ -1309,7 +1486,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                               size.type.caption,
                             )}
                           >
-                            {notice}
+                            {catalog?.warning ?? notice}
                           </Elevated>
                         </TooltipPrimitive.Popup>
                       </TooltipPrimitive.Positioner>

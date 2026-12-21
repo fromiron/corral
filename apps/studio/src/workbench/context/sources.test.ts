@@ -316,7 +316,8 @@ it('a pinned conversation is stale once another of its turns ends, even at the s
   const run = (runId: string, status: string, startedAt: string) => ({
     runId,
     status,
-    corralId: 'corral',
+    requestId: runId,
+    round: 1,
     projectId: 'project',
     sessionId: 'session_b',
     startedAt,

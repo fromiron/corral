@@ -1,9 +1,4 @@
-import {
-  type CorralSummary,
-  DEFAULT_PROJECT_ID,
-  type ProjectSummary,
-  type RunSummary,
-} from '@corral/core';
+import { DEFAULT_PROJECT_ID, type ProjectSummary, type RunSummary } from '@corral/core';
 import { useSyncExternalStore } from 'react';
 
 // The project Studio is working in. Pages that know theirs (a project, a Corral, a
@@ -73,19 +68,13 @@ export function libraryProject(
   );
 }
 
-/**
- * A run's project: as recorded at start; else (in-browser runs) its session's, then its
- * Corral's; else the default project.
- */
 export function projectOfRun(
   run: RunSummary,
-  corrals: CorralSummary[],
   sessionProjects: ReadonlyMap<string, string> = new Map(),
 ): string {
   return (
     run.projectId ??
     (run.sessionId ? sessionProjects.get(run.sessionId) : undefined) ??
-    corrals.find((c) => c.corralId === run.corralId)?.projectId ??
     DEFAULT_PROJECT_ID
   );
 }

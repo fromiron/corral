@@ -1,16 +1,11 @@
 import { ApiError, type FileChangeView } from '@corral/client';
-import type { CorralSummary, WorkSession } from '@corral/core';
+import type { WorkSession } from '@corral/core';
 import {
   Button,
   Menu,
   MenuItem,
   MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
@@ -27,7 +22,6 @@ import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
 import { useRegenerateTitle } from '../conversationToolsData.ts';
-import { type CrewSelection, savedCrew, useCrewSelection } from '../crewSelection.ts';
 import { forgetDeletedTree } from '../fileTreeState.ts';
 import { type LivePreviews, shownCandidates, useCandidateOwner } from '../livePreviews.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
@@ -69,15 +63,12 @@ function focusOrigin(): HTMLElement | null {
 export function SessionActions({
   session,
   liveRunId = null,
-  corrals,
-  team,
   changes,
   panel,
   onPanel,
   panelToggle,
   dockToggle,
   traceToggle = null,
-  onEditTeam,
   canOpenSubSession = false,
   activeCopy = null,
   previews = null,
@@ -87,9 +78,6 @@ export function SessionActions({
   previews?: Pick<LivePreviews, 'leases' | 'candidates' | 'openCandidate'> | null;
   canOpenSubSession?: boolean;
   activeCopy?: CopyIdentity | null;
-  corrals: CorralSummary[];
-  team: CorralSummary | null;
-  onEditTeam: (corralId: string) => void;
   changes: FileChangeView[] | null;
   panel: SessionPanel | undefined;
   onPanel: (panel: SessionPanel | undefined) => void;
@@ -117,7 +105,6 @@ export function SessionActions({
 }) {
   useShortcutBindings();
   const t = useTranslations('Sessions');
-  const tc = useTranslations('Composer');
   const tw = useTranslations('Workbench');
   const td = useTranslations('Desktop');
   const tTriage = useTranslations('SessionTriage');
@@ -126,7 +113,6 @@ export function SessionActions({
   const router = useRouter();
   const navigate = useNavigate();
   const [localError, setError] = useState<string | null>(null);
-  const { selection, chooseCrew } = useCrewSelection(session);
   const { archiving, setArchived, refusedSessionId } = useSessionArchive(setError, () =>
     JSON.stringify([session.sessionId, liveRunId, session.archivedAt]),
   );
@@ -139,7 +125,7 @@ export function SessionActions({
   const modelLabel = useTranslations('RunStatus');
   const copyLabel = useTranslations('MessageBody');
   const shell = useTranslations('Shell');
-  const selectedProfile = session.auto?.modelProfile;
+  const selectedProfile = session.choice?.modelProfile;
   const hasModel =
     live &&
     profiles?.some(
@@ -310,7 +296,6 @@ export function SessionActions({
   const panelGroup = tcmd('groups.panel');
   const sessionGroup = tcmd('groups.session');
   const tpanel = useTranslations('SessionPanel');
-  const tplan = useTranslations('PlanPanel');
   const tterm = useTranslations('Terminals');
   const tpreview = useTranslations('Preview');
   const candidateOwner = useCandidateOwner();
@@ -378,7 +363,7 @@ export function SessionActions({
       (entry): AppCommand => ({
         id: `panel:${entry.view}`,
         title: tcmd('openPanel', {
-          panel: entry.view === 'plan' ? tplan('heading') : tdock(entry.view),
+          panel: tdock(entry.view),
         }),
         group: panelGroup,
         keywords: [...entry.aliases, entry.slash],
@@ -481,7 +466,6 @@ export function SessionActions({
   ]);
   const changeCount = changes?.length ?? 0;
   return (
-    // The selected team is read from the composer's chip and this menu's team line, not the bar.
     <TopbarActions>
       <OpenInEditorControl sessionId={session.sessionId} copy={activeCopy} />
       <span role="status" className="sr-only">
@@ -606,62 +590,6 @@ export function SessionActions({
           <MenuItem onClick={() => void copy('link')}>{t('titleActions.copyLink')}</MenuItem>
           <MenuItem onClick={() => void copy('id')}>{t('titleActions.copyId')}</MenuItem>
           <MenuItem onClick={editCriteria}>{t('criteria.label')}</MenuItem>
-          <MenuSub>
-            <MenuSubTrigger>
-              {t('chooseTeam')}
-              <span className="ml-auto max-w-40 truncate pl-3 text-caption text-muted-foreground">
-                {team
-                  ? `${team.name} · r${team.definitionRevision}`
-                  : session.corralId
-                    ? t('selectedTeamUnavailable')
-                    : tc(selection === 'auto' ? 'teamAuto' : 'teamNone')}
-              </span>
-            </MenuSubTrigger>
-            <MenuSubPopup>
-              <MenuRadioGroup
-                value={selection}
-                onValueChange={(value) => {
-                  setError(null);
-                  void chooseCrew(value as CrewSelection).catch((failure: Error) =>
-                    setError(t('failed', { message: failure.message })),
-                  );
-                }}
-              >
-                <MenuRadioItem value="none" closeOnClick>
-                  {tc('teamNone')}
-                </MenuRadioItem>
-                <MenuRadioItem value="auto" closeOnClick>
-                  {tc('teamAuto')}
-                </MenuRadioItem>
-                {session.corralId && !team ? (
-                  <MenuRadioItem value={selection} disabled>
-                    {t('selectedTeamUnavailable')}
-                  </MenuRadioItem>
-                ) : null}
-                {corrals.map((c) => (
-                  <MenuRadioItem key={c.corralId} value={savedCrew(c.corralId)} closeOnClick>
-                    {`${c.name} · r${c.definitionRevision}`}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuSubPopup>
-          </MenuSub>
-          {team ? (
-            <>
-              <MenuItem onClick={() => onEditTeam(team.corralId)}>{t('editTeam')}</MenuItem>
-              <MenuItem
-                onClick={() =>
-                  void navigate({
-                    to: '/corrals/$corralId/edit',
-                    params: { corralId: team.corralId },
-                    search: { fromSession: session.sessionId },
-                  })
-                }
-              >
-                {t('editFullTeam')}
-              </MenuItem>
-            </>
-          ) : null}
           <MenuSeparator />
           <MenuItem
             disabled={!canOpenSubSession || openingSub}

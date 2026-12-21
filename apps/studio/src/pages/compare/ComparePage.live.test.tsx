@@ -2,7 +2,7 @@
 import { ApiError } from '@corral/client';
 import type { RunEvent } from '@corral/contracts';
 import type { TransportHandlers } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -69,7 +69,8 @@ function service() {
     runId: id,
     sessionId: `s-${id}`,
     projectId: 'p',
-    corralId: 'team',
+    requestId: 'req_one',
+    round: 1,
     startedAt: '2026-10-30T01:00:00Z',
     status: id === 'second' && phase === 'live' ? ('running' as const) : ('succeeded' as const),
   });
@@ -79,7 +80,7 @@ function service() {
       ...summary(id),
       output:
         id === 'first' || (phase !== 'live' && phase !== 'no-result')
-          ? { nodeId: 'text', artifactVersionIds: [id] }
+          ? { artifactVersionIds: [id] }
           : null,
     }),
   }));
@@ -111,13 +112,13 @@ function service() {
     });
   });
   const getSession = vi.fn(async (_id: string): Promise<null> => null);
-  const getDefinition = vi.fn(async () => linearCorral(['writer']));
+  const getRunSnapshot = vi.fn(async () => runSnapshot());
   fixture.services = {
     transport: {
       getSnapshot,
       subscribe,
       listRuns: async () => ['first', 'second'].map(summary),
-      getRunDefinition: getDefinition,
+      getRunSnapshot,
       getArtifactText: async (id: string) => (id === 'first' ? 'Earlier answer' : 'New answer'),
     },
     repository: { getSession },
@@ -130,7 +131,7 @@ function service() {
     bundle,
     getSession,
     getSnapshot,
-    getDefinition,
+    getRunSnapshot,
     subscribe,
     close,
     set(value: Phase) {
@@ -272,7 +273,7 @@ it('keeps a known file and verdict through a failed evidence refresh and retries
   expect(page.textContent).not.toContain('Showing the last reading');
 });
 
-it('does not label a confirmed missing snapshot as stale, even with a cached definition', async () => {
+it('does not label a confirmed missing snapshot as stale, even with a cached snapshot', async () => {
   const s = service();
   const page = await render();
   await s.disconnect();
@@ -328,7 +329,7 @@ it('honors explicit access denial while checking a failed snapshot for absence',
   const page = await render();
   await s.disconnect();
   s.getSnapshot.mockRejectedValueOnce(new Error('Snapshot service unavailable'));
-  s.getDefinition.mockRejectedValueOnce(new ApiError(403, 'UNKNOWN', 'Access denied'));
+  s.getRunSnapshot.mockRejectedValueOnce(new ApiError(403, 'UNKNOWN', 'Access denied'));
   await advance(CHECK_TURN_MS);
   expect(page.querySelector('[data-attempt="second"]')).toBeNull();
   expect(page.textContent).not.toContain('Showing the last reading');

@@ -83,18 +83,22 @@ it('stays quiet while a run that waits for an approval is paused and resumed', a
     expect((await render('current', waits(status))).textContent).toBe('');
 });
 
-it('says nothing when only the detail moved, and the state alone when it changes', async () => {
+it('announces a change into waiting once even if the reason for waiting changes', async () => {
   const render = await mount();
   await render('current', 'running');
-  const looped = runPresence({ status: 'succeeded' }, [], [], ['cap_reached']);
-  expect(looped.detail).toBe('round_limit');
-  expect((await render('current', looped)).textContent).toBe('Run status: Completed');
-  const again = runPresence({ status: 'succeeded' }, [], [], ['stalled']);
-  const region = await render('current', again);
-  expect(region.textContent).toBe('Run status: Completed');
-  // A state seen again after another is announced again.
-  await render('current', 'running');
-  expect((await render('current', looped)).textContent).toBe('Run status: Completed');
+  const approving = runPresence({ status: 'awaiting_user' }, [{ status: 'waiting_approval' }], []);
+  const continuing = runPresence({ status: 'awaiting_user' }, [], []);
+  expect(approving.need).toBe('approval');
+  expect(continuing.need).toBe('continue');
+  const region = await render('current', approving);
+  const text = region.textContent;
+  expect(text).toBeTruthy();
+  const changes = vi.fn();
+  const observer = new MutationObserver(changes);
+  observer.observe(region, { childList: true, subtree: true, characterData: true });
+  await render('current', continuing);
+  expect(changes).not.toHaveBeenCalled();
+  observer.disconnect();
 });
 
 it('announces nothing when the same state is shown again', async () => {

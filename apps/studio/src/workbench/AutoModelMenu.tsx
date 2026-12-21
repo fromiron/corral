@@ -1,7 +1,7 @@
 import {
-  type AutoModelChoice,
   type ExternalAgentView,
   inheritsProviderReasoning,
+  type ModelChoice,
 } from '@corral/contracts';
 
 import {
@@ -15,15 +15,35 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { Gauge } from '@corral/react/icons';
+import { useRef } from 'react';
 import { useTranslations } from 'use-intl';
-import { reasoningFrom, reasoningValue } from './autoChoice.ts';
+import { useStore } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+import { remembered } from '../pages/Workbench.tsx';
 import {
   externalModelOptionId,
   useAgentReasoning,
   useExternalModelOptions,
 } from './externalModelOptions.ts';
+import { reasoningFrom, reasoningValue } from './modelChoice.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
+
+const favoriteKey = 'corral:model-favorites:v1';
+const stored = remembered<unknown>(favoriteKey, []);
+const favorites = createStore<string[]>(() =>
+  Array.isArray(stored)
+    ? [...new Set(stored.filter((id): id is string => typeof id === 'string'))]
+    : [],
+);
+function toggleFavorite(id: string) {
+  const current = favorites.getState();
+  const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+  favorites.setState(next, true);
+  try {
+    localStorage.setItem(favoriteKey, JSON.stringify(next));
+  } catch {}
+}
 
 export function AutoModelMenu({
   value,
@@ -38,7 +58,7 @@ export function AutoModelMenu({
   onChange,
   missingName,
 }: {
-  value: AutoModelChoice;
+  value: ModelChoice;
   profiles: ProfileInfo[];
   agents?: ExternalAgentView[];
   showReasoning: boolean;
@@ -47,7 +67,7 @@ export function AutoModelMenu({
   field?: { kind: 'meeting' | 'compare'; label: string };
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChange: (value: AutoModelChoice) => void;
+  onChange: (value: ModelChoice) => void;
   /** What a profile no longer listed is called; by default its id. */
   missingName?: string;
 }) {
@@ -55,10 +75,21 @@ export function AutoModelMenu({
     tq = useTranslations('Reasoning'),
     tc = useTranslations('Composer'),
     tn = useTranslations('Connections'),
-    te = useTranslations('ExternalAgents'),
-    ti = useTranslations('Inspector');
+    te = useTranslations('ExternalAgents');
   const { showLimits } = useSettingsNavigation();
   const usage = useTranslations('WorkspaceUsage');
+  const saved = useRef(new Map<string, ModelChoice>());
+  const catalog = {
+    favorites: useStore(favorites),
+    toggleFavorite,
+    all: tc('modelPicker.all'),
+    starred: tc('modelPicker.favorites'),
+    noFavorites: tc('modelPicker.noFavorites'),
+    noEligible: tc('modelPicker.noEligible'),
+    warning: te('warning'),
+    scope: te('executionScope'),
+    favorite: (name: string) => tc('modelPicker.favorite', { name }),
+  };
   const chosen = value.externalAgent;
   const { options: externals, agentDetails } = useExternalModelOptions(
     agents ?? [],
@@ -111,9 +142,7 @@ export function AutoModelMenu({
       disabled: true,
     });
   const options: ModelPickerChoice[] = [
-    ...(inheritsDefault
-      ? []
-      : [{ value: '', label: tq('legacy'), shortLabel: tc('modelPicker.policyDefault') }]),
+    ...(inheritsDefault ? [] : [{ value: '', label: tq('legacy') }]),
     {
       value: 'provider_default',
       label: tq('provider_default'),
@@ -141,7 +170,7 @@ export function AutoModelMenu({
         ? te('unavailable')
         : chosen.config
           ? te('modelUnavailable')
-          : ti('agentDefault'),
+          : te('agentDefault'),
       group: te('defaultGroup'),
       disabled: true,
     });
@@ -172,29 +201,34 @@ export function AutoModelMenu({
             const reasoning = reasoningFrom(next);
             onChange({ modelProfile: value.modelProfile, ...(reasoning ? { reasoning } : {}) });
           },
-          ...(value.reasoning?.mode === 'fixed'
-            ? {
-                effort: {
-                  label: tc('modelPicker.effort'),
-                  value: value.reasoning.level,
-                  options: levels,
-                },
-              }
-            : {}),
+          ...(fixedLevel ? { effort } : {}),
         };
   const pick = (id: string) => {
     if (disabled || id === (chosenId ?? value.modelProfile)) return;
+    const identity = (key: string) => {
+      const item = profiles.find((p) => p.profileId === key);
+      return JSON.stringify([key, item?.provider, item?.modelId]);
+    };
+    if (showReasoning) saved.current.set(identity(chosenId ?? value.modelProfile), value);
+    const previous = showReasoning ? saved.current.get(identity(id)) : undefined;
     const external = externals.find((item) => item.option.id === id);
     if (external) {
+      const config = external.choice.config;
+      const prior = previous?.externalAgent?.config;
+      const restore = config && prior?.reasoning && prior.model.configId === config.model.configId;
       onChange({
         modelProfile: field?.kind === 'meeting' ? external.choice.agentId : value.modelProfile,
-        externalAgent: external.choice,
+        externalAgent: restore
+          ? { ...external.choice, config: { ...config, reasoning: prior.reasoning } }
+          : external.choice,
       });
     } else {
-      onChange({
-        modelProfile: id,
-        ...(!field && !chosen && value.reasoning ? { reasoning: value.reasoning } : {}),
-      });
+      const reasoning = previous
+        ? previous.reasoning
+        : !field && !chosen
+          ? value.reasoning
+          : undefined;
+      onChange({ modelProfile: id, ...(reasoning ? { reasoning } : {}) });
     }
   };
   if (field)
@@ -206,6 +240,7 @@ export function AutoModelMenu({
         onOpenChange={onOpenChange}
         value={chosenId ?? value.modelProfile}
         options={models}
+        catalog={catalog}
         disabled={disabled}
         onValueChange={pick}
         reasoning={reasoningControl}
@@ -214,6 +249,7 @@ export function AutoModelMenu({
   const picker = (
     <ModelPicker
       models={models}
+      catalog={catalog}
       value={chosenId ?? value.modelProfile}
       onValueChange={pick}
       open={open}

@@ -1,16 +1,18 @@
 import { type AgentHost, type AgentStartInput, canonicalJson } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
+  DEFAULT_GATES,
   exportRunArchive,
   InMemoryRunStore,
   InProcessTransport,
   openRunArchive,
   waitForProjection,
 } from '../src/index.ts';
+import { finishReply } from './request-fixtures.ts';
 
 const hash = (value: unknown) => bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
 
@@ -37,13 +39,9 @@ it('names the source worker when a live request ended without a confirmed settle
     },
   };
   const coordinator = new Coordinator(dependencies);
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'original',
-    sessionId: 'source',
-    mode: 'live',
-    definition: linearCorral(['worker']),
-  });
+  const { runId } = coordinator.startRun(
+    runRequest({ commandId: 'original', sessionId: 'source', mode: 'live' }),
+  );
   await waitForProjection(
     new InProcessTransport(coordinator),
     runId!,
@@ -72,6 +70,7 @@ it('refuses retired message checkpoints while original-request reruns remain exp
     finished = new Gate(),
     branchStarted = new Gate();
   let agentStarts = 0;
+  let captured: ReturnType<Coordinator['branchPreview']> | undefined;
   let host!: AgentHost, branchInput!: AgentStartInput;
   const coordinator = new Coordinator({
     clock,
@@ -79,6 +78,33 @@ it('refuses retired message checkpoints while original-request reruns remain exp
     ids: new SequentialIdFactory(),
     store,
     runtimeRecovery: { confirm: async () => {} },
+    admission: {
+      gates: {
+        'tool.execute': [
+          ...DEFAULT_GATES['tool.execute'],
+          {
+            id: 'refuse_publication',
+            version: 1,
+            check: ({ proposal }) =>
+              proposal.name === 'submit_result'
+                ? { kind: 'refuse', code: 'CAPABILITY_DENIED', message: 'Publication blocked' }
+                : { kind: 'allow' },
+          },
+        ],
+      },
+      observers: [
+        {
+          id: 'branch_preview',
+          version: 1,
+          on: 'tool.finished',
+          handle: ({ projection }, { runId }) => {
+            const [artifactVersionId] = Object.keys(projection.artifacts);
+            if (artifactVersionId && !captured)
+              captured = coordinator.branchPreview({ sourceRunId: runId, artifactVersionId });
+          },
+        },
+      ],
+    },
     models: {
       resolve: (profile) => ({
         ok: true,
@@ -88,14 +114,14 @@ it('refuses retired message checkpoints while original-request reruns remain exp
     agents: {
       start: async (input, h) => {
         agentStarts++;
-        if (input.runId === 'run_0001') {
+        if (agentStarts === 1) {
           host = h;
           started.open();
           return {
             cancel: async () => finished.open(),
             waitForSettlement: async () => {
               await finished.wait();
-              return { outcome: 'failed' };
+              return finishReply(host, 'Selected result.');
             },
           };
         }
@@ -105,15 +131,19 @@ it('refuses retired message checkpoints while original-request reruns remain exp
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedCollaborationTools.push('read_artifact');
-  const source = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'source_branch',
-    definition,
-    mode: 'live',
-    sessionId: 'session_source',
-  });
+  const meetingHandoff = {
+    sourceSessionId: 'meeting',
+    targetSessionId: 'session_source',
+    commandId: 'handoff',
+    decisionVersionId: 'decision',
+    criteriaItemMap: [{ position: 1, itemId: 'criterion' }],
+  };
+  const source = coordinator.startRun(
+    runRequest({ commandId: 'source_branch', mode: 'live', sessionId: 'session_source' }),
+    undefined,
+    { meetingHandoff },
+  );
+  expect(source.receipt.status).toBe('applied');
   await started.wait();
   const context = {
     messages: [{ role: 'user', content: 'Before the selected message.', timestamp: 1 }],
@@ -125,35 +155,16 @@ it('refuses retired message checkpoints while original-request reruns remain exp
     context,
     contextHash: hash(context),
   });
-  const first = await host.invokeTool({
-    name: 'write_artifact',
-    args: { text: 'Selected result.' },
-  });
-  expect(first.ok).toBe(true);
-  if (!first.ok) throw new Error('write failed');
-  const later = {
-    messages: [{ role: 'user', content: 'FUTURE SECRET IN ANOTHER BRANCH', timestamp: 2 }],
-  };
-  await host.checkpointContext!({
-    version: 1,
-    piVersion: '1.3.0',
-    runtime: 'pi-core',
-    context: later,
-    contextHash: hash(later),
-  });
-  await host.invokeTool({ name: 'write_artifact', args: { text: 'FUTURE OUTPUT' } });
-  const point = {
-    sourceRunId: source.runId!,
-    artifactVersionId: String(first.result.artifactVersionId),
-  };
-  const preview = coordinator.branchPreview(point);
-  expect(preview.checkpointId).toBe(checkpoint!.checkpointId);
   finished.open();
   await waitForProjection(
     new InProcessTransport(coordinator),
     source.runId!,
     (projection) => projection.status === 'failed',
   );
+  const preview = captured;
+  if (!preview?.artifactVersionId) throw new Error('The checkpoint preview was never available');
+  const point = { sourceRunId: source.runId!, artifactVersionId: preview.artifactVersionId };
+  expect(preview.checkpointId).toBe(checkpoint!.checkpointId);
   expect(store.getArtifactText(source.runId!, point.artifactVersionId)).toBeNull();
   expect(store.getArtifactText(source.runId!, checkpoint!.contextRef)).toBeNull();
   expect(
@@ -198,14 +209,15 @@ it('refuses retired message checkpoints while original-request reruns remain exp
   const initialBranch = await coordinator.branchRun(initialRequest, prepare);
   expect(initialBranch.runId).not.toBeNull();
   await branchStarted.wait();
+  expect(coordinator.getRunSnapshot(initialBranch.runId!)?.meetingHandoff).toEqual(meetingHandoff);
   expect(branchInput.resumeContext).toBeUndefined();
-  expect(JSON.stringify(branchInput)).not.toContain('FUTURE');
+  expect(JSON.stringify(branchInput)).not.toContain('Selected result.');
   expect(JSON.stringify(branchInput)).not.toContain('Before the selected message.');
   expect(await coordinator.branchRun(initialRequest, prepare)).toEqual(initialBranch);
   expect(prepare).toHaveBeenCalledTimes(1);
   expect(agentStarts).toBe(2);
-  expect(coordinator.getRunSnapshot(initialBranch.runId!)?.definition.input.brief).toBe(
-    linearCorral(['writer']).input.brief,
+  expect(coordinator.getRunSnapshot(initialBranch.runId!)?.input.brief).toBe(
+    runRequest().input.brief,
   );
   expect(
     coordinator.getRunSnapshot(initialBranch.runId!)?.branchedFrom?.artifactVersionId,

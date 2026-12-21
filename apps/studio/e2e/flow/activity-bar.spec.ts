@@ -1,28 +1,20 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
-import { templateForWorkspace } from '../../src/demo/templates.ts';
 import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
-  askBeforeTools,
-  closePanel,
-  closeSettings,
   earlierRequests,
   newConversation,
   openActivity,
-  openFolderSettings,
-  openPanelTab,
   requestBox,
   runGoing,
 } from '../workbench.ts';
+import { commandSession } from './command-session.ts';
 import {
   countVisibleLabels,
   createProbe,
@@ -35,7 +27,7 @@ import {
 // The composer's activity bar (docs/specs/features/composer-flow.md "활동 바"), in the scenes of
 // docs/guides/testing.md "흐름 장면": (①) one height with and without a run, in both themes, the
 // fixed areas within their bound and nothing on screen moving as a run starts and ends; (②) a
-// team's roles, none named on the bar while its row is on screen, and the join target chosen
+// investigations, none named on the bar while its row is on screen, and the join target chosen
 // from the bar; (④) one keyboard-safe approval in the dock while reading above; (⑤) a send
 // never stops the run; (⑥) a whole command with one decision area, with the following command
 // still pending after a second press at the previous location. Responses are scripted.
@@ -75,7 +67,9 @@ async function barHeights(page: Page) {
       .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
       .toBe(scheme === 'dark');
     await waitForStill(page, { stillMs: 600 });
-    heights[scheme] = (await activityLine(page).boundingBox())?.height ?? 0;
+    heights[scheme] = await activityBar(page).evaluate(
+      (element) => element.getBoundingClientRect().height,
+    );
   }
   await page.emulateMedia({ colorScheme: 'light' });
   return heights;
@@ -145,7 +139,7 @@ async function steady(page: Page, name: string, happen: () => Promise<void>) {
 
 test.use({ live: true, codexLogin: true });
 
-test('① the bar keeps one height with and without a run, in both themes, and moves nothing', async ({
+test('① the bar takes space only when working or attention is needed, in both themes, and moves nothing', async ({
   page,
   corral,
 }) => {
@@ -218,23 +212,25 @@ test('① the bar keeps one height with and without a run, in both themes, and m
   const ended = await barHeights(page);
   await noDuplicates(page, 'ended');
   record('heights', { empty, idle, running, ended });
-  // Once the conversation has started the bar holds one height; before that it takes no line
-  // while it says nothing (composer-flow.md "화면 틀").
-  for (const [name, heights] of Object.entries({ running, ended }))
-    expect.soft(heights, `${name}: bar height`).toEqual(idle);
-  expect(idle.light).toBeGreaterThan(0);
-  for (const scheme of ['light', 'dark'] as const)
-    expect.soft(empty[scheme], `empty: no line (${scheme})`).toBeLessThan(idle[scheme] ?? 0);
+  for (const scheme of ['light', 'dark'] as const) {
+    expect.soft(empty[scheme], `empty ${scheme}`).toBe(0);
+    expect.soft(idle[scheme], `idle ${scheme}`).toBe(0);
+    expect.soft(running[scheme], `working ${scheme}`).toBeGreaterThan(0);
+    expect.soft(ended[scheme], `ended ${scheme}`).toBe(0);
+  }
+  expect(running.light).toEqual(running.dark);
   expect(corral.errors).toEqual([]);
 });
 
-/** The lead of a team session hands two tasks to its team and waits; the tasks hold. */
-function teamResponses(children: Promise<void>) {
+/** The main agent delegates two checks and waits for their results. */
+function investigationResponses(children: Promise<void>) {
   const step = async (context: { messages: unknown[] }) => {
     const all = JSON.stringify(context.messages);
     const messages = context.messages as { role: string; content?: unknown }[];
     const results = messages.filter((message) => message.role === 'toolResult');
-    const lead = all.includes('You lead a team');
+    const lead =
+      all.includes('Find why login is slow and fix it.') ||
+      all.includes('You may delegate up to two independent read-only investigations');
     // The host's own calls (the session title) are answered at once.
     if (!lead && !all.includes('Read the session store') && !all.includes('Draft the fix'))
       return fauxAssistantMessage('Fix the slow login');
@@ -246,11 +242,10 @@ function teamResponses(children: Promise<void>) {
             fauxToolCall('spawn_subagents', {
               tasks: [
                 {
-                  targetNodeId: 'team_researcher',
                   title: 'Read the session store',
                   brief: 'Read the session store.',
                 },
-                { targetNodeId: 'team_writer', title: 'Draft the fix', brief: 'Draft the fix.' },
+                { title: 'Draft the fix', brief: 'Draft the fix.' },
               ],
             }),
           ],
@@ -268,7 +263,7 @@ function teamResponses(children: Promise<void>) {
         return fauxAssistantMessage([fauxToolCall('await_tasks', { taskIds })], {
           stopReason: 'toolUse',
         });
-      return fauxAssistantMessage('The team is done.');
+      return fauxAssistantMessage('The checks are done.');
     }
     await children;
     return fauxAssistantMessage('Child done.');
@@ -276,31 +271,25 @@ function teamResponses(children: Promise<void>) {
   return Array.from({ length: 12 }, () => step);
 }
 
-async function teamSession(page: Page, corral: Harness) {
-  const definition = structuredClone(templateForWorkspace('research-team', 'activity').definition);
+async function investigationSession(page: Page, corral: Harness) {
   await corral.open('/');
-  const sessionId = await page.evaluate(
-    async ({ definition }) => {
-      const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      const call = async (path: string, body: unknown) => {
-        const response = await fetch(`/api/v1${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify(body),
-        });
-        if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
-        return response.json();
-      };
-      const { record } = await call('/corrals', { definition });
-      const { session } = await call('/sessions', {
-        projectId: 'default',
-        title: 'Fix the slow login',
-        corralId: record.corralId,
+  const sessionId = await page.evaluate(async () => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const call = async (path: string, body: unknown) => {
+      const response = await fetch(`/api/v1${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
       });
-      return session.sessionId as string;
-    },
-    { definition },
-  );
+      if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
+      return response.json();
+    };
+    const { session } = await call('/sessions', {
+      projectId: 'default',
+      title: 'Fix the slow login',
+    });
+    return session.sessionId as string;
+  });
   await corral.open(`/sessions/${sessionId}`);
   return sessionId;
 }
@@ -309,47 +298,36 @@ for (const [locale, labels] of [
   ['en', en.Composer],
   ['ko', ko.Composer],
 ] as const) {
-  test(`names each send destination in the visible order in ${locale}`, async ({
-    page,
-    corral,
-  }) => {
+  test(`ordinary messages go to the active main agent in ${locale}`, async ({ page, corral }) => {
     const children = hold();
-    corral.fake?.setResponses(teamResponses(children.opened) as never);
+    corral.fake?.setResponses(investigationResponses(children.opened) as never);
     try {
       await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
-      await teamSession(page, corral);
+      await investigationSession(page, corral);
       const input = page.locator('[data-composer-input]:visible');
-      const send = page.getByRole('button', { name: labels.sendAs.new, exact: true });
+      const send = page.getByRole('button', {
+        name: locale === 'en' ? 'Send' : '보내기',
+        exact: true,
+      });
       const target = page.locator('button[data-slot="composer-target"]');
       const change = page.locator('[data-slot="composer-send-menu"]');
       await input.fill('Find why login is slow and fix it.');
       await expect(send).toBeEnabled();
       await expect(change).toHaveCount(0);
       await send.click();
-      await expect(target).toBeVisible({ timeout: 30000 });
-      await target.click();
-      await page.getByRole('menuitemradio', { checked: false }).first().click();
+      await expect
+        .poll(() => {
+          const run = corral.server.coordinator.listRuns()[0];
+          return run
+            ? Object.keys(corral.server.coordinator.getSnapshot(run.runId).projection.executions)
+                .length
+            : 0;
+        })
+        .toBeGreaterThanOrEqual(3);
       await input.fill('Keep this draft');
-      await expect(change).toHaveAccessibleDescription(
-        new RegExp('Alt\\+Shift\\+↵ ' + labels.keyHint.join),
-      );
-      for (const kind of ['join', 'interrupt', 'queue'] as const) {
-        await change.click();
-        await page.getByRole('menuitemradio', { name: new RegExp(labels.sendAs[kind]) }).click();
-        await expect(send).toHaveAccessibleName(labels.sendAs.new);
-        if (kind === 'queue') {
-          await expect(target).toHaveCount(0);
-          await expect(page.locator('[data-slot="composer-route"]')).toContainText(
-            labels.queueDestination,
-          );
-          await expect(send).toHaveAttribute('aria-description', labels.sendAs.queue);
-        } else {
-          await expect(target).toContainText(labels.sendAs[kind] + ' · ');
-          const visible = (await target.innerText()).trim();
-          await expect(target).toHaveAccessibleName(visible);
-          await expect(send).toHaveAttribute('aria-description', visible);
-        }
-      }
+      await expect(target).toHaveCount(0);
+      await expect(change).toHaveCount(0);
+      await expect(send).toHaveAccessibleDescription(labels.activeMessage);
       await expect(input).toHaveValue('Keep this draft');
       expect(corral.errors).toEqual([]);
     } finally {
@@ -358,15 +336,15 @@ for (const [locale, labels] of [
   });
 }
 
-test('② a team: the bar names no role whose row is on screen, and joins from its panel', async ({
+test('② parallel investigations: the bar names no role whose row is on screen, and leaves steering on the main agent', async ({
   page,
   corral,
 }) => {
   test.setTimeout(150_000);
   const children = hold();
-  corral.fake?.setResponses(teamResponses(children.opened) as never);
+  corral.fake?.setResponses(investigationResponses(children.opened) as never);
   try {
-    const sessionId = await teamSession(page, corral);
+    const sessionId = await investigationSession(page, corral);
     // Earlier requests above, so the run's rows can leave the screen.
     await earlierRequests(page, sessionId, 20);
     await page.reload();
@@ -389,10 +367,7 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
       .toBeGreaterThanOrEqual(3);
     await waitForStill(page);
     await noDuplicates(page, 'team');
-    const snapshot = page.locator('[data-run-snapshot-row]');
-    const workingMark = snapshot.getByRole('img', { name: 'Working', exact: true });
-    await expect(workingMark).toBeVisible();
-    await expect(snapshot).not.toContainText('Working');
+    await expect(page.getByTestId('run-monitor')).toHaveCount(0);
     // The work log open, its role rows say what each role waits for beside its state; the
     // line does not say it again (presence.md "한 화면에 한 번").
     const head = page.locator('[data-chat-part="head"] button[aria-expanded]').last();
@@ -435,17 +410,10 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
     }
     await noDuplicates(page, 'team panel');
 
-    // Join another role from its row: the tool line's target follows.
     const other = roles.find((role) => role.id !== lead);
     if (!other) throw new Error('A second role is missing');
-    await activityBar(page)
-      .getByRole('button', { name: `Join ${other.name}`, exact: true })
-      .click();
-    await expect(page.locator('[data-slot="composer-target"]').first()).toContainText(other.name);
-    await expect(activityBar(page).locator(`[data-activity-role="${other.id}"]`)).toContainText(
-      'Join target',
-    );
-    await expect(requestBox(page)).toBeFocused();
+    await expect(activityBar(page).getByRole('button', { name: /^Join / })).toHaveCount(0);
+    await expect(requestBox(page)).toHaveAccessibleDescription(en.Composer.activeMessage);
 
     // The rows scrolled far away, the panel open: what its rows say, the line does not say again.
     const timeline = page.getByTestId('chat-timeline');
@@ -465,7 +433,6 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
     for (const [label, { count }] of Object.entries(open))
       expect.soft(count, `${label} on screen ${count} times`).toBe(1);
     await noDuplicates(page, 'panel open, rows away');
-    await expect(workingMark).toBeVisible();
     // A working role's spinner says it works: the bar writes the word once, not once a row.
     // (The run's work flow beside the conversation has a card for each role, with its own state.)
     const working = await writtenInBar(page, 'Working');
@@ -655,39 +622,6 @@ test('⑤ the press that sent, and the next on the same place, do not stop the r
     reply.open();
   }
 });
-
-/** A conversation whose agent may run commands in a working copy, with history to scroll. */
-async function commandSession(page: Page, corral: Harness) {
-  const original = mkdtempSync(join(tmpdir(), 'corral-activity-'));
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: original });
-  git('init', '-q');
-  writeFileSync(join(original, 'README.md'), '# Activity\n');
-  git('add', '.');
-  git('commit', '-q', '-m', 'source');
-  await corral.open('/');
-  const folder = await openFolderSettings(page);
-  await folder.getByLabel('Path on this computer').fill(original);
-  await folder.getByRole('button', { name: 'Link folder' }).click();
-  await closeSettings(page);
-  await newConversation(page);
-  const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
-  await openPanelTab(page, 'Changes');
-  await page
-    .getByRole('region', { name: 'Worktree' })
-    .getByRole('button', { name: /Make a worktree from/ })
-    .click();
-  await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
-  // The conversation alone again, so the scene measures it at its own width.
-  await closePanel(page);
-  await askBeforeTools(page);
-  await earlierRequests(page, sessionId, 20);
-  await page.reload();
-  return {
-    sessionId,
-    cleanup: () => rm(original, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
-  };
-}
 
 /** A command is readable and actionable in the card, never as a second set of line actions. */
 async function commandCard(page: Page, command: string) {
@@ -962,7 +896,7 @@ for (const reduced of [false, true])
       await expect(card).toHaveAttribute('data-approval', approvalId);
       const spot = await allow.boundingBox();
       if (!spot) throw new Error('Missing approval');
-      const turn = page.getByTestId('turn-run').last();
+      const turn = page.locator('[data-testid^="run-card-"]').last();
       await expect(turn).toBeInViewport();
       const traverse = async (dy: number, returning: boolean) => {
         await timeline.hover({ position: { x: 16, y: 120 } });
@@ -1212,19 +1146,12 @@ test('⑩ open, the work plan keeps its height as its steps go from waiting to w
 }) => {
   test.setTimeout(240_000);
   const gates = [hold(), hold(), hold(), hold()];
-  const projection = () => {
-    const run = corral.server.coordinator.listRuns()[0];
-    return run ? corral.server.coordinator.getSnapshot(run.runId).projection : null;
-  };
   type Step = 'pending' | 'in_progress' | 'completed';
-  const plan = (revision: number, look: Step, fix: Step) =>
+  const plan = (look: Step, fix: Step) =>
     fauxToolCall('update_plan', {
-      scope: 'execution',
-      expectedRevision: revision,
-      criteriaVersionId: projection()?.currentCriteriaVersionId ?? null,
       items: [
-        { id: 'look', title: 'Look at the login path', status: look },
-        { id: 'fix', title: 'Fix the slow call', status: fix },
+        { title: 'Look at the login path', status: look },
+        { title: 'Fix the slow call', status: fix },
       ],
     });
   const states: [Step, Step][] = [
@@ -1235,13 +1162,12 @@ test('⑩ open, the work plan keeps its height as its steps go from waiting to w
   ];
   // Each request writes the plan's next state, then the next request is held until it is let go.
   corral.fake?.setResponses([
-    loadTools('update_plan'),
     ...states.map(([look, fix], index) => async () => {
       if (index > 0) {
         gates[index - 1]?.reach();
         await gates[index - 1]?.opened;
       }
-      return fauxAssistantMessage([plan(index, look, fix)], { stopReason: 'toolUse' });
+      return fauxAssistantMessage([plan(look, fix)], { stopReason: 'toolUse' });
     }),
     async () => {
       gates[3]?.reach();

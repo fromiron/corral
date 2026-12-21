@@ -1,12 +1,9 @@
 import {
-  type CorralDefinition,
   type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
   TIER_B_BODY_PREFIXES,
 } from '@corral/contracts';
-import type { CompiledPlan } from './compiler/index.ts';
-import { carriedSources, forkSteps } from './fork.ts';
 import { questionsLeftOpen } from './interactions.ts';
 import type { RunProjection } from './projection.ts';
 
@@ -22,9 +19,12 @@ export function responseIds(projection: RunProjection): string[] {
   );
 }
 
-export function defaultEvidenceIds(projection: RunProjection): string[] {
-  return Object.values(projection.workflowDefaults ?? {}).flatMap((d) =>
-    d.evidenceRefs.map((ref) => ref.id),
+export function isAdviceQuestion(projection: RunProjection, id: string): boolean {
+  return (
+    id.startsWith('advice_') &&
+    Object.values(projection.executions).some(
+      (execution) => execution.purpose === 'advisor' && execution.consultation?.questionRef === id,
+    )
   );
 }
 
@@ -40,8 +40,9 @@ export function canReadArtifactBody(
     return (
       (!!artifact && !!projection.output?.artifactVersionIds.includes(id)) ||
       stepResultIds(projection).includes(id) ||
-      defaultEvidenceIds(projection).includes(id) ||
       responseIds(projection).includes(id) ||
+      projection.planBodyRefs?.includes(id) ||
+      isAdviceQuestion(projection, id) ||
       Object.values(projection.modelCalls).some((call) => call.progressRef === id) ||
       Object.values(projection.toolCalls).some((call) => call.resultRef === id) ||
       openQuestionBodies(events ?? [], projection).includes(id)
@@ -94,57 +95,8 @@ export function canReleaseArtifactBodies(projection: RunProjection): boolean {
   );
 }
 
-/** A node's last completed submission in a run, or the result a fork copied for it. */
-export function stepResult(projection: RunProjection, nodeId: string): string[] {
-  const executions = projection.nodeExecutions[nodeId] ?? [];
-  for (const id of [...executions].reverse()) {
-    const task = projection.tasks[projection.executions[id]?.taskId ?? ''];
-    if (task?.status === 'completed') return task.submittedArtifactVersionIds;
-  }
-  if (executions.length) return [];
-  return (
-    projection.forkedFrom?.carried.find((c) => !c.previousRound && c.nodeId === nodeId)
-      ?.artifactVersionIds ?? []
-  );
-}
-
-/**
- * The step results a finished run keeps with its final result, so it can be forked: each node's
- * last completed submission and every result its own fork copied.
- */
 export function stepResultIds(projection: RunProjection): string[] {
-  return [
-    ...new Set([
-      ...Object.keys(projection.nodeExecutions).flatMap((nodeId) => stepResult(projection, nodeId)),
-      ...Object.values(projection.iterations).flatMap((i) =>
-        i.start?.files ? i.start.inputs.flatMap((input) => input.artifactVersionIds) : [],
-      ),
-      ...(projection.forkedFrom?.carried.flatMap((c) => c.artifactVersionIds) ?? []),
-    ]),
-  ];
-}
-
-export function forkResultsKept(
-  projection: RunProjection,
-  definition: CorralDefinition,
-  plan: CompiledPlan,
-  nodeId: string,
-  files?: 'step_start',
-): boolean {
-  const steps = forkSteps(definition, plan, nodeId);
-  if ('error' in steps) return false;
-  const first = projection.nodeExecutions[nodeId]?.[0];
-  const start = files ? projection.executions[first ?? '']?.start : undefined;
-  for (const [source, required] of carriedSources(definition, plan, steps.reached)) {
-    if (!required) continue;
-    const received = (start?.inputs ?? []).filter(
-      (input) => input.kind === 'task_output' && input.sourceNodeId === source,
-    );
-    const ids = received.length
-      ? received.flatMap((input) => input.artifactVersionIds)
-      : stepResult(projection, source);
-    if (!ids.length || ids.some((id) => projection.artifacts[id]?.bodyAvailable === false))
-      return false;
-  }
-  return true;
+  return Object.values(projection.tasks).flatMap((task) =>
+    task.status === 'completed' ? task.submittedArtifactVersionIds : [],
+  );
 }

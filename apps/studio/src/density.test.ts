@@ -87,23 +87,18 @@ const panels: Record<string, string[]> = {
   runs: [
     'apps/studio/src/pages/run/RunPage.tsx',
     'apps/studio/src/workbench/RunSummary.tsx',
+    'apps/studio/src/workbench/TraceConsultations.tsx',
+    'apps/studio/src/workbench/ConsultationDetail.tsx',
     'apps/studio/src/workbench/RunTaskTimeline.tsx',
     'apps/studio/src/workbench/RunTimeChart.tsx',
     'apps/studio/src/workbench/RunStatusCards.tsx',
     'apps/studio/src/workbench/RunResultVersions.tsx',
-    'apps/studio/src/workbench/RunBreakpoints.tsx',
-    'apps/studio/src/workbench/RunHarnessOverrides.tsx',
     'apps/studio/src/workbench/ExecutionEvidence.tsx',
     'apps/studio/src/workbench/session/SessionPanels.tsx',
     'packages/react/src/components/RunView.tsx',
     'packages/react/src/components/RunResults.tsx',
-    'packages/react/src/components/RunFlowDecisions.tsx',
     'packages/react/src/components/Timeline.tsx',
-    'packages/react/src/components/ReinsPanel.tsx',
-    'packages/react/src/components/ExecutionSteering.tsx',
     'packages/react/src/components/ExecutionTranscript.tsx',
-    'packages/react/src/components/RunControls.tsx',
-    'packages/react/src/components/RunActions.tsx',
     'packages/react/src/components/RunAgentList.tsx',
     'packages/react/src/components/WorkPlanPanel.tsx',
     'packages/react/src/components/CommandReceipts.tsx',
@@ -111,7 +106,6 @@ const panels: Record<string, string[]> = {
     'packages/react/src/components/InteractionPanel.tsx',
     'packages/react/src/components/RequestCard.tsx',
     'packages/react/src/components/QuestionsPanel.tsx',
-    'packages/react/src/components/SettingsPatchPanel.tsx',
     'packages/react/src/components/UsageInspector.tsx',
     'packages/react/src/components/RunCanvas.tsx',
     'packages/react/src/components/GraphViewport.tsx',
@@ -134,7 +128,6 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/meeting/board/RoundNotes.tsx',
     'apps/studio/src/pages/meeting/board/DecisionRail.tsx',
     'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
-    'apps/studio/src/workbench/plan/SessionPlanPanel.tsx',
   ],
   // The browser tab's annotation overlay (its own page over the page area).
   annotate: [
@@ -193,9 +186,12 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /ref=\{detailsButton\}/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
-  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /<ExportReplayButton/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
-  // The line above a past run's header leads to the run going with the header's own size.
+  // Both actions on the trace header follow its compact controls.
+  {
+    file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
+    near: /^<Button\b(?=.*\bsize="compact").*\bdata-trace-requests=/s,
+  },
   {
     file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
     near: /onFollowRun\(elsewhere\.runId\)/,
@@ -276,6 +272,10 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /'attachmentActions'/,
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
+  {
+    file: 'apps/studio/src/workbench/session/Composer.tsx',
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{draft\.queued\}/s,
+  },
   {
     file: 'apps/studio/src/workbench/session/Composer.tsx',
     near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,

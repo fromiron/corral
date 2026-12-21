@@ -130,14 +130,6 @@ const noAction = {
 const unmeasured = presentContext({ calls: [], compactions: [], selectedExecutionId: null });
 
 function model(change: Partial<ChatWidgetModel> = {}, plan: Partial<ChatWidgetModel['plan']> = {}) {
-  const choice = {
-    key: 'exec_plan',
-    label: 'Assistant',
-    live: true,
-    lastTeam: false,
-    status: 'active',
-    attemptNo: 1,
-  };
   return {
     sessionId: 'session_plan',
     runId: 'run_plan',
@@ -152,18 +144,10 @@ function model(change: Partial<ChatWidgetModel> = {}, plan: Partial<ChatWidgetMo
     activity: null,
     context: unmeasured,
     plan: {
-      open: false,
-      setOpen: vi.fn(),
+      ownerStatus: 'active',
       status: planStatus(),
-      selectedKey: 'exec_plan',
-      selectedChoice: choice,
-      choices: [choice],
-      multiple: false,
-      auto: true,
       runStatus: 'succeeded',
       retry: vi.fn(),
-      follow: vi.fn(),
-      choose: vi.fn(),
       ...plan,
     },
     ...change,
@@ -173,7 +157,8 @@ function model(change: Partial<ChatWidgetModel> = {}, plan: Partial<ChatWidgetMo
 const ownRun: RunSummary = {
   runId: 'run_plan',
   status: 'running',
-  corralId: 'team',
+  requestId: 'run_plan',
+  round: 1,
   projectId: 'project',
   sessionId: 'session_plan',
   startedAt: '2026-11-13T00:00:00.000Z',
@@ -187,7 +172,8 @@ function runningProjection(): RunProjection {
   projection.executionOrder = ['exec_plan'];
   projection.executions.exec_plan = {
     executionId: 'exec_plan',
-    nodeId: 'assistant',
+    purpose: 'main',
+    name: 'Assistant',
     taskId: 'task_plan',
     status: 'active',
     attemptNo: 1,
@@ -211,17 +197,13 @@ async function mount(
     timeline = null,
     onViewRun,
     revealRun,
-    target = null,
-    targets = [],
     floating = false,
     changesShown = false,
     centeredEmpty = false,
     unsent = false,
     besideRun = null,
     snapshot,
-    runNumber,
   }: {
-    runNumber?: (runId: string) => number;
     /** The run whose tab the session panel shows beside the conversation. */
     besideRun?: string | null;
     snapshot?: ReactNode;
@@ -234,9 +216,6 @@ async function mount(
     /** The session panel shows its changes tab (features/composer-flow.md 활동 바, rule 4). */
     changesShown?: boolean;
     ownActive?: RunSummary | null;
-    /** The join target, and the executions that take an instruction now. */
-    target?: string | null;
-    targets?: { id: string }[];
     rowShown?: boolean;
     lost?: boolean;
     /** More of the conversation: role rows, a run's item. */
@@ -249,9 +228,6 @@ async function mount(
   const tray = createPendingTrayStore();
   const respond = vi.fn();
   const retry = vi.fn();
-  const onJoin = vi.fn();
-  const onStop = vi.fn();
-  const onPause = vi.fn();
   const onResume = vi.fn();
   let conversation: ReactNode = timeline;
   let active = ownActive;
@@ -292,12 +268,6 @@ async function mount(
                           sessionId="session_plan"
                           ownActive={active}
                           response={response}
-                          {...(runNumber ? { runNumber } : {})}
-                          target={target}
-                          targets={targets as never}
-                          onJoin={onJoin}
-                          onStop={onStop}
-                          onPause={onPause}
                           onResume={onResume}
                           unsent={unsent}
                           {...(onViewRun ? { onViewRun } : {})}
@@ -324,9 +294,6 @@ async function mount(
     tray,
     respond,
     retry,
-    onJoin,
-    onStop,
-    onPause,
     onResume,
     bar,
     /** The closed line: the bar without its panel. */
@@ -376,49 +343,28 @@ const leavesBelow = (element: Element | null | undefined) => {
 const byText = (root: Element | null | undefined, text: string) =>
   [...(root?.querySelectorAll('span') ?? [])].find((span) => span.textContent === text);
 
-it("says an ended run's state, place, plan count, step and changes on one line, Overview at its end", async () => {
+it('keeps only the change summary after the live plan closes', async () => {
   const view = await mount(
-    model(
-      {
-        chips: ['changes'],
-        changeFiles: 2,
-        changeLines: 6,
-        changesLabel: 'fixed',
-        lastRun: true,
-      },
-      { selectedChoice: { key: 'exec_plan', label: 'Assistant', live: true } as never },
-    ),
+    model({
+      chips: ['changes'],
+      changeFiles: 2,
+      changeLines: 6,
+      changesLabel: 'fixed',
+      lastRun: true,
+    }),
   );
   const line = view.line();
   const text = visibleText(line);
   expect(text).toContain(messages.Presence.state.succeeded);
-  expect(text).toContain(messages.Widgets.lastRun);
-  expect(text).toContain('Plan 1/7');
-  // Collapsed, the line names the step in progress.
-  expect(text).toContain('Plan item 2');
+  expect(text).not.toContain('Plan 1/7');
+  expect(text).not.toContain('Plan item 2');
   expect(text).toContain('2 changes');
-  // Its run's number stays with its turn.
   expect(text).not.toContain('Run #1');
-  // Overview opens from the line's right end, after the words and before the toggle.
   const overview = line?.querySelector('[data-testid="session-summary-trigger"]');
-  expect(overview).not.toBeNull();
-  expect(
-    (overview?.compareDocumentPosition(view.toggle() as Node) ?? 0) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  expect(overview).toBeNull();
+  expect(view.toggle()).toBeNull();
   // One line height, whatever it says.
   expect(line?.classList.contains('h-8')).toBe(true);
-});
-
-it('never names a selected run or its place: an ended run it presents is the last run', async () => {
-  // The conversation presents the active run, or the last one, whatever the address selects.
-  const view = await mount(model({ lastRun: true }));
-  const text = visibleText(view.line());
-  expect(text).toContain(messages.Widgets.lastRun);
-  expect(text).not.toContain('Selected run');
-  expect(text).not.toMatch(/Run #\d+ of \d+/);
-  // Nor does it tell a screen reader that the run controls act on another run than the shown one.
-  expect(view.container.textContent).not.toContain('not the one you are viewing');
 });
 
 it('counts one change and one line in the singular', async () => {
@@ -454,11 +400,15 @@ it.each([
   },
 );
 
-// chat-widgets-contract: the plan count and the change summary are not cut at wide widths; when
-// the line is short the current step's words go first, then the change summary's line count.
-it('keeps the plan count and change count whole; the step gives way first, then the line count', async () => {
+it('lets the current step shorten between the counts', async () => {
   const view = await mount(
-    model({ chips: ['changes'], changeFiles: 2, changeLines: 6, changesLabel: 'fixed' }),
+    model({
+      live: true,
+      chips: ['changes'],
+      changeFiles: 2,
+      changeLines: 6,
+      changesLabel: 'fixed',
+    }),
   );
   const line = view.line();
   const count = line?.querySelector('[data-testid="activity-plan"]');
@@ -476,11 +426,9 @@ it('keeps the plan count and change count whole; the step gives way first, then 
   expect(chip.classList.contains('shrink-0')).toBe(true);
   expect(leavesBelow(count)).toBe(0);
   expect(leavesBelow(changes)).toBe(0);
-  // The step is the part that shrinks, and it leaves before the line count does.
   expect(step.classList.contains('truncate')).toBe(true);
   expect(leavesBelow(lines)).toBeGreaterThan(0);
-  expect(leavesBelow(step)).toBeGreaterThan(leavesBelow(lines));
-  // At 390 px the line is about 24rem wide: the step and the line count are gone by then.
+  expect(leavesBelow(step)).toBe(0);
   expect(leavesBelow(lines)).toBeGreaterThan(24);
 });
 
@@ -522,11 +470,9 @@ it('says the plan on the closed line as Plan done/total, resting, live with a st
     for (const words of old) expect(words && text.includes(words)).toBe(false);
   };
 
-  // Resting: the ended run's place, then the plan by its name.
   const resting = await mount(model({ lastRun: true }, { status: status(1, false, true) }));
   const restingCount = resting.line()?.querySelector('[data-testid="activity-plan"]');
-  expect(restingCount?.textContent).toBe('Plan 1/1');
-  expect(visibleText(resting.line())).toContain(`${messages.Widgets.lastRun}·Plan 1/1`);
+  expect(restingCount).toBeNull();
   sayNoOldWords(visibleText(resting.line()));
 
   // Live with a step in progress: the count, the line's dot, then the step.
@@ -563,7 +509,7 @@ it('says the plan on the closed line as Plan done/total, resting, live with a st
 });
 
 it('reads the plan Todo only in the open panel, once, above the line and outside the input', async () => {
-  const view = await mount(model());
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
   const toggle = view.toggle();
   expect(toggle?.getAttribute('aria-expanded')).toBe('false');
   // Closed, the panel is hidden: no plan row is on screen.
@@ -577,7 +523,7 @@ it('reads the plan Todo only in the open panel, once, above the line and outside
   expect(view.container.querySelectorAll('ol')).toHaveLength(1);
   const plan = view.container.querySelector('[data-testid="composer-work-plan"]');
   expect(region?.contains(plan as Node)).toBe(true);
-  expect(plan?.querySelectorAll('[data-plan-item]')).toHaveLength(5);
+  expect(plan?.querySelectorAll('[data-plan-item]')).toHaveLength(7);
   // The panel opens upward: above the line in reading order of the screen, after it in the
   // document so focus reaches the line first.
   expect(
@@ -591,7 +537,7 @@ it('reads the plan Todo only in the open panel, once, above the line and outside
   // Read only: no checkbox completes an item.
   expect(view.container.querySelector('input[type="checkbox"], [role="checkbox"]')).toBeNull();
   // Escape folds it back and returns focus to the toggle.
-  plan?.querySelector<HTMLElement>('button, [tabindex]')?.focus();
+  toggle?.focus();
   await act(async () => {
     (document.activeElement ?? plan)?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
@@ -601,10 +547,10 @@ it('reads the plan Todo only in the open panel, once, above the line and outside
 });
 
 it('marks the step in progress as the current step, with the kit plan rows', async () => {
-  const view = await mount(model());
+  const view = await mount(model({ live: true }));
   await act(async () => view.toggle()?.click());
   const rows = [...view.rows()];
-  expect(rows).toHaveLength(5);
+  expect(rows).toHaveLength(7);
   // chat-widgets-contract §4.1: the Todo uses the AgentSteering plan rows.
   expect(rows.map((row) => row.getAttribute('aria-current'))).toEqual([
     null,
@@ -612,10 +558,14 @@ it('marks the step in progress as the current step, with the kit plan rows', asy
     null,
     null,
     null,
+    null,
+    null,
   ]);
   expect(rows.map((row) => row.getAttribute('data-status'))).toEqual([
     'done',
     'active',
+    'pending',
+    'pending',
     'pending',
     'pending',
     'pending',
@@ -630,10 +580,13 @@ it.each(['succeeded', 'failed', 'cancelled', 'interrupted'] as const)(
     const word = messages.Presence.state[runStatus];
     const shown = await mount(model({}, { runStatus }), { rowShown: true });
     expect(visibleText(shown.line())).not.toContain(word);
-    expect(shown.line()?.querySelector('[data-presence-label]')).toBeNull();
-    // Scrolled away, the bar says it, once.
+    expect(shown.line()?.querySelector('[data-presence-label]') ?? null).toBeNull();
     await viewport.scroll(() => false);
     const states = shown.line()?.querySelectorAll(`[data-presence-label="run:run_plan"]`) ?? [];
+    if (runStatus === 'succeeded') {
+      expect(shown.line()?.querySelector('[data-presence-label]') ?? null).toBeNull();
+      return;
+    }
     expect(states).toHaveLength(1);
     expect(states[0]?.textContent).toBe(word);
   },
@@ -653,7 +606,7 @@ it('gives each end state its own mark, so a failure never looks like a success',
   }
   // The kit glyphs of features/presence.md: an interrupted run is marked as a failure.
   expect(glyphs).toEqual({
-    succeeded: 'done',
+    succeeded: 'none',
     failed: 'failed',
     cancelled: 'stopped',
     interrupted: 'failed',
@@ -729,21 +682,17 @@ it("says a live run's tool as the work log names it, and its state only off scre
   expect(text).toContain(`${messages.Turn.tool.read_file} · src/session.ts`);
   expect(text).not.toContain('read_file');
   expect(text).not.toContain(messages.Presence.state.working);
-  // The open panel has its run controls.
   await act(async () => view.toggle()?.click());
-  const controls = reinsRow(view.panel());
-  expect(controls?.textContent).toContain(messages.Activity.pause);
-  expect(controls?.textContent).toContain(messages.Activity.stop);
+  expect(visibleText(view.panel())).toContain(messages.Turn.tool.read_file);
 });
 
 it('keeps a link and live mark but never repeats Working when the run row is visible', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
+    projection: runProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
   });
   const view = await mount(live(), {
     ownActive: ownRun,
-    runNumber: () => 3,
     onViewRun: vi.fn(),
   });
   const line = () => visibleText(view.line());
@@ -752,9 +701,7 @@ it('keeps a link and live mark but never repeats Working when the run row is vis
     <span data-presence-label="run:run_plan">{messages.Presence.state.working}</span>,
   );
   expect(line()).not.toContain(messages.Presence.state.working);
-  expect(view.line()?.querySelector('[data-panel-link="run_plan"]')?.textContent).toContain(
-    'Run #3',
-  );
+  expect(view.line()?.querySelector('[data-panel-link]')).toBeNull();
   expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
     'running',
   );
@@ -787,19 +734,13 @@ it('names a past run in its snapshot only while its own row is out of view', asy
   expect(visibleText(snapshot)).toBe('');
 });
 
-it('keeps Show all for the same plan through a question, but not for a different run', async () => {
+it('gives a question the panel and clears the plan when work ends', async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
   const view = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
-    runNumber: () => 1,
     onViewRun: vi.fn(),
   });
   await act(async () => view.toggle()?.click());
-  expect(view.rows()).toHaveLength(5);
-  const all = [...view.container.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Show all 7',
-  );
-  await act(async () => all?.click());
   expect(view.rows()).toHaveLength(7);
   await view.setResponse({
     runId: 'run_plan',
@@ -814,17 +755,18 @@ it('keeps Show all for the same plan through a question, but not for a different
   expect(view.rows()).toHaveLength(0);
   await view.setResponse(null);
   await view.end(model({ lastRun: true }));
-  await act(async () => view.toggle()?.click());
-  expect(view.rows()).toHaveLength(7);
-  await view.update(model({ runId: 'run_next', lastRun: true }));
-  expect(view.rows()).toHaveLength(5);
+  expect(view.rows()).toHaveLength(0);
 });
 
 it("leaves a role's state to the run's work flow while that is shown beside the conversation", async () => {
-  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection(), events: [] });
+  fixture.store = sessionStore({
+    runId: 'run_plan',
+    projection: { ...runningProjection(), toolCalls: {} },
+    events: [],
+  });
   const away = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
   expect(visibleText(away.line())).toContain(messages.Presence.state.working);
-  showRunView('run_plan', 'flow');
+  showRunView('run_plan', 'summary');
   cleanup.push(() => forgetRunView('run_plan'));
   const beside = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
@@ -838,18 +780,15 @@ it("leaves a role's state to the run's work flow while that is shown beside the 
   expect(visibleText(beside.panel())).not.toContain(messages.Presence.state.working);
 });
 
-it('says nothing of a bare tool name, or of a call whose approval card tells it', async () => {
-  // No target: a tool name alone is not an activity, and the line keeps no orphan dot.
+it('names a running tool even without a file and leaves approvals to their card', async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
   const view = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
     rowShown: true,
   });
-  expect(visibleText(view.line())).not.toContain(messages.Turn.tool.read_file);
-  // The plan's count and its step keep their own dot; no other dot stands in the line.
+  expect(visibleText(view.line())).toContain(messages.Turn.tool.read_file);
   const words = view.line()?.textContent ?? '';
   expect(words).toContain('Plan 1/7·Plan item 2');
-  expect(words.replace('Plan 1/7·Plan item 2', '')).not.toContain('·');
   // A call waiting on its approval: its card says it.
   const projection = runningProjection();
   projection.approvals.approval_1 = {
@@ -1036,7 +975,6 @@ it('leaves an open docked approval to its card and names it again when folded or
     ),
     {
       ownActive: { ...ownRun, status: 'awaiting_user' },
-      runNumber: () => 4,
       onViewRun: vi.fn(),
       rowShown: true,
     },
@@ -1054,20 +992,17 @@ it('leaves an open docked approval to its card and names it again when folded or
   const prompt = messages.Widgets.actionApproval;
   await view.setResponse(card);
   expect(visibleText(view.line())).not.toContain(prompt);
-  expect(view.line()?.querySelector('[data-panel-link="run_plan"]')?.textContent).toContain(
-    'Run #4',
-  );
+  expect(view.line()?.querySelector('[data-panel-link]')).toBeNull();
   expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
     'waiting',
   );
-  expect(view.line()?.querySelector('[data-reins-control]')).toBeNull();
   expect(visibleText(view.bar())).toContain(messages.Approvals.kind.user_action);
   expect(view.bar()?.querySelector('[aria-live="polite"]')?.textContent).toContain(prompt);
   await view.setResponse({ ...card, expanded: false });
   expect(visibleText(view.line())).toContain(prompt);
   await view.setResponse({ ...card, details: true });
   expect(visibleText(view.line())).toContain(prompt);
-  expect(view.panel()?.querySelector('[data-reins-control]')).not.toBeNull();
+  expect(view.panel()?.querySelector('[data-activity-role]')).not.toBeNull();
 });
 
 it('leaves a waiting approval to its card while the card is on screen, and still announces it', async () => {
@@ -1094,7 +1029,7 @@ it('leaves a waiting approval to its card while the card is on screen, and still
 });
 
 it('reads line, panel, and input from top to bottom on screen, the line first for focus', async () => {
-  const view = await mount(model());
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
   const order = [view.line(), view.container.querySelector('[data-testid="input-surface"]')];
   expect(order.every(Boolean)).toBe(true);
   expect(
@@ -1156,7 +1091,10 @@ it('shows an about N% pill at the right end when the whole request was measured'
     selectedExecutionId: 'exec_1',
   });
   expect(context.percent).toBe(71);
-  const view = await mount(model({ context, usage } as Partial<ChatWidgetModel>));
+  const view = await mount(
+    model({ live: true, context, usage } as Partial<ChatWidgetModel>, { runStatus: 'running' }),
+    { ownActive: ownRun },
+  );
   const pill = view
     .line()
     ?.querySelector<HTMLButtonElement>('[data-testid="composer-context-occupancy"]');
@@ -1192,10 +1130,10 @@ it('shows no occupancy percentage for messages-only context or cumulative usage'
   }
 });
 
-it('keeps its one line with no run, saying nothing', async () => {
+it('reserves no status line with nothing to say', async () => {
   const view = await mount(model({ runId: null } as Partial<ChatWidgetModel>));
   expect(view.bar()?.dataset.line).toBe('none');
-  expect(view.line()?.classList.contains('h-8')).toBe(true);
+  expect(view.line()?.classList.contains('h-8')).toBe(false);
   expect(visibleText(view.line())).toBe('');
   expect(view.toggle()).toBeNull();
   expect(view.line()?.textContent).not.toContain('Overview');
@@ -1207,7 +1145,7 @@ it('takes no line under the centered title while it says nothing, and stands whe
   });
   expect(quiet.bar()?.dataset.line).toBe('none');
   expect(quiet.line()?.classList.contains('h-8')).toBe(false);
-  expect(quiet.line()?.classList.contains('h-2')).toBe(true);
+  expect(quiet.line()?.classList.contains('h-0')).toBe(true);
   // The handles a walk waits on stay.
   expect(quiet.bar()?.dataset.run).toBe('none');
   expect(quiet.container.querySelector('[data-activity-bar]')).not.toBeNull();
@@ -1225,7 +1163,7 @@ it('takes no line in a conversation that has sent nothing, off center too, until
     unsent: true,
   });
   expect(imported.bar()?.dataset.line).toBe('none');
-  expect(imported.line()?.classList.contains('h-2')).toBe(true);
+  expect(imported.line()?.classList.contains('h-0')).toBe(true);
   const lost = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
     unsent: true,
     lost: true,
@@ -1235,7 +1173,7 @@ it('takes no line in a conversation that has sent nothing, off center too, until
 });
 
 /** A running run whose executions are given by id: node and status, in run order. */
-function teamProjection(executions: Record<string, { node: string; status: string }>) {
+function runProjection(executions: Record<string, { node: string; status: string }>) {
   const projection = runningProjection();
   projection.executionOrder = Object.keys(executions);
   projection.executions = {};
@@ -1243,7 +1181,8 @@ function teamProjection(executions: Record<string, { node: string; status: strin
   for (const [id, { node, status }] of Object.entries(executions))
     projection.executions[id] = {
       executionId: id,
-      nodeId: node,
+      name: node,
+      purpose: node === 'lead' || node === 'assistant' ? 'main' : 'inspect',
       taskId: `task_${id}`,
       status,
       attemptNo: 1,
@@ -1267,7 +1206,7 @@ it('does not say again on the line what an open panel row says', async () => {
   // One assistant paused, its run row scrolled away: the line says it is paused.
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'paused' } }),
+    projection: runProjection({ exec_plan: { node: 'assistant', status: 'paused' } }),
   });
   const view = await mount(live(), { ownActive: ownRun });
   const said = () =>
@@ -1286,7 +1225,7 @@ it('does not say again on the line what an open panel row says', async () => {
 it("writes no state on a working role's row: its spinner says it; other states are written", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'waiting_children' },
       exec_writer: { node: 'writer', status: 'active' },
       exec_review: { node: 'review', status: 'waiting_approval' },
@@ -1311,7 +1250,7 @@ it('with the panel open, the waiting line leaves its state to the role row that 
   // The lead asks the person while two roles work, its question's card scrolled away.
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'waiting_approval' },
       exec_research: { node: 'research', status: 'active' },
       exec_writer: { node: 'writer', status: 'active' },
@@ -1336,66 +1275,28 @@ it('with the panel open, the waiting line leaves its state to the role row that 
   expect(visibleText(view.panel())).toContain(messages.Presence.state.awaiting_user);
 });
 
-it('gives a delegated role’s row its own Cancel at the row’s end: one press sends that execution’s cancel; the answering role has none', async () => {
-  const projection = teamProjection({
+it('offers only View on a running investigation', async () => {
+  const projection = runProjection({
     exec_lead: { node: 'lead', status: 'waiting_children' },
     exec_w2: { node: 'writer', status: 'active' },
   });
   (projection.executions.exec_w2 as { parentExecutionId: string }).parentExecutionId = 'exec_lead';
   projection.tasks.task_exec_w2 = { taskId: 'task_exec_w2', label: 'Draft part 2' } as never;
   fixture.store = sessionStore({ runId: 'run_plan', projection });
-  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
-  fixture.store.setState({ sendCommand });
   const view = await mount(live(), { ownActive: ownRun, rowShown: true });
   await act(async () => view.toggle()?.click());
   const row = (id: string) => view.panel()?.querySelector(`[data-activity-role="${id}"]`);
   expect(row('exec_lead')?.querySelector('[data-cancel-execution]')).toBeNull();
-  const cancel = row('exec_w2')?.querySelector<HTMLButtonElement>('[data-cancel-execution]');
-  expect(cancel?.getAttribute('aria-label')).toBe('Cancel: writer · Draft part 2');
-  expect(row('exec_w2')?.lastElementChild?.contains(cancel ?? null)).toBe(true);
-  expect(row('exec_lead')?.children.length).toBe(row('exec_w2')?.children.length);
-  await act(async () => cancel?.click());
-  await act(async () => cancel?.click());
-  expect(sendCommand).toHaveBeenCalledTimes(1);
-  expect(sendCommand).toHaveBeenCalledWith({
-    type: 'cancel',
-    payload: {
-      scope: { kind: 'execution', executionId: 'exec_w2' },
-      reason: 'User cancelled the selected execution',
-    },
-  });
-  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+  const worker = row('exec_w2');
+  expect([...(worker?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
+    messages.Activity.view,
+  ]);
 });
 
-it('names the Cancel of two delegated roles of one name by role and task, the task said once', async () => {
-  const projection = teamProjection({
-    exec_lead: { node: 'lead', status: 'waiting_children' },
-    exec_w1: { node: 'writer', status: 'active' },
-    exec_w2: { node: 'writer', status: 'active' },
-  });
-  for (const [id, label] of [
-    ['exec_w1', 'Draft part 1'],
-    ['exec_w2', 'Draft part 2'],
-  ] as const) {
-    (projection.executions[id] as { parentExecutionId: string }).parentExecutionId = 'exec_lead';
-    projection.tasks[`task_${id}`] = { taskId: `task_${id}`, label } as never;
-  }
-  fixture.store = sessionStore({ runId: 'run_plan', projection });
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  const cancel = (id: string) =>
-    view
-      .panel()
-      ?.querySelector(`[data-activity-role="${id}"] [data-cancel-execution]`)
-      ?.getAttribute('aria-label');
-  expect(cancel('exec_w1')).toBe('Cancel: writer · Draft part 1');
-  expect(cancel('exec_w2')).toBe('Cancel: writer · Draft part 2');
-});
-
-it('tells executions of one role apart as the send menu does, and lists only live ones', async () => {
+it('tells executions of one role apart and lists only live ones', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_w1: { node: 'writer', status: 'succeeded' },
       exec_w2: { node: 'writer', status: 'active' },
@@ -1430,7 +1331,7 @@ it('tells executions of one role apart as the send menu does, and lists only liv
 it('says no state words for a state it does not know, only the name', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_odd: { node: 'odd', status: 'not_a_status' },
     }),
@@ -1446,7 +1347,7 @@ it('says no state words for a state it does not know, only the name', async () =
 it("brings a role's row into the conversation's window and gives it focus, not the run record", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1482,7 +1383,7 @@ it("brings a role's row into the conversation's window and gives it focus, not t
 it('opens the run record only for a role the conversation has no row for', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1499,94 +1400,31 @@ it('opens the run record only for a role the conversation has no row for', async
   expect(onViewRun).toHaveBeenCalledExactlyOnceWith('run_plan');
 });
 
-/** The panel's run controls: the row named Run controls by its visible name. */
-function reinsRow(panel: HTMLElement | null | undefined) {
-  return [...(panel?.querySelectorAll<HTMLElement>('section[aria-labelledby]') ?? [])].find(
-    (section) =>
-      document.getElementById(section.getAttribute('aria-labelledby') ?? '')?.textContent ===
-      messages.Terms.reins.name,
+const resume = (view: Awaited<ReturnType<typeof mount>>) =>
+  [...view.container.querySelectorAll('button')].find(
+    (b) => b.textContent === messages.Activity.resume,
   );
-}
-
-/**
- * The open bar's run controls, by their words: on the line when it says nothing, else the
- * panel's last row (composer-flow.md "활동 바").
- */
-const control = (view: { bar: () => HTMLElement | null | undefined }, words: string) =>
-  [...(reinsRow(view.bar())?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
-    (button) => button.textContent === words,
-  );
-
-it.each([
-  ['running', { pause: true, resume: null, stop: true }],
-  ['paused', { pause: null, resume: true, stop: true }],
-  // Pausing: Stop can still be pressed; Pause waits for the pause.
-  ['pausing', { pause: false, resume: null, stop: true }],
-  ['cancelling', { pause: false, resume: null, stop: false }],
-] as const)(
-  'offers the run controls a %s run takes, pressable as it allows',
-  async (status, want) => {
-    const projection = runningProjection();
-    projection.status = status;
-    fixture.store = sessionStore({ runId: 'run_plan', projection });
-    const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-    await act(async () => view.toggle()?.click());
-    const state = (button: HTMLButtonElement | undefined) => (button ? !button.disabled : null);
-    expect({
-      pause: state(control(view, messages.Activity.pause)),
-      resume: state(control(view, messages.Activity.resume)),
-      stop: state(control(view, messages.Activity.stop)),
-    }).toEqual(want);
-    // Each says what it does.
-    await act(async () => control(view, messages.Activity.pause)?.click());
-    await act(async () => control(view, messages.Activity.resume)?.click());
-    expect(view.onPause).toHaveBeenCalledTimes(want.pause ? 1 : 0);
-    expect(view.onResume).toHaveBeenCalledTimes(want.resume ? 1 : 0);
-  },
-);
+it('offers Resume when paused and removes it on resuming', async () => {
+  const projection = runningProjection();
+  projection.status = 'paused';
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const view = await mount(live(), { ownActive: ownRun });
+  await act(async () => resume(view)?.click());
+  expect(view.onResume).toHaveBeenCalledOnce();
+  await act(async () => fixture.store?.setState({ projection: runningProjection() }));
+  expect(resume(view)).toBeUndefined();
+});
 
 it('takes no second run command while one is being sent', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: runningProjection(),
+    projection: { ...runningProjection(), status: 'paused' },
     pendingCommandIds: ['cmd_1'],
   });
   const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  expect(control(view, messages.Activity.pause)?.disabled).toBe(true);
-  expect(control(view, messages.Activity.stop)?.disabled).toBe(true);
+  expect(resume(view)?.disabled).toBe(true);
   await act(async () => fixture.store?.setState({ pendingCommandIds: [] }));
-  expect(control(view, messages.Activity.stop)?.disabled).toBe(false);
-});
-
-it('marks the join target and offers Join only to an execution that takes an instruction', async () => {
-  fixture.store = sessionStore({
-    runId: 'run_plan',
-    projection: teamProjection({
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_writer: { node: 'writer', status: 'active' },
-      exec_review: { node: 'review', status: 'active' },
-    }),
-  });
-  const view = await mount(live(), {
-    ownActive: ownRun,
-    rowShown: true,
-    target: 'exec_writer',
-    targets: [{ id: 'exec_lead' }, { id: 'exec_writer' }],
-  });
-  await act(async () => view.toggle()?.click());
-  const row = (id: string) => view.panel()?.querySelector(`[data-activity-role="${id}"]`);
-  expect(row('exec_writer')?.textContent).toContain(messages.Activity.joinTarget);
-  expect(row('exec_lead')?.textContent).not.toContain(messages.Activity.joinTarget);
-  const join = (id: string) =>
-    [...(row(id)?.querySelectorAll('button') ?? [])].find(
-      (button) => button.textContent === messages.Activity.join,
-    );
-  // The target needs no Join; the reviewer takes no instruction now.
-  expect(join('exec_writer')).toBeUndefined();
-  expect(join('exec_review')).toBeUndefined();
-  await act(async () => join('exec_lead')?.click());
-  expect(view.onJoin).toHaveBeenCalledExactlyOnceWith('exec_lead');
+  expect(resume(view)?.disabled).toBe(false);
 });
 
 it("says a role's activity alone on the line, not its state beside it", async () => {
@@ -1605,7 +1443,7 @@ it("says a role's activity alone on the line, not its state beside it", async ()
 it("does not repeat a role's state in its panel row while the role's own row says it", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1626,18 +1464,10 @@ it("does not repeat a role's state in its panel row while the role's own row say
   expect(row?.textContent).toContain(messages.Presence.state.working);
 });
 
-it('says which ended run it is only of an ended run', async () => {
-  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
-  const view = await mount(model({ live: true, lastRun: true }, { runStatus: 'running' }), {
-    ownActive: ownRun,
-  });
-  expect(visibleText(view.line())).not.toContain(messages.Widgets.lastRun);
-});
-
 it('follows what the conversation shows: rows that mount, rows that leave, never under the composer', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
+    projection: runProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
   });
   const options: (IntersectionObserverInit | undefined)[] = [];
   const Base = globalThis.IntersectionObserver;
@@ -1689,7 +1519,7 @@ it('follows what the conversation shows: rows that mount, rows that leave, never
 it("goes to a role's own row on screen and opens nothing", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1727,7 +1557,7 @@ it("goes to a role's own row on screen and opens nothing", async () => {
 it("does not take the run's row for a helper whose own row is not in the window", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_other: { node: 'writer', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
@@ -1757,71 +1587,18 @@ it("does not take the run's row for a helper whose own row is not in the window"
   expect(onViewRun).toHaveBeenCalledExactlyOnceWith('run_plan');
 });
 
-// The advisor (features/advisor.md "보이는 곳", features/composer-flow.md "활동 바"): a row after
-// the roles saying it watches or reviews and how many advice reached their targets. It is not a
-// role: no Join, its View opens its execution in the run record, and nothing that counts roles
-// counts it.
-
-const advisorNode = (id: string, label: string) => ({
-  id,
-  type: 'agent',
-  label,
-  roleId: id,
-  invocation: 'observer',
-});
-
-/** A running run with its roles and advisors, its definition naming them. */
 function advisedRun(
   executions: Record<string, { node: string; status: string; advisor?: boolean }>,
   nodes: { id: string; label: string; advisor?: boolean }[],
 ) {
-  const projection = teamProjection(executions);
-  for (const [id, { advisor }] of Object.entries(executions))
-    if (advisor) (projection.executions[id] as unknown as { advisor: true }).advisor = true;
-  const definition = {
-    nodes: nodes.map((node) =>
-      node.advisor
-        ? advisorNode(node.id, node.label)
-        : { id: node.id, type: 'agent', label: node.label },
-    ),
-  } as unknown as NonNullable<Parameters<typeof sessionStore>[0]>['definition'];
-  return { projection, definition };
-}
-
-/** An advice its advisor gave, with the directive that carries it. */
-function advise(
-  projection: RunProjection,
-  id: string,
-  observerExecutionId: string,
-  status: string,
-) {
-  projection.advice = {
-    ...projection.advice,
-    [id]: {
-      adviceId: id,
-      observerExecutionId,
-      targetExecutionId: 'exec_lead',
-      severity: 'concern',
-      delivery: 'next_request',
-      directiveId: `directive_${id}`,
-      note: null,
-      acceptedSeq: 1,
-    },
-  };
-  projection.directives[`directive_${id}`] = {
-    directiveId: `directive_${id}`,
-    targetExecutionId: 'exec_lead',
-    text: `Advice ${id}.`,
-    origin: 'advice',
-    delivery: 'next_request',
-    status,
-    commandId: null,
-    acceptedSeq: 1,
-    contextSnapshotId: null,
-    modelCallId: null,
-    reason: null,
-    advice: { adviceId: id, severity: 'concern', observerExecutionId },
-  } as unknown as RunProjection['directives'][string];
+  const projection = runProjection(executions);
+  for (const [id, { node, advisor }] of Object.entries(executions)) {
+    const execution = projection.executions[id];
+    if (!execution) throw new Error('Missing execution');
+    execution.name = nodes.find((item) => item.id === node)?.label ?? node;
+    if (advisor) execution.purpose = 'advisor';
+  }
+  return { projection };
 }
 
 const reviewer = [
@@ -1831,371 +1608,26 @@ const reviewer = [
 const advisorRow = (view: { panel: () => HTMLElement | null | undefined }, id = 'exec_adv') =>
   view.panel()?.querySelector<HTMLElement>(`[data-activity-role="${id}"]`);
 
-it('lists the advisor after the roles, watching, with no Join; its View opens its execution in the record', async () => {
-  const { projection, definition } = advisedRun(
+it('keeps an on-demand consultation inside the caller’s work instead of adding a watching role', async () => {
+  const { projection } = advisedRun(
     {
-      exec_adv: { node: 'reviewer', status: 'waiting_message', advisor: true },
+      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
       exec_lead: { node: 'lead', status: 'active' },
     },
     reviewer,
   );
-  // A dropped advice is never counted.
-  projection.suppressedAdvice = [
-    {
-      observerExecutionId: 'exec_adv',
-      targetExecutionId: 'exec_lead',
-      severity: 'nit',
-      reason: 'cap',
-      runSeq: 3,
-    } as unknown as NonNullable<RunProjection['suppressedAdvice']>[number],
-  ];
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const onViewRun = vi.fn();
   const view = await mount(live(), {
     ownActive: ownRun,
     rowShown: true,
     onViewRun,
-    // Even offered as a target, the advisor takes no instruction.
-    targets: [{ id: 'exec_lead' }, { id: 'exec_adv' }],
   });
   await act(async () => view.toggle()?.click());
   const rows = [...(view.panel()?.querySelectorAll('[data-activity-role]') ?? [])];
-  expect(rows.map((row) => row.getAttribute('data-activity-role'))).toEqual([
-    'exec_lead',
-    'exec_adv',
-  ]);
-  const row = advisorRow(view);
-  expect(visibleText(row)).toBe(
-    `Reviewer${messages.Presence.detail.watching}${messages.Activity.view}`,
-  );
-  const buttons = [...(row?.querySelectorAll('button') ?? [])].map((button) => button.textContent);
-  expect(buttons).toEqual([messages.Activity.view]);
-  await act(async () => row?.querySelector('button')?.click());
-  expect(onViewRun).toHaveBeenCalledExactlyOnceWith('run_plan', 'exec_adv');
+  expect(rows.map((row) => row.getAttribute('data-activity-role'))).toEqual(['exec_lead']);
+  expect(advisorRow(view)).toBeNull();
 });
-
-it('says the advisor reviews and how many advice reached their targets; none on the way or undelivered', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  advise(projection, 'a1', 'exec_adv', 'delivered');
-  advise(projection, 'a2', 'exec_adv', 'delivered');
-  advise(projection, 'a3', 'exec_adv', 'queued');
-  advise(projection, 'a4', 'exec_adv', 'expired');
-  advise(projection, 'a5', 'exec_adv', 'not_delivered');
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  const row = advisorRow(view);
-  expect(row?.textContent).toContain(messages.Activity.reviewing);
-  expect(row?.textContent).toContain('2 pieces of advice delivered');
-  // Its state is the presence's name, as every row's; on screen the review says it, not twice.
-  expect(visibleText(row)).not.toContain(messages.Presence.state.working);
-  expect(row?.querySelector('.sr-only')?.textContent).toBe(messages.Presence.state.working);
-});
-
-it('counts neither on the line nor among the roles working: one role with its advisor is said alone', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  fixture.store = sessionStore({
-    runId: 'run_plan',
-    projection,
-    definition,
-    events: [{ ...readRequested, executionId: 'exec_lead' } as RunEvent],
-  });
-  projection.toolCalls.call_1 = {
-    toolCallId: 'call_1',
-    executionId: 'exec_lead',
-    name: 'read_file',
-    status: 'started',
-  } as unknown as RunProjection['toolCalls'][string];
-  const view = await mount(live(), { ownActive: ownRun });
-  const text = visibleText(view.line());
-  expect(view.bar()?.dataset.line).toBe('role');
-  expect(text).toContain(`${messages.Turn.tool.read_file} · src/session.ts`);
-  // One role: not named, not counted with the advisor.
-  expect(text).not.toContain('roles working');
-  expect(text).not.toContain('Lead');
-  expect(text).not.toContain('Reviewer');
-});
-
-it('says on the line that the advisor makes its last review once the roles have ended, and once only when open', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_adv: { node: 'session_advisor', status: 'active', advisor: true },
-    },
-    [
-      { id: 'lead', label: 'Lead' },
-      { id: 'session_advisor', label: 'Session advisor', advisor: true },
-    ],
-  );
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  expect(view.bar()?.dataset.line).toBe('advisor');
-  // The conversation's own advisor is called by the one word.
-  expect(visibleText(view.line())).toContain(
-    messages.Activity.finalReview.replace('{name}', messages.Advice.advisor),
-  );
-  expect(visibleText(view.bar())).not.toContain('Session advisor');
-  await act(async () => view.toggle()?.click());
-  // Open, its row says it: the line does not name it again.
-  expect(visibleText(view.bar()).split(messages.Advice.advisor).length - 1).toBe(1);
-  expect(visibleText(advisorRow(view))).toContain(messages.Activity.reviewing);
-});
-
-it('says a failed advisor on its row and raises no warning on the line: the run goes on', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_adv: { node: 'reviewer', status: 'failed', advisor: true },
-    },
-    reviewer,
-  );
-  projection.effects.effect_adv = {
-    effectId: 'effect_adv',
-    kind: 'model_request',
-    scope: 'exec_adv',
-    epoch: 1,
-    dispatched: true,
-    modelCallId: null,
-    status: 'settled',
-    outcome: 'failed',
-  };
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  // The widgets leave the advisor's own failure out of the conversation's attention
-  // (advisor-attention.test.ts): the line has nothing to warn of.
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  expect(visibleText(view.line())).not.toContain(messages.Widgets.actionFailure);
-  expect(view.line()?.querySelector('.text-warning')).toBeNull();
-  await act(async () => view.toggle()?.click());
-  expect(visibleText(advisorRow(view))).toContain(messages.Presence.state.failed);
-});
-
-it('keeps a past tool failure in the log while the role continues working', async () => {
-  const projection = runningProjection();
-  projection.toolCalls.call_1 = {
-    toolCallId: 'call_1',
-    executionId: 'exec_plan',
-    name: 'run_command',
-    status: 'requested',
-    phase: 'failed',
-    reason: 'tool_timeout',
-  };
-  fixture.store = sessionStore({ runId: 'run_plan', projection });
-  const view = await mount(
-    model(
-      {
-        live: true,
-        action: { ...noAction, visible: true, hasFailure: true, count: 0, summary: 'failure' },
-        failedExecutionId: 'exec_plan',
-        lastRun: false,
-      },
-      { runStatus: 'running' },
-    ),
-    { ownActive: ownRun, rowShown: true },
-  );
-  await act(async () => view.toggle()?.click());
-  expect(visibleText(view.line())).not.toContain(messages.Widgets.actionFailure);
-  expect(visibleText(view.line())).not.toContain(messages.Widgets.actionOpenFailure);
-});
-
-it('keeps the warning for a role’s own failure beside an advisor', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_writer: { node: 'writer', status: 'failed' },
-      exec_adv: { node: 'reviewer', status: 'failed', advisor: true },
-    },
-    reviewer,
-  );
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const failure = { ...noAction, visible: true, hasFailure: true, count: 1, summary: 'failure' };
-  const view = await mount(
-    model(
-      {
-        live: true,
-        action: failure as ChatWidgetModel['action'],
-        failedExecutionId: 'exec_writer',
-        lastRun: false,
-      },
-      { runStatus: 'running' },
-    ),
-    { ownActive: ownRun, rowShown: true },
-  );
-  expect(visibleText(view.line())).toContain(messages.Widgets.actionFailure);
-});
-
-it('says a paused run’s advisor paused, not watching', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'paused' },
-      exec_adv: { node: 'reviewer', status: 'paused', advisor: true },
-    },
-    reviewer,
-  );
-  projection.status = 'paused';
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const view = await mount(live(), { ownActive: { ...ownRun, status: 'paused' }, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  const row = advisorRow(view);
-  expect(row?.textContent).toContain(messages.Presence.state.paused);
-  expect(row?.textContent).not.toContain(messages.Presence.detail.watching);
-  expect(row?.textContent).not.toContain(messages.Activity.reviewing);
-});
-
-it('gives each of a team’s advisors its own row, name and count', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_rev: { node: 'reviewer', status: 'waiting_message', advisor: true },
-      exec_test: { node: 'tester', status: 'active', advisor: true },
-    },
-    [...reviewer, { id: 'tester', label: 'Tester', advisor: true }],
-  );
-  advise(projection, 'a1', 'exec_rev', 'delivered');
-  advise(projection, 'a2', 'exec_test', 'delivered');
-  advise(projection, 'a3', 'exec_test', 'delivered');
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  expect(visibleText(advisorRow(view, 'exec_rev'))).toContain('Reviewer');
-  expect(visibleText(advisorRow(view, 'exec_rev'))).toContain('1 piece of advice delivered');
-  expect(visibleText(advisorRow(view, 'exec_test'))).toContain('Tester');
-  expect(visibleText(advisorRow(view, 'exec_test'))).toContain('2 pieces of advice delivered');
-  // Two advisors are not two roles: the one role is not named on the line.
-  expect(visibleText(view.line())).not.toContain('roles working');
-});
-
-it('keeps a watching advisor’s mark still, by its shape; only a review turns it', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_rev: { node: 'reviewer', status: 'waiting_message', advisor: true },
-      exec_test: { node: 'tester', status: 'active', advisor: true },
-    },
-    [...reviewer, { id: 'tester', label: 'Tester', advisor: true }],
-  );
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  const mark = (id: string) => advisorRow(view, id)?.querySelector('svg');
-  // Watching uses no model request: no spinner, and a mark of its own shape.
-  expect(mark('exec_rev')?.getAttribute('class')).not.toContain('animate-spin');
-  expect(mark('exec_rev')?.innerHTML).not.toBe(mark('exec_test')?.innerHTML);
-  expect(mark('exec_test')?.getAttribute('class')).toContain('animate-spin');
-  // Watching is said beside the state, in the presence's word for it.
-  expect(visibleText(advisorRow(view, 'exec_rev'))).toContain(messages.Presence.detail.watching);
-  // Once every role has ended, the line about the last review turns only while it reviews.
-  const watchingLast = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_rev: { node: 'reviewer', status: 'waiting_message', advisor: true },
-    },
-    reviewer,
-  );
-  fixture.store = sessionStore({ runId: 'run_plan', ...watchingLast });
-  const last = await mount(live(), { ownActive: ownRun, rowShown: true });
-  // A watching advisor makes no last review: the line does not say one.
-  expect(last.bar()?.dataset.line).not.toBe('advisor');
-  expect(visibleText(last.line())).not.toContain('final review');
-});
-
-it('says no last review while the flow waits for its next step, a person or a role', async () => {
-  // Writer done, a decision to approve before the editor: the advisor reviewing meanwhile.
-  const waiting = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  waiting.projection.status = 'awaiting_user';
-  waiting.projection.approvals.approval_route = {
-    approvalId: 'approval_route',
-    kind: 'route',
-    status: 'pending',
-  } as unknown as RunProjection['approvals'][string];
-  fixture.store = sessionStore({ runId: 'run_plan', ...waiting });
-  const decision = await mount(live(), { ownActive: ownRun, rowShown: true });
-  expect(decision.bar()?.dataset.line).not.toBe('advisor');
-  expect(visibleText(decision.line())).not.toContain('final review');
-  // The next step's task is open but has no execution yet.
-  const next = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  next.projection.tasks.task_editor = {
-    taskId: 'task_editor',
-    nodeId: 'editor',
-    status: 'queued',
-    activeExecutionId: null,
-  } as unknown as RunProjection['tasks'][string];
-  fixture.store = sessionStore({ runId: 'run_plan', ...next });
-  const queued = await mount(live(), { ownActive: ownRun, rowShown: true });
-  expect(queued.bar()?.dataset.line).not.toBe('advisor');
-  // Another role still open, waiting for a reply: the flow goes on after the review.
-  const open = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_editor: { node: 'editor', status: 'waiting_message' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  fixture.store = sessionStore({ runId: 'run_plan', ...open });
-  // Its row on screen says it waits; the line has nothing of its own to say of it.
-  const role = await mount(live(), {
-    ownActive: ownRun,
-    rowShown: true,
-    timeline: <span data-presence-label="execution:exec_editor">editor row</span>,
-  });
-  expect(role.bar()?.dataset.line).not.toBe('advisor');
-});
-
-// composer-flow.md "활동 바": open, with the role rows saying everything and the run row on screen,
-// the line has nothing of its own to say: the run controls stand on it, and the panel keeps no
-// row for them.
-it('puts the run controls on the open line when the rows say everything', async () => {
-  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
-  const view = await mount(
-    model(
-      { live: true },
-      {
-        runStatus: 'running',
-        status: { state: 'hidden' } as ChatWidgetModel['plan']['status'],
-        choices: [],
-      },
-    ),
-    { ownActive: ownRun, rowShown: true },
-  );
-  await act(async () => view.toggle()?.click());
-  const reins = reinsRow(view.bar());
-  expect(view.line()?.contains(reins ?? null)).toBe(true);
-  expect(reinsRow(view.panel())).toBeUndefined();
-  // The rows are still in the panel; the line holds the name, Pause, Stop, then the toggle.
-  expect(view.panel()?.querySelector('[data-activity-role="exec_plan"]')).not.toBeNull();
-  expect(control(view, messages.Activity.pause)).toBeDefined();
-  expect(control(view, messages.Activity.stop)).toBeDefined();
-  expect(view.line()?.contains(view.toggle() ?? null)).toBe(true);
-  // Closed, the line has none; they fold away with the panel, out of reach.
-  await act(async () => view.toggle()?.click());
-  expect(reinsRow(view.line())).toBeUndefined();
-  expect(reinsRow(view.bar())?.closest('[inert]')).not.toBeNull();
-});
-
 it('offers no panel for an ended run with nothing to show in it, so no empty band is left', async () => {
   // The panel was open while the run went; the run ends with no plan and nothing measured.
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
@@ -2203,25 +1635,22 @@ it('offers no panel for an ended run with nothing to show in it, so no empty ban
   await act(async () => view.toggle()?.click());
   expect(view.panel()).not.toBeNull();
   await view.end(
-    model(
-      { live: false },
-      { status: { state: 'hidden' } as ChatWidgetModel['plan']['status'], choices: [] },
-    ),
+    model({ live: false }, { status: { state: 'hidden' } as ChatWidgetModel['plan']['status'] }),
   );
   expect(view.toggle()).toBeNull();
   expect(view.panel()?.closest('[hidden]') ?? null).not.toBeNull();
 });
 
 it('lists no advisor row for a run that has ended', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_adv: { node: 'reviewer', status: 'waiting_message', advisor: true },
+      exec_adv: { node: 'reviewer', status: 'succeeded', advisor: true },
     },
     reviewer,
   );
   projection.status = 'succeeded';
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   // The conversation presents the ended run; no run of the session goes on.
   const view = await mount(model());
   expect(view.bar()?.querySelector('[data-activity-role]')).toBeNull();
@@ -2230,8 +1659,8 @@ it('lists no advisor row for a run that has ended', async () => {
 
 it('leaves branch and PR reads to session details while keeping Overview', async () => {
   fixture.pullRequestPassive.mockClear();
-  const view = await mount(model());
-  expect(view.line()?.querySelector('[data-testid="session-summary-trigger"]')).not.toBeNull();
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
+  expect(view.line()?.querySelector('[data-testid="session-summary-trigger"]')).toBeTruthy();
   expect(view.line()?.textContent).not.toContain('feature/test');
   expect(fixture.pullRequestPassive).not.toHaveBeenCalled();
 });

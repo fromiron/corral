@@ -1,15 +1,20 @@
 import type { ApiError } from '@corral/client';
-import type { CorralDefinition, RunEvent, StreamFrame } from '@corral/contracts';
-import type { RuntimeTransport } from '@corral/core';
+import type { CreateRunRequest, RunEvent, StartRunRequest, StreamFrame } from '@corral/contracts';
+import type { RuntimeTransport, WorkStartContext } from '@corral/core';
 
 export type DemoMethod = Exclude<keyof RuntimeTransport, 'subscribe' | 'sendSecretResponse'>;
+type PublicCall<M extends DemoMethod> = Parameters<NonNullable<RuntimeTransport[M]>>;
+export type DemoArgs<M extends DemoMethod> = M extends 'startRun'
+  ? [CreateRunRequest | StartRunRequest, WorkStartContext?]
+  : M extends 'prepareRun'
+    ? [CreateRunRequest, WorkStartContext?]
+    : PublicCall<M>;
 export type DemoRequest = {
   [M in DemoMethod]: {
     type: 'request';
     id: number;
     method: M;
-    args: Parameters<NonNullable<RuntimeTransport[M]>>;
-    revisions?: DemoTeamRevision[];
+    args: DemoArgs<M>;
   };
 }[DemoMethod];
 /** The demo work folder's calls the page may make (demo/workspace.ts). */
@@ -34,7 +39,6 @@ export const DEMO_WORKSPACE_METHODS = [
   'verify',
   'fileOperations',
   'runSnapshots',
-  'exportRunArchive',
   'listComments',
   'addComment',
   'setCommentState',
@@ -55,16 +59,13 @@ export const DEMO_WORKSPACE_METHODS = [
 ] as const;
 export type DemoWorkspaceMethod = (typeof DEMO_WORKSPACE_METHODS)[number];
 
-export type DemoTeamRevision = { corralId: string; revision: number; definition: CorralDefinition };
-
 export type DemoMessage =
   | DemoRequest
   | { type: 'history'; id: number; runId: string }
   | { type: 'workspace'; id: number; method: DemoWorkspaceMethod; args: unknown[] }
   | { type: 'subscribe'; id: number; runId: string; afterSeq: number }
   | { type: 'unsubscribe'; id: number }
-  | { type: 'configure'; delayMs: number }
-  | { type: 'guidePause'; armed: boolean };
+  | { type: 'configure'; delayMs: number; korean: boolean };
 export type DemoResponse =
   | { type: 'result'; id: number; value: unknown }
   | {

@@ -9,12 +9,24 @@ import type {
   GoalStopReason,
   Receipt,
 } from '@corral/contracts';
-import type { SessionEntryStart } from './repository/index.ts';
 import type { UsageTotals } from './usage.ts';
 
+interface ContinuationOptions {
+  maxContinuations?: number;
+}
+
+export function effectiveContinuationLimit(
+  goal?: ContinuationOptions,
+  options?: ContinuationOptions,
+): number {
+  const byGoal = goal?.maxContinuations;
+  const byRequest = options?.maxContinuations;
+  if (byGoal !== undefined && byRequest !== undefined) return Math.min(byGoal, byRequest);
+  return byGoal ?? byRequest ?? (goal ? 5 : 0);
+}
+
 export type GoalWork =
-  | { kind: 'set'; input: ConversationGoalInput; start: SessionEntryStart }
-  | { kind: 'continue'; goalId: string };
+  { kind: 'set'; input: ConversationGoalInput } | { kind: 'continue'; runId: string };
 export interface JudgeUsage {
   modelCallId: string | null;
   inputTokens: number | null;
@@ -63,8 +75,6 @@ export interface GoalRecord {
   sessionId: string;
   revision: number;
   head: ConversationGoalHead;
-  start: SessionEntryStart;
-  nextCommandId: string | null;
   judgeCallId: string | null;
   cleared: boolean;
   events: GoalEvent[];
@@ -74,8 +84,6 @@ export interface GoalStore {
   active(): GoalRecord[];
   put(goal: GoalRecord): void;
   transaction<T>(work: () => T): T;
-  enqueue(goal: GoalRecord, commandId: string, text: string): void;
-  dismiss(sessionId: string, commandId: string): void;
 }
 export function goalError(code: CommandError['code']): CommandError {
   return { code, message: code };
@@ -107,12 +115,10 @@ export class ConversationGoals {
       goal: value && !value.cleared ? value.head : null,
     };
   }
-  check(sessionId: string, commandId: string, work: GoalWork): CommandError | null {
+  check(sessionId: string, work: GoalWork): CommandError | null {
     const goal = this.store.get(sessionId);
     if (work.kind === 'continue')
-      return goal?.head.phase === 'queued' &&
-        goal.head.goalId === work.goalId &&
-        goal.nextCommandId === commandId
+      return goal?.head.phase === 'queued' && goal.head.latestResultRunId === work.runId
         ? null
         : goalError('TARGET_TERMINAL');
     if (goal && goal.head.phase !== 'stopped') return goalError('RUN_ALREADY_ACTIVE');
@@ -120,21 +126,25 @@ export class ConversationGoals {
       ? null
       : goalError('REVISION_CONFLICT');
   }
-  started(sessionId: string, runId: string, work: GoalWork, judge: GoalJudge) {
+  started(
+    sessionId: string,
+    runId: string,
+    work: GoalWork,
+    judge: GoalJudge,
+    options?: ContinuationOptions,
+  ) {
     const now = this.clock.nowIso();
     const goal: GoalRecord =
       work.kind === 'set'
         ? {
             sessionId,
             revision: work.input.expectedGoalRevision + 1,
-            start: work.start,
             cleared: false,
             judgeCallId: null,
-            nextCommandId: null,
             head: {
               goalId: runId,
               criteria: work.input.criteria,
-              maxContinuations: work.input.maxContinuations ?? 5,
+              maxContinuations: effectiveContinuationLimit(work.input, options),
               roundNo: 0,
               phase: 'working',
               judge,
@@ -145,13 +155,12 @@ export class ConversationGoals {
             },
             events: [{ type: 'goal.set', recordedAt: now, payload: { roundNo: 1, runId } }],
           }
-        : this.store.get(sessionId, work.goalId)!;
+        : this.store.get(sessionId)!;
     if (work.kind === 'continue') goal.revision++;
     goal.head.roundNo++;
     goal.head.judge = judge;
     goal.head.currentRunId = runId;
     goal.head.phase = 'working';
-    goal.nextCommandId = null;
     goal.judgeCallId = null;
     goal.events.push({
       type: 'goal.round_started',
@@ -159,10 +168,6 @@ export class ConversationGoals {
       payload: { roundNo: goal.head.roundNo, runId },
     });
     this.store.put(goal);
-  }
-  pending(sessionId: string, commandId: string) {
-    const goal = this.store.get(sessionId);
-    return goal?.head.phase === 'queued' && goal.nextCommandId === commandId ? goal : null;
   }
   judging(goal: GoalRecord, runId: string, modelCallId: string, deadlineAt: string) {
     goal.revision++;
@@ -182,7 +187,7 @@ export class ConversationGoals {
     runId: string,
     usage: GoalRoundUsage,
     assessment: GoalAssessment | null,
-    failure: 'work_failed' | 'judgement_unavailable' | 'stopped' | null,
+    reason: GoalStopReason | null,
     cause: string | null,
   ) {
     return this.store.transaction(() => {
@@ -198,41 +203,21 @@ export class ConversationGoals {
       )
         return;
       const h = goal.head;
-      const reason =
-        failure ??
-        (assessment?.verdict === 'met'
-          ? 'met'
-          : h.roundNo > h.maxContinuations
-            ? 'continuation_limit'
-            : null);
       this.round(goal, runId, usage, assessment, reason, cause);
       if (reason) this.stop(goal, reason, cause);
       else {
         goal.revision++;
         h.phase = 'queued';
-        goal.nextCommandId = `goal_${h.goalId}_${h.roundNo + 1}`;
-        this.store.enqueue(
-          goal,
-          goal.nextCommandId,
-          [h.criteria.join('\n'), assessment!.summary].join('\n\n'),
-        );
       }
       this.store.put(goal);
       return goal;
     });
   }
-  queueEnded(
-    sessionId: string,
-    commandId: string,
-    reason: 'work_failed' | 'stopped',
-    cause: string,
-  ) {
-    this.store.transaction(() => {
-      const goal = this.pending(sessionId, commandId);
-      if (!goal) return;
-      this.stop(goal, reason, cause);
-      this.store.put(goal);
-    });
+  stopPending(sessionId: string, runId: string, reason: 'work_failed' | 'stopped', cause: string) {
+    const goal = this.store.get(sessionId);
+    if (goal?.head.phase !== 'queued' || goal.head.latestResultRunId !== runId) return;
+    this.stop(goal, reason, cause);
+    this.store.put(goal);
   }
   control(
     sessionId: string,
@@ -281,7 +266,6 @@ export class ConversationGoals {
         runId ?? (goal.head.phase === 'judging' ? goal.head.latestResultRunId : null);
       if (roundRun)
         this.round(goal, roundRun, usage(roundRun, goal.judgeCallId), null, reason, null);
-      if (goal.nextCommandId) this.store.dismiss(sessionId, goal.nextCommandId);
       if (goal.head.phase !== 'stopped') this.stop(goal, reason, null, command, runId);
       else goal.revision++;
       if (command.type === 'clear_goal') {
@@ -335,7 +319,6 @@ export class ConversationGoals {
     goal.head.phase = 'stopped';
     goal.head.stopReason = reason;
     goal.head.currentRunId = null;
-    goal.nextCommandId = null;
     goal.events.push({
       type: 'goal.stopped',
       recordedAt: this.clock.nowIso(),

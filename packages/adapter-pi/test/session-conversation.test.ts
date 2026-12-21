@@ -1,12 +1,6 @@
 import type { RunProjection } from '@corral/core';
 import { createTextAttachment, resolveProfileContext, waitForProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
-import {
-  type Context,
-  type FauxResponseStep,
-  fauxAssistantMessage,
-  fauxToolCall,
-} from '@earendil-works/pi-ai';
+import { type Context, type FauxResponseStep, fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
 import { measureContext } from '../src/ported/dsh/context.ts';
 import { liveRuntime } from './harness.ts';
@@ -51,7 +45,8 @@ it('retains an oversized explicitly pinned body and stops before any provider re
     schemaVersion: '0.1',
     commandId: 'too_many_pins',
     sessionId: 'session_pins',
-    definition: linearCorral(['writer']),
+    choice: { modelProfile: 'model-a' },
+    brief: 'Read the issue.',
     references: [attachment],
     mode: 'live',
   });
@@ -95,21 +90,8 @@ it('budgets a 16K conversation across runs and reuses its verified summary with 
       if (refuseSummary) return fauxAssistantMessage('');
       return fauxAssistantMessage(`VERIFIED_CHECKPOINT_${turn}. Continue the recorded work.`);
     }
-    const version = context.messages.find(
-      (message) => message.role === 'toolResult' && message.toolName === 'write_artifact',
-    );
-    if (!version) {
-      prompts.push({ turn, input, text });
-      return fauxAssistantMessage(
-        [fauxToolCall('write_artifact', { text: `Result ${turn}. ${source}` })],
-        { stopReason: 'toolUse' },
-      );
-    }
-    const { artifactVersionId } = JSON.parse(textOf(version));
-    return fauxAssistantMessage(
-      [fauxToolCall('submit_result', { artifactVersionIds: [artifactVersionId] })],
-      { stopReason: 'toolUse' },
-    );
+    prompts.push({ turn, input, text });
+    return fauxAssistantMessage(`Result ${turn}. ${source}`);
   };
   const { transport } = liveRuntime(
     Array.from({ length: 160 }, () => respond),
@@ -117,15 +99,15 @@ it('budgets a 16K conversation across runs and reuses its verified summary with 
   );
   let throughRunId: string | undefined;
   const next = async () => {
-    const definition = linearCorral(['writer']);
-    definition.input.brief =
+    const brief =
       turn === 1 ? 'INITIAL_SOURCE_TURN. Maintain the release notes.' : `Continue step ${turn}.`;
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: `history_${turn}`,
       sessionId: 'session_history',
       mode: 'live',
-      definition,
+      choice: { modelProfile: 'model-a' },
+      brief,
       ...(turn === 2
         ? { references: [{ kind: 'file', path: 'docs/release.md', lines: { start: 2, end: 4 } }] }
         : {}),
@@ -177,39 +159,22 @@ it('turns precede the assignment and later follow-ups reuse them as a cached pre
         message.role === 'user' && textOf(message).includes('[Corral assignment metadata]'),
     );
     const brief = /## brief\n\n([\s\S]*?)(?:\n\n## |$)/.exec(textOf(assignment!))?.[1] ?? '';
-    const resultOf = (name: string) => {
-      const message = context.messages.find(
-        (item) => item.role === 'toolResult' && item.toolName === name,
-      );
-      return message ? (JSON.parse(textOf(message) || '{}') as Record<string, unknown>) : null;
-    };
-    const call = (name: string, args: Record<string, unknown>) =>
-      fauxAssistantMessage([fauxToolCall(name, args as Parameters<typeof fauxToolCall>[1])], {
-        stopReason: 'toolUse',
-      });
-    const written = resultOf('write_artifact');
-    if (!written) {
-      firstRequests.push(structuredClone(context.messages));
-      return call('write_artifact', {
-        text: brief === '피보나치 수열 설명해봐' ? LONG_ANSWER : `Reply to ${brief}`,
-      });
-    }
-    if (!resultOf('submit_result'))
-      return call('submit_result', { artifactVersionIds: [written.artifactVersionId] });
-    return fauxAssistantMessage('Done.');
+    firstRequests.push(structuredClone(context.messages));
+    return fauxAssistantMessage(
+      brief === '피보나치 수열 설명해봐' ? LONG_ANSWER : `Reply to ${brief}`,
+    );
   };
   const { transport } = liveRuntime(Array.from({ length: 30 }, () => respond));
   const run = async (commandId: string, brief: string, throughRunId?: string) => {
-    const definition = linearCorral(['writer']);
-    definition.input = { ...definition.input, brief };
     const { runId, receipt } = await transport.startRun({
       schemaVersion: '0.1',
       commandId,
-      definition,
+      choice: { modelProfile: 'model-a' },
+      brief,
       mode: 'live',
       sessionId: 'session_chat',
       ...(throughRunId ? { conversation: { throughRunId } } : {}),
-    } as Parameters<typeof transport.startRun>[0]);
+    });
     if (!runId) throw new Error(JSON.stringify(receipt.error));
     const final = await waitForProjection(transport, runId, (state) =>
       ['succeeded', 'failed', 'cancelled'].includes(state.status),

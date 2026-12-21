@@ -1,9 +1,7 @@
-import { type CorralDefinition, ExecutionStatus, type RunEvent } from '@corral/contracts';
-import { pendingInteractions, type RunProjection } from '@corral/core';
+import { ExecutionStatus, type RunEvent } from '@corral/contracts';
+import { pendingInteractions, type RunProjection, type RunSnapshot } from '@corral/core';
 import {
   buildTurnProcess,
-  type CriteriaVersion,
-  criteriaVersions,
   executionViewPresence,
   type Presence,
   type ProcessRow,
@@ -18,8 +16,6 @@ import {
   turnSummary,
 } from '@corral/react';
 import {
-  AdviceSummary,
-  AdviceText,
   Button,
   Collapse,
   cn,
@@ -46,7 +42,7 @@ import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useStat
 import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
-import { useWorkFlowShownBeside } from './shownRunView.ts';
+import { useOverviewShownBeside } from './shownRunView.ts';
 
 type IconName =
   | 'file'
@@ -315,58 +311,16 @@ function Sources({ sources }: { sources: ProcessRow['sources'] }) {
 }
 
 /** A step's name as the work log shows it on its row. */
-export function useStepName() {
+export function useStepName(simulated = false) {
   const t = useTranslations('Turn');
-  return (row: Exclude<ProcessRow, { kind: 'advice' }>) =>
+  return (row: ProcessRow) =>
     row.kind === 'model'
-      ? t('request', { no: row.no })
+      ? t(simulated ? 'simulatedRequest' : 'request', { no: row.no })
       : row.kind === 'agent'
         ? row.label
         : t.has(`tool.${row.name}`)
           ? t(`tool.${row.name}`)
           : row.name;
-}
-
-/**
- * An advice in the work it was given to: its line (the advisor · severity · first line · how its
- * delivery stands, in the words a person's instruction uses) opens to its words.
- */
-function AdviceStep({
-  row,
-  name,
-  isLast,
-  criteria,
-}: {
-  row: Extract<ProcessRow, { kind: 'advice' }>;
-  name: string;
-  isLast: boolean;
-  criteria: ReadonlyMap<string, CriteriaVersion>;
-}) {
-  const tm = useTranslations('Sessions.meta');
-  const size = useSize();
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return (
-    // The step's label names the advisor once; its line under it says the rest.
-    <ThinkingStep
-      icon="message-circle"
-      label={name}
-      status="complete"
-      isLast={isLast}
-      className="turn-process-row"
-    >
-      <AdviceSummary
-        items={[row]}
-        status={<span data-advice-state={row.state}>{tm(row.state)}</span>}
-        open={open}
-        controls={id}
-        onToggle={() => setOpen((value) => !value)}
-        className={size.type.body}
-        criteria={criteria}
-      />
-      <AdviceText id={id} open={open} items={[row]} nameOf={() => name} criteria={criteria} />
-    </ThinkingStep>
-  );
 }
 
 /**
@@ -376,7 +330,7 @@ function AdviceStep({
 export function TurnProcess({
   events,
   projection,
-  definition = null,
+  snapshot = null,
   readSkillBody,
   onOpenArtifact,
   onTimePoint,
@@ -400,7 +354,7 @@ export function TurnProcess({
 }: {
   events: readonly RunEvent[];
   projection: RunProjection;
-  definition?: CorralDefinition | null;
+  snapshot?: RunSnapshot | null;
   readSkillBody?: ReadSkillBody | undefined;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   onTimePoint?: ((seq: number) => void) | undefined;
@@ -412,7 +366,7 @@ export function TurnProcess({
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
-  label: (nodeId: string) => string;
+  label: (purpose: string, recorded?: string) => string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** What ends the head line: the run's number, which opens its record. */
@@ -440,9 +394,7 @@ export function TurnProcess({
   const tr = useTranslations('RequestInputs');
   const to = useTranslations('Observation');
   const basis = useToolBasis();
-  // A bare status's presence; an execution's, when the status is one, knows whether it is an
-  // advisor (its wait for a message is watching).
-  const saidBeside = useWorkFlowShownBeside(projection.runId);
+  const saidBeside = useOverviewShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
     if (!parsed.success) return statusPresence(status);
@@ -450,7 +402,7 @@ export function TurnProcess({
     return executionViewPresence(
       {
         status: parsed.data,
-        ...(execution?.advisor ? { advisor: execution.advisor } : {}),
+        purpose: execution?.purpose ?? 'main',
         ...(execution?.status === parsed.data ? { waitingOn: execution.waitingOn } : {}),
       },
       projection,
@@ -467,28 +419,24 @@ export function TurnProcess({
     words(presenceOf(status, executionId)) ?? status;
   const panel = useId();
   const panelWords = useTranslations('SessionPanel');
-  const stepName = useStepName();
+  const stepName = useStepName(projection.mode === 'mock');
   const process = useMemo(
     () => given ?? buildTurnProcess(events, projection, {}, label),
     [given, events, projection, label],
   );
   const summary = events.length ? process : { ...process, ...turnSummary(projection) };
-  const criteria = useMemo(
-    () => criteriaVersions(projection, definition),
-    [projection, definition],
-  );
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];
   const carried = useMemo(
     () =>
       new Map(
-        (lead ? requestInputs(events, projection, definition, lead) : []).map((item) => [
+        (lead ? requestInputs(events, projection, snapshot, lead) : []).map((item) => [
           item.modelCallId,
           item,
         ]),
       ),
-    [events, projection, definition, lead],
+    [events, projection, snapshot, lead],
   );
   const asking = useMemo(
     () =>
@@ -620,18 +568,6 @@ export function TurnProcess({
   };
   const { rows, requests, activeRequest } = useMemo(() => workLog(process), [process]);
   function step(row: ProcessRow, last: boolean): ReactNode {
-    if (row.kind === 'advice') {
-      const observer = projection.executions[row.observerExecutionId];
-      return (
-        <AdviceStep
-          key={`advice:${row.id}`}
-          row={row}
-          name={observer ? label(observer.nodeId) : row.observerExecutionId}
-          isLast={last}
-          criteria={criteria}
-        />
-      );
-    }
     if (row.kind === 'model') {
       const label = stepName(row);
       // The applied level stays on the row; the rest of the record is in the details.
@@ -767,7 +703,7 @@ export function TurnProcess({
         </CompactStep>
       );
     }
-    // A team role's row says its own state once, by its execution, and keeps its failure.
+    // An agent's row says its own state once, by its execution, and keeps its failure.
     const rowPresence = presenceOf(row.status, row.id);
     const state = rowPresence ? tp(rowPresence.labelKey) : row.status;
     const rowDetail = rowPresence?.detailKey ? tp(rowPresence.detailKey) : undefined;

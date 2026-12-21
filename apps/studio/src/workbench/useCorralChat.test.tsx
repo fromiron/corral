@@ -59,7 +59,7 @@ function resultProjection(bodyAvailable: boolean) {
     inputArtifactVersionIds: [],
     bodyAvailable,
   };
-  value.output = { nodeId: 'output', artifactVersionIds: ['result'] };
+  value.output = { artifactVersionIds: ['result'] };
   return value;
 }
 

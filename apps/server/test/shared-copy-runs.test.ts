@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { CorralDefinition } from '@corral/contracts';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
 // A local host shares the Paddock with people's work, but an agent run that writes files is one
@@ -67,72 +67,59 @@ async function setup() {
   assert(created.ok);
   const sessionId = created.session.sessionId;
   await workspaces.createWorktree(sessionId);
-  const team = async (id: string, tools: CorralDefinition['roles'][number]['allowedWorkTools']) => {
-    const definition = linearCorral(['agent'], id);
-    const [role] = definition.roles;
-    assert(role);
-    role.allowedWorkTools = tools;
-    const saved = await repository.save({ definition, expectedDefinitionRevision: null });
-    assert(saved.ok);
-    return saved.record;
-  };
-  const writer = await team('copy_writer', [
-    'write_artifact',
-    'list_files',
-    'read_file',
-    'write_file',
-  ]);
-  const reader = await team('copy_reader', ['write_artifact', 'list_files', 'read_file']);
-  const launch = (commandId: string, record: typeof writer) =>
+  const launch = (commandId: string, taskScope: 'work' | 'review_only' = 'work') =>
     transport.startRun({
       schemaVersion: '0.1',
       commandId,
       sessionId,
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
+      taskScope,
+      brief: taskScope === 'work' ? 'Edit a.txt' : 'Review a.txt',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
     });
-  const json = async (path: string, body?: unknown) => {
-    const response = await call(`${server.url}/api/v1${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const value = await response.json();
-    expect(response.ok, JSON.stringify(value)).toBe(true);
-    return value;
-  };
-  return { server, repository, sessionId, writer, reader, launch, json };
+  return { server, repository, sessionId, launch };
 }
 
 it('refuses a second writing run on the copy, naming the run that writes, and admits a reader beside it', async () => {
   const s = await setup();
-  const first = await s.launch('writer_a', s.writer);
+  const first = await s.launch('writer_a');
   expect(first.receipt.status).toBe('applied');
-  const second = await s.launch('writer_b', s.writer);
+  const second = await s.launch('writer_b');
   expect(second.runId).toBeNull();
   expect(second.receipt.error).toMatchObject({
     code: 'RUN_ALREADY_ACTIVE',
     owner: { kind: 'run', id: first.runId, sessionId: s.sessionId, state: 'active' },
   });
-  const reading = await s.launch('reader', s.reader);
+  const reading = await s.launch('reader', 'review_only');
   expect(reading.receipt.status).toBe('applied');
 });
 
 it("a queued start that races in past the session's open run is refused, and its entry keeps the owner", async () => {
-  const s = await setupWithWriter();
-  // The queue looks for an open run before it starts; one starting in between is not seen.
-  const listRuns = s.server.coordinator.listRuns.bind(s.server.coordinator);
-  vi.spyOn(s.server.coordinator, 'listRuns').mockImplementation(() =>
-    listRuns().filter((run) => run.runId !== s.writing),
-  );
+  const s = await setup();
+  const waiting = new Gate();
+  const proceed = new Gate();
+  const current = WorkspaceService.prototype.currentTree;
+  vi.spyOn(WorkspaceService.prototype, 'currentTree').mockImplementationOnce(async function (
+    this: WorkspaceService,
+    ...args
+  ) {
+    waiting.open();
+    await proceed.wait();
+    return current.apply(this, args);
+  });
+  cleanups.push(async () => proceed.open());
   const added = await s.repository.addSessionEntry(s.sessionId, {
     intent: 'queue',
     text: 'After the writer.',
     state: 'queued',
-    start: { choice: { modelProfile: 'model-a' }, mode: 'mock', team: 'none' },
+    start: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
   });
   assert(added.ok);
   const entryId = added.session.entries.at(-1)?.entryId;
+  await waiting.wait();
+  const writer = await s.launch('writer_b');
+  assert(writer.runId);
+  proceed.open();
   await vi.waitFor(
     async () =>
       expect(
@@ -144,7 +131,7 @@ it("a queued start that races in past the session's open run is refused, and its
         runId: null,
         refusal: {
           code: 'RUN_ALREADY_ACTIVE',
-          owner: { kind: 'run', id: s.writing, sessionId: s.sessionId, state: 'active' },
+          owner: { kind: 'run', id: writer.runId, sessionId: s.sessionId, state: 'active' },
         },
       }),
     { timeout: 10_000 },
@@ -185,7 +172,7 @@ it.each(['resume', 'fork'] as const)('keeps the writing run named by a blocked %
 /** The fixture with one writing run holding the copy. */
 async function setupWithWriter() {
   const s = await setup();
-  const first = await s.launch('writer_a', s.writer);
+  const first = await s.launch('writer_a');
   expect(first.receipt.status).toBe('applied');
   assert(first.runId);
   return { ...s, writing: first.runId };

@@ -1,17 +1,23 @@
-# 초기 개발의 테스트 운영
+# 테스트 운영
 
 기본 E2E의 범위는 [데모·출시 명세](../specs/features/demo-release.md)를 따른다. 매 UI 변경마다 상세 브라우저 시나리오 전체를 통과시키는 것을 개발의 전제로 삼지 않는다.
 
-기본 Vitest 테스트 한 건의 제한 시간은 15초다. 저장소 전체와 개별 패키지에서 같으며, 별도 시간이 필요한 테스트는 자체 제한을 명시한다.
+[Vitest 기본 제한 시간](../../vitest.defaults.ts)은 한 건에 15초다. [Storybook 프로젝트](../../packages/react/vitest.storybook.config.ts)는 60초를 쓰고 개별 테스트는 자체 제한을 지정할 수 있다.
 
 | 명령 | 용도 |
 |---|---|
-| `pnpm test:e2e` | PR CI와 일반 개발의 Chromium 스모크 2개. 대화 전송·답변·재로드, 캔버스 포인터 연결 |
+| `pnpm test:e2e` | PR CI와 일반 개발의 Chromium 스모크 2개. 대화 전송·답변·재로드, 한 메시지의 계획 요청과 재로드 후 보존 |
 | `pnpm test:e2e:extended` | 변경한 영역의 상세 시나리오를 필요할 때 선택 실행 |
+| `pnpm test:performance` | 최적화한 Studio에서 스트리밍 중 실행 기록을 탐색하고 지시 접수와 화면 반영 시간을 측정한다. 부하와 지연 주입 반례는 [성능 기준](../specs/features/demo-release.md#수용-조건)을 따른다. |
 | `pnpm release:gate` | 전체 확장 E2E와 다중 브라우저·접근성·IME를 포함한 출시 검증 |
 | `pnpm storybook:themes` | Storybook의 모든 스토리를 라이트, 다크, 내장 테마마다 한 번씩 그려 접근성 검사(대비 포함)를 돌린다. 토큰이나 테마를 바꿀 때 돌리고, `pnpm test`에는 들지 않는다. 테마 이름을 주면 그 테마만 돈다(`pnpm storybook:themes builtin:nord dark`). 모르는 이름이면 아무것도 돌리지 않고 고를 수 있는 이름을 말하며 실패한다 |
 
-서버 스모크는 먼저 `pnpm --filter @corral/studio build`가 필요하다. 공급자 응답은 기존 로컬 fake를 쓰며 유료 API는 호출하지 않는다. 기본 검사는 Chromium만 설치하면 된다. 확장 검사의 Firefox 프로젝트는 `pnpm --filter @corral/studio exec playwright install firefox`로 따로 준비한다.
+## 준비
+
+- [PR 게이트](../../.github/workflows/pr.yml)에서 Storybook과 서버 스모크에 Chromium을 쓴다. `pnpm install --frozen-lockfile` 뒤에 `pnpm --filter @corral/studio exec playwright install chromium`으로 설치한다. Linux에서 브라우저 시스템 의존성도 설치하려면 `chromium` 앞에 `--with-deps`를 넣는다.
+- Linux에서 [검사 프로세스 격리 테스트](../../apps/server/test/verification-runner.test.ts)를 돌리려면 Bubblewrap(`/usr/bin/bwrap`)도 설치한다.
+- 확장 검사의 Firefox 프로젝트는 `pnpm --filter @corral/studio exec playwright install firefox`로 따로 준비한다.
+- 서버 스모크를 실행하기 전에 `pnpm --filter @corral/studio build`로 현재 소스를 빌드한다. 공급자 응답은 로컬에서 모의하며 유료 API는 호출하지 않는다.
 
 특정 회귀만 확인할 때는 파일과 프로젝트를 지정한다.
 
@@ -19,7 +25,7 @@
 pnpm test:e2e:extended e2e/server/server.spec.ts --project=server --workers=1
 ```
 
-세션 테스트는 대화 옆 패널의 탭(파일 · 문서 · 변경 · 실행 #n · 결과 등)을 `workbench.ts`의 도우미(`openPanelTab`, `openPane`, `selectPanelTab`, `closePanel`)로 열고 고르고 닫는다. `openPane`은 명령 팔레트의 "{탭 이름} 열기"(Open {tab})를 고른다. 문서 탭은 그 접근 이름으로 찾는다(이름이 같으면 " — 폴더", 원본 폴더면 ", 프로젝트 원본 폴더"가 붙는다. [세션 패널 › 문서 탭](../specs/features/session-panel.md#문서-탭)). 다른 탭으로 이동한 뒤 보존된 입력을 검사할 때와 실제 입력할 때를 구분한다. 실행 완료는 개별 실행 행의 부분 일치 텍스트가 아니라 Run의 정확한 상태나 확정 결과로 기다린다. 디자인킷 전환 뒤에도 키보드 조작·전체 식별자 펼치기·초안 보존 같은 원래 검증 목적은 유지한다.
+세션 테스트는 대화 옆 패널의 탭(파일 · 문서 · 변경 · 트레이스 · 결과 등)을 `workbench.ts`의 도우미(`openPanelTab`, `openPane`, `selectPanelTab`, `closePanel`)로 열고 고르고 닫는다. 이전 요청을 살펴보려면 `openPanelTab(page, 'Trace', { run })`으로 트레이스 안의 요청 기록을 고른다. `openPane`은 명령 팔레트의 "{탭 이름} 열기"(Open {tab})를 고른다. 문서 탭은 그 접근 이름으로 찾는다(이름이 같으면 " — 폴더", 원본 폴더면 ", 프로젝트 원본 폴더"가 붙는다. [세션 패널 › 문서 탭](../specs/features/session-panel.md#문서-탭)). 다른 탭으로 이동한 뒤 보존된 입력을 검사할 때와 실제 입력할 때를 구분한다. 실행 완료는 개별 실행 행의 부분 일치 텍스트가 아니라 Run의 정확한 상태나 확정 결과로 기다린다. 검토·승인·보완이 있는 요청은 마지막 Run이 끝나도 요청 단위 판정을 확인해야 한다. 디자인킷 전환 뒤에도 키보드 조작·전체 식별자 펼치기·초안 보존 같은 원래 검증 목적은 유지한다.
 
 ## 마지막 검증 절차
 
@@ -45,7 +51,7 @@ pnpm test:e2e:extended e2e/server/server.spec.ts --project=server --workers=1
 7. 바꾼 것에 따라 다음을 더 돌린다.
    - 어느 `package.json`의 `dependencies`·`devDependencies`·`optionalDependencies`·`engines`, `pnpm-lock.yaml`, `docs/dependency-lock.json` 가운데 하나라도 바뀌었으면 `pnpm deps:check`([AGENTS.md › Validation and Documentation](../../AGENTS.md#validation-and-documentation)). PR 게이트에는 없고 출시 게이트에만 있다.
    - `tools/release/`나 `tools/deps/`를 바꿨으면 `pnpm test:release`. 이 `node --test` 테스트는 `pnpm test`에도 PR 게이트에도 들지 않는다.
-   - `apps/server/resources/builtin/`을 바꿨으면 더 돌릴 것이 없다. `pnpm test`가 `pnpm builtin:check`와 같은 검사를 한다([기본 제공 스킬과 에이전트 › 생성과 검사](../specs/features/builtin-crew.md#생성과-검사)).
+   - `apps/server/resources/builtin/`을 바꿨으면 더 돌릴 것이 없다. `pnpm test`가 `pnpm builtin:check`와 같은 검사를 한다([기본 제공 스킬 › 생성과 검사](../specs/features/builtin-skills.md#생성과-검사)).
 8. 확장 검사를 돌린다. `apps/`나 `packages/` 아래(Studio·서버·패키지)에 바뀐 것이 없으면 8·9단계를 건너뛴다. 동작을 바꾸지 않고 파일 이동·이름 바꾸기와 경로를 가리키는 줄만 고친 작업도 8·9단계를 건너뛰고 6단계의 스모크로 갈음한다. 그런 작업인지는 작업의 커밋마다 `git show -M --stat <커밋>`으로 이름이 바뀐 파일과 고친 파일을 보고, `git show -M -U0 <커밋>`으로 고친 줄이 모두 경로를 가리키는 줄(import·mock 경로, 테스트가 글자로 든 경로, worker·asset URL, 문서의 링크)인지 확인한다.
    - 언제나: 바꾼 영역의 확장 스펙 파일만, 위 "특정 회귀만 확인할 때"의 형식(스펙 경로, `--project`, `--workers`)으로 돌린다.
    - [docs/plans](../plans/)에 계획을 두는 긴 작업([AGENTS.md › Getting Started](../../AGENTS.md#getting-started) 4번)을 끝낼 때만: 확장 검사 전체를 돌린다.
@@ -81,7 +87,7 @@ pnpm test:e2e:extended e2e/server/server.spec.ts --project=server --workers=1
 4. 실패한 파일만 워커 하나로, 다른 무거운 프로세스 없이 다시 돌린다. Vitest 파일은 경로를 준다. Playwright 스펙은 위 "특정 회귀만 확인할 때"의 명령 형식으로 스펙 경로를 `--project`보다 앞에 두고, 프로젝트는 실패 보고에 찍힌 이름을 쓴다.
 
    ```sh
-   pnpm test apps/server/test/builtin-crew.test.ts --maxWorkers=1
+   pnpm test apps/server/test/builtin-skills.test.ts --maxWorkers=1
    ```
 
    통과하면 결과는 **흔들림**이다. 같은 테스트가 다시 실패하면 5단계로 간다.
@@ -128,9 +134,9 @@ pnpm --filter @corral/studio exec playwright test --config playwright.flow.confi
 
 | 장면 | 재는 전이 | 추가 확인 |
 |---|---|---|
-| ① 대기 | 빈 대화 → 요청 전송 → 실행 시작 → 완료 | 활동 바가 실행 전후 같은 높이, 밝은·어두운 테마 |
-| ② 여러 역할 | 세 역할이 함께 작업 중인 상태에서 하나씩 완료 | 닫힌 활동 바가 화면에 보이는 역할을 다시 말하지 않음, 펼쳐서 합류까지 조작 두 번, reduced motion |
-| ③ 합류·끼어들기 | 합류 전송 → 읽힘, 끼어들기 → 응답이 끊기고 전달됨, 읽히지 못한 합류가 새 요청으로 시작 | 키보드만으로, 끊긴 응답이 제자리에 남음. 출력과 성공이 따로 닿는 변형, 답 본문이 먼저 해제되는 변형 |
+| ① 대기 | 빈 대화 → 요청 전송 → 실행 시작 → 완료 | 활동 줄이 빈 대화와 정보가 없는 완료 상태에서 공간을 차지하지 않음, 밝은·어두운 테마에서 작업 중 높이가 같음 |
+| ② 병렬 조사 | 주 실행과 조사 두 개가 함께 작업 중인 상태에서 하나씩 완료 | 활동 줄에 화면의 작업을 중복 표시하지 않음, 메시지는 주 실행에 전달, reduced motion |
+| ③ 진행 중 메시지 | 응답 중 메시지 전송 → 전달 확인, 다음 요청 대기, 성공까지 읽지 못한 메시지를 새 요청으로 시작 | 키보드로 전송, 끊긴 응답은 제자리에 보존, 초안 유지와 중복 전달 방지 |
 | ④ 승인·입력 대기 | 작업 중 → 응답 대기 → 답함 → 작업 중. 카드를 화면 밖으로 올린 뒤 활동 바에서 승인 | 같은 요청이 화면에 한 번, 입력해 둔 초안 보존, Enter로 승인되지 않음 |
 | ⑤ 인용 | 구절 선택 → 칩 → 전송 → 보낸 칩에서 원문으로 | 키보드만으로, 칩이 늘어도 입력 아래 가장자리 고정 |
 | 사이드바 | 실행 종료 → 2초 안에 다음 실행 시작 | 행이 묶음을 옮기지 않음, 응답 대기는 즉시 이동 |
@@ -144,7 +150,7 @@ pnpm --filter @corral/studio exec playwright test --config playwright.flow.confi
 - 실제 브라우저가 필요한 경계만 E2E로 남긴다. 포인터 hit testing, 실제 포커스·키보드, 페이지 재로드와 서버 연결이 해당한다.
 - 기본 스모크는 두 흐름으로 유지한다. 새 상세 기능은 기존 단위·통합 테스트에 추가하고, 브라우저 검증이 필요하면 해당 파일만 선택 실행한다.
 - 포인터 입력은 실제 핸들로 보내고 결과를 확인한다. `force`, DOM 이벤트 직접 호출, 임의 sleep으로 가려진 핸들이나 잘못된 대상을 통과시키지 않는다.
-- 캔버스와 무관한 서버 테스트는 그래프를 UI로 매번 재조립하지 않고 기존 fixture/API를 우선한다. 현재 확장 검사에 남은 중복 UI 준비는 해당 시나리오를 수정할 때 함께 줄인다.
+- 서버 테스트의 선행 상태는 기존 fixture/API로 준비한다. 대상 시나리오의 입력·전송·검사·결과 확인은 실제 UI로 조작한다.
 - 한 테스트는 한 사용자 결과를 확인한다. 화면의 모든 중간 상태를 고정하지 않는다. 재시도는 0이며, 실패 trace에서 대상 부재·입력 가림·서버 실패를 먼저 구분한다.
 
 기존 상세 파일은 선택 검증용으로 유지한다. 기본 게이트에서 제외됐다는 사실은 그 시나리오의 통과나 출시 준비 완료를 뜻하지 않는다.

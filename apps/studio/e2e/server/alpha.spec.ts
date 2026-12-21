@@ -8,12 +8,9 @@ import {
   lastRunSucceeded,
   newConversation,
   openChangesView,
-  openConversationDetails,
   openFolderSettings,
-  openLibraryTeams,
   openPane,
   openPanelTab,
-  openProject,
   requestBox,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -88,14 +85,8 @@ async function project(page: Page, corral: Harness, options: { check?: string } 
   return { original, remote, before };
 }
 
-async function startSession(page: Page, team?: string) {
-  if (team) {
-    // A team is chosen in the new conversation's details before it starts.
-    const details = await openConversationDetails(page);
-    await details.getByRole('combobox', { name: 'Crew', exact: true }).click();
-    await page.getByRole('option', { name: team, exact: true }).click();
-    await details.getByRole('button', { name: 'Start chat', exact: true }).click();
-  } else await newConversation(page);
+async function startSession(page: Page) {
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
   await openPanelTab(page, 'Changes');
@@ -251,88 +242,25 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   expect(corral.errors).toEqual([]);
 });
 
-function writerTeam(path: string) {
-  writeFileSync(
-    path,
-    JSON.stringify({
-      schemaVersion: '0.1',
-      id: 'alpha_writer',
-      name: 'Alpha writer',
-      entryNodeId: 'writer',
-      input: { brief: 'Write notes.', criteria: ['Be brief.'] },
-      roles: [
-        {
-          id: 'writer_role',
-          name: 'Writer',
-          prompt: 'Write the notes file.',
-          modelProfile: 'model-a',
-          allowedWorkTools: ['write_artifact', 'list_files', 'read_file', 'write_file'],
-          allowedCollaborationTools: ['submit_result'],
-          outputContract: 'text',
-        },
-      ],
-      nodes: [
-        {
-          id: 'writer',
-          type: 'agent',
-          label: 'Writer',
-          roleId: 'writer_role',
-          invocation: 'scheduled',
-          inputBindings: [{ kind: 'run_input', name: 'brief' }],
-          outputName: 'notes',
-        },
-        {
-          id: 'output',
-          type: 'output',
-          label: 'Output',
-          inputBindings: [{ kind: 'task_output', name: 'final', sourceNodeId: 'writer' }],
-          requireApproval: false,
-        },
-      ],
-      controlEdges: [
-        { id: 'e1', source: 'writer', sourcePort: 'out', target: 'output', targetPort: 'in' },
-      ],
-      capabilityLinks: [],
-      limits: {
-        maxDelegationDepth: 2,
-        maxModelConcurrency: 3,
-        maxSpawns: 12,
-        maxQuestions: 6,
-        questionTimeoutMs: 120000,
-      },
-    }),
-  );
-  return path;
-}
-
 test('one deterministic agent request changes the copy, and the person commits and pushes it', async ({
   page,
   corral,
 }) => {
   const { original, remote, before } = await project(page, corral);
-  await openLibraryTeams(page);
-  await page
-    .locator('input[type=file]')
-    .setInputFiles([writerTeam(join(corral.workspace, 'team.corral.json'))]);
-  await expect(page).toHaveURL(/\/edit$/);
-  await openProject(page);
-  const { sessionId } = await startSession(page, 'Alpha writer');
+  const { sessionId } = await startSession(page);
   await closePanel(page);
   await requestBox(page).fill('Write the notes');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
   const copy = copyOf(original, sessionId);
-  // the session's lead calls the team's writer, whose node is team_writer_role.
-  expect(readFileSync(join(copy, 'notes', 'team_writer_role.md'), 'utf8').length).toBeGreaterThan(
-    0,
-  );
+  expect(readFileSync(join(copy, 'notes', 'main.md'), 'utf8').length).toBeGreaterThan(0);
 
-  await commitAndPush(page, 'notes/team_writer_role.md', 'Add notes', 'feature/notes');
+  await commitAndPush(page, 'notes/main.md', 'Add notes', 'feature/notes');
   await expect
     .poll(() => git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads/feature/notes'))
     .toBe('refs/heads/feature/notes');
   expect(git(remote, 'show', '--name-only', '--format=%s', 'feature/notes')).toBe(
-    'Add notes\n\nnotes/team_writer_role.md',
+    'Add notes\n\nnotes/main.md',
   );
   expect(git(original, 'rev-parse', 'HEAD')).toBe(before.head);
   expect(git(original, 'status', '--porcelain')).toBe(before.status);

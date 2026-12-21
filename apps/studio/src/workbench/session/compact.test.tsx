@@ -4,7 +4,7 @@ import { ApiError } from '@corral/client';
 import { textAttachmentKey } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection } from '@corral/core';
-import { Gate, linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -48,7 +48,6 @@ vi.mock('../navigation.ts', () => ({
 }));
 vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => null,
-  useTeamRoles: () => [],
 }));
 const { stash: promptStash, control: stashControl } = memoryPromptStash();
 vi.mock('../useMentionSearch.ts', () => ({
@@ -69,8 +68,7 @@ afterEach(async () => {
 const session: WorkSession = {
   sessionId: 'session',
   projectId: 'project',
-  corralId: 'team',
-  auto: null,
+  choice: null,
   title: 'Session',
   objective: '',
   pinned: false,
@@ -81,18 +79,11 @@ const session: WorkSession = {
   autoStart: true,
   entries: [],
 };
-const team = {
-  corralId: 'team',
-  projectId: 'project',
-  name: 'Team',
-  definitionRevision: 1,
-  nodeCount: 1,
-  updatedAt: '2026-10-21T00:00:00Z',
-};
 const active: RunSummary = {
   runId: 'run_live',
   status: 'running',
-  corralId: 'team',
+  requestId: 'request_live',
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-10-21T00:00:00Z',
@@ -106,7 +97,8 @@ function projection() {
   value.executionOrder = ['exec_writer'];
   value.executions.exec_writer = {
     executionId: 'exec_writer',
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'writer',
     taskId: 'task_writer',
     attemptNo: 3,
     status: 'active',
@@ -118,7 +110,6 @@ async function mount(
   running: RunSummary | null,
   snapshot = projection(),
   workspaces: Record<string, unknown> | null = null,
-  readTeam = async () => ({ ...team, definition: linearCorral(['writer']) }),
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -144,7 +135,7 @@ async function mount(
   const runStore = createStore(() => ({
     runId: 'run_live',
     projection: snapshot,
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
     streamError: null,
     missingRunId: null,
     events: [],
@@ -154,13 +145,12 @@ async function mount(
     promptStash,
     repository: {
       getSession: vi.fn(async () => session),
-      get: vi.fn(readTeam),
       updateSession: vi.fn(async () => ({ ok: true, session })),
     },
     transport: {
       sendCommand,
       getSnapshot: vi.fn(async () => ({ projection: snapshot, seq: 1 })),
-      getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+      getRunSnapshot: vi.fn(async () => runSnapshot()),
       listRuns: vi.fn(async () => []),
       startRun: vi.fn(async () => ({ runId: 'started', receipt: { error: null } })),
     },
@@ -170,8 +160,7 @@ async function mount(
     mode: 'server',
     live: true,
     workspaceId: 'host',
-    workspaces,
-    startAuto: vi.fn(),
+    workspaces: workspaces ? { worktree: async () => null, ...workspaces } : null,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -185,8 +174,6 @@ async function mount(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <Composer
           session={session}
-          team={team}
-          corrals={[team]}
           runs={running ? [running] : []}
           active={running}
           queued={[]}
@@ -1092,16 +1079,12 @@ describe('Mod+S in the composer', () => {
     expect(document.body.textContent).toContain(messages.Composer.stash.changedWhileStashing);
   });
 
-  it('preserves a concurrent post-stash draft through a late role lookup until the person edits', async () => {
-    const roleLookup = new Gate();
-    const { container } = await mount(null, projection(), null, async () => {
-      await roleLookup.wait();
-      return { ...team, definition: linearCorral(['writer']) };
-    });
+  it('preserves a concurrent post-stash draft until the person edits', async () => {
+    const { container } = await mount(null);
     const input = container.querySelector('textarea') as HTMLTextAreaElement;
-    const text = '@"writer" revise this';
+    const text = 'Revise this';
     await act(async () => {
-      editRequest(text, { references: [{ kind: 'role', roleId: 'writer_role' }] });
+      editRequest(text);
     });
     expect(input.value).toBe(text);
     const focus = HTMLTextAreaElement.prototype.focus;
@@ -1121,8 +1104,6 @@ describe('Mod+S in the composer', () => {
     expect(input.value).toBe('');
     expect(theirs).toBeDefined();
     const storedDraft = () => window.localStorage.getItem('corral:session-draft:session');
-    expect(storedDraft()).toBe(theirs);
-    await act(async () => roleLookup.open());
     expect(storedDraft()).toBe(theirs);
     expect(container.textContent).toContain(messages.Composer.stash.changedAfterStashing);
     await typeOnly(container, 'my next edit');

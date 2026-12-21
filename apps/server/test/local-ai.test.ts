@@ -30,9 +30,9 @@ async function serve(localIntelligence: LocalIntelligence | undefined) {
   const root = mkdtempSync(join(tmpdir(), 'corral-local-ai-'));
   dirs.push(root);
   const workspace = join(root, 'workspace');
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1' }),
   );
   const token = 'test-bootstrap-token-0123456789abcdef';
@@ -193,9 +193,9 @@ it.skipIf(!target)(
     const root = mkdtempSync(join(tmpdir(), 'corral-local-ai-'));
     dirs.push(root);
     const workspace = join(root, 'workspace');
-    mkdirSync(join(workspace, '.corral'), { recursive: true });
+    mkdirSync(join(workspace, '.corral-state'), { recursive: true });
     writeFileSync(
-      join(workspace, '.corral', 'config.json'),
+      join(workspace, '.corral-state', 'config.json'),
       JSON.stringify({ schemaVersion: '0.1' }),
     );
     const dataRoot = join(root, 'local-ai');

@@ -12,6 +12,7 @@ import type {
   ExternalToolUpdate,
   PermissionMode,
   UserInputRequest,
+  WorkTool,
 } from '@corral/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -72,24 +73,31 @@ function open(
 
 function startInput(
   text: string,
-  tools: string[] = ['write_file', 'run_command'],
+  tools: WorkTool[] = ['write_file', 'run_command'],
 ): AgentStartInput {
   return {
     runId: 'run1',
     executionId: 'exec1',
     taskId: 'task1',
-    nodeId: 'node1',
+    purpose: 'main',
     attemptNo: 1,
-    role: { id: 'lead', name: 'Lead', prompt: 'ROLE INSTRUCTION', allowedWorkTools: tools },
+    agent: {
+      name: 'Main',
+      prompt: 'STABLE INSTRUCTION',
+      allowedWorkTools: tools,
+      allowedCollaborationTools: [],
+      outputContract: 'text',
+      modelProfile: 'default',
+    },
+    model: { profile: 'default', provider: 'acp', modelId: 'fixture', auth: 'mock' },
     modelProfile: 'default',
     mode: 'live',
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'criteria1',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [] },
-    inputs: [{ name: 'request', text }],
-  } as unknown as AgentStartInput;
+    assignment: { kind: 'main' },
+    inputs: [{ kind: 'run_input', name: 'brief', text, artifactVersionId: null }],
+  };
 }
 
 function fakeHost(mode: PermissionMode = 'auto') {
@@ -97,6 +105,7 @@ function fakeHost(mode: PermissionMode = 'auto') {
     permissions: [] as Array<{ request: ExternalPermissionRequest; decision: 'allow' | 'ask' }>,
     questions: [] as UserInputRequest[],
     tools: [] as ExternalToolUpdate[],
+    collaboration: [] as unknown[],
     observed: [] as AgentObservation[],
     streamed: [] as string[],
     turns: [] as unknown[],
@@ -152,6 +161,9 @@ function fakeHost(mode: PermissionMode = 'auto') {
         answers: [{ questionId: 'q1', optionIds: ['o2'] }],
       };
     },
+    reportExternalCollaboration: async (report: unknown) => {
+      state.collaboration.push(report);
+    },
     reportExternalTool: async (update: ExternalToolUpdate) => {
       state.tools.push(update);
       if (state.failTools) throw new Error('evidence store is down');
@@ -173,7 +185,7 @@ async function ask(
   conversation: AcpConversation,
   text: string,
   mode: PermissionMode = 'auto',
-  tools?: string[],
+  tools?: WorkTool[],
 ) {
   const fake = fakeHost(mode);
   const handle = await conversation.adapter.start(startInput(text, tools), fake.host);
@@ -188,6 +200,75 @@ const directive = (directiveId: string, text: string): DeliveredDirective => ({
 });
 
 describe('acpConversation', () => {
+  it('counts only the confirmed Grok spawn, excluding tool discovery and a refused launch', async () => {
+    const { conversation } = open();
+    const result = await ask(conversation, '@grok\n@say verified');
+    expect(result.answer).toBe('verified');
+    expect(result.collaboration).toEqual([
+      { kind: 'agent', origin: 'agent', agent: 1, parent: 0, state: 'completed' },
+    ]);
+  });
+
+  it('recognises a forked Skill and two direct messages to main in flattened Claude calls', async () => {
+    const { conversation } = open({});
+    const result = await ask(conversation, '@nested\n@say finished');
+    expect(result.settlement).toMatchObject({ outcome: 'succeeded' });
+    expect(result.answer).toBe('finished');
+    expect(result.collaboration).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'running' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'message', source: 2, target: 0, count: 2 },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'completed' },
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'completed' },
+    ]);
+    expect((await ask(conversation, '@say next')).collaboration).toEqual([]);
+  });
+
+  it('tracks nested ACP sessions and linked messages without making child output the main reply', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const result = await ask(conversation, '@nested-sessions');
+    expect(result.settlement).toMatchObject({ outcome: 'succeeded' });
+    expect(result.answer).toBe('final answer');
+    expect(result.streamed.join('')).not.toContain('Private');
+    expect(result.collaboration).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 3, parent: 0, origin: 'agent', state: 'running' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'running' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'message', source: 2, target: 0, count: 2 },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'message', source: 2, target: 1, count: 1 },
+      { kind: 'message', source: 2, target: 1, count: 0 },
+      { kind: 'message', source: 2, target: 3, count: 1 },
+      { kind: 'message', source: 2, target: 0, count: 2 },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'completed' },
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'cancelled' },
+      { kind: 'agent', agent: 3, parent: 0, origin: 'agent', state: 'failed' },
+    ]);
+  });
+
+  it('shows a returning grandchild with only this turn’s activity and never assumes an unknown parent', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    expect((await ask(conversation, '@report-again')).collaboration).toEqual([]);
+    expect((await ask(conversation, '@split-report')).collaboration).toEqual([]);
+    await ask(conversation, '@nested-sessions');
+    expect((await ask(conversation, 'another task')).collaboration).toEqual([]);
+    const reports = (await ask(conversation, '@report-again')).collaboration;
+    expect(reports).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'unknown' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'running' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'completed' },
+    ]);
+    expect((await ask(conversation, '@split-report')).collaboration).toEqual([
+      { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'unknown' },
+      { kind: 'agent', agent: 2, parent: 1, origin: 'skill', state: 'unknown' },
+      { kind: 'message', source: 2, target: 0, count: 1 },
+    ]);
+  });
+
   it('launches in the host environment with the overrides and advertises form elicitation only', async () => {
     const { conversation, logFile, cwd } = open();
     const result = await ask(conversation, '@say hello');
@@ -277,6 +358,22 @@ describe('acpConversation', () => {
     expect(result.permissions[0]?.request.rawInput).toBeUndefined();
   });
 
+  it.each(['v1', 'v2'] as const)(
+    'does not publish a partial %s turn as the final answer',
+    async (version) => {
+      const { conversation } = open({ caps: version, protocolPreference: version });
+      for (const reason of ['max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'unknown']) {
+        const result = await ask(conversation, '@say partial\n@stop ' + reason);
+        expect(result.streamed.join('')).not.toBe('');
+        expect(result.settlement.outcome, reason).toBe(
+          reason === 'cancelled' ? 'cancelled' : 'failed',
+        );
+        expect(result.settlement.finalTextModelCallId).toBeUndefined();
+        if (reason !== 'cancelled') expect(result.observed.at(-1)).toMatchObject({ failed: true });
+      }
+    },
+  );
+
   it('fails ACP v2 turns on a foreground error and on disconnect after prompt acknowledgement', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const error = await ask(conversation, '@v2-error');
@@ -327,9 +424,33 @@ describe('acpConversation', () => {
     );
   });
 
+  it('reports the public plan for this prompt apart from private thoughts and reply text', async () => {
+    const { conversation } = open();
+    const { host } = fakeHost();
+    const plans: unknown[] = [];
+    const handle = await conversation.adapter.start(
+      startInput('@thought hidden\n@plan in_progress Review\n@plan completed Review\n@say done'),
+      {
+        ...host,
+        reportExternalPlan: async (id, items) => {
+          plans.push({ id, items });
+        },
+      },
+    );
+    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+    expect(plans).toEqual(
+      ['in_progress', 'completed'].map((status) => ({
+        id: 'call1',
+        items: [{ title: 'Review', status }],
+      })),
+    );
+  });
+
   it('keeps one process and one session for two requests', async () => {
     const { conversation, logFile, sessions } = open();
-    await ask(conversation, '@say one');
+    const first = startInput('@say one\nFIRST REQUEST ONLY');
+    const handle = await conversation.adapter.start(first, fakeHost().host);
+    await handle.waitForSettlement();
     await ask(conversation, '@say two');
     const log = entries(logFile);
     expect(log.filter((entry) => entry.event === 'spawn')).toHaveLength(1);
@@ -339,8 +460,10 @@ describe('acpConversation', () => {
     expect(prompts[0]?.sessionId).toBe(prompts[1]?.sessionId);
     expect(conversation.sessionId).toBe(prompts[0]?.sessionId);
     expect(sessions).toHaveLength(1);
-    expect(String(prompts[0]?.text)).toContain('ROLE INSTRUCTION');
-    expect(String(prompts[1]?.text)).not.toContain('ROLE INSTRUCTION');
+    expect(String(prompts[0]?.text)).toContain('STABLE INSTRUCTION');
+    expect(String(prompts[1]?.text)).not.toContain('STABLE INSTRUCTION');
+    expect(String(prompts[0]?.text)).toContain('FIRST REQUEST ONLY');
+    expect(String(prompts[1]?.text)).not.toContain('FIRST REQUEST ONLY');
   });
 
   it('answers permission requests by the mode and never cancels them unasked', async () => {
@@ -810,7 +933,7 @@ describe('acpConversation', () => {
     },
   );
 
-  it('opens a role without write tools in the read-only mode the agent advertises', async () => {
+  it('opens an agent without write tools in the read-only mode the agent advertises', async () => {
     const withMode = open({ modes: 'read-only' });
     await ask(withMode.conversation, '@say read', 'auto', ['read_file']);
     await ask(withMode.conversation, '@say write');

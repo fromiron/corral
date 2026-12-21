@@ -32,7 +32,7 @@
 
 ### 요청 보내기
 
-**새 대화**에서 모델을 고르세요. 간단한 질문이라면 폴더나 팀을 준비할 필요가 없습니다. 코드를 고칠 때는 [빠른 시작(영문)](docs/guides/quickstart.md)을 따라 하거나, 결제 화면이 있는 프로젝트에서 다음과 같이 요청해 보세요.
+**새 대화**에서 모델을 고르세요. 간단한 질문이라면 폴더를 준비할 필요가 없습니다. 코드를 고칠 때는 [빠른 시작(영문)](docs/guides/quickstart.md)을 따라 하거나, 결제 화면이 있는 프로젝트에서 다음과 같이 요청해 보세요.
 
 > 결제에 실패하면 같은 오류가 두 번 뜹니다. 중복만 없애고 다른 오류는 처음 나타난 순서대로 보여 주세요. 회귀 테스트도 추가해 주세요.
 
@@ -44,11 +44,11 @@
 
 ## 실행 살펴보기
 
-대화 옆에 편집기, 터미널, 브라우저를 열어 두세요. **트레이스**에서 역할별 작업과 도구 호출을 시간순으로 보고, 호출을 선택해 기록된 입력과 결과, 변경 파일을 확인합니다. **실행 제어**를 지원하는 작업에는 지시를 추가하거나 일시정지·재개·중지를 요청할 수 있습니다. 답변이 오는 중에 새 메시지를 썼다면 **합류**, **끼어들기**, **다음 요청** 중 하나를 골라 반영 시점을 정하세요.
+대화 옆에 편집기, 터미널, 브라우저를 열어 두세요. 작업 중에 방향을 바꾸려면 같은 작성창에서 메시지를 보내세요. 지금 하는 일이 끝난 뒤 처리할 요청은 **Alt+Enter**로 대기열에 넣습니다. 작성창 위 활동 줄에서 진행 상황을 보고 작업을 중지할 수 있습니다.
 
 ### 여러 방법 비교하기
 
-보내기 전에 **모델 비교**에서 모델을 둘 이상 고르면 같은 요청을 모델마다 별도 대화로 보냅니다. Git 프로젝트에서는 같은 시점에서 출발해 서로 다른 워크트리에서 작업합니다. 답변, 설정, 코드 차이, 검사 결과와 보고된 사용량을 나란히 볼 수 있습니다. 이전 실행끼리 비교하거나 기록이 남아 있는 단계에서 새 실행을 시작할 수도 있습니다.
+보내기 전에 **모델 비교**에서 모델을 둘 이상 고르면 같은 요청을 모델마다 별도 대화로 보냅니다. Git 프로젝트에서는 같은 시점에서 출발해 서로 다른 워크트리에서 작업합니다. 답변, 설정, 코드 차이, 검사 결과와 보고된 사용량을 나란히 볼 수 있습니다.
 
 ### 결과 검토하기
 
@@ -64,15 +64,15 @@ GitHub CLI(`gh`)로 로그인하면 **이슈**와 **풀 리퀘스트**에서 연
 
 **세션 상세**에서 연결된 PR을 여세요. **브리프**에서 비교 근거를, **요약**에서 본문과 리뷰어를, **타임라인**에서 논의를, **코드**에서 파일별 변경을 볼 수 있습니다. Corral은 기준과 대상 양쪽의 파일 상태가 일치할 때만 로컬 근거를 PR에 연결합니다. PR에 바이너리가 섞여 있어도 내용이 온전한 텍스트 파일은 검토할 수 있습니다.
 
-## 여러 에이전트와 일하기
+## 계획과 자문, 회의
 
 **새 회의**에서 **블라인드 라운드**로 각자 독립적인 답을 받으세요. 화이트보드에서 제안과 이견을 비교한 뒤 결정을 채택합니다. 채택한 기준을 대화에 초안으로 넘기거나 바로 실행할 수 있습니다.
 
-역할을 다시 쓰려면 **크루**로 저장하세요. Corral이 관리하는 역할마다 스킬과 MCP 도구를 고를 수 있습니다. 어시스턴트가 필요한 역할을 그때그때 부릅니다. 순서를 직접 정하려면 **흐름**을 고르고 그래프 편집기에서 작업과 검토 단계를 끌어다 연결하세요.
+원하는 결과를 평소처럼 말하면 에이전트가 필요한 단계와 도구를 판단합니다. 계획부터 상의하려면 메시지 앞에 `/plan`을 붙이세요. 이번 요청에서 구현과 검증, 보완까지 이어 가게 하려면 `/persistent`를 쓰세요.
 
-**어드바이저**는 작업을 지켜보고 조언합니다. 검토를 통과해야 제출할 수 있게 하려면 **제출 전 필수 검토**를 따로 설정하세요.
+**어드바이저**를 켜면 에이전트가 판단에 도움이 필요할 때 다른 모델에 의견을 물을 수 있습니다. 답변을 받은 뒤 직접 검토를 요청할 때는 **한 번만 검토**에서 모델을 고르세요. 원문 아래에 검토 의견이 표시됩니다. 두 경우 모두 모델 호출 비용이 들 수 있습니다.
 
-![팀 구성에서 결제 오류 수정 크루의 요청과 완료 기준 세 가지, 반복 검토 단계를 확인하는 화면](docs/assets/readme/team-composition.ko.png)
+대체 답안이 있으면 **이 답안 채택**으로 이 기기에서 볼 답변을 바꿀 수 있습니다. **원문으로 복귀**로 되돌릴 수 있습니다. **조언 반영해 다시 작업**은 보내기 전에 편집할 수 있는 초안을 만듭니다. 파일 변경은 **변경**에서 따로 검토하고 승인하세요.
 
 ## 기록이 남는 곳과 확인 가능한 범위
 
@@ -80,20 +80,20 @@ GitHub CLI(`gh`)로 로그인하면 **이슈**와 **풀 리퀘스트**에서 연
 
 | | Corral이 관리하는 실행 | 외부 에이전트 |
 | --- | --- | --- |
-| 실행 | Corral이 [Pi](https://github.com/earendil-works/pi)를 통해 모델을 호출하고 도구, 스킬, 확장을 관리합니다. | Cursor, Codex ACP, Claude Code ACP 같은 에이전트가 [Agent Client Protocol(ACP)](docs/specs/features/acp-adapter.md)을 통해 대화 전체나 크루의 역할 하나를 맡습니다. |
+| 실행 | Corral이 [Pi](https://github.com/earendil-works/pi)를 통해 모델을 호출하고 도구, 스킬, 확장을 관리합니다. | Cursor, Codex ACP, Claude Code ACP 같은 에이전트가 [Agent Client Protocol(ACP)](docs/specs/features/acp-adapter.md)을 통해 대화를 맡습니다. |
 | 기록 | 기록된 요청 사이에 모델에 보낸 맥락이 어떻게 바뀌었는지 비교합니다. 도구 호출, 권한 결정, 보고된 토큰 수, 캐시된 입력과 예상 비용도 확인합니다. | 에이전트가 보고한 활동과 Corral이 스냅숏으로 확인한 파일 변경을 구별합니다. 내부 모델 요청과 전체 맥락은 볼 수 없습니다. |
 | 권한 | Corral이 관리하는 도구에 선택한 정책을 적용합니다. | 에이전트가 자체 정책을 따릅니다. Corral은 에이전트가 보낸 권한 요청 중 지원하는 요청을 처리합니다. |
 
 Git 워크트리는 작업 사본을 분리합니다. 운영체제 수준의 샌드박스는 제공하지 않습니다. 외부 에이전트는 사용자 계정으로 실행되며 Corral에 묻지 않고 워크트리 밖의 파일에도 접근할 수 있습니다.
 
-**리플레이 내보내기**로 기록한 이벤트를 오프라인에서 다시 살펴볼 수 있습니다. 리플레이는 에이전트를 다시 실행하지 않습니다. 공개용 파일에서는 사용자 메시지, 요청 본문, 인증 정보와 로컬 경로를 제외합니다. 공유하기 전에 파일 내용을 확인하세요.
+이전 요청을 살펴보려면 **트레이스 → 요청 기록**에서 원하는 요청을 고르세요. **이벤트**에서 행을 선택하고 **이 시점의 실행 보기**를 누르면 당시 상태가 보입니다. 작성 중인 글과 진행 중인 작업은 그대로 유지됩니다.
 
 ## 용어
 
 - **실행**(Run)은 한 요청을 수행한 단위입니다. 한 대화에서 여러 번 실행할 수 있습니다.
 - **브리프**(Brief)는 완료 기준, 검사, 시각 비교와 각각의 출처를 모아 보여 줍니다.
-- **크루**(Crew)는 역할과 흐름을 저장해 다시 쓰는 팀입니다.
-- **하네스**(Harness)는 한 역할이 쓸 수 있는 도구, 스킬과 확장을 정합니다.
+- **트레이스**는 대화의 요청마다 실제로 관측한 작업과 그 근거를 보여 줍니다.
+- **하네스**(Harness)는 실행에 쓸 수 있는 도구, 스킬과 확장을 정합니다.
 
 [용어 사전](docs/specs/glossary.md)에서 더 알아볼 수 있습니다.
 
@@ -142,11 +142,16 @@ pnpm dev
 | 명령 | 용도 |
 | --- | --- |
 | `pnpm dev --live` | 로컬 서버에 연결해 화면을 편집하면서 변경 사항을 바로 확인합니다. |
-| `pnpm serve` | Studio를 빌드하고 로컬 서버에서 빌드한 화면을 제공합니다. |
+| `pnpm serve` | Studio를 다시 빌드하고 로컬 서버에서 엽니다. |
+| `pnpm corral dev` | 기존 Studio 빌드를 엽니다. CLI는 `apps/studio/dist/index.html`이 없을 때만 빌드합니다. |
 
-UI 컴포넌트를 개발할 때는 `pnpm storybook`을 실행하세요. 소스에서 크루를 검증하고 실행하거나 결과를 조회하는 명령은 `pnpm corral --help`에서 확인할 수 있습니다.
+Linux와 macOS에서 로컬 서버의 파일 내용 검색을 가속하려면 Rust와 Cargo를 설치하고 `pnpm --filter @corral/code-intelligence build:helper`를 실행하세요. 데스크톱 패키지에는 도우미가 포함됩니다. Windows와 도우미를 빌드하지 않은 소스 환경에서는 내장 검색을 사용합니다.
+
+UI 컴포넌트를 개발할 때는 `pnpm storybook`을 실행하세요. 요청을 실행하고 결과를 조회하는 명령은 `pnpm corral --help`에서 확인할 수 있습니다.
 
 ### 검증
+
+먼저 [테스트 환경](docs/guides/testing.md#준비)을 준비하세요. Storybook과 스모크 테스트에는 Chromium이 필요합니다. Linux의 격리 테스트에는 Bubblewrap도 필요합니다.
 
 ```sh
 pnpm contracts:check
@@ -168,8 +173,8 @@ pnpm test:e2e
 | --- | --- |
 | 시작하기 | [빠른 시작(영문)](docs/guides/quickstart.md) · [모델 연결](docs/guides/models.ko.md) · [데스크톱](apps/desktop/README.md) |
 | 제품 | [비전](VISION.md) · [범위](docs/specs/product.md) · [헌장](docs/specs/constitution.md) |
-| 작업대 | [작업대](docs/specs/workbench.md) · [세션 패널](docs/specs/features/session-panel.md) · [실행 제어](docs/specs/features/reins.md) |
-| 협업 | [회의](docs/specs/features/meeting-whiteboard-plan.md) · [실행 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
+| 작업대 | [작업대](docs/specs/workbench.md) · [세션 패널](docs/specs/features/session-panel.md) · [작업 중 메시지](docs/specs/features/steering.md) |
+| 협업 | [회의](docs/specs/features/meeting-whiteboard-plan.md) · [시도 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
 | 검토 | [브리프](docs/specs/features/proof-brief.md) · [GitHub 작업](docs/specs/features/github-work.md) · [풀 리퀘스트](docs/specs/features/pull-requests.md) |
 | 실행 | [구조](docs/specs/architecture.md) · [실행과 안전](docs/specs/execution-and-safety.md) · [하네스](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
 | 기여 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [테스트 운영](docs/guides/testing.md) · [출시 절차](docs/guides/release.md) |
@@ -178,10 +183,10 @@ pnpm test:e2e
 
 | 위치 | 역할 |
 | --- | --- |
-| `apps/studio`, `packages/react` | 작업대, 대화, 회의, 팀, 비교와 검토 화면 |
+| `apps/studio`, `packages/react` | 작업대, 대화, 회의, 비교와 검토 화면 |
 | `apps/desktop` | Electron 셸과 로컬 런타임 패키징 |
 | `apps/server`, `packages/client` | 로컬 서비스, REST/SSE와 클라이언트 |
-| `packages/core`, `packages/contracts`, `packages/runner-langgraph` | Coordinator, 그래프 컴파일, 계약과 흐름 실행 |
+| `packages/core`, `packages/contracts` | Coordinator, 요청·실행 계약과 실행 제어 |
 | `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence`, `packages/code-intelligence` | 저장소, 실행 어댑터, 공통 런타임 로직, 선택형 로컬 임베딩과 코드 분석 |
 | `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, 테스트 도구와 출시 검사 |
 

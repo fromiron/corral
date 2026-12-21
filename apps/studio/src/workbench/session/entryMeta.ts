@@ -1,4 +1,3 @@
-import type { CorralDefinition } from '@corral/contracts';
 import type {
   DirectiveView,
   RunProjection,
@@ -6,7 +5,6 @@ import type {
   SessionEntryDismissal,
 } from '@corral/core';
 import { deliveryState } from '@corral/react';
-import { targetLabel } from '../composerIntent.ts';
 
 // What a sent message's meta line says became of it (features/composer-flow.md "보낸 메시지의
 // 메타 줄"). Everything here is read from the run's own record and the session's entries.
@@ -14,7 +12,6 @@ import { targetLabel } from '../composerIntent.ts';
 /** A run's record as far as a meta line reads it. */
 export interface RunRecord {
   projection: RunProjection;
-  definition: Pick<CorralDefinition, 'nodes'> | null;
 }
 
 /** An instruction's directive with the record it lives in. */
@@ -28,8 +25,8 @@ export type SteerMeta =
   | { kind: 'waiting' }
   | { kind: 'afterDecision' }
   | { kind: 'delivering' }
-  | { kind: 'read'; executionId: string; target: string }
-  | { kind: 'interrupted'; executionId: string; target: string }
+  | { kind: 'read' }
+  | { kind: 'interrupted' }
   | { kind: 'carriedWaiting' }
   | { kind: 'carriedStarted' }
   /** Carried over, and the request it became did not start: that request's refusal is shown. */
@@ -48,12 +45,8 @@ export function steerMeta(
   heldAs?: DirectiveView['status'],
 ): SteerMeta {
   if (!record) return { kind: 'unread' };
-  const { directive, projection, definition } = record;
-  const executionId = directive.targetExecutionId;
-  // On its way or delivered, it says what an advice on the same path says (@corral/react).
+  const { directive, projection } = record;
   const state = deliveryState(projection, directive);
-  if (state === 'read' || state === 'interrupted')
-    return { kind: state, executionId, target: targetLabel(projection, definition, executionId) };
   if (state !== 'ended') return { kind: state };
   switch (directive.status) {
     case 'expired':

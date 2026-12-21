@@ -176,9 +176,6 @@ export function MeetingSend({
       meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
       images,
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
     }),
     [text, recipients, attachments, images],
@@ -321,8 +318,8 @@ export function MeetingSend({
     meaning: t('send'),
     menu: null,
     sendDisabled: held || !text.trim(),
-    send: (role) => {
-      if (role !== 'join') void submit();
+    send: () => {
+      void submit();
     },
   };
   return (
@@ -384,7 +381,7 @@ export function MeetingSend({
             {collaboration ? (
               <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">
                 <span className="min-w-0 flex-1 basis-48 text-muted-foreground">
-                  {tb('collaborationHint', { count: everyone.length * 2 + 1 })}
+                  {tb('collaborationEstimate', { count: everyone.length * 2 + 1 })}
                 </span>
                 <Button
                   variant="ghost"
@@ -475,7 +472,7 @@ export function MeetingSend({
         // the key hint stays right beside Send. Narrow, it is an icon with its name.
         settings={
           <>
-            <Tooltip content={tb('collaborationHint', { count: everyone.length * 2 + 1 })}>
+            <Tooltip content={tb('collaborationHint')}>
               <Button
                 variant="ghost"
                 size={compact ? 'icon' : 'default'}

@@ -281,7 +281,7 @@ function host(at: Awaited<ReturnType<typeof world>>) {
   const answers: (() => Promise<unknown>)[] = [];
   /** The server refuses the next uploads, as the images route does past its checks. */
   const refuseUploads = { current: false as false | 'format' | 'limit' };
-  at.services.startAuto = (async (request: Started) => {
+  at.services.transport.startRun = (async (request: Started) => {
     started.push(structuredClone(request));
     const next = answers.shift();
     if (next) return next();
@@ -691,9 +691,6 @@ it('초안의 텍스트 첨부가 다섯이면 담지 않고 그 한도의 문�
   const { at, made: sent } = await livePage(bridge, 'b_one', (world) => {
     writeComposerDraft(world.sessionId, {
       text: '',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [1, 2, 3, 4, 5].map(text),
     });
@@ -724,9 +721,6 @@ it('스크린샷을 넣는데 초안의 이미지가 셋이면 담지 않고 그
   const { at, made: sent } = await livePage(bridge, 'b_one', (world) => {
     writeComposerDraft(world.sessionId, {
       text: '',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       images: [1, 2, 3].map(picture),
     });
@@ -896,9 +890,6 @@ it('이름표가 없는 예전 본문의 칩은 태그 이름으로 부른다', 
   await livePage(bridge, 'b_one', (world) => {
     writeComposerDraft(world.sessionId, {
       text: '',
-      intent: null,
-      target: null,
-      targetLabel: null,
       references: [],
       attachments: [older],
     });

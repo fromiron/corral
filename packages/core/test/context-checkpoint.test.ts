@@ -1,5 +1,5 @@
 import { canonicalJson, type RuntimeCheckpointState } from '@corral/contracts';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it } from 'vitest';
@@ -17,7 +17,7 @@ it('immutable message chunks deduplicate growing checkpoints and reject missing 
       context,
       contextHash: hash(context),
     },
-    role: linearCorral(['writer']).roles[0]!,
+    agent: agentConfig(),
     criteria: 'Preserve evidence',
     protectedContext: { version: 1, text: 'current', hash: hash('current') },
   };

@@ -143,6 +143,29 @@ assert(
 const code = await import(pathToFileURL(resolved('@corral/code-intelligence')).href);
 const binary = code.builtCodeHelperPath();
 assert(binary && basename(dirname(binary)) === 'bin', 'The code helper is not in the runtime');
+if (process.platform !== 'win32') {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'corral-content-check-')));
+  const engine = new code.CodeEngine();
+  try {
+    writeFileSync(join(root, 'first'), 'miss');
+    writeFileSync(join(root, 'second'), 'HIT');
+    const search = engine.openContentScan(root, { query: 'hit', caseSensitive: false });
+    assert(search, 'The bundled content search helper did not start');
+    const result = await search.next(
+      [
+        { path: 'first', bytes: 4 },
+        { path: 'second', bytes: 3 },
+      ],
+      7,
+    );
+    assert.equal(result.candidate, 'HIT');
+    assert.equal(result.scannedFiles, 2);
+    assert.equal(result.readBytes, 7);
+  } finally {
+    await engine.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 const probe = spawnSync(contained(binary), ['--serve'], {
   input: [
     { id: 1, op: 'hello' },
@@ -231,10 +254,11 @@ const processEntry = resolved('@corral/adapter-pi/processes');
 for (const name of ['windows-job.ps1', 'windows-job.cs'])
   contained(join(dirname(processEntry), name));
 for (const [entry, start, protocol] of [
-  [pi.WORKER_ENTRY, pi.processChannel, pi.LEGACY_PROTOCOL_VERSION],
-  [pi.SDK_WORKER_ENTRY, pi.sdkProcessChannel, pi.PROTOCOL_VERSION],
+  [pi.WORKER_ENTRY, pi.processChannel, pi.CORE_PROTOCOL_VERSION],
+  [pi.SDK_WORKER_ENTRY, pi.sdkProcessChannel, pi.SDK_PROTOCOL_VERSION],
 ]) {
   assert(entry.endsWith('.js'), 'Pi worker must be compiled');
+  assert(Number.isInteger(protocol), 'Pi worker protocol version must be exported');
   contained(entry);
   const channel = start(entry);
   await new Promise((resolve, reject) => {

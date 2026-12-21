@@ -73,9 +73,6 @@ export function createDemoWorkspaces(
   const workspaces: WorkspacesClient = {
     ...signals,
     worktreeCandidates: async () => [],
-    exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
-    joinBranches: async () => ({ branches: [] }),
-    materializeJoinBranches: noGit,
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,
@@ -262,8 +259,6 @@ export function createDemoWorkspaces(
     allInbox: () => needsYou(),
     /** The demo has no server workspace; Studio does not read evidence there. */
     sessionEvidence: async () => [],
-    /** The demo lists no advice, so there is no opened row to record. */
-    executionOpened: async () => {},
   };
   return { workspaces, sessionReads };
 }

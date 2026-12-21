@@ -9,16 +9,14 @@ import {
   type AgentAdapter,
   type AgentStartInput,
   type Clock,
-  type CorralDefinition,
   DEFAULT_LIMITS,
   type RunEvent,
 } from '@corral/contracts';
-import { SPEC_HARD_CAPS, waitForProjection } from '@corral/core';
+import { buildRunRequest, SPEC_HARD_CAPS, waitForProjection } from '@corral/core';
 import { describeTransportContract } from '@corral/core/testing';
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
 import { recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
@@ -77,8 +75,8 @@ it.skipIf(process.platform !== 'linux')(
   'releases a retired editor session from a previous boot and preserves its receipt',
   async () => {
     const workspace = tempWorkspace();
-    await mkdir(join(workspace, '.corral'));
-    const db = openDatabase(join(workspace, '.corral/corral.db'));
+    await mkdir(join(workspace, '.corral-state'));
+    const db = openDatabase(join(workspace, '.corral-state/corral.db'));
     try {
       const owner = 'legacy_editor';
       const result = {
@@ -125,14 +123,12 @@ function rawStatus(
   });
 }
 
-async function saved(server: CorralServer, definition: CorralDefinition, call: typeof fetch) {
+const task = { choice: { modelProfile: 'model-a' }, brief: 'Compare two options.' };
+async function newSession(server: CorralServer, call: typeof fetch, projectId = 'default') {
   const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-  const result = await repo.save({
-    definition,
-    expectedDefinitionRevision: null,
-  });
+  const result = await repo.createSession({ projectId, title: 'Test work' });
   if (!result.ok) throw new Error(result.message);
-  return result.record;
+  return result.session.sessionId;
 }
 
 describeTransportContract('HTTP + SSE against the local server', async (agents) => {
@@ -140,185 +136,31 @@ describeTransportContract('HTTP + SSE against the local server', async (agents) 
   const { call } = await browser(server);
   return {
     transport: new HttpSseTransport({ baseUrl: server.url, fetch: call }),
-    startRequest: async (definition, commandId) => {
-      const record = await saved(server, definition, call);
-      return {
-        schemaVersion: '0.1',
-        commandId,
-        corralId: record.corralId,
-        definitionRevision: record.definitionRevision,
-        mode: 'mock',
-      };
-    },
+    sessionId: await newSession(server, call),
   };
 });
 
-describe('server plan execution', () => {
-  async function run(definition: CorralDefinition, agents: AgentAdapter) {
-    const server = await start({ agents });
-    const { call } = await browser(server);
-    const record = await saved(server, definition, call);
-    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_plan',
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
-      mode: 'mock',
-    });
-    if (!runId) throw new Error(JSON.stringify(receipt.error));
-    return { transport, runId };
-  }
-
-  it('exports the public run through the authenticated workspace client', async () => {
+describe('server work requests', () => {
+  it('exports the public run through the authenticated runtime client', async () => {
     const server = await start();
     const { call } = await browser(server);
-    const definition = linearCorral(['writer']);
-    definition.input.brief = 'Private user body Authorization: Bearer secret /home/example/private';
-    const row = await saved(server, definition, call);
+    const sessionId = await newSession(server, call);
     const options = { baseUrl: server.url, fetch: call };
     const transport = new HttpSseTransport(options);
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'export_test',
-      corralId: row.corralId,
-      definitionRevision: row.definitionRevision,
+      sessionId,
+      choice: task.choice,
+      brief: 'Private user body Authorization: Bearer secret /home/example/private',
       mode: 'mock',
     });
     if (!runId) throw new Error('run required');
     await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-    const archive = await new WorkspacesApi(options).exportRunArchive(runId);
+    const archive = await transport.exportRun(runId);
     expect(archive).toMatchObject({ formatVersion: 1, visibility: 'public', status: 'succeeded' });
     expect(JSON.stringify(archive)).not.toMatch(/Private user body|Bearer secret|\/home\/example/);
     expect((await fetch(`${server.url}/api/v1/runs/${runId}/export`)).ok).toBe(false);
-  });
-
-  it('ends a repeating review loop at its round cap', async () => {
-    const definition = structuredClone(researchTeam) as CorralDefinition;
-    definition.controlEdges = definition.controlEdges.filter((e) => e.sourcePort !== 'exhausted');
-    const { transport, runId } = await run(
-      definition,
-      new ScriptedAgentAdapter({ turns: 1, collaborate: false, review: () => 'revise' }),
-    );
-    const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
-    expect(final.status).toBe('failed');
-    expect(final.statusReason).toBe('loop_exhausted: review_loop cap_reached');
-    expect(final.loopIterations.review_loop?.map((id) => final.iterations[id]?.outcome)).toEqual([
-      'revise',
-      'cap_reached',
-    ]);
-    expect(final.nodeExecutions.write).toHaveLength(2);
-    expect(final.output).toBeNull();
-  });
-
-  it.each(['all', 'any'] as const)('continues once after an %s Join', async (policy) => {
-    const definition = linearCorral(['split', 'left', 'merge']);
-    const left = definition.nodes.find((node) => node.id === 'left');
-    if (left?.type !== 'agent') throw new Error('expected a left branch');
-    definition.nodes.push(
-      { ...left, id: 'right' },
-      { id: 'join', type: 'join', label: 'Join', policy },
-    );
-    definition.controlEdges = [
-      ...definition.controlEdges.filter((edge) => edge.source !== 'left'),
-      { id: 'fork', source: 'split', sourcePort: 'out', target: 'right', targetPort: 'in' },
-      { id: 'left_join', source: 'left', sourcePort: 'out', target: 'join', targetPort: 'in' },
-      { id: 'right_join', source: 'right', sourcePort: 'out', target: 'join', targetPort: 'in' },
-      { id: 'joined', source: 'join', sourcePort: 'out', target: 'merge', targetPort: 'in' },
-    ];
-    const gate = new Gate();
-    const agents = new ScriptedAgentAdapter({
-      turns: 1,
-      beforeReply: async (_turn, input) => {
-        if (input.nodeId === 'right') await gate.wait();
-      },
-    });
-    const { transport, runId } = await run(definition, agents);
-    try {
-      const halfway = await waitForProjection(transport, runId, (p) =>
-        policy === 'all'
-          ? Object.values(p.executions).some((e) => e.nodeId === 'left' && e.status === 'succeeded')
-          : Boolean(p.nodeExecutions.merge?.length),
-      );
-      expect(halfway.nodeExecutions.right).toHaveLength(1);
-      expect(halfway.nodeExecutions.merge ?? []).toHaveLength(policy === 'all' ? 0 : 1);
-    } finally {
-      gate.open();
-    }
-    const final = await waitForProjection(transport, runId, (p) => p.status !== 'running');
-    expect(final.status).toBe('succeeded');
-    expect(final.nodeExecutions.merge).toHaveLength(1);
-    expect(final.nodeExecutions.right?.map((id) => final.executions[id]?.status)).toEqual([
-      policy === 'all' ? 'succeeded' : 'cancelled',
-    ]);
-  });
-});
-
-describe('project agent library routes', () => {
-  it('guards project originals and writes by session and CSRF', async () => {
-    const server = await start();
-    const url = `${server.url}/api/v1/projects/default/agents`;
-    expect((await fetch(url)).status).toBe(401);
-    const { cookie, call } = await browser(server);
-    const denied = await fetch(url, {
-      method: 'POST',
-      headers: { cookie, origin: server.url, 'content-type': 'application/json' },
-      body: '{}',
-    });
-    expect(denied.status).toBe(403);
-    expect((await denied.json()).error.code).toBe('ORIGIN_REJECTED');
-    expect(await (await call(url)).json()).toEqual([]);
-  });
-
-  it('validates, creates, replays, reads and patches only in the owning project', async () => {
-    const server = await start();
-    const { call } = await browser(server);
-    const projects = `${server.url}/api/v1/projects`;
-    const url = `${projects}/default/agents`;
-    const write = (path: string, method: string, body: object) =>
-      call(path, {
-        method,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-    const role = {
-      name: 'Researcher',
-      prompt: 'Investigate.',
-      modelProfile: 'model-a',
-      outputContract: 'notes',
-      allowedWorkTools: [],
-      allowedCollaborationTools: [],
-    };
-    const create = { operationId: 'create_one', role };
-    const invalid = await write(url, 'POST', { ...create, role: { ...role, id: 'team_role' } });
-    expect(invalid.status).toBe(400);
-    expect((await invalid.json()).error.code).toBe('SCHEMA_INVALID');
-    const response = await write(url, 'POST', create);
-    expect(response.status).toBe(201);
-    const first = await response.json();
-    expect(first).toMatchObject({ revision: 1, role, projectId: 'default' });
-    expect(await (await write(url, 'POST', create)).json()).toEqual(first);
-    const conflict = await write(url, 'POST', { ...create, role: { ...role, name: 'Different' } });
-    expect(conflict.status).toBe(409);
-    expect((await conflict.json()).error.code).toBe('IDEMPOTENCY_CONFLICT');
-    const path = `${url}/${first.agentId}`;
-    expect(await (await call(path)).json()).toEqual(first);
-    const patch = { expectedRevision: 1, role: { ...role, name: 'Editor' } };
-    const second = await (await write(path, 'PATCH', patch)).json();
-    expect(second).toMatchObject({ revision: 2, role: patch.role });
-    expect(await (await call(url)).json()).toEqual([second]);
-    const stale = await write(path, 'PATCH', { expectedRevision: 1, archived: true });
-    expect(stale.status).toBe(409);
-    expect((await stale.json()).error.code).toBe('REVISION_CONFLICT');
-    expect((await write(path, 'PATCH', { expectedRevision: 2 })).status).toBe(400);
-
-    const other = await (await write(projects, 'POST', { name: 'Other' })).json();
-    const outside = `${projects}/${other.projectId}/agents/${first.agentId}`;
-    for (const refusal of [await call(outside), await write(outside, 'PATCH', patch)]) {
-      expect(refusal.status).toBe(404);
-      expect((await refusal.json()).error.code).toBe('TARGET_NOT_FOUND');
-    }
-    expect(await (await call(path)).json()).toEqual(second);
   });
 });
 
@@ -337,7 +179,7 @@ describe('local security boundary', () => {
   it('reuses bootstrap links without rotating an existing browser session or CSRF token', async () => {
     const server = await start();
     expect(server.bootstrapUrl).toBe(`${server.url}/#bootstrap=${TOKEN}`);
-    const anonymous = await fetch(`${server.url}/api/v1/corrals`);
+    const anonymous = await fetch(`${server.url}/api/v1/projects`);
     expect(anonymous.status).toBe(401);
     expect((await anonymous.json()).error.code).toBe('SESSION_INVALID');
 
@@ -346,7 +188,7 @@ describe('local security boundary', () => {
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Strict/i);
     expect(cookie).toMatch(/Path=\//);
-    expect((await call(`${server.url}/api/v1/corrals`)).status).toBe(200);
+    expect((await call(`${server.url}/api/v1/projects`)).status).toBe(200);
 
     const reused = await fetch(`${server.url}/api/v1/session`, {
       method: 'POST',
@@ -366,7 +208,7 @@ describe('local security boundary', () => {
     expect(otherBrowser.login.headers.get('x-corral-csrf')).not.toBe(
       login.headers.get('x-corral-csrf'),
     );
-    expect((await otherBrowser.call(`${server.url}/api/v1/corrals`)).status).toBe(200);
+    expect((await otherBrowser.call(`${server.url}/api/v1/projects`)).status).toBe(200);
     expect(
       (
         await call(`${server.url}/api/v1/run-modes`, {
@@ -454,18 +296,18 @@ describe('local security boundary', () => {
     const server = await start();
     const { call, cookie } = await browser(server);
     const create = (origin: string) =>
-      call(`${server.url}/api/v1/corrals`, {
+      call(`${server.url}/api/v1/projects`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin },
         body: JSON.stringify({
-          definition: linearCorral(['w']),
+          name: 'Evil creation',
         }),
       });
     const evil = await create('https://evil.example');
     expect(evil.status).toBe(403);
     expect((await evil.json()).error.code).toBe('ORIGIN_REJECTED');
-    const listed = await (await call(`${server.url}/api/v1/corrals`)).json();
-    expect(listed).toEqual([]);
+    const listed = await (await call(`${server.url}/api/v1/projects`)).json();
+    expect(listed.map((row: { projectId: string }) => row.projectId)).toEqual(['default']);
 
     // DNS rebinding: the right socket, a foreign Host name.
     const port = new URL(server.url).port;
@@ -475,7 +317,7 @@ describe('local security boundary', () => {
     expect(await rawStatus(server.url, '/api/v1/health', { host: `localhost:${port}` })).toBe(200);
 
     // No state change without an Origin header, even with a valid session.
-    const noOrigin = await fetch(`${server.url}/api/v1/corrals`, {
+    const noOrigin = await fetch(`${server.url}/api/v1/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie },
       body: '{}',
@@ -487,19 +329,19 @@ describe('local security boundary', () => {
     const server = await start();
     const { cookie } = await browser(server);
     const headers = { cookie, origin: server.url, 'content-type': 'application/json' };
-    const missing = await fetch(`${server.url}/api/v1/corrals/validate`, {
-      method: 'POST',
+    const missing = await fetch(`${server.url}/api/v1/run-modes`, {
+      method: 'PUT',
       headers,
-      body: JSON.stringify({ definition: linearCorral(['writer']) }),
+      body: JSON.stringify({ key: 'tab', mode: 'mock' }),
     });
     expect(missing.status).toBe(403);
     const session = await fetch(`${server.url}/api/v1/session`, { headers });
     const { csrfToken } = await session.json();
     expect(csrfToken).toEqual(expect.any(String));
-    const good = await fetch(`${server.url}/api/v1/corrals/validate`, {
-      method: 'POST',
+    const good = await fetch(`${server.url}/api/v1/run-modes`, {
+      method: 'PUT',
       headers: { ...headers, 'x-corral-csrf': csrfToken },
-      body: JSON.stringify({ definition: linearCorral(['writer']) }),
+      body: JSON.stringify({ key: 'tab', mode: 'mock' }),
     });
     expect(good.status).toBe(200);
     const leaked = await fetch(`${server.url}/api/v1/health?api_key=private-sentinel`);
@@ -518,9 +360,9 @@ describe('local security boundary', () => {
     };
     const body = { title: 'Input', mimeType: 'text/plain', text: 'Registered once.' };
     for (const prefix of ['/%61pi/v1', '/%61%70%69/%76%31', `${server.url}/api/v1`]) {
-      expect(await rawStatus(server.url, `${prefix}/corrals`, {})).toBe(401);
-      expect(await rawStatus(server.url, `${prefix}/corrals`, {}, 'HEAD')).toBe(401);
-      expect(await rawStatus(server.url, `${prefix}/corrals`, signed)).toBe(200);
+      expect(await rawStatus(server.url, `${prefix}/projects`, {})).toBe(401);
+      expect(await rawStatus(server.url, `${prefix}/projects`, {}, 'HEAD')).toBe(401);
+      expect(await rawStatus(server.url, `${prefix}/projects`, signed)).toBe(200);
       expect(await rawStatus(server.url, `${prefix}/health`, {})).toBe(200);
       expect(await rawStatus(server.url, `${prefix}/health?api_key=private-sentinel`, {})).toBe(
         400,
@@ -555,7 +397,7 @@ describe('local security boundary', () => {
       const session = '/sessions/' + id;
       const indexes = [
         '/projects',
-        '/corrals',
+        '/projects',
         '/sessions?projectId=default',
         session,
         '/projects/default/inbox',
@@ -656,10 +498,10 @@ describe('local security boundary', () => {
     expect(await malformed.text()).not.toContain('private-body-sentinel');
     let last: Response | undefined;
     for (let i = 0; i < 120; i++) {
-      last = await call(`${server.url}/api/v1/corrals/validate`, {
-        method: 'POST',
+      last = await call(`${server.url}/api/v1/run-modes`, {
+        method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ definition: linearCorral(['writer']) }),
+        body: JSON.stringify({ key: 'tab', mode: 'mock' }),
       });
       await last.text();
       if (last.status === 429) break;
@@ -670,7 +512,7 @@ describe('local security boundary', () => {
 
   it('sends no CORS headers and a strict CSP on every response', async () => {
     const server = await start();
-    const preflight = await fetch(`${server.url}/api/v1/corrals`, {
+    const preflight = await fetch(`${server.url}/api/v1/projects`, {
       method: 'OPTIONS',
       headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' },
     });
@@ -699,7 +541,7 @@ describe('local security boundary', () => {
       '<!doctype html><html><head><title>Studio</title></head></html>',
     );
     const server = await start({ staticDir });
-    const page = await fetch(`${server.url}/corrals/corral_x/edit`);
+    const page = await fetch(`${server.url}/library/skills`);
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain('<title>Studio</title>');
@@ -709,374 +551,18 @@ describe('local security boundary', () => {
   });
 });
 
-describe('REST: Corrals and runs', () => {
-  it.each(['revise', 'keep', 'earlier', 'skip', 'ordinary'] as const)(
-    'opens the exact versions for on-request artifact review: %s',
-    async (choice) => {
-      const v1Text = 'Draft without a source.';
-      const v2Text = 'Draft citing source A.';
-      const opinion = 'Add source A to the draft.';
-      const reviews = choice !== 'skip' && choice !== 'ordinary';
-      let hiddenId = '';
-      let v1 = '';
-      let v2 = '';
-      let targetAllowsReview = false;
-      const reviewedTexts: string[] = [];
-      const refusals: string[] = [];
-      const agents = new ScriptedAgentAdapter({
-        turns: 1,
-        collaborate: false,
-        script: async (input, host) => {
-          const write = async (text: string) => {
-            const result = await host.invokeTool({ name: 'write_artifact', args: { text } });
-            if (!result.ok) throw new Error(result.error.message);
-            return String(result.result.artifactVersionId);
-          };
-          if (input.nodeId === 'planner') {
-            hiddenId = await write('Unsubmitted notes held by planner.');
-            return null;
-          }
-          if (input.assignment.kind === 'question') {
-            const reference = input.inputs.find((i) => i.artifactVersionId === v1);
-            if (reference) reviewedTexts.push(reference.text);
-            const replied = await host.invokeTool({
-              name: 'reply',
-              args: {
-                questionId: input.assignment.questionId,
-                body: opinion,
-                evidenceRefs: [v1],
-              },
-            });
-            return replied.ok
-              ? { outcome: 'succeeded' }
-              : { outcome: 'failed', error: replied.error.message };
-          }
-          if (input.nodeId !== 'writer') return null;
-          const target = input.capabilities.askTo[0];
-          if (!target) throw new Error('Writer has no consultation target');
-          targetAllowsReview = target.artifactReview === true;
-          v1 = await write(v1Text);
-          if (choice === 'earlier') {
-            const reading = await host.invokeTool({
-              name: 'read_artifact',
-              args: { artifactVersionId: v1 },
-            });
-            if (!reading.ok) throw new Error(reading.error.message);
-            v2 = await write(v2Text);
-          }
-          if (choice !== 'skip') {
-            const refused = await host.invokeTool({
-              name: 'ask',
-              args: {
-                targetNodeId: target.nodeId,
-                body: 'Review this version.',
-                reviewArtifactVersionId: choice === 'ordinary' ? v1 : hiddenId,
-              },
-            });
-            if (!refused.ok) refusals.push(refused.error.code);
-            const asked = await host.invokeTool({
-              name: 'ask',
-              args: {
-                targetNodeId: target.nodeId,
-                body: 'Should the writer cite a source?',
-                ...(choice === 'ordinary'
-                  ? { artifactRefs: [v1] }
-                  : { reviewArtifactVersionId: v1 }),
-              },
-            });
-            if (!asked.ok || asked.result.body !== opinion)
-              throw new Error('Writer did not receive the advice');
-          }
-          if (choice === 'revise') v2 = await write(v2Text);
-          const submitted = await host.invokeTool({
-            name: 'submit_result',
-            args: {
-              artifactVersionIds: [v2 || v1],
-            },
-          });
-          return submitted.ok
-            ? { outcome: 'succeeded' }
-            : { outcome: 'failed', error: submitted.error.message };
-        },
-      });
-      const server = await start({ agents });
-      const { call } = await browser(server);
-      const options = { baseUrl: server.url, fetch: call };
-      const definition = linearCorral(['planner', 'writer']);
-      definition.roles
-        .find((role) => role.id === 'writer_role')
-        ?.allowedCollaborationTools.push('read_artifact');
-      definition.sharedOutrider = {
-        modelProfile: 'model-a',
-        principles: 'Give specific advice.',
-        targets: { kind: 'all' },
-        ...(choice === 'ordinary' ? {} : { artifactReview: true }),
-      };
-      const record = await saved(server, definition, call);
-      const transport = new HttpSseTransport(options);
-      const started = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: 'artifact_review',
-        corralId: record.corralId,
-        definitionRevision: record.definitionRevision,
-        mode: 'mock',
-      });
-      if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
-      const runId = started.runId;
-      const final = await waitForProjection(transport, runId, (p) =>
-        ['succeeded', 'failed', 'cancelled'].includes(p.status),
-      );
-      expect(final.status).toBe('succeeded');
-      expect(targetAllowsReview).toBe(choice !== 'ordinary');
-      const questions = Object.values(final.questions);
-      expect(questions).toHaveLength(choice === 'skip' ? 0 : 1);
-      if (choice !== 'skip') {
-        const [q] = questions;
-        expect(q?.sharedOutrider).toBe(true);
-        expect(q?.reviewArtifactVersionId).toBe(reviews ? v1 : undefined);
-        expect(q?.artifactRefs).toEqual([v1]);
-        expect(q?.answer?.body).toBe(opinion);
-        expect(reviewedTexts).toEqual([v1Text]);
-        expect(refusals).toEqual(['CAPABILITY_DENIED']);
-      }
-      const finalId = v2 || v1;
-      expect(final.output?.artifactVersionIds).toEqual([finalId]);
-      const produced = final.artifacts[finalId];
-      expect(final.executions[produced?.authorExecutionId ?? '']?.nodeId).toBe('writer');
-      expect(await transport.getArtifactText(runId, finalId)).toBe(v2 ? v2Text : v1Text);
-      if (v2) {
-        expect(final.artifacts[v1]?.version).toBe(1);
-        expect(final.artifacts[v2]?.parentVersionId).toBe(v1);
-        expect(await transport.getArtifactText(runId, v1)).toBeNull();
-      }
-    },
-  );
-
-  it.each([true, false])(
-    'runs a saved shared Outrider revision with workers choosing to consult: %s',
-    async (consult) => {
-      const scheduled = new Gate();
-      const proceed = new Gate();
-      const responderInputs: AgentStartInput[] = [];
-      const startedNodes: string[] = [];
-      const workers = new ScriptedAgentAdapter({
-        turns: 1,
-        collaborate: consult,
-        script: async (input) => {
-          startedNodes.push(input.nodeId);
-          if (input.assignment.kind === 'question') responderInputs.push(input);
-          if (input.nodeId === 'planner') {
-            scheduled.open();
-            await proceed.wait();
-          }
-          return null;
-        },
-        reply: (_turn, input) =>
-          input.assignment.kind === 'question'
-            ? `Reply to ${input.assignment.askerExecutionId}`
-            : `Submitted by ${input.nodeId}`,
-      });
-      const server = await start({ agents: workers });
-      const { call } = await browser(server);
-      const options = { baseUrl: server.url, fetch: call };
-      const repository = new RestCorralRepository(options);
-      const transport = new HttpSseTransport(options);
-      const definition = linearCorral(['planner', 'writer']);
-      definition.sharedOutrider = {
-        modelProfile: 'model-a',
-        principles: 'Only answer the worker who asked.',
-        targets: { kind: 'all' },
-      };
-      const first = await saved(server, definition, call);
-      const started = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start_shared',
-        mode: 'mock',
-        corralId: first.corralId,
-        definitionRevision: first.definitionRevision,
-      });
-      if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
-      const runId = started.runId;
-      try {
-        await scheduled.wait();
-        // A later edit removes the shared advisor. The running team must keep the saved snapshot.
-        const changed = { ...first.definition };
-        delete changed.sharedOutrider;
-        const next = await repository.save({
-          definition: changed,
-          expectedDefinitionRevision: first.definitionRevision,
-        });
-        if (!next.ok) throw new Error(next.message);
-        expect(next.record.definitionRevision).toBe(first.definitionRevision + 1);
-      } finally {
-        proceed.open();
-      }
-      const final = await waitForProjection(transport, runId, (p) =>
-        ['succeeded', 'failed', 'cancelled'].includes(p.status),
-      );
-      expect(final.status).toBe('succeeded');
-      const questions = Object.values(final.questions);
-      expect(questions).toHaveLength(consult ? 2 : 0);
-      expect(responderInputs).toHaveLength(consult ? 2 : 0);
-      expect(final.output?.artifactVersionIds).toHaveLength(1);
-      const last = await transport.getArtifactText(
-        runId,
-        final.output?.artifactVersionIds[0] ?? '',
-      );
-      expect(last).toContain('Submitted by writer');
-      if (!consult) {
-        expect(startedNodes).toEqual(['planner', 'writer']);
-        return;
-      }
-      expect(new Set(questions.map((q) => q.targetNodeId)).size).toBe(1);
-      expect(questions.map((q) => final.executions[q.senderExecutionId]?.nodeId)).toEqual([
-        'planner',
-        'writer',
-      ]);
-      for (const q of questions) {
-        expect(q.status).toBe('answered');
-        const responder = final.executions[q.answer?.responderExecutionId ?? ''];
-        expect(responder?.parentExecutionId).toBe(q.senderExecutionId);
-        expect(responder?.modelCallIds).toHaveLength(1);
-        expect(q.answer?.body).toContain(`Reply to ${q.senderExecutionId}`);
-      }
-      for (const responder of responderInputs) {
-        expect(responder.role.prompt).toContain(definition.sharedOutrider.principles);
-        expect(responder.role.allowedWorkTools).not.toContain('write_file');
-        expect(responder.role.allowedWorkTools).not.toContain('run_command');
-        expect(responder.role.allowedCollaborationTools).toContain('reply');
-        expect(responder.role.allowedCollaborationTools).not.toContain('submit_result');
-        expect(responder.capabilities.askTo).toEqual([]);
-        expect(responder.capabilities.delegateTo).toEqual([]);
-      }
-    },
-  );
-
-  it('saves Corrals by definition revision and refuses a stale save', async () => {
-    const server = await start();
-    const { call } = await browser(server);
-    const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const record = await saved(server, linearCorral(['writer']), call);
-    expect(record).toMatchObject({ definitionRevision: 1 });
-    const unchanged = await repo.save({
-      definition: record.definition,
-      expectedDefinitionRevision: 1,
-    });
-    expect(unchanged.ok && unchanged.record.definitionRevision).toBe(1);
-    const renamed = { ...record.definition, name: 'Renamed' };
-    await repo.save({
-      definition: renamed,
-      expectedDefinitionRevision: 1,
-    });
-    const stale = await repo.save({
-      definition: record.definition,
-      expectedDefinitionRevision: 1,
-    });
-    expect(stale).toMatchObject({ ok: false, error: 'revision_conflict' });
-    expect((await repo.list()).map((c) => c.name)).toEqual(['Renamed']);
-    expect(await repo.get('corral_missing')).toBeNull();
-    // A reference Team reads the revision it names, not the latest one.
-    expect((await repo.getRevision(record.corralId, 1))?.name).toBe(record.definition.name);
-    expect((await repo.getRevision(record.corralId, 2))?.name).toBe('Renamed');
-    expect(await repo.getRevision(record.corralId, 9)).toBeNull();
-    expect(await repo.getRevision('corral_missing', 1)).toBeNull();
-
-    // The revision travels as If-Match (API-Contract §1); without it nothing is saved.
-    const noPrecondition = await call(`${server.url}/api/v1/corrals/${record.corralId}`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        definition: renamed,
-      }),
-    });
-    expect(noPrecondition.status).toBe(400);
-  });
-
-  it('saves under the stable createId and checks replays against the first definition', async () => {
-    const server = await start();
-    const { call } = await browser(server);
-    const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const project = await repo.createProject({ name: 'Writing' });
-    if (!project.ok) throw new Error(project.message);
-    const projectId = project.project.projectId;
-    const definition = { ...linearCorral(['writer']), id: 'corral_new-team' };
-    const create = { projectId, definition, createId: definition.id };
-    const url = `${server.url}/api/v1/corrals`;
-    const firstSave = {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(create),
-    };
-    const first = await call(url, firstSave);
-    expect(first.status).toBe(201);
-    expect(await first.json()).toMatchObject({
-      ok: true,
-      record: { corralId: definition.id, projectId, definitionRevision: 1, definition },
-    });
-
-    const edited = { ...definition, name: 'Revised team' };
-    const update = await repo.save({ definition: edited, expectedDefinitionRevision: 1 });
-    if (!update.ok) throw new Error(update.message);
-    const request = { ...create, expectedDefinitionRevision: null };
-    const replay = await call(url, firstSave);
-    expect(replay.status).toBe(200);
-    expect(await replay.json()).toEqual({
-      ok: true,
-      record: update.record,
-      changed: { definition: false },
-    });
-    for (const conflict of [{ definition: edited }, { projectId: 'default' }]) {
-      expect(await repo.save({ ...request, ...conflict })).toMatchObject({
-        ok: false,
-        error: 'revision_conflict',
-      });
-    }
-    expect(await repo.get(definition.id)).toEqual(update.record);
-    expect(await repo.list()).toHaveLength(1);
-
-    // The same imported definition, without an explicit identity, still gets a new id.
-    const copy = await repo.save({ definition, projectId, expectedDefinitionRevision: null });
-    if (!copy.ok) throw new Error(copy.message);
-    expect(copy.record.corralId).not.toBe(definition.id);
-    expect(copy.record.definitionRevision).toBe(1);
-  });
-
-  it('refuses a malformed or mismatched stable createId without writing', async () => {
-    const server = await start();
-    const { call } = await browser(server);
-    const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const definition = linearCorral(['writer']);
-    for (const [id, createId] of [
-      ['corral_right', 'corral_other'],
-      ['other_prefix', 'other_prefix'],
-      ['corral_', 'corral_'],
-      ['corral_/path', 'corral_/path'],
-      ['corral_right', null],
-    ] as const) {
-      const invalid = await call(`${server.url}/api/v1/corrals`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ definition: { ...definition, id }, createId }),
-      });
-      expect(invalid.status).toBe(400);
-      expect(await invalid.json()).toMatchObject({ error: { code: 'SCHEMA_INVALID' } });
-    }
-    const invalid = await repo.save({ definition, createId: '', expectedDefinitionRevision: null });
-    expect(invalid).toMatchObject({ ok: false, error: 'validation_error' });
-    expect(await repo.list()).toEqual([]);
-  });
-
-  it('runs the same scripted Corral to the same event order in a fresh workspace', async () => {
+describe('REST work requests and runs', () => {
+  it('runs the same scripted request to the same event order in a fresh workspace', async () => {
     const order = async () => {
       const server = await start();
       const { call } = await browser(server);
       const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-      const record = await saved(server, linearCorral(['research', 'writer']), call);
+      const sessionId = await newSession(server, call);
       const { runId } = await transport.startRun({
         schemaVersion: '0.1',
         commandId: 'cmd_same',
-        corralId: record.corralId,
-        definitionRevision: 1,
+        sessionId,
+        ...task,
         mode: 'mock',
       });
       const events: RunEvent[] = [];
@@ -1092,18 +578,19 @@ describe('REST: Corrals and runs', () => {
     expect(await order()).toEqual(await order());
   });
 
-  it('saved revisions stay exactly once while independent runs overlap', async () => {
+  it('replays accepted starts exactly once while other conversations overlap', async () => {
     const gate = new Gate();
     const server = await start({
       agents: new ScriptedAgentAdapter({ turns: 1, beforeReply: () => gate.wait() }),
     });
     const { call } = await browser(server);
-    const record = await saved(server, linearCorral(['writer']), call);
+    const sessionId = await newSession(server, call);
+    const secondSession = await newSession(server, call);
     const body = {
       schemaVersion: '0.1',
       commandId: 'cmd_run_1',
-      corralId: record.corralId,
-      definitionRevision: 1,
+      sessionId,
+      ...task,
       mode: 'mock',
     };
     const post = (value: object) =>
@@ -1122,18 +609,26 @@ describe('REST: Corrals and runs', () => {
     const conflict = await post({ ...body, mode: 'live' });
     expect(conflict.status).toBe(409);
     expect((await conflict.json()).receipt.error.code).toBe('IDEMPOTENCY_CONFLICT');
-    const second = await post({ ...body, commandId: 'cmd_run_2' });
+    const second = await post({ ...body, sessionId: secondSession, commandId: 'cmd_run_2' });
     expect(second.status).toBe(201);
     const concurrent = await second.json();
     expect(concurrent.receipt.status).toBe('applied');
     expect(concurrent.runId).not.toBe(created.runId);
     expect(server.coordinator.getSnapshot(created.runId).projection.status).toBe('running');
-    const repeatedSecond = await post({ ...body, commandId: 'cmd_run_2' });
+    const repeatedSecond = await post({
+      ...body,
+      sessionId: secondSession,
+      commandId: 'cmd_run_2',
+    });
     expect(repeatedSecond.status).toBe(200);
     expect(await repeatedSecond.json()).toEqual(concurrent);
-    const missing = await post({ ...body, commandId: 'cmd_run_3', definitionRevision: 7 });
+    const missing = await post({ ...body, commandId: 'cmd_run_3', sessionId: 'missing' });
     expect(missing.status).toBe(404);
-    const inline = await post({ ...body, commandId: 'cmd_run_4', definition: linearCorral(['w']) });
+    const inline = await post({
+      ...body,
+      commandId: 'cmd_run_4',
+      main: { allowedWorkTools: ['write_file'] },
+    });
     expect(inline.status).toBe(400);
     gate.open();
 
@@ -1143,7 +638,7 @@ describe('REST: Corrals and runs', () => {
     );
   });
 
-  it('the HTTP entry refuses only a second writer to the same working copy', async () => {
+  it('permits readers and distinct working copies while preventing a second writer', async () => {
     const gate = new Gate();
     const server = await start({
       agents: new ScriptedAgentAdapter({ turns: 1, beforeReply: () => gate.wait() }),
@@ -1179,33 +674,29 @@ describe('REST: Corrals and runs', () => {
       sessions.push(result.session.sessionId);
       await write(`/sessions/${result.session.sessionId}/worktree`, 'POST', {});
     }
-    const writer = linearCorral(['writer'], 'concurrent_writer');
-    if (!writer.roles[0]) throw new Error('writer role missing');
-    writer.roles[0].allowedWorkTools = ['write_artifact', 'list_files', 'read_file', 'write_file'];
-    const reader = linearCorral(['reader'], 'concurrent_reader');
-    if (!reader.roles[0]) throw new Error('reader role missing');
-    reader.roles[0].allowedWorkTools = ['write_artifact', 'list_files', 'read_file'];
-    const w = await saved(server, writer, call),
-      r = await saved(server, reader, call);
-    const launch = (commandId: string, sessionId: string, record: typeof w) =>
+    const launch = (
+      commandId: string,
+      sessionId: string,
+      taskScope: 'work' | 'review_only' = 'work',
+    ) =>
       transport.startRun({
+        ...task,
         schemaVersion: '0.1',
+        mode: 'mock',
         commandId,
         sessionId,
-        corralId: record.corralId,
-        definitionRevision: record.definitionRevision,
-        mode: 'mock',
+        taskScope,
       });
     try {
-      const first = await launch('writer_a', sessions[0] ?? '', w);
+      const first = await launch('writer_a', sessions[0] ?? '');
       expect(first.receipt.status).toBe('applied');
-      const duplicate = await launch('writer_a', sessions[0] ?? '', w);
+      const duplicate = await launch('writer_a', sessions[0] ?? '');
       expect(duplicate).toEqual(first);
-      const denied = await launch('writer_conflict', sessions[0] ?? '', w);
+      const denied = await launch('writer_conflict', sessions[0] ?? '');
       expect(denied.runId).toBeNull();
       expect(denied.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
-      const reading = await launch('reader_b', sessions[0] ?? '', r);
-      const separate = await launch('writer_c', sessions[1] ?? '', w);
+      const reading = await launch('reader_b', sessions[0] ?? '', 'review_only');
+      const separate = await launch('writer_c', sessions[1] ?? '');
       expect(reading.receipt.status).toBe('applied');
       expect(separate.receipt.status).toBe('applied');
       expect(server.coordinator.listRuns()).toHaveLength(3);
@@ -1240,12 +731,12 @@ describe('REST: Corrals and runs', () => {
     });
     const { call } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const record = await saved(server, linearCorral(['writer']), call);
+    const sessionId = await newSession(server, call);
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_start',
-      corralId: record.corralId,
-      definitionRevision: 1,
+      sessionId,
+      ...task,
       mode: 'mock',
     });
     const id = runId ?? '';
@@ -1284,37 +775,6 @@ describe('REST: Corrals and runs', () => {
       }),
     });
     expect([501, 400]).toContain(unsupported.status);
-    // Advice comes only from an advisor's tool: a person's submit_advice is refused and recorded
-    // nowhere, so its command id stays unused.
-    const advice = await call(`${server.url}/api/v1/runs/${id}/commands`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        schemaVersion: '0.1',
-        commandId: 'cmd_advice',
-        runId: id,
-        type: 'submit_advice',
-        payload: {
-          observerExecutionId: inFlight.executionOrder[0],
-          attemptNo: 1,
-          targetExecutionId: inFlight.executionOrder[0],
-          severity: 'blocker',
-          note: 'Stop now.',
-        },
-      }),
-    });
-    expect(advice.status).toBe(403);
-    // The route refuses it before the Coordinator: an error, not a receipt.
-    expect(await advice.json()).toEqual({
-      error: { code: 'CAPABILITY_DENIED', message: expect.any(String) },
-    });
-    expect((await call(`${server.url}/api/v1/runs/${id}/commands/cmd_advice`)).status).toBe(404);
-    // Opening an execution row is recorded once; an unknown row is not.
-    const opened = (executionId: string) =>
-      call(`${server.url}/api/v1/runs/${id}/executions/${executionId}/opened`, { method: 'POST' });
-    expect((await opened(inFlight.executionOrder[0] ?? '')).status).toBe(204);
-    expect((await opened(inFlight.executionOrder[0] ?? '')).status).toBe(204);
-    expect((await opened('exec_9999')).status).toBe(404);
     for (const gate of gates) gate.open();
     await waitForProjection(transport, id, (p) => p.status === 'succeeded');
     const receipt = await call(`${server.url}/api/v1/runs/${id}/commands/cmd_steer`);
@@ -1327,12 +787,12 @@ describe('SSE event stream', () => {
     const server = await start();
     const { call, cookie } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const record = await saved(server, linearCorral(['writer']), call);
+    const sessionId = await newSession(server, call);
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_start',
-      corralId: record.corralId,
-      definitionRevision: 1,
+      sessionId,
+      ...task,
       mode: 'mock',
     });
     const final = await waitForProjection(transport, runId ?? '', (p) => p.status === 'succeeded');
@@ -1410,12 +870,12 @@ describe('SSE event stream', () => {
     });
     const { call } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const record = await saved(server, linearCorral(['writer']), call);
+    const sessionId = await newSession(server, call);
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_stream',
-      corralId: record.corralId,
-      definitionRevision: 1,
+      sessionId,
+      ...task,
       mode: 'mock',
     });
     const frames: string[] = [];
@@ -1454,12 +914,14 @@ describe('SSE event stream', () => {
     });
     const { call } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const created = server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_large_replay',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const created = server.coordinator.startRun(
+      buildRunRequest({
+        schemaVersion: '0.1',
+        commandId: 'cmd_large_replay',
+        ...task,
+        mode: 'mock',
+      }),
+    );
     const runId = created.runId ?? '';
     const active = await waitForProjection(
       transport,
@@ -1501,12 +963,14 @@ describe('SSE event stream', () => {
     });
     const { call } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const created = server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_oversized_cancel_run',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const created = server.coordinator.startRun(
+      buildRunRequest({
+        schemaVersion: '0.1',
+        commandId: 'cmd_oversized_cancel_run',
+        ...task,
+        mode: 'mock',
+      }),
+    );
     const runId = created.runId ?? '';
     await waitForProjection(transport, runId, (p) => Object.keys(p.modelCalls).length === 1);
     const reason = 'x'.repeat(1_100_000);
@@ -1549,12 +1013,14 @@ describe('SSE event stream', () => {
     });
     const { call } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const created = server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_oversized_patch_run',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const created = server.coordinator.startRun(
+      buildRunRequest({
+        schemaVersion: '0.1',
+        commandId: 'cmd_oversized_patch_run',
+        ...task,
+        mode: 'mock',
+      }),
+    );
     const runId = created.runId ?? '';
     await waitForProjection(transport, runId, (p) => Object.keys(p.modelCalls).length === 1);
     const prompts = ['x'.repeat(2_000_000), '나'.repeat(666_600)];
@@ -1568,7 +1034,7 @@ describe('SSE event stream', () => {
           runId,
           expectedControlRevision: server.coordinator.getSnapshot(runId).projection.controlRevision,
           type: 'patch',
-          payload: { kind: 'node_future', nodeId: 'writer', prompt },
+          payload: { kind: 'execution_future', purpose: 'main', prompt },
         }),
       });
       expect(response.ok).toBe(true);
@@ -1607,24 +1073,24 @@ describe('SSE event stream', () => {
       agents: new ScriptedAgentAdapter({
         turns: 1,
         collaborate: false,
-        beforeReply: async (_turn, input) => {
-          if (input.round !== null) await gate.wait();
-        },
+        beforeReply: () => gate.wait(),
       }),
     });
     const { call } = await browser(server);
-    const created = server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_criteria_history',
-      definition: structuredClone(researchTeam) as CorralDefinition,
-      mode: 'mock',
-    });
+    const created = server.coordinator.startRun(
+      buildRunRequest({
+        schemaVersion: '0.1',
+        commandId: 'cmd_criteria_history',
+        ...task,
+        mode: 'mock',
+      }),
+    );
     const runId = created.runId ?? '';
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
     const active = await waitForProjection(
       transport,
       runId,
-      (p) => Object.keys(p.iterations).length > 0,
+      (p) => Object.keys(p.modelCalls).length === 1,
     );
     let versionId = active.currentCriteriaVersionId ?? '';
     const versions: { id: string; text: string }[] = [];
@@ -1668,12 +1134,12 @@ describe('SSE event stream', () => {
     });
     const { call, cookie } = await browser(server);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const record = await saved(server, linearCorral(['writer']), call);
+    const sessionId = await newSession(server, call);
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_preview',
-      corralId: record.corralId,
-      definitionRevision: 1,
+      sessionId,
+      ...task,
       mode: 'mock',
     });
     const final = await waitForProjection(transport, runId ?? '', (p) => p.status === 'succeeded');
@@ -1731,13 +1197,13 @@ describe('SSE event stream', () => {
     const { server, call, runId, final } = await finishedRun();
     const versionId = final.output?.artifactVersionIds[0] ?? '';
     const text = await call(`${server.url}/api/v1/runs/${runId}/artifact-versions/${versionId}`);
-    expect((await text.json()).text).toContain('writer (writer) turn 1');
+    expect((await text.json()).text).toContain('Assistant (main) turn 1');
     const modelCall = Object.values(final.modelCalls)[0];
     const responseText = await call(
       `${server.url}/api/v1/runs/${runId}/artifact-versions/${modelCall?.responseRef}`,
     );
     expect(responseText.status).toBe(200);
-    expect((await responseText.json()).text).toContain('writer (writer) turn 1');
+    expect((await responseText.json()).text).toContain('Assistant (main) turn 1');
     expect(modelCall?.responseRef).toBeTruthy();
     const snapshot = await (await call(`${server.url}/api/v1/runs/${runId}/snapshot`)).json();
     const committed = server.coordinator.getSnapshot(runId);
@@ -1771,7 +1237,7 @@ describe('registered input API and tool integration', () => {
       }),
     });
     const { call } = await browser(server);
-    const db = openDatabase(join(workspace, '.corral/corral.db'));
+    const db = openDatabase(join(workspace, '.corral-state/corral.db'));
     let webDocument: Record<string, unknown>;
     try {
       const inputs = new InputRegistry(db, {
@@ -1820,14 +1286,14 @@ describe('registered input API and tool integration', () => {
         expect.objectContaining({ id: documentId, kind: 'document', bytes: 17 }),
       ]),
     );
-    const definition = linearCorral(['writer']);
-    definition.roles[0]?.allowedWorkTools.push('search', 'read_document');
-    const created = server.coordinator.startRun({
+    const request = buildRunRequest({
+      ...task,
       schemaVersion: '0.1',
       commandId: 'cmd_inputs',
-      definition,
       mode: 'mock',
     });
+    request.main.allowedWorkTools.push('search', 'read_document');
+    const created = server.coordinator.startRun(request);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
     await readsReady.wait();
     const active = server.coordinator.getSnapshot(created.runId ?? '').projection;
@@ -1893,9 +1359,9 @@ describe('workspace configuration', () => {
 
   it('refuses to start with an invalid config, naming the field', async () => {
     const workspace = tempWorkspace();
-    await mkdir(join(workspace, '.corral'));
+    await mkdir(join(workspace, '.corral-state'));
     writeFileSync(
-      join(workspace, '.corral', 'config.json'),
+      join(workspace, '.corral-state', 'config.json'),
       JSON.stringify({ schemaVersion: '0.1', hardCaps: { maxSpawns: 500 } }),
     );
     await expect(start({ workspace })).rejects.toThrow(/hardCaps\.maxSpawns/);
@@ -1922,14 +1388,13 @@ describe('workspace configuration', () => {
     expect(number(row('실행당 질문')[2] ?? '')).toBe(DEFAULT_LIMITS.maxQuestions);
     expect(number(row('질문 대기')[2] ?? '') * 1000).toBe(DEFAULT_LIMITS.questionTimeoutMs);
     expect(row('모델/문서 도구 timeout')[2]).toBe('없음 / 30초');
-    expect(row('Loop 회차 상한')[3]).toContain('설치 상한 없음');
-    expect(SPEC_HARD_CAPS).not.toHaveProperty('maxLoopIterations');
+    expect(row('병렬 조사')[2]).toBe('기본 꺼짐');
     expect(number(row('동적 위임 깊이')[2] ?? '')).toBe(DEFAULT_LIMITS.maxDelegationDepth);
   });
 });
 
 describe('REST: projects', () => {
-  it('creates, renames and archives projects; Corrals and runs carry theirs', async () => {
+  it('keeps run ownership when renaming and archiving a project', async () => {
     const server = await start();
     const { call } = await browser(server);
     const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
@@ -1938,31 +1403,17 @@ describe('REST: projects', () => {
     const created = await repo.createProject({ name: 'Docs', description: 'Writing' });
     if (!created.ok) throw new Error(created.message);
     const projectId = created.project.projectId;
-    const corral = await repo.save({
-      definition: linearCorral(['writer']),
-      expectedDefinitionRevision: null,
-      projectId,
-    });
-    if (!corral.ok) throw new Error(corral.message);
-    expect(corral.record.projectId).toBe(projectId);
-    expect((await repo.list())[0]?.projectId).toBe(projectId);
-
+    const sessionId = await newSession(server, call, projectId);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_project_run',
-      corralId: corral.record.corralId,
-      definitionRevision: 1,
+      ...task,
+      sessionId,
       mode: 'mock',
     });
     await waitForProjection(transport, runId ?? '', (p) => p.status === 'succeeded');
     expect((await transport.listRuns())[0]).toMatchObject({ runId, projectId });
-
-    // Moved: the Corral goes, the finished run stays where it started.
-    const moved = await repo.moveCorral(corral.record.corralId, 'default');
-    expect(moved.ok && moved.record.projectId).toBe('default');
-    expect((await transport.listRuns())[0]?.projectId).toBe(projectId);
-
     expect(
       await repo.updateProject(projectId, { name: 'Docs 2', expectedRevision: 1 }),
     ).toMatchObject({ ok: true, project: { name: 'Docs 2', revision: 2 } });
@@ -1974,10 +1425,10 @@ describe('REST: projects', () => {
       await repo.updateProject('default', { archived: true, expectedRevision: 1 }),
     ).toMatchObject({ ok: false, error: 'invalid' });
     expect(await repo.createProject({ name: ' ' })).toMatchObject({ ok: false, error: 'invalid' });
-    expect(await repo.moveCorral(corral.record.corralId, 'project_missing')).toMatchObject({
-      ok: false,
-      error: 'not_found',
-    });
+    expect(
+      await repo.updateProject(projectId, { archived: true, expectedRevision: 2 }),
+    ).toMatchObject({ ok: true });
+    expect((await transport.listRuns())[0]?.projectId).toBe(projectId);
   });
 
   it('refuses project changes without a session or from another origin', async () => {
@@ -2000,7 +1451,7 @@ describe('REST: projects', () => {
 });
 
 describe('REST: work sessions', () => {
-  it('a follow-up and a question join the session; another project’s session is refused', async () => {
+  it('keeps a follow-up and a question in their conversation and rejects history from another project', async () => {
     const server = await start();
     const { call } = await browser(server);
     const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
@@ -2008,17 +1459,11 @@ describe('REST: work sessions', () => {
     const project = await repo.createProject({ name: 'P' });
     if (!project.ok) throw new Error(project.message);
     const projectId = project.project.projectId;
-    const corral = await repo.save({
-      definition: linearCorral(['writer']),
-      expectedDefinitionRevision: null,
-      projectId,
-    });
-    if (!corral.ok) throw new Error(corral.message);
     const session = await repo.createSession({
       projectId,
       title: '',
       objective: 'Compare two databases',
-      corralId: corral.record.corralId,
+      criteria: ['Cite sources.'],
     });
     if (!session.ok) throw new Error(session.message);
     const sessionId = session.session.sessionId;
@@ -2063,9 +1508,8 @@ describe('REST: work sessions', () => {
     const first = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_s1',
-      corralId: corral.record.corralId,
-      definitionRevision: 1,
-      input: { brief: 'Compare SQLite and Postgres', criteria: ['Cite sources.'] },
+      choice: task.choice,
+      brief: 'Compare SQLite and Postgres',
       mode: 'mock',
       sessionId,
     });
@@ -2105,8 +1549,8 @@ describe('REST: work sessions', () => {
     const refused = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_s2',
-      corralId: corral.record.corralId,
-      definitionRevision: 1,
+      ...task,
+      conversation: { throughRunId: first.runId! },
       mode: 'mock',
       sessionId: other.session.sessionId,
     });
@@ -2124,7 +1568,7 @@ describe('work folders and file changes', () => {
       });
     run('init', '-q', '-b', 'main');
     writeFileSync(join(dir, 'README.md'), 'hello\n');
-    writeFileSync(join(dir, 'exists.cjs'), "require('fs').statSync('notes/writer.md')");
+    writeFileSync(join(dir, 'exists.cjs'), "require('fs').statSync('notes/main.md')");
     writeFileSync(join(dir, 'fail.cjs'), 'process.exit(3)');
     writeFileSync(join(dir, 'wait.cjs'), 'setInterval(()=>{},1000)');
     run('add', '.');
@@ -2142,18 +1586,13 @@ describe('work folders and file changes', () => {
     const transport = new HttpSseTransport(options);
     const owner = await rest.createSession({ projectId: 'default', title: 'Unlinked' });
     const other = await rest.createSession({ projectId: 'default', title: 'Other unlinked' });
-    const team = await rest.save({
-      definition: linearCorral(['worker']),
-      expectedDefinitionRevision: null,
-    });
-    if (!owner.ok || !other.ok || !team.ok) throw new Error('Unable to create test data');
+    if (!owner.ok || !other.ok) throw new Error('Unable to create test data');
     const { sessionId } = owner.session;
     const run = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_unlinked_run_changes',
-      corralId: team.record.corralId,
-      definitionRevision: 1,
-      input: { brief: 'Describe the measured result.', criteria: ['Cite sources.'] },
+      brief: 'Describe the measured result.',
+      choice: task.choice,
       mode: 'mock',
       sessionId,
     });
@@ -2185,7 +1624,7 @@ describe('work folders and file changes', () => {
       agents: new ScriptedAgentAdapter({
         turns: 1,
         reply: (turn, input) =>
-          `${input.role.name} (${input.nodeId}) turn ${turn}, reply ${++replies}`,
+          `${input.agent.name} (${input.purpose}) turn ${turn}, reply ${++replies}`,
       }),
     });
     const { call } = await browser(server);
@@ -2214,25 +1653,12 @@ describe('work folders and file changes', () => {
     const copy = await json(`/sessions/${sessionId}/worktree`, 'POST');
     expect(copy.status).toBe(201);
 
-    const definition = linearCorral(['writer']);
-    (definition.roles[0] as { allowedWorkTools: string[] }).allowedWorkTools = [
-      'write_artifact',
-      'list_files',
-      'read_file',
-      'write_file',
-    ];
-    const corral = await rest.save({
-      definition,
-      expectedDefinitionRevision: null,
-    });
-    if (!corral.ok) throw new Error(corral.message);
     const startOne = async (commandId: string, brief: string) => {
       const started = await transport.startRun({
         schemaVersion: '0.1',
         commandId,
-        corralId: corral.record.corralId,
-        definitionRevision: 1,
-        input: { brief, criteria: ['Cite sources.'] },
+        choice: task.choice,
+        brief,
         mode: 'mock',
         sessionId,
       });
@@ -2243,7 +1669,7 @@ describe('work folders and file changes', () => {
     const changes = await json(`/sessions/${sessionId}/changes?scope=session`);
     expect(changes.body.files).toEqual([
       expect.objectContaining({
-        path: 'notes/writer.md',
+        path: 'notes/main.md',
         status: 'added',
         provenance: 'managed_agent',
       }),
@@ -2256,12 +1682,12 @@ describe('work folders and file changes', () => {
     const runScope = await json(`/sessions/${sessionId}/changes?scope=run&runId=${second}`);
     expect(
       runScope.body.files.map((f: { path: string; status: string }) => [f.path, f.status]),
-    ).toEqual([['notes/writer.md', 'modified']]);
+    ).toEqual([['notes/main.md', 'modified']]);
     // Grouped by run on request (features/review-run-groups.md): both runs changed the file.
     const grouped = await json(`/sessions/${sessionId}/changes?scope=session&group=run`);
     expect(grouped.body.files).toEqual([
       expect.objectContaining({
-        path: 'notes/writer.md',
+        path: 'notes/main.md',
         runs: [first, second],
         outsideRuns: false,
       }),
@@ -2273,10 +1699,10 @@ describe('work folders and file changes', () => {
     );
     expect([misplaced.status, misplaced.body.error.code]).toEqual([400, 'SCHEMA_INVALID']);
     const versions = await json(
-      `/sessions/${sessionId}/changes/file?from=${runScope.body.from}&to=${runScope.body.to}&path=notes/writer.md`,
+      `/sessions/${sessionId}/changes/file?from=${runScope.body.from}&to=${runScope.body.to}&path=notes/main.md`,
     );
     expect(versions.body.before.kind).toBe('text');
-    expect(versions.body.after.text).toContain('writer (writer) turn 1');
+    expect(versions.body.after.text).toContain('Assistant (main) turn 1');
     const ops = await json(`/sessions/${sessionId}/file-operations`);
     expect(ops.body.map((o: { run_id: string; state: string }) => [o.run_id, o.state])).toEqual([
       [second, 'applied'],
@@ -2402,12 +1828,14 @@ it('serves partial output only through the authenticated workspace snapshot, nev
     },
   });
   const { call } = await browser(server);
-  const { runId } = server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'prefix',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const { runId } = server.coordinator.startRun(
+    buildRunRequest({
+      schemaVersion: '0.1',
+      commandId: 'prefix',
+      mode: 'mock',
+      ...task,
+    }),
+  );
   if (!runId) throw new Error('missing run');
   for (let i = 0; i < 100; i++) await Promise.resolve();
   const permit = await host.prepareModelRequest();
@@ -2443,93 +1871,20 @@ it('serves partial output only through the authenticated workspace snapshot, nev
 });
 
 // docs/specs/features/fork-and-breakpoints.md over the local server.
-describe('fork and breakpoints', () => {
-  it('pauses at a breakpoint, then forks the finished run from a step', async () => {
-    const server = await start();
-    const { call } = await browser(server);
-    const repo = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    const project = await repo.createProject({ name: 'Fork' });
-    if (!project.ok) throw new Error(project.message);
-    const corral = await repo.save({
-      definition: linearCorral(['a', 'b'], 'ab'),
-      expectedDefinitionRevision: null,
-      projectId: project.project.projectId,
-    });
-    if (!corral.ok) throw new Error(corral.message);
-    const session = await repo.createSession({
-      projectId: project.project.projectId,
-      title: '',
-      objective: 'Fork a run',
-      corralId: corral.record.corralId,
-    });
-    if (!session.ok) throw new Error(session.message);
-    const sessionId = session.session.sessionId;
-    const begin = (commandId: string, extra: object) =>
-      transport.startRun({
-        schemaVersion: '0.1',
-        commandId,
-        corralId: corral.record.corralId,
-        definitionRevision: corral.record.definitionRevision,
-        mode: 'mock',
-        sessionId,
-        ...extra,
-      });
-
-    const first = await begin('cmd_bp', { breakpoints: ['b'] });
-    expect(first.receipt.error ?? null).toBeNull();
-    const runId = first.runId ?? '';
-    const waiting = await waitForProjection(transport, runId, (p) =>
-      Object.values(p.approvals).some((a) => a.status === 'pending'),
-    );
-    const approval = Object.values(waiting.approvals).find((a) => a.status === 'pending');
-    expect(approval?.kind).toBe('breakpoint');
-    expect(approval?.nodeId).toBe('b');
-    const resolved = await transport.sendCommand({
-      schemaVersion: '0.1',
-      commandId: 'cmd_bp_go',
-      runId,
-      type: 'resolve_approval',
-      expectedControlRevision: waiting.controlRevision,
-      payload: {
-        approvalId: approval?.approvalId ?? '',
-        decision: 'approve',
-        subjectVersionId: approval?.subjectVersionIds[0] ?? '',
-      },
-    });
-    expect(resolved.error ?? null).toBeNull();
-    const done = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-    const aVersion = approval?.subjectVersionIds[0] ?? '';
-    const aText = await transport.getArtifactText(runId, aVersion);
-    expect(aText).toBeTruthy();
-    expect(done.breakpoints).toEqual(['b']);
-
-    const fork = await begin('cmd_fork', { forkFrom: { runId, nodeId: 'b' } });
-    expect(fork.receipt.error ?? null).toBeNull();
-    const forked = await waitForProjection(transport, fork.runId ?? '', (p) =>
-      ['succeeded', 'failed', 'cancelled'].includes(p.status),
-    );
-    expect(forked.status).toBe('succeeded');
-    expect(forked.forkedFrom?.runId).toBe(runId);
-    expect(forked.nodeExecutions.a).toBeUndefined();
-    const copy = forked.forkedFrom?.carried[0]?.artifactVersionIds[0] ?? '';
-    expect(await transport.getArtifactText(fork.runId ?? '', copy)).toBe(aText);
-    expect(await transport.getArtifactText(runId, aVersion)).toBe(aText);
-  });
-});
-
 it('tells an idle compact caller to wait for live work using the same bounded refusal on retry', async () => {
   const server = await start();
   const runtime = new HttpSseTransport({
     baseUrl: server.url,
     fetch: (await browser(server)).call,
   });
-  const started = server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'old_work',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-  });
+  const started = server.coordinator.startRun(
+    buildRunRequest({
+      schemaVersion: '0.1',
+      commandId: 'old_work',
+      ...task,
+      mode: 'mock',
+    }),
+  );
   const runId = started.runId!;
   const p = await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
   const command = {
@@ -2566,13 +1921,15 @@ it('pins and removes the project without erasing its folder or recorded Run', as
   await api.bind(id, folder);
   const made = await repo.createSession({ projectId: id, title: 'Earlier work' });
   if (!made.ok) throw new Error();
-  const startRun = server.coordinator.startRun({
-    commandId: 'project_history',
-    schemaVersion: '0.1',
-    sessionId: made.session.sessionId,
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const startRun = server.coordinator.startRun(
+    buildRunRequest({
+      commandId: 'project_history',
+      schemaVersion: '0.1',
+      sessionId: made.session.sessionId,
+      mode: 'mock',
+      ...task,
+    }),
+  );
   const transport = new HttpSseTransport(opts);
   await waitForProjection(transport, startRun.runId!, (p) => p.status === 'succeeded');
   const execute = async (projectId: string, cmd: object) => {
@@ -2655,4 +2012,148 @@ it('searches a directly linked non-Git folder and opens the current file over th
   expect(
     (await api.readFile({ kind: 'project', id: 'default' }, 'notes.txt')).content,
   ).toMatchObject({ kind: 'text', text: 'first\ncurrent' });
+});
+
+it('opens an isolated profile without reading or changing an existing personal database', async () => {
+  const root = tempWorkspace();
+  await mkdir(join(root, '.corral'));
+  const existing = join(root, '.corral', 'corral.db');
+  writeFileSync(existing, 'private data');
+  await start({ workspace: root });
+  expect(readFileSync(existing, 'utf8')).toBe('private data');
+  expect(existsSync(join(root, '.corral-state', 'corral.db'))).toBe(true);
+});
+
+it('prepares without starting and applies an explicit plan to just the current request', async () => {
+  const received: AgentStartInput[] = [];
+  const adapter = new ScriptedAgentAdapter({ turns: 1 });
+  const server = await start({
+    agents: {
+      start(input, host) {
+        received.push(input);
+        return adapter.start(input, host);
+      },
+    },
+  });
+  const { call } = await browser(server);
+  const api = (path: string, input?: unknown) =>
+    call(
+      server.url + '/api/v1' + path,
+      input === undefined
+        ? {}
+        : {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(input),
+          },
+    );
+  const { session } = await (
+    await api('/sessions', { projectId: 'default', title: 'One request' })
+  ).json();
+  const base = {
+    schemaVersion: '0.1',
+    commandId: 'chat_test',
+    sessionId: session.sessionId,
+    mode: 'mock',
+    choice: { modelProfile: 'custom-one' },
+    brief: 'Find why the counter is stale.',
+  };
+  const ready = await api('/runs/prepare', base);
+  expect(ready.status).toBe(200);
+  expect(await ready.json()).toEqual({ ready: true, problems: [] });
+  expect(await (await api('/runs')).json()).toEqual([]);
+  const input = { ...base, brief: '/plan ' + base.brief };
+  const response = await api('/runs', input);
+  expect(response.status).toBe(201);
+  const result = await response.json();
+  expect(result.requestId).toBeTruthy();
+  expect(result.runId).toBeTruthy();
+  const resend = await api('/runs', input);
+  expect(resend.status).toBe(200);
+  expect(await resend.json()).toEqual(result);
+  expect((await api('/runs', base)).status).toBe(409);
+  const record = await (await api('/runs/' + result.runId + '/record')).json();
+  expect(record).toMatchObject({
+    requestId: result.requestId,
+    round: 1,
+    main: { modelProfile: 'custom-one' },
+  });
+  expect(record).not.toHaveProperty('definition');
+  await expect.poll(() => received.length).toBe(1);
+  expect(received[0]?.inputs).toContainEqual(
+    expect.objectContaining({ name: 'brief', text: input.brief }),
+  );
+  expect(received[0]?.agent.prompt).toMatch(/propose a plan/i);
+  await expect.poll(async () => (await (await api('/runs')).json())[0]?.status).toBe('succeeded');
+  const next = await (await api('/runs', { ...base, commandId: 'question', brief: 'Why?' })).json();
+  expect(next.runId).toBeTruthy();
+  const followUp = await (await api('/runs/' + next.runId + '/record')).json();
+  expect(followUp.main.prompt).not.toMatch(/propose a plan/i);
+  await expect.poll(() => received.length).toBe(2);
+});
+
+it('blocks unavailable skills and unsupported external capabilities before launch', async () => {
+  const server = await start();
+  const { call } = await browser(server);
+  const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+  const sessionId = await newSession(server, call);
+  const skill = { resourceHash: 'a'.repeat(64), entry: 'skills/unavailable/SKILL.md' };
+  const base = {
+    ...task,
+    schemaVersion: '0.1' as const,
+    sessionId,
+    mode: 'mock' as const,
+    commandId: 'skill_missing',
+  };
+  const request = { ...base, invokedSkill: skill };
+  expect(await transport.prepareRun(request)).toMatchObject({
+    ready: false,
+    problems: [{ field: 'skills' }],
+  });
+  expect((await transport.startRun(request)).runId).toBeNull();
+  expect(
+    await transport.prepareRun({
+      ...base,
+      mode: 'live',
+      choice: { modelProfile: 'placeholder', externalAgent: { agentId: 'unavailable' } },
+      invokedSkill: skill,
+    }),
+  ).toMatchObject({ ready: false, problems: [{ field: 'skills' }] });
+  expect(await transport.listRuns()).toEqual([]);
+});
+
+it('rejects missing image profiles and incompatible editing settings before calling any worker', async () => {
+  const server = await start();
+  const { call } = await browser(server);
+  const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+  const sessionId = await newSession(server, call);
+  const base = { ...task, schemaVersion: '0.1' as const, sessionId, mode: 'live' as const };
+  const missing = { ...base, commandId: 'image_missing', imageProfile: 'unknown' };
+  expect(await transport.prepareRun(missing)).toMatchObject({
+    ready: false,
+    problems: [{ field: 'imageProfile', code: 'CAPABILITY_DENIED' }],
+  });
+  expect((await transport.startRun(missing)).runId).toBeNull();
+  const incompatible = {
+    ...base,
+    commandId: 'acp_editing',
+    choice: { modelProfile: 'model-a', externalAgent: { agentId: 'other' } },
+    editingMode: 'hashline' as const,
+  };
+  expect(await transport.prepareRun(incompatible)).toMatchObject({
+    ready: false,
+    problems: [{ field: 'editingMode', code: 'CAPABILITY_DENIED' }],
+  });
+  expect((await transport.startRun(incompatible)).runId).toBeNull();
+  expect(await transport.listRuns()).toEqual([]);
+});
+
+it('offers no workflow catalogue or session pin in a new conversation', async () => {
+  const server = await start();
+  const { call } = await browser(server);
+  const sessionId = await newSession(server, call);
+  const response = await call(server.url + '/api/v1/sessions/' + sessionId);
+  expect(response.status).toBe(200);
+  expect(await response.json()).not.toHaveProperty('playbook');
+  expect((await call(server.url + '/api/v1/projects/default/playbooks')).status).toBe(404);
 });

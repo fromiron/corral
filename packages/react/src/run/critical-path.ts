@@ -130,9 +130,9 @@ export function traceTiming(events: readonly RunEvent[]): TraceTiming {
         break;
       }
       case 'execution.created': {
-        const { executionId, taskId, parentExecutionId, previousExecutionId, start, advisor } =
+        const { executionId, taskId, parentExecutionId, previousExecutionId, start, purpose } =
           event.payload;
-        if (advisor || lanes.has(executionId)) break;
+        if (purpose === 'advisor' || lanes.has(executionId)) break;
         const lane: Lane = {
           executionId,
           parentId: parentExecutionId,

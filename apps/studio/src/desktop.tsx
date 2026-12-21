@@ -170,7 +170,6 @@ export function DesktopWorkspace() {
       <div>
         {/* The button names the action; the row names what it acts on. */}
         <h3>{t('appWorkspace')}</h3>
-        <p>{t('appWorkspaceHint')}</p>
         <p>{t('switchWorkspaceHint')}</p>
         {error ? (
           <p role="alert" className="text-danger">

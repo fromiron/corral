@@ -119,7 +119,8 @@ async function setup(options: { gh?: GhRunner } = {}) {
     return created.session.sessionId;
   };
   const turn = async (sessionId: string, commandId: string, brief: string) => {
-    const started = await transport.startAuto({
+    const started = await transport.startRun({
+      schemaVersion: '0.1',
       commandId,
       sessionId,
       brief,
@@ -231,8 +232,7 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
   const conversation = (over: Partial<WorkSession>): WorkSession => ({
     sessionId: 'session_source',
     projectId: 'default',
-    corralId: null,
-    auto: null,
+    choice: null,
     title: 'Source',
     objective: '',
     pinned: false,
@@ -247,7 +247,8 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
   const run = (index: number, status: RunSummary['status'] = 'succeeded'): RunSummary => ({
     runId: `run_${String(index).padStart(2, '0')}`,
     status,
-    corralId: 'corral_x',
+    requestId: 'request_' + index,
+    round: 1,
     startedAt: `2026-12-07T00:00:${String(index).padStart(2, '0')}.000Z`,
     projectId: 'default',
     sessionId: 'session_source',
@@ -603,9 +604,9 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     await waitForProjection(s.transport, runId, (p) => p.status === 'succeeded');
     const seen = s.inputs.at(-1);
     expect(seen?.conversation?.turns.map((turn) => turn.runId)).toEqual([first]);
-    expect(seen?.role.allowedWorkTools).toEqual([]);
+    expect(seen?.agent.allowedWorkTools).toEqual([]);
     expect((await s.transport.listRuns()).map((run) => run.runId)).toEqual([first]);
-    expect((await s.transport.getRunDefinition(runId))?.id).toMatch(/^aside_/);
+    expect((await s.transport.getRunSnapshot(runId))?.aside).toBe(true);
 
     const withResult = await s.send('POST', '/runs/explain', {
       commandId: 'cmd_aside_2',
@@ -703,6 +704,39 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     );
     expect(exact.matches.map((match) => [match.path, match.side])).toEqual([['a.txt', 'head']]);
     expect(exact.truncated).toBe(false);
+  });
+
+  it('counts shared blobs per path and respects the byte limit between the two sides', async () => {
+    const { dir, run } = gitRepo();
+    const size = 512 * 1024;
+    const write = (side: string) => {
+      for (let i = 0; i < 9; i++) {
+        const text = `needle ${side}\n${'b'.repeat(40)} blob 17\n\uFEFF😀`;
+        const padded = text + 'x'.repeat(size - Buffer.byteLength(text));
+        writeFileSync(join(dir, `${i}.txt`), i === 0 && side === 'base' ? '' : padded);
+      }
+      run('add', '.');
+      return run('write-tree');
+    };
+    const from = write('base');
+    const to = write('head');
+    const result = await searchComparison(
+      dir,
+      input(from, to, 'needle'),
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({
+      truncated: true,
+      totalFiles: 9,
+      searchedFiles: 9,
+      skippedFiles: 0,
+    });
+    expect(result.matches).toHaveLength(16);
+    expect(result.matches.at(-1)).toMatchObject({
+      path: '8.txt',
+      side: 'base',
+      preview: 'needle base',
+    });
   });
 
   it('masks the whole line before cutting its preview, and marks hits within that preview', async () => {

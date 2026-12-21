@@ -2,18 +2,16 @@ import { expect, type Page, test } from '@playwright/test';
 import {
   closePanel,
   lastRunSucceeded,
+  newConversation,
   openPanelTab,
   panelContent,
   panelTabNamed,
   requestBox,
-  startSession,
-  teamFromTemplate,
 } from './workbench.ts';
 
 async function completedConversation(page: Page) {
   await page.goto('/?delay=50');
-  await teamFromTemplate(page);
-  await startSession(page, 'Chat surface regression');
+  await newConversation(page);
   const input = requestBox(page);
   await input.fill(
     Array.from(
@@ -39,33 +37,22 @@ test('SURFACE-02 narrow summary stays accessible and opening details selects its
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   // No room beside the conversation at this width: the run's tab opens in a drawer over it.
-  await openPanelTab(page, 'Runs');
-  await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
-  await expect(panelContent(page, 'Run #1').getByTestId('run-monitor')).toBeVisible();
+  await openPanelTab(page, 'Trace');
+  await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
+  await expect(panelContent(page, 'Trace').getByTestId('run-monitor')).toBeVisible();
   await closePanel(page);
   await expect(requestBox(page)).toBeVisible();
 });
 
-test('RESULT-03 the run snapshot opens its final result beside the conversation', async ({
-  page,
-}) => {
+test('RESULT-03 the snapshot keeps a plain final answer in the conversation', async ({ page }) => {
   await completedConversation(page);
-  await openPanelTab(page, 'Runs');
-  const monitor = panelContent(page, 'Run #1').getByTestId('run-monitor');
+  await openPanelTab(page, 'Trace');
+  const monitor = panelContent(page, 'Trace').getByTestId('run-monitor');
   const snapshot = monitor.getByTestId('run-summary');
   await expect(snapshot).toBeVisible();
-  await snapshot
-    .getByRole('region', { name: 'Final results', exact: true })
-    .getByRole('button', { name: 'draft v1', exact: true })
-    .click();
-
-  const reader = monitor.getByTestId('run-document').getByTestId('run-results');
-  const current = reader.getByRole('navigation', { name: 'Results', exact: true });
-  await expect(current.getByRole('button', { name: /^draft v1\b/ })).toHaveAttribute(
-    'aria-current',
-    'true',
-  );
-  const body = reader.getByTestId('result-body');
+  await expect(snapshot.getByRole('region', { name: 'Final results', exact: true })).toHaveCount(0);
+  await expect(monitor.getByTestId('run-document')).toBeHidden();
+  const body = page.getByTestId('chat-result').last();
   await expect(body).toBeVisible();
   await expect(body).toContainText(
     'Simulated Assistant reply, request 2 of 2. No model was called.',

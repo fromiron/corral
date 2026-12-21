@@ -104,7 +104,7 @@ test('proof reads the recorded public projection from SQLite and preserves prove
     };
     try {
       db.prepare(
-        "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES('run','crew','h','{}','succeeded',1,'{}','2026')",
+        "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES('run','request','h','{}','succeeded',1,'{}','2026')",
       ).run();
       db.prepare('INSERT INTO run_public_proofs(run_id,proof_json) VALUES(?,?)').run(
         'run',

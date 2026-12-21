@@ -24,8 +24,8 @@ it('names the page with one h1 that only the outline reads, and shows no title o
 });
 
 it('an empty state may be its title alone', () => {
-  const { container } = render(<EmptyState title="No Crews yet" />);
-  expect(screen.getByText('No Crews yet')).toBeVisible();
+  const { container } = render(<EmptyState title="No playbooks yet" />);
+  expect(screen.getByText('No playbooks yet')).toBeVisible();
   expect(container.querySelector('p')).toBeNull();
 });
 
@@ -45,8 +45,8 @@ it('an empty state lines its title action up with the first line of its title', 
 });
 
 it('an empty state without a title action keeps its title a direct child', () => {
-  const { container } = render(<EmptyState title="No Crews yet" />);
-  expect(screen.getByText('No Crews yet').parentElement).toBe(
+  const { container } = render(<EmptyState title="No playbooks yet" />);
+  expect(screen.getByText('No playbooks yet').parentElement).toBe(
     container.querySelector('[data-slot="empty-state"]'),
   );
 });

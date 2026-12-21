@@ -9,12 +9,7 @@ import {
   waitForProjection,
 } from '@corral/core';
 import { createRunSession, historyStops } from '@corral/react';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runSnapshot, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -83,21 +78,35 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const definition = linearCorral(['first', 'second']);
+import { parallelInvestigation } from '../../../../../packages/react/src/stories/fixtures.tsx';
 
-async function recorded() {
+async function recorded(plan = false) {
   const transport = new InProcessTransport(
     new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      agents: new ScriptedAgentAdapter({
+        turns: 1,
+        collaborate: true,
+        script: async (input, host) => {
+          if (plan && input.purpose === 'main') {
+            for (const title of ['Inspect totals', 'Check receipts']) {
+              const r = await host.invokeTool({
+                name: 'update_plan',
+                args: { items: [{ title, status: 'in_progress' }] },
+              });
+              if (!r.ok) throw new Error(JSON.stringify(r.error));
+            }
+          }
+          return null;
+        },
+      }),
     }),
   );
   const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'cmd_past',
-    definition,
-    mode: 'mock',
+    ...parallelInvestigation(),
   });
   if (!runId) throw new Error('run missing');
   const records: RunEvent[] = [];
@@ -105,14 +114,14 @@ async function recorded() {
   await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
   await Promise.resolve();
   stop();
-  const created = (nodeId: string) => {
+  const created = (purpose: 'main' | 'inspect') => {
     const event = records.find(
-      (item) => item.type === 'execution.created' && item.payload.nodeId === nodeId,
+      (item) => item.type === 'execution.created' && item.payload.purpose === purpose,
     );
-    if (event?.type !== 'execution.created') throw new Error(`no execution for ${nodeId}`);
+    if (event?.type !== 'execution.created') throw new Error(`no execution for ${purpose}`);
     return { seq: event.runSeq, id: event.payload.executionId };
   };
-  return { runId, records, first: created('first'), second: created('second') };
+  return { runId, records, transport, first: created('main'), second: created('inspect') };
 }
 
 const projectionOf = (runId: string, events: readonly RunEvent[]) =>
@@ -123,15 +132,18 @@ async function mount(
   events: readonly RunEvent[],
   search: RunDetailSearch = { view: 'run' },
   trace = false,
+  source?: RuntimeTransport,
 ) {
   const transport = {
     listRuns: async () => [],
+    getArtifactText: (runId: string, id: string) =>
+      source?.getArtifactText(runId, id) ?? Promise.resolve(null),
     getSnapshot: async () => ({ projection: projectionOf(runId, events), seq: 0 }),
   } as unknown as RuntimeTransport;
   const run = createRunSession(transport);
   const feed = (next: readonly RunEvent[]) =>
     run.setState({ projection: projectionOf(runId, next), events: [...next] });
-  run.setState({ runId, definition, open: async () => {} });
+  run.setState({ runId, snapshot: runSnapshot(), open: async () => {} });
   feed(events);
   fixture.services = {
     runFor: () => run,
@@ -179,9 +191,7 @@ async function mount(
     tab,
     choose: (name: string) => act(async () => tab(name)?.click()),
     card: (executionId: string) =>
-      container.querySelector(
-        `[data-testid="run-work-flow"] [data-testid="execution-${executionId}"]`,
-      ),
+      container.querySelector(`[data-testid="trace-ledger"] [data-step-entry="${executionId}"]`),
     point: () => container.querySelector('[data-testid="run-time-point"]'),
     press: (name: string) =>
       act(async () =>
@@ -205,28 +215,30 @@ it('a chosen step stays put while the run goes on, and Back to live shows what c
   expect(screen.point()?.textContent).toContain(`Event ${cut} of ${total}`);
   expect(screen.card(second.id)).toBeNull();
   expect(screen.navigations).toEqual([]);
-  // The command-bearing header says what the run is now; the events tab counts the whole record.
+  const header = () => screen.container.querySelector('[data-testid="run-header"]')?.textContent;
+  expect(header()).toContain('Current status');
   expect(screen.container.querySelector('[data-testid="run-status"]')?.textContent).toBe(
     'Completed',
   );
   expect(screen.tab('Events')?.textContent).toContain(String(records.length));
   // Nothing drawn from the step claims to be the present state of its execution.
   expect(
-    screen.container.querySelectorAll('[data-testid="run-work-flow"] [data-presence-label]'),
+    screen.container.querySelectorAll('[data-testid="trace-ledger"] [data-presence-label]'),
   ).toHaveLength(0);
 
   await screen.press('Back to live');
   expect(screen.navigations.at(-1)?.patch).toEqual({ atSeq: undefined });
   expect(screen.point()).toBeNull();
+  expect(header()).not.toContain('Current status');
   expect(screen.card(second.id)).not.toBeNull();
   expect(
     screen.container.querySelectorAll(
-      `[data-testid="run-work-flow"] [data-presence-label="execution:${second.id}"]`,
+      `[data-testid="trace-ledger"] [data-presence-label="execution:${second.id}"]`,
     ),
   ).toHaveLength(1);
 });
 
-it('viewing the run at an event is the event’s own action and opens the work flow there', async () => {
+it('viewing the run at an event is the event’s own action and opens the overview there', async () => {
   const { runId, records, second } = await recorded();
   const screen = await mount(runId, records);
   expect(screen.point()).toBeNull();
@@ -242,9 +254,8 @@ it('viewing the run at an event is the event’s own action and opens the work f
 
   await screen.press('View the run at this step');
   expect(screen.navigations).toEqual([{ patch: { atSeq: cut }, options: undefined }]);
-  expect(screen.tab('Workflow')?.getAttribute('aria-selected')).toBe('true');
+  expect(screen.tab('Overview')?.getAttribute('aria-selected')).toBe('true');
   expect(screen.point()?.textContent).toContain(`Event ${cut} of`);
-  // The kit lets a card that leaves the tree fade out first.
   await vi.waitFor(() => expect(screen.card(second.id)).toBeNull(), { timeout: 10_000 });
 
   // The record itself stays whole: later events are listed, set apart, and can be chosen.
@@ -338,7 +349,7 @@ it('finishes at the prefix captured when playback started even when more events 
   }
 });
 
-it('a past step offers no command of its own, and what waits now can still be answered', async () => {
+it('a past step cannot intervene in the running conversation or answer live approvals', async () => {
   const { runId, records, first, second } = await recorded();
   fixture.pending = 1;
   const cut = second.seq - 1;
@@ -351,13 +362,8 @@ it('a past step offers no command of its own, and what waits now can still be an
   expect(screen.container.querySelector('[data-testid="status-card"]')).toBeNull();
   expect(side?.textContent).not.toContain('Run again from here');
   expect(side?.textContent).not.toContain('Settings');
-
-  // The approval that waits now is still there to answer.
-  await screen.press('Completed · Respond');
-  const approval = screen.container.querySelector('[data-testid="approval-now"]');
-  expect(approval).not.toBeNull();
-  expect(approval?.closest('[hidden]')).toBeNull();
-  expect(approval?.closest('fieldset[disabled]')).toBeNull();
+  expect(screen.container.querySelector('[data-testid="run-respond"]')).toBeNull();
+  expect(screen.container.querySelector('[data-testid="approval-now"]')).toBeNull();
   expect(screen.point()).not.toBeNull();
 });
 
@@ -389,46 +395,16 @@ it('a step past the record so far, and the step before anything happened', async
   expect(previous?.disabled).toBe(true);
 });
 
-it('says a default path once in the run head and opens its record in the events view', async () => {
+it('an event address opens its record and choosing a different row clears the address', async () => {
   const { runId, records, second } = await recorded();
-  const last = records.at(-1) as RunEvent;
-  const taken = RunEvent.parse({
-    ...last,
-    eventId: 'evt_default',
-    runSeq: last.runSeq + 1,
-    causedByEventIds: [],
-    executionId: undefined,
-    type: 'workflow.default_selected',
-    payload: {
-      activationId: 'activation_second',
-      nodeId: 'second',
-      iterationId: null,
-      splitActivationId: null,
-      armIndex: null,
-      attemptNo: 1,
-      controlRevision: 0,
-      site: 'review',
-      reasonCode: 'review_recheck_once',
-      action: 'take_revise',
-      evidenceRefs: [],
-    },
-  });
-  const screen = await mount(runId, [...records, taken]);
-  const sentence = messages.Events.defaultPath.reviewRecheck;
-  const head = screen.container.querySelector<HTMLElement>('[data-testid="run-default-paths"]');
-  expect(head?.textContent).toContain(messages.DefaultPath.label);
-  expect(head?.textContent).toContain(sentence);
-  expect(head?.textContent).not.toContain('review_recheck_once');
+  const selected = records.find((entry) => entry.runSeq === second.seq);
+  if (!selected) throw new Error('Missing addressed execution');
+  const screen = await mount(runId, records, { event: selected.eventId });
   const detail = () =>
     screen.container.querySelector<HTMLElement>('[data-testid="timeline-selected"]');
-
-  await act(async () => head?.querySelector('button')?.click());
-  expect(screen.navigations.at(-1)?.patch.event).toBe('evt_default');
   expect(screen.tab('Events')?.getAttribute('aria-selected')).toBe('true');
-  expect(detail()?.textContent).toContain(sentence);
-  expect(head?.textContent).toContain(sentence);
-  expect(head?.querySelector('button')).toBeNull();
-
+  const before = detail()?.textContent;
+  expect(before).toBeTruthy();
   const other = Math.min(10, second.seq - 1);
   await act(async () =>
     screen.container
@@ -440,7 +416,7 @@ it('says a default path once in the run head and opens its record in the events 
     options: { replace: true },
   });
   expect('event' in (screen.navigations.at(-1)?.patch ?? {})).toBe(true);
-  expect(detail()?.textContent).not.toContain(sentence);
+  expect(detail()?.textContent).not.toBe(before);
 });
 
 it('shows a recovery decision only at or after its event in the historical record', async () => {
@@ -467,4 +443,29 @@ it('shows a recovery decision only at or after its event in the historical recor
   expect(screen.container.querySelector('[data-testid="run-header"]')?.textContent).toContain(
     'Resumed three times in five minutes',
   );
+});
+
+it('reads the plan at the inspected point, even after a later revision and completion', async () => {
+  const { runId, records, transport } = await recorded(true);
+  const updates = records.filter((e) => e.type === 'work_plan.updated');
+  expect(updates).toHaveLength(2);
+  const screen = await mount(
+    runId,
+    records,
+    { atSeq: updates[0]!.runSeq, view: 'run' },
+    false,
+    transport,
+  );
+  const plan = () =>
+    screen.container.querySelector('[data-testid="run-plan-strip"]')?.textContent ?? '';
+  await vi.waitFor(async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(plan()).toContain('Inspect totals');
+  });
+  expect(plan()).not.toContain('Check receipts');
+  await screen.press('Back to live');
+  await vi.waitFor(async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(plan()).toContain('Check receipts');
+  });
 });

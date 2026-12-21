@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { type Context, getCurrentTools } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
 import { type ServerOptions, startCorralServer } from '../src/index.ts';
@@ -19,9 +19,9 @@ function linkedSession(contextWindow: number, inputs?: ServerOptions['inputs']) 
   for (let i = 0; i < 256; i++)
     writeFileSync(join(source, `unrelated-${i}.txt`), 'UNRELATED_REPOSITORY_BODY '.repeat(160));
   writeFileSync(join(source, 'goal.txt'), 'Selected project input.');
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({
       schemaVersion: '0.1',
       modelProfiles: FAKE_PROFILES.map((p) => ({ ...p, contextWindow })),
@@ -101,13 +101,12 @@ it('restores the same verified session prefix after a server restart with a larg
           );
         }),
       );
-      const start = await client.send('/runs/auto', {
+      const start = await client.send('/runs', {
         schemaVersion: '0.1',
         commandId: `window_${turn}`,
         sessionId: session.sessionId,
         brief: turn === 1 ? 'Explain goal.txt.' : `Continue step ${turn}.`,
         choice: { modelProfile: 'model-a' },
-        team: 'none',
         mode: 'live',
         ...(previous ? { conversation: { throughRunId: previous } } : {}),
       });
@@ -149,12 +148,12 @@ it('restores the same verified session prefix after a server restart with a larg
         expect(state.taskBrief.canModifyFiles).toBeDefined();
         expect(state.criteria).toBeTruthy();
         expect(harness.resources.some((r) => r.library)).toBe(true);
-        expect(
-          server.coordinator.getRunSnapshot(start.runId)?.definition.roles[0]?.harness?.profileId,
-        ).toBe('session-default');
+        expect(server.coordinator.getRunSnapshot(start.runId)?.main.harness?.profileId).toBe(
+          'session-default',
+        );
         const record = server.coordinator.getSnapshot(start.runId).projection;
         expect(Object.keys(record.modelCalls)).toHaveLength(1);
-        const db = openReadOnlyDatabase(join(workspace, '.corral', 'corral.db'));
+        const db = openReadOnlyDatabase(join(workspace, '.corral-state', 'corral.db'));
         try {
           const row = db
             .prepare(
@@ -236,13 +235,12 @@ it('lists and reads optional skills without repeating discovery manifests across
         },
       ]);
       const brief = `Explain goal.txt. Step ${turn}.`;
-      const start = await client.send('/runs/auto', {
+      const start = await client.send('/runs', {
         schemaVersion: '0.1',
         commandId: `large_${turn}`,
         sessionId: session.sessionId,
         brief,
         choice: { modelProfile: 'model-a' },
-        team: 'none',
         mode: 'live',
         ...(previous ? { conversation: { throughRunId: previous } } : {}),
       });
@@ -311,7 +309,7 @@ it('lists and reads optional skills without repeating discovery manifests across
       previous = start.runId;
       if (turn === 3) {
         expect(readBody).toContain(lastSkill);
-        const db = openReadOnlyDatabase(join(workspace, '.corral', 'corral.db'));
+        const db = openReadOnlyDatabase(join(workspace, '.corral-state', 'corral.db'));
         try {
           const events = db
             .prepare(
@@ -425,13 +423,12 @@ it.each(['meeting', 'chat'] as const)(
           text: question,
         });
       } else {
-        await send('/runs/auto', {
+        await send('/runs', {
           schemaVersion: '0.1',
           commandId: 'lookup',
           sessionId: session.sessionId,
           brief: question,
           choice: { modelProfile: 'model-a' },
-          team: 'none',
           mode: 'live',
         });
       }
@@ -442,7 +439,7 @@ it.each(['meeting', 'chat'] as const)(
       );
       const initial = meeting
         ? ['list_files', 'load_tools', 'read_file']
-        : ['load_tools', 'run_command'];
+        : ['load_tools', 'run_command', 'update_plan'];
       expect(offered[0]).toEqual(initial);
       expect(descriptions[0]).toContain('"search"');
       expect(descriptions[0]).not.toMatch(/Ketch|Brave|sourceId|"provider"/i);
@@ -524,20 +521,24 @@ it('can seek from a literal file search to a late Unicode range in a managed con
           : fauxAssistantMessage('Done.');
       }),
     );
-    const start = await client.send('/runs/auto', {
+    const start = await client.send('/runs', {
       schemaVersion: '0.1',
       commandId: 'lookup',
       sessionId: session.sessionId,
       brief: 'Find calculatePrice in goal.txt.',
       choice: { modelProfile: 'model-a' },
-      team: 'none',
       mode: 'live',
     });
     const p = await waitForProjection(client.transport, start.runId, (p) =>
       ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
     );
-    const active = ['list_files', 'load_tools', 'read_file', 'run_command'];
-    expect(declarations).toEqual([['load_tools', 'run_command'], active, active, active]);
+    const active = ['list_files', 'load_tools', 'read_file', 'run_command', 'update_plan'];
+    expect(declarations).toEqual([
+      ['load_tools', 'run_command', 'update_plan'],
+      active,
+      active,
+      active,
+    ]);
     expect(protectedPrompts[0]).toHaveLength(1);
     expect(protectedPrompts.slice(1)).toEqual(Array(3).fill(protectedPrompts[0]));
     expect(menu).toContain('"list_files"');
@@ -580,13 +581,12 @@ it('loads editing tools only for the working turn and reviews the same copy with
     const { session } = await client.send('/sessions', { projectId: 'default', title: 'Edit' });
     await client.send(`/sessions/${session.sessionId}/worktree`, {});
     const run = async (taskScope: 'work' | 'review_only') => {
-      const result = await client.send('/runs/auto', {
+      const result = await client.send('/runs', {
         schemaVersion: '0.1',
         commandId: taskScope,
         sessionId: session.sessionId,
         brief: taskScope === 'work' ? 'Change goal.txt.' : 'Review goal.txt.',
         choice: { modelProfile: 'model-a' },
-        team: 'none',
         mode: 'live',
         taskScope,
         permissionMode: 'auto',
@@ -627,8 +627,8 @@ it('loads editing tools only for the working turn and reviews the same copy with
     ]);
     const work = await run('work');
     expect(work.status).toBe('succeeded');
-    const editing = ['edit', 'load_tools', 'read', 'run_command'];
-    expect(views).toEqual([['load_tools', 'run_command'], editing, editing]);
+    const editing = ['edit', 'load_tools', 'read', 'run_command', 'update_plan'];
+    expect(views).toEqual([['load_tools', 'run_command', 'update_plan'], editing, editing]);
     const copies = join(root, 'copies');
     const [workspaceId] = readdirSync(copies);
     if (!workspaceId) throw new Error('Missing working copy');
@@ -659,8 +659,8 @@ it('loads editing tools only for the working turn and reviews the same copy with
     const review = await run('review_only');
     expect(review.status).toBe('succeeded');
     expect(views.slice(3)).toEqual([
-      ['load_tools', 'read_file'],
-      ['load_tools', 'read_file'],
+      ['load_tools', 'read_file', 'update_plan'],
+      ['load_tools', 'read_file', 'update_plan'],
     ]);
     expect(reviewTools).toContain('"list_files"');
     expect(reviewTools).not.toMatch(/"(edit|write_file|write|run_command|delete_file|move_file)"/);
@@ -734,29 +734,27 @@ it.each(['read_file', 'read_hashline'] as const)(
           },
           'PUT',
         );
-        const definition = linearCorral(['reader']);
-        definition.input.brief = brief;
-        Object.assign(definition.roles[0]!, {
-          answer: 'final_reply',
-          editingMode: 'hashline',
-          allowedWorkTools: ['read_file'],
-          allowedCollaborationTools: ['read_artifact'],
-          harness: { profileId: 'ranges', revision: 1 },
-        });
-        const { record } = await client.send('/corrals', { definition, projectId: 'default' });
-        return client.send('/runs', {
-          ...request,
-          corralId: record.corralId,
-          definitionRevision: record.definitionRevision,
-        });
+        return server.coordinator.startRun(
+          runRequest({
+            commandId: request.commandId,
+            sessionId: request.sessionId,
+            mode: 'live',
+            input: { brief, criteria: ['Read the selected range.'] },
+            main: agentConfig({
+              editingMode: 'hashline',
+              allowedWorkTools: ['read_file'],
+              allowedCollaborationTools: ['read_artifact'],
+              harness: { profileId: 'ranges', revision: 1 },
+            }),
+          }),
+        );
       };
       const start = hashline
         ? await runHashline()
-        : await client.send('/runs/auto', {
+        : await client.send('/runs', {
             ...request,
             brief,
             choice: { modelProfile: 'model-a' },
-            team: 'none',
           });
       const projection = await waitForProjection(client.transport, start.runId, (p) =>
         ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),

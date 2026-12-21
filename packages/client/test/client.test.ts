@@ -1,6 +1,5 @@
-import { type CorralDefinition, DEFAULT_LIMITS, type RunEvent } from '@corral/contracts';
+import type { RunEvent } from '@corral/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { Gate } from '../../testkit/src/gate.ts';
 import {
   Http,
@@ -26,6 +25,16 @@ const sse = (...events: RunEvent[]) =>
   new Response(events.map((e) => `event: domain\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
     headers: { 'content-type': 'text/event-stream' },
   });
+const chunked = (...chunks: string[]) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    }),
+  );
 afterEach(() => vi.useRealTimers());
 
 describe('HTTP boundaries and replay', () => {
@@ -282,42 +291,39 @@ describe('HTTP boundaries and replay', () => {
     ).toHaveLength(2);
   });
 
-  it('shares one immutable run response between definition and source reads, including inline runs', async () => {
-    const source = { corralId: researchTeam.id, definitionRevision: 7 };
+  it('shares the immutable record between readers while keeping each run separate', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
       Response.json({
-        definition: researchTeam,
-        source: String(url).endsWith('/saved') ? source : null,
+        requestId: 'one',
+        round: String(url).endsWith('/first/record') ? 1 : 2,
       }),
     );
     const transport = new HttpSseTransport({ baseUrl: '', fetch });
-    const [saved, revision, inline] = await Promise.all([
-      transport.getRunDefinition('saved'),
-      transport.getRunSource('saved'),
-      transport.getRunSource('inline'),
-    ]);
-    expect(saved).toEqual(researchTeam);
-    expect(revision).toEqual(source);
-    expect(inline).toBeNull();
-    expect(await transport.getRunDefinition('inline')).toEqual(researchTeam);
+    const [first, same, second] = await Promise.all(
+      ['first', 'first', 'second'].map((id) => transport.getRunSnapshot(id)),
+    );
+    expect(first?.round).toBe(1);
+    expect(same).toEqual(first);
+    expect(second?.round).toBe(2);
+    expect(await transport.getRunSnapshot('second')).toEqual(second);
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
-      '/api/v1/runs/saved',
-      '/api/v1/runs/inline',
+      '/api/v1/runs/first/record',
+      '/api/v1/runs/second/record',
     ]);
   });
 
   it('does not cache a missing run or a failed run source read', async () => {
-    const source = { corralId: researchTeam.id, definitionRevision: 2 };
+    const source = { requestId: 'one', round: 1 };
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockRejectedValueOnce(new Error('Disconnected'))
-      .mockResolvedValueOnce(Response.json({ definition: researchTeam, source }));
+      .mockResolvedValueOnce(Response.json(source));
     const transport = new HttpSseTransport({ baseUrl: '', fetch });
-    expect(await transport.getRunDefinition('saved')).toBeNull();
-    await expect(transport.getRunSource('saved')).rejects.toThrow('Disconnected');
-    expect(await transport.getRunSource('saved')).toEqual(source);
-    expect(await transport.getRunDefinition('saved')).toEqual(researchTeam);
+    expect(await transport.getRunSnapshot('saved')).toBeNull();
+    await expect(transport.getRunSnapshot('saved')).rejects.toThrow('Disconnected');
+    expect(await transport.getRunSnapshot('saved')).toEqual(source);
+    expect(await transport.getRunSnapshot('saved')).toEqual(source);
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
@@ -377,52 +383,6 @@ describe('HTTP boundaries and replay', () => {
     expect(pending).not.toHaveBeenCalled();
   });
 
-  it('sends the stable createId only when requested on a first save', async () => {
-    const definition: CorralDefinition = {
-      schemaVersion: '0.1',
-      id: 'corral_draft',
-      name: 'Draft',
-      input: { brief: 'Write', criteria: ['Done'] },
-      entryNodeId: '',
-      roles: [],
-      nodes: [],
-      controlEdges: [],
-      capabilityLinks: [],
-      limits: DEFAULT_LIMITS,
-    };
-    const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
-      String(url).endsWith('/session')
-        ? Response.json({ csrfToken: 'csrf' })
-        : Response.json(
-            { error: { code: 'REVISION_CONFLICT', message: 'Already saved' } },
-            { status: 409 },
-          ),
-    );
-    const repo = new RestCorralRepository({ baseUrl: '', fetch });
-    const create = { definition, expectedDefinitionRevision: null, projectId: 'project_test' };
-    const result = await repo.save({ ...create, createId: definition.id });
-    expect(result).toMatchObject({ ok: false, error: 'revision_conflict' });
-    await repo.save(create);
-    await repo.save({ definition, expectedDefinitionRevision: 1 });
-    expect(
-      fetch.mock.calls
-        .slice(1)
-        .map(([url, init]) => [url, init?.method, JSON.parse(String(init?.body))]),
-    ).toEqual([
-      [
-        '/api/v1/corrals',
-        'POST',
-        { definition, projectId: 'project_test', createId: definition.id },
-      ],
-      ['/api/v1/corrals', 'POST', { definition, projectId: 'project_test' }],
-      ['/api/v1/corrals/corral_draft', 'PUT', { definition }],
-    ]);
-    expect(
-      await repo.save({ definition, createId: definition.id, expectedDefinitionRevision: 1 }),
-    ).toMatchObject({ ok: false, error: 'validation_error' });
-    expect(fetch).toHaveBeenCalledTimes(4);
-  });
-
   it('reconnects at committed cursor, discards duplicate events and retrieves lost events', async () => {
     vi.useFakeTimers();
     const cursors: string[] = [];
@@ -457,19 +417,10 @@ describe('HTTP boundaries and replay', () => {
 
   it('accepts CRLF split across network chunks', async () => {
     vi.useFakeTimers();
-    const encoder = new TextEncoder();
     const chunks = ['event: domain\r', `\ndata: ${JSON.stringify(event(1))}\r`, '\n\r', '\n'];
     const transport = new HttpSseTransport({
       baseUrl: '',
-      fetch: async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-              controller.close();
-            },
-          }),
-        ),
+      fetch: async () => chunked(...chunks),
     });
     const received: number[] = [];
     const stop = transport.subscribe('run_test', 0, { onEvent: (e) => received.push(e.runSeq) });
@@ -500,6 +451,70 @@ describe('HTTP boundaries and replay', () => {
     stop();
     expect(cursors).toEqual(['0', '0']);
     expect(received).toEqual([large]);
+  });
+
+  it.each(['\n', '\r\n'])(
+    'accepts a split %j delimiter after a large domain record',
+    async (eol) => {
+      vi.useFakeTimers();
+      const large = {
+        ...event(1),
+        type: 'run.state_changed',
+        payload: { from: 'running', to: 'succeeded', reasonCode: '가'.repeat(720_000) },
+      } satisfies RunEvent;
+      const transport = new HttpSseTransport({
+        baseUrl: '',
+        fetch: async () =>
+          chunked(
+            `id: 1${eol}event: domain${eol}data: ${JSON.stringify(large)}`,
+            ...eol,
+            ...eol,
+            `id: 2${eol}event: domain${eol}data: ${JSON.stringify(event(2))}${eol}${eol}`,
+          ),
+      });
+      const received: RunEvent[] = [];
+      const errors: unknown[] = [];
+      const stop = transport.subscribe('run_test', 0, {
+        onEvent: (e) => received.push(e),
+        onError: (e) => errors.push(e),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      stop();
+      expect(errors).toEqual([]);
+      expect(received).toEqual([large, event(2)]);
+    },
+  );
+
+  it('enforces the UTF-8 limit across chunks and only exempts one domain data line', async () => {
+    vi.useFakeTimers();
+    const payload = '가'.repeat(720_000);
+    for (const chunks of [
+      ['event: stream\ndata: "', payload.slice(0, 400_000), payload.slice(400_000), '"\n\n'],
+      [
+        `id: 1\nevent: domain\ndata: ${JSON.stringify(event(1))}`,
+        ' '.repeat(2_100_000),
+        '\n',
+        'data: \n\n',
+      ],
+    ]) {
+      const transport = new HttpSseTransport({
+        baseUrl: '',
+        fetch: async () => chunked(...chunks),
+      });
+      const errors: unknown[] = [];
+      const received: unknown[] = [];
+      const stop = transport.subscribe('run_test', 0, {
+        onEvent: (e) => received.push(e),
+        onFrame: (frame) => received.push(frame),
+        onError: (e) => errors.push(e),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      stop();
+      expect(received).toEqual([]);
+      expect(errors).toEqual([
+        expect.objectContaining({ message: expect.stringContaining('size limit') }),
+      ]);
+    }
   });
 
   it.each([

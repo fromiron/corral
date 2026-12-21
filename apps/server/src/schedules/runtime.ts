@@ -1,6 +1,7 @@
 import { lstatSync } from 'node:fs';
 import type {
-  AutoRoute,
+  CommandError,
+  CreateRunRequest,
   ErrorCode,
   PermissionMode,
   ResolvedPermissionMode,
@@ -10,11 +11,11 @@ import type {
   ScheduledRunOrigin,
   Scheduler,
   ScheduleTarget,
+  StartRunRequest,
+  WorkOptions,
 } from '@corral/contracts';
+import { SCHEMA_VERSION } from '@corral/contracts';
 import {
-  type AutoStart,
-  type AutoStartContext,
-  type AutoStartResult,
   type Coordinator,
   type NewSessionEntry,
   planSessionCreate,
@@ -23,6 +24,7 @@ import {
   type SessionFiles,
   type StartRunResult,
   ToolRefusal,
+  type WorkStartContext,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
@@ -53,7 +55,14 @@ type RuntimeOptions = {
   timers: Scheduler;
   busy(sessionId: string): boolean;
   active(runId: string): boolean;
-  startAuto(request: AutoStart, context: AutoStartContext<AbortSignal>): Promise<AutoStartResult>;
+  preflight(
+    request: CreateRunRequest,
+    context: WorkStartContext<AbortSignal>,
+  ): { ok: true; body: StartRunRequest } | { ok: false; field: string; error: CommandError };
+  startWork(
+    request: CreateRunRequest,
+    context: WorkStartContext<AbortSignal>,
+  ): Promise<StartRunResult>;
 };
 type Binding = { id: string; root_path: string; is_git: number };
 const sessionFor = (s: Schedule, o: ScheduledOccurrence) =>
@@ -69,7 +78,7 @@ function sessionEntry(
   s: Schedule,
   o: ScheduledOccurrence,
   runId: string,
-  route?: AutoRoute | null,
+  start: WorkOptions,
 ): NewSessionEntry {
   const references = s.request.references ?? [];
   return {
@@ -85,17 +94,7 @@ function sessionEntry(
     ),
     images: references.filter((r) => r.kind === 'image_attachment'),
     attachments: references.filter((r) => r.kind === 'text_attachment'),
-    ...(route
-      ? {
-          auto: {
-            template: route.template,
-            source: route.source,
-            reason: route.reason,
-            modelProfile: route.modelProfile,
-            ...(route.fallback ? { fallback: route.fallback } : {}),
-          },
-        }
-      : {}),
+    start,
   };
 }
 
@@ -123,8 +122,10 @@ export class ScheduleRuntime {
         if (session?.entries.some((e) => e.commandId === o.commandId && e.runId === o.runId))
           return;
         const snapshot = options.coordinator.getRunSnapshot(o.runId);
+        const work = snapshot && options.coordinator.getWorkRequest(snapshot.requestId);
+        if (!work) throw new Error('Missing scheduled request');
         const saved = options.corrals.saveSession(
-          planSessionEntry(session, o.sessionId, sessionEntry(s, o, o.runId, snapshot?.autoRoute), {
+          planSessionEntry(session, o.sessionId, sessionEntry(s, o, o.runId, work.options), {
             now: o.firedAt,
             entryId: 'entry_' + o.id,
           }),
@@ -232,34 +233,55 @@ export class ScheduleRuntime {
   }
 
   private async start(s: Schedule, o: ScheduledOccurrence, signal: AbortSignal, admit: () => void) {
-    const { coordinator, files, corrals, db, startAuto } = this.options;
+    const { coordinator, files, corrals, db, startWork } = this.options;
     const initial = this.inspect(s);
     if (initial.problem || !initial.target) throw refusal(initial.errorCode ?? 'CAPABILITY_DENIED');
     const target = initial.target,
       sessionId = sessionFor(s, o);
     const fresh = s.destination.kind === 'new';
     const existing = fresh ? null : corrals.session(sessionId);
-    const choice = existing?.auto ?? s.request.choice;
-    const unavailable = coordinator.startRefusal(
-      choice.modelProfile,
-      s.request.mode,
-      choice.reasoning,
-      s.request.references?.some((r) => r.kind === 'image_attachment'),
-    );
-    if (unavailable) {
+    const { brief, references, ...startOptions } = s.request;
+    const choice = existing?.choice ?? startOptions.choice;
+    const workOptions = { ...startOptions, choice };
+    const throughRunId = existing
+      ? conversationRun(coordinator.listRuns({ sessionId }), sessionId)
+      : null;
+    const request: CreateRunRequest = {
+      schemaVersion: SCHEMA_VERSION,
+      ...workOptions,
+      brief,
+      ...(references ? { references } : {}),
+      commandId: o.commandId,
+      sessionId,
+      ...(throughRunId ? { conversation: { throughRunId } } : {}),
+    };
+    const workspace: SessionFiles = { mode: target === 'worktree' ? 'copy' : 'direct' };
+    const context: WorkStartContext<AbortSignal> = {
+      signal,
+      ...(fresh ? { newSession: { projectId: s.projectId, mode: workspace.mode } } : {}),
+      sessionCriteria: existing?.criteria,
+      sessionAdvisor: existing?.advisor,
+    };
+    const ready = this.options.preflight(request, context);
+    if (!ready.ok) {
+      const { code } = ready.error;
       if (
-        unavailable.code === 'RUN_ALREADY_ACTIVE' ||
-        unavailable.code === 'RESOURCE_CAPACITY' ||
-        unavailable.code === 'STORAGE_UNAVAILABLE'
+        ['model', 'reviewer', 'advisor'].includes(ready.field) &&
+        !['RUN_ALREADY_ACTIVE', 'RESOURCE_CAPACITY', 'STORAGE_UNAVAILABLE'].includes(code)
       )
-        throw refusal(unavailable.code);
-      throw new ScheduleRefusal('model_unavailable', 'blocked', unavailable.code);
+        throw new ScheduleRefusal('model_unavailable', 'blocked', code);
+      throw refusal(code);
     }
     const prepared =
       fresh && target === 'worktree'
         ? await files
-            .prepareScheduledCopy(sessionId, s.projectId, s.title, signal, (copy) =>
-              this.store.rememberCopy(o.id, copy),
+            .prepareScheduledCopy(
+              sessionId,
+              s.projectId,
+              s.title,
+              signal,
+              (copy) => this.store.rememberCopy(o.id, copy),
+              ready.body.options.checkIds,
             )
             .catch((error: unknown) => {
               if (signal.aborted) throw error;
@@ -277,7 +299,6 @@ export class ScheduleRuntime {
             })
         : null;
     admit();
-    const throughRunId = existing ? conversationRun(coordinator.listRuns(), sessionId) : null;
     const start = (launch: () => StartRunResult) =>
       db
         .transaction(() => {
@@ -292,13 +313,13 @@ export class ScheduleRuntime {
             );
             if (!created.ok)
               throw new ScheduleRefusal('session_unavailable', 'blocked', 'SCHEMA_INVALID');
-            corrals.saveSession({ ok: true, session: { ...created.session, auto: choice } });
+            corrals.saveSession({ ok: true, session: { ...created.session, choice } });
             if (prepared) files.publishScheduledCopy(prepared.copy);
           }
           const entry = planSessionEntry(
             corrals.session(sessionId),
             sessionId,
-            sessionEntry(s, o, 'pending'),
+            sessionEntry(s, o, 'pending', workOptions),
             { now: o.firedAt, entryId: 'entry_' + o.id },
           );
           if (!entry.ok)
@@ -311,27 +332,12 @@ export class ScheduleRuntime {
         .immediate();
     this.admissions.set(signal, {
       origin: { occurrenceId: o.id, scheduleId: o.scheduleId, dueAt: o.dueAt },
-      workspace: { mode: target === 'worktree' ? 'copy' : 'direct' },
+      workspace,
       startTree: prepared?.startTree ?? null,
       start,
     });
     try {
-      const result = await startAuto(
-        {
-          ...s.request,
-          choice,
-          commandId: o.commandId,
-          sessionId,
-          team: existing?.corralId ? { corralId: existing.corralId } : 'none',
-          ...(throughRunId ? { conversation: { throughRunId } } : {}),
-        },
-        {
-          signal,
-          fileTools: false,
-          sessionCriteria: existing?.criteria,
-          sessionAdvisor: existing?.advisor,
-        },
-      );
+      const result = await startWork(request, context);
       if (!result.runId) throw refusal(result.receipt.error?.code ?? 'CAPABILITY_DENIED');
       const admitted = this.previous(o.commandId);
       if (!admitted) throw refusal('IDEMPOTENCY_CONFLICT');

@@ -2,7 +2,7 @@
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
 import { runTrace, type TraceCall } from '@corral/react';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -78,7 +78,7 @@ function show(
           call={data.call ?? call}
           trace={runTrace(data.projection ?? tools, data.events ?? [])}
           projection={data.projection ?? tools}
-          definition={linearCorral(['lead'])}
+          snapshot={runSnapshot()}
           events={data.events ?? []}
           output={data.output ?? null}
           progressText={data.progressText}
@@ -210,7 +210,7 @@ it('shows both actual boundaries of a ten millisecond call across the next secon
     events: [
       record(
         'execution.created',
-        { executionId: 'e', nodeId: 'lead', taskId: 'task_e', attemptNo: 1, iterationId: null },
+        { executionId: 'e', name: 'lead', purpose: 'main', taskId: 'task_e', attemptNo: 1 },
         0,
       ),
       record('tool.started', { executionId: 'e', toolCallId: 'a' }, 5995),
@@ -249,7 +249,13 @@ it('does not label an interrupted model response as completed', () => {
 it('a model failure explains the missing reason without attributing a later execution or same-ID tool error', () => {
   const projection = proj({
     executions: {
-      e: { executionId: 'e', nodeId: 'lead', taskId: 't', error: 'later execution failure' },
+      e: {
+        executionId: 'e',
+        name: 'lead',
+        purpose: 'main',
+        taskId: 't',
+        error: 'later execution failure',
+      },
     },
     toolCalls: { a: { executionId: 'e', reason: 'other tool failure' } },
     modelCalls: { a: { executionId: 'e', failed: true } },

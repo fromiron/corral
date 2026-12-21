@@ -104,7 +104,8 @@ it('reuses conversations while navigating and updates on new runs and focus', as
       {
         runId: 'run',
         status: 'running',
-        corralId: 'team',
+        requestId: 'run',
+        round: 1,
         sessionId: otherSession.sessionId,
         projectId: otherSession.projectId,
         startedAt: '2026-12-12T00:00:00.000Z',
@@ -474,7 +475,7 @@ it('baselines every successful global inbox read and filters all additions befor
     await poll([item('blurred')]);
     expect(fixture.desktop.notify).toHaveBeenCalledTimes(2);
     expect(messages).toHaveLength(2);
-    fixture.href = '/library/teams';
+    fixture.href = '/library/skills';
     const terminal = {
       ...item(''),
       kind: 'uncertain_terminal' as const,

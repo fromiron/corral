@@ -5,9 +5,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { useServices } from '../services.tsx';
 
 export type RunEvidenceRead =
-  | { state: 'loading' }
-  | { state: 'ready'; evidence: RunEvidence }
-  | { state: 'failed' };
+  { state: 'loading' } | { state: 'ready'; evidence: RunEvidence } | { state: 'failed' };
 
 const AGAIN_AFTER_MS = 1000;
 const LOADING: RunEvidenceRead = { state: 'loading' };

@@ -164,7 +164,7 @@ export function SettingsLeavePrompt() {
   return (
     <UnsavedChangesDialog
       title={t('unsaved')}
-      description={t(canSave ? 'unsavedHint' : 'explicitHint')}
+      description={canSave ? undefined : t('explicitHint')}
       saving={saving}
       failed={failed}
       onSave={
@@ -204,7 +204,7 @@ export function UnsavedChangesDialog({
   onKeep,
 }: {
   title: string;
-  description: string;
+  description: string | undefined;
   saving?: boolean;
   failed?: boolean;
   onSave?: (() => void) | undefined;
@@ -225,7 +225,7 @@ export function UnsavedChangesDialog({
         className="flex flex-col gap-4 p-6"
       >
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        {description && <DialogDescription>{description}</DialogDescription>}
         {failed ? (
           <p role="alert" className="text-body text-danger">
             {t('saveFailed')}

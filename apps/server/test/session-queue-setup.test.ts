@@ -14,7 +14,7 @@ import {
 // features/paddock-setup.md 기다리는 요청: while a Paddock's setup runs the queue waits; a
 // request sent during it starts when it ends, even without autoStart.
 
-const START = { choice: { modelProfile: 'model-a' }, mode: 'mock' as const, team: 'none' as const };
+const START = { choice: { modelProfile: 'model-a' }, mode: 'mock' as const };
 const entry = (entryId: string, extra: Partial<SessionEntry> = {}): SessionEntry => ({
   entryId,
   intent: 'queue',
@@ -33,8 +33,7 @@ function harness(options: { entries: SessionEntry[]; autoStart?: boolean }) {
   const session: WorkSession = {
     sessionId: 's1',
     projectId: 'default',
-    corralId: null,
-    auto: null,
+    choice: null,
     title: 't',
     objective: '',
     pinned: false,
@@ -77,7 +76,7 @@ function harness(options: { entries: SessionEntry[]; autoStart?: boolean }) {
         status: 'running',
         startedAt: `2026-11-26T10:0${starts.length}:00Z`,
       });
-      return { ok: true, runId, error: null, autoRoute: null };
+      return { ok: true, runId, error: null };
     },
     log: () => {},
   });
@@ -114,8 +113,7 @@ it('only a new queued request can wait for setup', () => {
   const session: WorkSession = {
     sessionId: 's1',
     projectId: 'default',
-    corralId: null,
-    auto: null,
+    choice: null,
     title: 't',
     objective: '',
     pinned: false,

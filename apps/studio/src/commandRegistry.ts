@@ -19,7 +19,7 @@ export interface AppCommand extends Command {
   /** Shown in the composer's `/` menu under this name, e.g. `pause`. */
   slash?: string;
   icon?: LucideIcon;
-  takesValue?: boolean;
+  takesValue?: boolean | 'required';
   multiline?: boolean;
   run(value?: string): void | Promise<void>;
   /** Present but not possible now (the reason is in `hint`); still listed so it is findable. */

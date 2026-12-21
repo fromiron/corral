@@ -33,7 +33,7 @@ function fixture(patch: Partial<RunProjection> = {}) {
     ...emptyProjection('run_current'),
     status: 'succeeded',
     artifacts: { old: version('old', 1), current: version('current', 2) },
-    output: { nodeId: 'output', artifactVersionIds: ['current'] },
+    output: { artifactVersionIds: ['current'] },
     ...patch,
   };
   const session = sessionStore({
@@ -85,14 +85,7 @@ describe('current artifact body access', () => {
 
   it('opens the current final result without previous-version or reuse actions', async () => {
     const { session, loadArtifact } = fixture();
-    wrap(
-      <RunResults
-        session={session}
-        selectedId="current"
-        onSelect={vi.fn()}
-        onStartFrom={vi.fn()}
-      />,
-    );
+    wrap(<RunResults session={session} selectedId="current" onSelect={vi.fn()} />);
     await waitFor(() =>
       expect(screen.getByTestId('result-body')).toHaveTextContent('Current final report'),
     );
@@ -103,14 +96,7 @@ describe('current artifact body access', () => {
 
   it('does not turn current artifact metadata into links to retired bodies', async () => {
     const { session } = fixture();
-    wrap(
-      <ArtifactViewer
-        session={session}
-        versionId="current"
-        onClose={vi.fn()}
-        onStartFrom={vi.fn()}
-      />,
-    );
+    wrap(<ArtifactViewer session={session} versionId="current" onClose={vi.fn()} />);
     await waitFor(() =>
       expect(screen.getByTestId('artifact-viewer')).toHaveTextContent('Current final report'),
     );
@@ -201,30 +187,26 @@ describe('current artifact body access', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/unavailable/i);
   });
 
-  it('#192: shows a result the fork copied in, but nothing the original run kept', async () => {
+  it('#192: shows only an artifact this run owns, even when another text is cached', async () => {
     const { session, loadArtifact } = fixture({
       status: 'awaiting_user',
       output: null,
-      forkedFrom: {
-        runId: 'run_original',
-        nodeId: 'B',
-        carried: [{ nodeId: 'A', artifactVersionIds: ['carried_a'] }],
-      },
+      artifacts: { received: version('received', 1) },
     });
     session.setState({
-      artifactTexts: { carried_a: 'What A wrote', original_a: 'The original run keeps this' },
+      artifactTexts: { received: 'What A wrote', other: 'The original run keeps this' },
     });
     const { unmount } = wrap(
-      <ArtifactViewer session={session} versionId="carried_a" onClose={vi.fn()} />,
+      <ArtifactViewer session={session} versionId="received" onClose={vi.fn()} />,
     );
     await waitFor(() =>
       expect(screen.getByTestId('artifact-viewer')).toHaveTextContent('What A wrote'),
     );
-    expect(loadArtifact).toHaveBeenCalledWith('carried_a');
+    expect(loadArtifact).toHaveBeenCalledWith('received');
     unmount();
-    wrap(<ArtifactViewer session={session} versionId="original_a" onClose={vi.fn()} />);
+    wrap(<ArtifactViewer session={session} versionId="other" onClose={vi.fn()} />);
     expect(screen.queryByText('The original run keeps this')).toBeNull();
-    expect(loadArtifact).not.toHaveBeenCalledWith('original_a');
+    expect(loadArtifact).not.toHaveBeenCalledWith('other');
   });
 
   it('keeps the pending tool approval payload available without treating it as an artifact', async () => {

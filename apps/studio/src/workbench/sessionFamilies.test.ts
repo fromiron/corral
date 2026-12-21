@@ -23,7 +23,8 @@ const session = (
 const run = (sessionId: string, status: RunSummary['status']): RunSummary => ({
   sessionId,
   projectId: 'alpha',
-  corralId: 'team',
+  requestId: `${sessionId}:run`,
+  round: 1,
   runId: `${sessionId}:run`,
   status,
   startedAt: '2026-11-01T00:00:00Z',

@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import type { AgentRole, RoleMcpToolRef, RoleSkillRef } from './definition.ts';
+import type { AgentConfig, ExecutionPurpose, McpToolRef } from './definition.ts';
 import type { ExecutionContentEvidence } from './events.ts';
 import type {
   EffectiveHarnessSnapshot,
   HarnessDefault,
   HarnessProfileRevision,
   HarnessResourceView,
+  SkillRef,
 } from './harness.ts';
 import {
   ContentHash,
@@ -49,9 +50,10 @@ export interface HarnessEntryView extends HarnessEntryKey, HarnessManagementStat
   profiles: Pick<HarnessProfileRevision, 'profileId' | 'revision' | 'name'>[];
 }
 export interface HarnessProfileView extends HarnessProfileRevision, HarnessManagementState {
-  usages: { id: string; scope: 'personal' | 'project' | 'role'; name: string; revision: number }[];
+  usages: { id: string; scope: 'personal' | 'project'; name: string; revision: number }[];
 }
-export type HarnessPreviewRole = Pick<AgentRole, 'id' | 'harness' | 'skills' | 'mcpTools'> & {
+export type HarnessPreviewInput = Pick<AgentConfig, 'harness' | 'skills' | 'mcpTools'> & {
+  purpose: ExecutionPurpose;
   target?: z.infer<typeof ProjectMcpRoleTarget>;
 };
 export interface HarnessPreview {
@@ -59,31 +61,33 @@ export interface HarnessPreview {
   sections: { source: 'skill'; name: string; text: string }[];
   dynamic: boolean;
 }
-export interface RoleSkillProblem {
-  roleId: string;
+export interface SkillProblem {
+  purpose: ExecutionPurpose;
   reason: 'unusable_skills' | 'execution_policy_required';
-  entries: (RoleSkillRef & { reason: 'missing' | 'disabled' | 'untrusted' | 'name_conflict' })[];
+  entries: (SkillRef & {
+    reason: 'missing' | 'disabled' | 'untrusted' | 'name_conflict' | 'skill_changed';
+  })[];
 }
-export const RoleMcpToolProblemReason = z.enum([
+export const McpToolProblemReason = z.enum([
   'execution_policy_required',
   'server_missing',
   'server_disabled',
   'server_not_selected',
   'tool_not_allowed',
 ]);
-export type RoleMcpToolProblemReason = z.infer<typeof RoleMcpToolProblemReason>;
-export interface RoleMcpToolProblem {
-  roleId: string;
-  tools: (RoleMcpToolRef & { reason: RoleMcpToolProblemReason })[];
+export type McpToolProblemReason = z.infer<typeof McpToolProblemReason>;
+export interface McpToolProblem {
+  purpose: ExecutionPurpose;
+  tools: (McpToolRef & { reason: McpToolProblemReason })[];
 }
 
 /** Only structured selection failures may cross from harness resolution into a run refusal. */
-export class RoleHarnessResolutionError extends Error {
-  readonly problem: RoleSkillProblem | null;
-  readonly mcpProblem: RoleMcpToolProblem | undefined;
-  constructor(problem: RoleSkillProblem | null, mcpProblem?: RoleMcpToolProblem) {
+export class HarnessResolutionError extends Error {
+  readonly problem: SkillProblem | null;
+  readonly mcpProblem: McpToolProblem | undefined;
+  constructor(problem: SkillProblem | null, mcpProblem?: McpToolProblem) {
     super(
-      `Harness unavailable for role ${problem?.roleId ?? mcpProblem?.roleId}: ${problem?.reason ?? mcpProblem?.tools[0]?.reason}`,
+      `Harness unavailable for ${problem?.purpose ?? mcpProblem?.purpose}: ${problem?.reason ?? mcpProblem?.tools[0]?.reason}`,
     );
     this.problem = problem;
     this.mcpProblem = mcpProblem;
@@ -101,27 +105,27 @@ export function isHarnessMcpTool(name: string): boolean {
 
 /** Check the resolver's output at both run boundaries without resolving a second policy. */
 export function matchesRoleMcpSelection(
-  role: Pick<AgentRole, 'harness' | 'mcpTools'>,
+  agent: Pick<AgentConfig, 'harness' | 'mcpTools'>,
   snapshot: EffectiveHarnessSnapshot,
 ): boolean {
-  if (!role.mcpTools) return true;
-  if (role.mcpTools.length && (!role.harness || snapshot.policy !== 'trusted-native')) return false;
-  const names = new Set(role.mcpTools.map((ref) => ref.name));
-  const servers = new Set(role.mcpTools.map((ref) => ref.serverId));
+  if (!agent.mcpTools) return true;
+  if (agent.mcpTools.length && (!agent.harness || snapshot.policy !== 'trusted-native'))
+    return false;
+  const names = new Set(agent.mcpTools.map((ref) => ref.name));
+  const servers = new Set(agent.mcpTools.map((ref) => ref.serverId));
   const serverIds = snapshot.projectTools?.mcpServerIds ?? [];
   return (
     snapshot.allowedTools.every((name) => !isHarnessMcpTool(name) || names.has(name)) &&
     snapshot.tools.every(({ name }) => !isHarnessMcpTool(name) || names.has(name)) &&
-    role.mcpTools.every(
+    agent.mcpTools.every(
       (ref) => snapshot.allowedTools.includes(ref.name) && serverIds.includes(ref.serverId),
     ) &&
     serverIds.every((id) => servers.has(id))
   );
 }
 
-export type RoleHarnessPreview =
-  | HarnessPreview
-  | { snapshot: null; problem: RoleSkillProblem | null; mcpProblem?: RoleMcpToolProblem };
+export type AgentHarnessPreview =
+  HarnessPreview | { snapshot: null; problem: SkillProblem | null; mcpProblem?: McpToolProblem };
 export const HarnessPublish = z.strictObject({
   operationId: Identifier,
   profileId: Identifier,

@@ -1,5 +1,4 @@
-import type { CorralDefinition } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import type { RunTrace } from './trace.ts';
 
 type ProviderProjection = Pick<
@@ -61,35 +60,24 @@ function modelDispatches(trace: RunTrace | null) {
   return dispatches;
 }
 
-function externalExecutions(
-  projection: ProviderProjection,
-  definition: Pick<CorralDefinition, 'roles' | 'nodes'>,
-) {
+function externalExecutions(projection: ProviderProjection, snapshot: Pick<RunSnapshot, 'main'>) {
   const ids = new Set<string>();
   for (const record of Object.values(projection.usage))
     if (record.kind === 'external_acp') ids.add(record.usageId);
-  const roles = new Set(
-    definition.roles.filter(({ externalAgentId }) => externalAgentId).map(({ id }) => id),
-  );
-  const nodes = new Set(
-    definition.nodes.flatMap((node) =>
-      node.type === 'agent' && roles.has(node.roleId) ? [node.id] : [],
-    ),
-  );
-  for (const execution of Object.values(projection.executions)) {
-    const role = projection.tasks[execution.taskId]?.roleId;
-    if (role ? roles.has(role) : nodes.has(execution.nodeId)) ids.add(execution.executionId);
+  if (snapshot.main.externalAgentId) {
+    for (const execution of Object.values(projection.executions))
+      if (execution.purpose === 'main') ids.add(execution.executionId);
   }
   return ids;
 }
 
 export function traceProviderMetrics(
   projection: ProviderProjection,
-  definition: Pick<CorralDefinition, 'roles' | 'nodes'>,
+  snapshot: Pick<RunSnapshot, 'main'>,
   trace: RunTrace | null,
 ): TraceProviderMetrics {
   if (projection.mode === 'mock') return { rows: [], externalUnobserved: false, simulated: true };
-  const external = externalExecutions(projection, definition);
+  const external = externalExecutions(projection, snapshot);
   const dispatches = modelDispatches(trace);
   const providers = new Map<
     string | null,

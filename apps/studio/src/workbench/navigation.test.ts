@@ -7,10 +7,10 @@ describe('settings navigation boundaries', () => {
     expect(
       validateSettingsSearch({ projectId: 'project_a', returnTo, section: 'general' }),
     ).toEqual({ projectId: 'project_a', returnTo });
-    expect(workHref('/corrals/team_a/edit?fromSession=session_a')).toBe(
-      '/corrals/team_a/edit?fromSession=session_a',
+    expect(workHref('/library/skills?project=project_a')).toBe('/library/skills?project=project_a');
+    expect(workHref('/projects/a?newSession=true&draft=true#sessions')).toBe(
+      '/projects/a#sessions',
     );
-    expect(workHref('/projects/a?newSession=true&draft=true#teams')).toBe('/projects/a#teams');
   });
 
   it('does not turn a settings return link into an external or recursive navigation', () => {
@@ -42,7 +42,7 @@ describe('contextual settings navigation', () => {
     expect(
       withoutSettings({ settings: 'models', settingsProject: 'a', run: 'old', panel: 'changes' }),
     ).toEqual({ run: 'old', panel: 'changes' });
-    const current = { pathname: '/corrals/a/edit', search: { fromSession: 'session_a' } };
+    const current = { pathname: '/projects/a', search: { fromSession: 'session_a' } };
     expect(
       settingsOnlyTransition(current, {
         ...current,
@@ -52,7 +52,7 @@ describe('contextual settings navigation', () => {
     expect(
       settingsOnlyTransition(current, {
         ...current,
-        pathname: '/corrals/b/edit',
+        pathname: '/projects/b',
         search: { settings: 'models' },
       }),
     ).toBe(false);
@@ -66,7 +66,7 @@ describe('list screens outside a project', () => {
   it('host the settings dialog and can be returned to, without matching lookalike paths', () => {
     expect(workHref('/inbox?settings=models&settingsProject=a')).toBe('/inbox');
     expect(workHref('/schedules?settings=general')).toBeUndefined();
-    for (const view of ['', '/teams', '/agents', '/skills', '/templates', '/resources'])
+    for (const view of ['', '/skills', '/resources'])
       expect(workHref(`/library${view}?project=a#list`)).toBe(`/library${view}?project=a#list`);
     expect(workHref('/preview')).toBeUndefined();
     expect(workHref('/preview/pr-review?newSession=true')).toBeUndefined();
@@ -79,7 +79,7 @@ describe('list screens outside a project', () => {
       '/schedules/a',
       '/inbox/a',
       '/library/unknown',
-      '/library/teams/a',
+      '/library/skills/a',
       '/libraries',
       '/preview/a/b',
       '/previews',

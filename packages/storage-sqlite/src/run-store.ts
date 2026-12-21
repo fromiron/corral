@@ -2,12 +2,13 @@ import {
   ConversationGrant,
   type RunEvent,
   type RunStatus,
+  TERMINAL_WORK_PHASES,
   ToolGrantTarget,
+  type WorkRequest,
 } from '@corral/contracts';
 import {
-  applyEvent,
-  emptyProjection,
   type GrantRetirement,
+  type RunListScope,
   type RunProjection,
   type RunStore,
   type RunSummary,
@@ -17,6 +18,7 @@ import {
   type StoredConversationTurn,
   type StoredRun,
   TIER_B_BODY_PREFIXES,
+  workIndicator,
 } from '@corral/core';
 import type { Db } from './database.ts';
 
@@ -31,44 +33,41 @@ export class SqliteRunStore implements RunStore {
 
   constructor(db: Db) {
     this.db = db;
-    // History readers open older files without migrating them.
-    const hasRequestHash = (db.pragma('table_info(commands)') as { name: string }[]).some(
-      (column) => column.name === 'original_request_hash',
-    );
-    const hasRetention = !!db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_turns'")
-      .get();
-    const hasPublicProof = !!db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_public_proofs'")
-      .get();
+    const summaries = `SELECT id, status, runs.request_id, round, started_at, project_id, runs.session_id, indicator_json,
+           COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
+         FROM runs LEFT JOIN work_requests w ON w.request_id=runs.request_id AND w.current_run_id=runs.id`;
+    const newest = 'ORDER BY started_at DESC, runs.rowid DESC';
     this.sql = {
-      getSummary: db
-        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_summaries'")
-        .get()
-        ? db.prepare(
-            'SELECT summary_json FROM conversation_summaries WHERE run_id=? AND scope_hash=?',
-          )
-        : null,
-      publicProof: hasPublicProof
-        ? db.prepare(
-            'SELECT proof_json AS proof FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1',
-          )
-        : null,
-      getConversation: hasRetention
-        ? db.prepare('SELECT turn_json FROM conversation_turns WHERE run_id=?')
-        : null,
-      insertConversation: hasRetention
-        ? db.prepare('INSERT OR IGNORE INTO conversation_turns VALUES (?,?)')
-        : null,
+      getSummary: db.prepare(
+        'SELECT summary_json FROM conversation_summaries WHERE run_id=? AND scope_hash=?',
+      ),
+      publicProof: db.prepare(
+        'SELECT proof_json AS proof FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1',
+      ),
+      getConversation: db.prepare('SELECT turn_json FROM conversation_turns WHERE run_id=?'),
+      insertConversation: db.prepare('INSERT OR IGNORE INTO conversation_turns VALUES (?,?)'),
+      getWorkRequest: db.prepare<[string], { record_json: string }>(
+        'SELECT record_json FROM work_requests WHERE request_id=?',
+      ),
+      putWorkRequest: db.prepare(
+        `INSERT INTO work_requests (request_id, session_id, record_json, pending, current_run_id, indicator_json) VALUES (?,?,?,?,?,?)
+         ON CONFLICT(request_id) DO UPDATE SET session_id=excluded.session_id, record_json=excluded.record_json,
+         pending=excluded.pending, current_run_id=excluded.current_run_id, indicator_json=excluded.indicator_json`,
+      ),
+      pendingWork: db.prepare<[], { record_json: string }>(
+        'SELECT record_json FROM work_requests WHERE pending=1 ORDER BY rowid DESC',
+      ),
+      pendingInSession: db.prepare<[string], { record_json: string }>(
+        'SELECT record_json FROM work_requests WHERE session_id=? AND pending=1 ORDER BY rowid DESC',
+      ),
+      listWorkRequests: db.prepare<[], { record_json: string }>(
+        'SELECT record_json FROM work_requests ORDER BY rowid DESC',
+      ),
       insertRun: db.prepare(
-        // The run joins its session's project, else its saved Corral's project as it
-        // is now; inline definitions without a session go to the default project.
-        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+        `INSERT INTO runs (id, request_id, round, spec_hash, snapshot_json, status, last_seq,
            projection_json, started_at, project_id, session_id)
-         VALUES (@id, @corralId, @definitionHash, @snapshot, @status, @lastSeq, @projection,
-           @startedAt,
-           COALESCE((SELECT project_id FROM work_sessions WHERE id = @sessionId),
-             (SELECT project_id FROM corrals WHERE id = @sourceCorralId), 'default'),
+         VALUES (@id, @requestId, @round, @specHash, @snapshot, @status, @lastSeq, @projection,
+           @startedAt, COALESCE((SELECT project_id FROM work_sessions WHERE id = @sessionId), 'default'),
            @sessionId)`,
       ),
       saveProjection: db.prepare(
@@ -85,30 +84,24 @@ export class SqliteRunStore implements RunStore {
       insertEvent: db.prepare(
         'INSERT INTO run_events (run_id, seq, event_id, type, event_json) VALUES (?, ?, ?, ?, ?)',
       ),
-      insertCommand: hasRequestHash
-        ? db.prepare(
-            `INSERT INTO commands (scope, command_id, run_id, payload_hash, receipt_json, directive_id, original_request_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          )
-        : null,
+      insertCommand: db.prepare(
+        `INSERT INTO commands (scope, command_id, run_id, payload_hash, receipt_json, directive_id, original_request_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ),
       insertArtifact: db.prepare(
         'INSERT INTO artifact_texts (run_id, artifact_version_id, text_body) VALUES (?, ?, ?)',
       ),
       getRun: db.prepare(
         'SELECT snapshot_json, projection_json, session_id FROM runs WHERE id = ?',
       ),
-      listRuns: db.prepare(
-        `SELECT id, status, corral_id, started_at, project_id, session_id,
-           COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
-         FROM runs
-         ORDER BY started_at DESC, rowid DESC`,
-      ),
+      listRuns: db.prepare(`${summaries} ${newest}`),
+      sessionRuns: db.prepare(`${summaries} WHERE runs.session_id=? ${newest}`),
+      runSummary: db.prepare(`${summaries} WHERE runs.id=?`),
       readEvents: db.prepare(
         'SELECT event_json FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?',
       ),
       getCommand: db.prepare(
-        `SELECT scope, command_id, run_id, payload_hash, receipt_json, directive_id,
-           ${hasRequestHash ? 'original_request_hash' : 'NULL AS original_request_hash'}
+        `SELECT scope, command_id, run_id, payload_hash, receipt_json, directive_id, original_request_hash
          FROM commands WHERE scope = ? AND command_id = ?`,
       ),
       getArtifact: db.prepare(
@@ -121,7 +114,7 @@ export class SqliteRunStore implements RunStore {
     const rows = this.db
       .prepare<string[], Omit<StoredConversationGrant, 'target'> & { targetJson: string }>(`
       SELECT session_id AS sessionId, origin_run_id AS originRunId, approval_id AS approvalId,
-        origin_event_id AS originEventId, role_id AS roleId, policy_identity AS policyIdentity,
+        origin_event_id AS originEventId, purpose, policy_identity AS policyIdentity,
         target_identity AS targetIdentity, fingerprint, target_json AS targetJson, granted_at AS grantedAt
       FROM conversation_grants WHERE session_id=? AND state='active' ${fingerprint ? 'AND fingerprint=?' : ''}`)
       .all(...(fingerprint ? [sessionId, fingerprint] : [sessionId]));
@@ -134,14 +127,14 @@ export class SqliteRunStore implements RunStore {
   putConversationGrant(grant: StoredConversationGrant) {
     this.db
       .prepare(`INSERT INTO conversation_grants(session_id,origin_run_id,approval_id,origin_event_id,
-      role_id,policy_identity,target_identity,fingerprint,target_json,granted_at,state)
+      purpose,policy_identity,target_identity,fingerprint,target_json,granted_at,state)
       VALUES(?,?,?,?,?,?,?,?,?,?,'active')`)
       .run(
         grant.sessionId,
         grant.originRunId,
         grant.approvalId,
         grant.originEventId,
-        grant.roleId,
+        grant.purpose,
         grant.policyIdentity,
         grant.targetIdentity,
         grant.fingerprint,
@@ -168,17 +161,42 @@ export class SqliteRunStore implements RunStore {
     return this.db.transaction(write)();
   }
 
+  getWorkRequest(requestId: string): WorkRequest | null {
+    const row = this.sql.getWorkRequest.get(requestId);
+    return row ? JSON.parse(row.record_json) : null;
+  }
+
+  putWorkRequest(request: WorkRequest) {
+    this.sql.putWorkRequest.run(
+      request.requestId,
+      request.sessionId ?? null,
+      JSON.stringify(request),
+      Number(!TERMINAL_WORK_PHASES.has(request.phase)),
+      request.currentRunId,
+      JSON.stringify(workIndicator(request)) ?? null,
+    );
+  }
+
+  pendingWorkRequests(sessionId?: string): WorkRequest[] {
+    const rows = sessionId ? this.sql.pendingInSession.all(sessionId) : this.sql.pendingWork.all();
+    return rows.map((row) => JSON.parse(row.record_json));
+  }
+
+  listWorkRequests(): WorkRequest[] {
+    return this.sql.listWorkRequests.all().map((row) => JSON.parse(row.record_json));
+  }
+
   insertRun(run: StoredRun) {
     this.sql.insertRun.run({
       id: run.runId,
-      corralId: run.snapshot.definition.id,
-      definitionHash: run.snapshot.definitionHash,
+      requestId: run.snapshot.requestId,
+      round: run.snapshot.round,
+      specHash: run.snapshot.specHash,
       snapshot: JSON.stringify(run.snapshot),
       status: run.projection.status,
       lastSeq: run.projection.lastSeq,
       projection: JSON.stringify(run.projection),
       startedAt: run.snapshot.startedAt,
-      sourceCorralId: run.snapshot.source?.corralId ?? null,
       sessionId: run.sessionId ?? null,
     });
   }
@@ -214,8 +232,6 @@ export class SqliteRunStore implements RunStore {
   }
 
   putCommand(command: StoredCommand) {
-    if (!this.sql.insertCommand)
-      throw new Error('command writes require the current database schema');
     this.sql.insertCommand.run(
       command.scope,
       command.commandId,
@@ -243,9 +259,7 @@ export class SqliteRunStore implements RunStore {
   }
 
   getPublicProof(runId: string) {
-    return (
-      (this.sql.publicProof?.get(runId) as { proof: string | null } | undefined)?.proof ?? null
-    );
+    return (this.sql.publicProof.get(runId) as { proof: string | null } | undefined)?.proof ?? null;
   }
   putArtifactText(runId: string, artifactVersionId: string, text: string) {
     this.sql.insertArtifact.run(runId, artifactVersionId, text);
@@ -306,7 +320,7 @@ export class SqliteRunStore implements RunStore {
   }
 
   getConversationSummary(runId: string, scopeHash: string): StoredConversationSummary | null {
-    const row = this.sql.getSummary?.get(runId, scopeHash) as { summary_json: string } | undefined;
+    const row = this.sql.getSummary.get(runId, scopeHash) as { summary_json: string } | undefined;
     return row ? JSON.parse(row.summary_json) : null;
   }
 
@@ -319,7 +333,6 @@ export class SqliteRunStore implements RunStore {
   }
 
   getConversationFiles(runId: string): StoredConversationSummary['ledger']['files'] {
-    if (!this.sql.getSummary) return [];
     const row = this.db
       .prepare('SELECT files_json FROM conversation_files WHERE run_id=?')
       .get(runId) as { files_json: string } | undefined;
@@ -333,13 +346,11 @@ export class SqliteRunStore implements RunStore {
   }
 
   putConversationTurn(runId: string, turn: StoredConversationTurn) {
-    if (!this.sql.insertConversation)
-      throw new Error('conversation writes require the current database schema');
     this.sql.insertConversation.run(runId, JSON.stringify(turn));
   }
 
   getConversationTurn(runId: string): StoredConversationTurn | null {
-    const row = this.sql.getConversation?.get(runId) as { turn_json: string } | undefined;
+    const row = this.sql.getConversation.get(runId) as { turn_json: string } | undefined;
     return row ? (JSON.parse(row.turn_json) as StoredConversationTurn) : null;
   }
 
@@ -349,19 +360,7 @@ export class SqliteRunStore implements RunStore {
       | undefined;
     if (!row) return null;
     const snapshot = JSON.parse(row.snapshot_json) as StoredRun['snapshot'];
-    let projection = JSON.parse(row.projection_json) as RunProjection;
-    const initial = emptyProjection(runId);
-    // New optional metadata does not require replaying retired event types (e.g. Ultra).
-    if (projection && !Object.hasOwn(projection, 'workflowBranches'))
-      projection = { ...projection, workflowBranches: {} };
-    if (projection && !Object.hasOwn(projection, 'usage'))
-      projection = { ...projection, usage: {} };
-    // Cached projections from older phases are rebuilt; committed snapshots and events stay immutable.
-    if (!projection || Object.keys(initial).some((key) => !Object.hasOwn(projection, key))) {
-      projection = this.readEvents(runId, 0).reduce(applyEvent, initial);
-    }
-    if (projection && projection.permissionMode === undefined && snapshot?.permissionMode)
-      projection = { ...projection, permissionMode: snapshot.permissionMode };
+    const projection = JSON.parse(row.projection_json) as RunProjection;
     return {
       runId,
       snapshot,
@@ -370,11 +369,19 @@ export class SqliteRunStore implements RunStore {
     };
   }
 
-  listRuns(): RunSummary[] {
-    const rows = this.sql.listRuns.all() as {
+  listRuns(scope?: RunListScope): RunSummary[] {
+    const rows = (
+      !scope
+        ? this.sql.listRuns.all()
+        : 'runId' in scope
+          ? this.sql.runSummary.all(scope.runId)
+          : this.sql.sessionRuns.all(scope.sessionId)
+    ) as {
       id: string;
       status: RunStatus;
-      corral_id: string;
+      request_id: string;
+      round: number;
+      indicator_json: string | null;
       started_at: string;
       project_id: string | null;
       session_id: string | null;
@@ -383,7 +390,9 @@ export class SqliteRunStore implements RunStore {
     return rows.map((row) => ({
       runId: row.id,
       status: row.status,
-      corralId: row.corral_id,
+      requestId: row.request_id,
+      round: row.round,
+      ...(row.indicator_json ? { work: JSON.parse(row.indicator_json) } : {}),
       startedAt: row.started_at,
       projectId: row.project_id ?? 'default',
       sessionId: row.session_id,

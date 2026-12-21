@@ -82,11 +82,13 @@ export function holderKind(owner: NonNullable<CommandError['owner']>): HolderKin
 
 export function refusalKind({
   code,
+  reason,
   message,
   network = false,
   owner,
 }: {
   code?: string | undefined;
+  reason?: CommandError['reason'];
   message: string;
   network?: boolean;
   owner?: CommandError['owner'];
@@ -96,7 +98,7 @@ export function refusalKind({
     return holderKind(owner);
   if (!owner && terminalOwner(message)) return 'terminal';
   // The conversation's advisor's model, whatever its own trouble (features/advisor.md "두는 곳").
-  if (message.startsWith('Advisor model ')) return 'advisor';
+  if (reason === 'advisor_model') return 'advisor';
   if (/no confirmed image input support|image input is not supported/i.test(message))
     return 'image';
   if (/\bsign[ -]?in\b|login has expired|subscription sign-in/i.test(message)) return 'signin';

@@ -14,6 +14,7 @@ export const OBSERVATION_KEYS = [
 export type ObservationKey = (typeof OBSERVATION_KEYS)[number];
 
 export const TIER_B_BODY_PREFIXES = [
+  'advice_',
   'result_',
   'progress_',
   'runtime_',
@@ -25,11 +26,7 @@ export const TIER_B_BODY_PREFIXES = [
 ] as const;
 
 export type ObservationLevel =
-  | 'observed'
-  | 'partial'
-  | 'driver_reported'
-  | 'unobserved'
-  | 'unavailable';
+  'observed' | 'partial' | 'driver_reported' | 'unobserved' | 'unavailable';
 
 export type ObservationReason =
   | 'queue_full'
@@ -80,6 +77,7 @@ export interface EvidenceSink {
   push(ref: EvidenceRef): void;
   flushRuntimeContexts?(runId: string): void;
   admitTierB(sessionId: string, runId: string, bytes: number): boolean;
+  recoverTierB?(runId: string, at: string, retainedBytes?: () => number): void;
 }
 
 export interface EvidenceCommand {

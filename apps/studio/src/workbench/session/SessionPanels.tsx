@@ -2,12 +2,19 @@ import { ApiError } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunSummary, type WorkSession } from '@corral/core';
-import { runResults } from '@corral/react';
-import { Button, SectionLabel, Tooltip } from '@corral/react/components';
-import { FileText, PanelRight } from '@corral/react/icons';
+import { conversationResults } from '@corral/react';
+import {
+  Button,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
+  SectionLabel,
+} from '@corral/react/components';
+import { Check, ChevronDown, FileText } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useEffect, useState } from 'react';
+import { useFormatter, useTranslations } from 'use-intl';
 import { Checks } from '../../pages/changes/ReviewPage.tsx';
 import { useBinding } from '../../pages/FilesViews.tsx';
 import { RunDetail } from '../../pages/run/RunPage.tsx';
@@ -17,12 +24,20 @@ import type { SessionSearch } from '../panels/routes.ts';
 import { summary } from '../runIdentity.ts';
 
 // Side panes of a session: the run detail, its results and its checks.
+function requestNames(runs: readonly RunSummary[], entries: WorkSession['entries']) {
+  const titles = new Map(
+    entries.flatMap((entry) =>
+      entry.runId && entry.intent !== 'steer' ? [[entry.runId, summary(entry.text)] as const] : [],
+    ),
+  );
+  const byRequest = new Map<string, string>();
+  for (const run of runs) {
+    const title = titles.get(run.runId);
+    if (title) byRequest.set(run.requestId, title);
+  }
+  return (run: RunSummary) => titles.get(run.runId) || byRequest.get(run.requestId);
+}
 
-/**
- * A run tab's content (features/session-panel.md): one run's record, which never changes run.
- * The selected tab's views follow the address; an unselected one keeps its own until chosen
- * again.
- */
 export function RunPanel({
   runId,
   runs,
@@ -34,6 +49,7 @@ export function RunPanel({
   selected = true,
   followRun = false,
   onFollowRun,
+  onSelectRequest,
   trace = false,
   onOpenTrace,
 }: {
@@ -56,25 +72,89 @@ export function RunPanel({
   selected?: boolean;
   followRun?: boolean;
   onFollowRun: (runId: string) => void;
+  onSelectRequest: (runId: string) => void;
 }) {
   const t = useTranslations('SessionPanel');
   const shown = runs.find((run) => run.runId === runId);
-  const elsewhere = selected && !followRun && active?.runId !== runId ? active : null;
+  const current = active ?? runs.at(-1);
+  const elsewhere = selected && !followRun && current?.runId !== runId ? current : null;
+  const format = useFormatter();
+  const time = (run: RunSummary) =>
+    format.dateTime(new Date(run.startedAt), { dateStyle: 'short', timeStyle: 'medium' });
+  const name = requestNames(runs, entries);
+  const round = (run: RunSummary) =>
+    run.round > 1 ? t('revisionRound', { round: run.round }) : null;
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      {elsewhere && shown ? (
-        <div
-          data-testid="run-active-elsewhere"
-          className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-2 px-3 text-caption"
-        >
-          <span className="text-muted-foreground">
-            {t('viewingRun', { number: runs.findIndex((run) => run.runId === runId) + 1 })}
-          </span>
-          <Button variant="tertiary" size="compact" onClick={() => onFollowRun(elsewhere.runId)}>
-            {t('viewCurrentRun', {
-              number: runs.findIndex((run) => run.runId === elsewhere.runId) + 1,
-            })}
-          </Button>
+      {runs.length > 1 ? (
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 px-3 py-1 text-caption">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="min-w-0 max-w-full"
+                  data-trace-requests=""
+                />
+              }
+            >
+              <span className="shrink-0">{t('requests')}</span>
+              {shown ? (
+                <bdi className="min-w-0 truncate text-muted-foreground">
+                  {operable ? name(shown) || time(shown) : time(shown)}
+                </bdi>
+              ) : null}
+              {shown && round(shown) ? <span className="shrink-0">{round(shown)}</span> : null}
+              <ChevronDown aria-hidden />
+            </MenuTrigger>
+            <MenuPopup
+              align="start"
+              aria-label={t('requests')}
+              className="max-h-[min(360px,var(--available-height))] w-[min(440px,var(--available-width))] overflow-y-auto"
+            >
+              {[...runs].reverse().map((run) => {
+                const title = name(run) ?? t('untitledRequest');
+                const revision = round(run);
+                const started = time(run);
+                return (
+                  <MenuItem
+                    key={run.runId}
+                    label={[title, revision, started].filter(Boolean).join(' ')}
+                    aria-current={run.runId === runId ? true : undefined}
+                    onClick={() => onSelectRequest(run.runId)}
+                  >
+                    <span
+                      data-run-history-row=""
+                      className="flex w-full min-w-0 items-center gap-2"
+                    >
+                      <span className="w-4 shrink-0">
+                        {run.runId === runId ? <Check aria-hidden className="size-4" /> : null}
+                      </span>
+                      <bdi className="min-w-0 flex-1 truncate">{title}</bdi>
+                      {revision ? <span className="shrink-0 text-caption">{revision}</span> : null}
+                      <time
+                        dateTime={run.startedAt}
+                        className="shrink-0 text-caption text-muted-foreground tabular-nums"
+                      >
+                        {started}
+                      </time>
+                    </span>
+                  </MenuItem>
+                );
+              })}
+            </MenuPopup>
+          </Menu>
+          {elsewhere ? (
+            <Button
+              data-testid="run-active-elsewhere"
+              variant="tertiary"
+              size="compact"
+              onClick={() => onFollowRun(elsewhere.runId)}
+            >
+              {t(active ? 'viewCurrentRun' : 'viewLatest')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div className="min-h-0 flex-1">
@@ -109,50 +189,6 @@ export function RunPanel({
 }
 
 /**
- * Each run's name in the run history: the summary of the request that started it, else the name
- * of the team it ran as, read from its pinned definition (never the team's current revision).
- */
-export function useRunNames(runs: readonly RunSummary[], entries: WorkSession['entries']) {
-  const { transport } = useServices();
-  const requested = new Map(
-    entries.flatMap((entry) =>
-      entry.runId && entry.intent !== 'steer' ? [[entry.runId, summary(entry.text)] as const] : [],
-    ),
-  );
-  const missing = runs
-    .filter((run) => !requested.get(run.runId))
-    .map((run) => run.runId)
-    .join(',');
-  const [teams, setTeams] = useState<Record<string, string | null>>({});
-  // A pinned definition does not change: each run's is read once while the conversation is open.
-  const asked = useRef(new Set<string>());
-  const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    for (const runId of missing ? missing.split(',') : []) {
-      if (asked.current.has(runId)) continue;
-      asked.current.add(runId);
-      void transport.getRunDefinition(runId).then(
-        (definition) => {
-          if (mounted.current)
-            setTeams((known) => ({ ...known, [runId]: summary(definition?.name) }));
-        },
-        () => {},
-      );
-    }
-  }, [transport, missing]);
-  return Object.fromEntries(
-    runs.map((run) => [run.runId, requested.get(run.runId) ?? teams[run.runId] ?? null]),
-  );
-}
-
-/**
  * Results use the same final/partial classification as the conversation, grouped by the run that
  * made them. A result whose text is no longer kept, a final one a later run replaced included, is
  * named, says so where an open one says its kind, and is not offered to open.
@@ -160,14 +196,15 @@ export function useRunNames(runs: readonly RunSummary[], entries: WorkSession['e
 export function ArtifactsPanel({
   runs,
   onOpen,
-  onOpenRun,
+  entries = [],
 }: {
   runs: RunSummary[];
   onOpen: (runId: string, artifactVersionId: string) => void;
-  onOpenRun: (runId: string) => void;
+  entries?: WorkSession['entries'];
 }) {
   const tw = useTranslations('Workbench');
-  const ts = useTranslations('Sessions');
+  const format = useFormatter();
+  const name = requestNames(runs, entries);
   const tr = useTranslations('Results');
   const td = useTranslations('Desktop');
   const ta = useTranslations('Artifact');
@@ -208,9 +245,7 @@ export function ArtifactsPanel({
         });
         if (!live) return;
         if (!snapshot) continue;
-        const definition = await transport.getRunDefinition(runId);
-        if (!live) return;
-        const results = runResults(snapshot.projection);
+        const results = conversationResults(snapshot.projection);
         for (const artifact of [
           ...results.final,
           ...results.intermediate.map((group) => group.latest),
@@ -219,11 +254,7 @@ export function ArtifactsPanel({
             runId,
             id: artifact.artifactVersionId,
             label: `${artifact.name} v${artifact.version}`,
-            role:
-              definition?.nodes.find(
-                (node) =>
-                  node.id === snapshot.projection.executions[artifact.authorExecutionId]?.nodeId,
-              )?.label ?? null,
+            role: snapshot.projection.executions[artifact.authorExecutionId]?.name ?? null,
             execution: artifact.authorExecutionNumber
               ? tr('authorExecution', { number: artifact.authorExecutionNumber })
               : null,
@@ -266,7 +297,15 @@ export function ArtifactsPanel({
   const groups = ended.flatMap((run) => {
     const made = items.filter((item) => item.runId === run.runId);
     return made.length
-      ? [{ runId: run.runId, heading: tw('runNumber', { number: runs.indexOf(run) + 1 }), made }]
+      ? [
+          {
+            runId: run.runId,
+            heading:
+              name(run) ??
+              format.dateTime(new Date(run.startedAt), { dateStyle: 'short', timeStyle: 'medium' }),
+            made,
+          },
+        ]
       : [];
   });
   return (
@@ -277,12 +316,7 @@ export function ArtifactsPanel({
         groups.map((group) => (
           <section key={group.runId} aria-label={group.heading} className="flex flex-col gap-1">
             <SectionLabel>
-              <Tooltip content={ts('openRun')}>
-                <Button variant="ghost" className="px-4" onClick={() => onOpenRun(group.runId)}>
-                  <PanelRight />
-                  {group.heading}
-                </Button>
-              </Tooltip>
+              <span className="block truncate">{group.heading}</span>
             </SectionLabel>
             <ul className="flex flex-col gap-0.5">
               {group.made.map((item) => {

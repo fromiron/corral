@@ -74,7 +74,10 @@ async function fixture() {
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
   await api.createWorktree(sessionId);
-  const hostId = readFileSync(join(root, 'workspace', '.corral', 'workspace-id'), 'utf8').trim();
+  const hostId = readFileSync(
+    join(root, 'workspace', '.corral-state', 'workspace-id'),
+    'utf8',
+  ).trim();
   return { api, server, sessionId, original, hostId };
 }
 

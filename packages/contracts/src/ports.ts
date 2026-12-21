@@ -1,9 +1,16 @@
 import type { ExternalTerminalHandle, ExternalTerminalRequest } from './command-execution.ts';
-import type { AdviceSeverity, StartRunRequest } from './commands.ts';
-import type { AgentRole, InputBindingKind, ItemRef, TaskBrief } from './definition.ts';
+import type { StartRunRequest } from './commands.ts';
+import type {
+  AgentConfig,
+  ExecutionPurpose,
+  InputSource,
+  ItemRef,
+  TaskBrief,
+} from './definition.ts';
 import type { CommandError } from './errors.ts';
 import type {
   DirectiveOrigin,
+  ExternalCollaboration,
   ExternalPermissionBasis,
   ExternalToolKind,
   ModelProfileSnapshot,
@@ -33,6 +40,7 @@ import type {
 } from './runtime-checkpoints.ts';
 import type { SessionConversation } from './session-continuity.ts';
 import type { UserAnswers, UserInputRequest } from './user-input.ts';
+import type { ExternalPlan } from './work-plan.ts';
 
 // Injectable runtime ports. Types only.
 
@@ -55,13 +63,12 @@ export type IdKind =
   | 'artifact'
   | 'artifact_version'
   | 'criteria_version'
-  | 'iteration'
+  | 'request'
   | 'effect'
   | 'question'
   | 'approval'
   | 'decision'
   | 'preparation'
-  | 'advice'
   | 'review';
 
 export interface IdFactory {
@@ -84,7 +91,7 @@ export interface Scheduler {
 
 export interface ResolvedInput {
   name: string;
-  kind: InputBindingKind;
+  kind: InputSource;
   artifactVersionId: string | null;
   /** Immutable host input body, readable with read_artifact without claiming artifact authorship. */
   sourceRef?: string;
@@ -93,41 +100,15 @@ export interface ResolvedInput {
 
 /** Why this execution exists. */
 export type Assignment =
-  | { kind: 'scheduled' }
+  | { kind: 'main' }
   | { kind: 'delegated'; brief: string; parentExecutionId: string }
   | {
       kind: 'question';
       questionId: string;
       body: string;
       askerExecutionId: string;
-      reviewArtifactVersionId?: string;
     }
-  /** An advisor: it reviews the executions it watches, one review at a time (features/advisor.md). */
-  | { kind: 'advisor'; watches: string[] };
-
-/**
- * One review an advisor is woken for: the records of one watched execution since its last review
- * (features/advisor.md, 계약). The review ends when the advisor asks for the next one.
- */
-export interface AdvisorReviewRequest {
-  reviewId: string;
-  /** The watched execution under review; the only one its advice may name. */
-  targetExecutionId: string;
-  /** The review input, built from the run's public record. */
-  text: string;
-  /** Model requests this review may make. */
-  maxRequests: number;
-}
-
-/** A callable node this execution may delegate to or ask (capability links). */
-export interface CallableTarget {
-  nodeId: string;
-  label: string;
-  /** This shared consultation target permits an explicit on-request review. */
-  artifactReview?: true;
-  /** The current parent execution, not a new callable responder. */
-  delivery?: 'parent';
-}
+  | { kind: 'advisor' };
 
 export interface AgentStartInput {
   workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
@@ -143,11 +124,9 @@ export interface AgentStartInput {
   runId: string;
   executionId: string;
   taskId: string;
-  nodeId: string;
+  purpose: ExecutionPurpose;
   attemptNo: number;
-  role: AgentRole;
-  /** The executing seat's job in the pinned team, separate from its reusable role. */
-  stepInstruction?: string;
+  agent: AgentConfig;
   modelProfile: string;
   /** Simulated agents or real model calls; fixed for the whole run. */
   mode: 'mock' | 'live';
@@ -155,20 +134,14 @@ export interface AgentStartInput {
   externalMcpSelection?: NonNullable<EffectiveHarnessSnapshot['projectTools']>;
   /** The model the profile resolved to when the run started (run.started). */
   model: ModelProfileSnapshot;
-  /** 0 for scheduled steps; children and responders are one deeper than their caller. */
   depth: number;
-  /** The Loop round this execution belongs to (1-based), or null outside a Loop. */
-  round: number | null;
+  round: number;
   /** The completion criteria version the run works against; reviews must name it. */
   criteriaVersionId: string;
-  teamPlanOwner?: boolean;
   assignment: Assignment;
   item?: ItemRef;
-  capabilities: {
-    delegateTo: CallableTarget[];
-    askTo: CallableTarget[];
-    replyToChildren?: boolean;
-  };
+  canDelegate?: boolean;
+  canAskParent?: boolean;
   inputs: ResolvedInput[];
   /** Resolved at Run start, never a mutable profile lookup inside the worker. */
   harness?: EffectiveHarnessSnapshot;
@@ -177,10 +150,8 @@ export interface AgentStartInput {
 export interface DeliveredDirective {
   directiveId: string;
   text: string;
-  /** Who made it; a worker wraps each origin in its own heading (features/reins.md). */
+  /** Who made it; a worker wraps each origin in its own heading (features/steering.md). */
   origin: DirectiveOrigin;
-  /** An `advice` directive's severity and the advisor role's name, shown to the model. */
-  advice?: { severity: AdviceSeverity; from: string; criterionId?: string };
 }
 
 /** Agent-originated questions; they never carry human directive or approval authority. */
@@ -241,8 +212,7 @@ export type ToolOutcome =
   | { ok: false; toolCallId: string; error: CommandError };
 
 export type ToolAuthorization =
-  | { ok: true; toolCallId: string }
-  | { ok: false; toolCallId: string; error: CommandError };
+  { ok: true; toolCallId: string } | { ok: false; toolCallId: string; error: CommandError };
 
 /** A live piece of model output. A bounded private display prefix may be saved outside the event log. */
 export interface TextDelta {
@@ -278,8 +248,7 @@ export type ExternalPermissionAnswer =
   | { outcome: 'cancelled' };
 
 export type ExternalQuestionAnswer =
-  | { outcome: 'answered'; answers: UserAnswers }
-  | { outcome: 'cancelled' | 'expired' };
+  { outcome: 'answered'; answers: UserAnswers } | { outcome: 'cancelled' | 'expired' };
 
 export interface ExternalToolUpdate {
   toolCallId: string;
@@ -309,7 +278,9 @@ export interface AgentHost {
     request: UserInputRequest,
     cancellation?: DecisionCancellation,
   ): Promise<ExternalQuestionAnswer>;
+  reportExternalPlan?(modelCallId: string, items: ExternalPlan): Promise<void>;
   reportExternalTool?(update: ExternalToolUpdate): Promise<void>;
+  reportExternalCollaboration?(report: ExternalCollaboration): Promise<void>;
   beforeExternalPrompt?(first: boolean): Promise<void>;
   checkpointContext?(
     context: RuntimeContext,
@@ -353,11 +324,6 @@ export interface AgentHost {
   executeTool(toolCallId: string): Promise<ToolOutcome>;
   observe(observation: AgentObservation): Promise<void>;
   streamText(delta: TextDelta): void;
-  /**
-   * Advisor executions only. Ends the review in progress, if any, and waits for the next one;
-   * null means the advisor is done (the flow ended, or it was cancelled) and should finish.
-   */
-  nextReview?(): Promise<AdvisorReviewRequest | null>;
 }
 
 export interface AgentSettlement {
@@ -379,11 +345,6 @@ export interface AgentHandle {
   pushDirective?(directive: DeliveredDirective): void;
   /** Cuts the model response in flight, if any, so the directive rides the next request. */
   interrupt?(directive: DeliveredDirective): void;
-  /**
-   * Advisor executions only: the review used up its model requests. The advisor stops that review
-   * and asks for the next one; requests it still makes for it are refused.
-   */
-  endReview?(reviewId: string): void;
 }
 
 export interface AgentAdapter {

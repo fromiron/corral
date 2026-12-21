@@ -11,9 +11,9 @@ import type {
   MeetingCriteriaSource,
   VisualCapturePair,
 } from './proof-brief.ts';
-import type { RecipeStopReason } from './review-recipe.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
+import type { ReviewSubmission } from './work-request.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
 export const WholeCopyApply = z.strictObject({
@@ -29,8 +29,7 @@ export type FileImage =
   | { kind: 'file'; hash: string; mode: '100755' | '100644' }
   | { kind: 'absent' | 'unsupported'; hash: null; mode: null };
 export type CallChangeEvidence =
-  | { kind: 'file_operation'; paths: string[] }
-  | { kind: 'command_window' };
+  { kind: 'file_operation'; paths: string[] } | { kind: 'command_window' };
 
 export type ChangeOrigin =
   | {
@@ -119,10 +118,7 @@ export interface DirectPartialWrite {
   hash: string | null;
 }
 export type DirectSnapshotReason =
-  | 'no_command'
-  | 'git_unavailable'
-  | 'capture_limit'
-  | 'not_confirmed';
+  'no_command' | 'git_unavailable' | 'capture_limit' | 'not_confirmed';
 export type CheckQueueReason =
   | 'run_live'
   | 'slots_held'
@@ -224,6 +220,9 @@ export interface RunResultBundle {
     source?: MeetingCriteriaSource | undefined;
     versionId: string | null;
     candidateVersionId: string | null;
+    review?: ReviewSubmission;
+    reviewPending?: true;
+    earlierReviews?: number;
   };
   captures: VisualCapturePair[];
   restorePoint: (BundlePoint & { latestRestore: CheckpointRestore | null }) | null;
@@ -237,17 +236,7 @@ export interface RunResultBundle {
     revert: { state: RunIntegrationRevert['state'] } | null;
   }[];
   proposals: Pick<LspProposalSummary, 'proposalId' | 'executionId' | 'title' | 'hash' | 'state'>[];
-  recipeStopReason: RecipeStopReason | null;
   sessionReview: SessionResultReview | null;
-  advice: {
-    adviceId: string;
-    targetExecutionId: string;
-    severity: 'nit' | 'concern' | 'blocker';
-    delivery: 'next_request' | 'interrupt' | 'preserve';
-    personRead: boolean;
-    note: string | null;
-    directiveStatus: string | null;
-  }[];
   observation: RunObservationLevels;
   retention: RunEvidence['retention'];
   checkQueue: CheckQueueEntry[];

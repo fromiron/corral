@@ -2,9 +2,9 @@ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProofBriefView, VerificationReport } from '@corral/contracts';
-import { definitionHash, emptyProjection } from '@corral/core';
+import { emptyProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, linearCorral } from '@corral/testkit';
+import { FakeClock, runSnapshot } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import type { WorkspaceService } from '../src/files/service.ts';
@@ -39,22 +39,11 @@ beforeEach(async () => {
   head = await gitText(root, ['write-tree']);
   db = openDatabase(':memory:');
   store = new SqliteRunStore(db);
-  const definition = linearCorral(['writer']);
   store.insertRun({
     runId: 'run',
     sessionId: 'session',
     projection: emptyProjection('run'),
-    snapshot: {
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
-      definition,
-      definitionHash: definitionHash(definition),
-      source: null,
-      criteriaVersionId: 'criteria',
-      mode: 'mock',
-      models: {},
-      startedAt: clock.nowIso(),
-    },
+    snapshot: runSnapshot({ criteriaVersionId: 'criteria', startedAt: clock.nowIso() }),
   });
   const files = {
     treeAsItStands: async () => head,

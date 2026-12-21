@@ -1,12 +1,7 @@
 import {
-  AutoModelChoice,
-  AutoRoute,
   type Clock,
   CommandError,
   type ComparisonOrigin,
-  CorralDefinition,
-  CorralDefinitionDraft,
-  currentAutoModelChoice,
   type DelegationOrigin,
   HarnessBindingRef,
   Identifier,
@@ -15,37 +10,27 @@ import {
   MeetingConfig,
   MeetingHandoffOrigin,
   MeetingState,
+  ModelChoice,
   PermissionMode,
   type QueueDeliveryFailure,
   type QueuedSteeringReceipt,
-  RecordedAutoReasoning,
-  RecordedAutoRouteLevel,
-  RoleSkillRef,
   RunInput,
   type RunReference,
   RunReferences,
   SESSION_TITLE_MAX,
   type SessionTriageView,
   STEER_TEXT_MAX,
-  StartFrom,
   type TextAttachment,
+  WorkOptions,
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { z } from 'zod';
 import { validTextAttachments } from '../attachments.ts';
 import { canonicalJson } from '../canonical-json.ts';
-import { definitionHash } from '../definition-hash.ts';
 import { type AnswerLayout, readAnswerRequest } from '../interactions.ts';
 import { type SessionResend, validResend } from '../usage-limit-resend.ts';
 
-export * from './agent-library.ts';
-
-// Saved Corrals. Changing what runs bumps definitionRevision; every revision stays readable.
-// Work in progress may be saved: records hold the draft schema, runs compile the strict one.
-// The browser uses this over localStorage until the local server replaces it (P2, PUT /corrals).
-
-/** Projects group Corrals and their runs; records from before them belong here. */
 export const DEFAULT_PROJECT_ID = 'default';
 
 export interface ProjectSummary {
@@ -79,20 +64,10 @@ export type ProjectResult =
 /** What a person asked for in a session. */
 export type SessionIntent = 'next' | 'queue' | 'steer' | 'explain';
 export type SessionEntryState =
-  | 'started'
-  | 'queued'
-  | 'sent'
-  | 'refused'
-  | 'undelivered'
-  | 'dismissed';
+  'started' | 'queued' | 'sent' | 'refused' | 'undelivered' | 'dismissed';
 
 export type SessionEntryDismissalReason =
-  | 'removed'
-  | 'edited'
-  | 'another_run_ended'
-  | 'newer_push'
-  | 'base_changed'
-  | 'watch_ended';
+  'removed' | 'edited' | 'another_run_ended' | 'newer_push' | 'base_changed' | 'watch_ended';
 export interface SessionEntryDismissal {
   by: 'person' | 'corral';
   reason: SessionEntryDismissalReason;
@@ -124,7 +99,6 @@ export type SessionEntrySteering = QueuedSteeringReceipt & { runId: string; comm
 
 export interface SessionEntry {
   answerLayout?: AnswerLayout;
-  goalContinuation?: string;
   steering?: SessionEntrySteering;
   dismissal?: SessionEntryDismissal;
   /** A handoff can only be launched through its pinned receipt, never generic entry retry. */
@@ -149,10 +123,8 @@ export interface SessionEntry {
   /** Why it was refused or not delivered, in the runtime's words. */
   detail: string | null;
   refusal?: CommandError | null;
-  /** The command it was sent as, so its receipt and Reins delivery can be looked up. */
+  /** The command it was sent as, so its receipt and message delivery can be looked up. */
   commandId?: string | null;
-  /** The template an auto request ran with; absent for a chosen team. */
-  auto?: SessionEntryAuto | null;
   /**
    * The start request of a new or next request. The server starts only an entry still
    * `queued` with it; absent means only a person can start a queued one.
@@ -165,54 +137,14 @@ export interface SessionEntry {
   pullRequest?: { number: number; headSha: string };
 }
 
-/**
- * What a `POST /runs/auto` body holds besides the request itself: the model and reasoning
- * choice, the team and the permission mode. The command, brief, conversation and references
- * come from the entry and the run it follows, and the session from the entry's session.
- */
-export const SessionEntryStart = z.strictObject({
-  invokedSkill: RoleSkillRef.optional(),
-  harness: HarnessBindingRef.optional(),
-  permissionMode: PermissionMode.optional(),
-  taskScope: RunInput.shape.taskScope,
-  verificationScope: RunInput.shape.verificationScope,
-  choice: AutoModelChoice,
-  mode: z.enum(['mock', 'live']),
-  startFrom: StartFrom.optional(),
-  /** the conversation lead alone, with the auto roster, or with a saved Corral's roles. */
-  team: z
-    .union([
-      z.enum(['none', 'auto']),
-      z.strictObject({ corralId: Identifier, flow: z.literal(true).optional() }),
-    ])
-    .optional(),
-});
-export type SessionEntryStart = z.infer<typeof SessionEntryStart>;
-
-export const SessionEntryAuto = AutoRoute.pick({
-  harness: true,
-  template: true,
-  source: true,
-  reason: true,
-  modelProfile: true,
-  fallback: true,
-})
-  // Older entries only saved the template and chosen level.
-  .partial({ reason: true, modelProfile: true })
-  .extend({
-    permissionMode: PermissionMode.optional(),
-    reasoning: RecordedAutoRouteLevel.optional(),
-    requestedReasoning: RecordedAutoReasoning.optional(),
-    reasoningSource: z.enum(['model', 'local', 'fallback']).optional(),
-  });
-export type SessionEntryAuto = z.infer<typeof SessionEntryAuto>;
+export const SessionEntryStart = WorkOptions;
+export type SessionEntryStart = WorkOptions;
 
 export interface SessionEntryChange {
   state: SessionEntryState;
   runId?: string | null;
   detail?: string | null;
   refusal?: CommandError | null;
-  auto?: SessionEntryAuto | null;
   dismissal?: SessionEntryDismissal | null;
 }
 
@@ -224,19 +156,12 @@ export interface WorkSession {
   queueSteeringOffers?: Record<string, QueueSteeringOffer>;
   sessionId: string;
   projectId: string;
-  /** The team follow-ups run with; null means auto mode. */
-  corralId: string | null;
-  /** The model and reasoning auto mode uses; null until chosen. */
-  auto: AutoModelChoice | null;
+  choice: ModelChoice | null;
   title: string;
   /** True only until the first request names a session explicitly created without a user title. */
   autoTitle?: boolean;
   objective: string;
-  /**
-   * The completion criteria every request admitted in this session runs with, one line each.
-   * Empty means the team's or the auto default, as without criteria. A meeting has none.
-   * Stores always return it; only sessions saved in a browser before criteria existed lack it.
-   */
+  /** Completion criteria pinned to each request on admission. */
   criteria?: string[];
   pinned: boolean;
   revision: number;
@@ -244,12 +169,8 @@ export interface WorkSession {
   updatedAt: string;
   archivedAt: string | null;
   triage?: SessionTriageView;
-  /** Whether the server starts the first queued request when the session's run ends. */
+  /** Start queued work when the whole preceding request has ended. */
   autoStart: boolean;
-  /**
-   * The advisor that watches the conversation's answering role in runs started from now on; null
-   * when off. Stores always return it; only sessions built by hand may lack it.
-   */
   advisor?: SessionAdvisor | null;
   parentSessionId?: string | null;
   delegationOrigin?: DelegationOrigin | null;
@@ -311,8 +232,7 @@ export interface SessionChange {
   objective?: string;
   /** replaces the session's completion criteria; [] clears them. */
   criteria?: string[];
-  corralId?: string | null;
-  auto?: AutoModelChoice | null;
+  choice?: ModelChoice | null;
   pinned?: boolean;
   archived?: boolean;
   autoStart?: boolean;
@@ -349,52 +269,12 @@ export interface NewSessionEntry {
   detail?: string | null;
   refusal?: CommandError | null;
   commandId?: string | null;
-  auto?: SessionEntryAuto | null;
   start?: SessionEntryStart;
   carriedFrom?: string;
   afterSetup?: true;
   resend?: SessionResend;
   pullRequest?: { number: number; headSha: string };
 }
-
-export interface CorralRecord {
-  corralId: string;
-  projectId: string;
-  name: string;
-  definition: CorralDefinition;
-  definitionRevision: number;
-  definitionHash: string;
-  updatedAt: string;
-}
-
-export interface CorralSummary {
-  corralId: string;
-  projectId: string;
-  name: string;
-  definitionRevision: number;
-  nodeCount: number;
-  updatedAt: string;
-}
-
-export const CorralCreateId = Identifier.regex(/^corral_.+/);
-
-export interface SaveRequest {
-  definition: CorralDefinition;
-  /** null creates a new Corral; otherwise the revision this edit started from. */
-  expectedDefinitionRevision: number | null;
-  /** Claim the draft's own id on its first save. Absent for imports, which get a new id. */
-  createId?: string;
-  /** Where a new Corral goes; the default project when absent. Ignored on edits. */
-  projectId?: string;
-}
-
-export type SaveResult =
-  | { ok: true; record: CorralRecord; changed: { definition: boolean } }
-  | {
-      ok: false;
-      error: 'revision_conflict' | 'not_found' | 'validation_error' | 'storage_unavailable';
-      message: string;
-    };
 
 export interface SessionTitle {
   sessionId: string;
@@ -404,22 +284,10 @@ export interface SessionTitle {
 }
 
 export interface CorralRepository {
-  list(): Promise<CorralSummary[]>;
-  get(corralId: string): Promise<CorralRecord | null>;
-  /**
-   * A saved revision as a runnable definition, as a run would read it; null when that revision
-   * was never saved or is not runnable yet.
-   */
-  getRevision(corralId: string, definitionRevision: number): Promise<CorralDefinition | null>;
-  save(request: SaveRequest): Promise<SaveResult>;
-  duplicate(corralId: string, name: string): Promise<SaveResult>;
-  remove(corralId: string): Promise<void>;
   /** The default project first, then the rest by name; archived ones included. */
   listProjects(): Promise<ProjectSummary[]>;
   createProject(input: { name: string; description?: string }): Promise<ProjectResult>;
   updateProject(projectId: string, change: ProjectChange): Promise<ProjectResult>;
-  /** Moves a Corral; runs already started stay in the project they started in. */
-  moveCorral(corralId: string, projectId: string): Promise<SaveResult>;
   /** Pinned first, then most recently active. */
   listSessions(projectId: string): Promise<WorkSession[]>;
   sessionInventory?(): Promise<SessionLocation[]>;
@@ -449,13 +317,22 @@ export interface NewSession {
   objective?: string;
   /** a work session's completion criteria; a meeting refuses any. */
   criteria?: string[];
-  corralId?: string | null;
+  choice?: ModelChoice | null;
   /** creates a meeting with these participants. */
   meeting?: MeetingConfig;
 }
 
 const CRITERIA_INVALID = `Completion criteria have up to ${SESSION_CRITERIA_MAX} lines of 1 to ${SESSION_CRITERION_MAX} characters.`;
 const MEETING_CRITERIA = 'A meeting has no completion criteria.';
+
+const SessionDefaults = z.object({
+  choice: ModelChoice.nullish(),
+});
+const invalidDefaults = {
+  ok: false,
+  error: 'invalid',
+  message: 'Invalid model selection.',
+} as const;
 
 export function planSessionCreate(
   input: NewSession,
@@ -479,16 +356,15 @@ export function planSessionCreate(
   const meeting = input.meeting === undefined ? undefined : MeetingConfig.safeParse(input.meeting);
   if (meeting && !meeting.success)
     return { ok: false, error: 'invalid', message: 'The meeting participants are not valid.' };
-  if (meeting && input.corralId)
-    return { ok: false, error: 'invalid', message: 'A meeting does not run a chosen team.' };
+  const defaults = SessionDefaults.safeParse(input);
+  if (!defaults.success) return invalidDefaults;
   return {
     ok: true,
     session: {
       reviewPrOrigin: null,
       sessionId: context.sessionId,
       projectId: input.projectId,
-      corralId: input.corralId ?? null,
-      auto: null,
+      choice: defaults.data.choice ?? null,
       title,
       autoTitle: input.autoTitle === true,
       objective,
@@ -503,23 +379,6 @@ export function planSessionCreate(
       entries: [],
       ...(meeting ? { meeting: { config: meeting.data, rounds: [], queued: null } } : {}),
     },
-  };
-}
-
-function currentEntryStart(start: SessionEntryStart): SessionEntryStart {
-  return { ...start, choice: currentAutoModelChoice(start.choice) };
-}
-
-export function restoreSessionChoices(session: WorkSession): StoredWorkSession {
-  return {
-    ...session,
-    reviewPrOrigin: session.reviewPrOrigin ?? null,
-    auto: session.auto ? currentAutoModelChoice(session.auto) : null,
-    entries: session.entries.map((entry) =>
-      entry.start && (entry.state === 'queued' || entry.state === 'undelivered')
-        ? { ...entry, start: currentEntryStart(entry.start) }
-        : entry,
-    ),
   };
 }
 
@@ -545,16 +404,13 @@ export function planSessionUpdate(
     !SessionAdvisor.safeParse(change.advisor).success
   )
     return { ok: false, error: 'invalid', message: 'The advisor names one model profile.' };
-  const auto = change.auto ? AutoModelChoice.safeParse(change.auto) : null;
-  if (auto && !auto.success)
-    return { ok: false, error: 'invalid', message: 'The auto model choice is not valid.' };
+  const defaults = SessionDefaults.safeParse(change);
+  if (!defaults.success) return invalidDefaults;
   if (
     change.meeting !== undefined &&
     (!current.meeting || !MeetingState.safeParse(change.meeting).success)
   )
     return { ok: false, error: 'invalid', message: 'Only a meeting keeps a valid meeting state.' };
-  if (current.meeting && change.corralId)
-    return { ok: false, error: 'invalid', message: 'A meeting does not run a chosen team.' };
   const criteria =
     change.criteria === undefined ? undefined : SessionCriteria.safeParse(change.criteria);
   if (criteria && !criteria.success)
@@ -580,8 +436,7 @@ export function planSessionUpdate(
       ...(title !== undefined ? { title, autoTitle: false } : {}),
       ...(change.objective !== undefined ? { objective: change.objective.trim() } : {}),
       ...(criteria ? { criteria: criteria.data } : {}),
-      ...(change.corralId !== undefined ? { corralId: change.corralId } : {}),
-      ...(change.auto !== undefined ? { auto: auto?.data ?? null } : {}),
+      ...(change.choice !== undefined ? { choice: defaults.data.choice ?? null } : {}),
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
       ...(change.pinned && current.triage?.settled
         ? {
@@ -634,7 +489,7 @@ export function planSessionEntry(
     return {
       ok: false,
       error: 'invalid',
-      message: 'work style requires a next request and a pinned revision',
+      message: 'harness selection requires a next request and a pinned revision',
     };
   if (
     entry.permissionMode !== undefined &&
@@ -683,13 +538,6 @@ export function planSessionEntry(
     }).success
   )
     return { ok: false, error: 'invalid', message: 'invalid request scope' };
-  // Ultra was removed; a request naming it is refused, not run without it.
-  if ('qualityPreset' in entry || 'ultra' in entry)
-    return {
-      ok: false,
-      error: 'invalid',
-      message: 'Ultra was removed; a request cannot choose it',
-    };
   if (entry.refusal != null && !CommandError.safeParse(entry.refusal).success)
     return { ok: false, error: 'invalid', message: 'invalid refusal diagnostics' };
   const start = entry.start === undefined ? undefined : SessionEntryStart.safeParse(entry.start);
@@ -761,7 +609,7 @@ export function planSessionEntry(
           taskScope: value.taskScope ?? null,
           verificationScope: value.verificationScope ?? null,
           meetingHandoff: value.meetingHandoff ?? null,
-          start: value.start ? currentEntryStart(value.start) : null,
+          start: value.start ?? null,
           carriedFrom: value.carriedFrom ?? null,
           afterSetup: value.afterSetup ?? null,
           resend: value.resend ?? null,
@@ -816,7 +664,6 @@ export function planSessionEntry(
           ...(entry.meetingHandoff
             ? { meetingHandoff: MeetingHandoffOrigin.parse(entry.meetingHandoff) }
             : {}),
-          ...(entry.auto ? { auto: entry.auto } : {}),
           ...(start?.success ? { start: start.data } : {}),
           ...(entry.carriedFrom ? { carriedFrom: entry.carriedFrom } : {}),
           ...(entry.afterSetup ? { afterSetup: true as const } : {}),
@@ -857,10 +704,8 @@ export function planSessionEntry(
 }
 
 export function queuedEntriesInStartOrder(session: WorkSession): SessionEntry[] {
-  const all = session.entries.filter((entry) => entry.state === 'queued');
-  const queued = all.filter((entry) => !entry.goalContinuation);
+  const queued = session.entries.filter((entry) => entry.state === 'queued');
   return [
-    ...all.filter((entry) => entry.goalContinuation),
     ...queued.filter((entry) => entry.resend),
     ...queued.filter((entry) => !entry.resend && entry.carriedFrom),
     ...queued.filter((entry) => !entry.resend && !entry.carriedFrom && entry.afterSetup),
@@ -940,7 +785,7 @@ function queueSteeringIneligible(entry: SessionEntry) {
   if (entry.images?.length) return 'images_not_supported';
   if (entry.references?.length) return 'references_not_supported';
   if (
-    entry.goalContinuation ||
+    entry.start?.goal ||
     entry.taskScope ||
     entry.verificationScope ||
     entry.start?.taskScope ||
@@ -993,7 +838,7 @@ export function planSessionEntryUpdate(
       change.runId
     )
   ) {
-    const same = (['state', 'runId', 'detail', 'refusal', 'auto', 'dismissal'] as const).every(
+    const same = (['state', 'runId', 'detail', 'refusal', 'dismissal'] as const).every(
       (key) =>
         change[key] === undefined ||
         canonicalJson(change[key] ?? null) === canonicalJson(entry[key] ?? null),
@@ -1029,7 +874,6 @@ function changedEntry(
     ...(change.refusal !== undefined
       ? { refusal: change.refusal ? CommandError.parse(change.refusal) : null }
       : {}),
-    ...(change.auto !== undefined ? { auto: change.auto } : {}),
     ...(kept ? { dismissal: kept } : {}),
   };
 }
@@ -1137,32 +981,15 @@ export function planProjectUpdate(
   };
 }
 
-/** Corrals are made in, and moved to, existing projects that are not archived. */
 export function projectRefusal(
   project: ProjectSummary | null | undefined,
   projectId: string,
-): SaveResult | null {
+): { ok: false; error: 'not_found'; message: string } | null {
   if (project && !project.archivedAt) return null;
   return {
     ok: false,
     error: 'not_found',
     message: project ? `Project ${projectId} is archived.` : `Project ${projectId} does not exist.`,
-  };
-}
-
-/** The same Corral in another project; revisions do not change. */
-export function planMove(
-  current: CorralRecord | null,
-  corralId: string,
-  projectId: string,
-  now: string,
-): SaveResult {
-  if (!current)
-    return { ok: false, error: 'not_found', message: `Corral ${corralId} does not exist.` };
-  return {
-    ok: true,
-    record: { ...current, projectId, updatedAt: now },
-    changed: { definition: false },
   };
 }
 
@@ -1186,185 +1013,9 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
-const PREFIX = 'corral:v1:';
-const INDEX_KEY = `${PREFIX}index`;
+const PREFIX = 'corral:chat:';
 const PROJECTS_KEY = `${PREFIX}projects`;
 const SESSIONS_KEY = `${PREFIX}sessions`;
-const recordKey = (corralId: string) => `${PREFIX}corral:${corralId}`;
-// Every saved definition revision stays readable: reference Teams and runs name one.
-const revisionKey = (corralId: string, revision: number) =>
-  `${PREFIX}definition:${corralId}:${revision}`;
-
-const StoredRecord = z.strictObject({
-  corralId: z.string().min(1),
-  // Records saved before projects have none: they belong to the default project.
-  projectId: z.string().min(1).default(DEFAULT_PROJECT_ID),
-  name: z.string(),
-  definition: CorralDefinitionDraft,
-  definitionRevision: z.int().min(1),
-  definitionHash: z.string(),
-  updatedAt: z.string(),
-});
-
-const StoredCorralLimits = CorralDefinition.shape.limits
-  .extend({
-    maxModelCalls: z.unknown().optional(),
-    maxOutputTokens: z.unknown().optional(),
-    maxOutputTokensPerCall: z.unknown().optional(),
-    modelTimeoutMs: z.unknown().optional(),
-    runDeadlineMs: z.unknown().optional(),
-  })
-  .transform(
-    ({
-      maxModelCalls: _maxModelCalls,
-      maxOutputTokens: _maxOutputTokens,
-      maxOutputTokensPerCall: _maxOutputTokensPerCall,
-      modelTimeoutMs: _modelTimeoutMs,
-      runDeadlineMs: _runDeadlineMs,
-      ...limits
-    }) => limits,
-  );
-export const StoredCorralDefinitionDraft = CorralDefinitionDraft.extend({
-  limits: StoredCorralLimits,
-});
-export const StoredCorralDefinition = CorralDefinition.extend({ limits: StoredCorralLimits });
-const LegacyStoredRecord = StoredRecord.extend({ definition: StoredCorralDefinitionDraft });
-const LegacyBrowserRecord = LegacyStoredRecord.extend({
-  layout: z.unknown().optional(),
-  layoutRevision: z.unknown().optional(),
-}).transform(({ layout: _layout, layoutRevision: _layoutRevision, ...record }) => record);
-
-/** Validates a stored record; storage adapters call it so bad rows fail loudly. */
-export function parseCorralRecord(
-  value: unknown,
-  corralId: string,
-  storage: 'sqlite' | 'browser' = 'sqlite',
-): CorralRecord {
-  const parsed = StoredRecord.safeParse(value);
-  if (parsed.success) return parsed.data;
-  const legacySchema = storage === 'browser' ? LegacyBrowserRecord : LegacyStoredRecord;
-  const legacy = legacySchema.safeParse(value);
-  if (!legacy.success) throw new Error(`Saved Corral ${corralId} cannot be read.`);
-  return { ...legacy.data, definitionHash: definitionHash(legacy.data.definition) };
-}
-
-/**
- * The revision rules every repository applies: what a save produces from the
- * current record, or why it is refused. Pure, so every storage adapter means the same thing.
- */
-export function planSave(
-  current: CorralRecord | null,
-  request: SaveRequest,
-  context: {
-    now: string;
-    newCorralId: () => string;
-    firstDefinitionHash: (corralId: string) => string | null;
-  },
-): SaveResult {
-  const { createId, definition, expectedDefinitionRevision } = request;
-  if (
-    createId !== undefined &&
-    (expectedDefinitionRevision !== null ||
-      !CorralCreateId.safeParse(createId).success ||
-      createId !== definition.id)
-  ) {
-    return {
-      ok: false,
-      error: 'validation_error',
-      message: 'createId must match the draft’s Corral ID and is only valid on the first save.',
-    };
-  }
-  if (expectedDefinitionRevision === null) {
-    const projectId = request.projectId ?? DEFAULT_PROJECT_ID;
-    if (createId === undefined || !current) {
-      return planCreate(definition, createId ?? context.newCorralId(), context.now, projectId);
-    }
-    if (current.projectId === projectId) {
-      const firstHash =
-        current.definitionRevision === 1
-          ? current.definitionHash
-          : context.firstDefinitionHash(createId);
-      if (firstHash === null) {
-        return {
-          ok: false,
-          error: 'storage_unavailable',
-          message: 'The first saved Corral revision cannot be read.',
-        };
-      }
-      if (firstHash === definitionHash(definition)) {
-        return { ok: true, record: current, changed: { definition: false } };
-      }
-    }
-    return {
-      ok: false,
-      error: 'revision_conflict',
-      message: 'This Corral ID already belongs to a different first save.',
-    };
-  }
-  if (!current)
-    return {
-      ok: false,
-      error: 'not_found',
-      message: `Corral ${request.definition.id} does not exist.`,
-    };
-  if (current.definitionRevision !== request.expectedDefinitionRevision) {
-    return {
-      ok: false,
-      error: 'revision_conflict',
-      message: `This Corral was saved elsewhere (revision ${current.definitionRevision}). Reload before saving.`,
-    };
-  }
-  const hash = definitionHash(request.definition);
-  if (hash === current.definitionHash) {
-    return { ok: true, record: current, changed: { definition: false } };
-  }
-  const record: CorralRecord = {
-    ...current,
-    name: request.definition.name,
-    definition: request.definition,
-    definitionRevision: current.definitionRevision + 1,
-    definitionHash: hash,
-    updatedAt: context.now,
-  };
-  return { ok: true, record, changed: { definition: true } };
-}
-
-/** A copy under a new id, starting again at revision 1. */
-export function planDuplicate(
-  source: CorralRecord | null,
-  corralId: string,
-  name: string,
-  context: { now: string; newCorralId: () => string },
-): SaveResult {
-  if (!source)
-    return { ok: false, error: 'not_found', message: `Corral ${corralId} does not exist.` };
-  return planCreate(
-    { ...source.definition, name },
-    context.newCorralId(),
-    context.now,
-    source.projectId,
-  );
-}
-
-function planCreate(
-  definition: CorralDefinition,
-  corralId: string,
-  now: string,
-  projectId: string,
-): SaveResult {
-  const owned = { ...definition, id: corralId };
-  const record: CorralRecord = {
-    corralId,
-    projectId,
-    name: owned.name,
-    definition: owned,
-    definitionRevision: 1,
-    definitionHash: definitionHash(owned),
-    updatedAt: now,
-  };
-  return { ok: true, record, changed: { definition: true } };
-}
-
 const StoredProject = z.strictObject({
   pinnedAt: z.string().nullable().optional(),
   projectId: z.string().min(1),
@@ -1384,7 +1035,6 @@ export function createKeyValueCorralRepository(
   store: KeyValueStore,
   options: {
     clock: Clock;
-    newCorralId: () => string;
     newProjectId?: () => string;
     newSessionId?: () => string;
   },
@@ -1395,15 +1045,7 @@ export function createKeyValueCorralRepository(
     if (raw === null) return [];
     const parsed = safeJson(raw);
     if (!Array.isArray(parsed)) throw new Error('The saved session list cannot be read.');
-    // Sessions saved before auto mode have no choice yet.
-    // Sessions saved before autoStart start their queue, as new ones do.
-    return (parsed as WorkSession[]).map((x) =>
-      restoreSessionChoices({
-        ...x,
-        autoStart: x.autoStart ?? true,
-        advisor: x.advisor ?? null,
-      }),
-    );
+    return parsed as WorkSession[];
   };
   const findSession = (sessionId: string) =>
     readSessions().find((x) => x.sessionId === sessionId) ?? null;
@@ -1446,108 +1088,7 @@ export function createKeyValueCorralRepository(
   };
   const findProject = (projectId: string) =>
     readProjects().find((p) => p.projectId === projectId) ?? null;
-  const readIndex = (): string[] => {
-    const raw = store.getItem(INDEX_KEY);
-    if (!raw) return [];
-    const parsed = z.array(z.string()).safeParse(safeJson(raw));
-    if (!parsed.success) throw new Error('The saved Corral list cannot be read.');
-    return parsed.data;
-  };
-  const read = (corralId: string): CorralRecord | null => {
-    const raw = store.getItem(recordKey(corralId));
-    return raw === null ? null : parseCorralRecord(safeJson(raw), corralId, 'browser');
-  };
-  const firstDefinitionHash = (corralId: string): string | null => {
-    const raw = store.getItem(revisionKey(corralId, 1));
-    if (raw === null) return null;
-    const draft = StoredCorralDefinitionDraft.safeParse(safeJson(raw));
-    return draft.success ? definitionHash(draft.data) : null;
-  };
-  const write = (record: CorralRecord, previous: CorralRecord | null = null): SaveResult | null => {
-    try {
-      if (previous) {
-        const key = revisionKey(previous.corralId, previous.definitionRevision);
-        if (store.getItem(key) === null) store.setItem(key, JSON.stringify(previous.definition));
-      }
-      store.setItem(
-        revisionKey(record.corralId, record.definitionRevision),
-        JSON.stringify(record.definition),
-      );
-      const index = readIndex();
-      if (!index.includes(record.corralId))
-        store.setItem(INDEX_KEY, JSON.stringify([...index, record.corralId]));
-      // Publish the record last: a retry must not see success before history and list exist.
-      store.setItem(recordKey(record.corralId), JSON.stringify(record));
-      return null;
-    } catch (error) {
-      return {
-        ok: false,
-        error: 'storage_unavailable',
-        message: `Could not save: ${String(error)}`,
-      };
-    }
-  };
-
-  const context = () => ({
-    now: options.clock.nowIso(),
-    newCorralId: options.newCorralId,
-    firstDefinitionHash,
-  });
-  const persist = (result: SaveResult, previous: CorralRecord | null = null): SaveResult =>
-    result.ok && result.changed.definition ? (write(result.record, previous) ?? result) : result;
-
   return {
-    async list() {
-      return readIndex()
-        .map(read)
-        .filter((r): r is CorralRecord => r !== null)
-        .map((r) => ({
-          corralId: r.corralId,
-          projectId: r.projectId,
-          name: r.name,
-          definitionRevision: r.definitionRevision,
-          nodeCount: r.definition.nodes.length,
-          updatedAt: r.updatedAt,
-        }))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name));
-    },
-
-    async get(corralId) {
-      return read(corralId);
-    },
-
-    async getRevision(corralId, definitionRevision) {
-      const current = read(corralId);
-      if (current && definitionRevision > current.definitionRevision) return null;
-      const raw = store.getItem(revisionKey(corralId, definitionRevision));
-      if (raw !== null) return StoredCorralDefinition.safeParse(safeJson(raw)).data ?? null;
-      return current?.definitionRevision === definitionRevision
-        ? (CorralDefinition.safeParse(current.definition).data ?? null)
-        : null;
-    },
-
-    async save(request) {
-      if (request.expectedDefinitionRevision === null) {
-        const projectId = request.projectId ?? DEFAULT_PROJECT_ID;
-        const refused = projectRefusal(findProject(projectId), projectId);
-        if (refused) return refused;
-      }
-      const current =
-        request.expectedDefinitionRevision === null && request.createId === undefined
-          ? null
-          : read(request.definition.id);
-      return persist(planSave(current, request, context()), current);
-    },
-
-    async duplicate(corralId, name) {
-      return persist(planDuplicate(read(corralId), corralId, name, context()));
-    },
-
-    async remove(corralId) {
-      store.removeItem(recordKey(corralId));
-      store.setItem(INDEX_KEY, JSON.stringify(readIndex().filter((id) => id !== corralId)));
-    },
-
     async listProjects() {
       return sortProjects(readProjects());
     },
@@ -1586,8 +1127,7 @@ export function createKeyValueCorralRepository(
 
     async createSession(input) {
       const refused = projectRefusal(findProject(input.projectId), input.projectId);
-      if (refused && !refused.ok)
-        return { ok: false, error: 'not_found', message: refused.message };
+      if (refused) return refused;
       return writeSession(
         planSessionCreate(input, { now: options.clock.nowIso(), sessionId: newSessionId() }),
       );
@@ -1621,13 +1161,6 @@ export function createKeyValueCorralRepository(
           options.clock.nowIso(),
         ),
       );
-    },
-
-    async moveCorral(corralId, projectId) {
-      const refused = projectRefusal(findProject(projectId), projectId);
-      if (refused) return refused;
-      const moved = planMove(read(corralId), corralId, projectId, options.clock.nowIso());
-      return moved.ok ? (write(moved.record) ?? moved) : moved;
     },
   };
 }

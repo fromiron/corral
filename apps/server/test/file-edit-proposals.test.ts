@@ -26,7 +26,7 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
   git('commit', '-qm', 'base');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
+    "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default','t','',0,1,'x','x','[]')",
   ).run();
   const clock = new FakeClock();
   const make = () =>
@@ -81,6 +81,9 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
 
 it('previews immutable bytes, applies a shared batch once and explicitly previews its inverse', async () => {
   const s = await setup();
+  for (let i = 0; i < 16; i++) writeFileSync(join(s.path, `skip-${i}.ts`), 'const old = 1;\n');
+  const prefix = '// unchanged\r\n'.repeat(500);
+  writeFileSync(join(s.path, 'b.ts'), `${prefix}export const value = Old;\n`);
   const before = readFileSync(join(s.path, 'a.ts'), 'utf8');
   const now = s.clock.nowIso.bind(s.clock);
   vi.spyOn(s.clock, 'nowIso').mockImplementation(() => {
@@ -111,6 +114,8 @@ it('previews immutable bytes, applies a shared batch once and explicitly preview
   expect(applied.result.outcomes.map((file) => file.state)).toEqual(['applied', 'applied']);
   expect(await s.service.applyFileEdits('s1', proposal.proposalId, input)).toEqual(applied);
   expect(readFileSync(join(s.path, 'a.ts'), 'utf8')).toBe('\ufeffconst $&New = "😀";\r\n');
+  expect(readFileSync(join(s.path, 'b.ts'), 'utf8')).toBe(`${prefix}export const value = $&New;\n`);
+  expect(readFileSync(join(s.path, 'skip-0.ts'), 'utf8')).toBe('const old = 1;\n');
   const inverse = await s.service.inverseFileEdits('s1', proposal.proposalId, {
     ...input,
     requestId: 'inverse_1',
@@ -123,6 +128,7 @@ it('previews immutable bytes, applies a shared batch once and explicitly preview
     }),
   ).toMatchObject({ state: 'succeeded' });
   expect(readFileSync(join(s.path, 'a.ts'), 'utf8')).toBe(before);
+  expect(readFileSync(join(s.path, 'b.ts'), 'utf8')).toBe(`${prefix}export const value = Old;\n`);
   expect(readFileSync(join(s.original, 'a.ts'), 'utf8')).toBe(before);
 });
 

@@ -13,7 +13,6 @@ import {
   systemClock,
   userConfigDir,
 } from '@corral/server';
-import { linearCorral } from '@corral/testkit';
 import { builtinModels, getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { candidateHash } from '../../tools/release/candidate.ts';
@@ -118,15 +117,11 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
           agents: smoke.agents,
         }),
       );
-      const definition = linearCorral(['writer'], 'live-smoke');
-      definition.input.brief = 'Reply with one short sentence naming a primary colour.';
-      const writer = definition.roles[0]!;
-      writer.modelProfile = profile;
-      writer.answer = 'final_reply';
       const { runId, receipt } = await transport.startRun({
         schemaVersion: '0.1',
         commandId: `cmd_live_${profile}`,
-        definition,
+        choice: { modelProfile: profile },
+        brief: 'Reply with one short sentence naming a primary colour.',
         mode: 'live',
       });
       if (!runId) throw new Error(JSON.stringify(receipt.error));
@@ -191,17 +186,11 @@ describe.skipIf(!enabled)('OpenAI sign-in live smoke', () => {
       agents: smoke.agents,
     });
     const transport = new InProcessTransport(coordinator);
-    const definition = linearCorral(['writer'], 'live-abort');
-    definition.input.brief =
-      'Count slowly from one to two hundred, one number per line. Respond as plain text.';
-    definition.roles[0]!.modelProfile = 'model-a';
-    definition.roles[0]!.answer = 'final_reply';
-    definition.roles[0]!.allowedWorkTools = [];
-    definition.roles[0]!.allowedCollaborationTools = [];
     const started = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'live_abort_start',
-      definition,
+      choice: { modelProfile: 'model-a' },
+      brief: 'Count slowly from one to two hundred, one number per line. Respond as plain text.',
       mode: 'live',
     });
     if (!started.runId) throw new Error('Abort fixture could not start');

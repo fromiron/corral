@@ -8,7 +8,7 @@ import {
 import { expect, it, vi } from 'vitest';
 import { memoryChannelPair } from '../src/channel.ts';
 import { modelBridgeChannel, workerModelBridge } from '../src/model-bridge.ts';
-import { LEGACY_PROTOCOL_VERSION } from '../src/protocol.ts';
+import { CORE_PROTOCOL_VERSION } from '../src/protocol.ts';
 
 it('the host keeps credentials and permit limits, refuses changed payloads and replayed calls', async () => {
   const { host, worker } = memoryChannelPair();
@@ -44,7 +44,7 @@ it('the host keeps credentials and permit limits, refuses changed payloads and r
   bridge.port.onFrame((frame) => received.push(frame));
   const permit = {
     type: 'permit',
-    protocolVersion: LEGACY_PROTOCOL_VERSION,
+    protocolVersion: CORE_PROTOCOL_VERSION,
     executionId: 'exec_1',
     requestId: 'req_1',
     modelCallId: 'mc_1',
@@ -203,7 +203,7 @@ it('ignores a late onResponse after per-stream cancel so the next permit still r
   const bridge = workerModelBridge(worker);
   const permit = {
     type: 'permit',
-    protocolVersion: LEGACY_PROTOCOL_VERSION,
+    protocolVersion: CORE_PROTOCOL_VERSION,
     executionId: 'exec_1',
     requestId: 'req_1',
     modelCallId: 'mc_1',
@@ -274,7 +274,7 @@ it('forwards the real HTTP status from a fenced fetch response to the worker onc
     const statuses: number[] = [];
     channel.send({
       type: 'permit',
-      protocolVersion: LEGACY_PROTOCOL_VERSION,
+      protocolVersion: CORE_PROTOCOL_VERSION,
       executionId: 'exec_1',
       requestId: 'req_1',
       modelCallId: 'mc_1',

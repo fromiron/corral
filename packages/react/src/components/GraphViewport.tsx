@@ -8,10 +8,10 @@ import {
   useState,
 } from 'react';
 import { Maximize2, Minus, Plus } from '../icons.ts';
+import { useShape } from '../lib/shape-context.tsx';
 import { Button } from './index.ts';
 
-// The pan and zoom stage shared by the run canvas and the team editor: wheel zooms at the
-// pointer, dragging the empty stage pans, and the view fits its content once it has a size.
+// The initial view fits the canvas. Wheel zoom follows the pointer, dragging empty space pans.
 
 export interface Viewport {
   x: number;
@@ -26,7 +26,7 @@ export interface Bounds {
   maxY: number;
 }
 
-export const ZOOM = { min: 0.2, max: 2, step: 1.2 } as const;
+export const ZOOM = { min: 0.1, max: 2, step: 1.2 } as const;
 
 /** How a fit frames the content: the margin around it and the largest zoom it may choose. */
 export interface FitRule {
@@ -56,9 +56,17 @@ export function fitBounds(
   };
 }
 
+export function outsideViewport(bounds: Bounds, view: Viewport, width: number, height: number) {
+  return (
+    bounds.minX * view.k + view.x < 0 ||
+    bounds.minY * view.k + view.y < 0 ||
+    bounds.maxX * view.k + view.x > width ||
+    bounds.maxY * view.k + view.y > height
+  );
+}
+
 export interface GraphViewportOptions {
-  /** The content to fit, read when fitting. */
-  bounds: () => Bounds | null;
+  bounds: Bounds | null;
   /** False while the content is not ready to be fitted. */
   ready: boolean;
   /** Called when the view starts to move by wheel, drag or button. */
@@ -69,13 +77,6 @@ export interface GraphViewportOptions {
   canPan?: (event: ReactPointerEvent<HTMLDivElement>) => boolean;
   /** How a fit frames the content. Omitted, a 48px margin and never past 100%. */
   fitRule?: FitRule;
-  /**
-   * Fit when first shown and on request only. Until the person first works with the stage (a
-   * press, a key, the wheel or a zoom button), the first display follows the page as it settles;
-   * after that the view stays exactly where the person left it, whatever the pane's size.
-   * Omitted, the view refits with the pane until the person moves it.
-   */
-  fitOnce?: boolean;
   /**
    * Called with the view each fit the stage makes on its own chooses, and the zoom that would fit
    * the content's width alone (what a narrow pane allows); a requested fit is not reported.
@@ -96,24 +97,30 @@ export function useGraphViewport({
   onTap,
   canPan,
   fitRule = DEFAULT_FIT,
-  fitOnce = false,
   onAutoFit,
   wheelZoom = 'always',
 }: GraphViewportOptions) {
   const pane = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<Viewport | null>(null);
-  const read = useRef({ bounds, onMove, onTap, canPan, fitRule, onAutoFit, wheelZoom });
-  read.current = { bounds, onMove, onTap, canPan, fitRule, onAutoFit, wheelZoom };
-
-  // Until the person moves the view, it follows the pane: a panel opening beside it refits.
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const read = useRef({
+    bounds,
+    onMove,
+    onTap,
+    canPan,
+    fitRule,
+    onAutoFit,
+    wheelZoom,
+    viewport,
+    size,
+  });
+  read.current = { bounds, onMove, onTap, canPan, fitRule, onAutoFit, wheelZoom, viewport, size };
   const moved = useRef(false);
-  // With `fitOnce`: whether the person has worked with the stage, which ends the first display.
-  const engaged = useRef(false);
   const place = useCallback((automatic: boolean) => {
     const element = pane.current;
     if (!element) return;
     moved.current = false;
-    const content = read.current.bounds();
+    const content = read.current.bounds;
     const next = fitBounds(
       content,
       element.clientWidth,
@@ -129,31 +136,38 @@ export function useGraphViewport({
   }, []);
   /** A fit the person asked for. */
   const fit = useCallback(() => {
-    engaged.current = true;
     place(false);
   }, [place]);
+  const extent = bounds && [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].join(',');
   useLayoutEffect(() => {
+    if (!extent) return;
     const element = pane.current;
     if (!ready || !element) return;
     const measure = () => {
-      if (element.clientWidth <= 0 || element.clientHeight <= 0) return;
-      if (fitOnce ? !engaged.current : !moved.current) place(true);
+      const { clientWidth: width, clientHeight: height } = element;
+      if (width <= 0 || height <= 0) return;
+      const { size, viewport, bounds } = read.current;
+      const resized = size.width !== width || size.height !== height;
+      if (resized) setSize({ width, height });
+      if (
+        !moved.current &&
+        (resized || !viewport || (bounds && outsideViewport(bounds, viewport, width, height)))
+      )
+        place(true);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ready, place, fitOnce]);
+  }, [ready, place, extent]);
   const moveTo = useCallback((next: SetStateAction<Viewport | null>) => {
     moved.current = true;
-    engaged.current = true;
     setViewport(next);
   }, []);
 
   const zoomAt = useCallback((factor: number, at?: { x: number; y: number }) => {
     read.current.onMove?.();
     moved.current = true;
-    engaged.current = true;
     setViewport((current) => {
       if (!current) return current;
       const element = pane.current;
@@ -188,14 +202,11 @@ export function useGraphViewport({
   /** Moves the view by a screen distance, as the arrow keys and a drag do. */
   const panBy = useCallback((dx: number, dy: number) => {
     moved.current = true;
-    engaged.current = true;
     setViewport((value) => (value ? { ...value, x: value.x + dx, y: value.y + dy } : value));
   }, []);
 
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // Any press on the stage, an agent's included, ends the first display.
-    engaged.current = true;
     if (event.button !== 0 || (event.target as Element).closest('button')) return;
     if (read.current.canPan && !read.current.canPan(event)) return;
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
@@ -224,6 +235,7 @@ export function useGraphViewport({
   return {
     pane,
     viewport,
+    size,
     /** Moves the view on the caller's behalf; it stops following the pane's size. */
     setViewport: moveTo,
     fit,
@@ -234,9 +246,6 @@ export function useGraphViewport({
       onPointerMove,
       onPointerUp,
       onPointerCancel: onPointerUp,
-      onKeyDown: () => {
-        engaged.current = true;
-      },
     },
   };
 }
@@ -246,17 +255,19 @@ export function ZoomControls({
   labels,
   onZoom,
   onFit,
-  className = 'absolute bottom-3 left-3 flex flex-col gap-1',
+  className = 'absolute bottom-4 left-4 flex flex-col border border-border bg-card p-0.5',
 }: {
   labels: { zoomIn: string; zoomOut: string; fit: string };
   onZoom: (factor: number) => void;
   onFit: () => void;
   className?: string;
 }) {
+  const shape = useShape();
   return (
-    <div className={className}>
+    <div className={`${shape.bg} ${className}`}>
       <Button
-        variant="secondary"
+        variant="ghost"
+        className="text-foreground"
         size="icon-compact"
         aria-label={labels.zoomIn}
         onClick={() => onZoom(ZOOM.step)}
@@ -264,14 +275,21 @@ export function ZoomControls({
         <Plus />
       </Button>
       <Button
-        variant="secondary"
+        variant="ghost"
+        className="text-foreground"
         size="icon-compact"
         aria-label={labels.zoomOut}
         onClick={() => onZoom(1 / ZOOM.step)}
       >
         <Minus />
       </Button>
-      <Button variant="secondary" size="icon-compact" aria-label={labels.fit} onClick={onFit}>
+      <Button
+        variant="ghost"
+        className="text-foreground"
+        size="icon-compact"
+        aria-label={labels.fit}
+        onClick={onFit}
+      >
         <Maximize2 />
       </Button>
     </div>

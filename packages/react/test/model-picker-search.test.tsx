@@ -1,4 +1,4 @@
-import type { AutoModelChoice, ExternalAgentView } from '@corral/contracts';
+import type { ExternalAgentView, ModelChoice } from '@corral/contracts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -293,7 +293,7 @@ describe('composer picker groups', () => {
         },
       };
       function Menu() {
-        const [choice, setChoice] = useState<AutoModelChoice>({ modelProfile: 'model-a' });
+        const [choice, setChoice] = useState<ModelChoice>({ modelProfile: 'model-a' });
         return (
           <AutoModelMenu
             profiles={profiles.slice(0, 1)}
@@ -325,24 +325,31 @@ describe('composer picker groups', () => {
       expect(runner).toHaveAccessibleDescription(boundary);
       expect(runner).toHaveTextContent(words.ExternalAgents.observed.runnable.ready);
       await user.keyboard('{End}');
+      expect(panel).not.toHaveTextContent(boundary);
+      await user.click(
+        within(panel).getByRole('button', {
+          name: locale === 'ko' ? '실행 범위' : 'Execution scope',
+        }),
+      );
       expect(panel).toHaveTextContent(boundary);
       expect(panel).toHaveTextContent(
         locale === 'ko' ? /내부 모델 요청.*전체 맥락/ : /internal model requests.*full context/i,
       );
-      expect(panel).toHaveTextContent('ACP v2');
+      expect(panel).not.toHaveTextContent('ACP v2');
       expect(panel).toHaveTextContent(words.ExternalAgents.observed.auth.required);
       expect(within(panel).getByRole('group', { name: /Pi/ })).toHaveTextContent('GPT-6 Luna');
       expect(within(panel).getByRole('group', { name: /ACP/ })).not.toHaveAccessibleName(
         /Agent-reported|에이전트 보고/,
       );
+      await user.click(field);
       await user.keyboard('{Enter}');
-      const trigger = screen.getByRole('button', { name: /Fixture/ });
+      const trigger = screen.getByRole('button', { name: /^(Model|모델): .*Fixture/ });
       expect(trigger).toHaveAccessibleDescription(boundary);
       expect(trigger).toHaveTextContent('ACP');
-      expect(screen.queryByRole('combobox', { name: words.Reasoning.label })).toBeNull();
+      expect(screen.queryByRole('radiogroup', { name: words.Reasoning.label })).toBeNull();
       await user.keyboard('{Home}{Enter}');
       expect(trigger).not.toHaveAccessibleDescription(boundary);
-      expect(screen.getByRole('combobox', { name: words.Reasoning.label })).toBeInTheDocument();
+      expect(screen.getByRole('radiogroup', { name: words.Reasoning.label })).toBeInTheDocument();
       expect(panel).not.toHaveTextContent(boundary);
     },
   );
@@ -396,10 +403,17 @@ describe('composer picker groups', () => {
       </IntlProvider>,
     );
     const panel = await screen.findByRole('dialog');
-    expect(panel).toHaveTextContent('Agent Alpha · Detected protocol · ACP v2');
+    expect(panel).not.toHaveTextContent('Detected protocol');
+    expect(within(panel).getByRole('option', { name: /Agent Alpha/ })).toHaveAccessibleDescription(
+      /no Corral sandbox/i,
+    );
     const beta = within(panel).getByRole('option', { name: /Agent Beta/ });
     await user.pointer({ target: beta });
-    expect(panel).toHaveTextContent('Agent Beta · Detected protocol · ACP v1');
+    expect(beta).toHaveAccessibleDescription(/no Corral sandbox/i);
+    expect(panel).not.toHaveTextContent('Detected protocol');
+    expect(
+      within(panel).getByRole('button', { name: 'Execution scope' }),
+    ).toHaveAccessibleDescription(/Agent Beta/);
   });
 
   it('lists named profiles first, then one group per provider in alphabetical order', async () => {

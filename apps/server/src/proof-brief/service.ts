@@ -102,15 +102,18 @@ export class ProofBriefService {
   private review(sessionId: string) {
     const { db, store } = this.deps;
     const latest = db
-      .prepare('SELECT id FROM runs WHERE session_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1')
+      .prepare(
+        `SELECT id FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1 ORDER BY started_at DESC,rowid DESC LIMIT 1`,
+      )
       .get(sessionId) as { id: string } | undefined;
     const run = latest ? store.getRun(latest.id) : null;
     const inputs = run
       ? reviewInputs(
           run.projection,
-          run.snapshot.definition,
+          run.snapshot.input,
           run.snapshot.criteriaVersionId,
           (id) => store.getArtifactText(run.runId, id),
+          store.getWorkRequest(run.snapshot.requestId),
         )
       : { lines: [], findings: [], verdict: null, itemMap: [] };
     return { run, inputs };
@@ -275,12 +278,7 @@ export class ProofBriefService {
       latestVerdict: criteria.latestVerdict,
       overallProvenance: provenance,
       criteriaMatrix: criteria,
-      criteriaSource: meetingCriteriaSource(
-        db,
-        sessionId,
-        run?.projection.meetingHandoff,
-        criteria.rows,
-      ),
+      criteriaSource: meetingCriteriaSource(db, run?.projection.meetingHandoff, criteria.rows),
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,

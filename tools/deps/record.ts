@@ -14,13 +14,7 @@ type Manifest = Record<
 };
 
 const manifests = globSync(
-  [
-    'package.json',
-    'apps/*/package.json',
-    'packages/*/package.json',
-    'spikes/*/package.json',
-    'tests/live/package.json',
-  ],
+  ['package.json', 'apps/*/package.json', 'packages/*/package.json', 'tests/live/package.json'],
   { cwd: ROOT },
 ).map((path) => JSON.parse(readFileSync(join(ROOT, path), 'utf-8')) as Manifest);
 

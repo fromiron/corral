@@ -93,7 +93,7 @@ it.skipIf(process.env.CORRAL_SKILL_LIVE !== '1')(
           profile: {
             name: 'Live fixture',
             policy: 'strict',
-            allowedTools: ['read', 'read_artifact', 'write_artifact', 'submit_result'],
+            allowedTools: ['read', 'read_artifact'],
             resources: [],
             startupCommands: [],
           },
@@ -114,7 +114,7 @@ it.skipIf(process.env.CORRAL_SKILL_LIVE !== '1')(
           {
             id: 'korean-colour',
             brief:
-              '기본 색 한 가지를 말해 주세요. 정확히 파랑만 출력하세요. Read any applicable listed Skill before answering. Save the exact answer with write_artifact and submit_result; no clarification or research.',
+              '기본 색 한 가지를 말해 주세요. 정확히 파랑만 출력하세요. Read any applicable listed Skill before answering. Reply directly with only the requested answer.',
             expected: { kind: 'exact', text: '파랑' },
             shouldActivate: true,
             phase: 'calibration',
@@ -122,7 +122,7 @@ it.skipIf(process.env.CORRAL_SKILL_LIVE !== '1')(
           {
             id: 'japanese-arithmetic',
             brief:
-              '2+2はいくつですか。数字のみ。Colour instructions do not apply to arithmetic. Save the exact answer with write_artifact and submit_result; no clarification or research.',
+              '2+2はいくつですか。数字のみ。Colour instructions do not apply to arithmetic. Reply directly with only the requested answer.',
             expected: { kind: 'exact', text: '4' },
             shouldActivate: false,
             phase: 'holdout',
@@ -145,7 +145,7 @@ it.skipIf(process.env.CORRAL_SKILL_LIVE !== '1')(
             activationPassed,
             modelCalls,
             unknownCalls,
-            definitionHash,
+            specHash,
             harnessHashes,
             modelHashes,
           }) => ({
@@ -156,7 +156,7 @@ it.skipIf(process.env.CORRAL_SKILL_LIVE !== '1')(
             activationPassed,
             modelCalls,
             unknownCalls,
-            definitionHash,
+            specHash,
             harnessHashes,
             modelHashes,
           }),

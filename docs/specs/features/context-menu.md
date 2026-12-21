@@ -1,7 +1,7 @@
 # 기능 명세: 오른쪽 버튼 메뉴
 
 - 상태: implemented
-- 비목표: 대화 메시지 본문(데스크톱의 웹 링크 제외), 파일 트리, 팀 그래프, 터미널, 편집기, 브라우저 탭의 페이지에 앱의 오른쪽 버튼 메뉴를 두지 않는다. 오른쪽 버튼으로만 닿는 동작을 두지 않는다. 화면에 오른쪽 버튼을 알리는 글을 두지 않는다.
+- 비목표: 대화 메시지 본문(데스크톱의 웹 링크 제외), 파일 트리, 터미널, 편집기, 브라우저 탭의 페이지에 앱의 오른쪽 버튼 메뉴를 두지 않는다. 오른쪽 버튼으로만 닿는 동작을 두지 않는다. 화면에 오른쪽 버튼을 알리는 글을 두지 않는다.
 
 ## 사용자 관측 동작
 
@@ -68,4 +68,4 @@ Then 편집 · 내보내기 · 삭제가 열리고 테마의 선택은 그대로
 - 목록은 `menu`, 항목은 `menuitem`이고 방향키 · Home · End · 글자 입력 · Enter · Escape는 킷의 메뉴와 같다. 대상은 `aria-haspopup`을 말하지 않는다: 같은 동작의 ⋯ 버튼이 그 대상의 이름을 담은 접근 이름으로 메뉴를 말한다.
 - 오른쪽 버튼 메뉴는 새 명령, 새 저장, 새 요청을 더하지 않는다. 닫힌 목록은 그려 두지 않으므로 가상 목록의 행 수에 따른 비용이 없다.
 - 움직임은 킷 메뉴의 것이고 움직임 줄이기 설정을 따른다.
-- Base UI 1.9.0의 `ContextMenu`는 `Menu`의 Popup · Positioner · Item을 다시 내보내고, `ContextMenu.Trigger` 안의 `Menu.Root`를 따로 선 메뉴로 다룬다(`@base-ui/react/context-menu/index.parts.d.ts`, `menu/root/MenuRoot.mjs`의 "Menu nested inside ContextMenu.Trigger").
+- [Base UI](../../../packages/react/package.json)의 `ContextMenu`는 `Menu`와 Popup · Positioner · Item을 공유하고, `ContextMenu.Trigger` 안의 `Menu.Root`를 따로 선 메뉴로 다룬다(`@base-ui/react/context-menu/index.parts.d.ts`, `menu/root/MenuRoot.mjs`의 "Menu nested inside ContextMenu.Trigger").

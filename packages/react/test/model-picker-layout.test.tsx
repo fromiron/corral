@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { expect, it, vi } from 'vitest';
 import { AutoModelMenu } from '../../../apps/studio/src/workbench/AutoModelMenu.tsx';
@@ -35,23 +35,23 @@ function show(fixed: boolean) {
   );
 }
 
-it('uses one policy setting row and the kit horizontal effort tabs for a fixed level', () => {
+it('shows fixed effort alongside the model list without a second selector', async () => {
   show(true);
   const panel = screen.getByRole('dialog');
-  expect(within(panel).getByRole('combobox', { name: 'Reasoning effort' })).toBeInTheDocument();
-  const efforts = within(panel).getByRole('tablist', { name: 'Effort' });
-  expect(within(efforts).getByRole('tab', { name: 'High' })).toHaveAttribute(
-    'aria-selected',
-    'true',
+  const efforts = within(panel).getByRole('radiogroup', { name: 'Reasoning effort' });
+  await waitFor(() =>
+    expect(within(efforts).getByRole('radio', { name: 'High', checked: true })).toBeVisible(),
   );
-  expect(within(panel).queryByRole('radiogroup')).toBeNull();
+  expect(within(panel).queryByRole('combobox', { name: 'Reasoning effort' })).toBeNull();
   expect(within(panel).queryByRole('switch')).toBeNull();
 });
 
-it('keeps unset as its own policy without showing fixed-effort controls or pretending it is off', () => {
+it('keeps unset distinct from a fixed level', async () => {
   show(false);
-  expect(screen.getByRole('combobox', { name: 'Reasoning effort' })).toHaveTextContent('Default');
-  expect(screen.queryByRole('tablist')).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole('radio', { name: 'Not specified', checked: true })).toBeVisible(),
+  );
+  expect(screen.getByRole('radio', { name: 'High', checked: false })).toBeVisible();
   expect(screen.queryByRole('switch')).toBeNull();
 });
 

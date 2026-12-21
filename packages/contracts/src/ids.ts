@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Stable identifier shared by definitions, runs and events (seed schema pattern). */
+/** Stable identifier shared by definitions, runs and events. */
 export const Identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,119}$/);
 export type Identifier = z.infer<typeof Identifier>;
 

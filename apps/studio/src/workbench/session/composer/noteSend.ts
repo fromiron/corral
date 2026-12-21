@@ -19,10 +19,10 @@ import { noteAttachment, pageProvenance, screenshotBlob } from '../../browser/no
 import type { SendKeyRole } from '../../composerIntent.ts';
 import { refusalKind } from '../../refusal.ts';
 import {
-  type AutoRequest,
   type CommandSlot,
   newCommandId,
   type PendingCommand,
+  type PendingStart,
   type Refusal,
   type SendDeps,
   type SendInput,
@@ -33,7 +33,7 @@ interface NewNoteRequest {
   noteId: string;
   material: AnnotationMaterial;
   /** The key that sent it, or the note's button. */
-  via: 'send' | 'interrupt' | 'queue' | 'button';
+  via: 'send' | 'queue' | 'button';
   again: false;
 }
 
@@ -42,12 +42,11 @@ export type NoteSendRequest = NewNoteRequest | { noteId: string; again: true };
 
 export interface OwnSendDeps {
   sessionId: string;
-  /** The composer's send deps now: settings, team, run; its slot and draft are not used. */
   sendDeps: () => Omit<
     SendDeps,
     | 'commands'
-    | 'autoRequest'
-    | 'onChoosingAuto'
+    | 'pendingStart'
+    | 'onStarting'
     | 'setBusy'
     | 'setError'
     | 'setRefusal'
@@ -209,14 +208,13 @@ export function createOwnSender(read: () => OwnSendDeps) {
     }
     let refusal: Refusal | null = null;
     let error: string | null = null;
-    const autoRequest: { current: AutoRequest | null } = { current: null };
+    const pendingStart: { current: PendingStart | null } = { current: null };
     const outcome = await sendRequest(
       {
-        // The settings it first went with: a changed team or model is not a new command.
         ...held.settings,
         commands: held.slot,
-        autoRequest,
-        onChoosingAuto: () => {},
+        pendingStart,
+        onStarting: () => {},
         // The composer stays as it is: its busy state, its error and its refusal are its own.
         setBusy: () => {},
         setError: (message) => {

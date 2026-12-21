@@ -8,7 +8,7 @@ import {
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -19,30 +19,35 @@ import { checkpointReferences } from '../src/context-checkpoint.ts';
 import {
   Coordinator,
   canReadArtifactBody,
-  compileDefinition,
-  emptyProjection,
+  DEFAULT_GATES,
   exportRunArchive,
-  forkResultsKept,
   InMemoryRunStore,
   InProcessTransport,
   type RunProjection,
   waitForProjection,
 } from '../src/index.ts';
+import { finishReply, investigationRequest } from './request-fixtures.ts';
 
-function setup(evidence?: EvidenceSink) {
+function setup(evidence?: EvidenceSink, withDraft = false) {
   const store = new InMemoryRunStore();
   const hosts: AgentHost[] = [];
+  let rejectedChild: string | undefined;
   const inner = new ScriptedAgentAdapter({
+    collaborate: true,
     turns: 1,
     appendNotes: false,
     script: async (input, host) => {
       if (input.inputs.some((part) => part.text === 'FAIL'))
         return { outcome: 'failed', error: 'fixture failure' };
-      // A draft the step writes but does not submit.
-      if (input.nodeId === 'writer' && input.inputs.some((part) => part.text === 'DRAFT'))
-        await host.invokeTool({ name: 'write_artifact', args: { text: 'unsubmitted draft' } });
-      if (input.nodeId === 'writer')
-        await host.invokeTool({ name: 'read_document', args: { documentId: 'brief' } });
+      if (input.purpose === 'inspect') {
+        if (withDraft && !rejectedChild) {
+          rejectedChild = input.executionId;
+          return finishReply(host, 'unsubmitted draft');
+        }
+        return finishReply(host, 'Verified investigation.');
+      }
+      const read = await host.invokeTool({ name: 'read_document', args: { documentId: 'brief' } });
+      if (!read.ok) throw new Error(read.error.message);
       return null;
     },
   });
@@ -51,6 +56,22 @@ function setup(evidence?: EvidenceSink) {
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
     tools: { execute: async () => ({ text: 'document body' }) },
+    admission: {
+      gates: {
+        'tool.execute': [
+          ...DEFAULT_GATES['tool.execute'],
+          {
+            id: 'deny_draft',
+            version: 1,
+            check: ({ input, proposal }) =>
+              input.executionId === rejectedChild && proposal.name === 'submit_result'
+                ? { kind: 'refuse', code: 'CAPABILITY_DENIED', message: 'Publication blocked' }
+                : { kind: 'allow' },
+          },
+        ],
+      },
+    },
+
     ...(evidence ? { evidence } : {}),
     agents: {
       start: (input, host) => {
@@ -62,44 +83,30 @@ function setup(evidence?: EvidenceSink) {
   const transport = new InProcessTransport(coordinator);
   return { store, coordinator, transport, hosts };
 }
-/** The last completed submission of a node. */
-function submitted(p: Awaited<ReturnType<typeof finish>>['p'], nodeId: string) {
-  for (const id of [...(p.nodeExecutions[nodeId] ?? [])].reverse()) {
-    const task = p.tasks[p.executions[id]?.taskId ?? ''];
-    if (task?.status === 'completed') return task.submittedArtifactVersionIds;
-  }
-  return [];
-}
-function readingCorral(nodes: string[]) {
-  const definition = linearCorral(nodes);
-  definition.roles = definition.roles.map((role) => ({
-    ...role,
-    allowedWorkTools: [...(role.allowedWorkTools ?? []), 'read_document'],
-  }));
-  return definition;
+function findings(p: RunProjection) {
+  const submitted = Object.values(p.tasks)
+    .filter((t) => t.purpose === 'inspect' && t.status === 'completed')
+    .flatMap((t) => t.submittedArtifactVersionIds);
+  if (!submitted.length) throw new Error('No completed investigation');
+  return submitted[0]!;
 }
 async function finish(s: ReturnType<typeof setup>, commandId: string, brief: string) {
-  const definition = readingCorral(['writer', 'editor']);
-  definition.input.brief = brief;
-  const result = s.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId,
-    definition,
-    mode: 'mock',
-    sessionId: 'session_retention',
-  });
+  const body = investigationRequest({ commandId, brief, sessionId: 'session_retention' });
+  body.main.allowedWorkTools.push('read_document');
+  const result = s.coordinator.startRun(body);
   expect(result.runId).toBeTruthy();
   const p = await waitForProjection(s.transport, result.runId!, (p) => p.status === 'succeeded');
   return { runId: result.runId!, p };
 }
 describe('artifact body lifetime', () => {
-  it('releases intermediate bodies after settlement while retaining provenance, step results and the final result', async () => {
-    const s = setup();
-    const { runId, p } = await finish(s, 'cmd_first', 'DRAFT');
+  it('releases intermediate bodies after settlement while retaining provenance, investigation results and the final result', async () => {
+    const s = setup(undefined, true);
+    const { runId, p } = await finish(s, 'cmd_first', 'Read the notes.');
     const final = p.output!.artifactVersionIds[0]!;
-    const step = submitted(p, 'writer')[0]!;
+    const step = findings(p);
     const old = Object.keys(p.artifacts).filter((id) => id !== final && id !== step);
-    expect(old.length).toBeGreaterThan(0);
+    expect(old).toHaveLength(1);
+    expect(p.artifacts[old[0]!]?.submitted).toBe(false);
     for (const id of old) expect(s.store.getArtifactText(runId, id)).toBeNull();
     expect(s.store.getArtifactText(runId, final)).toBeTruthy();
     expect(s.store.getArtifactText(runId, step)).toBeTruthy();
@@ -137,12 +144,7 @@ describe('artifact body lifetime', () => {
       },
     });
     const transport = new InProcessTransport(coordinator);
-    const { runId } = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_active',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const { runId } = coordinator.startRun(runRequest({ commandId: 'cmd_active' }));
     await entered.wait();
     store.putArtifactText(runId!, 'operational', 'needed by current execution');
     coordinator.submit({
@@ -159,21 +161,19 @@ describe('artifact body lifetime', () => {
     expect(store.getArtifactText(runId!, 'operational')).toBeNull();
     expect(() => store.putArtifactText(runId!, 'operational', 'late')).toThrow();
   });
-  it('a failed newer run does not discard the previous successful result or its step results', async () => {
+  it('a failed newer run does not discard the previous successful result or its investigation results', async () => {
     const s = setup();
     const first = await finish(s, 'cmd_first', 'first');
     const id = first.p.output!.artifactVersionIds[0]!;
-    const step = submitted(first.p, 'writer')[0]!;
+    const step = findings(first.p);
     const original = s.store.getArtifactText(first.runId, id);
-    const definition = linearCorral(['writer']);
-    definition.input.brief = 'FAIL';
-    const failed = s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_failed',
-      definition,
-      mode: 'mock',
-      sessionId: 'session_retention',
-    });
+    const failed = s.coordinator.startRun(
+      runRequest({
+        commandId: 'cmd_failed',
+        sessionId: 'session_retention',
+        input: { brief: 'FAIL', criteria: ['Stop'] },
+      }),
+    );
     await waitForProjection(s.transport, failed.runId!, (p) => p.status === 'failed');
     expect(s.store.getArtifactText(first.runId, id)).toBe(original);
     expect(s.store.getArtifactText(first.runId, step)).toBeTruthy();
@@ -183,7 +183,9 @@ describe('artifact body lifetime', () => {
     const s = setup();
     const first = await finish(s, 'cmd_first', 'first');
     const host = s.hosts[0]!;
-    const call = Object.values(first.p.modelCalls)[0]!;
+    const call = Object.values(first.p.modelCalls).find(
+      (entry) => first.p.executions[entry.executionId]?.purpose === 'main',
+    )!;
     await finish(s, 'cmd_second', 'second');
     await host.observe({
       kind: 'model_completed',
@@ -197,11 +199,11 @@ describe('artifact body lifetime', () => {
       s.store.getArtifactText(first.runId, first.p.output!.artifactVersionIds[0]!),
     ).toBeTruthy();
   });
-  it("keeps the older run's output, step results, responses and tool results after a newer success", async () => {
+  it("keeps the older run's output, investigation results, responses and tool results after a newer success", async () => {
     const s = setup({ push: () => {}, admitTierB: () => true });
     const first = await finish(s, 'cmd_first', 'first');
     const final = first.p.output!.artifactVersionIds[0]!;
-    const step = submitted(first.p, 'writer')[0]!;
+    const step = findings(first.p);
     const answer = s.store.getArtifactText(first.runId, final);
     const responses = Object.values(first.p.modelCalls).flatMap((c) =>
       c.responseRef ? [c.responseRef] : [],
@@ -306,13 +308,13 @@ async function liveFailure(evidence?: EvidenceSink, sessionId: string | null = '
     },
   });
   const transport = new InProcessTransport(coordinator);
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
+  const body = runRequest({
     commandId: 'cmd_live',
-    definition: readingCorral(['writer']),
     mode: 'live',
     ...(sessionId ? { sessionId } : {}),
   });
+  body.main.allowedWorkTools.push('read_document');
+  const { runId } = coordinator.startRun(body);
   await started.wait();
   const permit = await host.prepareModelRequest();
   await host.modelRequestDispatched!(permit.modelCallId);
@@ -401,44 +403,4 @@ describe('tier B bodies at settle', () => {
     for (const id of s.tierB) expect(s.store.getArtifactText(s.runId, id), id).toBeNull();
     expect(s.store.getArtifactText(s.runId, s.responseRef)).toBe('kept reply');
   });
-});
-
-it('judges what a fork must copy step by step and path by path', () => {
-  const definition = linearCorral(['writer', 'editor']);
-  const compiled = compileDefinition(definition);
-  if (!compiled.ok) throw new Error('fixture');
-  const projection = {
-    ...emptyProjection('run_r'),
-    nodeExecutions: { writer: ['e1'], editor: ['e2'] },
-    executions: {
-      e1: { executionId: 'e1', nodeId: 'writer', taskId: 't1' },
-      e2: {
-        executionId: 'e2',
-        nodeId: 'editor',
-        taskId: 't2',
-        start: {
-          inputs: [
-            {
-              name: 'previous',
-              kind: 'task_output',
-              sourceNodeId: 'writer',
-              artifactVersionIds: ['artv_received'],
-            },
-          ],
-          files: null,
-        },
-      },
-    },
-    tasks: { t1: { status: 'completed', submittedArtifactVersionIds: ['artv_last'] } },
-    artifacts: {
-      artv_last: { artifactVersionId: 'artv_last', bodyAvailable: false },
-      artv_received: { artifactVersionId: 'artv_received', bodyAvailable: true },
-    },
-  } as never as RunProjection;
-  const kept = (nodeId: string, files?: 'step_start') =>
-    forkResultsKept(projection, definition, compiled.plan, nodeId, files);
-  expect(kept('writer')).toBe(true);
-  expect(kept('editor')).toBe(false);
-  expect(kept('editor', 'step_start')).toBe(true);
-  expect(kept('missing')).toBe(false);
 });

@@ -7,11 +7,13 @@ import { checkCoverage } from './runResult.ts';
 export function RunVerdictLine({
   verdict,
   bundle,
+  workRound,
   compact = false,
   modelObservation,
   noRequests,
 }: {
   verdict: RunVerdictSummary;
+  workRound?: number | undefined;
   compact?: boolean;
   modelObservation?: ObservationLevel | undefined;
   noRequests?: boolean;
@@ -19,7 +21,14 @@ export function RunVerdictLine({
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
-  const parts = compact ? [] : [word(verdict.runStatus)];
+  const parts: string[] = [];
+  if (!compact) {
+    parts.push(
+      workRound && verdict.runStatus === 'succeeded'
+        ? t('roundFinished', { round: workRound })
+        : word(verdict.runStatus),
+    );
+  }
   const results = useTranslations('RunResult');
   const notes: string[] = [];
   if (verdict.unresolvedToolFailures)

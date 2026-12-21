@@ -1,5 +1,4 @@
 import type { Clock, RunEvent, Scheduler } from '@corral/contracts';
-import { canonicalJson } from './canonical-json.ts';
 import type { RunProjection } from './projection.ts';
 
 export class LogicalDeadline {
@@ -79,7 +78,6 @@ export interface ProgressState {
   turns: number;
   observedCalls: string[];
   submittedHashes: string[];
-  reviewSignatures: string[];
   evidenceHashes?: string[];
   /** artifacts written since the last submission; a new version of one is no progress. */
   writtenArtifacts?: string[];
@@ -87,7 +85,7 @@ export interface ProgressState {
 
 export const NO_PROGRESS_TURNS = 6;
 export function emptyProgress(): ProgressState {
-  return { turns: 0, observedCalls: [], submittedHashes: [], reviewSignatures: [] };
+  return { turns: 0, observedCalls: [], submittedHashes: [] };
 }
 export function noProgressReached(state: ProgressState): boolean {
   return state.turns >= NO_PROGRESS_TURNS;
@@ -125,7 +123,7 @@ export function applyProgressEvent(
       if (event.payload.interrupted || state.observedCalls.includes(event.payload.modelCallId))
         return state;
       // An advisor's reply is not the run's work: it never brings the run nearer the pause.
-      if (projection.executions[event.payload.executionId]?.advisor) return state;
+      if (projection.executions[event.payload.executionId]?.purpose === 'advisor') return state;
       return {
         ...state,
         turns: state.turns + 1,
@@ -144,16 +142,6 @@ export function applyProgressEvent(
             writtenArtifacts: [],
           }
         : { ...state, writtenArtifacts: [] };
-    }
-    case 'review.recorded': {
-      const { criteriaVersionId, verdict, issues } = event.payload;
-      const unmet = [
-        ...new Set(issues.map((issue) => `${issue.criterionId}:${issue.severity}`)),
-      ].sort();
-      const signature = canonicalJson({ criteriaVersionId, verdict, unmet });
-      return state.reviewSignatures.includes(signature)
-        ? state
-        : { ...state, turns: 0, reviewSignatures: [...state.reviewSignatures, signature] };
     }
     case 'message.answer_committed': {
       const question = projection.questions[event.payload.questionId];

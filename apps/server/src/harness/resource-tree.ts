@@ -38,6 +38,7 @@ export function scan(root: string, copyTo?: string): HarnessResource['files'] {
       if (name === '.git') continue;
       if (
         name === '.corral' ||
+        name === '.corral-state' ||
         name === '.npmrc' ||
         /^\.env(?:\.|$)/.test(name) ||
         ['auth.json', 'credentials.json'].includes(name)

@@ -1,15 +1,11 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, loadTools, test } from '../server/harness.ts';
+import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
 
-// Scene ③ (features/composer-flow.md "전송"): while a run goes,
-// the keyboard alone joins, interrupts and queues. A join is read at the model's next request,
-// an interrupt cuts the streaming response and is read by the request after it, and a next
-// request waits in the queue until the server starts it when the run ends. Sending, and the
-// run ending and the next one starting, move nothing already on screen. The words an interrupt
-// cut stay where they stood, above the run's later reply and its answer.
+// Enter steers the current task. Alt+Enter waits for the current task to finish.
+// Earlier text remains visible if a message interrupts a response.
 // Intervals are bounded by held responses: a reply's words are all on screen before an interval
 // starts, and a thinking block after them keeps the response open meanwhile, so no interval holds
 // a reply still growing. The interrupt comes once the reply is one line long, and once it has
@@ -69,10 +65,7 @@ test.describe('sending while a run goes', () => {
       lines: 2,
     },
   ])
-    test(`join, interrupt and next request by keyboard${variant.name}`, async ({
-      page,
-      corral,
-    }) => {
+    test(`steering and a queued request by keyboard${variant.name}`, async ({ page, corral }) => {
       test.setTimeout(180_000);
       const first = hold();
       const streaming = hold();
@@ -84,23 +77,18 @@ test.describe('sending while a run goes', () => {
         const run = runs()[index];
         return run ? corral.server.coordinator.getSnapshot(run.runId).projection : null;
       };
-      const plan = (revision: number) => {
-        const current = projection(0);
+      const plan = () => {
         return fauxToolCall('update_plan', {
-          scope: 'execution',
-          expectedRevision: revision,
-          criteriaVersionId: current?.currentCriteriaVersionId ?? null,
-          items: [{ id: 'look', title: 'Look at the session store', status: 'in_progress' }],
+          items: [{ title: 'Look at the session store', status: 'in_progress' }],
         });
       };
       corral.fake?.setResponses([
-        loadTools('update_plan'),
-        // (1) The first request is held, so a join sent now waits for the next one.
+        // (1) Hold the first request until the message arrives.
         async (context) => {
           requests.push(JSON.stringify(context.messages));
           first.reach();
           await first.opened;
-          return fauxAssistantMessage([plan(0)], { stopReason: 'toolUse' });
+          return fauxAssistantMessage([plan()], { stopReason: 'toolUse' });
         },
         // (2) A reply streams slowly and then thinks on; the interrupt cuts it once its words
         // are all on screen.
@@ -108,7 +96,7 @@ test.describe('sending while a run goes', () => {
           requests.push(JSON.stringify(context.messages));
           streaming.reach();
           return fauxAssistantMessage(
-            [{ type: 'text', text: variant.reply }, thinking(30), plan(1)],
+            [{ type: 'text', text: variant.reply }, thinking(30), plan()],
             { stopReason: 'toolUse' },
           );
         },
@@ -136,13 +124,10 @@ test.describe('sending while a run goes', () => {
       await box.fill('Find why login is slow');
       await box.press('Enter');
       await first.reached;
-      // The tool line names the target and says what the keys send now.
-      await expect(page.locator('[data-slot="composer-target"]')).toBeVisible();
-      await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Join');
-      await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Interrupt');
+      await expect(box).toHaveAccessibleDescription('Message the agent working on this request');
       await waitForStill(page);
 
-      // Join: the send key. Accepted now, read at the model's next request.
+      // The first message is sent before the agent has written any text.
       await box.fill('Run the tests too');
       await waitForStill(page);
       let probe = createProbe(page, probeOptions);
@@ -156,13 +141,12 @@ test.describe('sending while a run goes', () => {
         Object.values(projection(0)?.directives ?? {}).find(
           (item) => item.text === 'Run the tests too',
         );
-      await expect.poll(() => joined()?.status).toBe('queued');
       first.open();
       await streaming.reached;
       expect(requests[1]).toContain('Run the tests too');
       await expect.poll(() => joined()?.status).toBe('delivered');
 
-      // Interrupt: the interrupt key cuts the streaming reply; the next request carries it.
+      // Send a second message while the response streams.
       await written(page, variant.reply);
       const replyHeight = await page
         .getByTestId('live-text')
@@ -173,7 +157,7 @@ test.describe('sending while a run goes', () => {
       await waitForStill(page);
       probe = createProbe(page, probeOptions);
       await probe.start('interrupt-send');
-      await box.press('Control+Enter');
+      await box.press('Enter');
       await third.reached;
       await waitForStill(page);
       expectStill(await probe.stop());
@@ -221,7 +205,7 @@ test.describe('sending while a run goes', () => {
       expect(corral.errors).toEqual([]);
     });
 
-  test('one destination and one Send; shortcuts stay in Change at 1280, 760 and 390', async ({
+  test('one message box switches to the queue and back without changing the draft', async ({
     page,
     corral,
   }) => {
@@ -239,32 +223,34 @@ test.describe('sending while a run goes', () => {
       await requestBox(page).fill('Find why login is slow');
       await requestBox(page).press('Enter');
       await held.reached;
-      for (const [locale, interrupt] of [
-        ['en', 'Interrupt'],
-        ['ko', '끼어들기'],
+      for (const [locale, next, active] of [
+        ['en', 'Send as the next request', 'Message the agent working on this request'],
+        ['ko', '다음 요청으로 보내기', '진행 중인 작업에 메시지 보내기'],
       ] as const) {
         if (locale === 'ko') {
           await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
           await page.reload();
         }
         await page.locator('[data-slot="composer-host"] textarea').fill('Also check the logs');
-        const change = page.locator('[data-slot="composer-send-menu"]');
-        const target = page.locator('[data-slot="composer-route"]');
+        const change = page.getByRole('button', { name: next, exact: true });
+        const input = page.locator('[data-slot="composer-host"] textarea');
         for (const width of [1280, 760, 390]) {
           await page.setViewportSize({ width, height: 800 });
-          await expect(change).toHaveAccessibleDescription(new RegExp(interrupt));
-          await expect(target).toBeVisible();
-          await expect(change.locator('svg')).toHaveCount(0);
+          await expect(change).toBeInViewport();
+          await expect(input).toHaveAccessibleDescription(active);
           await change.focus();
           await page.keyboard.press('Enter');
-          const rows = page.getByRole('menuitemradio');
-          await expect(rows).toHaveCount(3);
-          for (const [index, key] of ['Alt+Shift+↵', 'Alt+↵', 'Ctrl+↵'].entries())
-            await expect(rows.nth(index)).toContainText(key);
-          await page.keyboard.press('Escape');
-          await expect(page.locator('[data-slot="composer-host"] textarea')).toBeFocused();
-          const whole = await target.evaluate((node) => node.scrollWidth <= node.clientWidth);
-          expect(whole, `${locale} ${width}`).toBe(true);
+          const back = page.getByRole('button', { name: active, exact: true });
+          await expect(back).toHaveAttribute('aria-pressed', 'true');
+          await expect(back).toBeInViewport();
+          await expect(input).toBeFocused();
+          await expect(input).toHaveValue('Also check the logs');
+          await back.focus();
+          await page.keyboard.press('Enter');
+          await expect(change).toHaveAttribute('aria-pressed', 'false');
+          await expect(input).toBeFocused();
+          await expect(input).toHaveValue('Also check the logs');
+          await expect(input).toHaveAccessibleDescription(active);
         }
       }
     } finally {

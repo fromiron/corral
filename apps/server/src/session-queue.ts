@@ -1,5 +1,4 @@
 import {
-  type AutoRoute,
   type CommandError,
   type RunReference,
   type RunStatus,
@@ -14,10 +13,10 @@ import {
   queuedEntriesInStartOrder,
   queuedSessionCommandId,
   queueEntryRevision,
+  type RunListScope,
   type RunProjection,
   resendEntry,
   resendStep,
-  type SessionEntryAuto,
   type SessionEntryStart,
   type WorkSession,
 } from '@corral/core';
@@ -43,10 +42,10 @@ export type QueuedStartOutcome =
       ok: true;
       runId: string | null;
       error: CommandError | null;
-      autoRoute: AutoRoute | null;
     };
 
 export interface QueueRun {
+  aside?: boolean;
   runId: string;
   sessionId?: string | null;
   status: RunStatus;
@@ -55,7 +54,8 @@ export interface QueueRun {
 
 export interface SessionQueueDeps {
   repository: Pick<CorralRepository, 'getSession' | 'updateSessionEntry' | 'addSessionEntry'>;
-  runs(): readonly QueueRun[];
+  runs(scope: RunListScope): readonly QueueRun[];
+  workPending?(sessionId: string): boolean;
   setupRunning?(sessionId: string): boolean;
   /** The run of the session a directive was sent in, read from the runs' records. */
   directiveRun(sessionId: string, directiveId: string): string | null;
@@ -77,7 +77,7 @@ export interface SessionQueueDeps {
  */
 export function conversationRun(runs: readonly QueueRun[], sessionId: string): string | null {
   const ordered = runs
-    .filter((run) => run.sessionId === sessionId)
+    .filter((run) => !run.aside && run.sessionId === sessionId)
     .reverse()
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   return ordered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId ?? null;
@@ -88,16 +88,22 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const passes = new Map<string, Promise<void>>();
   let closed = false;
   const open = (sessionId: string) =>
+    deps.workPending?.(sessionId) === true ||
     deps.setupRunning?.(sessionId) === true ||
     deps
-      .runs()
-      .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
+      .runs({ sessionId })
+      .some(
+        (run) =>
+          !run.aside && run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
+      );
 
   // A carried request starts without autoStart unless the person cancelled the run it came from.
   const carriedPast = (sessionId: string, directiveId: string | undefined) => {
     if (!directiveId) return false;
     const runId = deps.directiveRun(sessionId, directiveId);
-    return deps.runs().find((run) => run.runId === runId)?.status !== 'cancelled';
+    return (
+      !runId || deps.runs({ runId }).find((run) => run.runId === runId)?.status !== 'cancelled'
+    );
   };
 
   const timers = new Map<string, { at: string; clear: () => void }>();
@@ -120,16 +126,18 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const pass = async (sessionId: string, resendOnly = false): Promise<void> => {
     if (open(sessionId)) return;
     const session = await deps.repository.getSession(sessionId);
-    if (!session || session.archivedAt || session.meeting || open(sessionId)) return;
-    const latest = conversationRun(deps.runs(), sessionId);
-    const entry = queuedEntriesInStartOrder(session).find(
+    if (!session || session.archivedAt || session.meeting) return;
+    const queued = queuedEntriesInStartOrder(session);
+    if (!queued.length || open(sessionId)) return;
+    const throughRunId = conversationRun(deps.runs({ sessionId }), sessionId);
+    const entry = queued.find(
       (item) =>
         item.steering?.status !== 'delivery_unknown' &&
-        (!item.resend || resendStep(item, session, latest, deps.now()).kind !== 'stale'),
+        (!item.resend || resendStep(item, session, throughRunId, deps.now()).kind !== 'stale'),
     );
     if (resendOnly && !entry?.resend) return;
     if (entry?.resend) {
-      const step = resendStep(entry, session, latest, deps.now());
+      const step = resendStep(entry, session, throughRunId, deps.now());
       if (step.kind === 'dismiss') {
         disarm(sessionId);
         const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
@@ -149,7 +157,6 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     )
       return;
     const commandId = queuedSessionCommandId(sessionId, entry);
-    const throughRunId = conversationRun(deps.runs(), sessionId);
     // The same references, in the same order, as a person starting this entry sends.
     const references = entryStartReferences(entry);
     const outcome = await deps.start(
@@ -174,13 +181,11 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     const startedAnyway = saved?.state === 'dismissed' && Boolean(outcome.runId);
     if (!saved || (saved.state !== 'queued' && !startedAnyway)) return;
     if (queuedSessionCommandId(sessionId, saved) !== commandId) return;
-    const auto = outcome.autoRoute ? entryAuto(outcome.autoRoute) : null;
     const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
       state: outcome.runId ? 'started' : 'refused',
       runId: outcome.runId,
       detail: outcome.error?.message ?? null,
       refusal: outcome.error,
-      ...(auto ? { auto } : {}),
     });
     if (!result.ok) deps.log(sessionId, result.error);
   };
@@ -231,12 +236,12 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   return {
     /** Called once when this process sees a run reach a terminal state. */
     onRunEnded(runId: string): Promise<void> {
-      const sessionId = deps.runs().find((run) => run.runId === runId)?.sessionId;
+      const sessionId = deps.runs({ runId }).find((run) => run.runId === runId)?.sessionId;
       return sessionId ? schedule(sessionId, () => copy(sessionId, runId)) : Promise.resolve();
     },
     /** Called when this process sees directives of a run expire unread. */
     onDirectivesExpired(runId: string, projection: RunProjection): Promise<void> {
-      const sessionId = deps.runs().find((run) => run.runId === runId)?.sessionId;
+      const sessionId = deps.runs({ runId }).find((run) => run.runId === runId)?.sessionId;
       return sessionId
         ? schedule(sessionId, () => carry(sessionId, runId, projection))
         : Promise.resolve();
@@ -253,10 +258,11 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     },
     /** A screen records a request after its start answers; its run may have ended already. */
     onEntryRecorded(sessionId: string, runId: string | null): Promise<void> {
+      if (!runId) return Promise.resolve();
       const ended = deps
-        .runs()
+        .runs({ runId })
         .some((run) => run.runId === runId && TERMINAL_RUN_STATUSES.has(run.status));
-      return runId && ended ? schedule(sessionId, () => copy(sessionId, runId)) : Promise.resolve();
+      return ended ? schedule(sessionId, () => copy(sessionId, runId)) : Promise.resolve();
     },
     async resume(sessions: readonly WorkSession[]): Promise<void> {
       await Promise.all(
@@ -269,22 +275,6 @@ export function createSessionQueue(deps: SessionQueueDeps) {
       closed = true;
       for (const sessionId of [...timers.keys()]) disarm(sessionId);
     },
-  };
-}
-
-/** The same record a screen keeps for an auto request's template and reasoning. */
-function entryAuto(route: AutoRoute): SessionEntryAuto {
-  return {
-    template: route.template,
-    ...(route.harness ? { harness: route.harness } : {}),
-    source: route.source,
-    reason: route.reason,
-    modelProfile: route.modelProfile,
-    ...(route.fallback ? { fallback: route.fallback } : {}),
-    ...(route.reasoning ? { requestedReasoning: route.reasoning } : {}),
-    ...(route.reasoningChoice
-      ? { reasoning: route.reasoningChoice.level, reasoningSource: route.reasoningChoice.source }
-      : {}),
   };
 }
 

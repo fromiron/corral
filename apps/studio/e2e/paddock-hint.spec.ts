@@ -7,7 +7,6 @@ import {
   openProject,
   openSettings,
   projectTab,
-  teamFromTemplate,
 } from './workbench.ts';
 
 // The worktree explains itself where it stands as a title (docs/specs/glossary.md, "Terms with an
@@ -60,7 +59,6 @@ async function explainsAfter(page: Page, title: Locator) {
 
 async function openConversation(page: Page) {
   await page.goto('/?delay=50');
-  await teamFromTemplate(page);
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeEnabled();
   await newConversation(page);
 }

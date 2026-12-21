@@ -87,7 +87,7 @@ async function setup(
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   const clock = new FakeClock();
   const dataDir = join(temp(), 'data', 'path-search');
@@ -120,6 +120,7 @@ describe('FFF path ranking inside the built-in scope', () => {
         file('outside/passwd'),
         file('outside'),
         file('.corral/records.json'),
+        file('.corral-state/config.json'),
         file('.git/config'),
         file('../escape.ts'),
         file('/etc/passwd'),
@@ -144,6 +145,8 @@ describe('FFF path ranking inside the built-in scope', () => {
         writeFileSync(join(root, 'ignored', 'secret.ts'), 'x');
         mkdirSync(join(root, '.corral'));
         writeFileSync(join(root, '.corral', 'records.json'), '{}');
+        mkdirSync(join(root, '.corral-state'));
+        writeFileSync(join(root, '.corral-state', 'config.json'), '{}');
         symlinkSync('/etc', join(root, 'outside'));
       },
     );

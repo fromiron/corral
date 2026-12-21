@@ -1,4 +1,4 @@
-import type { CorralDefinition } from '@corral/contracts';
+import type { RunSnapshot } from '@corral/core';
 import { type RunProjection, usageTotals } from '@corral/core';
 import {
   type AgentContext,
@@ -7,17 +7,34 @@ import {
   type RunTrace,
   reportedInput,
   usageByAgent,
-  useAgentName,
+  useExecutionLabel,
   useRunCostText,
 } from '@corral/react';
 import { Button, EmptyView, fontWeights, Meter, toneColor } from '@corral/react/components';
 import { LayoutGrid } from '@corral/react/icons';
 import { useId, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { consultationNumbers } from './TraceConsultations.tsx';
 import { TraceProviderUsage } from './TraceProviderUsage.tsx';
-import { traceRoleTones } from './trace-role.ts';
+import { traceColors } from './trace-colors.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
+
+function useTelemetryLabel(projection: RunProjection, snapshot: RunSnapshot) {
+  const nameOf = useExecutionLabel(projection, snapshot);
+  const advice = useTranslations('Advice');
+  return useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const [id, number] of consultationNumbers(projection)) {
+      const parent = projection.executions[id]?.parentExecutionId;
+      if (!parent) continue;
+      const task = projection.executions[parent]?.taskId;
+      const caller = (task && projection.tasks[task]?.label) || nameOf(parent);
+      labels.set(id, advice('request', { number }) + ' · ' + caller);
+    }
+    return (id: string) => (labels.size > 1 ? (labels.get(id) ?? nameOf(id)) : nameOf(id));
+  }, [projection, advice, nameOf]);
+}
 
 function AgentKey({ name, color }: { name: string; color: string }) {
   return (
@@ -35,17 +52,19 @@ function AgentKey({ name, color }: { name: string; color: string }) {
 }
 
 export function TraceContext({
+  projection,
   rows,
-  definition,
+  snapshot,
 }: {
   rows: readonly AgentContext[];
-  definition: CorralDefinition;
+  projection: RunProjection;
+  snapshot: RunSnapshot;
 }) {
   const t = useTranslations('RunSummary');
   const profile = useTranslations('ProfileEditor');
   const format = useFormatter();
-  const nameOf = useAgentName(definition);
-  const tone = useMemo(() => traceRoleTones(definition), [definition]);
+  const nameOf = useTelemetryLabel(projection, snapshot);
+  const tone = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);
   const heading = useId();
   if (!rows.length) return null;
   const number = (v: number) => format.number(v, { notation: 'compact', maximumFractionDigits: 1 });
@@ -65,8 +84,11 @@ export function TraceContext({
         <span>{t('notRecorded')}</span>
         <ul className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground">
           {rows.map((row) => (
-            <li key={row.nodeId} data-trace-context={row.nodeId}>
-              <AgentKey name={nameOf(row.nodeId)} color={tone(row.nodeId)} />
+            <li key={row.executionId} data-trace-context={row.executionId}>
+              <AgentKey
+                name={nameOf(row.executionId)}
+                color={tone.get(row.executionId) ?? toneColor('gray')}
+              />
             </li>
           ))}
         </ul>
@@ -91,8 +113,8 @@ export function TraceContext({
       </header>
       <ul className="grid gap-x-5 gap-y-0.5 @min-[31rem]/context:grid-cols-2">
         {rows.map((row) => {
-          const name = nameOf(row.nodeId);
-          const color = tone(row.nodeId);
+          const name = nameOf(row.executionId);
+          const color = tone.get(row.executionId) ?? toneColor('gray');
           const amount =
             row.tokens === null
               ? null
@@ -115,8 +137,8 @@ export function TraceContext({
                 : t('contextTokens', { tokens: amount });
           return (
             <li
-              key={row.nodeId}
-              data-trace-context={row.nodeId}
+              key={row.executionId}
+              data-trace-context={row.executionId}
               className="grid min-h-5 min-w-0 grid-cols-[minmax(6rem,1fr)_minmax(2rem,1.2fr)_minmax(4ch,max-content)] items-center gap-2 text-caption"
             >
               <AgentKey name={name} color={color} />
@@ -155,13 +177,13 @@ export function TraceContext({
 
 export function TraceUsage({
   projection,
-  definition,
+  snapshot,
   prices,
   trace,
   onOpenUsage,
 }: {
   projection: RunProjection;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   prices?: ModelPrices | undefined;
   trace: RunTrace | null;
   onOpenUsage: () => void;
@@ -170,10 +192,10 @@ export function TraceUsage({
   const usage = useTranslations('Usage');
   const recorded = useTranslations('RequestInputs.external');
   const format = useFormatter();
-  const nameOf = useAgentName(definition);
+  const nameOf = useTelemetryLabel(projection, snapshot);
   const costText = useRunCostText();
   const heading = useId();
-  const tone = useMemo(() => traceRoleTones(definition), [definition]);
+  const tone = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);
   const totals = useMemo(() => usageTotals(projection), [projection]);
   const estimate = useMemo(() => preparedInput(projection), [projection]);
   const { input, inputUnreported } = useMemo(() => reportedInput(projection), [projection]);
@@ -297,12 +319,16 @@ export function TraceUsage({
             </h4>
             <ul className="grid grid-cols-[minmax(5.5rem,1fr)_minmax(2rem,1.5fr)_max-content] gap-x-2 gap-y-0.5">
               {agents.map((row) => {
-                const name = row.nodeId === null ? usage('outsideAgents') : nameOf(row.nodeId);
-                const ink = row.nodeId === null ? toneColor('gray') : tone(row.nodeId);
+                const name =
+                  row.executionId === null ? usage('outsideAgents') : nameOf(row.executionId);
+                const ink =
+                  row.executionId === null
+                    ? toneColor('gray')
+                    : (tone.get(row.executionId) ?? toneColor('gray'));
                 return (
                   <li
-                    key={row.nodeId ?? ''}
-                    data-trace-usage-agent={row.nodeId ?? ''}
+                    key={row.executionId ?? ''}
+                    data-trace-usage-agent={row.executionId ?? ''}
                     className="col-span-3 grid min-h-6 min-w-0 grid-cols-subgrid items-center text-caption"
                   >
                     <AgentKey name={name} color={ink} />
@@ -346,7 +372,7 @@ export function TraceUsage({
             )}
           </div>
         )}
-        <TraceProviderUsage projection={projection} definition={definition} trace={trace} />
+        <TraceProviderUsage projection={projection} snapshot={snapshot} trace={trace} />
       </div>
     </section>
   );

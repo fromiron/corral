@@ -12,13 +12,13 @@ import {
 const execution = (executionId: string, patch: Partial<ExecutionView> = {}): ExecutionView =>
   ({
     executionId,
-    nodeId: 'writer',
+    name: 'Writer',
+    purpose: 'main' as const,
     taskId: `task_${executionId}`,
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,
@@ -97,65 +97,6 @@ describe('what the run waits for', () => {
   });
 });
 
-describe('a completed run’s loops', () => {
-  type Outcome = RunProjection['iterations'][string]['outcome'];
-  function looped(status: RunProjection['status'], loops: [string, Outcome[]][]) {
-    const projection = emptyProjection('run');
-    projection.status = status;
-    for (const [loop, outcomes] of loops) {
-      projection.loopIterations[loop] = outcomes.map((_, index) => `${loop}_${index + 1}`);
-      outcomes.forEach((outcome, index) => {
-        projection.iterations[`${loop}_${index + 1}`] = {
-          iterationId: `${loop}_${index + 1}`,
-          loopNodeId: loop,
-          parentIterationId: null,
-          no: index + 1,
-          criteriaVersionId: 'criteria',
-          outcome,
-        };
-      });
-    }
-    return projection;
-  }
-
-  it('says the loop ran out of rounds, by its last finished round', () => {
-    expect(
-      projectionPresence(looped('succeeded', [['review', ['revise', 'cap_reached']]])).detail,
-    ).toBe('round_limit');
-    expect(
-      projectionPresence(looped('succeeded', [['review', ['revise', 'stalled']]])).detail,
-    ).toBe('rounds_stalled');
-    // A round still running does not hide the last one that finished.
-    expect(
-      projectionPresence(looped('succeeded', [['review', ['cap_reached', null]]])).detail,
-    ).toBe('round_limit');
-  });
-
-  it('says nothing when an inner loop ran out earlier but passed last', () => {
-    expect(
-      projectionPresence(looped('succeeded', [['inner', ['cap_reached', 'revise', 'pass']]]))
-        .detail,
-    ).toBeUndefined();
-  });
-
-  it('takes the loop that started first when one ran out and a later one passed', () => {
-    expect(
-      projectionPresence(
-        looped('succeeded', [
-          ['draft', ['cap_reached']],
-          ['review', ['pass']],
-        ]),
-      ).detail,
-    ).toBe('round_limit');
-  });
-
-  it('says nothing for a run that failed', () => {
-    expect(projectionPresence(looped('failed', [['review', ['cap_reached']]])).detail).toBe(
-      undefined,
-    );
-  });
-});
-
 describe('a required task the person cancelled', () => {
   function parentWaiting(child: Partial<ExecutionView>, task: 'in_progress' | 'cancelled') {
     const projection = emptyProjection('run');
@@ -198,7 +139,7 @@ describe('a required task the person cancelled', () => {
   });
 
   it('keeps the status’s own word where the awaited work is not known', () => {
-    expect(executionViewPresence({ status: 'waiting_children' })).toMatchObject({
+    expect(executionViewPresence({ status: 'waiting_children', purpose: 'main' })).toMatchObject({
       detail: 'waiting_agents',
     });
     expect(statusPresence('awaiting_user')).toMatchObject({ kind: 'awaiting_user' });
@@ -206,10 +147,7 @@ describe('a required task the person cancelled', () => {
 });
 
 describe('an execution’s presence from its view', () => {
-  it('watches when an advisor waits for a message, and waits for a reply otherwise', () => {
-    expect(
-      executionViewPresence(execution('a', { status: 'waiting_message', advisor: true })).detail,
-    ).toBe('watching');
+  it('names a message wait as waiting for a reply', () => {
     expect(executionViewPresence(execution('b', { status: 'waiting_message' })).detail).toBe(
       'waiting_reply',
     );

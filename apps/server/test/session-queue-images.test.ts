@@ -18,7 +18,6 @@ const TOKEN = 'test-queue-images-0123456789abcdef0';
 const START: SessionEntryStart = {
   choice: { modelProfile: 'model-a' },
   mode: 'live',
-  team: 'none',
 };
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -30,9 +29,9 @@ async function boot() {
   const root = mkdtempSync(join(tmpdir(), 'corral-queue-images-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const workspace = join(root, 'workspace');
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
   );
   const fake = fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {}, imageInput: true });
@@ -103,7 +102,7 @@ it('starts a queued request with an image of its own session', async () => {
   const entry = await s.queued(sessionId, image);
   expect(entry).toMatchObject({ state: 'started', detail: null });
   // The run's input names the image the session saved; its bytes are read from that session.
-  expect((await s.transport.getRunDefinition(entry?.runId ?? ''))?.input.images).toEqual([image]);
+  expect((await s.transport.getRunSnapshot(entry?.runId ?? ''))?.input.images).toEqual([image]);
   await waitForProjection(s.transport, entry?.runId ?? '', (p) =>
     ['succeeded', 'failed'].includes(p.status),
   );

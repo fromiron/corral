@@ -1046,24 +1046,6 @@
                     "runId"
                   ],
                   "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "const": "role"
-                    },
-                    "roleId": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "roleId"
-                  ],
-                  "additionalProperties": false
                 }
               ]
             }
@@ -1997,24 +1979,6 @@
                   "required": [
                     "kind",
                     "runId"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "const": "role"
-                    },
-                    "roleId": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "roleId"
                   ],
                   "additionalProperties": false
                 }
@@ -2972,24 +2936,6 @@
                       "runId"
                     ],
                     "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "const": "role"
-                      },
-                      "roleId": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "roleId"
-                    ],
-                    "additionalProperties": false
                   }
                 ]
               }
@@ -3923,24 +3869,6 @@
                     "required": [
                       "kind",
                       "runId"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "const": "role"
-                      },
-                      "roleId": {
-                        "type": "string",
-                        "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "roleId"
                     ],
                     "additionalProperties": false
                   }

@@ -28,6 +28,7 @@ export function ReviewSetup({
   configShown = false,
   className,
   onChanged,
+  onTrusted,
 }: {
   sessionId: string;
   projectId: string;
@@ -36,6 +37,7 @@ export function ReviewSetup({
   configShown?: boolean;
   className?: string;
   onChanged: () => void;
+  onTrusted?: () => void;
 }) {
   const t = useTranslations('Files');
   const ts = useTranslations('SharedConfig');
@@ -103,6 +105,7 @@ export function ReviewSetup({
     }
     setReviewing(null);
     setTick((value) => value + 1);
+    onTrusted?.();
     if (thenSetup) void work(runSetup);
     return 'trusted';
   };

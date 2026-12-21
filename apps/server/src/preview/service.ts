@@ -783,6 +783,7 @@ async function readAsset(root: string, path: string): Promise<Buffer> {
     const named = await lstat(current);
     if (
       !stat.isFile() ||
+      stat.nlink !== 1 ||
       stat.size > MAX_BYTES ||
       named.ino !== stat.ino ||
       named.dev !== stat.dev ||
@@ -798,6 +799,7 @@ async function readAsset(root: string, path: string): Promise<Buffer> {
     }
     const after = await handle.stat();
     if (
+      after.nlink !== 1 ||
       size !== stat.size ||
       after.size !== stat.size ||
       after.mtimeMs !== stat.mtimeMs ||

@@ -73,7 +73,7 @@ beforeEach(() => {
     inputArtifactVersionIds: [],
     bodyAvailable: false,
   };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['primary'] };
+  projection.output = { artifactVersionIds: ['primary'] };
   fixture.store = sessionStore({
     runId: 'run_chat',
     projection,
@@ -149,6 +149,25 @@ it('renders the retained ordinary answer without reading or reinstalling a relea
   expect(container.querySelector(`[aria-label="${messages.Results.openResults}"]`)).toBeNull();
 });
 
+it.each(['mock', 'live'] as const)(
+  'distinguishes a default simulated reply from live output in %s mode',
+  async (mode) => {
+    const store = fixture.store;
+    if (!store || !fixture.turn) throw new Error('missing conversation');
+    const raw =
+      'Simulated response from Assistant. No model was called. This example demonstrates the conversation flow; connect a model for an answer to your request.';
+    fixture.turn = { ...fixture.turn, answer: raw };
+    const projection = store.getState().projection;
+    if (!projection) throw new Error('missing projection');
+    store.setState({ projection: { ...projection, mode } });
+    const container = await show();
+    expect(container.textContent).toContain(
+      mode === 'mock' ? 'Simulated reply. No model was called.' : raw,
+    );
+    expect(fixture.turn.answer).toBe(raw);
+  },
+);
+
 it.each(['run', 'artifact'])('does not use a different %s as the answer fallback', async (kind) => {
   if (!fixture.turn) throw new Error('fixture conversation missing');
   fixture.turn = {
@@ -206,7 +225,8 @@ it('a failed turn says so once, with its readable cause and the next action', as
       executions: {
         exec: {
           executionId: 'exec',
-          nodeId: 'lead',
+          purpose: 'main',
+          name: 'lead',
           taskId: 'task_exec',
           status: 'failed',
           modelCallIds: [],
@@ -234,7 +254,7 @@ it('a failed turn says so once, with its readable cause and the next action', as
   expect(notice?.querySelector('button')?.textContent).toBe('Retry request');
   expect(container.querySelectorAll('button')).toHaveLength(1);
   expect((container.textContent ?? '').match(/Failed/g)).toHaveLength(1);
-  expect(container.querySelector('[data-testid="team-activity"]')).toBeNull();
+  expect(container.querySelector('[data-testid="agent-activity"]')).toBeNull();
   // It made nothing, so its tail counts no results.
   expect(container.querySelector('[data-chat-part="tail"]')?.textContent).toBe('');
 });

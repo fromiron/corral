@@ -2,9 +2,9 @@ import { mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import { definitionHash, emptyProjection, publicProof } from '@corral/core';
+import { emptyProjection, publicProof } from '@corral/core';
 import { type Db, openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { FakeClock, Gate, runSnapshot, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { startCorralServer } from '../src/index.ts';
@@ -79,7 +79,7 @@ async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
   const copy = join(worktreeRoot, (await readdir(worktreeRoot))[0] ?? '', sessionId);
   const baseTree = await gitText(copy, ['rev-parse', 'HEAD^{tree}']);
   const baseRef = `refs/corral/${sessionId}/base`;
-  const dbPath = join(workspace, '.corral', 'corral.db');
+  const dbPath = join(workspace, '.corral-state', 'corral.db');
   const withDb = <T>(read: (db: Db) => T): T => {
     const db = openDatabase(dbPath);
     try {
@@ -455,25 +455,18 @@ it('invalidates c1 on the same tree when a criteria patch changes the applied or
   const { workspaces, sessionId, addChanges, withDb } = await fixture(model);
   await addChanges();
   const runId = 'run_criteria';
-  const definition = linearCorral(['writer']);
-  definition.input.criteria = ['Validate headers', 'Track errors'];
+  const criteria = ['Validate headers', 'Track errors'];
   const projection = emptyProjection(runId);
   withDb((db) =>
     new SqliteRunStore(db).insertRun({
       runId,
       sessionId,
       projection,
-      snapshot: {
-        permissionMode: 'legacy',
-        permissionModeSource: 'builtin',
-        definition,
-        definitionHash: definitionHash(definition),
-        source: null,
+      snapshot: runSnapshot({
         criteriaVersionId: 'criteria_first',
-        mode: 'mock',
-        models: {},
+        input: { brief: 'Check headers.', criteria },
         startedAt: new FakeClock().nowIso(),
-      },
+      }),
     }),
   );
   const guide = await workspaces.generateReviewGuide(sessionId);
@@ -481,12 +474,11 @@ it('invalidates c1 on the same tree when a criteria patch changes the applied or
   projection.patches.reorder = {
     patchId: 'reorder',
     kind: 'criteria',
-    scope: { nodeId: null },
-    before: { criteriaVersionId: 'criteria_first', criteria: definition.input.criteria },
+    scope: { purpose: null },
+    before: { criteriaVersionId: 'criteria_first', criteria },
     after: { criteriaVersionId: 'criteria_next', criteria: ['Track errors', 'Validate headers'] },
     controlRevision: 1,
     executionIds: ['execution_next'],
-    iterationIds: [],
   };
   withDb((db) => new SqliteRunStore(db).saveProjection(runId, projection));
   const changed = await workspaces.proofBrief(sessionId);
@@ -527,22 +519,22 @@ it('checks the Git base pin even when just the ref is moved or removed', async (
   expect(model).toHaveBeenCalledOnce();
 });
 
-it('lets the user regenerate a legacy guide that lacks the criteria binding', async () => {
+it('lets the user regenerate a guide missing the criteria binding', async () => {
   const model = vi.fn<CallModel>().mockResolvedValue(answer());
   const { workspaces, sessionId, addChanges, withDb, stored } = await fixture(model);
   await addChanges();
   const guide = await workspaces.generateReviewGuide(sessionId);
-  const legacy = JSON.stringify({
+  const invalid = JSON.stringify({
     ...guide,
     comparison: { ...guide.comparison, criteriaHash: undefined },
   });
   withDb((db) =>
     db
       .prepare('UPDATE proof_review_guides SET guide_json=? WHERE session_id=?')
-      .run(legacy, sessionId),
+      .run(invalid, sessionId),
   );
   expect((await workspaces.proofBrief(sessionId)).reviewGuide).toBeNull();
-  expect(stored()).toBe(legacy);
+  expect(stored()).toBe(invalid);
   expect((await workspaces.generateReviewGuide(sessionId)).guideId).not.toBe(guide.guideId);
   expect(model).toHaveBeenCalledTimes(2);
 });

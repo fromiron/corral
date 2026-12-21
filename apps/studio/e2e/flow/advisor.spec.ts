@@ -4,12 +4,12 @@ import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
+import { sessionAdvisor } from './advisor-session.ts';
 import { waitForStill } from './probe.ts';
 
 // The conversation's advisor on the tool line (features/advisor.md "두는 곳" 대화, "보이는 곳";
 // features/composer-flow.md "튐 없는 본문"): turning it on and off moves neither the tool line nor
-// the input, at every width; a request refused for the advisor's model says so once, on its
-// message's meta line, and that line's action opens the advisor control.
+// the input, at every width. Recovery appears where the request stopped.
 
 /** Where a run of this scene leaves its screenshots, when one is asked for. */
 const SHOTS = process.env.CORRAL_REFUSAL_SHOTS;
@@ -68,7 +68,7 @@ test.describe("the conversation's advisor", () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test("a request refused for the advisor's model says so and opens the advisor", async ({
+  test('an unavailable advisor is identified before sending and can be turned off without losing the draft', async ({
     page,
     corral,
   }) => {
@@ -87,6 +87,57 @@ test.describe("the conversation's advisor", () => {
     await turn(page, 'on');
     await requestBox(page).fill('Find why login is slow');
     await requestBox(page).press('Enter');
+    const problem = page.getByRole('alert').filter({ hasText: 'model-gone' });
+    await expect(problem).toHaveCount(1);
+    await expect.soft(problem).toContainText(en.Refusal.advisor);
+    await expect(page.locator('[data-chat-item]')).toHaveCount(0);
+    await expect(requestBox(page)).toHaveValue('Find why login is slow');
+    expect(corral.server.coordinator.listRuns()).toEqual([]);
+    expect(corral.fake?.seen.tokens).toHaveLength(0);
+    await page.getByRole('button', { name: en.Refusal.chooseAdvisor }).click();
+    const enabled = page.getByRole('switch', { name: 'Advisor' });
+    await expect(enabled).toBeChecked();
+    await enabled.click();
+    await expect(advisor(page)).toHaveAttribute('data-state', 'off');
+    await page.keyboard.press('Escape');
+    await expect(problem).toHaveCount(0);
+    await expect(requestBox(page)).toHaveValue('Find why login is slow');
+    await requestBox(page).press('Enter');
+    await expect(page.getByTestId('chat-timeline')).toContainText('Done.');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+    expect(corral.errors).toEqual([]);
+  });
+
+  test('a model lost between preparation and starting identifies the advisor on the refused request', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    await newConversation(page);
+    await turn(page, 'on');
+    const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
+    await page.route(
+      '**/api/v1/runs/prepare',
+      async (route) => {
+        const response = await route.fetch();
+        expect(await response.json()).toEqual({ ready: true, problems: [] });
+        await sessionAdvisor(page, sessionId, 'model-gone');
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const refused = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' && response.url().endsWith('/api/v1/runs'),
+    );
+    await requestBox(page).fill('Find why login is slow');
+    await requestBox(page).press('Enter');
+    const response = await refused;
+    expect(response.status()).toBe(400);
+    expect(await response.json()).toMatchObject({
+      runId: null,
+      receipt: { error: { code: 'SCHEMA_INVALID', reason: 'advisor_model' } },
+    });
     const line = page
       .locator('[data-chat-item]')
       .filter({ hasText: 'Find why login is slow' })
@@ -129,9 +180,8 @@ test.describe("the conversation's advisor", () => {
     await expect(page.getByRole('switch', { name: 'Advisor' })).toBeChecked();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('switch', { name: 'Advisor' })).toHaveCount(0);
-    // The refused start's own 422, which the browser logs, and nothing else.
     expect(corral.errors).toEqual([
-      'Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)',
+      'Failed to load resource: the server responded with a status of 400 (Bad Request)',
     ]);
   });
 });

@@ -1,7 +1,6 @@
 import { type RunEvent, RunEvent as RunEventSchema } from '@corral/contracts';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
-import { definitionHash } from '../definition-hash.ts';
 import { applyEvent, emptyProjection, type RunProjection } from '../projection.ts';
 import type { RunStore, StoredRun } from '../store/run-store.ts';
 
@@ -11,29 +10,17 @@ import type { RunStore, StoredRun } from '../store/run-store.ts';
  */
 /**
  * `recordsProject`: the store records the project a run started in (SQLite). Others
- * report null and leave it to the Corral's project.
+ * report null.
  */
 export function describeRunStoreContract(
   name: string,
   makeStore: () => RunStore,
   options: { recordsProject?: boolean } = {},
 ) {
-  const definition = linearCorral(['writer'], 'store');
-
   function newRun(runId = 'run_store_1'): StoredRun {
     return {
       runId,
-      snapshot: {
-        permissionMode: 'legacy',
-        permissionModeSource: 'builtin',
-        definition,
-        definitionHash: definitionHash(definition),
-        source: null,
-        criteriaVersionId: 'crit_0001',
-        mode: 'mock',
-        models: {},
-        startedAt: '2026-10-15T00:00:00.000Z',
-      },
+      snapshot: runSnapshot({ requestId: 'req_' + runId }),
       projection: emptyProjection(runId),
     };
   }
@@ -211,7 +198,7 @@ export function describeRunStoreContract(
         scope: older.runId,
         commandId: 'cmd_1',
         payloadHash: 'h',
-        originalRequestHash: 'original_auto_request',
+        originalRequestHash: 'original_request',
         receipt: {
           commandId: 'cmd_1',
           runId: older.runId,
@@ -234,6 +221,26 @@ export function describeRunStoreContract(
         command.originalRequestHash,
       );
       expect(store.listRuns().map((r) => r.runId)).toEqual([newer.runId, older.runId]);
+    });
+
+    it('scopes summaries without losing tied start order, side questions or current status', () => {
+      const store = makeStore();
+      const first = { ...newRun('first'), sessionId: 'alpha' };
+      const side = { ...newRun('side'), sessionId: 'alpha' };
+      side.snapshot = { ...side.snapshot, aside: true };
+      store.transaction(() => {
+        store.insertRun(first);
+        store.insertRun({ ...newRun('other'), sessionId: 'beta' });
+        store.insertRun(side);
+        store.insertRun(newRun('standalone'));
+      });
+      const all = store.listRuns();
+      expect(store.listRuns({ sessionId: 'alpha' })).toEqual([all[1], all[3]]);
+      expect(store.listRuns({ runId: 'side' })).toEqual([expect.objectContaining({ aside: true })]);
+      expect(store.listRuns({ runId: 'missing' })).toEqual([]);
+      expect(store.listRuns({ sessionId: 'missing' })).toEqual([]);
+      store.saveProjection(first.runId, { ...first.projection, status: 'running' });
+      expect(store.listRuns({ runId: 'first' })[0]?.status).toBe('running');
     });
 
     it('keeps artifact bodies immutable', () => {
@@ -284,9 +291,9 @@ export function describeRunStoreContract(
         {
           runId: run.runId,
           status: 'running',
-          corralId: definition.id,
+          requestId: run.snapshot.requestId,
+          round: 1,
           startedAt: '2026-10-15T00:00:00.000Z',
-          // An inline definition has no saved Corral: the default project, where recorded.
           projectId: options.recordsProject ? 'default' : null,
           sessionId: null,
         },

@@ -1,18 +1,11 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
-  chooseTeam,
-  newTeam,
-  openLibraryTeams,
+  lastRunSucceeded,
+  newConversation,
   openProject,
   projectTab,
-  savedTeams,
-  saveTemplateCopy,
-  startTestRun,
+  requestBox,
 } from './workbench.ts';
-
-// Projects in the in-browser runtime. Corrals
-// live in this browser's storage; demo runs last until reload and follow their Corral here.
-// Teams are kept per project in the library (library.md), which shows the project opened last.
 
 const switcher = (page: Page) =>
   page.getByRole('banner').getByRole('button', { name: /^Switch project: / });
@@ -31,18 +24,17 @@ async function singleAgentRun(page: Page) {
   const projectLocation = await page
     .getByRole('navigation', { name: 'Current location' })
     .innerText();
-  await saveTemplateCopy(page);
-  await startTestRun(page);
-  await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 20_000 });
-  await page.getByRole('link', { name: 'Open run page', exact: true }).click();
+  await newConversation(page);
+  await requestBox(page).fill('Fix the Docs project.');
+  await requestBox(page).press('Enter');
+  await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('navigation', { name: 'Current location' })).toContainText(
     projectLocation,
   );
-  // Back through the run, the editor and the library to the project.
   for (let step = 0; step < 5 && page.url() !== project; step++) await page.goBack();
 }
 
-test('a project keeps its Crews and runs apart, and / returns to it', async ({ page }) => {
+test('a project keeps its runs apart, and / returns to it', async ({ page }) => {
   await page.goto('/?delay=50');
   // A cold dev server can take a while to serve the first page.
   await expect(page).toHaveURL(/\/projects\/default(\?.*)?$/, { timeout: 20_000 });
@@ -59,16 +51,10 @@ test('a project keeps its Crews and runs apart, and / returns to it', async ({ p
   await expect(page).toHaveURL(new RegExp(`/projects/${docs}`));
   await projectTab(page, 'Runs');
   await expect(page.getByRole('region', { name: 'Runs' }).getByRole('listitem')).toHaveCount(1);
-  await openLibraryTeams(page, 'Docs');
-  await expect(savedTeams(page)).toHaveCount(1);
-
-  // The other project has neither.
   await openProject(page, 'My project');
   await expect(page).toHaveURL(/\/projects\/default$/);
   await projectTab(page, 'Runs');
   await expect(page.getByText('No runs yet.')).toBeVisible();
-  await openLibraryTeams(page, 'My project');
-  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
 
   // `/` opens the project worked in last.
   await openProject(page, 'Docs');
@@ -77,37 +63,18 @@ test('a project keeps its Crews and runs apart, and / returns to it', async ({ p
   await expect(page).toHaveURL(new RegExp(`/projects/${docs}$`));
 });
 
-test('two projects may share a name; a Crew moves; an archived project is hidden', async ({
-  page,
-}) => {
+test('two projects may share a name; an archived project is hidden', async ({ page }) => {
   await newProject(page, 'Same');
   const first = new URL(page.url()).pathname.split('/').at(-1) ?? '';
   await newProject(page, 'Same');
   const second = new URL(page.url()).pathname.split('/').at(-1) ?? '';
   expect(second).not.toBe(first);
 
-  // The library shows the project opened last: the second.
-  await openLibraryTeams(page);
-  await newTeam(page);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/library\/teams$/);
-  const detail = await chooseTeam(page, 'Untitled Crew');
-  await detail.getByRole('button', { name: 'Move to…', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Same', exact: true }).click();
-  await expect(savedTeams(page)).toHaveCount(0);
-  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
-  await page.goto(`/projects/${first}`);
-  await openLibraryTeams(page);
-  await expect(savedTeams(page)).toHaveCount(1);
-
   // Archive the second: gone from the switcher, still listed on request, and restorable.
   await page.goto(`/projects/${second}`);
   await page.getByRole('button', { name: 'Actions for Same' }).click();
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(page.getByRole('note')).toContainText('archived');
-  await openLibraryTeams(page);
-  await expect(page.getByRole('note')).toContainText('archived');
-  await expect(page.getByRole('link', { name: 'New Crew', exact: true })).toBeHidden();
   await page.goto(`/projects/${first}`);
   await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
   await switcher(page).click();

@@ -8,7 +8,6 @@ export interface DesktopRun {
   status: string;
   controlRevision?: number;
   title?: string;
-  crew?: boolean;
 }
 
 export const terminalRunStatuses = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);

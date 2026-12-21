@@ -29,15 +29,6 @@ export function inheritsProviderReasoning(
   );
 }
 
-export const RoleRunOverride = z
-  .strictObject({
-    modelProfile: Identifier.optional(),
-    reasoning: ReasoningPolicy.optional(),
-  })
-  .refine((value) => Object.keys(value).length > 0, 'empty role override');
-export const RoleRunOverrides = z.record(Identifier, RoleRunOverride);
-export type RoleRunOverrides = z.infer<typeof RoleRunOverrides>;
-
 export const ReasoningWire = z.strictObject({
   kind: z.enum(['effort', 'omitted']),
   value: z.string().max(64).nullable(),

@@ -29,8 +29,6 @@ import {
   fontWeights,
   SizeScope,
 } from './index.ts';
-import { type JoinBranch, JoinWorktreesCard, type MergeInGit } from './JoinWorktreesCard.tsx';
-import { RecipeStatusPanel, recipeStatusShown } from './RecipeStatusPanel.tsx';
 import {
   RequestAreaContext,
   RequestCardHead,
@@ -175,8 +173,6 @@ export function ApprovalPanel({
   action,
   readOnly = false,
   skip,
-  onMergeInGit,
-  joinBranches,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -209,8 +205,6 @@ export function ApprovalPanel({
   readOnly?: boolean;
   /** Approvals another part of the host draws and answers (continue-or-stop decisions). */
   skip?: (approval: ApprovalView) => boolean;
-  onMergeInGit?: MergeInGit;
-  joinBranches?: (approval: ApprovalView) => readonly JoinBranch[] | undefined;
 }) {
   const t = useTranslations('Approvals');
   const headingId = useId();
@@ -218,11 +212,9 @@ export function ApprovalPanel({
   const lead = useStore(session, (s) =>
     !action || !showRelatedPanels
       ? 'approvals'
-      : recipeStatusShown(s.events)
-        ? 'recipe'
-        : interactionShown(s.events, s.projection)
-          ? 'interaction'
-          : 'approvals',
+      : interactionShown(s.events, s.projection)
+        ? 'interaction'
+        : 'approvals',
   );
   const all = useStore(session, (s) => s.projection?.approvals);
   const artifacts = useStore(session, (s) => s.projection?.artifacts);
@@ -230,7 +222,6 @@ export function ApprovalPanel({
   const inArea = useContext(RequestAreaContext);
   const page = useContext(RequestPageContext);
   const toolCalls = useStore(session, (s) => s.projection?.toolCalls);
-  const nodes = useStore(session, (s) => s.definition?.nodes);
   const tTurn = useTranslations('Turn');
   const approvals = useMemo(
     () =>
@@ -359,11 +350,6 @@ export function ApprovalPanel({
 
   const related = showRelatedPanels ? (
     <>
-      <RecipeStatusPanel
-        session={session}
-        onOpenArtifact={onOpenArtifact}
-        action={lead === 'recipe' ? action : undefined}
-      />
       <InteractionPanel
         session={session}
         readOnly={readOnly}
@@ -393,16 +379,8 @@ export function ApprovalPanel({
   /** Which limit paused the run, and at what count. */
   const limitText = (limit: NonNullable<ApprovalView['limit']>) =>
     t(`limit.title.${limit.kind}`, { used: limit.used, max: limit.max });
-  /** What waits; a breakpoint names the step it holds, a run limit the limit. */
   const kindText = (approval: ApprovalView) =>
-    approval.joinWorktrees
-      ? t('join.title')
-      : approval.limit
-        ? limitText(approval.limit)
-        : t(`kind.${approval.kind}`, {
-            step:
-              nodes?.find((node) => node.id === approval.nodeId)?.label ?? approval.nodeId ?? '',
-          });
+    approval.limit ? limitText(approval.limit) : t(`kind.${approval.kind}`);
   const toolLabel = (name: string) => (tTurn.has(`tool.${name}`) ? tTurn(`tool.${name}`) : name);
   const refusalText = (error: NonNullable<Receipt['error']>) =>
     t.has(`refusedAs.${error.code}`)
@@ -410,8 +388,6 @@ export function ApprovalPanel({
       : t('refused', { message: error.message });
   /** A decision already made, in words: the limit, the call or check, or the version. */
   const doneText = (approval: ApprovalView) => {
-    if (approval.joinWorktrees && approval.routeId)
-      return t(approval.routeId === 'apply_and_continue' ? 'join.doneApply' : 'join.doneContinue');
     if (approval.limit) return t('doneLimit', { limit: limitText(approval.limit) });
     if (approval.tool?.purpose === 'tool') {
       const plan = toolPlans[approval.tool.bodyRef];
@@ -464,7 +440,7 @@ export function ApprovalPanel({
   const decide = async (
     approvalId: string,
     decision: 'approve' | 'reject',
-    options?: { routeId?: string; scope?: 'conversation' },
+    options?: { scope?: 'conversation' },
   ) => {
     if (busy) return;
     // Focus in this decision's card is handed on when the card leaves.
@@ -564,17 +540,12 @@ export function ApprovalPanel({
       </Button>
     </>
   );
-  const joins = approvals.flatMap((approval) =>
-    approval.joinWorktrees ? [{ ...approval, joinWorktrees: approval.joinWorktrees }] : [],
-  );
-  const others = approvals.filter((approval) => !approval.joinWorktrees);
   const plain = approvals.filter(
     (approval) =>
-      approval.kind !== 'route' &&
-      (!approval.tool ||
-        (approval.tool.purpose === 'tool'
-          ? toolPlans[approval.tool.bodyRef]
-          : checkPlans[approval.tool.bodyRef])),
+      !approval.tool ||
+      (approval.tool.purpose === 'tool'
+        ? toolPlans[approval.tool.bodyRef]
+        : checkPlans[approval.tool.bodyRef]),
   );
   const approveShown = async (approvalIds: readonly string[]) => {
     const last = approvalIds.at(-1);
@@ -591,32 +562,7 @@ export function ApprovalPanel({
     setBusy(false);
   };
   const decisionRow = (approval: (typeof approvals)[number]) =>
-    approval.kind === 'route' ? (
-      // A router that could not choose: each connected route is its own answer.
-      <>
-        <Button
-          variant="tertiary"
-          disabled={busy}
-          data-approval-action="decline"
-          onClick={() => void decide(approval.approvalId, 'reject')}
-        >
-          {t('rejectAs.route')}
-        </Button>
-        {(approval.routes ?? []).map((route, index) => (
-          <Button
-            key={route.id}
-            variant="secondary"
-            disabled={busy}
-            // The first route is the card's main action when focus is handed to it.
-            data-approval-action={index === 0 ? 'primary' : 'route'}
-            title={t('then.route')}
-            onClick={() => void decide(approval.approvalId, 'approve', { routeId: route.id })}
-          >
-            {route.label}
-          </Button>
-        ))}
-      </>
-    ) : approval.tool?.purpose === 'tool' ? (
+    approval.tool?.purpose === 'tool' ? (
       <>
         {policySettingsAction ? (
           // The rules of later runs are a way out of the card, apart from its decisions.
@@ -668,44 +614,7 @@ export function ApprovalPanel({
             {doneText(approval)}
           </p>
         ))}
-        {joins.map((approval, index) => (
-          <AgentCard
-            key={approval.approvalId}
-            data-testid={`approval-${approval.approvalId}`}
-            data-approval={approval.approvalId}
-            hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
-            role="article"
-            {...(compact
-              ? { 'aria-label': headingText(approval) }
-              : { 'aria-labelledby': `${headingId}-${approval.approvalId}` })}
-            className="text-caption"
-          >
-            <JoinWorktreesCard
-              approval={approval}
-              join={approval.joinWorktrees}
-              compact={compact}
-              readOnly={readOnly}
-              busy={busy}
-              onMergeInGit={onMergeInGit}
-              knownBranches={joinBranches?.(approval)}
-              onDecide={(routeId) => void decide(approval.approvalId, 'approve', { routeId })}
-              head={
-                <RequestCardHead
-                  title={headingText(approval)}
-                  titleId={`${headingId}-${approval.approvalId}`}
-                  owner={owner({ executionId: null, nodeId: approval.nodeId ?? null })}
-                  action={index === 0 ? cardAction : undefined}
-                />
-              }
-            />
-            {refused?.error ? (
-              <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
-                <BannerTitle>{refusalText(refused.error)}</BannerTitle>
-              </Banner>
-            ) : null}
-          </AgentCard>
-        ))}
-        {others.map((approval, index) => (
+        {approvals.map((approval, index) => (
           <AgentCard
             key={approval.approvalId}
             data-testid={`approval-${approval.approvalId}`}
@@ -730,7 +639,7 @@ export function ApprovalPanel({
                   </p>
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {index === 0 && !joins.length ? <RowAction action={cardAction} /> : null}
+                  {index === 0 ? <RowAction action={cardAction} /> : null}
                   {decisionButtons(approval)}
                 </div>
               </div>
@@ -740,9 +649,8 @@ export function ApprovalPanel({
                 titleId={`${headingId}-${approval.approvalId}`}
                 owner={owner({
                   executionId: approval.tool?.executionId ?? null,
-                  nodeId: approval.tool ? null : (approval.nodeId ?? null),
                 })}
-                action={index === 0 && !joins.length ? cardAction : undefined}
+                action={index === 0 ? cardAction : undefined}
               />
             )}
             <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>

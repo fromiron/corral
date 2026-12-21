@@ -21,12 +21,7 @@ const KINDS = [
 ] as const;
 export type PresenceKind = (typeof KINDS)[number];
 export type PresenceNeed = 'approval' | 'question' | 'continue';
-export type PresenceDetail =
-  | 'waiting_agents'
-  | 'waiting_reply'
-  | 'watching'
-  | 'round_limit'
-  | 'rounds_stalled';
+export type PresenceDetail = 'waiting_agents' | 'waiting_reply';
 export type PresenceTone = 'neutral' | 'active' | 'success' | 'warning' | 'danger';
 export type PresenceGroup = 'attention' | 'running' | 'completed' | 'cancelled' | 'ready' | 'empty';
 
@@ -47,20 +42,6 @@ export interface PresenceRequest {
   /** Smaller is older. */
   order: number;
 }
-
-/** How a Loop's round ended (the `loop.iteration_finished` outcome). */
-export type LoopOutcome =
-  | 'pass'
-  | 'revise'
-  | 'inconclusive'
-  | 'cap_reached'
-  | 'stalled'
-  | 'cancelled';
-
-const OUT_OF_ROUNDS: Partial<Record<LoopOutcome, PresenceDetail>> = {
-  cap_reached: 'round_limit',
-  stalled: 'rounds_stalled',
-};
 
 export const PRESENCE_EXIT_GRACE_MS = 2_000;
 
@@ -122,7 +103,6 @@ export type ExecutionAwaits = 'agents' | 'person' | 'nothing';
 
 export function executionPresence(execution: {
   status: ExecutionStatus;
-  observer?: boolean;
   awaits?: ExecutionAwaits;
 }): Presence {
   if (execution.status === 'waiting_children' && execution.awaits === 'person')
@@ -133,9 +113,7 @@ export function executionPresence(execution: {
         ? undefined
         : 'waiting_agents'
       : execution.status === 'waiting_message'
-        ? execution.observer
-          ? 'watching'
-          : 'waiting_reply'
+        ? 'waiting_reply'
         : undefined;
   const shown = presence(
     EXECUTION_KIND[execution.status],
@@ -143,17 +121,6 @@ export function executionPresence(execution: {
     detail,
   );
   return execution.status === 'cancelling' ? { ...shown, labelKey: 'state.cancelling' } : shown;
-}
-
-/** An advisor resting between reviews: it watches, and waits for nobody's answer. */
-export function executionWatching(
-  execution: { status: ExecutionStatus; advisor?: boolean } | undefined,
-): boolean {
-  return (
-    !!execution &&
-    executionPresence({ status: execution.status, observer: execution.advisor === true }).detail ===
-      'watching'
-  );
 }
 
 /**
@@ -168,8 +135,6 @@ export function runPresence(
   },
   executions: readonly { status: ExecutionStatus }[],
   pending: readonly PresenceRequest[],
-  /** Each Loop's last finished round's outcome, in the order the Loops started. */
-  loops: readonly (LoopOutcome | null)[] = [],
 ): Presence {
   if (!TERMINAL_RUN_STATUSES.has(run.status)) {
     const earliest = pending.reduce<PresenceRequest | undefined>(
@@ -181,12 +146,7 @@ export function runPresence(
       return presence('awaiting_user', earliest?.kind ?? (approvalWaits ? 'approval' : 'continue'));
     if (run.status === 'awaiting_user') return presence('working');
   }
-  const kind = RUN_KIND[run.status];
-  // A completed Run that went on from a Loop's last candidate says why: the first Loop to start
-  // whose last round ran out. A Run that ended any other way says nothing of its Loops.
-  const ranOut =
-    kind === 'succeeded' ? loops.find((outcome) => outcome && OUT_OF_ROUNDS[outcome]) : null;
-  return presence(kind, undefined, ranOut ? OUT_OF_ROUNDS[ranOut] : undefined);
+  return presence(RUN_KIND[run.status]);
 }
 
 /** The latest run's state, or `ready`/`empty` for a session without one. */

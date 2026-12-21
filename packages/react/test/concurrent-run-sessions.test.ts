@@ -1,6 +1,6 @@
 import type { Receipt, RunCommand } from '@corral/contracts';
 import type { RuntimeTransport, TransportHandlers } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRunSessions } from '../../../apps/studio/src/runSessions.ts';
 
@@ -21,7 +21,7 @@ it('run views retain independent SSE and cancel targets across navigation', asyn
     relatedEventIds: [],
   }));
   const transport = {
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe: (id: string, _cursor: number, handlers: TransportHandlers) => {
       subscriptions.set(id, handlers);
       return () => {
@@ -69,7 +69,7 @@ it('moving the last run view in one commit preserves its stream and pending rece
   let finish = (_receipt: Receipt) => {};
   let command: RunCommand | undefined;
   const transport = {
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
     subscribe: vi.fn(() => unsubscribe),
     sendCommand: vi.fn((input: RunCommand) => {
       command = input;
@@ -118,7 +118,7 @@ it('moving the last run view in one commit preserves its stream and pending rece
 it('a run view that opens a moment after the last one left takes up the same stream and what was loaded; with none opening, the stream ends', async () => {
   const unsubscribe = vi.fn();
   const transport = {
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
     subscribe: vi.fn(() => unsubscribe),
   } as unknown as RuntimeTransport;
   const views = createRunSessions(transport);

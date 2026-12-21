@@ -4,7 +4,7 @@
 
 A local-first glass-box development environment for AI coding agents.
 
-**A glass-box ADE for frontier models.** An agentic development environment should let you start with one request, leave a capable model room to work, and decide what to keep by inspecting the result. Bring in a second model, a meeting or a team when the work benefits from it.
+**A glass-box ADE for frontier models.** An agentic development environment should let you start with one request, leave a capable model room to work, and decide what to keep by inspecting the result. Bring in a second model, a meeting or independent review when the work benefits from it.
 
 This document describes product direction and design principles only. The [specifications](docs/specs/README.md) are the single source of truth for current behavior.
 
@@ -39,7 +39,7 @@ Imagine a check passed, then a second edit changed the same file. When you retur
 - **Token-efficient.** Remove duplicate instructions, repeated reads and obsolete output. Preserve required tools, recent constraints, failure evidence and access to original sources. Count retries, cache effects and extra calls when measuring cost per successful task.
 - **Harness-extensible.** Let people choose providers, skills, extensions and MCP tools. Keep a common place to review the work while making each runtime's limits clear.
 
-[Pi](https://github.com/earendil-works/pi) is the foundation for native execution. It gives Corral a place to manage inputs and tools and observe requests directly. [ACP](docs/specs/features/acp-adapter.md) is an optional route for an external agent to run a conversation or a team role. That agent runs on the host under its own isolation and approval policies. Corral handles supported permission requests and can compare file snapshots, but cannot see the agent's internal model requests. A Git worktree separates working copies and provides no OS sandbox.
+[Pi](https://github.com/earendil-works/pi) is the foundation for native execution. It gives Corral a place to manage inputs and tools and observe requests directly. [ACP](docs/specs/features/acp-adapter.md) is an optional route for an external agent to run a conversation. That agent runs on the host under its own isolation and approval policies. Corral handles supported permission requests and can compare file snapshots, but cannot see the agent's internal model requests. A Git worktree separates working copies and provides no OS sandbox.
 
 ## Red lines
 

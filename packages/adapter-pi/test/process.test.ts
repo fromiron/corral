@@ -5,14 +5,14 @@ import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canonicalJson, isWorkAgent, type RunEvent } from '@corral/contracts';
+import { canonicalJson, type RunEvent } from '@corral/contracts';
 import {
   Coordinator,
   InProcessTransport,
   type RunProjection,
   waitForProjection,
 } from '@corral/core';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { startCompatibleEndpoint } from '@corral/testkit/endpoint';
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
@@ -22,7 +22,7 @@ import { processChannel } from '../src/channel.ts';
 import { endpointProvider } from '../src/endpoint.ts';
 import { SDK_WORKER_ENTRY, sdkProcessChannel, WORKER_ENTRY } from '../src/index.ts';
 import { modelBridgeChannel } from '../src/model-bridge.ts';
-import { LEGACY_PROTOCOL_VERSION as PROTOCOL_VERSION } from '../src/protocol.ts';
+import { CORE_PROTOCOL_VERSION } from '../src/protocol.ts';
 import { requestCredentials } from '../src/request-credentials.ts';
 import { sandboxChannel } from '../src/sandbox-channel.ts';
 import { liveModels } from './harness.ts';
@@ -64,7 +64,8 @@ async function run(transport: InProcessTransport) {
   const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'cmd_process',
-    definition: linearCorral(['writer']),
+    choice: { modelProfile: 'model-a' },
+    brief: 'Write a memo.',
     mode: 'live',
   });
   return { runId: runId ?? '', final: await waitForProjection(transport, runId ?? '', settled) };
@@ -235,17 +236,16 @@ describe('worker in a child process', () => {
       if ((frame as { type: string }).type === 'ready') {
         channel.send({
           type: 'start',
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: CORE_PROTOCOL_VERSION,
           executionId: 'exec_1',
           model: { provider: 'openai', modelId: 'no-such-model' },
-          role: { name: 'Writer', prompt: 'Write.', outputContract: 'text' },
+          agent: { name: 'Writer', prompt: 'Write.', outputContract: 'text' },
+          purpose: 'main',
           inputs: [{ name: 'brief', artifactVersionId: null, text: 'Brief.' }],
           criteriaVersionId: 'crit_0001',
-          round: null,
-          tools: ['write_artifact', 'submit_result'],
-          assignment: { kind: 'scheduled' },
-          delegateTo: [],
-          askTo: [],
+          round: 1,
+          tools: ['report_claims'],
+          assignment: { kind: 'main' },
         });
       }
     });
@@ -312,13 +312,10 @@ describe('worker in a child process', () => {
       ];
       const resourceHash = createHash('sha256').update(canonicalJson(files)).digest('hex');
       try {
-        const definition = linearCorral(['writer']);
-        const writer = definition.nodes.find(isWorkAgent);
-        const [role] = definition.roles;
-        if (!writer || !role) throw new Error('missing writer fixture');
-        const stepInstruction = 'Summarize only the sources selected for this step.';
-        writer.stepInstruction = stepInstruction;
-        const deliveries: { role: number; step: number }[] = [];
+        const main = agentConfig({ allowedCollaborationTools: [] });
+        const instructions =
+          'Summarize only the sources selected for this request. Distinguish reported sales from forecasts and explain the limits of the evidence for each time period.';
+        const deliveries: { agent: number; brief: number }[] = [];
         let calls = 0;
         const claimDeclarations: boolean[] = [];
         const payloadHashes: string[] = [];
@@ -338,19 +335,34 @@ describe('worker in a child process', () => {
           replayBoundaries.push(boundary);
           if (boundary.compaction) return 'Short checkpoint of historical material.';
           deliveries.push({
-            role: payload.split(role.prompt).length - 1,
-            step: payload.split(stepInstruction).length - 1,
+            agent: payload.split(main.prompt).length - 1,
+            brief: payload.split(instructions).length - 1,
           });
           calls += 1;
-          claimDeclarations.push(payload.includes('"name":"report_claims"'));
+          claimDeclarations.push(
+            JSON.stringify((body as { tools?: unknown[] }).tools ?? []).includes(
+              '"name":"report_claims"',
+            ),
+          );
           if (sdk) expect(payload).toContain(skillText);
           if (withImage) expect(payload).toContain(`data:image/png;base64,${image.data}`);
-          const written = [...payload.matchAll(/artv_[A-Za-z0-9]+/g)].at(-1)?.[0];
           if (calls === 1)
-            return { toolCall: { name: 'write_artifact', args: { text: 'Hi from the endpoint' } } };
-          if (calls === 2)
-            return { toolCall: { name: 'submit_result', args: { artifactVersionIds: [written] } } };
-          return 'Done.';
+            return {
+              toolCall: {
+                name: 'report_claims',
+                args: {
+                  claims:
+                    !sdk && withImage
+                      ? Array.from({ length: 4 }, (_, index) => ({
+                          kind: 'other',
+                          text: `Section ${index + 1} of the selected source contains the figures for this period. Earlier periods require another source.`,
+                          cites: [],
+                        }))
+                      : [],
+                },
+              },
+            };
+          return 'Hi from the endpoint';
         });
         const harness = {
           binding: { profileId: 'empty', revision: 1 },
@@ -372,7 +384,7 @@ describe('worker in a child process', () => {
                 },
               ]
             : [],
-          allowedTools: ['write_artifact', 'submit_result'],
+          allowedTools: ['report_claims'],
           tools: [],
           diagnostics: [],
         };
@@ -430,7 +442,7 @@ describe('worker in a child process', () => {
                     ...input,
                     resumeContext: {
                       version: 1,
-                      role: input.role,
+                      agent: input.agent,
                       criteria: 'Cite sources.',
                       protectedContext: {
                         version: 1,
@@ -449,25 +461,33 @@ describe('worker in a child process', () => {
                             // Historical system sections are rebuilt, not replayed on top of the new ones.
                             {
                               role: 'system',
-                              content: `${role.prompt}\n${stepInstruction}`,
+                              content: `${main.prompt}\n${instructions}`,
                               timestamp: 0,
                             },
                             { role: 'user', content: 'Historical request.', timestamp: 1 },
                             fauxAssistantMessage(
                               [
                                 fauxToolCall(
-                                  'write_artifact',
-                                  { text: 'Historical result before interruption.' },
-                                  { id: 'old_write' },
+                                  'report_claims',
+                                  {
+                                    claims: [
+                                      {
+                                        kind: 'other',
+                                        text: 'Historical result before interruption.',
+                                        cites: [],
+                                      },
+                                    ],
+                                  },
+                                  { id: 'old_claim' },
                                 ),
                               ],
                               { stopReason: 'toolUse' },
                             ) as unknown as Record<string, unknown>,
                             {
                               role: 'toolResult',
-                              toolCallId: 'old_write',
-                              toolName: 'write_artifact',
-                              content: [{ type: 'text', text: 'artv_old0001' }],
+                              toolCallId: 'old_claim',
+                              toolName: 'report_claims',
+                              content: [{ type: 'text', text: 'Recorded.' }],
                               isError: false,
                               timestamp: 2,
                             },
@@ -499,17 +519,19 @@ describe('worker in a child process', () => {
             },
           }),
         );
-        if (sdk) role.harness = harness.binding;
+        if (sdk) main.harness = harness.binding;
         const { data: _data, ...reference } = image;
-        if (withImage) definition.input.images = [reference];
-        const result = await transport.startRun({
-          schemaVersion: '0.1',
+        const request = runRequest({
+          main,
+          input: { brief: instructions, criteria: ['Cite sources.'] },
           commandId: 'cmd_process',
           sessionId: 'session_images',
-          definition,
           mode: 'live',
         });
-        const runId = result.runId!;
+        if (withImage) request.input.images = [reference];
+        const result = await transport.startRun(request);
+        if (!result.runId) throw new Error(JSON.stringify(result.receipt.error));
+        const runId = result.runId;
         const final = await waitForProjection(transport, runId, settled);
         expect(replayBoundaries.length).toBeGreaterThan(0);
         for (const boundary of replayBoundaries)
@@ -527,14 +549,14 @@ describe('worker in a child process', () => {
         expect(await transport.getArtifactText(runId, output)).toBe('Hi from the endpoint');
         expect(endpoint.models.every((m) => m === 'llama3.2')).toBe(true);
         expect(endpoint.authorizations.length).toBeGreaterThan(1);
-        expect(deliveries).toEqual(payloadHashes.map(() => ({ role: 1, step: 1 })));
+        expect(deliveries).toEqual(payloadHashes.map(() => ({ agent: 1, brief: 1 })));
         expect(endpoint.authorizations.every((a) => a === authorization)).toBe(true);
         {
           const events: RunEvent[] = [];
           const stop = transport.subscribe(runId, 0, { onEvent: (event) => events.push(event) });
           await Promise.resolve();
           stop();
-          expect(JSON.stringify(events)).not.toContain(stepInstruction);
+          expect(JSON.stringify(events)).not.toContain(instructions);
           if (!sdk && withImage) {
             const declarationEvidence = events
               .filter((event) => event.type === 'model.request_prepared')
@@ -557,7 +579,9 @@ describe('worker in a child process', () => {
               .filter((e) => e.type === 'model.payload_recorded')
               .map((e) => e.payload.payloadHash),
           ).toEqual(payloadHashes);
-          for (const event of events.filter((event) => event.type === 'model.payload_recorded')) {
+          for (const [index, event] of events
+            .filter((event) => event.type === 'model.payload_recorded')
+            .entries()) {
             const usage = event.payload.contextUsage;
             expect(usage).toMatchObject({
               coverage: 'request',
@@ -566,9 +590,9 @@ describe('worker in a child process', () => {
             expect(usage?.usedTokens).toBe(
               usage?.parts.reduce((sum, part) => sum + part.tokens, 0),
             );
-            expect(
-              usage?.parts.find((part) => part.category === 'system_tools')?.tokens,
-            ).toBeGreaterThan(0);
+            const tools = usage?.parts.find((part) => part.category === 'system_tools');
+            if (claimDeclarations[index]) expect(tools?.tokens).toBeGreaterThan(0);
+            else expect(tools).toBeUndefined();
             expect(usage?.parts.find((part) => part.category === 'messages')?.omission).toBe(
               withImage ? 'unmeasured_image' : undefined,
             );

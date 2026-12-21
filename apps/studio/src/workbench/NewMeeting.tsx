@@ -1,4 +1,4 @@
-import type { AutoModelChoice, MeetingConfig } from '@corral/contracts';
+import type { MeetingConfig, ModelChoice } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
 
 import {
@@ -22,9 +22,9 @@ import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { AutoModelMenu } from './AutoModelMenu.tsx';
-import { sessionRunMode } from './autoChoice.ts';
 import { useExternalAgents } from './automation.ts';
 import { externalModelOptionId, useExternalModelOptions } from './externalModelOptions.ts';
+import { sessionRunMode } from './modelChoice.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import { useModelProfiles } from './useModels.ts';
 
@@ -43,11 +43,11 @@ interface Draft {
   aliases: string;
   role: string;
   prompt: string;
-  choice: AutoModelChoice;
+  choice: ModelChoice;
   open: boolean;
 }
 
-const blank = (key: string, choice: AutoModelChoice): Draft => ({
+const blank = (key: string, choice: ModelChoice): Draft => ({
   key,
   name: null,
   aliases: '',
@@ -120,15 +120,11 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
   const available = liveModels
     ? (profiles ?? []).filter((profile) => profile.available).map((p) => p.profileId)
     : ['model-a', 'model-b'];
-  const pick = (index: number): AutoModelChoice => ({
+  const pick = (index: number): ModelChoice => ({
     modelProfile: available[index % available.length] ?? '',
   });
   const [openField, setOpenField] = useState<string | null>(null);
-  const field = (
-    label: string,
-    choice: AutoModelChoice,
-    onChange: (choice: AutoModelChoice) => void,
-  ) =>
+  const field = (label: string, choice: ModelChoice, onChange: (choice: ModelChoice) => void) =>
     liveModels ? (
       <AutoModelMenu
         value={choice}
@@ -151,7 +147,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         onValueChange={(modelProfile) => onChange({ modelProfile })}
       />
     );
-  const externalOption = ({ externalAgent: agent }: AutoModelChoice) =>
+  const externalOption = ({ externalAgent: agent }: ModelChoice) =>
     agent
       ? externalOptions.find(
           (o) => o.option.id === externalModelOptionId(agent.agentId, agent.config?.model.value),
@@ -191,7 +187,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
   const secretary = secretaryChoice.modelProfile ? secretaryChoice : pick(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const isAvailable = (model: AutoModelChoice) =>
+  const isAvailable = (model: ModelChoice) =>
     model.externalAgent
       ? externalOption(model)?.disabled === false
       : available.includes(model.modelProfile);

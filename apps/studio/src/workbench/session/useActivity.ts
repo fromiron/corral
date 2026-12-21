@@ -6,13 +6,9 @@ import {
   type RunSummary,
 } from '@corral/core';
 import {
-  agentName,
-  executionPresence,
   executionViewPresence,
-  executionWatching,
   type Presence,
   projectionPresence,
-  type RunSessionState,
   type RunSessionStore,
   runPresence,
   stopAsks,
@@ -27,7 +23,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
 import { useServices } from '../../services.tsx';
 import { executionPlace } from '../composerIntent.ts';
-import { useSnapshotDetails, useWorkFlowShownBeside } from '../shownRunView.ts';
+import { useOverviewShownBeside, useSnapshotDetails } from '../shownRunView.ts';
 import { currentAgentExecutions, toolRows } from '../widgets/selectors.ts';
 import { type ChatWidgetModel, useChatWidget } from '../widgets/useChatWidgets.tsx';
 import { type TrayPlacement, usePendingTray } from './pendingTrayState.ts';
@@ -47,21 +43,6 @@ export interface ActivityRole {
   presence: Presence;
   /** What it does now, named as the work log names it; null when no exact step is known. */
   activity: string | null;
-  startedAt: string | null;
-}
-
-/**
- * An advisor of the run (features/advisor.md "보이는 곳"): it watches the roles and is not one of
- * them, so it takes no instruction and nothing that counts roles counts it.
- */
-export interface ActivityAdvisor {
-  id: string;
-  name: string;
-  presence: Presence;
-  /** Resting between reviews, or reviewing; null when its state says otherwise (paused, failed). */
-  review: 'watching' | 'reviewing' | null;
-  /** Its advice that reached their targets; dropped and undelivered advice are not counted. */
-  delivered: number;
   startedAt: string | null;
 }
 
@@ -95,20 +76,11 @@ export interface ActivityInput {
     roles: number;
   } | null;
   roles: ActivityRole[];
-  /** The run's advisors still watching or reviewing, and those that failed. */
-  advisors?: ActivityAdvisor[];
-  /**
-   * The run's flow has reached its end: no role, task, approval or question is open, so nothing
-   * but its advisors' last reviews keeps it going (features/composer-flow.md "활동 바").
-   */
-  flowEnded?: boolean;
   /** Requests waiting in the tray over the session's runs, and the running run's first. */
   waiting: { count: number; first: WaitingItem | null };
   tray: TrayPlacement;
   /** `data-presence-label` values on screen in the conversation. */
   visible: ReadonlySet<string>;
-  /** The join target, when one is chosen. */
-  target: string | null;
 }
 
 export type ClosedLine =
@@ -116,8 +88,6 @@ export type ClosedLine =
   | { kind: 'waiting'; count: number; item: WaitingItem | null }
   | { kind: 'role'; role: ActivityRole; others: number }
   | { kind: 'target'; role: ActivityRole; stateShown: boolean }
-  /** The flow has reached its end and an advisor's last review keeps the run open. */
-  | { kind: 'advisor'; advisor: ActivityAdvisor }
   | { kind: 'summary'; stateShown: boolean }
   | { kind: 'none' };
 
@@ -133,7 +103,7 @@ export function roleSeen(input: Pick<ActivityInput, 'run' | 'visible'>, role: { 
 
 /**
  * The closed line: the first that holds of (1) a waiting request whose card is measured
- * off-screen, (2) a working role whose row is off-screen, (3) the join target's activity, (4) an
+ * off-screen, (2) a working role whose row is off-screen, (3) the main agent's activity, (4) an
  * advisor's last review once the flow has reached its end (why the run has not ended) and (5) the
  * run's summary. A pause between steps, or for a person, is no last review. A lost link comes before all of them: what follows may be stale.
  */
@@ -152,9 +122,9 @@ export function closedLine(input: ActivityInput): ClosedLine {
     const away = input.roles.filter(
       (role) => WORKING.has(role.presence.kind) && !roleSeen(input, role),
     );
-    const named = away.find((role) => role.id === input.target) ?? away[0];
+    const named = away.find((role) => role.id === run.lead) ?? away[0];
     if (named) return { kind: 'role', role: named, others: away.length - 1 };
-    const target = input.roles.find((role) => role.id === (input.target ?? run.lead));
+    const target = input.roles.find((role) => role.id === run.lead);
     const targetSeen = Boolean(target && roleSeen(input, target));
     // A role's own row on screen says its state's detail beside the state (presence.md): the
     // line says only work the row does not. The run row says the run's state, not the lead's
@@ -163,12 +133,6 @@ export function closedLine(input: ActivityInput): ClosedLine {
     const said = target?.activity && !rowSays;
     if (target && (said || !targetSeen))
       return { kind: 'target', role: target, stateShown: !targetSeen };
-    // Only a review is a last review: a watching advisor waits for work that will not come, and a
-    // failed one holds nothing up (its row says it failed).
-    const reviewing = input.flowEnded
-      ? input.advisors?.find((advisor) => advisor.review === 'reviewing')
-      : undefined;
-    if (reviewing) return { kind: 'advisor', advisor: reviewing };
   }
   return { kind: 'summary', stateShown: !input.visible.has(`run:${run.runId}`) };
 }
@@ -260,7 +224,7 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
 const EMPTY_STORE = createStore(() => ({
   runId: null,
   projection: null,
-  definition: null,
+  snapshot: null,
   events: [],
   streamError: null,
   missingRunId: null,
@@ -283,13 +247,12 @@ function executionTimes(events: readonly RunEvent[]) {
 
 /**
  * What a role is doing, in words (features/presence.md "세부"): its presence detail (waiting for
- * agents, for a reply, watching) or the call it runs with what that call works on, as the work log
+ * agents, for a reply) or the call it runs with what that call works on, as the work log
  * names it. A bare tool name says nothing, and a call waiting on its approval card is the card's
  * to tell, so neither is an activity. Only open executions are roles: ended rounds do not pile up.
  */
 function rolesOf(
   projection: RunProjection,
-  definition: RunSessionState['definition'],
   events: readonly RunEvent[],
   toolName: (name: string) => string,
   detailText: (key: NonNullable<Presence['detailKey']>) => string,
@@ -305,12 +268,11 @@ function rolesOf(
       approval.status === 'pending' && approval.tool ? [approval.tool.toolCallId] : [],
     ),
   );
-  // An advisor is not one of the roles: it has its own row (`advisorsOf`).
   const open = currentAgentExecutions(projection).filter(
-    (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status) && !execution.advisor,
+    (execution) =>
+      !TERMINAL_EXECUTION_STATUSES.has(execution.status) && execution.purpose !== 'advisor',
   );
-  const nameOf = (execution: (typeof open)[number]) =>
-    definition?.nodes.find((item) => item.id === execution.nodeId)?.label ?? execution.nodeId;
+  const nameOf = (execution: (typeof open)[number]) => execution.name;
   return open.map((execution) => {
     const name = nameOf(execution);
     const peers = open.filter((other) => nameOf(other) === name).map((other) => other.executionId);
@@ -331,8 +293,10 @@ function rolesOf(
       running && !awaited.has(running.id) ? toolTarget(args.get(running.id) ?? {}) : null;
     const activity = presence.detailKey
       ? detailText(presence.detailKey)
-      : running && target
-        ? `${toolName(running.name)} · ${target}`
+      : running && !awaited.has(running.id)
+        ? target
+          ? `${toolName(running.name)} · ${target}`
+          : toolName(running.name)
         : null;
     const place =
       peers.length > 1 ? ` · ${executionPlace(projection, execution.executionId, peers)}` : null;
@@ -346,70 +310,6 @@ function rolesOf(
     };
   });
 }
-
-/**
- * The run's advisors that watch or review, and those that failed (features/advisor.md "보이는
- * 곳"): an ended advisor has nothing left to say, a failed one says it on its row. Each counts the
- * advice its node gave that reached a target, over its attempts.
- */
-function advisorsOf(
-  projection: RunProjection,
-  definition: RunSessionState['definition'],
-  events: readonly RunEvent[],
-  advisorWord: string,
-): ActivityAdvisor[] {
-  const times = executionTimes(events);
-  const delivered = new Map<string, number>();
-  for (const advice of Object.values(projection.advice ?? {})) {
-    const directive = advice.directiveId ? projection.directives[advice.directiveId] : undefined;
-    const node = projection.executions[advice.observerExecutionId]?.nodeId;
-    if (directive?.status === 'delivered' && node)
-      delivered.set(node, (delivered.get(node) ?? 0) + 1);
-  }
-  return currentAgentExecutions(projection)
-    .filter(
-      (execution) =>
-        execution.advisor &&
-        (!TERMINAL_EXECUTION_STATUSES.has(execution.status) || execution.status === 'failed'),
-    )
-    .map((execution) => {
-      const presence = executionPresence({ status: execution.status, observer: true });
-      return {
-        id: execution.executionId,
-        name: agentName(definition, execution.nodeId, advisorWord),
-        presence,
-        review: executionWatching(execution)
-          ? 'watching'
-          : presence.kind === 'working' || presence.kind === 'starting'
-            ? 'reviewing'
-            : null,
-        delivered: delivered.get(execution.nodeId) ?? 0,
-        startedAt: times.get(execution.executionId)?.first ?? null,
-      };
-    });
-}
-
-/**
- * Whether the run's flow has reached its end: it runs, nothing waits on a person, and no task but
- * an advisor's is open (a task with no execution yet is the flow's next step). The projection
- * records no end of the flow itself; this is what it says of one.
- */
-function flowEnded(projection: RunProjection, waiting: number): boolean {
-  if (projection.status !== 'running' || waiting > 0) return false;
-  const advisors = new Set(
-    Object.values(projection.executions).flatMap((execution) =>
-      execution.advisor ? [execution.taskId] : [],
-    ),
-  );
-  const openTask = Object.values(projection.tasks).some(
-    (task) => !advisors.has(task.taskId) && !ENDED_TASKS.has(task.status),
-  );
-  const openRole = Object.values(projection.executions).some(
-    (execution) => !execution.advisor && !TERMINAL_EXECUTION_STATUSES.has(execution.status),
-  );
-  return !openTask && !openRole;
-}
-const ENDED_TASKS = new Set(['completed', 'failed', 'cancelled']);
 
 export function useStopAsks(runId: string | null): boolean {
   const { runFor } = useServices();
@@ -442,12 +342,10 @@ export interface Activity {
 /** Everything the activity bar says, for the session's running run `ownActive`. */
 export function useActivity({
   ownActive,
-  target,
   anchor,
   open = false,
 }: {
   ownActive: RunSummary | null;
-  target: string | null;
   anchor: RefObject<HTMLElement | null>;
   /** The panel is open: its role rows say their roles' states. */
   open?: boolean;
@@ -457,21 +355,19 @@ export function useActivity({
   const ta = useTranslations('Approvals');
   const tw = useTranslations('Widgets');
   const tp = useTranslations('Presence');
-  const tadv = useTranslations('Advice');
   const model = useChatWidget();
   const connection = useSessionConnection();
   const tray = usePendingTray();
   const inConversation = useVisibleLabels(anchor);
   const runId = ownActive?.runId ?? null;
-  const cardsBeside = useWorkFlowShownBeside(runId ?? '');
-  // The composer's target list already follows and retains this run's store.
+  const cardsBeside = useOverviewShownBeside(runId ?? '');
   const store = runId ? runFor(runId) : null;
   const state = useStore(
     store ?? EMPTY_STORE,
     useShallow((value) => ({
       runId: value.runId,
       projection: value.projection,
-      definition: value.definition,
+      snapshot: value.snapshot,
       events: value.events,
       failed: Boolean(value.streamError || (runId && value.missingRunId === runId)),
       sending: (value.pendingCommandIds?.length ?? 0) > 0,
@@ -485,18 +381,12 @@ export function useActivity({
       projection
         ? rolesOf(
             projection,
-            state.definition,
             state.events,
             (name) => (tt.has(`tool.${name}`) ? tt(`tool.${name}`) : name),
             (key) => tp(key),
           )
         : [],
-    [projection, state.definition, state.events, tt, tp],
-  );
-  const advisorWord = tadv('advisor');
-  const advisors = useMemo(
-    () => (projection ? advisorsOf(projection, state.definition, state.events, advisorWord) : []),
-    [projection, state.definition, state.events, advisorWord],
+    [projection, state.events, tt, tp],
   );
   const interactions: InteractionView[] = useMemo(
     () => (projection ? pendingInteractions(state.events, projection) : []),
@@ -538,11 +428,6 @@ export function useActivity({
     if (first.kind === 'approval') {
       const { approval } = first;
       const named = approval.tool ? projection?.toolCalls[approval.tool.toolCallId] : undefined;
-      // A paused step by its name; its id is never said.
-      const step =
-        approval.kind === 'breakpoint' && approval.nodeId
-          ? state.definition?.nodes.find((node) => node.id === approval.nodeId)?.label
-          : undefined;
       const what = call
         ? call.text
         : approval.tool
@@ -555,23 +440,13 @@ export function useActivity({
                     ? 'checkHeading'
                     : 'toolHeading',
               )
-          : approval.kind === 'breakpoint'
-            ? step
-              ? ta('kind.breakpoint', { step })
-              : tw('actionApproval')
-            : ta(`kind.${approval.kind}`, { step: '' });
+          : ta(`kind.${approval.kind}`, { step: '' });
       const who = roleName(approval.tool?.executionId);
       return {
         kind: 'approval',
         approvalId: approval.approvalId,
         subject: who ? `${who}: ${what}` : what,
-        // Decided on the line only when the line says all an approve allows: a call with its
-        // whole one-line subject, or a paused step by its name. A final output, a check, a
-        // person's decision, a route and a limit (which only a person's decision carries) are
-        // decided on their cards.
-        decidable: approval.tool
-          ? approval.tool.purpose === 'tool' && Boolean(call?.whole)
-          : approval.kind === 'breakpoint' && Boolean(step),
+        decidable: approval.tool?.purpose === 'tool' && Boolean(call?.whole),
         ...(approval.tool ? { executionId: approval.tool.executionId } : {}),
       };
     }
@@ -586,7 +461,9 @@ export function useActivity({
         runId: projection.runId,
         presence: projectionPresence(projection, state.events),
         live: true,
-        lead: projection.executionOrder[0] ?? null,
+        lead:
+          projection.executionOrder.find((id) => projection.executions[id]?.purpose === 'main') ??
+          null,
         roles: roles.length,
       }
     : presented && model?.plan.runStatus
@@ -630,14 +507,9 @@ export function useActivity({
     roles: reported.size
       ? roles.map((role) => (reported.has(role.id) ? { ...role, activity: null } : role))
       : roles,
-    advisors,
-    flowEnded: projection
-      ? flowEnded(projection, Math.max(tray.waiting, interactions.length))
-      : false,
     waiting: { count: Math.max(tray.waiting, interactions.length), first: firstItem },
     tray: tray.placement,
     visible,
-    target,
   };
   const retry = connection?.lost
     ? connection.retry
@@ -661,8 +533,7 @@ export function useActivity({
   );
   return {
     input,
-    // Open, the advisors' rows say their reviews: the line does not.
-    line: closedLine(open ? { ...input, visible: shown, roles: said, advisors: [] } : input),
+    line: closedLine(open ? { ...input, visible: shown, roles: said } : input),
     store,
     projection,
     sending: Boolean(runId && state.runId === runId && state.sending),

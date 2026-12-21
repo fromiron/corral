@@ -1,10 +1,5 @@
 import { Coordinator, InMemoryRunStore, InProcessTransport, waitForProjection } from '@corral/core';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { createRunSession } from '../src/run/session.ts';
 
@@ -17,13 +12,15 @@ it('keeps an older final cached and readable after a newer success', async () =>
   });
   const transport = new InProcessTransport(coordinator);
   const start = async (commandId: string) => {
-    const result = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-      sessionId: 'session_cache',
-    });
+    const result = coordinator.startRun(
+      runRequest({
+        schemaVersion: '0.1',
+        commandId,
+
+        mode: 'mock',
+        sessionId: 'session_cache',
+      }),
+    );
     await waitForProjection(transport, result.runId!, (p) => p.status === 'succeeded');
     return result.runId!;
   };
@@ -61,13 +58,15 @@ it('reopens an older run after a newer success with its final still readable', a
   });
   const transport = new InProcessTransport(coordinator);
   const start = async (commandId: string) => {
-    const result = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-      sessionId: 'session_reopen',
-    });
+    const result = coordinator.startRun(
+      runRequest({
+        schemaVersion: '0.1',
+        commandId,
+
+        mode: 'mock',
+        sessionId: 'session_reopen',
+      }),
+    );
     if (!result.runId) throw new Error('run missing');
     await waitForProjection(transport, result.runId, (p) => p.status === 'succeeded');
     return result.runId;

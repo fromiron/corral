@@ -28,7 +28,6 @@ it('keeps current result links in order and excludes released bodies without rem
       bodyAvailable: item.artifactVersionId !== 'old',
     };
   projection.output = {
-    nodeId: 'output',
     artifactVersionIds: items.map((item) => item.artifactVersionId),
   };
   expect(availableResultLinks(projection, items)).toEqual([

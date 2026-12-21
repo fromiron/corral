@@ -19,6 +19,7 @@ describe('work plan contract', () => {
     ]);
     expect(WorkPlanUpdate.safeParse(plan).success).toBe(true);
     expect(workPlanProblem(plan)).toBeNull();
+    expect(workPlanProblem({ ...plan, scope: 'team' })).toMatch(/^scope: /);
   });
 
   it.each([
@@ -53,7 +54,7 @@ describe('work plan contract', () => {
       ]),
     );
     expect(two).toBe('items: only one item may be in progress');
-    expect(workPlanProblem({ ...update([]), scope: 'team' })).toMatch(/^items: /);
+    expect(workPlanProblem(update([]))).toMatch(/^items: /);
     expect(workPlanProblem(null)).toMatch(/^input: /);
   });
 
