@@ -108,7 +108,7 @@ commit 실패 시 외부 효과를 시작하지 않는다. storage가 쓰기 불
 
 command는 의도, event는 확정된 사실, effect는 프로그램 밖에서 수행할 일이다. `cancel_requested`는 사실이지만 `cancelled`와 다르다. 모델이 “완료”라고 말한 메시지는 관측이며 Task completion 확정 명령을 대체하지 않는다.
 
-`commandId`가 같고 payload가 다르면 HTTP 409 `IDEMPOTENCY_CONFLICT`. controlRevision이 오래되었으면 409 `STALE_CONTROL_REVISION`. 취소는 같은 scope에 멱등이며 급한 전체 취소를 불필요한 revision 충돌로 막지 않는다. 대상 runId/executionId 존재·권한은 반드시 검사한다.
+같은 범위에서 접수하거나 거절한 `commandId`를 다른 payload로 다시 쓰면 HTTP 409 `IDEMPOTENCY_CONFLICT`다. controlRevision이 다르면 409 `STALE_CONTROL_REVISION`이다. 단, Run 전체를 취소할 때는 현재보다 오래된 controlRevision도 받는다. 취소는 같은 scope에 멱등이며 대상 runId/executionId 존재·권한은 반드시 검사한다.
 
 ### 5.3 외부 효과의 보장
 

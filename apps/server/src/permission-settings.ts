@@ -147,7 +147,7 @@ export function registerPermissionSettings(
           if (input?.success) settings.save(scope, id, input.data);
           const setting = settings.read(scope, id);
           if (scope === 'conversation') {
-            const defaults = settings.defaults(request.params.id, 'target' in target.data);
+            const defaults = settings.defaults(request.params.id);
             return {
               ...setting,
               effective: resolvePermissionMode(defaults),

@@ -264,6 +264,25 @@ it('holds the next request across restart, pause and duplicate adoption until ex
   expect(store.getRun(identity.runId)!.projection.status).toBe('succeeded');
 });
 
+it.each(['revision', 'attemptId'] as const)(
+  'remembers an adoption refused for a stale %s',
+  async (field) => {
+    const { coordinator, store, decide } = await waitingApproval();
+    const stale =
+      field === 'revision'
+        ? { ...decide, revision: decide.revision + 1 }
+        : { ...decide, attemptId: 'another' };
+    const refused = await coordinator.controlWork(stale);
+    expect(refused.error?.code).toBe(field === 'revision' ? 'REVISION_CONFLICT' : 'APPROVAL_STALE');
+    expect((await coordinator.controlWork(decide)).error?.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(store.getWorkRequest(decide.requestId)?.phase).toBe('awaiting_approval');
+    expect((await coordinator.controlWork({ ...decide, commandId: 'new_decision' })).status).toBe(
+      'applied',
+    );
+    expect(await coordinator.controlWork(stale)).toEqual(refused);
+  },
+);
+
 it('rejects stale attempts and result versions, and a rejection cannot spend a continuation', async () => {
   const { coordinator, store, decide } = await waitingApproval();
   for (const wrong of [

@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyEvent,
   Coordinator,
+  type FileTools,
   InMemoryRunStore,
   InProcessTransport,
   sha256Hex,
@@ -26,7 +27,7 @@ import {
 } from '../src/index.ts';
 import { finishReply, investigationRequest } from './request-fixtures.ts';
 
-function setup() {
+function setup(files?: FileTools) {
   const store = new InMemoryRunStore();
   const hosts: AgentHost[] = [];
   const exits: ((value: AgentSettlement) => void)[] = [];
@@ -42,6 +43,7 @@ function setup() {
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
     agents,
+    ...(files ? { files } : {}),
   });
   const transport = new InProcessTransport(coordinator);
   const result = coordinator.startRun(runRequest({ commandId: 'start' }));
@@ -62,6 +64,16 @@ function setup() {
       ...(expectedControlRevision === undefined ? {} : { expectedControlRevision }),
     } as RunCommand);
   return { coordinator, transport, runId, hosts, exits, send, store };
+}
+
+async function runningMain(files?: FileTools) {
+  const s = setup(files);
+  const p = await waitForProjection(s.transport, s.runId, (p) => p.executionOrder.length === 1);
+  const [host] = s.hosts;
+  const [exit] = s.exits;
+  const [executionId] = p.executionOrder;
+  if (!host || !exit || !executionId) throw new Error('the main execution did not start');
+  return { ...s, host, exit, executionId };
 }
 
 describe('Steering boundaries', () => {
@@ -123,6 +135,87 @@ describe('Steering boundaries', () => {
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'cancelled');
     expect(s.coordinator.getReceipt(s.runId, 'cancel')?.status).toBe('applied');
   });
+  it('keeps a committed main reply when the person stops on task completion', async () => {
+    const s = await runningMain();
+    const stop = { scope: { kind: 'run' }, reason: 'stop' };
+    s.transport.subscribe(s.runId, 0, {
+      onEvent(event) {
+        if (event.type === 'task.completed') s.send('cancel', stop);
+      },
+    });
+    s.exit(await finishReply(s.host, 'ready'));
+    const final = await waitForProjection(s.transport, s.runId, (p) => p.status === 'cancelled');
+    const [task] = Object.values(final.tasks);
+    if (!task) throw new Error('the main task is missing');
+    expect(task.status).toBe('completed');
+    expect(s.coordinator.getConversationTurn(s.runId)).toMatchObject({
+      status: 'cancelled',
+      answer: 'ready',
+      artifactVersionId: task.submittedArtifactVersionIds[0],
+    });
+    expect(final.output?.artifactVersionIds).toEqual(task.submittedArtifactVersionIds);
+  });
+
+  it.each(['running', 'cancelling'] as const)(
+    'confirms all full stops received while capturing the %s Run end',
+    async (status) => {
+      const capturing = new Gate();
+      const release = new Gate();
+      const captureRunEnd = vi.fn(async () => {
+        capturing.open();
+        await release.wait();
+        return null;
+      });
+      const s = await runningMain({
+        available: () => true,
+        captureRunEnd,
+        execute: async () => ({}),
+      });
+      const stop = { scope: { kind: 'run' }, reason: 'stop' };
+      if (status === 'cancelling') {
+        expect(s.send('cancel', stop, 'first').status).toBe('accepted');
+        s.exit({ outcome: 'cancelled' });
+      } else s.exit(await finishReply(s.host, 'ready'));
+      await capturing.wait();
+      expect(s.coordinator.getSnapshot(s.runId).projection.status).toBe(status);
+      const during = s.send('cancel', stop, 'during');
+      release.open();
+      expect(during.status).toBe('accepted');
+      const final = await waitForProjection(s.transport, s.runId, (p) => p.status === 'cancelled');
+      expect(captureRunEnd).toHaveBeenCalledTimes(1);
+      const confirmations = s.store
+        .readEvents(s.runId, 0)
+        .filter((e) => e.type === 'cancel.confirmed');
+      const ids = status === 'cancelling' ? ['first', 'during'] : ['during'];
+      expect(confirmations.map((e) => e.commandId)).toEqual(ids);
+      if (status === 'cancelling') {
+        expect(confirmations[0]?.payload.settlementRefs).toHaveLength(1);
+        expect(confirmations[1]?.payload).toEqual(confirmations[0]?.payload);
+      }
+      for (const id of ids) expect(s.send('cancel', stop, id).status).toBe('applied');
+      expect(s.send('cancel', stop, 'late').error?.code).toBe('TARGET_TERMINAL');
+      if (status === 'running')
+        expect(s.coordinator.getConversationTurn(s.runId)?.answer).toBe('ready');
+      else expect(final.output).toBeNull();
+    },
+  );
+
+  it('accepts a full stop across a newer control revision and checks scoped stops', async () => {
+    const s = await runningMain();
+    const patch = { kind: 'execution_future', purpose: 'main', prompt: 'Use primary evidence' };
+    expect(s.send('patch', patch, 'patch', 0).status).toBe('applied');
+    const scope = { kind: 'execution', executionId: s.executionId };
+    expect(s.send('cancel', { scope, reason: 'stop' }, 'one', 0).error?.code).toBe(
+      'STALE_CONTROL_REVISION',
+    );
+    const stop = { scope: { kind: 'run' }, reason: 'stop' };
+    expect(s.send('cancel', stop, 'future', 2).error?.code).toBe('STALE_CONTROL_REVISION');
+    expect(s.send('cancel', stop, 'all', 0).status).toBe('accepted');
+    s.exit({ outcome: 'cancelled' });
+    await waitForProjection(s.transport, s.runId, (p) => p.status === 'cancelled');
+    expect(s.send('cancel', stop, 'all', 0).status).toBe('applied');
+  });
+
   it('pause drains a request and queues the next boundary until resume', async () => {
     const s = setup();
     await waitForProjection(s.transport, s.runId, (p) => p.executionOrder.length === 1);

@@ -187,7 +187,7 @@ async function reboot(before: Host, afterCut?: (image: string) => void | Promise
   before.machine.clock.advance(1000);
   return boot(before.machine);
 }
-async function checkpoint(attempt: Attempt) {
+async function checkpoint(attempt: Attempt, text = privateText) {
   const { host, input } = attempt;
   const permit = await host.prepareModelRequest();
   await host.modelRequestDispatched!(permit.modelCallId);
@@ -197,7 +197,7 @@ async function checkpoint(attempt: Attempt) {
     text: 'Settled before loss',
     usage: { inputTokens: 7, outputTokens: 4 },
   });
-  const context = { messages: [{ role: 'user', content: privateText, timestamp: 1 }] };
+  const context = { messages: [{ role: 'user', content: text, timestamp: 1 }] };
   const point = await host.checkpointContext!({
     version: 1,
     piVersion: '1.3.0',
@@ -232,6 +232,169 @@ async function refused(after: Host, sessionId: string, id: string, reason: strin
   expect(after.attempts).toHaveLength(0);
   return decision(after, id, { status: 'refused', reason });
 }
+
+it.each(['manual', 'automatic', 'older selection'])(
+  'prevents loss of newer instructions during recovery (%s)',
+  async (mode) => {
+    const { before, sourceId, sessionId, original, point } = await source();
+    const receipt = before.server.coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'later',
+      runId: sourceId,
+      type: 'steer',
+      payload: {
+        targetExecutionId: original.input.executionId,
+        text: 'Use the later instruction.',
+        delivery: 'next_request',
+      },
+    });
+    expect(receipt.status).toBe('queued');
+    if (mode === 'older selection') await checkpoint(original, 'Use the later instruction.');
+    const after = await reboot(before);
+    const list = await after.send('GET', `/runs/${sourceId}/runtime-checkpoints`);
+    const older = list.body.at(-1);
+    expect(older).toMatchObject({
+      checkpointId: point.checkpointId,
+      ready: false,
+      blockers: ['newer_instruction'],
+    });
+    if (mode !== 'automatic') {
+      const result = await after.send('POST', `/runs/${sourceId}/resume-runtime`, {
+        commandId: 'from_tab',
+        expectedSourceSeq: older.sourceSeq,
+        checkpointId: point.checkpointId,
+        manifestHash: point.manifestHash,
+      });
+      expect(result.body.receipt.error?.code).toBe('CAPABILITY_DENIED');
+    }
+    if (mode === 'older selection') {
+      expect(list.body[0]).toMatchObject({ ready: true, blockers: [] });
+      await after.drain();
+      await decision(after, sourceId, { status: 'continued', mode: 'checkpoint' });
+      expect(JSON.stringify(after.attempts[0]?.input.resumeContext)).toContain(
+        'Use the later instruction.',
+      );
+    } else {
+      await refused(after, sessionId, sourceId, 'superseded');
+      expect(after.runs(sessionId)).toHaveLength(1);
+    }
+  },
+);
+
+function tierBBytes(server: Host, runId: string) {
+  return server.store.listTierBBodies(runId).reduce((sum, body) => sum + body.bytes, 0);
+}
+
+async function rebootDuringRecording({
+  before,
+  sourceId,
+  original,
+  modelCallId,
+}: Awaited<ReturnType<typeof source>>) {
+  const gate = new Gate();
+  const pause = vi.spyOn(EvidenceRecorder.prototype, 'drain').mockImplementation(() => gate.wait());
+  try {
+    original.settle({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+    await vi.waitFor(
+      () => expect(before.store.getRun(sourceId)?.projection.status).toBe('succeeded'),
+      wait,
+    );
+    expect(before.db.prepare('SELECT count(*) FROM run_observations').pluck().get()).toBe(0);
+    return await reboot(before);
+  } finally {
+    pause.mockRestore();
+    gate.open();
+  }
+}
+
+it.each(['settled', 'interrupted'])(
+  'counts retained bytes once across two boots after a run was %s',
+  async (kind) => {
+    const fixture = await source();
+    const { before, sessionId, sourceId } = fixture;
+    const after = kind === 'settled' ? await rebootDuringRecording(fixture) : await reboot(before);
+    if (kind === 'interrupted') {
+      expect(after.db.prepare('SELECT count(*) FROM session_evidence_bytes').pluck().get()).toBe(0);
+    }
+    await after.drain();
+    const bytes = tierBBytes(after, sourceId);
+    expect(bytes).toBeGreaterThan(0);
+    const check = async (server: Host) => {
+      expect(
+        server.db
+          .prepare('SELECT tier_b_bytes FROM session_evidence_bytes WHERE session_id=?')
+          .pluck()
+          .get(sessionId),
+      ).toBe(bytes);
+      expect(
+        server.db
+          .prepare('SELECT tier_b_bytes FROM run_observations WHERE run_id=?')
+          .pluck()
+          .get(sourceId),
+      ).toBe(bytes);
+      const evidence = await server.send('GET', `/runs/${sourceId}/evidence`);
+      expect(evidence.body.levels.fileReads).toEqual({
+        level: 'unavailable',
+        reason: kind === 'interrupted' ? 'server_restart' : 'not_recorded',
+      });
+    };
+    await check(after);
+    await check(await reboot(after));
+  },
+);
+
+it('reserves space for a settled run before admitting evidence from an interrupted one', async () => {
+  const fixture = await source();
+  const { before, sourceId } = fixture;
+  const other = await before.start(await before.session());
+  await checkpoint(other);
+  before.machine.budgetBytes = tierBBytes(before, sourceId);
+  const after = await rebootDuringRecording(fixture);
+  await after.drain();
+  expect(tierBBytes(after, sourceId)).toBeGreaterThan(0);
+  expect(after.store.listTierBBodies(other.input.runId)).toEqual([]);
+  expect(
+    (await after.send('GET', `/runs/${other.input.runId}/evidence`)).body.retention.tierB,
+  ).toBe('released');
+});
+
+it('marks context partial when a checkpoint was skipped while a tool was open', async () => {
+  const { before, original, sourceId } = await source();
+  const pending = original.host
+    .invokeTool({
+      name: 'ask_user',
+      args: { key: 'audience', questions: [{ id: 'who', kind: 'text', prompt: 'Audience?' }] },
+    })
+    .catch(() => {});
+  await vi.waitFor(
+    () => expect(before.records(sourceId, 'user_input.requested')).toHaveLength(1),
+    wait,
+  );
+  const context = { messages: [{ role: 'user', content: 'Next request', timestamp: 2 }] };
+  expect(
+    await original.host.checkpointContext?.({
+      version: 1,
+      piVersion: '1.3.0',
+      runtime: original.input.harness ? 'pi-sdk' : 'pi-core',
+      context,
+      contextHash: hash(context),
+    }),
+  ).toBeNull();
+  before.server.coordinator.submit({
+    schemaVersion: '0.1',
+    commandId: 'stop',
+    runId: sourceId,
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'stop' },
+  });
+  await pending;
+  expect(before.records(sourceId, 'runtime.checkpoint_skipped')).toEqual([
+    { executionId: original.input.executionId, reason: 'unstable' },
+  ]);
+  const evidence = await before.send('GET', `/runs/${sourceId}/evidence`);
+  expect(evidence.body.levels.context).toEqual({ level: 'partial', reason: 'checkpoint_skipped' });
+});
+
 it('continues from the held private checkpoint and keeps the source and successor linked', async () => {
   const { before, sessionId, original, sourceId, point } = await source();
   const storedContext = before.store.getArtifactText(sourceId, point.contextRef);
@@ -343,7 +506,19 @@ it.each(['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as cons
       () => expect(before.records(sourceId, 'execution.settled')).toHaveLength(1),
       wait,
     );
+    const recorded = () =>
+      before.db
+        .prepare('SELECT tier_b_bytes FROM run_observations WHERE run_id=?')
+        .pluck()
+        .get(sourceId);
+    await vi.waitFor(() => expect(recorded()).toBe(0), wait);
+    const evidence = await before.send('GET', `/runs/${sourceId}/evidence`);
     await before.drain();
+    expect(tierBBytes(before, sourceId)).toBeGreaterThan(0);
+    expect(recorded()).toBe(tierBBytes(before, sourceId));
+    expect((await before.send('GET', `/runs/${sourceId}/evidence`)).body.levels).toEqual(
+      evidence.body.levels,
+    );
     expect(before.runs(sessionId), 'a new worker owns the interrupted request').toHaveLength(2);
     expect(before.attempts).toHaveLength(2);
     const next = before.attempts[1]!.input;

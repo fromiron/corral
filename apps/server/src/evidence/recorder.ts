@@ -149,6 +149,17 @@ export class EvidenceRecorder implements EvidenceSink {
     return true;
   }
 
+  recoverTierB(runId: string, at: string, retainedBytes?: () => number) {
+    if (this.runs.has(runId) || this.ending.has(runId)) return;
+    if (!retainedBytes && !this.reserved.has(runId) && !this.refused.has(runId)) return;
+    if (this.store.hasTierBDecision(runId)) return;
+    const previousBytes = retainedBytes?.() ?? 0;
+    if (retainedBytes && !previousBytes) return;
+    this.total += previousBytes;
+    this.finish(runId, { at, previousBytes });
+    this.checkBudget();
+  }
+
   ended(runId: string) {
     this.ending.add(runId);
     this.pendingEnds++;
@@ -228,12 +239,7 @@ export class EvidenceRecorder implements EvidenceSink {
       !!memory || this.ending.has(runId) || !TERMINAL_RUN_STATUSES.has(facts.status as never);
     const stored = live ? null : this.store.observation(runId);
     const reads = live ? [...(memory?.reads.values() ?? [])] : this.store.reads(runId);
-    const levels = stored ?? this.levels(facts, memory?.marks);
-    if (!live && !stored) {
-      const reason = facts.interrupted ? 'server_restart' : 'not_recorded';
-      levels.toolArgs = unavailable(reason);
-      levels.fileReads = unavailable(reason);
-    }
+    const levels = stored ?? (live ? this.levels(facts, memory?.marks) : this.missingLevels(facts));
     const releasedAt = this.store.releasedAt(runId);
     if (releasedAt && !facts.mock) {
       levels.context = unavailable('budget');
@@ -396,7 +402,7 @@ export class EvidenceRecorder implements EvidenceSink {
         });
   }
 
-  private finish(runId: string) {
+  private finish(runId: string, recovery?: { at: string; previousBytes: number }) {
     let finishedFor: string | null = null;
     try {
       const facts = this.store.facts(runId);
@@ -405,25 +411,36 @@ export class EvidenceRecorder implements EvidenceSink {
         this.store.finish({
           runId,
           sessionId: facts.sessionId,
-          levels: this.levels(facts, this.runs.get(runId)?.marks),
-          tierBBytes: this.reserved.get(runId)?.bytes ?? 0,
-          at: this.clock.nowIso(),
+          levels: recovery
+            ? this.missingLevels(facts)
+            : this.levels(facts, this.runs.get(runId)?.marks),
+          tierBBytes: this.reserved.get(runId)?.bytes ?? recovery?.previousBytes ?? 0,
+          at: recovery?.at ?? this.clock.nowIso(),
           refusedBytes: this.refused.get(runId)?.bytes ?? null,
         });
       this.runs.delete(runId);
-      if (this.reserved.delete(runId)) this.decided.set(runId, true);
+      if (this.reserved.delete(runId) || recovery?.previousBytes) this.decided.set(runId, true);
       if (this.refused.delete(runId)) this.decided.set(runId, false);
     } catch {
+      if (recovery) return;
       finishedFor = null;
       const marks = this.memory(runId).marks;
       for (const key of ['toolArgs', 'fileReads'] as const)
         if (!marks.has(key)) marks.set(key, 'finalizer_failed');
     }
     this.ending.delete(runId);
-    if (finishedFor)
+    if (!recovery && finishedFor)
       try {
         this.onFinished?.(runId, finishedFor);
       } catch {}
+  }
+
+  private missingLevels(facts: RunEvidenceFacts) {
+    const levels = this.levels(facts);
+    const reason = facts.interrupted ? 'server_restart' : 'not_recorded';
+    levels.toolArgs = unavailable(reason);
+    levels.fileReads = unavailable(reason);
+    return levels;
   }
 
   private levels(facts: RunEvidenceFacts | null, marks?: Map<ObservationKey, ObservationReason>) {

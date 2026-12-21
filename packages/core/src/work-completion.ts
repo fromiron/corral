@@ -499,8 +499,22 @@ export class WorkCompletion {
     if (prior) return prior;
     const work = store.getWorkRequest(requestId);
     if (!work) return receipt({ code: 'TARGET_NOT_FOUND', message: 'No such request.' });
+    const saveReceipt = (result: Receipt) =>
+      store.putCommand({
+        scope,
+        commandId,
+        runId: work.currentRunId,
+        directiveId: null,
+        payloadHash,
+        receipt: result,
+      });
+    const refuse = (error: CommandError) => {
+      const result = receipt(error);
+      this.deps.persist(() => saveReceipt(result));
+      return result;
+    };
     const conflict = () =>
-      receipt({
+      refuse({
         code: 'REVISION_CONFLICT',
         message: 'The request has changed. Review its current state.',
       });
@@ -528,7 +542,7 @@ export class WorkCompletion {
         !work.target ||
         canonicalJson(command.target) !== canonicalJson(work.target)
       )
-        return receipt(stale);
+        return refuse(stale);
       next.approval = { ...work.approval, decision: command.action, commandId };
     } else if (action === 'stop') {
       next.phase =
@@ -555,14 +569,7 @@ export class WorkCompletion {
       this.deps.persist(() => {
         if (value.phase === 'cancelled') this.closeGoal(work, 'stopped', 'user');
         store.putWorkRequest(value);
-        store.putCommand({
-          scope,
-          commandId,
-          runId,
-          directiveId: null,
-          payloadHash,
-          receipt: result,
-        });
+        saveReceipt(result);
       });
       saved = value;
       return result;

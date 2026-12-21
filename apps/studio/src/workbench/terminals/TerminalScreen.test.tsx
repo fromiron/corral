@@ -261,6 +261,25 @@ it('keeps the recovery an unconfirmed end needs, told as closing the tab, with n
   expect(container.textContent).not.toContain(T.recheckTermination);
 });
 
+it.each([true, false])(
+  'only claims a reservation on an exclusive host (diagnostic %s)',
+  async (diagnostic) => {
+    const terminal = view({
+      state: 'uncertain',
+      ...(diagnostic
+        ? { diagnostic: { phase: 'recovery', code: 'cleanup_unconfirmed' } as const }
+        : {}),
+    });
+    const shared = await mount(fakeStore(terminal), { sharedDevelopment: true });
+    const exclusive = await mount(fakeStore(terminal), { sharedDevelopment: false });
+    const alert = (screen: HTMLElement) => screen.querySelector('[role="alert"]')?.textContent;
+    expect(alert(shared)).toContain(messages.RuntimeRecovery.manualVerification);
+    expect(alert(shared)).toMatch(/clos(e|ing) the tab/i);
+    expect(alert(shared)).not.toMatch(/worktree/i);
+    expect(alert(exclusive)).toMatch(/worktree/i);
+  },
+);
+
 it('keeps the lost-input recovery and its two actions', async () => {
   const store = fakeStore(view(), { inputUnknown: true });
   const container = await mount(store);

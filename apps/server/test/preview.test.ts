@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -165,6 +165,20 @@ it('refuses traversal, private files, unsupported content, foreign paths and rev
   expect(sanitized).toContain('src="image.svg"');
   revoke();
   expect((await fetch(preview.url)).status).toBe(404);
+});
+
+it('rejects hard-linked preview pages before opening and on every asset request', async () => {
+  const { root, service } = await setup();
+  const outside = await mkdtemp(join(tmpdir(), 'corral-outside-'));
+  cleanup.push(() => rm(outside, { recursive: true, force: true }));
+  const preview = await service.start('session_1', { path: 'site/index.html' });
+  await link(join(root, 'site', 'index.html'), join(outside, 'alias.html'));
+  await link(join(root, 'site', 'image.svg'), join(root, 'second.svg'));
+  expect((await fetch(preview.url)).status).toBe(404);
+  expect((await fetch(new URL('image.svg', preview.url))).status).toBe(404);
+  await expect(service.start('session_1', { path: 'site/index.html' })).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
 });
 
 it('a reader preview serves its pinned snapshot while a writer changes the live copy', async () => {

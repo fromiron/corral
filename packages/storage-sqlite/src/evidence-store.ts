@@ -130,14 +130,31 @@ export class SqliteEvidenceStore {
       : null;
   }
 
+  hasTierBDecision(runId: string) {
+    return !!this.db
+      .prepare(`SELECT 1 FROM run_observations WHERE run_id=? AND tier_b_bytes>0
+      UNION ALL SELECT 1 FROM evidence_releases WHERE run_id=? LIMIT 1`)
+      .get(runId, runId);
+  }
+
   finish(run: FinishedEvidence) {
     this.db.transaction(() => {
-      const fresh = this.db
+      const recorded = this.db
         .prepare(
-          'INSERT OR IGNORE INTO run_observations (run_id,session_id,levels_json,tier_b_bytes,recorded_at) VALUES (?,?,?,?,?)',
+          `INSERT INTO run_observations (run_id,session_id,levels_json,tier_b_bytes,recorded_at) VALUES (?,?,?,?,?)
+           ON CONFLICT(run_id) DO UPDATE SET tier_b_bytes=excluded.tier_b_bytes
+           WHERE run_observations.tier_b_bytes=0 AND (excluded.tier_b_bytes>0 OR ? IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM evidence_releases WHERE run_id=excluded.run_id)`,
         )
-        .run(run.runId, run.sessionId, JSON.stringify(run.levels), run.tierBBytes, run.at).changes;
-      if (!fresh || !run.sessionId) return;
+        .run(
+          run.runId,
+          run.sessionId,
+          JSON.stringify(run.levels),
+          run.tierBBytes,
+          run.at,
+          run.refusedBytes,
+        ).changes;
+      if (!recorded || !run.sessionId) return;
       this.db
         .prepare(`INSERT INTO session_evidence_bytes (session_id,tier_b_bytes,last_activity_at)
           SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM work_sessions WHERE id=?)

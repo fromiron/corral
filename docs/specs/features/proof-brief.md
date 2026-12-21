@@ -125,7 +125,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `retention` | 결과 묶음의 `retention`과 같다. |
 
 - 모의 실행의 모델 요청, 조립한 맥락, 추론은 `unobserved`다.
-- 추론 글은 보존한 체크포인트에서만 읽으므로 `partial`·`checkpoint_only`다. 체크포인트를 건너뛴 Run의 맥락은 `partial`·`checkpoint_skipped`다.
+- 추론 글은 보존한 체크포인트에서만 읽으므로 `partial`·`checkpoint_only`다. 체크포인트를 건너뛴 Run의 맥락은 `partial`·`checkpoint_skipped`다. 용량 한도(`capacity`)나 진행 중인 효과·응답 대기·캡처 중 상태 변경(`unstable`)으로 저장하지 못하면 `runtime.checkpoint_skipped`를 남긴다. 이후 같은 실행 단위에서 새 체크포인트를 기록할 때까지 요청에 앞선 맥락을 표시하지 않는다.
 - 셸 명령이 돈 Run의 읽기는 `partial`·`shell_commands`다. 명령이 읽은 파일은 목록에 없다.
 - 증거 대기열이 찼으면 `queue_full`, 디스크 여유가 1 GiB 아래면 `disk_floor`, 쓰기에 실패했으면 `writer_failed`를 단 `unavailable`이 그 증거의 열쇠(도구 인자나 읽기)에만 선다. 실행 뒤 정리기가 실패하면 `finalizer_failed`다.
 - 끝난 Run에 관측 기록이 없으면 도구 인자와 읽기는 빈 목록이 아니라 `unavailable`이다. 서버가 다시 켜지며 끊긴 Run은 `server_restart`, 그 밖은 `not_recorded`다.
