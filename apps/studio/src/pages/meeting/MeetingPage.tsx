@@ -723,7 +723,7 @@ export function MeetingPage({
               noCopy={folder.access === 'direct'}
               endAction={
                 <DialogClose asChild>
-                  <Button variant="ghost" size="icon-compact" aria-label={common('close')}>
+                  <Button variant="ghost" size="icon" aria-label={common('close')}>
                     <X />
                   </Button>
                 </DialogClose>
