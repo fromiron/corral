@@ -169,6 +169,36 @@ test.describe('a held run', () => {
     expect(corral.errors).toEqual([]);
   });
 
+  test('a collapsed attachment exposes its name and still opens the queue', async ({
+    page,
+    corral,
+  }) => {
+    await holdRun(page, corral);
+    const box = requestBox(page);
+    await expect(box).toHaveValue('');
+    await box.fill('Check the notes');
+    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    const file = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+    await (await file).setFiles({
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('notes'),
+    });
+    await expect(page.getByRole('button', { name: 'Remove note.txt', exact: true })).toBeVisible();
+    await box.press('Alt+Enter');
+    const queue = page.getByRole('region', { name: 'Queued requests' });
+    const tile = queue.getByRole('img', { name: 'note.txt', exact: true });
+    await tile.hover({ timeout: 5000 });
+    await expect(page.getByRole('tooltip')).toHaveText('note.txt');
+    await tile.click();
+    await expect(queue.getByRole('button', { name: /1 message queued/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(corral.errors).toEqual([]);
+  });
+
   test('expands the queue from the keyboard and keeps every saved action reachable', async ({
     page,
     corral,
@@ -189,6 +219,15 @@ test.describe('a held run', () => {
     await expect(summary).toHaveAttribute('aria-expanded', 'false');
     await expect(queue.getByText('Fourth saved')).toHaveCount(0);
     await summary.press('Enter');
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
+    const overview = page.getByRole('button', { name: 'Overview', exact: true });
+    await overview.click();
+    const popup = page.getByTestId('session-summary-popup');
+    await expect(popup).toBeVisible();
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    await expect(overview).toBeFocused();
     await expect(summary).toHaveAttribute('aria-expanded', 'true');
     // Left on, the server would start the first one when the run ends.
     await disableQueueAutoStart(page);

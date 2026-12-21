@@ -1,8 +1,7 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import type { ActivityBarLine, ActivityBarRole } from '@corral/react/components';
-import { useContext, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { useMeetingModelLabel } from './MeetingParticipants.tsx';
 import {
   activeMeetingRound,
@@ -64,7 +63,6 @@ export function MeetingActivity({
     stopping ? tp('state.stopping') : t('status.running');
   const anchor = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const centeredEmpty = useContext(CenteredEmptyContext);
   const visible = useVisibleLabels(anchor);
   const seen = useRef(new Map<string, number>());
   const rows = meetingRows(view);
@@ -310,7 +308,7 @@ export function MeetingActivity({
       <ComposerQueue
         queue={queue}
         line={said}
-        keepLine={!centeredEmpty}
+        keepLine={false}
         roles={roles}
         open={open}
         onOpenChange={setOpen}

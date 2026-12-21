@@ -7,7 +7,6 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
-  Tooltip,
 } from '@corral/react/components';
 import { ArrowUpRight } from '@corral/react/icons';
 import { isValidElement, type ReactNode } from 'react';
@@ -146,17 +145,14 @@ function steerLine(
       return <RefusalLine key="steer" sessionId={sessionId} entry={meta.carried} edit />;
     case 'unknown':
       return onViewRun ? (
-        <Tooltip key="steer" content={t('meta.inspectDelivery')}>
-          <Button
-            variant="ghost"
-            className={SHRINKS}
-            aria-description={t('meta.inspectDelivery')}
-            onClick={onViewRun}
-          >
-            <span>{t('meta.unknown')}</span>
+        <span key="steer" className="flex min-w-0 items-center gap-1.5">
+          <Text>{t('meta.unknown')}</Text>
+          <MetaDot />
+          <Button variant="ghost" className={LINE_BUTTON} onClick={onViewRun}>
+            {t('meta.inspectDelivery')}
             <ArrowUpRight />
           </Button>
-        </Tooltip>
+        </span>
       ) : (
         <Text key="steer">{t('meta.unknown')}</Text>
       );

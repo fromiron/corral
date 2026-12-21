@@ -271,6 +271,8 @@ export function ActivityBar({
   const sessions = useTranslations('Sessions');
   const reduce = useReducedMotion() ?? false;
   const panelId = useId();
+  const toggleId = useId();
+  const focusWithin = useRef(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
@@ -335,6 +337,7 @@ export function ActivityBar({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
       event.defaultPrevented ||
+      !(event.target instanceof Node && event.currentTarget.contains(event.target)) ||
       event.nativeEvent.isComposing ||
       event.keyCode === 229 ||
       event.key !== 'Escape' ||
@@ -387,15 +390,22 @@ export function ActivityBar({
       className={cn('flex min-w-0', response ? 'flex-col' : 'flex-col-reverse', className)}
       onKeyDown={onKeyDown}
       onKeyDownCapture={onKeyDownCapture}
-      onBlur={(event) => {
+      onFocusCapture={() => {
+        focusWithin.current = true;
+      }}
+      onBlurCapture={(event) => {
+        focusWithin.current = false;
         if (
           queue &&
           open &&
           !response &&
           event.relatedTarget instanceof Node &&
           !event.currentTarget.contains(event.relatedTarget)
-        )
-          setOpen(false);
+        ) {
+          queueMicrotask(() => {
+            if (!focusWithin.current) setOpen(false);
+          });
+        }
       }}
     >
       {/* The line comes first in the document, so focus reaches it before the panel it opens
@@ -546,15 +556,16 @@ export function ActivityBar({
               </span>
             ) : null}
             {queue ? (
-              <div
+              <label
+                htmlFor={toggleId}
                 className={cn(
-                  'flex min-w-0 items-center gap-1.5 text-ui',
+                  'relative z-10 flex min-w-0 cursor-pointer items-center gap-1.5 text-ui',
                   hasWords ? 'max-w-1/2 min-w-7' : 'flex-1',
                 )}
                 data-slot="queue-preview"
               >
                 {queue.summary}
-              </div>
+              </label>
             ) : null}
             {queue?.actions ? (
               <div className="relative z-10 flex shrink-0 items-center">{queue.actions}</div>
@@ -564,6 +575,7 @@ export function ActivityBar({
               // The whole line is the toggle's hit area; what sits on it stays above.
               <button
                 ref={toggle}
+                id={toggleId}
                 type="button"
                 data-activity-toggle=""
                 data-slot={queue ? 'queue-summary' : undefined}

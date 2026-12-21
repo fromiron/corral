@@ -287,6 +287,9 @@ function SessionComposer({
     notice,
     noticeRunId,
     setNotice,
+    error,
+    setError,
+    clearFeedback,
   } = useSubmission(session.sessionId);
   const busy = localBusy || submitting;
   const [pinning, setPinning] = useState(0);
@@ -306,11 +309,11 @@ function SessionComposer({
   );
   useEffect(
     () => () => {
+      clearFeedback();
       if (!pendingStart.current?.queueEntry) cancelStart();
     },
-    [cancelStart, pendingStart],
+    [cancelStart, pendingStart, clearFeedback],
   );
-  const [error, setError] = useState<string | null>(null);
   const [pasteStatus, setPasteStatus] = useState<
     'inline' | 'tooLarge' | 'full' | 'busy' | 'invalid' | null
   >(null);
@@ -575,9 +578,19 @@ function SessionComposer({
     }
     if (outcome.queueCancellation) {
       setNotice(
-        t(outcome.queueCancellation === 'started' ? 'queueAlreadyStarted' : 'queueCancelled'),
+        t(
+          outcome.queueCancellation === 'started'
+            ? 'queueAlreadyStarted'
+            : outcome.queueCancellation === 'rejected'
+              ? 'queueCancelRejected'
+              : 'queueCancelled',
+        ),
         outcome.startedRunId,
       );
+    }
+    if (mounted.current && outcome.sent && outcome.goalLookup) {
+      if (outcome.goalLookup === 'present') onGoalShown?.();
+      else setNotice(tGoal('none'));
     }
     if (mounted.current) setLowered(outcome.lowered);
   };
@@ -689,11 +702,6 @@ function SessionComposer({
         revision,
       },
     });
-    if (!mounted.current) return;
-    if (goal?.kind === 'show') {
-      if (session.goal) onGoalShown?.();
-      else setNotice(tGoal('none'));
-    }
   };
 
   const first = useTranslations('FirstRequest');
@@ -940,7 +948,12 @@ function SessionComposer({
 
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
   const destination =
-    heldJoin ?? (intent === 'steer' ? tc('activeMessage') : tc(`destination.${intent}`));
+    heldJoin ??
+    (loading
+      ? tc('joinTargetChecking')
+      : intent === 'steer'
+        ? tc('activeMessage')
+        : tc(`destination.${intent}`));
   const sendMeaning = selectionUnavailable && !loading ? tc('targetNone') : destination;
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.

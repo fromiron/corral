@@ -1287,9 +1287,28 @@ describe('meeting messages', () => {
     expect(f.seen).toHaveLength(3);
   });
 
+  it.each([
+    '@src/app.ts:L1-L3을 확인해 주세요',
+    '@src/app.ts:L1, @src/other.ts:L2 check',
+    'Check @src/app.ts:L1.',
+    'Check (@src/app.ts:L1) please',
+    '@"my file.ts":L2-L4에서 확인',
+    'Check @builder.ts:L1.',
+    '(@"src/@architect file.ts":L4-L7)를 확인',
+  ])('keeps the whole team when a reference touches prose: %s', async (message) => {
+    const f = await fixture();
+    expect(await f.send('reference', message)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message,
+      kind: 'all',
+      participantIds: ['architect', 'builder', 'tester'],
+    });
+  });
+
   it('keeps file line references in the message without addressing a participant', async () => {
     const f = await fixture();
-    const text = '@builder.ts:L1 @"src/a @tester.ts":L2-L4 @architect review this';
+    const text = '(@builder.ts:L1), @"src/a @tester.ts":L2-L4에서 @architect review this';
     expect(await f.send('file', text)).toMatchObject({ ok: true });
     await f.meetings.idle(f.sessionId);
     const view = await f.meetings.view(f.sessionId);

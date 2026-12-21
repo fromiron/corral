@@ -55,11 +55,12 @@ async function open(page: Page, corral: Harness, running = true) {
   return { input, stop, entries, statuses };
 }
 
-async function returnToConversation(page: Page) {
+async function returnToConversation(page: Page, whileAway?: () => Promise<void>) {
   const session = new URL(page.url()).pathname;
   await newConversationFromSidebar(page);
   await expect.poll(() => new URL(page.url()).pathname).not.toBe(session);
   await expect(requestBox(page)).toHaveValue('');
+  await whileAway?.();
   await page.getByTestId('app-sidebar').locator(`a[href*="${session}"]`).click();
   await expect.poll(() => new URL(page.url()).pathname).toBe(session);
 }
@@ -97,6 +98,7 @@ test('a follow-up typed before the run list arrives stays bound when that run en
   await expect(input).toHaveValue('A follow-up for the first task');
   expect(await entries()).toHaveLength(1);
   expect(statuses()).toEqual(['succeeded']);
+  expect(corral.errors).toEqual([]);
 });
 
 test('a delayed edit receipt restores one queued message to its own conversation after a round trip', async ({
@@ -142,6 +144,43 @@ test('a delayed edit receipt restores one queued message to its own conversation
   expect(changes).toBe(1);
   expect(statuses()).toEqual(['running']);
   expect((await entries()).at(-1)?.dismissal).toMatchObject({ by: 'person', reason: 'edited' });
+  expect(corral.errors).toEqual(['Failed to load resource: net::ERR_FAILED']);
+});
+
+test('a queue change refused while away stays with its conversation', async ({ page, corral }) => {
+  const { input } = await open(page, corral);
+  await input.fill('Review later');
+  await input.press('Alt+Enter');
+  await expect(input).toHaveValue('');
+  const writing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`${saves}/*`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    writing.resolve();
+    await release.promise;
+    await route.fulfill({
+      status: 409,
+      json: { error: { code: 'REVISION_CONFLICT', message: 'Changed' } },
+    });
+  });
+  try {
+    await page.getByRole('button', { name: 'Remove queued request: Review later' }).click();
+    await writing.promise;
+    await returnToConversation(page, async () => {
+      const response = page.waitForResponse(
+        (res) => res.request().method() === 'PATCH' && res.status() === 409,
+      );
+      release.resolve();
+      await response;
+      await expect(page.getByText(/The queued request changed/)).toBeHidden();
+    });
+    await expect(page.getByText(/The queued request changed/)).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+  ]);
 });
 
 for (const stage of ['queued', 'running', 'finished'] as const) {
@@ -209,6 +248,60 @@ for (const stage of ['queued', 'running', 'finished'] as const) {
   }
 }
 
+test('a conflict after a lost withdrawal ends confirmation and keeps the draft', async ({
+  page,
+  corral,
+}) => {
+  const { input, entries } = await open(page, corral);
+  const saved = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(saves, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    saved.resolve();
+    await release.promise;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await page.route('**/api/v1/runs/*/cancel', (route) => route.abort('failed'), { times: 1 });
+  const draft = 'Withdraw before editing elsewhere';
+  try {
+    await input.fill(draft);
+    await input.press('Alt+Enter');
+    await saved.promise;
+    await page.getByRole('button', { name: 'Cancel request', exact: true }).click();
+    const check = page.getByRole('button', { name: 'Check cancellation', exact: true });
+    await expect(check).toBeVisible();
+    const entry = (await entries()).at(-1);
+    if (entry?.state !== 'queued') throw new Error('Missing saved request');
+    const changed = await page.evaluate(async (entryId) => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      return (
+        await fetch('/api/v1' + location.pathname + '/entries/' + entryId, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+          body: JSON.stringify({
+            state: 'dismissed',
+            dismissal: { by: 'person', reason: 'edited' },
+          }),
+        })
+      ).ok;
+    }, entry.entryId);
+    expect(changed).toBe(true);
+    await check.click();
+    await expect(page.getByText(/Could not cancel this queued request/)).toBeVisible();
+    await expect(check).toHaveCount(0);
+    await expect(input).toHaveValue(draft);
+    expect((await entries()).at(-1)?.dismissal).toEqual({ by: 'person', reason: 'edited' });
+    expect(corral.errors).toEqual([
+      'Failed to load resource: net::ERR_FAILED',
+      'Failed to load resource: the server responded with a status of 409 (Conflict)',
+    ]);
+  } finally {
+    release.resolve();
+  }
+});
+
 for (const phase of ['preparing', 'in flight', 'saved', 'unconfirmed', 'started'] as const) {
   test(`Cancel request reconciles a queued save when ${phase}`, async ({ page, corral }) => {
     const { input, stop, entries, statuses } = await open(page, corral);
@@ -245,6 +338,16 @@ for (const phase of ['preparing', 'in flight', 'saved', 'unconfirmed', 'started'
         { times: 1 },
       );
     }
+    const withdrawal = Promise.withResolvers<void>();
+    const checkWhileAway = Promise.withResolvers<void>();
+    if (phase === 'started') {
+      await page.route('**/api/v1/runs/*/cancel', async (route) => {
+        const response = await route.fetch();
+        withdrawal.resolve();
+        await checkWhileAway.promise;
+        await route.fulfill({ response });
+      });
+    }
     const cancel = page.getByRole('button', { name: 'Cancel request', exact: true });
     await input.fill('Withdraw this queued request');
     await input.press('Alt+Enter');
@@ -272,6 +375,13 @@ for (const phase of ['preparing', 'in flight', 'saved', 'unconfirmed', 'started'
         await check.click();
       }
       if (phase === 'started') {
+        await withdrawal.promise;
+        await returnToConversation(page, async () => {
+          const response = page.waitForResponse('**/api/v1/runs/*/cancel');
+          checkWhileAway.resolve();
+          await response;
+          await expect(page.getByText(/This request already started/)).toBeHidden();
+        });
         await expect(
           page.getByText(/This request already started.*Stop in the composer/),
         ).toBeVisible();
@@ -290,6 +400,7 @@ for (const phase of ['preparing', 'in flight', 'saved', 'unconfirmed', 'started'
         expect(statuses()).toEqual(['running']);
       }
     } finally {
+      checkWhileAway.resolve();
       hold.resolve();
     }
     expect(await delivered.promise).toBe(
@@ -483,8 +594,12 @@ test.describe('a model request with no handoff report', () => {
     expect(delivery()).toEqual(['delivery_unknown']);
     const line = page.getByTestId(`entry-${message.entryId}`).getByTestId('entry-status');
     await expect(line.getByRole('button', { name: 'Send again', exact: true })).toHaveCount(0);
-    const inspect = line.getByRole('button', { name: 'Delivery not confirmed', exact: true });
-    await expect(inspect).toHaveAccessibleDescription('View the original run record');
+    await expect(line.getByText('Delivery not confirmed', { exact: true })).toBeVisible();
+    const inspect = line.getByRole('button', { name: 'View the original run record', exact: true });
+    await expect(inspect).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(inspect).toBeInViewport({ ratio: 1 });
+    await expect(line.getByText('Delivery not confirmed', { exact: true })).toBeVisible();
     await inspect.click();
     await expect
       .poll(() => Object.fromEntries(new URL(page.url()).searchParams))

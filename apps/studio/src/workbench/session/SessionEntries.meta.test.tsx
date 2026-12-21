@@ -348,7 +348,12 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
   ['not delivered', () => record('not_delivered'), undefined, m.notDelivered],
   ['expired and not carried', () => record('expired'), undefined, m.notDelivered],
   ['rejected', () => record('rejected'), undefined, m.notDelivered],
-  ['delivery unknown', () => record('delivery_unknown'), undefined, m.unknown],
+  [
+    'delivery unknown',
+    () => record('delivery_unknown'),
+    undefined,
+    `${m.unknown} · ${m.inspectDelivery}`,
+  ],
 ];
 
 it.each(rows)('an instruction %s says so on its meta line', async (_name, made, carried, text) => {
@@ -375,8 +380,8 @@ it('opens the original attempt for unknown delivery without resending into the c
     runs: [summary('run_live', 'succeeded'), summary('run_next', 'running')],
   });
   expect(f.button(m.resend)).toBeUndefined();
-  const inspect = f.button(m.unknown);
-  expect(inspect?.getAttribute('aria-description')).toBe('View the original run record');
+  const inspect = f.button(m.inspectDelivery);
+  expect(inspect?.textContent).toBe('View the original run record');
   await act(async () => inspect!.click());
   expect(f.onPanel).toHaveBeenCalledExactlyOnceWith('run', {
     run: 'run_live',
@@ -847,7 +852,7 @@ it('a drawn instruction asks for its run’s record with what is known of the ru
 
 it('an instruction whose run was read but has no directive for it is not known to be delivered', async () => {
   const f = await show(entry(), { record: null });
-  expect(f.said()).toBe(m.unknown);
+  expect(f.said()).toBe(`${m.unknown} · ${m.inspectDelivery}`);
 });
 
 it('a request with a later started request after it no longer offers to retry its run', () => {

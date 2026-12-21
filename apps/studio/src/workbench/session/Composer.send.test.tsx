@@ -1398,6 +1398,32 @@ describe('the composer', () => {
     await act(async () => retry?.click());
   }
 
+  it.each(['/goal', '/goal clear'])('retries %s when the first read failed', async (command) => {
+    const f = await mount({ active: null });
+    f.repository.getSession.mockRejectedValueOnce(new Error('Offline'));
+    await f.type(command);
+    await f.press();
+    expect(f.box().value).toBe(command);
+    expect(f.container.textContent).not.toContain(messages.Goal.none);
+    await retryLostSend(f.container);
+    expect(f.box().value).toBe('');
+    if (command === '/goal') expect(f.container.textContent).toContain(messages.Goal.none);
+    expect(f.startRun).not.toHaveBeenCalled();
+  });
+
+  it('releases the loading state when refreshing the accepted run fails', async () => {
+    const f = await mount({ active: null });
+    await f.type('Review the issue');
+    fixture.invalidate.mockRejectedValueOnce(new Error('Offline'));
+    await f.press();
+    expect(f.container.textContent).toContain(messages.Sessions.refreshFailed);
+    await f.type('Read the response');
+    expect(readComposerDraft('session').steering).toBeUndefined();
+    expect(f.box().value).toBe('Read the response');
+    await f.press();
+    expect(f.startRun).toHaveBeenCalledTimes(2);
+  });
+
   it('finds a queued send even after its run has finished', async () => {
     const f = await mount();
     f.repository.addSessionEntry.mockRejectedValueOnce(new Error('connection reset'));

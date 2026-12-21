@@ -220,6 +220,71 @@ describe('composer send paths', () => {
     expect(h.deps.clearDraft).not.toHaveBeenCalled();
     expect(h.store.get('session')).toBeUndefined();
   });
+  it.each([
+    [409, 'REVISION_CONFLICT'],
+    [404, 'TARGET_NOT_FOUND'],
+  ] as const)(
+    'ends withdrawal on a definitive %i without losing the draft',
+    async (status, code) => {
+      const h = harness();
+      const posted = Promise.withResolvers<void>();
+      const saved = Promise.withResolvers<Awaited<ReturnType<typeof h.addSessionEntry>>>();
+      h.addSessionEntry.mockImplementationOnce(() => {
+        posted.resolve();
+        return saved.promise;
+      });
+      Object.assign(h.deps.services.transport, {
+        cancelStart: async () => {
+          throw new ApiError(status, code, 'Unavailable');
+        },
+      });
+      const sending = sendRequest(h.deps, input({ intent: 'queue' }));
+      await posted.promise;
+      cancelPendingStart(h.deps.services, 'session', h.deps.pendingStart.current, () => 'stop');
+      saved.resolve({ ok: true, session });
+      const result = await sending;
+      expect(result.unconfirmedWithdrawal).toBeUndefined();
+      expect(result.queueCancellation).toBe('rejected');
+      expect(h.pending.current).toBeNull();
+      expect(h.store.get('session')).toBeUndefined();
+      expect(h.deps.invalidate).toHaveBeenCalledOnce();
+      expect(h.deps.clearDraft).not.toHaveBeenCalled();
+    },
+  );
+
+  it('recognizes the original cancelled start when the cancellation response was lost', async () => {
+    const h = harness();
+    h.startRun.mockRejectedValueOnce(new Error('cancel response lost'));
+    await sendRequest(h.deps, input());
+    Object.assign(h.deps.services.transport, {
+      getStartReceipt: async () => ({
+        sessionId: 'session',
+        runId: null,
+        receipt: { commandId: 'cmd_fixed', status: 'cancelled' },
+      }),
+    });
+    const result = await sendRequest(h.deps, input());
+    expect(result.sent).toBe(false);
+    expect(h.startRun).toHaveBeenCalledOnce();
+    expect(h.addSessionEntry).not.toHaveBeenCalled();
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+    expect(h.deps.setRefusal).toHaveBeenLastCalledWith(null);
+    expect(h.store.get('session')).toBeUndefined();
+  });
+
+  it('binds input to the new run if the first POST never reached the server', async () => {
+    const onStarted = vi.fn();
+    const h = harness({ onStarted });
+    h.startRun.mockRejectedValueOnce(new Error('disconnected'));
+    await sendRequest(h.deps, input());
+    Object.assign(h.deps.services.transport, { getStartReceipt: async () => null });
+    await sendRequest(h.deps, input());
+    expect(onStarted).toHaveBeenCalledWith('run_new');
+    expect(
+      h.startRun.mock.calls.map(([body]) => (body as { commandId: string }).commandId),
+    ).toEqual(['cmd_fixed', 'cmd_fixed']);
+  });
+
   it('keeps the command when reading a response aborts without a person cancelling', async () => {
     const h = harness();
     h.startRun.mockRejectedValueOnce(new DOMException('Connection interrupted', 'AbortError'));

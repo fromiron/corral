@@ -156,7 +156,8 @@ function cancellable() {
   };
 }
 
-const fileLineReference = /(?<!\S)@(?:"(?:[^"\\]|\\.)+"|[^\s"]+):L[1-9]\d*(?:-L[1-9]\d*)?(?!\S)/gu;
+const fileLineReference =
+  /(?<![\p{L}\p{N}_])@(?:"(?:[^"\\]|\\.)+"|(?:(?![,;]@)[^\s"])+?):L[1-9]\d*(?:-L[1-9]\d*)?(?![\p{N}A-Za-z_])/gu;
 
 /** Mentions written as `@name`: a display name, alias, participant ID, model calling or the secretary. */
 function mentionsIn(

@@ -45,7 +45,16 @@ export interface QueueDeps extends StartDeps {
 
 export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend = false) {
   const { services, session } = deps;
-  if (deps.busy || deps.pendingStart.current || deps.settingsSaving.current || deps.active) return;
+  const { sending } = deps.commands;
+  if (
+    deps.busy ||
+    sending.current ||
+    deps.pendingStart.current ||
+    deps.settingsSaving.current ||
+    deps.active
+  )
+    return;
+  sending.current = true;
   deps.setBusy(true);
   // The server starts a saved request with this same list (apps/server/src/session-queue.ts).
   const queuedReferences = entryStartReferences(entry);
@@ -134,6 +143,7 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
         deps.messages.failed(failure instanceof Error ? failure.message : String(failure)),
       );
   } finally {
+    sending.current = false;
     deps.setBusy(false);
   }
 }

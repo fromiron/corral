@@ -93,6 +93,21 @@ function deps(overrides: Partial<QueueDeps> = {}) {
 }
 
 describe('starting a queued request', () => {
+  it('claims a queue action before the session read so two rapid starts only launch it once', async () => {
+    const h = deps();
+    await Promise.all([startQueued(h.deps, entry), startQueued(h.deps, entry)]);
+    expect(h.startRun).toHaveBeenCalledOnce();
+    expect(h.deps.services.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(h.deps.commands.sending.current).toBe(false);
+  });
+  it('leaves the queue untouched while another action owns the item', async () => {
+    const h = deps();
+    h.deps.commands.sending.current = true;
+    await startQueued(h.deps, entry);
+    expect(h.startRun).not.toHaveBeenCalled();
+    expect(h.deps.commands.sending.current).toBe(true);
+  });
+
   it('starts it now with the snapshot it was saved with, as the server would', async () => {
     const h = deps();
     await startQueued(h.deps, entry);

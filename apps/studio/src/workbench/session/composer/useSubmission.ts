@@ -11,6 +11,7 @@ interface SubmissionState {
   edited: SessionEntry | null;
   refusal: Refusal | null;
   notice: string | null;
+  error: string | null;
   noticeRunId: string | null;
 }
 
@@ -25,6 +26,7 @@ function createSubmission(sessionId: string) {
     edited: null,
     refusal: null,
     notice: null,
+    error: null,
     noticeRunId: null,
   }));
   const submission = {
@@ -34,7 +36,7 @@ function createSubmission(sessionId: string) {
     sending: { current: false },
     setSending: (busy: boolean, confirmingMessage = false) =>
       state.setState({ busy, confirmingMessage }),
-    setAcceptedRun: (acceptedRunId: string) => state.setState({ acceptedRunId }),
+    setAcceptedRun: (acceptedRunId: string | null) => state.setState({ acceptedRunId }),
     stageEdit: (edited: SessionEntry) => state.setState({ edited }),
     consumeEdit: (entry: SessionEntry) => {
       if (state.getState().edited !== entry) return false;
@@ -42,6 +44,8 @@ function createSubmission(sessionId: string) {
       return true;
     },
     setStarting: (starting: SubmissionState['starting']) => state.setState({ starting }),
+    setError: (error: string | null) => state.setState({ error }),
+    clearFeedback: () => state.setState({ error: null, notice: null, noticeRunId: null }),
     setNotice: (notice: string | null, noticeRunId: string | null = null) =>
       state.setState({ notice, noticeRunId }),
     setRefusal: (next: SetStateAction<Refusal | null>) =>
@@ -49,8 +53,8 @@ function createSubmission(sessionId: string) {
         refusal: typeof next === 'function' ? next(refusal) : next,
       })),
   };
-  state.subscribe(({ busy, starting, refusal, edited }) => {
-    if (busy || starting || edited || refusal?.network || refusal?.withdrawal)
+  state.subscribe(({ busy, starting, refusal, edited, notice, error }) => {
+    if (busy || starting || edited || notice || error || refusal?.network || refusal?.withdrawal)
       active.set(sessionId, submission);
     else if (active.get(sessionId) === submission) active.delete(sessionId);
   });
