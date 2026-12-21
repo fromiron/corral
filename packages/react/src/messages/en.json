@@ -2311,6 +2311,8 @@
       "launch_failed": "Corral could not open the worktree. Try again."
     },
     "rename": "Rename conversation",
+    "renameConflict": "This conversation changed elsewhere. Its current title is “{title}”.",
+    "replaceTitle": "Replace title",
     "sessionTitle": "Conversation title",
     "save": "Save",
     "settings": "Settings",

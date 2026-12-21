@@ -1,3 +1,5 @@
+import { forgetDeletedTree } from './fileTreeState.ts';
+import { deviceStorage, forgetPanelMemory } from './panel/memory.ts';
 import type { PromptStash } from './promptStash.ts';
 import { clearSessionDraft } from './sessionDraft.ts';
 
@@ -24,8 +26,10 @@ export function sessionHandoffDraftCount(sessionId: string) {
   ).length;
 }
 
-/** Composer text, stashed prompts, handoff drafts and the meeting's view state for a deleted session. */
 export function clearDeletedSessionLocal(sessionId: string, promptStash: PromptStash) {
+  const storage = deviceStorage();
+  forgetPanelMemory(storage, sessionId);
+  forgetDeletedTree(storage, sessionId);
   clearSessionDraft(sessionId);
   void promptStash.removeSession(sessionId);
   const meeting = meetingKeys(sessionId);

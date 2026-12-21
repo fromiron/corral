@@ -1936,7 +1936,7 @@ describe('Stop that just took Send’s place', () => {
   });
 });
 
-it('renames and pins a meeting with a revision read just before the change', async () => {
+it('renames the displayed meeting revision and pins the latest revision', async () => {
   const f = await mount(view({ revision: 12 }));
   const repository = services.current.repository as any;
   // A meeting has no completion criteria: its menus offer none.
@@ -1961,7 +1961,7 @@ it('renames and pins a meeting with a revision read just before the change', asy
   await act(async () => f.button('save')?.click());
   expect(repository.updateSession).toHaveBeenLastCalledWith('session_1', {
     title: 'Release review',
-    expectedRevision: 12,
+    expectedRevision: 3,
   });
   // A rejected revision is reported, not retried.
   repository.updateSession.mockResolvedValueOnce({ ok: false, message: 'changed elsewhere' });

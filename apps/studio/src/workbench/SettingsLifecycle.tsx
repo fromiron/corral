@@ -20,10 +20,11 @@ import { useStore } from 'zustand';
 import { useServices } from '../services.tsx';
 import { createSettingsTasks } from './settingsTasks.ts';
 
-type Form = { dirty: boolean; pending?: boolean; save?: () => Promise<boolean> };
+type Form = { dirty: boolean; pending?: boolean; modal?: boolean; save?: () => Promise<boolean> };
 type Entry = { current: Form };
 type Prompt = { forms: Entry[]; resolve: (leave: boolean) => void };
 const Context = createContext<{
+  active: boolean;
   tasks: ReturnType<typeof createSettingsTasks>;
   forms: Set<Entry>;
   confirm: (only?: Entry[]) => Promise<boolean>;
@@ -35,13 +36,19 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
   const services = useServices();
   // biome-ignore lint/correctness/useExhaustiveDependencies: Operation ownership must change with the connected host services.
   const tasks = useMemo(() => createSettingsTasks(), [services]);
+  const active = useRouterState({
+    select: ({ location }) =>
+      location.pathname.startsWith('/settings') ||
+      location.pathname === '/library/skills' ||
+      Boolean((location.search as Record<string, unknown>).settings),
+  });
   const forms = useRef(new Set<Entry>()).current;
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const pending = useRef(false);
   const confirm = async (only?: Entry[]) => {
-    const dirty = (only ?? [...forms]).filter(
-      (entry) => entry.current.dirty && !entry.current.pending,
-    );
+    const candidates = only ?? [...forms];
+    if (candidates.some(({ current }) => current.modal && current.pending)) return false;
+    const dirty = candidates.filter((entry) => entry.current.dirty && !entry.current.pending);
     if (!dirty.length) return true;
     if (pending.current) return false;
     pending.current = true;
@@ -97,7 +104,7 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
       [...forms].some((entry) => entry.current.dirty || entry.current.pending) ||
       tasks.store.getState().operations.some((op) => op.state === 'pending'),
   });
-  return <Context value={{ tasks, forms, confirm, prompt, finish }}>{children}</Context>;
+  return <Context value={{ active, tasks, forms, confirm, prompt, finish }}>{children}</Context>;
 }
 
 export function useConfirmSettingsLeave() {
@@ -107,20 +114,15 @@ export function useConfirmSettingsLeave() {
 
 export function useSettingsForm(form: Form) {
   const context = useContext(Context);
-  const active = useRouterState({
-    select: (state) =>
-      state.location.pathname.startsWith('/settings') ||
-      Boolean((state.location.search as Record<string, unknown>).settings),
-  });
   const entry = useRef(form);
   entry.current = form;
-  const forms = context?.forms;
+  const forms = context?.active ? context.forms : undefined;
   useEffect(() => {
-    if (active) forms?.add(entry);
+    forms?.add(entry);
     return () => {
       forms?.delete(entry);
     };
-  }, [forms, active]);
+  }, [forms]);
   return () => (context ? context.confirm([entry]) : Promise.resolve(true));
 }
 

@@ -4,7 +4,7 @@ import { Button, fontWeights, Input, Textarea } from '@corral/react/components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
@@ -47,11 +47,6 @@ export function ProjectToolSettings({
   const [launches, setLaunches] = useState<Record<string, Launch>>({});
   const [unread, setUnread] = useState<Record<string, true>>({});
   const runSettingsTask = useSettingsTask(`project-tools:${projectId}`);
-  const confirmLeave = useSettingsForm({
-    dirty: JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty),
-    pending: busy,
-    save: saveDraft,
-  });
   async function work(task: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -100,8 +95,7 @@ export function ProjectToolSettings({
   async function submitDialog() {
     if (await saveDraft()) setDialogOpen(false);
   }
-  async function closeDialog() {
-    if (busy || !(await confirmLeave())) return;
+  function closeDialog() {
     setDialogOpen(false);
     setEditing(null);
     setDraft(empty);
@@ -230,7 +224,9 @@ export function ProjectToolSettings({
             !draft.extensions.trim()
           }
           {...(editing ? {} : { returnFocus: addLsp })}
-          onClose={() => void closeDialog()}
+          dirty={JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty)}
+          saveBeforeLeave={saveDraft}
+          onClose={closeDialog}
           onSubmit={() => void submitDialog()}
         >
           {(

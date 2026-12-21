@@ -22,11 +22,9 @@ import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
 import { useRegenerateTitle } from '../conversationToolsData.ts';
-import { forgetDeletedTree } from '../fileTreeState.ts';
 import { type LivePreviews, shownCandidates, useCandidateOwner } from '../livePreviews.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
 import { OpenInEditorControl } from '../OpenInEditorControl.tsx';
-import { deviceStorage, forgetPanelMemory } from '../panel/memory.ts';
 import type { CopyIdentity } from '../panel/tabs.ts';
 import { PANE_CATALOG, type SessionPanel } from '../panels/registry.ts';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
@@ -118,7 +116,7 @@ export function SessionActions({
   );
   const error = localError ?? (refusedSessionId === session.sessionId ? t('archiveActive') : null);
   const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<WorkSession | null>(null);
   const regenerate = useRegenerateTitle(session.sessionId);
   const profiles = useModelProfiles();
   const settings = useSettingsNavigation();
@@ -200,9 +198,9 @@ export function SessionActions({
     criteriaBase.current = { lines, revision: session.revision };
     setCriteria(lines);
   };
-  const update = async (change: { pinned?: boolean; title?: string }) => {
+  const togglePin = async () => {
     const result = await repository.updateSession(session.sessionId, {
-      ...change,
+      pinned: !session.pinned,
       expectedRevision: session.revision,
     });
     if (!result.ok) {
@@ -429,7 +427,7 @@ export function SessionActions({
       title: tcmd('rename'),
       group: sessionGroup,
       slash: 'rename',
-      run: () => setRenaming(session.title),
+      run: () => setRenaming(session),
     },
     {
       id: 'session:criteria',
@@ -442,7 +440,7 @@ export function SessionActions({
       title: session.pinned ? tcmd('unpin') : tcmd('pin'),
       group: sessionGroup,
       slash: session.pinned ? 'unpin' : 'pin',
-      run: () => void update({ pinned: !session.pinned }),
+      run: () => void togglePin(),
     },
     {
       id: 'session:archive',
@@ -575,7 +573,7 @@ export function SessionActions({
           {/* The page's display choice leads its menu. */}
           {chatDensityRow()}
           <MenuSeparator />
-          <MenuItem onClick={() => setRenaming(session.title)}>{td('rename')}</MenuItem>
+          <MenuItem onClick={() => setRenaming(session)}>{td('rename')}</MenuItem>
           <MenuItem
             disabled={!hasModel || generating || Boolean(session.archivedAt)}
             onClick={() => void regenerateTitle()}
@@ -603,7 +601,7 @@ export function SessionActions({
             )}
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => void update({ pinned: !session.pinned })}>
+          <MenuItem onClick={() => void togglePin()}>
             {session.pinned ? t('unpin') : t('pin')}
           </MenuItem>
           {mode === 'server' && workspaces?.settleSession && !session.archivedAt ? (
@@ -619,11 +617,7 @@ export function SessionActions({
           ) : null}
         </MenuPopup>
       </Menu>
-      <RenameSessionDialog
-        title={renaming}
-        onSave={(title) => update({ title })}
-        onClose={() => setRenaming(null)}
-      />
+      <RenameSessionDialog session={renaming} onClose={() => setRenaming(null)} />
       <SessionCriteriaDialog
         criteria={criteria}
         opener={criteriaOpener}
@@ -637,9 +631,6 @@ export function SessionActions({
         onClose={() => setDeleting(false)}
         onDeleted={() => {
           setDeleting(false);
-          // A deleted conversation's panel is not remembered on this device either.
-          forgetPanelMemory(deviceStorage(), session.sessionId);
-          forgetDeletedTree(deviceStorage(), session.sessionId);
           projectsChanged();
           void router.invalidate();
           void navigate({

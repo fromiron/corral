@@ -65,6 +65,7 @@ export function SharedConfigReview({
   return (
     <SettingsFormDialog
       title={t(status.state === 'changed' ? 'dialog.titleChanged' : 'dialog.title')}
+      dirty={false}
       busy={busy}
       error={error}
       cancelLabel={t('dialog.cancel')}

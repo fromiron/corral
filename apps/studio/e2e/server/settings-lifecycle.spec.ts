@@ -59,7 +59,7 @@ test('schedule drafts survive dismissals and a failed save in progress', async (
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(keep).toBeVisible();
   await keep.click();
-  await dialog.getByLabel('Request', { exact: true }).fill('Check changes');
+  await dialog.getByRole('textbox', { name: 'Request', exact: true }).fill('Check changes');
   const response = Promise.withResolvers<void>();
   await page.route('**/api/v1/schedules', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -76,7 +76,9 @@ test('schedule drafts survive dismissals and a failed save in progress', async (
   }
   await expect(dialog.getByRole('alert')).toBeVisible();
   await expect(name).toHaveValue('Daily review');
-  await expect(dialog.getByLabel('Request', { exact: true })).toHaveValue('Check changes');
+  await expect(dialog.getByRole('textbox', { name: 'Request', exact: true })).toHaveValue(
+    'Check changes',
+  );
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Discard changes' }).click();
   await expect(dialog).toBeHidden();
@@ -94,6 +96,13 @@ test('leaving a skill draft in the library asks before navigating away', async (
   await page.getByRole('button', { name: 'Create skill', exact: true }).click();
   const input = page.getByLabel('Display name', { exact: true });
   await input.fill('Unfinished skill');
+  const reload = page.waitForEvent('dialog').then(async (prompt) => {
+    await prompt.dismiss();
+    return prompt.type();
+  });
+  await page.evaluate(() => location.reload());
+  expect(await reload).toBe('beforeunload');
+  await expect(input).toHaveValue('Unfinished skill');
   await page.evaluate(() => history.back());
   const keep = page.getByRole('button', { name: 'Keep editing' });
   await expect(keep).toBeVisible();

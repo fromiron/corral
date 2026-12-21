@@ -1,3 +1,5 @@
+import type { ListedSession } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   Button,
   Dialog,
@@ -8,39 +10,63 @@ import {
   DialogTitle,
   Input,
 } from '@corral/react/components';
+import { useRouter } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectsChanged } from '../projects.ts';
+import { useServices } from '../services.tsx';
 
-/**
- * Renaming a session, wherever it starts: the sidebar row, the session menu or `/rename`
- * (#92). `title` opens the dialog with the current name; `null` closes it.
- */
 export function RenameSessionDialog({
-  title,
-  busy = false,
-  error,
-  onSave,
+  session,
   onClose,
 }: {
-  title: string | null;
-  busy?: boolean;
-  error?: string | null;
-  /** Resolves true once the name is saved, which closes the dialog. */
-  onSave(title: string): Promise<boolean>;
+  session: ListedSession | null;
   onClose(): void;
 }) {
   const t = useTranslations('Desktop');
-  const [value, setValue] = useState(title ?? '');
+  const ts = useTranslations('Sessions');
+  const failureText = useFailureText();
+  const { repository } = useServices();
+  const router = useRouter();
+  const [value, setValue] = useState(session?.title ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<Pick<ListedSession, 'title' | 'revision'> | null>(null);
   useEffect(() => {
-    if (title !== null) setValue(title);
-  }, [title]);
-  const save = () => {
-    if (busy || !value.trim()) return;
-    void onSave(value).then((saved) => saved && onClose());
+    if (!session) return;
+    setValue(session.title);
+    setError('');
+    setConflict(null);
+  }, [session]);
+  const save = async () => {
+    if (!session || busy || !value.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await repository.updateSession(session.sessionId, {
+        title: value,
+        expectedRevision: (conflict ?? session).revision,
+      });
+      if (!result.ok) {
+        if (result.error === 'revision_conflict') {
+          const current = await repository.getSession(session.sessionId);
+          if (current) setConflict(current);
+          else setError(ts('notFound'));
+        } else setError(failureText(result));
+        return;
+      }
+      projectsChanged();
+      onClose();
+      void router.invalidate();
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <Dialog open={title !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-testid="rename-session-dialog">
+    <Dialog open={session !== null} onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent showCloseButton={!busy} data-testid="rename-session-dialog">
         <DialogHeader>
           <DialogTitle>{t('rename')}</DialogTitle>
         </DialogHeader>
@@ -48,20 +74,22 @@ export function RenameSessionDialog({
           <Input
             aria-label={t('sessionTitle')}
             value={value}
+            disabled={busy}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) save();
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat && !conflict)
+                void save();
             }}
           />
         </DialogPanel>
-        {error ? (
+        {error || conflict ? (
           <p role="alert" className="px-6 text-body text-danger">
-            {error}
+            {error || t('renameConflict', { title: conflict?.title ?? '' })}
           </p>
         ) : null}
         <DialogFooter>
-          <Button disabled={busy || !value.trim()} onClick={save}>
-            {t('save')}
+          <Button disabled={busy || !value.trim()} onClick={() => void save()}>
+            {t(conflict ? 'replaceTitle' : 'save')}
           </Button>
         </DialogFooter>
       </DialogContent>

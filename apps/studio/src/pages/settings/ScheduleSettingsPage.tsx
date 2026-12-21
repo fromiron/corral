@@ -599,7 +599,8 @@ function ScheduleDialog({
   const profiles = useModelProfiles();
   const zone = useTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const runMode = sessionRunMode(mode, live);
-  const [form, setForm] = useState(() => formOf(schedule));
+  const [initial] = useState(() => formOf(schedule));
+  const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const sessions = useWorkspaceReading(['schedule-sessions', projectId], 0, () =>
@@ -654,6 +655,7 @@ function ScheduleDialog({
   return (
     <SettingsFormDialog
       title={schedule ? t('editTitle') : t('new')}
+      dirty={JSON.stringify(form) !== JSON.stringify(initial)}
       busy={busy}
       error={problem ? t(`problem.${problem}`) : ''}
       cancelLabel={t('cancel')}

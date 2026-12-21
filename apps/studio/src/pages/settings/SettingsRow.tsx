@@ -14,6 +14,7 @@ import {
 import { Plus, Trash2 } from '@corral/react/icons';
 import type { ReactNode, Ref, RefObject } from 'react';
 import { useId } from 'react';
+import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 
 export function SettingsRow({
   name,
@@ -133,6 +134,8 @@ export function SettingsFormDialog({
   busy,
   error,
   cancelLabel,
+  dirty,
+  saveBeforeLeave,
   submitLabel,
   submitDisabled,
   returnFocus,
@@ -144,6 +147,8 @@ export function SettingsFormDialog({
   busy: boolean;
   error: string;
   cancelLabel: string;
+  dirty: boolean;
+  saveBeforeLeave?: () => Promise<boolean>;
   submitLabel: string;
   submitDisabled: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -151,6 +156,15 @@ export function SettingsFormDialog({
   onSubmit: () => void;
   children: ReactNode;
 }) {
+  const confirmLeave = useSettingsForm({
+    dirty,
+    pending: busy,
+    modal: true,
+    ...(saveBeforeLeave ? { save: saveBeforeLeave } : {}),
+  });
+  const dismiss = async () => {
+    if (!busy && (!dirty || (await confirmLeave()))) onClose();
+  };
   return (
     <Dialog
       open
@@ -159,10 +173,15 @@ export function SettingsFormDialog({
         details.cancel();
         const event = details.event;
         if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)) return;
-        onClose();
+        void dismiss();
       }}
     >
-      <DialogContent size="lg" className="overflow-hidden" finalFocus={returnFocus}>
+      <DialogContent
+        size="lg"
+        showCloseButton={!busy}
+        className="overflow-hidden"
+        finalFocus={returnFocus}
+      >
         <form
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={(event) => {
@@ -189,7 +208,7 @@ export function SettingsFormDialog({
               </p>
             ) : null}
             <DialogFooter className="flex-wrap">
-              <Button variant="tertiary" disabled={busy} onClick={onClose}>
+              <Button variant="tertiary" disabled={busy} onClick={() => void dismiss()}>
                 {cancelLabel}
               </Button>
               <Button type="submit" disabled={busy || submitDisabled}>
