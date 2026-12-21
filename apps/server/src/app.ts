@@ -890,6 +890,7 @@ async function createCorralServer(
     options.meetingBudget,
   );
   const recall = new SessionRecall(db, local?.engine, options.timers ?? systemTimers);
+  evidence.start();
   const coordinator = new Coordinator({
     recall: recall.search.bind(recall),
     meetingBudgets,
@@ -1805,7 +1806,6 @@ async function createCorralServer(
     directory: proofDirectory,
     reviewGuides,
   });
-  evidence.start();
   backgroundChecks.start();
   const bundles = new ResultBundles(
     db,
@@ -5007,7 +5007,7 @@ async function createCorralServer(
             throw new WorkspaceError('TARGET_NOT_FOUND', 'an attached image is unavailable');
           return prepared;
         },
-        (worktree) => coordinator.resolvePermissionMode(parentId, body.permissionMode, worktree),
+        () => coordinator.resolvePermissionMode(parentId, body.permissionMode),
       );
       const previous = comparison.sides.map(({ commandId }) => coordinator.startResult(commandId));
       const outstanding = comparison.sides.filter(({ side }) => !previous[side]);

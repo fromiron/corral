@@ -1232,6 +1232,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     terminals ? (
       <TerminalScreen
         store={terminals}
+        sharedDevelopment={services.sharedDevelopment ?? false}
         sessionId={session.sessionId}
         terminalId={terminalId}
         documents={documents}

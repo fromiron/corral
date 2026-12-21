@@ -620,7 +620,7 @@ export interface CoordinatorDeps {
   continuations?: RestartContinuations;
   goalStore?: GoalStore;
   queueSteering?: QueueSteeringStore;
-  permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
+  permissionDefaults?(sessionId?: string): PermissionDefaults;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
   externalContinuationTarget?: ExternalContinuationTarget;
   importedHistory?(sessionId: string): ImportedCliHistory | null;
@@ -791,6 +791,8 @@ interface Subscriber {
   /** Transient text; only for subscribers present while it streams. */
   onFrame: ((frame: StreamFrame) => void) | undefined;
 }
+
+type CancelEvidence = Pick<EventPayload<'cancel.confirmed'>, 'settlementRefs' | 'forced'>;
 
 interface LiveRun {
   meetingAcp?: StartRunRequest['meetingAcp'];
@@ -1225,6 +1227,13 @@ export class Coordinator {
     );
   }
 
+  private canContinueFromCheckpoint(source: StoredRun) {
+    return (
+      source.snapshot.mode === 'live' &&
+      this.runtimeSupported(source.snapshot, source.snapshot.harnesses?.main, source.projection)
+    );
+  }
+
   private loadRuntimeCheckpoint(runId: string, checkpointId: string) {
     const source = this.store.getRun(runId);
     const record = source?.projection.runtimeCheckpoints?.[checkpointId];
@@ -1322,28 +1331,12 @@ export class Coordinator {
       Object.values(source.projection.questions).some((question) => question.status === 'open')
     )
       blockers.push('pending_interaction');
-    if (
-      events.some(
-        (event) => event.runSeq > manifest.eventSeq && event.type === 'runtime.checkpoint_skipped',
-      )
-    )
-      blockers.push('checkpoint_capacity');
-    if (
-      Object.values(source.projection.directives).some(
-        (directive) => directive.origin === 'user' && directive.acceptedSeq > manifest.eventSeq,
-      ) ||
-      events.some(
-        (event) =>
-          event.runSeq > manifest.eventSeq &&
-          [
-            'user_input.answered',
-            'work_plan.updated',
-            'extension.ui_answered',
-            'patch.committed',
-          ].includes(event.type),
-      )
-    )
-      blockers.push('newer_instruction');
+    for (const event of events)
+      if (event.runSeq > manifest.eventSeq && event.type === 'runtime.checkpoint_skipped')
+        blockers.push(
+          event.payload.reason === 'capacity' ? 'checkpoint_capacity' : 'checkpoint_skipped',
+        );
+    if (hasNewerInstruction(source, manifest.eventSeq, events)) blockers.push('newer_instruction');
     if (
       events.some(
         (event) =>
@@ -1425,11 +1418,20 @@ export class Coordinator {
     if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'no such Run');
     const pending = this.continuations?.pending(runId)[0];
     if (!pending && this.store.retainedArtifactBodies(runId) !== null) return [];
-    const reason = pending ? this.continuationRefusal(source, pending) : null;
+    const reason = pending
+      ? (this.continuationRefusal(source, pending) ??
+        (this.canContinueFromCheckpoint(source) ? null : 'unsupported_state'))
+      : null;
+    const events = pending ? this.store.readEvents(runId, 0) : [];
     const views: RuntimeCheckpointView[] = [];
     for (const record of Object.values(source.projection.runtimeCheckpoints ?? {}).reverse()) {
       try {
         const checkpoint = this.loadRuntimeCheckpoint(runId, record.checkpointId);
+        const blocker =
+          reason ??
+          (pending && hasNewerInstruction(source, checkpoint.manifest.eventSeq, events)
+            ? 'newer_instruction'
+            : null);
         views.push(
           pending
             ? {
@@ -1437,8 +1439,8 @@ export class Coordinator {
                 sourceSeq: source.projection.lastSeq,
                 createdAt: checkpoint.manifest.createdAt,
                 runtime: checkpoint.manifest.runtime,
-                ready: reason === null,
-                blockers: reason ? [reason] : [],
+                ready: blocker === null,
+                blockers: blocker ? [blocker] : [],
                 limits: source.projection.limits ?? source.snapshot.limits,
               }
             : await this.runtimeCheckpointView(checkpoint),
@@ -2164,15 +2166,8 @@ export class Coordinator {
     return resolvePermissionMode({ personal });
   }
 
-  resolvePermissionMode(
-    sessionId?: string,
-    request?: PermissionMode,
-    plannedWorktree = false,
-  ): ResolvedPermissionMode {
-    return resolvePermissionMode(
-      this.permissionDefaults?.(sessionId, plannedWorktree) ?? {},
-      request,
-    );
+  resolvePermissionMode(sessionId?: string, request?: PermissionMode): ResolvedPermissionMode {
+    return resolvePermissionMode(this.permissionDefaults?.(sessionId) ?? {}, request);
   }
 
   private checkFeedback(work: WorkRequest) {
@@ -3713,7 +3708,7 @@ export class Coordinator {
       return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
-      if (this.finishingRuns.has(command.runId))
+      if (this.finishingRuns.has(command.runId) && !isFullStop(command))
         return this.refuseControl(command, payloadHash, {
           code: 'TARGET_TERMINAL',
           message: 'The Run has ended',
@@ -3886,7 +3881,8 @@ export class Coordinator {
       return refuse('TARGET_TERMINAL', 'the run has ended');
     if (
       command.expectedControlRevision !== undefined &&
-      command.expectedControlRevision !== run.projection.controlRevision
+      command.expectedControlRevision !== run.projection.controlRevision &&
+      !(isFullStop(command) && command.expectedControlRevision < run.projection.controlRevision)
     )
       return refuse(
         'STALE_CONTROL_REVISION',
@@ -4063,6 +4059,7 @@ export class Coordinator {
       this.wakeApprovalWaiters(run);
     }
     this.wake(run);
+    if (stopsRun && this.finishingRuns.has(run.runId)) return receipt;
     const ids = [...affected];
     // Adapters must stop and confirm their workers within this outer deadline.
     const cancelTimeout = this.timers.after(10_000, () => {
@@ -4118,33 +4115,11 @@ export class Coordinator {
           (event) =>
             event.type === 'execution.settled' && event.payload.terminationMode === 'forced',
         );
-        const confirmed: EventDraft[] = confirmations.map(({ commandId, scope }) => ({
-          type: 'cancel.confirmed',
-          eventId: this.ids.next('event'),
-          commandId,
-          payload: { scope, settlementRefs, forced },
-        }));
-        if (stopsRun)
-          confirmed.push(
-            runState(run.projection.status, 'cancelled', run.endReason ?? 'cancel_confirmed'),
-          );
-        const recordConfirmation = (events: RunEvent[]) => {
-          for (const event of events) {
-            if (event.type !== 'cancel.confirmed' || !event.commandId) continue;
-            const record = this.store.getCommand(run.runId, event.commandId);
-            if (!record) throw new Error('missing accepted cancellation');
-            this.store.confirmCancelCommand({
-              ...record,
-              receipt: {
-                ...record.receipt,
-                status: 'applied',
-                relatedEventIds: [...record.receipt.relatedEventIds, event.eventId],
-              },
-            });
-          }
-        };
-        if (stopsRun) return this.finishRun(run, confirmed, recordConfirmation);
-        this.commit(run, confirmed, recordConfirmation);
+        const evidence = { settlementRefs, forced };
+        if (stopsRun) return this.finishRun(run, evidence);
+        this.commit(run, this.cancelConfirmed(confirmations, evidence), (events) =>
+          this.recordConfirmations(run, events),
+        );
       })
       .catch(() => this.failRun(run, 'cancellation_cleanup_failed'))
       .finally(() => {
@@ -5118,8 +5093,26 @@ export class Coordinator {
       }
     const changes: { runId: string; events: RunEvent[]; projection: RunProjection }[] = [];
     const meetingsBySession = new Map<StoredRun['sessionId'], StoredRun[]>();
-    for (const run of candidates) {
-      const before = this.store.retainedArtifactBodies(run.runId);
+    const bodies = candidates.map((run) => ({
+      run,
+      before: this.store.retainedArtifactBodies(run.runId),
+    }));
+    if (!runId) {
+      for (const { run, before } of bodies) {
+        if (!run.sessionId || !before?.some(isTierBBody)) continue;
+        this.recoverTierB(run, () => {
+          const holdsContext =
+            !!run.snapshot.meeting &&
+            this.latestMeetingContexts(run, meetingsBySession, summaries)[0]?.runId === run.runId;
+          const operational = this.operationalBodies(run, holdsContext);
+          return this.store
+            .listTierBBodies(run.runId)
+            .filter((body) => !operational.includes(body.id))
+            .reduce((sum, body) => sum + body.bytes, 0);
+        });
+      }
+    }
+    for (const { run, before } of bodies) {
       if (before === null) this.flushRuntimeContexts(run.runId);
       const retained = [
         ...new Set([
@@ -5142,28 +5135,42 @@ export class Coordinator {
         this.write(run.runId, prepared.events, prepared.projection);
         changes.push({ runId: run.runId, ...prepared });
       }
-      const operational: string[] = [];
-      if (run.snapshot.providerHandoff) operational.push(PROVIDER_HANDOFF);
       const [latest, earlier] =
         before === null && run.snapshot.meeting
           ? this.latestMeetingContexts(run, meetingsBySession, runId ? undefined : summaries)
           : [];
       const holdsContext = latest?.runId === run.runId;
-      if (holdsContext) operational.push(...this.meetingContextBodies(run));
-      // An interrupted reply stays readable as private partial output (workbench contract).
-      operational.push(...partialOutputRefs(this.store, run.runId, run.projection));
-      if (run.projection.status === 'interrupted')
-        operational.push(
-          ...openQuestionBodies(this.store.readEvents(run.runId, 0), run.projection),
-        );
+      const operational = this.operationalBodies(run, holdsContext);
       this.store.retainArtifactBodies(run.runId, [
         ...retained,
         ...this.keptTierB(run, before, operational),
         ...operational,
       ]);
+      if (before === null && !this.live.has(run.runId)) this.recoverTierB(run);
       if (holdsContext && earlier) this.releaseEarlierMeetingContext(earlier);
     }
     return changes;
+  }
+
+  private recoverTierB(run: StoredRun, retainedBytes?: () => number) {
+    try {
+      this.evidence.recoverTierB?.(
+        run.runId,
+        run.projection.endedAt ?? this.clock.nowIso(),
+        retainedBytes,
+      );
+    } catch {}
+  }
+
+  private operationalBodies(run: StoredRun, holdsContext: boolean) {
+    const operational: string[] = [];
+    if (run.snapshot.providerHandoff) operational.push(PROVIDER_HANDOFF);
+    if (holdsContext) operational.push(...this.meetingContextBodies(run));
+    // An interrupted reply stays readable as private partial output (workbench contract).
+    operational.push(...partialOutputRefs(this.store, run.runId, run.projection));
+    if (run.projection.status === 'interrupted')
+      operational.push(...openQuestionBodies(this.store.readEvents(run.runId, 0), run.projection));
+    return operational;
   }
 
   private latestMeetingContexts(
@@ -5232,11 +5239,13 @@ export class Coordinator {
       this.meetingContextBodies(run).filter((id) => isTierBBody(id) && kept.includes(id)),
     );
     const bodies = this.store.listTierBBodies(run.runId).filter((body) => context.has(body.id));
-    if (!bodies.length || this.admitTierB(run, bodies)) return;
-    this.store.retainArtifactBodies(
-      run.runId,
-      kept.filter((id) => !context.has(id)),
-    );
+    if (!bodies.length) return;
+    if (!this.admitTierB(run, bodies))
+      this.store.retainArtifactBodies(
+        run.runId,
+        kept.filter((id) => !context.has(id)),
+      );
+    this.recoverTierB(run);
   }
 
   private keptTierB(
@@ -5559,15 +5568,60 @@ export class Coordinator {
     );
   }
 
+  private cancelConfirmed(
+    stops: NonNullable<LiveRun['pendingRunStops']>,
+    evidence: CancelEvidence,
+  ): EventDraft[] {
+    return stops.map(({ commandId, scope }) => ({
+      type: 'cancel.confirmed',
+      eventId: this.ids.next('event'),
+      commandId,
+      payload: { scope, ...evidence },
+    }));
+  }
+
+  private recordConfirmations(run: LiveRun, events: RunEvent[]) {
+    for (const event of events) {
+      if (event.type !== 'cancel.confirmed' || !event.commandId) continue;
+      const record = this.store.getCommand(run.runId, event.commandId);
+      if (!record) throw new Error('missing accepted cancellation');
+      this.store.confirmCancelCommand({
+        ...record,
+        receipt: {
+          ...record.receipt,
+          status: 'applied',
+          relatedEventIds: [...record.receipt.relatedEventIds, event.eventId],
+        },
+      });
+    }
+  }
+
+  private cancelledEnd(run: LiveRun, evidence: CancelEvidence): EventDraft[] {
+    if (!run.pendingRunStops) throw new Error('missing accepted cancellation');
+    const drafts = this.cancelConfirmed(run.pendingRunStops, evidence);
+    const main = Object.values(run.projection.tasks).find((task) => task.purpose === 'main');
+    const answer = main?.status === 'completed' && main.submittedArtifactVersionIds[0];
+    if (answer && !run.projection.output && !run.projection.artifacts[answer]?.media)
+      drafts.push({
+        type: 'output.finalized',
+        payload: { artifactVersionIds: [answer], approvalId: null },
+      });
+    drafts.push(runState(run.projection.status, 'cancelled', run.endReason ?? 'cancel_confirmed'));
+    return drafts;
+  }
+
   private finishRun(
     run: LiveRun,
-    drafts: EventDraft[],
+    end: EventDraft[] | CancelEvidence,
     settle?: (events: RunEvent[]) => void,
   ): Promise<void> | undefined {
     const pending = this.finishingRuns.get(run.runId);
     if (pending) return pending;
     const confirmed = this.terminationConfirmed(run);
+    const stopping = run.pendingRunStops;
     const write = (tree: string | null) => {
+      const final = !stopping && run.pendingRunStops ? { settlementRefs: [], forced: false } : end;
+      const drafts = Array.isArray(final) ? final : this.cancelledEnd(run, final);
       this.commit(run, drafts, (events) => {
         if (confirmed) this.files?.recordRunEnd?.(run.runId, tree);
         const work = this.store.getWorkRequest(run.snapshot.requestId);
@@ -5582,7 +5636,8 @@ export class Coordinator {
             ),
           );
         }
-        settle?.(events);
+        if (Array.isArray(final)) settle?.(events);
+        else this.recordConfirmations(run, events);
       });
     };
     const capture = confirmed ? this.files?.captureRunEnd?.(run.runId) : undefined;
@@ -5699,7 +5754,8 @@ export class Coordinator {
           this.captureInterruption(source, interruption),
         );
         const resume = () => {
-          if (!this.drainingRuns.has(run)) this.scheduleContinuation(run.runId);
+          if (run.projection.status === 'interrupted' && !this.drainingRuns.has(run))
+            this.scheduleContinuation(run.runId);
         };
         if (finish) void finish.then(resume, () => {});
         else resume();
@@ -5776,29 +5832,36 @@ export class Coordinator {
         ? source.projection.runtimeCheckpoints?.[checkpointId]
         : Object.values(source.projection.runtimeCheckpoints ?? {}).at(-1);
       let checkpoint: ReturnType<Coordinator['loadRuntimeCheckpoint']> | undefined;
-      if (record && source.snapshot.mode === 'live') {
+      if (record && this.canContinueFromCheckpoint(source)) {
         try {
           checkpoint = this.loadRuntimeCheckpoint(sourceRunId, record.checkpointId);
         } catch {}
       }
-      const mode = checkpoint ? 'checkpoint' : 'fresh';
-      const started = this.startRunWithRecovery(
-        {
-          schemaVersion: '0.1',
-          commandId: this.continuationCommandId(sourceRunId),
-          ...this.repeatInputs(source, checkpoint?.state),
-          limits: source.projection.limits ?? source.snapshot.limits,
-          mode: source.snapshot.mode,
-          ...(source.sessionId ? { sessionId: source.sessionId } : {}),
-        },
-        {
-          recovery: checkpoint
-            ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
-            : undefined,
-          continuation: { source, work, mode },
-        },
-      );
-      if (!started.runId) reason = 'admission_refused';
+      if (checkpointId && !checkpoint) return;
+      const seq = checkpoint?.manifest.eventSeq ?? 0;
+      if (hasNewerInstruction(source, seq, this.store.readEvents(sourceRunId, seq))) {
+        if (checkpointId) return;
+        reason = 'superseded';
+      } else {
+        const mode = checkpoint ? 'checkpoint' : 'fresh';
+        const started = this.startRunWithRecovery(
+          {
+            schemaVersion: '0.1',
+            commandId: this.continuationCommandId(sourceRunId),
+            ...this.repeatInputs(source, checkpoint?.state),
+            limits: source.projection.limits ?? source.snapshot.limits,
+            mode: source.snapshot.mode,
+            ...(source.sessionId ? { sessionId: source.sessionId } : {}),
+          },
+          {
+            recovery: checkpoint
+              ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
+              : undefined,
+            continuation: { source, work, mode },
+          },
+        );
+        if (!started.runId) reason = 'admission_refused';
+      }
     }
     this.persist(() => {
       if (reason)
@@ -8205,17 +8268,18 @@ export class Coordinator {
       NonNullable<ContextCheckpointV2['sources']>[number]
     >();
     let preparing = false;
-    let checkpointCapacityRecorded = false;
-    const skipCheckpointForCapacity = () => {
-      if (checkpointCapacityRecorded) return;
+    let skipped: EventPayload<'runtime.checkpoint_skipped'>['reason'] | undefined;
+    const skipCheckpoint = (reason: NonNullable<typeof skipped>) => {
+      if (skipped === reason) return null;
       this.commit(run, [
         {
           type: 'runtime.checkpoint_skipped',
           executionId,
-          payload: { executionId, reason: 'capacity' },
+          payload: { executionId, reason },
         },
       ]);
-      checkpointCapacityRecorded = true;
+      skipped = reason;
+      return null;
     };
     // Tool calls the Coordinator authorized itself to publish a plain-text answer.
     const hostAnswerCalls = new Set<string>();
@@ -9339,10 +9403,7 @@ export class Coordinator {
           if (!this.evidence.flushRuntimeContexts) return null;
           const size = bytes ?? utf8ToBytes(JSON.stringify(raw.context)).length;
           if (!Number.isSafeInteger(size) || size < 1) return null;
-          if (size > 4 * 1024 * 1024) {
-            skipCheckpointForCapacity();
-            return null;
-          }
+          if (size > 4 * 1024 * 1024) return skipCheckpoint('capacity');
           const criteria = this.store.getArtifactText(run.runId, input.criteriaVersionId);
           if (criteria === null || raw.runtime !== (input.harness ? 'pi-sdk' : 'pi-core'))
             return null;
@@ -9361,14 +9422,13 @@ export class Coordinator {
           };
           return null;
         }
-        if (
+        const unstable = () =>
           Object.values(run.projection.effects).some(
             (effect) => effect.kind !== 'spawn' && effect.status === 'admitted',
           ) ||
-          run.userInputs.size ||
-          run.extensionUi.size
-        )
-          return null;
+          run.userInputs.size > 0 ||
+          run.extensionUi.size > 0;
+        if (unstable()) return skipCheckpoint('unstable');
         const context = RuntimeContext.parse(raw);
         if (
           context.runtime !== (input.harness ? 'pi-sdk' : 'pi-core') ||
@@ -9414,17 +9474,14 @@ export class Coordinator {
         const text = encoded.text,
           contextHash = bytesToHex(sha256(utf8ToBytes(text))),
           contextBytes = utf8ToBytes(text).length;
-        const prior = Object.values(run.projection.runtimeCheckpoints ?? {});
-        if (
-          prior.some((item) => item.executionId === executionId && item.contextHash === contextHash)
-        )
-          return prior.find(
+        if (!skipped) {
+          const prior = Object.values(run.projection.runtimeCheckpoints ?? {}).findLast(
             (item) => item.executionId === executionId && item.contextHash === contextHash,
-          )!;
-        if (contextBytes > 4 * 1024 * 1024) {
-          skipCheckpointForCapacity();
-          return null;
+          );
+          if (prior) return prior;
         }
+        if (contextBytes > 4 * 1024 * 1024) return skipCheckpoint('capacity');
+        const eventSeq = run.projection.lastSeq;
         const checkpointId = this.ids.next('context_snapshot'),
           contextRef = `runtime_${checkpointId}`,
           manifestRef = `manifest_${checkpointId}`;
@@ -9437,15 +9494,8 @@ export class Coordinator {
           : null;
         if (files === undefined) return null;
         requireOwned();
-        if (
-          hashOf(protectedContext()) !== hashOf(state.protectedContext) ||
-          Object.values(run.projection.effects).some(
-            (effect) => effect.kind !== 'spawn' && effect.status === 'admitted',
-          ) ||
-          run.userInputs.size ||
-          run.extensionUi.size
-        )
-          return null;
+        if (hashOf(protectedContext()) !== hashOf(state.protectedContext) || unstable())
+          return skipCheckpoint('unstable');
         const manifest = RuntimeCheckpointManifest.parse({
           version: 2,
           piVersion: '1.3.0',
@@ -9454,7 +9504,7 @@ export class Coordinator {
           sessionId: this.store.getRun(run.runId)?.sessionId ?? null,
           executionId,
           attemptNo: input.attemptNo,
-          eventSeq: run.projection.lastSeq,
+          eventSeq,
           runtime: context.runtime,
           specHash: run.snapshot.specHash,
           modelHash: hashOf(input.model),
@@ -9501,6 +9551,7 @@ export class Coordinator {
             encoded.stored.sources![priorSources.length + index]!,
           );
         });
+        skipped = undefined;
         return record;
       },
       reportCompaction: async (raw, summary) => {
@@ -12578,6 +12629,28 @@ function readableCheckpoint(state: RuntimeCheckpointState) {
 
 function hashOf(value: unknown): string {
   return bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
+}
+
+function hasNewerInstruction(source: StoredRun, seq: number, events: readonly RunEvent[]) {
+  return (
+    Object.values(source.projection.directives).some(
+      (directive) => directive.origin === 'user' && directive.acceptedSeq > seq,
+    ) ||
+    events.some(
+      (event) =>
+        event.runSeq > seq &&
+        [
+          'user_input.answered',
+          'work_plan.updated',
+          'extension.ui_answered',
+          'patch.committed',
+        ].includes(event.type),
+    )
+  );
+}
+
+function isFullStop(command: RunCommand) {
+  return command.type === 'cancel' && command.payload.scope.kind === 'run';
 }
 
 function cancelReceiptFields(command: RunCommand | Pick<RunCommand, 'runId' | 'commandId'>) {

@@ -77,6 +77,7 @@ export interface EvidenceSink {
   push(ref: EvidenceRef): void;
   flushRuntimeContexts?(runId: string): void;
   admitTierB(sessionId: string, runId: string, bytes: number): boolean;
+  recoverTierB?(runId: string, at: string, retainedBytes?: () => number): void;
 }
 
 export interface EvidenceCommand {

@@ -35,6 +35,7 @@ const TerminalView = lazy(() =>
 
 export interface TerminalScreenProps {
   store: TerminalStore;
+  sharedDevelopment?: boolean;
   sessionId: string;
   terminalId: string;
   documents?: DocumentStore | undefined;
@@ -50,6 +51,7 @@ export interface TerminalScreenProps {
 
 export function TerminalScreen({
   store,
+  sharedDevelopment = false,
   sessionId,
   terminalId,
   documents,
@@ -120,6 +122,7 @@ export function TerminalScreen({
   };
   const current = entry?.terminal;
   const live = current ? !['exited', 'failed'].includes(current.state) : false;
+  const reservation = live && !sharedDevelopment ? t('worktreeReserved') : null;
   const mayControl = current?.state === 'running' && entry?.connection !== 'unavailable';
   async function attachSelection() {
     if (!current || !onAttach || capturing) return;
@@ -260,6 +263,7 @@ export function TerminalScreen({
               >
                 {current.state === 'uncertain' ? <p>{recovery('manualVerification')}</p> : null}
                 <p>{t(`diagnosticReason.${current.diagnostic.code}`)}</p>
+                {reservation ? <p>{reservation}</p> : null}
                 <p>
                   {t(
                     !live
@@ -272,7 +276,7 @@ export function TerminalScreen({
               </div>
             ) : current.state === 'uncertain' ? (
               <p role="alert" className="text-danger">
-                {recovery('manualVerification')} · {t('uncertain')}
+                {recovery('manualVerification')} · {t('uncertain')} {reservation}
               </p>
             ) : null}
             {entry.rateLimited ? (

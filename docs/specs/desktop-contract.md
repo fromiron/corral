@@ -105,7 +105,7 @@ flowchart LR
 
 - 일반 파일 읽기는 기존 broker·safe path를 사용한다. HTML은 채팅/SafeMarkdown에서 실행하지 않는다.
 - preview는 별도 origin 및 Electron partition/격리 frame에서 연다. Node integration/preload 권한·앱 cookie·Corral API 접근을 공유하지 않는다. `allow-same-origin` 등의 조합으로 앱 권한을 되살리지 않는다.
-- `PreviewLease`는 사본 root, 파일/entry URL, 승인된 origin과 WS origin, 생성 프로세스, readiness, 사용자를 소유한다. 로컬 HTML 상대 asset도 같은 검증된 root에서 제공한다.
+- `PreviewLease`는 사본 root, 파일/entry URL, 승인된 origin과 WS origin, 생성 프로세스, readiness, 사용자를 소유한다. 로컬 HTML 상대 asset도 같은 검증된 root에서 제공한다. 정적 미리보기가 워크트리에서 직접 여는 문서와 상대 리소스는 읽을 때마다 열린 일반 파일의 하드 링크 수가 1이어야 한다. 고정한 Git 스냅샷은 저장된 바이트를 쓴다.
 - dev server는 ABS-01의 service process를 사용한다. 임의 localhost 포트를 신뢰하지 않고, 이 lease가 소유한 포트/프로세스와 응답을 검증한다. 외부 script·리디렉션·WS는 명시한 origin 정책을 따른다. HMR에 필요한 WS를 모두 차단한 채 “로컬 앱 지원”으로 표시하지 않는다.
 - 관리형 서비스 미리보기의 전용 Chromium에서만 lease가 승인한 WebSocket origin이 있을 때 해당 HTTP origin에 루프백 연결 권한을 준다. 허용 대상은 계속 같은 lease의 origin과 경로로 제한한다. 일반 사설망 접근 권한은 주지 않으며 정적 미리보기와 일반 브라우저 탭에는 이 권한을 적용하지 않는다. 루프백만 따로 허용할 수 없을 때 더 넓은 권한으로 대체하지 않는다.
 - 현재 Linux fixture browser의 제약을 origin 문자열 한 줄만 바꿔 제거하지 않는다. launcher, MCP tool policy, proxy/요청 검증, 다운로드·업로드·새 창 정책을 같이 확장한다.

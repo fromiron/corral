@@ -49,7 +49,7 @@ async function mount(locale: 'en' | 'ko', failure: unknown, onChangePolicy?: () 
   return container;
 }
 
-const folderNeeded = new ApiError(
+const reviewNeeded = new ApiError(
   403,
   'REPOSITORY_TRUST_REQUIRED',
   'review the repository content before configuring tools',
@@ -68,10 +68,12 @@ it.each([
   ['en', en],
   ['ko', ko],
 ] as const)(
-  'a refusal that needs the folder says so and leads to the folder settings (%s)',
+  'a repository refusal points to the content to review even when the folder is linked (%s)',
   async (locale, catalog) => {
-    const container = await mount(locale, folderNeeded);
+    const container = await mount(locale, reviewNeeded);
     expect(container.textContent).toContain(catalog.Errors.trust);
+    expect(container.textContent).toMatch(/shared config|공유 구성/);
+    expect(container.textContent).not.toMatch(/link the project folder|폴더를 연결/i);
     expect(container.textContent).not.toMatch(/review the repository|REPOSITORY_TRUST_REQUIRED/);
     const link = container.querySelector('a');
     expect(link?.getAttribute('href')).toBe('/settings/workspace');

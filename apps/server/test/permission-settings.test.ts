@@ -64,6 +64,8 @@ it('resolves each scope at admission, protects stored choices and serves the sam
       effective: { mode: 'legacy', source: 'conversation' },
       default: { mode: 'accept_edits', source: 'project' },
     });
+    expect(await get(`${session}?target=worktree`)).toEqual(await get(session));
+    expect((await app.inject({ url: `${session}?target=other` })).statusCode).toBe(400);
     const request = runRequest({ commandId: 'first', sessionId, permissionMode: 'accept_checks' });
     const first = coordinator.startRun(request);
     expect(first.runId).toBeTruthy();

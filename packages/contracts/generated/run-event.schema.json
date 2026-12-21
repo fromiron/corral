@@ -224,7 +224,8 @@
             "reason": {
               "type": "string",
               "enum": [
-                "capacity"
+                "capacity",
+                "unstable"
               ]
             }
           },

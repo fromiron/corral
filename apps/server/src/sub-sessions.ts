@@ -275,7 +275,7 @@ export async function openComparison(
     projectId: string,
     copy: boolean,
   ) => PreparedComparison,
-  permission: (worktree: boolean) => ResolvedPermissionMode,
+  permission: () => ResolvedPermissionMode,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
   const read = () => {
@@ -329,7 +329,7 @@ export async function openComparison(
       parentId,
       requestHash,
       source ? canonicalJson(source) : null,
-      canonicalJson(permission(Boolean(source))),
+      canonicalJson(permission()),
     );
     const title = Array.from(request.prompt.split('\n')[0] ?? request.prompt)
       .slice(0, 60)

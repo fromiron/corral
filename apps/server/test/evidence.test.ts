@@ -635,7 +635,7 @@ it('refuses tier B bytes over the budget at settle and records the release witho
 });
 
 it('answers a run the budget already answered with that answer and counts its bytes once', async () => {
-  const { recorder, session, run } = ledger({ budgetBytes: 100, live: () => true });
+  const { recorder, session, run, db } = ledger({ budgetBytes: 100, live: () => true });
   session('s');
   for (const id of ['run_a', 'run_b', 'run_c', 'run_d']) run(id, 's');
   recorder.start();
@@ -649,6 +649,22 @@ it('answers a run the budget already answered with that answer and counts its by
   expect(recorder.admitTierB('s', 'run_c', 30)).toBe(true);
   expect(recorder.admitTierB('s', 'run_c', 5)).toBe(true);
   expect(recorder.admitTierB('s', 'run_d', 20)).toBe(true);
+
+  recorder.ended('run_c');
+  recorder.ended('run_d');
+  await recorder.idle();
+  recorder.close();
+  const restarted = new EvidenceRecorder({
+    db,
+    clock: new FakeClock(stamp),
+    dataDir: tmpdir(),
+    liveRuns: () => true,
+    budgetBytes: 120,
+  });
+  cleanups.push(async () => restarted.close());
+  restarted.start();
+  expect(restarted.admitTierB('s', 'run_a', 30)).toBe(true);
+  expect(restarted.admitTierB('s', 'run_b', 10)).toBe(false);
 });
 
 it('masks a large write_file argument and keeps its stored row within 16 KiB', async () => {

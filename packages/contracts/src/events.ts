@@ -901,7 +901,7 @@ export const RuntimeCheckpointCreated = event(
 );
 export const RuntimeCheckpointSkipped = event(
   'runtime.checkpoint_skipped',
-  z.strictObject({ executionId: Identifier, reason: z.enum(['capacity']) }),
+  z.strictObject({ executionId: Identifier, reason: z.enum(['capacity', 'unstable']) }),
 );
 
 export const RunEvent = z.discriminatedUnion('type', [
