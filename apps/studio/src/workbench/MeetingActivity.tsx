@@ -1,13 +1,7 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
-import {
-  ActivityBar,
-  type ActivityBarLine,
-  type ActivityBarRole,
-  Button,
-} from '@corral/react/components';
-import { useContext, useRef, useState } from 'react';
+import type { ActivityBarLine, ActivityBarRole } from '@corral/react/components';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { CenteredEmptyContext } from './centeredEmpty.ts';
 import { useMeetingModelLabel } from './MeetingParticipants.tsx';
 import {
   activeMeetingRound,
@@ -18,6 +12,7 @@ import {
   meetingRows,
   stageTimes,
 } from './meetingActivity.ts';
+import { ComposerQueue, type MeetingQueue } from './session/ComposerQueue.tsx';
 import { useVisibleLabels } from './session/useActivity.ts';
 
 /** The conversation's timeline this element's composer belongs to. */
@@ -40,26 +35,21 @@ function goTo(row: Element | null | undefined) {
 /**
  * A meeting's activity bar (workbench.md, the meeting's composer): the conversation's bar, told
  * what the meeting does. Closed, the first of an answer running out of view or the last replies
- * at rest, with how many wait their turn; open, a row for each
- * participant answering or waiting, and Stop while something is written. A meeting has no join
- * target and no pause.
+ * at rest, with a count of those waiting. Open, it lists the participants answering or waiting.
+ * The input card owns Stop. A meeting has no join target and no pause.
  */
 export function MeetingActivity({
   view,
   name,
   onReadStage,
-  onStop,
+  queue,
   stopping,
 }: {
   view: MeetingView;
   /** A participant's, or the secretary's, name. */
   name: (participantId: string) => string;
   onReadStage?: ((roundId: string) => void) | undefined;
-  /**
-   * Stops the replies running and waiting; absent while nothing runs, and while Send's place is
-   * Stop, so Stop stands in one place (features/composer-flow.md "활동 바").
-   */
-  onStop?: (() => void) | undefined;
+  queue?: MeetingQueue | undefined;
   /** A stop is on its way: not pressed again. */
   stopping: boolean;
 }) {
@@ -73,7 +63,6 @@ export function MeetingActivity({
     stopping ? tp('state.stopping') : t('status.running');
   const anchor = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const centeredEmpty = useContext(CenteredEmptyContext);
   const visible = useVisibleLabels(anchor);
   const seen = useRef(new Map<string, number>());
   const rows = meetingRows(view);
@@ -306,22 +295,21 @@ export function MeetingActivity({
     <div
       ref={anchor}
       data-testid="activity-bar"
+      className={
+        said || queue
+          ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5'
+          : undefined
+      }
       data-line={sealed ? 'blind' : (line?.kind ?? 'none')}
     >
       <p role="status" className="sr-only">
         {progress ?? (sealed ? tb('blindStarted') : revealed ? tb('blindRevealed') : '')}
       </p>
-      <ActivityBar
+      <ComposerQueue
+        queue={queue}
         line={said}
-        keepLine={!centeredEmpty}
+        keepLine={false}
         roles={roles}
-        end={
-          onStop ? (
-            <Button variant="ghost" size="compact" disabled={stopping} onClick={onStop}>
-              {ta('stop')}
-            </Button>
-          ) : null
-        }
         open={open}
         onOpenChange={setOpen}
       />

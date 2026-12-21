@@ -391,6 +391,7 @@ it('asks before pushing to the remote’s default branch, keeps by default, send
   await view.press(t('pushCount', { count: 2 }));
   const dialog = openDialog();
   expect(dialog?.textContent).toContain(t('pushDefault.title', { to: 'origin/develop' }));
+  expect(dialog?.textContent).toContain(t('pushDefault.conversation'));
   expect(dialog?.textContent).toContain(t('pushDefault.count', { count: 2 }));
   expect(dialog?.textContent).toContain(HEAD.slice(0, 7));
   expect(dialog?.textContent).not.toContain(HEAD.slice(0, 8));

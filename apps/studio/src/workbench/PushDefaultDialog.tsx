@@ -6,10 +6,12 @@ export type PushAsk = { remote: string; branch: string; count: number | null; he
 
 export function PushDefaultDialog({
   value,
+  scope,
   onKeep,
   onConfirm,
 }: {
   value: PushAsk | null;
+  scope: 'conversation' | 'attempt';
   onKeep(): void;
   onConfirm(value: PushAsk): void;
 }) {
@@ -41,6 +43,7 @@ export function PushDefaultDialog({
                 ? t('pushDefault.unknown')
                 : t('pushDefault.count', { count: shown.count })}
             </p>
+            <p className="text-caption text-muted-foreground">{t(`pushDefault.${scope}`)}</p>
           </div>
         ) : null}
         <div className="flex flex-wrap justify-end gap-2">

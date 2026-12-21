@@ -24,7 +24,6 @@ import {
   MenuItem,
   MenuPopup,
   MenuTrigger,
-  type QueuedMessage as QueuedCard,
   Textarea,
   Tooltip,
 } from '@corral/react/components';
@@ -43,10 +42,13 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
+import { pickedReferences } from '../../composerMenu.ts';
+import type { FileReference } from '../../FilePanel.tsx';
 import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
 import { MeetingParticipants } from '../../MeetingParticipants.tsx';
+import { activeMeetingRound } from '../../meetingActivity.ts';
 import { usePreferences } from '../../preferences.ts';
 import {
   CARRY_ANSWER,
@@ -57,24 +59,17 @@ import {
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 import { TextAttachmentPicker } from '../../TextAttachments.tsx';
-import { QueueLine } from '../ComposerQueue.tsx';
-import { useSettledAppearance } from '../settle.ts';
-import {
-  ComposerCard,
-  type ComposerStop,
-  type SendTarget,
-  sendPlaceStop,
-  stopsSendPlace,
-} from './ComposerCard.tsx';
+import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { RecipientChips, type Recipients } from './RecipientChips.tsx';
 
+import { useFileReference } from './useComposerDraft.ts';
+
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
 // sends to the meeting, and the row of chips above the card chooses the recipients — whoever
-// the meeting picks, or the chosen participants (workbench.md "회의"). Of the conversation's tools a meeting keeps what it supports: evidence
-// from the add menu, the waiting message, Stop in Send's place and the activity bar, and the
-// secretary's plan beside Send. `/` and
-// `@` are text here; `@name` in the text is a mention the meeting reads.
+// the meeting picks, or the chosen participants (workbench.md "회의"). The input keeps one Stop
+// beside Send. The activity bar also holds the waiting message. `/` and `@` are text here;
+// `@name` in the text is a mention the meeting reads.
 
 /** An answer that is not a reply. */
 export const FAILED_ANSWER = new Set(['failed', 'refused', 'interrupted', 'not_started']);
@@ -90,6 +85,8 @@ export interface MeetingComposerProps {
   mode: 'mock' | 'live';
   error: string;
   onReadStage?: ((roundId: string) => void) | undefined;
+  reference?: FileReference | null;
+  onReferenceUsed?: () => void;
   /** Stops the replies running and waiting; absent while nothing runs. */
   onStop?: (() => Promise<unknown> | undefined) | undefined;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
@@ -142,6 +139,8 @@ export function MeetingSend({
   mode,
   error,
   onReadStage,
+  reference = null,
+  onReferenceUsed,
   onStop,
   send,
   onSent,
@@ -165,6 +164,7 @@ export function MeetingSend({
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
+  const [picked, setPicked] = useState(restored.references);
   const [recipients, setRecipients] = useState<Recipients>(() =>
     restoredRecipients(restored, view.config),
   );
@@ -176,13 +176,14 @@ export function MeetingSend({
       meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
       images,
-      references: [],
+      references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
     }),
-    [text, recipients, attachments, images],
+    [text, recipients, attachments, images, picked],
   );
   const draftRevision = useRef(0);
   const clearingSent = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  useFileReference({ reference, input, text, write: setText, setPicked, onReferenceUsed });
   useEffect(() => {
     draftRevision.current = writeComposerDraft(
       view.sessionId,
@@ -197,6 +198,7 @@ export function MeetingSend({
       if (detail.sessionId !== view.sessionId || detail.revision !== draftRevision.current) return;
       clearingSent.current = true;
       setText('');
+      setPicked([]);
       setRecipients('auto');
       setAttachments([]);
       setImages([]);
@@ -248,6 +250,7 @@ export function MeetingSend({
       setSending(false);
     }
   };
+  const [sentRevision, setSentRevision] = useState<number | null>(null);
   const submit = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -267,6 +270,7 @@ export function MeetingSend({
     });
     if (result?.ok) {
       if (collaboration) setMethod('chat');
+      if (active && draftRevision.current === submittedRevision) setSentRevision(submittedRevision);
       clearSentComposerDraft(view.sessionId, submittedRevision);
     }
   };
@@ -306,12 +310,19 @@ export function MeetingSend({
         });
       }
     : undefined;
-  // Stop that just took Send's place is not pressed by a second press meant for Send.
-  const stopSettled = useSettledAppearance(stopsSendPlace(Boolean(stop), text));
-  // While nothing is written and replies run, Send's place stops them, as a conversation's.
   const sendStop: ComposerStop | null = stop
-    ? { label: t('stopRound'), disabled: stopping || !stopSettled, onStop: stop }
+    ? {
+        label: t('stopRound'),
+        targetId: activeMeetingRound(view)?.roundId ?? view.sessionId,
+        sentRevision,
+        disabled: stopping,
+        onStop: stop,
+      }
     : null;
+  const [editing, setEditing] = useState<string | null>(null);
+  const queued = view.queued;
+  const editingQueued = queued && editing === queued.commandId;
+  const names = queued?.mentions.map((id) => nameOf(view.config, id, t('secretary'))).join(', ');
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
     badge: null,
@@ -337,6 +348,23 @@ export function MeetingSend({
           trailing={<MeetingParticipants view={view} />}
         />
       </div>
+      <MeetingActivity
+        view={view}
+        onReadStage={onReadStage}
+        name={(id) => nameOf(view.config, id, t('secretary'))}
+        stopping={stopping}
+        queue={
+          queued && !editingQueued
+            ? {
+                message: queued,
+                recipients: names ? t('to', { names }) : '',
+                onSend: active ? undefined : () => void sendQueued(),
+                onEdit: () => setEditing(queued.commandId),
+                onRemove: () => void dropQueued(),
+              }
+            : undefined
+        }
+      />
       <ComposerCard
         label={t('message')}
         placeholder={t('placeholder')}
@@ -350,28 +378,15 @@ export function MeetingSend({
         sendLabel={t('send')}
         target={meeting}
         menus={null}
-        // One raised surface, as a conversation's: the activity bar, the waiting message, the input.
-        activity={
-          <MeetingActivity
-            view={view}
-            onReadStage={onReadStage}
-            name={(id) => nameOf(view.config, id, t('secretary'))}
-            // Stop stands in one place: in the bar only while Send's place is Send.
-            onStop={sendPlaceStop(sendStop, text) ? undefined : stop}
-            stopping={stopping}
-          />
-        }
         above={
-          view.queued ? (
-            <QueuedMessage
-              key={view.queued.commandId}
-              queued={view.queued}
+          editingQueued && queued ? (
+            <QueuedMessageEditor
+              key={queued.commandId}
+              queued={queued}
               config={view.config}
               projectId={projectId}
-              active={active}
               edit={editQueued}
-              send={() => void sendQueued()}
-              drop={() => void dropQueued()}
+              onDone={() => setEditing(null)}
             />
           ) : null
         }
@@ -595,81 +610,6 @@ function EvidenceChips({
         </li>
       ))}
     </ul>
-  );
-}
-
-/**
- * A message an earlier version left waiting, in the conversation's queue line: sent now while
- * nothing answers, edited in place (keeping its command), or removed.
- */
-function QueuedMessage({
-  queued,
-  config,
-  projectId,
-  active,
-  edit,
-  send,
-  drop,
-}: {
-  queued: QueuedMeetingMessage;
-  config: MeetingConfig;
-  projectId: string;
-  active: boolean;
-  edit(message: QueuedMeetingMessage): Promise<MeetingResult | null>;
-  send(): void;
-  drop(): void;
-}) {
-  const t = useTranslations('Meetings');
-  const [editing, setEditing] = useState(false);
-  const identity = [
-    queued.commandId,
-    queued.text,
-    ...(queued.attachments ?? []).map((item) => item.sha256),
-  ].join('\u0000');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt only when the message changes
-  const items = useMemo<QueuedCard[]>(
-    () => [
-      {
-        id: queued.commandId,
-        text: queued.text,
-        files: (queued.attachments ?? []).map(
-          (item) => new File([item.text], item.name, { type: item.mime }),
-        ),
-      },
-    ],
-    [identity],
-  );
-  if (editing)
-    return (
-      <QueuedMessageEditor
-        queued={queued}
-        config={config}
-        projectId={projectId}
-        edit={edit}
-        onDone={() => setEditing(false)}
-      />
-    );
-  const names = queued.mentions.map((id) => nameOf(config, id, t('secretary'))).join(', ');
-  return (
-    <QueueLine
-      items={items}
-      onEdit={() => setEditing(true)}
-      onRemove={drop}
-      renderActions={() => (
-        <>
-          {names ? (
-            <span className="min-w-0 truncate text-caption text-muted-foreground" title={names}>
-              {t('to', { names })}
-            </span>
-          ) : null}
-          {active ? null : (
-            <Button variant="ghost" onClick={send}>
-              {t('sendQueued')}
-            </Button>
-          )}
-        </>
-      )}
-    />
   );
 }
 

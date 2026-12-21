@@ -65,3 +65,19 @@ it('lets an aborted request stay an abort', async () => {
   );
   expect(await sessionFetch('/api/v1/projects').catch((error: unknown) => error)).toBe(abort);
 });
+
+it('describes a receipt timeout without claiming the server is offline', async () => {
+  localStorage.setItem('corral:locale', 'ko');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockRejectedValue(new DOMException('Request timed out', 'TimeoutError')),
+  );
+  try {
+    await expect(sessionFetch('/api/v1/runs')).rejects.toMatchObject({
+      name: 'TimeoutError',
+      message: '서버 응답을 기다리는 시간이 지났습니다.',
+    });
+  } finally {
+    localStorage.removeItem('corral:locale');
+  }
+});

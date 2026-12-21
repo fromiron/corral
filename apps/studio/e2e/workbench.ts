@@ -247,6 +247,26 @@ export async function closeSettings(page: Page) {
   await expect(dialog).toBeHidden();
 }
 
+export async function openQueue(page: Page) {
+  const queue = page.getByRole('region', { name: 'Queued requests', exact: true });
+  const summary = queue.getByRole('button', { name: /messages? queued/ });
+  await expect(summary).toBeVisible();
+  if ((await summary.getAttribute('aria-expanded')) === 'false') await summary.click();
+  await expect(summary).toHaveAttribute('aria-expanded', 'true');
+  return queue;
+}
+
+export async function disableQueueAutoStart(page: Page) {
+  const queue = await openQueue(page);
+  const auto = queue.getByRole('switch', {
+    name: 'Start the next queued request when the run ends',
+    exact: true,
+  });
+  await expect(auto).toBeChecked();
+  await auto.click();
+  await expect(auto).not.toBeChecked();
+}
+
 /** The mounted request box; hidden views are included for draft-preservation assertions. */
 export const requestBox = (page: Page) =>
   page.getByRole('combobox', { name: 'Request', exact: true, includeHidden: true });
@@ -576,7 +596,7 @@ export async function openActivity(page: Page) {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
-// The same Stop control stays in the panel header, whether or not the request box has a draft.
+// The same Stop control stays at the right edge of the composer, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
 
 /** Stop asks first for concurrent work; when it asks, confirm it. */

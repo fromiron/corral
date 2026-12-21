@@ -1287,6 +1287,60 @@ describe('meeting messages', () => {
     expect(f.seen).toHaveLength(3);
   });
 
+  it.each([
+    '@src/app.ts:L1-L3을 확인해 주세요',
+    '@src/app.ts:L1, @src/other.ts:L2 check',
+    'Check @src/app.ts:L1.',
+    'Check (@src/app.ts:L1) please',
+    '@"my file.ts":L2-L4에서 확인',
+    'Check @builder.ts:L1.',
+    '@src/@scope/builder.ts:L1을 확인해 주세요',
+    '(@"src/@architect file.ts":L4-L7)를 확인',
+  ])('keeps the whole team when a reference touches prose: %s', async (message) => {
+    const f = await fixture();
+    expect(await f.send('reference', message)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message,
+      kind: 'all',
+      participantIds: ['architect', 'builder', 'tester'],
+    });
+  });
+
+  it('keeps file line references in the message without addressing a participant', async () => {
+    const f = await fixture();
+    const text = '(@builder.ts:L1), @"src/a @tester.ts":L2-L4에서 @architect review this';
+    expect(await f.send('file', text)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    const view = await f.meetings.view(f.sessionId);
+    expect(view?.rounds[0]).toMatchObject({ message: text, participantIds: ['architect'] });
+    expect(await f.send('address', '@main.ts:L1 Builder, what do you think?')).toMatchObject({
+      ok: true,
+    });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[1]?.participantIds).toEqual(['builder']);
+    expect(await f.send('unknown', '@nobody please check @main.ts:L1')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+  });
+
+  it('checks the addressee immediately before a parenthesized file reference', async () => {
+    const f = await fixture();
+    const message = '@architect(@builder.ts:L1) 이 부분을 확인해 주세요';
+    expect(await f.send('adjacent', message)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message,
+      kind: 'mention',
+      participantIds: ['architect'],
+    });
+    expect(await f.send('unknown', '@nobody(@builder.ts:L1) 확인')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+  });
+
   it('@mentions narrow a round, and the secretary is called on its own', async () => {
     const f = await fixture();
     await f.send('c1', '@builder how long would it take?');

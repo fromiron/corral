@@ -30,12 +30,14 @@ const PRE = 'max-h-64 overflow-auto rounded-lg bg-muted p-2 font-mono text-capti
 
 export function SharedConfigReview({
   status,
+  setupCommand,
   returnFocus,
   onClose,
   onMoved,
   onTrust,
 }: {
   status: SharedConfigStatus;
+  setupCommand?: string | null;
   returnFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onMoved: () => void;
@@ -65,10 +67,11 @@ export function SharedConfigReview({
   return (
     <SettingsFormDialog
       title={t(status.state === 'changed' ? 'dialog.titleChanged' : 'dialog.title')}
+      dirty={false}
       busy={busy}
       error={error}
       cancelLabel={t('dialog.cancel')}
-      submitLabel={t('dialog.trust')}
+      submitLabel={t(setupCommand ? 'dialog.trustAndRun' : 'dialog.trust')}
       submitDisabled={!hash}
       {...(returnFocus ? { returnFocus } : {})}
       onClose={onClose}
@@ -85,8 +88,13 @@ export function SharedConfigReview({
         ) : null}
       </div>
       <p data-shared-config-hint className="text-body text-muted-foreground">
-        {t('dialog.hint')}
+        {t(setupCommand ? 'dialog.setupHint' : 'dialog.hint')}
       </p>
+      {setupCommand ? (
+        <code className="whitespace-pre-wrap break-all rounded-lg bg-muted p-2 font-mono text-caption">
+          {setupCommand}
+        </code>
+      ) : null}
       {SHARED_KINDS.map((kind) => {
         const items = status.items.filter((item) => kindOf(item.kind, item.path) === kind);
         const gone = removed.filter((item) => kindOf(item.kind, item.path) === kind);

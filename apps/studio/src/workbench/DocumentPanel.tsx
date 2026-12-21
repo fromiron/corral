@@ -560,6 +560,7 @@ export function DocumentPanel({
           if (!open) setLines(null);
         }}
         anchor={more}
+        restoreFocusOnSubmit={lines !== 'reference'}
         action={lines === 'reference' ? td('referenceLines') : t('goToLines')}
         range={range}
         lineCount={lineCount}

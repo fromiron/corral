@@ -468,7 +468,7 @@ const SessionRow = memo(function SessionRow({
         // Two full lines: the icon sits on the title's line.
         className={cn(
           SESSION_ROW[size.variant],
-          'items-start py-1 [&>svg]:mt-0.5',
+          'items-start py-1 active:bg-active [&>svg]:mt-0.5',
           workspaces &&
             !retained &&
             'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
@@ -882,19 +882,18 @@ function ProjectsPane({
     virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
-  const update = async (session: ListedSession, patch: { title?: string; pinned?: boolean }) => {
+  const togglePin = async (session: ListedSession) => {
     setBusy(true);
     setError(null);
     try {
       const result = await repository.updateSession(session.sessionId, {
-        ...patch,
+        pinned: !session.pinned,
         expectedRevision: session.revision,
       });
       if (!result.ok) {
         setError(failureText(result));
         return false;
       }
-      setEditing(null);
       projectsChanged();
       await router.invalidate();
       return true;
@@ -944,7 +943,7 @@ function ProjectsPane({
     <>
       {signalActions(session, working, true)}
       <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
-      <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
+      <MenuItem disabled={busy} onClick={() => void togglePin(session)}>
         {session.pinned ? ts('unpin') : ts('pin')}
       </MenuItem>
       <MenuItem
@@ -1440,13 +1439,7 @@ function ProjectsPane({
         </p>
       ) : null}
       {projectActions.confirmation}
-      <RenameSessionDialog
-        title={editing?.title ?? null}
-        busy={busy}
-        error={editing ? error : null}
-        onSave={(title) => (editing ? update(editing, { title }) : Promise.resolve(false))}
-        onClose={() => setEditing(null)}
-      />
+      <RenameSessionDialog session={editing} onClose={() => setEditing(null)} />
       {deleting ? (
         <SessionDeletionDialog
           open

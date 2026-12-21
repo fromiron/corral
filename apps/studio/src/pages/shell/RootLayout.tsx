@@ -67,6 +67,7 @@ import {
   SettingsLeavePrompt,
   SettingsLifecycle,
   SettingsOperationStatus,
+  SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
 import { outsidePage, showsProjectSidebar, TopbarPath } from '../../workbench/TopbarPath.tsx';
@@ -104,6 +105,13 @@ const wideDesktopQuery = '(min-width: 1344px)';
 function readSidebarLayout() {
   if (matchMedia(drawerQuery).matches) return 'drawer';
   return matchMedia(wideDesktopQuery).matches ? 'wide' : 'compact';
+}
+
+function drawerDestination(href: string) {
+  if (!sessionIdInPath(href) || !href.includes('compose=')) return href;
+  const url = new URL(href, 'http://corral.local');
+  url.searchParams.delete('compose');
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) {
@@ -393,10 +401,11 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       for (const query of queries) query.removeEventListener('change', update);
     };
   }, []);
+  const destination = drawerDestination(location.href);
   useEffect(() => {
-    void location.href;
+    void destination;
     setMobileOpen(false);
-  }, [location.href]);
+  }, [destination]);
   // The narrow sidebar gives way to the palette or new-meeting dialog it opened, and leaves
   // focus to that dialog instead of pulling it back to the sidebar button.
   useEffect(() => {
@@ -593,7 +602,9 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               ) : null}
               <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
-                <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                <SettingsOverlay value>
+                  <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                </SettingsOverlay>
               ) : null}
             </SidebarProvider>
           </TopbarFit>

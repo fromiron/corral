@@ -1193,6 +1193,49 @@ function runProjection(executions: Record<string, { node: string; status: string
 
 const live = () => model({ live: true }, { runStatus: 'running' });
 
+it('offers the quiet run record after a minute and clears the hint when streaming resumes', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-21T12:20:00Z'));
+    const projection = runningProjection();
+    const onViewRun = vi.fn();
+    const event: RunEvent = {
+      schemaVersion: '0.1',
+      eventId: 'event_running',
+      runId: 'run_plan',
+      runSeq: 1,
+      actor: { kind: 'runtime', id: 'coordinator' },
+      causedByEventIds: [],
+      type: 'run.state_changed',
+      recordedAt: new Date().toISOString(),
+      payload: { from: 'validating', to: 'running', reasonCode: 'ready' },
+    };
+    const store = sessionStore({ runId: 'run_plan', projection, events: [event] });
+    fixture.store = store;
+    const view = await mount(live(), { ownActive: ownRun, onViewRun });
+    const check = () =>
+      [...view.line()!.querySelectorAll('button')].find(
+        (button) => button.textContent === 'View record',
+      );
+    await act(async () => vi.advanceTimersByTime(59_999));
+    expect(check()).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(visibleText(view.line())).toContain('Last update');
+    expect(visibleText(view.line())).toContain('12:20');
+    await act(async () => check()!.click());
+    expect(onViewRun).toHaveBeenCalledExactlyOnceWith('run_plan');
+    await act(async () => store.setState({ lastStreamAt: Date.now() }));
+    expect(check()).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(check()).toBeDefined();
+    await view.update(live(), true);
+    expect(check()).toBeUndefined();
+    expect(visibleText(view.line())).toContain(messages.Activity.connectionLost);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('names the bar itself: one group, "Activity"', async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
   const view = await mount(live(), { ownActive: ownRun });

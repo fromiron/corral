@@ -3,10 +3,6 @@ import type { Schedule, ScheduleDraft, ScheduledOccurrence, ScheduleRule } from 
 import {
   Button,
   cn,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
   focusRing,
   Input,
   ModelSelect,
@@ -247,10 +243,8 @@ function ScheduleRow({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [latest, setLatest] = useState<ScheduledOccurrence | null>(null);
   const [history, rehistory] = useState(0);
-  const [confirming, setConfirming] = useState(false);
   const command = useRef<string | null>(null);
   const edit = useRef<HTMLButtonElement>(null);
-  const remove = useRef<HTMLElement | null>(null);
   const perform = async (kind: 'switch' | 'run' | 'remove', work: () => Promise<void>) => {
     if (busy) return;
     setBusy(kind);
@@ -338,38 +332,21 @@ function ScheduleRow({
           {t('edit')}
         </Button>
         <SettingsRowRemove
+          key={schedule.revision}
           label={t('delete')}
+          title={t('deleteTitle', { name: schedule.title })}
+          description={t('deleteBody')}
+          cancelLabel={t('cancel')}
           disabled={busy !== null}
-          onClick={() => {
-            remove.current = document.activeElement as HTMLElement | null;
-            setConfirming(true);
-          }}
+          onConfirm={() =>
+            void perform('remove', async () => {
+              await api.remove(schedule.id, schedule.revision);
+              onRemoved({ ...schedule, deletedAt: new Date().toISOString() });
+            })
+          }
         />
       </SettingsRowActions>
       {open ? <History scheduleId={schedule.id} latest={latest} revision={history} /> : null}
-      <Dialog open={confirming} onOpenChange={(next) => !next && setConfirming(false)}>
-        <DialogContent className="p-6" showCloseButton={false} finalFocus={remove}>
-          <DialogTitle>{t('deleteTitle', { name: schedule.title })}</DialogTitle>
-          <DialogDescription className="my-4">{t('deleteBody')}</DialogDescription>
-          <div className="flex justify-end gap-2">
-            <Button variant="tertiary" onClick={() => setConfirming(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              tone="destructive"
-              onClick={() => {
-                setConfirming(false);
-                void perform('remove', async () => {
-                  await api.remove(schedule.id, schedule.revision);
-                  onRemoved({ ...schedule, deletedAt: new Date().toISOString() });
-                });
-              }}
-            >
-              {t('delete')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </SettingsRow>
   );
 }
@@ -599,7 +576,8 @@ function ScheduleDialog({
   const profiles = useModelProfiles();
   const zone = useTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const runMode = sessionRunMode(mode, live);
-  const [form, setForm] = useState(() => formOf(schedule));
+  const [initial] = useState(() => formOf(schedule));
+  const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const sessions = useWorkspaceReading(['schedule-sessions', projectId], 0, () =>
@@ -654,6 +632,7 @@ function ScheduleDialog({
   return (
     <SettingsFormDialog
       title={schedule ? t('editTitle') : t('new')}
+      dirty={JSON.stringify(form) !== JSON.stringify(initial)}
       busy={busy}
       error={problem ? t(`problem.${problem}`) : ''}
       cancelLabel={t('cancel')}

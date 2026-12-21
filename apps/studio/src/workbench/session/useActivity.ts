@@ -17,7 +17,7 @@ import {
 import { callLine, waitingToolPlan } from '@corral/react/components';
 import { type RefObject, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useTranslations } from 'use-intl';
+import { useNow, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
@@ -92,6 +92,8 @@ export type ClosedLine =
   | { kind: 'none' };
 
 const WORKING = new Set<Presence['kind']>(['working', 'starting']);
+const QUIET_RUN_AFTER_MS = 60_000;
+const QUIET_RUN_CHECK_MS = 5_000;
 
 /** Whether a role's state is on screen: its own row, or the run row for the answering role. */
 export function roleSeen(input: Pick<ActivityInput, 'run' | 'visible'>, role: { id: string }) {
@@ -329,6 +331,7 @@ export function useCommandSending(runId: string | null) {
 export interface Activity {
   input: ActivityInput;
   line: ClosedLine;
+  quietSince: number | null;
   /** The running run's store, when one runs. */
   store: RunSessionStore | null;
   projection: RunProjection | null;
@@ -511,6 +514,16 @@ export function useActivity({
     tray: tray.placement,
     visible,
   };
+  const watching =
+    projection?.status === 'running' && input.connection === 'ok' && !input.waiting.count;
+  const now = useNow(watching ? { updateInterval: QUIET_RUN_CHECK_MS } : undefined).getTime();
+  const quietSince = useStore(store ?? EMPTY_STORE, (value) => {
+    if (!watching || value.runId !== runId || value.initialLoadSeq != null) return null;
+    const last = value.events.at(-1)?.recordedAt;
+    if (!last) return null;
+    const progress = Math.max(Date.parse(last), value.lastStreamAt ?? 0);
+    return now - progress >= QUIET_RUN_AFTER_MS ? progress : null;
+  });
   const retry = connection?.lost
     ? connection.retry
     : recordLost
@@ -533,6 +546,7 @@ export function useActivity({
   );
   return {
     input,
+    quietSince,
     line: closedLine(open ? { ...input, visible: shown, roles: said } : input),
     store,
     projection,

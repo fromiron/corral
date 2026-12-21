@@ -20,12 +20,13 @@ export function LineRangePopover({
   lineCount,
   onRange,
   onSubmit,
+  restoreFocusOnSubmit,
   disabled = false,
   note,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
-  /** The control the popover sits against and returns focus to. */
+  /** The control the popover sits against and returns focus to on cancel. */
   anchor: RefObject<HTMLElement | null>;
   /** The submit label, which also names the popover. */
   action: string;
@@ -33,6 +34,7 @@ export function LineRangePopover({
   lineCount: number;
   onRange(range: LineRange): void;
   onSubmit(range: LineRange): void;
+  restoreFocusOnSubmit: boolean;
   disabled?: boolean;
   /** One line under the fields: why the action is unavailable, or what it does. */
   note?: ReactNode;
@@ -40,6 +42,7 @@ export function LineRangePopover({
   const td = useTranslations('Desktop');
   const id = useId();
   const from = useRef<HTMLInputElement>(null);
+  const restoreFocus = useRef(true);
   const valid = range.start >= 1 && range.end >= range.start && range.end <= lineCount;
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -49,14 +52,20 @@ export function LineRangePopover({
         padding="compact"
         aria-label={action}
         initialFocus={from}
-        finalFocus={anchor}
+        finalFocus={() => {
+          const restore = restoreFocus.current;
+          restoreFocus.current = true;
+          return restore ? (anchor.current ?? true) : false;
+        }}
         className="max-w-[min(22rem,calc(100vw-2rem))]"
       >
         <form
           className="flex flex-col gap-2 p-1"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && !disabled) onSubmit(range);
+            if (!valid || disabled) return;
+            restoreFocus.current = restoreFocusOnSubmit;
+            onSubmit(range);
           }}
         >
           <div className="flex items-end gap-2">

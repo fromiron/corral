@@ -4,7 +4,7 @@ import { Button, fontWeights, Input, Textarea } from '@corral/react/components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
@@ -33,8 +33,9 @@ export function ProjectToolSettings({
   onChange(config: ProjectToolConfigRevision): void;
 }) {
   const target = useSettingsRowTarget();
-  const t = useTranslations('Harness'),
-    heading = useId();
+  const t = useTranslations('Harness');
+  const heading = useId();
+  const argvHint = useId();
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
   const [editing, setEditing] = useState<string | null>(null);
@@ -46,11 +47,6 @@ export function ProjectToolSettings({
   const [launches, setLaunches] = useState<Record<string, Launch>>({});
   const [unread, setUnread] = useState<Record<string, true>>({});
   const runSettingsTask = useSettingsTask(`project-tools:${projectId}`);
-  const confirmLeave = useSettingsForm({
-    dirty: JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty),
-    pending: busy,
-    save: saveDraft,
-  });
   async function work(task: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -99,8 +95,7 @@ export function ProjectToolSettings({
   async function submitDialog() {
     if (await saveDraft()) setDialogOpen(false);
   }
-  async function closeDialog() {
-    if (busy || !(await confirmLeave())) return;
+  function closeDialog() {
     setDialogOpen(false);
     setEditing(null);
     setDraft(empty);
@@ -189,13 +184,13 @@ export function ProjectToolSettings({
                           setDraft(values);
                           setDialogOpen(true);
                         },
-                        onRemove: () => {
-                          addLsp.current?.focus();
-                          void work(() =>
+                        onRemove: async () => {
+                          const saved = await work(() =>
                             save(
                               (config?.lspServers ?? []).filter((server) => server.id !== tool.id),
                             ),
                           );
+                          if (saved) addLsp.current?.focus();
                         },
                       }
                     : {})}
@@ -229,7 +224,9 @@ export function ProjectToolSettings({
             !draft.extensions.trim()
           }
           {...(editing ? {} : { returnFocus: addLsp })}
-          onClose={() => void closeDialog()}
+          dirty={JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty)}
+          saveBeforeLeave={saveDraft}
+          onClose={closeDialog}
           onSubmit={() => void submitDialog()}
         >
           {(
@@ -253,8 +250,8 @@ export function ProjectToolSettings({
           ))}
           <label className="flex flex-col gap-1">
             {t('lspArgv')}
-            <span className="text-caption text-muted-foreground">{t('lspSetupHint')}</span>
             <Textarea
+              aria-describedby={argvHint}
               rows={3}
               value={draft.argv}
               onChange={(event) =>
@@ -262,7 +259,9 @@ export function ProjectToolSettings({
               }
             />
           </label>
-          <p className="text-caption text-muted-foreground">{t('lspArgvHint')}</p>
+          <p id={argvHint} className="text-caption text-muted-foreground">
+            {t('lspSetupHint')} {t('lspArgvHint')}
+          </p>
           <label className="flex flex-col gap-1">
             {t('lspTimeout')}
             <Input
@@ -337,7 +336,13 @@ function ToolRow({
           </Button>
         ) : null}
         {onRemove ? (
-          <SettingsRowRemove label={t('removeTool')} disabled={busy} onClick={onRemove} />
+          <SettingsRowRemove
+            label={t('removeTool')}
+            title={t('removeToolTitle', { name })}
+            cancelLabel={t('cancelLsp')}
+            disabled={busy}
+            onConfirm={onRemove}
+          />
         ) : null}
       </SettingsRowActions>
     </SettingsRow>

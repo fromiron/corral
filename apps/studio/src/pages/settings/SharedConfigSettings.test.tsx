@@ -12,7 +12,8 @@ import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 
 const services = vi.hoisted(() => ({ automation: undefined as unknown }));
 vi.mock('../../services.tsx', () => ({ useServices: () => services }));
-vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
+vi.mock('../../workbench/SettingsLifecycle.tsx', async (original) => ({
+  ...(await original<typeof import('../../workbench/SettingsLifecycle.tsx')>()),
   useSettingsTask: () => async (task: () => Promise<unknown>) => task(),
 }));
 vi.mock('../changes/ReviewPage.tsx', () => ({ FileDiff: () => null }));

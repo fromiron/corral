@@ -36,7 +36,11 @@ test.describe('slow replies', () => {
     await corral.open('/');
     await startChat(page);
     const box = requestBox(page);
+    await expect(page.getByTestId('composer-destination')).toHaveText(
+      'Message the agent working on this request',
+    );
     await box.fill('Use primary sources only.');
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     await box.press('Enter');
     const instruction = page.getByTestId('entry-status').last();
     await expect(instruction).toContainText('Waiting for the next step');

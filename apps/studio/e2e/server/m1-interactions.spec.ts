@@ -1160,7 +1160,12 @@ test('compares two candidates with the selected reviewer and opens the rounds of
   );
   await page.getByRole('button', { name: 'Compare models', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
-  await expect(dialog).toContainText('Additional charges may apply', { timeout: 2000 });
+  await expect(
+    dialog.getByText(
+      'Each run starts a separate conversation with the same draft and may incur charges.',
+      { exact: true },
+    ),
+  ).toBeVisible({ timeout: 2000 });
   await dialog.getByRole('button', { name: 'Start 2 runs', exact: true }).click();
   const started = await response;
   expect(started.status()).toBe(201);

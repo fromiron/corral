@@ -397,6 +397,26 @@ it('leads each `/` row with its command’s own icon, and a command without one 
   }
 });
 
+it('keeps a new text selection made immediately after accepting a suggestion', async () => {
+  const view = await withCommands('enter', '/autoc');
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  try {
+    await view.press();
+    const box = view.input.current;
+    if (!box) throw new Error('The request box was unmounted.');
+    expect(box.value).toBe('/autocompaction ');
+    box.select();
+    await act(async () => {
+      for (const frame of frames.splice(0)) frame(16);
+    });
+    expect(box.selectionStart).toBe(0);
+    expect(box.selectionEnd).toBe(box.value.length);
+  } finally {
+    await view.dispose();
+  }
+});
+
 it('picking a command that takes a value leaves its name and a space, and runs nothing yet', async () => {
   const view = await withCommands('enter', '/autoc');
   try {

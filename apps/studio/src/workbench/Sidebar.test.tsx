@@ -76,7 +76,8 @@ vi.mock('../shortcutBindings.ts', async (original) => ({
   ...(await original<typeof import('../shortcutBindings.ts')>()),
   useShortcutBindings() {},
 }));
-vi.mock('../pages/Workbench.tsx', () => ({
+vi.mock('../pages/Workbench.tsx', async (original) => ({
+  ...(await original<typeof import('../pages/Workbench.tsx')>()),
   useRemembered: () => useState(fixture.collapsed),
 }));
 vi.mock('./navigation.ts', async (original) => ({

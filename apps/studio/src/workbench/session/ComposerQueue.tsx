@@ -1,36 +1,21 @@
+import { type QueuedMeetingMessage, textAttachmentKey } from '@corral/contracts';
 import type { SessionEntry } from '@corral/core';
 import {
+  ActivityBar,
+  type ActivityBarProps,
   Button,
-  collapsedStackHeight,
-  type QueuedMessage,
-  QueuedStack,
+  FileThumbnail,
+  SizeScope,
   Switch,
-  useQueueCardHeight,
+  Tooltip,
 } from '@corral/react/components';
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ListEnd, Pencil, X } from '@corral/react/icons';
+import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 
-/**
- * Saved requests for the next run, stacked in the kit QueuedStack above the input: start one now,
- * edit it back into the box, or remove it. The stored order cannot change, so the cards never
- * drag.
- */
-export function ComposerQueue({
-  queued,
-  autoStart,
-  autoStartShown = true,
-  onAutoStartChange,
-  running,
-  promotion,
-  startDisabled,
-  onStart,
-  onEdit,
-  onRemove,
-}: {
+export interface SessionQueue {
   queued: SessionEntry[];
-  /** Start the next saved request when a run of this session ends. */
   autoStart: boolean;
-  /** A server starts saved requests, so the switch is there. */
   autoStartShown?: boolean;
   onAutoStartChange: (value: boolean) => void;
   running: boolean;
@@ -40,186 +25,300 @@ export function ComposerQueue({
     busy: boolean;
     description?: string | undefined;
   };
-  startDisabled: boolean;
+  busy: boolean;
   onStart: (entry: SessionEntry) => void;
   onEdit: (entry: SessionEntry) => void;
   onRemove: (entry: SessionEntry) => void;
-}) {
+}
+
+export interface MeetingQueue {
+  message: QueuedMeetingMessage;
+  recipients: string;
+  onSend: (() => void) | undefined;
+  onEdit: () => void;
+  onRemove: () => void;
+}
+
+type Message = Pick<SessionEntry, 'text' | 'attachments' | 'images'>;
+interface Row {
+  id: string;
+  message: Message;
+  detail: ReactNode;
+  send: {
+    label: string;
+    description?: string | undefined;
+    run: () => void;
+  } | null;
+  busy?: boolean | undefined;
+  edit: { kind: 'moveToDraft' | 'inPlace'; run: () => void };
+  remove: () => void;
+}
+
+export function ComposerQueue({
+  queue,
+  ...activity
+}: Omit<ActivityBarProps, 'queue'> & { queue?: SessionQueue | MeetingQueue | undefined }) {
   const t = useTranslations('Sessions');
   const status = useTranslations('Status');
-  const format = useFormatter();
-  const now = useNow({ updateInterval: 60_000 });
-  const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
-  const resendTime = (iso: string) => {
-    const at = new Date(iso);
-    return day(at) === day(now)
-      ? format.dateTime(at, { timeStyle: 'short' })
-      : format.dateTime(at, { dateStyle: 'short', timeStyle: 'short' });
+  const meeting = useTranslations('Meetings');
+  const detail = (entry: SessionEntry) => {
+    if (entry.steering?.status === 'not_delivered') return status('not_delivered');
+    if (entry.steering?.status === 'delivery_unknown') return t('queueDeliveryUnknown');
+    return entry.resend ? <ResendTime at={entry.resend.notBefore} /> : null;
   };
-  // Text attachments and images travel with the request; the card shows them as file tiles.
-  const identity = queued
-    .map((entry) =>
-      [
-        entry.entryId,
-        entry.text,
-        ...(entry.attachments ?? []).map((item) => item.sha256),
-        ...(entry.images ?? []).map((item) => item.imageId),
-      ].join('\u0000'),
-    )
-    .join('\u0001');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt only when the saved requests change
-  const items = useMemo<QueuedMessage[]>(
-    () =>
-      queued.map((entry) => ({
-        id: entry.entryId,
-        text: entry.text,
-        files: [
-          ...(entry.attachments ?? []).map(
-            (item) => new File([item.text], item.name, { type: item.mime }),
-          ),
-          // Only the name is here, not the bytes: a typeless file is the file glyph.
-          ...(entry.images ?? []).map((item) => new File([], item.name)),
-        ],
-      })),
-    [identity],
+  const rows: Row[] = !queue
+    ? []
+    : 'message' in queue
+      ? [
+          {
+            id: queue.message.commandId,
+            message: queue.message,
+            detail: queue.recipients,
+            send: queue.onSend ? { label: meeting('sendQueued'), run: queue.onSend } : null,
+            edit: { kind: 'inPlace', run: queue.onEdit },
+            remove: queue.onRemove,
+          },
+        ]
+      : queue.queued.map((entry) => {
+          const { promotion } = queue;
+          const send = queue.running
+            ? promotion?.available(entry)
+              ? {
+                  label: t('queueSendNow'),
+                  description: promotion.description,
+                  run: () => void promotion.send(entry),
+                }
+              : null
+            : { label: t('startNow'), run: () => queue.onStart(entry) };
+          return {
+            id: entry.entryId,
+            message: entry,
+            detail: detail(entry),
+            send,
+            busy: queue.busy || promotion?.busy,
+            edit: { kind: 'moveToDraft', run: () => queue.onEdit(entry) },
+            remove: () => queue.onRemove(entry),
+          };
+        });
+  const first = rows[0];
+  if (
+    !first &&
+    !activity.line &&
+    !activity.keepLine &&
+    !activity.announcements &&
+    !activity.leading &&
+    !activity.end
+  )
+    return null;
+  const regular = queue && 'queued' in queue ? queue : null;
+  const auto = regular && regular.autoStartShown !== false ? regular : null;
+  const manual = regular?.running && !auto?.autoStart;
+  const needsResponse = Boolean(
+    activity.response ||
+      activity.line?.approval ||
+      activity.line?.shimmer ||
+      activity.line?.glyph === 'waiting',
   );
-  const entryFor = (item: QueuedMessage) => queued.find((entry) => entry.entryId === item.id);
-  return (
-    <QueueLine
-      showActions
-      items={items}
-      header={
-        autoStartShown ? (
-          <div className="flex justify-end px-1">
-            <Switch
-              label={t('autoStart')}
-              title={t('autoStartHint')}
-              checked={autoStart}
-              onToggle={() => onAutoStartChange(!autoStart)}
-            />
-          </div>
-        ) : null
-      }
-      onEdit={(item) => {
-        const entry = entryFor(item);
-        if (entry) onEdit(entry);
-      }}
-      onRemove={(item) => {
-        const entry = entryFor(item);
-        if (entry) onRemove(entry);
-      }}
-      renderActions={(item) => {
-        const entry = entryFor(item);
-        if (!entry) return null;
-        if (running && promotion?.available(entry))
-          return (
-            <Button
-              variant="ghost"
-              aria-description={promotion.description}
-              title={promotion.description}
-              disabled={promotion.busy}
-              onClick={() => void promotion.send(entry)}
-            >
-              {t('queueSendNow')}
-            </Button>
-          );
-        const start = !running ? (
-          <Button variant="ghost" disabled={startDisabled} onClick={() => onStart(entry)}>
-            {t('startNow')}
-          </Button>
-        ) : autoStartShown && autoStart ? null : (
-          <span className="text-caption text-muted-foreground">{t('startAfterRun')}</span>
-        );
-        return start;
-      }}
-      renderMeta={(item) => {
-        const entry = entryFor(item);
-        const delivery = entry?.steering?.status;
-        if (delivery === 'not_delivered' || delivery === 'delivery_unknown')
-          return (
-            <span className="pointer-events-none shrink-0 text-caption text-muted-foreground">
-              {delivery === 'not_delivered' ? status('not_delivered') : t('queueDeliveryUnknown')}
+  const urgent = needsResponse || activity.line?.warning;
+  const inline = !!first && rows.length === 1 && !needsResponse;
+  const count = t('pendingMessages', { count: rows.length });
+  const preview = first?.message.text.replace(/\s+/g, ' ').trim() ?? '';
+  const summary = first ? (
+    <>
+      <span
+        className={
+          urgent
+            ? 'sr-only'
+            : 'shrink-0 whitespace-nowrap text-foreground @max-sm/composer-surface:sr-only'
+        }
+      >
+        {count}
+      </span>
+      <span
+        aria-hidden
+        className={`inline-flex shrink-0 items-center gap-1 tabular-nums text-muted-foreground ${urgent ? '' : '@sm/composer-surface:hidden'}`}
+      >
+        <ListEnd className="size-3.5" />
+        {rows.length}
+      </span>
+      {!urgent ? (
+        <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
+          {first.detail ? (
+            <span className="truncate text-caption text-muted-foreground">{first.detail}</span>
+          ) : null}
+          {manual ? (
+            <span className="truncate text-caption text-muted-foreground">
+              {t('startAfterRun')}
             </span>
-          );
-        const resend = entry?.resend;
-        return resend ? (
-          <span className="pointer-events-none shrink-0 text-caption text-muted-foreground">
-            {t('resendAt', { time: resendTime(resend.notBefore) })}
+          ) : null}
+          {inline ? <QueueFiles entry={first.message} /> : null}
+          <span className="min-w-0 truncate">
+            {rows.length > 1 ? t('nextMessage', { text: preview }) : preview}
           </span>
-        ) : null;
-      }}
-    />
+        </span>
+      ) : null}
+    </>
+  ) : null;
+  const details = (
+    <div className="min-w-0 text-body">
+      {activity.line?.warning && activity.line.text ? (
+        <p className="wrap-anywhere py-1 text-warning">{activity.line.text}</p>
+      ) : null}
+      {auto ? (
+        <div className="py-1">
+          <Switch
+            label={t('autoStart')}
+            title={t('autoStartHint')}
+            checked={auto.autoStart}
+            onToggle={() => auto.onAutoStartChange(!auto.autoStart)}
+          />
+        </div>
+      ) : null}
+      {manual ? (
+        <div className="py-1 text-caption text-muted-foreground">{t('startAfterRun')}</div>
+      ) : null}
+      {rows.map((row) => (
+        <div
+          key={row.id}
+          data-queue-id={rows.length > 1 ? row.id : undefined}
+          className="flex min-w-0 items-start gap-2 border-t border-border py-1"
+        >
+          <div className="flex min-w-0 flex-1 flex-col gap-1 py-1">
+            <span className="whitespace-pre-wrap wrap-anywhere">{row.message.text}</span>
+            <QueueFiles entry={row.message} />
+            {row.detail ? (
+              <span className="text-caption text-muted-foreground">{row.detail}</span>
+            ) : null}
+          </div>
+          {!inline ? <QueueActions row={row} /> : null}
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <section
+      aria-label={first ? t('queueHeading') : undefined}
+      data-queue-id={rows.length === 1 ? first?.id : undefined}
+      className="min-w-0"
+    >
+      <ActivityBar
+        {...activity}
+        queue={
+          first
+            ? {
+                label: count,
+                summary,
+                actions: inline ? <QueueActions row={first} /> : null,
+                details,
+              }
+            : undefined
+        }
+      />
+    </section>
   );
 }
 
-/**
- * The queue line above the input: the kit QueuedStack, in a container whose height follows the
- * stack as it fans out (the kit positions it absolutely above its container's bottom edge), so
- * the cards never cover the input or the status line. A conversation's saved requests and a
- * meeting's waiting message stand in it alike.
- */
-export function QueueLine({
-  items,
-  showActions = false,
-  header,
-  onEdit,
-  onRemove,
-  renderActions,
-  renderMeta,
-}: {
-  items: QueuedMessage[];
-  showActions?: boolean;
-  /** Above the cards, at their right (the conversation's auto-start switch). */
-  header?: ReactNode;
-  onEdit: (item: QueuedMessage) => void;
-  onRemove: (item: QueuedMessage) => void;
-  renderActions: (item: QueuedMessage) => ReactNode;
-  renderMeta?: (item: QueuedMessage) => ReactNode;
-}) {
+function ResendTime({ at }: { at: string }) {
   const t = useTranslations('Sessions');
-  const cardHeight = useQueueCardHeight();
-  const stack = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number | null>(null);
-  const shown = items.length > 0;
-  useLayoutEffect(() => {
-    const box = stack.current?.firstElementChild;
-    if (!shown || !box || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setHeight(box.getBoundingClientRect().height));
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [shown]);
-  if (!shown) return null;
+  const format = useFormatter();
+  const now = useNow({ updateInterval: 60_000 });
+  const date = new Date(at);
+  const day = (value: Date) => format.dateTime(value, { dateStyle: 'short' });
+  const time = format.dateTime(
+    date,
+    day(date) === day(now) ? { timeStyle: 'short' } : { dateStyle: 'short', timeStyle: 'short' },
+  );
+  return t('resendAt', { time });
+}
+
+function QueueActions({ row }: { row: Row }) {
+  const t = useTranslations('Sessions');
+  const {
+    send,
+    edit,
+    remove,
+    busy,
+    message: { text },
+  } = row;
+  const move = edit.kind === 'moveToDraft';
   return (
-    <section
-      aria-label={t('queueHeading')}
-      className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-col gap-1"
-    >
-      {header}
-      <div
-        ref={stack}
-        className="relative"
-        style={{ height: height ?? collapsedStackHeight(items.length, cardHeight) }}
-      >
-        <QueuedStack
-          queue={items}
-          showActions={showActions}
-          bottom={0}
-          onEdit={onEdit}
-          onRemove={onRemove}
-          renderActions={renderActions}
-          {...(renderMeta ? { renderMeta } : {})}
-          labels={{
-            collapse: t('collapse'),
-            collapseQueue: t('collapseQueue'),
-            queued: (count) => t('queueCount', { count }),
-            attachments: (count) => t('queueAttachments', { count }),
-            edit: t('editQueued'),
-            editMessage: (text) => t('editQueuedMessage', { text }),
-            remove: t('remove'),
-            removeMessage: (text) => t('removeQueuedMessage', { text }),
-          }}
-        />
+    <SizeScope size="compact">
+      <div className="flex shrink-0 items-center text-muted-foreground">
+        {send ? (
+          <Tooltip escapeThrough content={send.description ?? send.label}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={send.label}
+              aria-description={send.description}
+              disabled={busy}
+              onClick={send.run}
+            >
+              <ArrowUp />
+            </Button>
+          </Tooltip>
+        ) : null}
+        <Tooltip escapeThrough content={t(move ? 'moveQueued' : 'editQueued')}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t(move ? 'moveQueuedMessage' : 'editQueuedMessage', { text })}
+            disabled={busy}
+            onClick={edit.run}
+          >
+            {move ? <ArrowDown /> : <Pencil />}
+          </Button>
+        </Tooltip>
+        <Tooltip escapeThrough content={t('remove')}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t('removeQueuedMessage', { text })}
+            disabled={busy}
+            onClick={remove}
+          >
+            <X />
+          </Button>
+        </Tooltip>
       </div>
-    </section>
+    </SizeScope>
+  );
+}
+
+function QueueFiles({ entry }: { entry: Message }) {
+  const count = (entry.attachments?.length ?? 0) + (entry.images?.length ?? 0);
+  const files = useMemo(
+    () =>
+      [
+        ...(entry.attachments ?? []).map((item) => ({
+          id: textAttachmentKey(item),
+          name: item.name,
+        })),
+        ...(entry.images ?? []).map((item) => ({ id: item.imageId, name: item.name })),
+      ]
+        .slice(0, 3)
+        .map(({ id, name }) => ({ id, file: new File([], name) })),
+    [entry.attachments, entry.images],
+  );
+  const t = useTranslations('Sessions');
+  if (!files.length) return null;
+  return (
+    <div className="flex items-center gap-1">
+      {files.map(({ id, file }) => (
+        <Tooltip key={id} content={file.name} escapeThrough>
+          <span>
+            <FileThumbnail file={file} size={24} />
+          </span>
+        </Tooltip>
+      ))}
+      {count > files.length ? (
+        <span className="text-caption text-muted-foreground">
+          {t('queueAttachments', { count })}
+        </span>
+      ) : null}
+    </div>
   );
 }

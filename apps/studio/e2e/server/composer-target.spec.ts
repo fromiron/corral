@@ -64,11 +64,23 @@ test('file and line references remain independent and Escape clears only an empt
     // The file viewer is the panel's Files tab now.
     await openPanelTab(page, 'Files');
     await page.getByRole('treeitem', { name: 'README.md', exact: true }).click();
-    await page.getByRole('button', { name: 'More actions for README.md', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Reference lines…', exact: true }).click();
+    const more = page.getByRole('button', { name: 'More actions for README.md', exact: true });
+    const pick = page.getByRole('menuitem', { name: 'Reference lines…', exact: true });
     const reference = page.getByRole('dialog', { name: 'Reference lines', exact: true });
+    await more.click();
+    await pick.click();
+    await expect(reference.getByLabel('From line', { exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    await more.press('Enter');
+    await pick.click();
     await reference.getByLabel('To line', { exact: true }).fill('3');
     await reference.getByRole('button', { name: 'Reference lines', exact: true }).click();
+    await expect(reference).toHaveCount(0);
+    await expect(box).toBeFocused();
+    await page.keyboard.press('x');
+    await expect(box).toHaveValue('@README.md @README.md:L1-L3 x');
+    await page.keyboard.press('Backspace');
     await closePanel(page);
     await box.press('End');
     await box.press('Space');

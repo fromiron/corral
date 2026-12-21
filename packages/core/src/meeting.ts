@@ -156,6 +156,9 @@ function cancellable() {
   };
 }
 
+const fileLineReference =
+  /(?<![\p{L}\p{N}_])@(?:"(?:[^"\\]|\\.)+"|(?:(?![,.;:!?()[\]{}*]@)[^\s"])+?):L[1-9]\d*(?:-L[1-9]\d*)?(?![\p{N}A-Za-z_])/gu;
+
 /** Mentions written as `@name`: a display name, alias, participant ID, model calling or the secretary. */
 function mentionsIn(
   text: string,
@@ -170,7 +173,7 @@ function mentionsIn(
       ({ participantId, calling }) => ({ name: calling, participantId }),
     ),
   ].sort((a, b) => b.name.length - a.name.length);
-  const written = text.normalize('NFC');
+  const written = text.normalize('NFC').replace(fileLineReference, ' ');
   for (const match of written.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
     const rest = written.slice(match.index + 1).toLowerCase();
     const participant = names.find(
@@ -1039,7 +1042,11 @@ export class MeetingService {
         : { strategy: 'mention', reason: spec.replyTo ? 'participant_mention' : 'mention' });
     const message = !spec.blind && spec.kind === 'all' ? spec.message : null;
     const address = message
-      ? readMeetingAddress(message, meeting.config.participants, this.deps.modelNames)
+      ? readMeetingAddress(
+          message.replace(fileLineReference, ' '),
+          meeting.config.participants,
+          this.deps.modelNames,
+        )
       : null;
     if (address) participantIds = participantIds.filter((id) => !address.excluded.includes(id));
     if (address?.participantIds.length) {

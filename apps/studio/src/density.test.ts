@@ -274,11 +274,19 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
   {
     file: 'apps/studio/src/workbench/session/Composer.tsx',
-    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{draft\.queued\}/s,
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{intent === 'queue'\}/s,
   },
   {
     file: 'apps/studio/src/workbench/session/Composer.tsx',
     near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,
+  },
+  {
+    file: 'apps/studio/src/workbench/session/composer/ComposerCard.tsx',
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\bdata-testid="composer-stop"/s,
+  },
+  {
+    file: 'apps/studio/src/workbench/session/ComposerQueue.tsx',
+    near: /<SizeScope size="compact">/,
   },
   { file: 'apps/studio/src/workbench/WorkFolderNotice.tsx', near: /working-copy-chip/ },
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet

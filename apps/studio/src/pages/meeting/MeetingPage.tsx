@@ -10,13 +10,14 @@ import {
   Button,
   cn,
   Dialog,
+  DialogClose,
   DialogContent,
   DialogTitle,
   fontWeights,
   formatClock,
   Tooltip,
 } from '@corral/react/components';
-import { MessagesSquare, Presentation } from '@corral/react/icons';
+import { MessagesSquare, Presentation, X } from '@corral/react/icons';
 import { useSearch } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -24,6 +25,7 @@ import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
+import type { FileReference } from '../../workbench/FilePanel.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
 import {
   activeMeetingRound,
@@ -43,7 +45,6 @@ import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
 import { nameOf } from '../../workbench/session/composer/meeting.tsx';
 import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
-import { carryAnswerToDraft } from '../../workbench/sessionDraft.ts';
 import { useFolderAccess } from '../../workbench/WorkFolderNotice.tsx';
 import { useRemembered } from '../Workbench.tsx';
 import { AnswerCard } from './AnswerCard.tsx';
@@ -85,6 +86,7 @@ export function MeetingPage({
   const services = useServices();
   const { meetings } = services;
   const t = useTranslations('Meetings');
+  const common = useTranslations('Common');
   const tb = useTranslations('MeetingBoard');
   const [view, setView] = useState<MeetingView | null>(null);
   const [error, setError] = useState('');
@@ -180,6 +182,7 @@ export function MeetingPage({
   const command = useBoardCommand(sessionId, view?.revision ?? 1, refresh);
   const folder = useFolderAccess(sessionId, session.projectId, '');
   const [openFile, setOpenFile] = useState<string | null>(null);
+  const [reference, setReference] = useState<FileReference | null>(null);
   const inStage = <T extends HTMLElement>(selector: string) =>
     stage.current?.querySelector<T>(selector) ?? null;
   const bringChat = (rowId: string, selector: string) => {
@@ -652,6 +655,8 @@ export function MeetingPage({
                 key={sessionId}
                 meeting={{
                   projectId: session.projectId,
+                  reference,
+                  onReferenceUsed: () => setReference(null),
                   view,
                   mode,
                   error: error || loadError || command.error,
@@ -704,7 +709,11 @@ export function MeetingPage({
           if (!open) setOpenFile(null);
         }}
       >
-        <DialogContent size="xl" className="flex h-[80vh] flex-col gap-0 overflow-hidden p-0">
+        <DialogContent
+          size="xl"
+          showCloseButton={false}
+          className="flex h-[80vh] flex-col gap-0 overflow-hidden p-0"
+        >
           <DialogTitle className="sr-only">{openFile}</DialogTitle>
           {openFile ? (
             <OriginalDocumentTab
@@ -712,11 +721,15 @@ export function MeetingPage({
               sessionId={sessionId}
               path={openFile}
               noCopy={folder.access === 'direct'}
-              onReference={(reference) => {
-                carryAnswerToDraft(
-                  sessionId,
-                  `${reference.path}:${reference.start}-${reference.end}`,
-                );
+              endAction={
+                <DialogClose asChild>
+                  <Button variant="ghost" size="icon" aria-label={common('close')}>
+                    <X />
+                  </Button>
+                </DialogClose>
+              }
+              onReference={(selection) => {
+                setReference(selection);
                 setOpenFile(null);
               }}
             />

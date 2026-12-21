@@ -342,6 +342,7 @@ export {
   CommandMenuShortcut,
 } from './ui/command-menu.tsx';
 export * from './ui/dialog.tsx';
+export { FileThumbnail } from './ui/file-thumbnail.tsx';
 export * from './ui/input.tsx';
 export {
   InputCopy,

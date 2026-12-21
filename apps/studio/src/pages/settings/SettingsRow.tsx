@@ -3,6 +3,7 @@ import {
   Collapse,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -13,7 +14,8 @@ import {
 } from '@corral/react/components';
 import { Plus, Trash2 } from '@corral/react/icons';
 import type { ReactNode, Ref, RefObject } from 'react';
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
+import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 
 export function SettingsRow({
   name,
@@ -80,25 +82,63 @@ export function SettingsRowActions({ children }: { children: ReactNode }) {
 
 export function SettingsRowRemove({
   label,
+  title,
+  description,
+  cancelLabel,
   disabled,
-  onClick,
+  onConfirm,
 }: {
   label: string;
+  title: string;
+  description?: string;
+  cancelLabel: string;
   disabled: boolean;
-  onClick: () => void;
+  onConfirm: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <Button
-      variant="tertiary"
-      tone="destructive"
-      size="compact"
-      className="ml-auto"
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <Trash2 aria-hidden />
-      {label}
-    </Button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <Button
+        ref={trigger}
+        variant="tertiary"
+        tone="destructive"
+        size="compact"
+        className="ml-auto aria-disabled:opacity-50"
+        aria-disabled={disabled}
+        aria-haspopup="dialog"
+        onClick={() => !disabled && setOpen(true)}
+      >
+        <Trash2 aria-hidden />
+        {label}
+      </Button>
+      <DialogContent
+        finalFocus={trigger}
+        initialFocus={cancel}
+        showCloseButton={false}
+        className="flex flex-col gap-4 p-6"
+      >
+        <DialogTitle>{title}</DialogTitle>
+        {description ? <DialogDescription>{description}</DialogDescription> : null}
+        <div className="flex justify-end gap-2">
+          <Button ref={cancel} variant="tertiary" onClick={() => setOpen(false)}>
+            {cancelLabel}
+          </Button>
+          <Button
+            tone="destructive"
+            disabled={disabled}
+            onClick={() => {
+              if (!open || disabled) return;
+              setOpen(false);
+              onConfirm();
+            }}
+          >
+            {label}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -133,6 +173,8 @@ export function SettingsFormDialog({
   busy,
   error,
   cancelLabel,
+  dirty,
+  saveBeforeLeave,
   submitLabel,
   submitDisabled,
   returnFocus,
@@ -144,6 +186,8 @@ export function SettingsFormDialog({
   busy: boolean;
   error: string;
   cancelLabel: string;
+  dirty: boolean;
+  saveBeforeLeave?: () => Promise<boolean>;
   submitLabel: string;
   submitDisabled: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -151,6 +195,15 @@ export function SettingsFormDialog({
   onSubmit: () => void;
   children: ReactNode;
 }) {
+  const confirmLeave = useSettingsForm({
+    dirty,
+    pending: busy,
+    modal: true,
+    ...(saveBeforeLeave ? { save: saveBeforeLeave } : {}),
+  });
+  const dismiss = async () => {
+    if (!busy && (!dirty || (await confirmLeave()))) onClose();
+  };
   return (
     <Dialog
       open
@@ -159,10 +212,15 @@ export function SettingsFormDialog({
         details.cancel();
         const event = details.event;
         if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)) return;
-        onClose();
+        void dismiss();
       }}
     >
-      <DialogContent size="lg" className="overflow-hidden" finalFocus={returnFocus}>
+      <DialogContent
+        size="lg"
+        showCloseButton={!busy}
+        className="overflow-hidden"
+        finalFocus={returnFocus}
+      >
         <form
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={(event) => {
@@ -189,7 +247,7 @@ export function SettingsFormDialog({
               </p>
             ) : null}
             <DialogFooter className="flex-wrap">
-              <Button variant="tertiary" disabled={busy} onClick={onClose}>
+              <Button variant="tertiary" disabled={busy} onClick={() => void dismiss()}>
                 {cancelLabel}
               </Button>
               <Button type="submit" disabled={busy || submitDisabled}>

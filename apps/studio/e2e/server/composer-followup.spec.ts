@@ -1,4 +1,10 @@
-import { lastRunSucceeded, newConversation, requestBox, stopRun } from '../workbench.ts';
+import {
+  disableQueueAutoStart,
+  lastRunSucceeded,
+  newConversation,
+  requestBox,
+  stopRun,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('saved requests with a stale instruction draft', () => {
@@ -36,13 +42,7 @@ test.describe('saved requests with a stale instruction draft', () => {
           'Saved queued request',
         );
         await expect(page.getByRole('button', { name: 'Start now', exact: true })).toHaveCount(0);
-        if (path !== 'auto')
-          await page
-            .getByRole('switch', {
-              name: 'Start the next queued request when the run ends',
-              exact: true,
-            })
-            .click();
+        if (path !== 'auto') await disableQueueAutoStart(page);
         await expect(page.getByTestId('composer-destination')).toHaveText(
           'Message the agent working on this request',
         );
@@ -188,6 +188,7 @@ test.describe('queued request destination', () => {
           await expect(
             page.getByRole('button', { name: 'Send as the next request' }),
           ).toBeVisible();
+          await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
           await box.press('Enter');
           await expect(timeline).toContainText('Keep the summary short');
           await box.fill('Include the API list');

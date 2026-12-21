@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Gate, simulatedReply } from '@corral/testkit';
@@ -367,8 +369,8 @@ test.describe('a long cross-review', () => {
     await expect(shortcut).toHaveCount(0);
     await expect(activity.getByText('Cross-review', { exact: true })).toBeVisible();
     await expect(activity).toContainText('model-b');
-    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(1);
     await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
     await expect(dialog).toContainText('preliminary responses');
     await expect(dialog.getByRole('tab', { name: 'Cross-review' })).toHaveCount(0);
@@ -595,15 +597,20 @@ test.describe('active meeting', () => {
     ).toBeVisible();
     expect((await meeting(page, id)).queued).toBeNull();
     expect(corral.server.coordinator.listRuns()).toHaveLength(2);
-    await page
-      .getByRole('textbox', { name: 'Meeting message', exact: true })
-      .fill('Still able to type');
+    const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+    const stop = page
+      .locator('[data-slot="composer-host"]')
+      .getByRole('button', { name: 'Stop answering', exact: true });
+    await expect(stop).toBeEnabled();
+    const stopX = await stop.evaluate((el) => el.getBoundingClientRect().x);
+    await box.fill('Still able to type');
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-    // Something is written: Send keeps its place, and Stop is the activity bar's.
-    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
+    expect(await stop.evaluate((el) => el.getBoundingClientRect().x)).toBe(stopX);
     const activity = page.getByTestId('activity-bar');
     await activity.getByRole('button', { name: 'Activity details', exact: true }).click();
-    await activity.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(activity.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
+    await expect(page.getByTestId('composer-stop')).toHaveCount(1);
+    await stop.click();
     replies.open();
     await expect
       .poll(async () => (await meeting(page, id)).rounds.every((round) => !round.active))
@@ -930,4 +937,180 @@ test.describe('secretary failure', () => {
     await page.screenshot({ path: test.info().outputPath('meeting-minutes-failure.png') });
     expect(corral.errors).toEqual([]);
   });
+});
+
+async function renameMeeting(tab: Page, name: string) {
+  await tab
+    .getByRole('banner')
+    .getByRole('button', { name: /Actions for/ })
+    .click();
+  await tab.getByRole('menuitem', { name: 'Rename conversation', exact: true }).click();
+  const dialog = tab.getByRole('dialog', { name: 'Rename conversation' });
+  await dialog.getByRole('textbox').fill(name);
+  return dialog;
+}
+
+test('renaming a meeting keeps a competing title until the conflict is acknowledged', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const id = await createMeeting(page, corral, false);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const first = await renameMeeting(page, 'Local draft');
+  const second = await renameMeeting(other, 'Other title');
+  await second.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(second).toBeHidden();
+  await first.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(first.getByRole('alert')).toContainText('Other title');
+  await expect(first.getByRole('textbox')).toHaveValue('Local draft');
+  expect((await session(page, id)).title).toBe('Other title');
+  await first.getByRole('button', { name: 'Replace title' }).click();
+  await expect(first).toBeHidden();
+  expect((await session(page, id)).title).toBe('Local draft');
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+  ]);
+});
+
+test('a meeting deleted after a rename conflict no longer offers to overwrite its title', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const id = await createMeeting(page, corral, false);
+  const dialog = await renameMeeting(page, 'Local name');
+  const change = (method: 'PATCH' | 'DELETE') =>
+    page.evaluate(
+      async ({ method, id }) => {
+        const { csrfToken } = await (await fetch('/api/v1/session')).json();
+        const path = '/api/v1/sessions/' + id;
+        const current = await (await fetch(path)).json();
+        const response = await fetch(path, {
+          method,
+          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+          body: JSON.stringify({
+            expectedRevision: current.revision,
+            ...(method === 'PATCH' ? { title: 'Competing name' } : {}),
+          }),
+        });
+        return response.status;
+      },
+      { method, id },
+    );
+  expect(await change('PATCH')).toBe(200);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Competing name');
+  expect(await change('DELETE')).toBe(204);
+  const replace = dialog.getByRole('button', { name: 'Replace title', exact: true });
+  await replace.click();
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await expect(dialog.getByRole('textbox')).toHaveValue('Local name');
+  await expect(dialog.getByRole('alert')).toHaveText('This conversation is no longer available.');
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+    'Failed to load resource: the server responded with a status of 404 (Not Found)',
+  ]);
+});
+
+async function meetingWithSource(page: Page, corral: Harness) {
+  await corral.open('/');
+  const source = join(corral.workspace, 'source');
+  mkdirSync(source);
+  writeFileSync(join(source, 'main.ts'), 'first\nsecond\nthird\n');
+  const linked = await page.evaluate(async (path) => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    return (
+      await fetch('/api/v1/projects/default/workspace', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify({ path }),
+      })
+    ).ok;
+  }, source);
+  expect(linked).toBe(true);
+  const id = await createMeeting(page, corral, false);
+  await send(page, 'Review the source');
+  await finishReplies(page, id, 0);
+  // Supply the read trace a simulated answer does not produce. The file and its viewer are real.
+  await page.route(`**/api/v1/sessions/${id}/meeting`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const view = await response.json();
+    view.rounds[0].answers[0].readFiles = ['main.ts'];
+    await route.fulfill({ response, json: view });
+  });
+  await page.reload();
+  await page.getByText('Read 1 file', { exact: true }).click();
+  return { id, file: page.getByRole('button', { name: 'main.ts', exact: true }) };
+}
+
+test('meeting file actions and close stay independently clickable at each width', async ({
+  page,
+  corral,
+}) => {
+  const { file } = await meetingWithSource(page, corral);
+  for (const width of [1280, 820, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await file.click();
+    const dialog = page.getByRole('dialog', { name: 'main.ts' });
+    const more = dialog.getByRole('button', { name: 'More actions for main.ts' });
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    await expect(more).toBeVisible();
+    const actions = await more.boundingBox();
+    const dismiss = await close.boundingBox();
+    if (!actions || !dismiss) throw new Error('Missing file actions');
+    expect(actions.x + actions.width).toBeLessThanOrEqual(dismiss.x);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Reference lines…' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await close.click();
+    await expect(dialog).toBeHidden();
+  }
+  expect(corral.errors).toEqual([]);
+});
+
+test('meeting file references insert at the caret, survive reload and preserve recipients', async ({
+  page,
+  corral,
+}) => {
+  const { id, file } = await meetingWithSource(page, corral);
+  const field = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+  await field.fill('First Last');
+  await field.press('Home');
+  for (let i = 0; i < 6; i++) await field.press('ArrowRight');
+  await file.click();
+  const more = page.getByRole('button', { name: 'More actions for main.ts' });
+  await more.focus();
+  await more.press('Enter');
+  await page.getByRole('menuitem', { name: 'Reference lines…' }).click();
+  const popover = page.getByRole('dialog', { name: 'Reference lines', exact: true });
+  await popover.getByRole('spinbutton', { name: 'To line' }).fill('3');
+  await popover.getByRole('button', { name: 'Reference lines', exact: true }).click();
+  const value = 'First @main.ts:L1-L3 Last';
+  await expect(field).toHaveValue(value);
+  await expect(popover).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.keyboard.press('x');
+  await expect(field).toHaveValue('First @main.ts:L1-L3 xLast');
+  await field.press('Backspace');
+  const references = () =>
+    page.evaluate(
+      (id) => JSON.parse(localStorage.getItem('corral:session-draft:' + id) ?? '{}').references,
+      id,
+    );
+  await expect
+    .poll(references)
+    .toMatchObject([{ reference: { kind: 'file', path: 'main.ts', lines: { start: 1, end: 3 } } }]);
+  await page.reload();
+  await expect(field).toHaveValue(value);
+  await field.fill('No reference here');
+  await expect.poll(references).toEqual([]);
+  await send(page, value + ' @Participant 2');
+  await finishReplies(page, id, 1);
+  const view = await meeting(page, id);
+  expect(view.rounds[1]?.participantIds).toEqual([view.config.participants[1]?.participantId]);
+  expect(corral.errors).toEqual([]);
 });

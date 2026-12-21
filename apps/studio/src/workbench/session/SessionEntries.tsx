@@ -99,7 +99,8 @@ export const EntryCard = memo(function EntryCard({
   const format = useFormatter();
   const now = useNow();
   const runIndex = (id: string | null) => (id ? runs.findIndex((run) => run.runId === id) : -1);
-  const index = runIndex(entry.runId);
+  const entryRunId = entry.runId;
+  const index = runIndex(entryRunId);
   const run = runs[index];
   const sentFromQueue = entry.intent === 'queue' && entry.state === 'sent' && entry.steering;
   const speaker =
@@ -174,7 +175,15 @@ export const EntryCard = memo(function EntryCard({
           unfinished ? (
             // What to do next sits with the turn's one notice that it did not finish.
             <>
-              <Button variant="secondary" disabled={!canResend} onClick={resend}>
+              {!canResend ? (
+                <span className="text-caption text-muted-foreground">{t('retryWhenIdle')}</span>
+              ) : null}
+              <Button
+                variant="secondary"
+                disabled={!canResend}
+                aria-description={canResend ? undefined : t('retryWhenIdle')}
+                onClick={resend}
+              >
                 {t('retryRequest')}
               </Button>
               <Button variant="ghost" onClick={() => editRequest(entry.text, entry)}>
@@ -268,6 +277,16 @@ export const EntryCard = memo(function EntryCard({
               resendDropped={resendDropped}
               canResend={canResend}
               onResend={resend}
+              onViewRun={
+                entryRunId
+                  ? () =>
+                      onPanel('run', {
+                        run: entryRunId,
+                        view: 'run',
+                        ...(entry.executionId ? { execution: entry.executionId } : {}),
+                      })
+                  : undefined
+              }
             />
           }
         >

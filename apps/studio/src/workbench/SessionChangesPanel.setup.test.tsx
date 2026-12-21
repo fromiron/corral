@@ -45,21 +45,6 @@ vi.mock('../pages/FilesViews.tsx', () => ({
   WorkingCopyPanel: () => null,
   useBinding: () => ({ binding: fixture.binding }),
 }));
-vi.mock('../pages/settings/SettingsPage.tsx', () => ({
-  SharedConfigReview: ({
-    status,
-    onTrust,
-  }: {
-    status: { diskHash: string };
-    onTrust: (hash: string) => Promise<unknown>;
-  }) => (
-    <div role="dialog" data-reviewed-hash={status.diskHash}>
-      <button type="button" onClick={() => void onTrust(status.diskHash)}>
-        trust
-      </button>
-    </div>
-  ),
-}));
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
@@ -265,7 +250,7 @@ async function renderReview(
     );
   const press = async (label: string) => {
     await act(async () => button(label)?.click());
-    for (let i = 0; i < 4; i++) await act(async () => {});
+    await act(async () => vi.dynamicImportSettled());
   };
   return { container, automation, startSetup, button, press };
 }
@@ -293,18 +278,54 @@ it('an untrusted pinned .corral/ opens its review first, and setup runs only aft
   const f = await renderReview('untrusted');
   await f.press('Files.setupRun');
   expect(f.startSetup).not.toHaveBeenCalled();
-  const dialog = document.querySelector('[role="dialog"][data-reviewed-hash]');
-  expect(dialog?.getAttribute('data-reviewed-hash')).toBe('f'.repeat(64));
-  await f.press('trust');
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('pnpm install');
+  expect(dialog?.textContent).toContain('SharedConfig.dialog.setupHint');
+  expect(f.button('SharedConfig.dialog.trust')).toBeUndefined();
+  await f.press('SharedConfig.dialog.trustAndRun');
   expect(f.automation.trustReviewSharedConfig).toHaveBeenCalledWith('s1', 'f'.repeat(64));
   expect(f.startSetup).toHaveBeenCalledTimes(1);
+});
+
+it('cancelling setup review or failing trust never starts the command', async () => {
+  const f = await renderReview('untrusted');
+  await f.press('Files.setupRun');
+  await f.press('SharedConfig.dialog.cancel');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(f.automation.trustReviewSharedConfig).not.toHaveBeenCalled();
+  expect(f.startSetup).not.toHaveBeenCalled();
+  await f.press('Files.setupRun');
+  f.automation.trustReviewSharedConfig.mockRejectedValueOnce(new Error('Trust failed'));
+  await f.press('SharedConfig.dialog.trustAndRun');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Trust failed');
+  expect(f.startSetup).not.toHaveBeenCalled();
+});
+
+it('keeps setup stopped when the reviewed files change while granting trust', async () => {
+  const f = await renderReview('untrusted');
+  await f.press('Files.setupRun');
+  f.automation.trustReviewSharedConfig.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'Changed'),
+  );
+  f.automation.reviewSharedConfig.mockResolvedValue({
+    ...config('untrusted'),
+    diskHash: 'a'.repeat(64),
+  });
+  await f.press('SharedConfig.dialog.trustAndRun');
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+    'SharedConfig.dialog.moved',
+  );
+  expect(f.startSetup).not.toHaveBeenCalled();
 });
 
 it('the worktree head offers the pinned .corral/ review the original folder offers', async () => {
   const f = await renderReview('untrusted');
   await f.press('SharedConfig.review');
-  expect(document.querySelector('[role="dialog"][data-reviewed-hash]')).not.toBeNull();
-  await f.press('trust');
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('SharedConfig.dialog.hint');
+  expect(dialog?.textContent).not.toContain('pnpm install');
+  expect(f.button('SharedConfig.dialog.trustAndRun')).toBeUndefined();
+  await f.press('SharedConfig.dialog.trust');
   expect(f.automation.trustReviewSharedConfig).toHaveBeenCalledWith('s1', 'f'.repeat(64));
   expect(f.startSetup).not.toHaveBeenCalled();
 });

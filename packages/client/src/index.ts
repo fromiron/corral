@@ -276,7 +276,10 @@ export interface HttpOptions {
   baseUrl: string;
   /** Injected for tests and non-browser callers. */
   fetch?: typeof fetch;
+  receiptTimeoutMs?: number;
 }
+
+const RECEIPT_TIMEOUT_MS = 30_000;
 
 type ApiErrorCode = ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED' | 'UNKNOWN';
 export class ApiError extends Error {
@@ -341,11 +344,13 @@ function callerError(failure: unknown) {
 
 export class Http {
   readonly baseUrl: string;
+  private readonly receiptTimeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private csrfToken: string | null = null;
   private readonly pending: Map<string, NavigationRead>;
 
   constructor(options: HttpOptions) {
+    this.receiptTimeoutMs = options.receiptTimeoutMs ?? RECEIPT_TIMEOUT_MS;
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     const transport = options.fetch ?? globalThis.fetch;
     this.fetchImpl = transport === globalThis.fetch ? transport.bind(globalThis) : transport;
@@ -361,11 +366,16 @@ export class Http {
     pools.set(transport, this.pending);
   }
 
+  receiptSignal(signal?: AbortSignal): AbortSignal {
+    const timeout = AbortSignal.timeout(this.receiptTimeoutMs);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
   async request(path: string, init: RequestInit = {}): Promise<Response> {
     const method = (init.method ?? 'GET').toUpperCase();
     const needsCsrf = path !== '/session' && !['GET', 'HEAD', 'OPTIONS'].includes(method);
     if (needsCsrf && !this.csrfToken) {
-      const session = await this.request('/session');
+      const session = await this.request('/session', { signal: init.signal });
       if (!session.ok) throw await apiError(session);
       const body = (await session.json()) as { csrfToken?: string };
       if (!body.csrfToken) throw new ApiError(403, 'SESSION_INVALID', 'session has no CSRF token');
@@ -790,15 +800,20 @@ export class HttpSseTransport implements RuntimeTransport {
     const starts = this.recovery?.starts;
     if (!starts) return null;
     starts.pending(path, request);
-    const response = await this.http.request(
-      `/start-commands/${encodeURIComponent(request.commandId)}`,
-    );
+    const result = await this.getStartReceipt(request.commandId);
+    if (result) starts.confirmed(request.commandId);
+    return result;
+  }
+
+  async getStartReceipt(commandId: string, signal?: AbortSignal): Promise<StartRunResult | null> {
+    const response = await this.http.request(`/start-commands/${encodeURIComponent(commandId)}`, {
+      signal: this.http.receiptSignal(signal),
+    });
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     const result = (await response.json()) as StartRunResult;
-    if (result.receipt?.commandId !== request.commandId)
+    if (result.receipt?.commandId !== commandId)
       throw new Error('Start receipt identity mismatch.');
-    starts.confirmed(request.commandId);
     return result;
   }
 
@@ -806,7 +821,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json('/runs/prepare', {
       method: 'POST',
       body: JSON.stringify(request),
-      signal,
+      signal: this.http.receiptSignal(signal),
     });
   }
 
@@ -820,7 +835,7 @@ export class HttpSseTransport implements RuntimeTransport {
       const response = await this.http.request('/runs', {
         method: 'POST',
         body: JSON.stringify(request),
-        signal,
+        signal: this.http.receiptSignal(signal),
       });
       const body = (await response.json()) as StartRunResult;
       if (!body.receipt) {
@@ -858,6 +873,7 @@ export class HttpSseTransport implements RuntimeTransport {
       {
         method: 'POST',
         body: JSON.stringify(command),
+        signal: this.http.receiptSignal(),
       },
     );
     const body = (await response.json()) as Receipt & { error?: unknown };
@@ -879,6 +895,7 @@ export class HttpSseTransport implements RuntimeTransport {
   async getReceipt(runId: string, commandId: string): Promise<Receipt | null> {
     const response = await this.http.request(
       `/runs/${encodeURIComponent(runId)}/commands/${encodeURIComponent(commandId)}`,
+      { signal: this.http.receiptSignal() },
     );
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
@@ -886,7 +903,9 @@ export class HttpSseTransport implements RuntimeTransport {
   }
 
   getSnapshot(runId: string): Promise<RuntimeSnapshot> {
-    return this.http.json(`/runs/${encodeURIComponent(runId)}/snapshot`);
+    return this.http.json(`/runs/${encodeURIComponent(runId)}/snapshot`, {
+      signal: this.http.receiptSignal(),
+    });
   }
 
   /** A question about a result as its own run in a session. */
@@ -928,6 +947,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/goal/commands`, {
       method: 'POST',
       body: JSON.stringify(command),
+      signal: this.http.receiptSignal(),
     });
   }
 
@@ -936,6 +956,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json(`/runs/${encodeURIComponent(commandId)}/cancel`, {
       method: 'POST',
       body: JSON.stringify(body),
+      signal: this.http.receiptSignal(),
     });
   }
 
@@ -970,7 +991,7 @@ export class HttpSseTransport implements RuntimeTransport {
   }
 
   listRuns(): Promise<RunSummary[]> {
-    return this.http.json('/runs');
+    return this.http.json('/runs', { signal: this.http.receiptSignal() });
   }
 
   async reviewHistory(requestId: string): Promise<ReviewHistory> {
@@ -1489,7 +1510,9 @@ export class RestCorralRepository implements CorralRepository {
   }
 
   async getSession(sessionId: string): Promise<WorkSession | null> {
-    const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`);
+    const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`, {
+      signal: this.http.receiptSignal(),
+    });
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as WorkSession;
@@ -1561,11 +1584,16 @@ export class RestCorralRepository implements CorralRepository {
     throw await apiError(response);
   }
 
-  addSessionEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult> {
+  addSessionEntry(
+    sessionId: string,
+    entry: NewSessionEntry,
+    signal?: AbortSignal,
+  ): Promise<SessionResult> {
     return this.projectWrite(
       `/sessions/${encodeURIComponent(sessionId)}/entries`,
       'POST',
       entry,
+      this.http.receiptSignal(signal),
     ) as Promise<SessionResult>;
   }
 
@@ -1578,6 +1606,7 @@ export class RestCorralRepository implements CorralRepository {
       `/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}`,
       'PATCH',
       change,
+      this.http.receiptSignal(),
     ) as Promise<SessionResult>;
   }
 
@@ -1586,15 +1615,16 @@ export class RestCorralRepository implements CorralRepository {
     path: string,
     method: string,
     body: unknown,
+    signal?: AbortSignal,
   ): Promise<ProjectResult | SessionResult> {
     let response: Response;
     try {
-      response = await this.http.request(path, { method, body: JSON.stringify(body) });
+      response = await this.http.request(path, { method, body: JSON.stringify(body), signal });
     } catch (error) {
       return {
         ok: false,
         error: 'storage_unavailable',
-        message: `Could not save: ${String(error)}`,
+        message: error instanceof Error ? error.message : String(error),
       };
     }
     if (response.ok) return (await response.json()) as ProjectResult | SessionResult;

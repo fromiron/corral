@@ -42,6 +42,7 @@ export interface RunSessionState {
    * (`broken`), and the committed output replaces it.
    */
   streams: Record<string, StreamText>;
+  lastStreamAt?: number | null;
   /** Artifact bodies loaded for viewing, by version id (immutable once loaded). */
   artifactTexts: Record<string, string>;
   outputText: string | null;
@@ -106,6 +107,7 @@ export function createRunSession(
   transport: RuntimeTransport & { readonly commandRecovery?: CommandRecovery },
   newCommandId: () => string = defaultCommandId,
   recovery?: CommandRecovery & Partial<Pick<RunRecovery, 'events' | 'committed'>>,
+  now: () => number = Date.now,
 ): RunSessionStore {
   let unsubscribe: (() => void) | null = null;
   let generation = 0;
@@ -148,6 +150,7 @@ export function createRunSession(
         initialLoadSeq: typeof transport.getSnapshot === 'function' ? null : undefined,
         events: restored,
         streams: {},
+        lastStreamAt: null,
       });
       let pending: RunEvent[] = [];
       let scheduled = false;
@@ -237,6 +240,7 @@ export function createRunSession(
         // Arrival already fenced frames after the run ended; these were received before it.
         if (generation !== version) return;
         const streams = { ...get().streams };
+        let advanced = false;
         for (const frame of batch) {
           const current = streams[frame.modelCallId] ?? { text: '', next: 0, broken: false };
           if (
@@ -246,12 +250,13 @@ export function createRunSession(
             frame.chunkIndex < current.next
           )
             continue;
+          if (frame.chunkIndex === current.next && frame.text) advanced = true;
           streams[frame.modelCallId] =
             frame.chunkIndex === current.next
               ? { text: current.text + frame.text, next: current.next + 1, broken: false }
               : { ...current, broken: true };
         }
-        set({ streams });
+        set({ streams, ...(advanced ? { lastStreamAt: now() } : {}) });
       };
       // Immutable outputs referenced by cached committed events are read from the host again.
       for (const event of restored) {
@@ -344,6 +349,7 @@ export function createRunSession(
         initialLoadSeq: undefined,
         events: [],
         streams: {},
+        lastStreamAt: null,
         artifactTexts: {},
         outputText: null,
         startError: null,

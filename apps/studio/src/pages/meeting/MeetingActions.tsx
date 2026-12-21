@@ -46,9 +46,9 @@ export function MeetingActions({
   );
   const error = localError || (refusedSessionId === session.sessionId ? t('archiveActive') : '');
   const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const update = async (change: { title?: string; pinned?: boolean }) => {
+  const togglePin = async () => {
     if (busy) return false;
     setBusy(true);
     setError('');
@@ -59,7 +59,7 @@ export function MeetingActions({
         return false;
       }
       const result = await repository.updateSession(session.sessionId, {
-        ...change,
+        pinned: !session.pinned,
         expectedRevision: current.revision,
       });
       if (!result.ok) {
@@ -84,7 +84,7 @@ export function MeetingActions({
       group,
       slash: 'rename',
       disabled: busy,
-      run: () => setRenaming(session.title),
+      run: () => setRenaming(session),
     },
     {
       id: 'session:pin',
@@ -93,7 +93,7 @@ export function MeetingActions({
       slash: session.pinned ? 'unpin' : 'pin',
       disabled: busy,
       run: async () => {
-        await update({ pinned: !session.pinned });
+        await togglePin();
       },
     },
     {
@@ -160,10 +160,10 @@ export function MeetingActions({
         <MenuPopup align="end" className="min-w-52">
           {chatDensityRow()}
           <MenuSeparator />
-          <MenuItem disabled={busy} onClick={() => setRenaming(session.title)}>
+          <MenuItem disabled={busy} onClick={() => setRenaming(session)}>
             {td('rename')}
           </MenuItem>
-          <MenuItem disabled={busy} onClick={() => void update({ pinned: !session.pinned })}>
+          <MenuItem disabled={busy} onClick={() => void togglePin()}>
             {t(session.pinned ? 'unpin' : 'pin')}
           </MenuItem>
           <MenuItem disabled={busy || archiving !== null} onClick={() => void toggleArchive()}>
@@ -176,12 +176,7 @@ export function MeetingActions({
           ) : null}
         </MenuPopup>
       </Menu>
-      <RenameSessionDialog
-        title={renaming}
-        busy={busy}
-        onSave={(title) => update({ title })}
-        onClose={() => setRenaming(null)}
-      />
+      <RenameSessionDialog session={renaming} onClose={() => setRenaming(null)} />
       <SessionDeletionDialog
         open={deleting}
         sessionId={session.sessionId}

@@ -181,7 +181,6 @@
     "apps/studio/src/workbench/questionNotice.ts": 1,
     "apps/studio/src/workbench/session/Composer.tsx": 3,
     "apps/studio/src/workbench/session/ComposerActivity.tsx": 1,
-    "apps/studio/src/workbench/session/ComposerQueue.tsx": 1,
     "apps/studio/src/workbench/session/ComposerStatus.tsx": 2,
     "apps/studio/src/workbench/session/DocumentTab.tsx": 4,
     "apps/studio/src/workbench/session/OriginalDocumentTab.tsx": 2,

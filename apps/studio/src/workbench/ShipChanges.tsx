@@ -237,6 +237,7 @@ function ShipForm({ sessionId, view, children, openGit }: ShipProps) {
     <>
       {children ? children(form, flow.status.state === 'ready' ? status : undefined) : form}
       <PushDefaultDialog
+        scope="attempt"
         value={flow.asking}
         onKeep={flow.dismiss}
         onConfirm={(v) => {

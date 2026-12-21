@@ -18,6 +18,7 @@ import {
   entryStartReferences,
   type NewSessionEntry,
   queuedSessionCommandId,
+  queueSubmissionRevision,
   type SessionEntry,
   type SessionEntryStart,
   waitForProjection,
@@ -1180,6 +1181,62 @@ async function steerQueueFixture(turns = 2, autoStart = false) {
     sendNow,
   };
 }
+
+it('rejects withdrawal after moving, steering or refusing a request and for server-owned queue items', async () => {
+  const s = await steerQueueFixture();
+  const { sessionId } = s;
+  const reject = async (entry: SessionEntry) => {
+    const before = await s.entryOf(sessionId, entry.entryId);
+    const result = await s.send('POST', `/runs/${entry.commandId}/cancel`, {
+      sessionId,
+      cancelCommandId: 'cancel_' + entry.commandId,
+      queueRevision: queueSubmissionRevision(sessionId, entry),
+    });
+    expect(result).toMatchObject({ status: 409, body: { error: { code: 'REVISION_CONFLICT' } } });
+    expect(await s.entryOf(sessionId, entry.entryId)).toEqual(before);
+  };
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
+  try {
+    const moved = await s.queue(sessionId, 'Edit it', { start: START, commandId: 'move_to_draft' });
+    const edit = await s.repository.updateSessionEntry(sessionId, moved.entryId, {
+      state: 'dismissed',
+      dismissal: { by: 'person', reason: 'edited' },
+    });
+    expect(edit.ok).toBe(true);
+    await reject(moved);
+    const selected = await s.queue(sessionId, 'Add this now', {
+      start: START,
+      commandId: 'queue_now',
+    });
+    const receipt = await s.sendNow(s.command(selected));
+    expect(receipt.body.queuedSteering.directiveId).toBeTruthy();
+    await reject(selected);
+    const direct = new SqliteCorralRepository(db, { clock: new FakeClock() });
+    for (const entry of [
+      { commandId: 'queued_carried', carriedFrom: 'original' },
+      {
+        commandId: 'queued_resend',
+        resend: { of: 'sent', runId: 'run_prior', notBefore: '2027-01-01T10:00:00.000Z' },
+      },
+      { commandId: 'queued_refused', state: 'refused' as const, detail: 'No capacity' },
+    ]) {
+      const added = await direct.addSessionEntry(sessionId, {
+        intent: 'queue',
+        text: 'Later',
+        state: 'queued',
+        start: START,
+        ...entry,
+      });
+      if (!added.ok) throw new Error(added.message);
+      const item = added.session.entries.at(-1);
+      if (!item) throw new Error('Missing saved entry');
+      await reject(item);
+    }
+  } finally {
+    db.close();
+    s.firstReply.open();
+  }
+});
 
 it('claims a selected queue entry once, returns the original receipt after delivery, and never starts its queued Run', async () => {
   const s = await steerQueueFixture();

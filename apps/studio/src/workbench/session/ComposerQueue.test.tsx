@@ -45,12 +45,13 @@ const entry = (entryId: string, text: string, extra: Partial<SessionEntry> = {})
 
 async function mount(
   queued: SessionEntry[],
-  startDisabled = false,
+  busy = false,
   {
     running = false,
     autoStart = false,
     autoStartShown = true,
-  }: { running?: boolean; autoStart?: boolean; autoStartShown?: boolean } = {},
+    warning,
+  }: { warning?: string; running?: boolean; autoStart?: boolean; autoStartShown?: boolean } = {},
 ) {
   const handlers = {
     onStart: vi.fn(),
@@ -69,12 +70,8 @@ async function mount(
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <ComposerQueue
-          queued={queued}
-          autoStart={autoStart}
-          autoStartShown={autoStartShown}
-          running={running}
-          startDisabled={startDisabled}
-          {...handlers}
+          line={warning ? { glyph: 'failed', tone: 'warning', warning: true, text: warning } : null}
+          queue={{ queued, autoStart, autoStartShown, running, busy, ...handlers }}
         />
       </IntlProvider>,
     ),
@@ -86,7 +83,31 @@ async function mount(
   return { container, handlers, buttons };
 }
 
-it('stacks saved requests in the kit queue without drag reordering', async () => {
+async function expand(container: HTMLElement) {
+  const button = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+  expect(button).toBeTruthy();
+  await act(async () => button?.click());
+  expect(button?.getAttribute('aria-expanded')).toBe('true');
+  return button;
+}
+
+it('shows one queued message with immediate controls and keeps auto start in its details', async () => {
+  const view = await mount([entry('first', 'Summarize the report')]);
+  expect(view.container.textContent).toContain('1 message queued');
+  expect(view.container.textContent).toContain('Summarize the report');
+  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
+  expect(view.buttons('Move queued request to draft: Summarize the report')).toHaveLength(1);
+  expect(view.buttons('Remove queued request: Summarize the report')).toHaveLength(1);
+  expect(view.container.querySelector('[role="switch"]')).toBeNull();
+  await expand(view.container);
+  expect(view.container.querySelector('[role="switch"]')).not.toBeNull();
+  expect(view.container.textContent).toContain(messages.Sessions.autoStart);
+  expect(
+    view.container.querySelector(`[title="${messages.Sessions.autoStartHint}"]`),
+  ).not.toBeNull();
+});
+
+it('previews the next message, expands in saved order without reordering, and returns focus on Escape', async () => {
   const first = entry('first', 'Summarize the report');
   const second = entry('second', 'Then draft the reply', {
     attachments: [createTextAttachment('notes.txt', 'text/plain', 'Keep it short.')],
@@ -94,26 +115,29 @@ it('stacks saved requests in the kit queue without drag reordering', async () =>
   const view = await mount([first, second]);
   const region = view.container.querySelector('section');
   expect(region?.getAttribute('aria-label')).toBe(messages.Sessions.queueHeading);
-  expect(region?.textContent).toContain('Summarize the report');
-  expect(region?.textContent).toContain('Then draft the reply');
-  // The kit stack, not the old list: one card per saved request.
-  const cards = view.container.querySelectorAll('.group\\/qm');
-  expect(cards).toHaveLength(2);
-  // Hovering fans the cards out; without a reorder handler they never become draggable.
-  const stack = cards[0]?.parentElement?.parentElement;
-  await act(async () => stack?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  expect(region?.textContent).toContain('2 messages queued');
+  expect(region?.textContent).toContain('Next: Summarize the report');
+  expect(region?.textContent).not.toContain('Then draft the reply');
+  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(0);
+  const summary = await expand(view.container);
+  const cards = [...view.container.querySelectorAll<HTMLElement>('[data-queue-id]')];
+  expect(cards.map((row) => row.dataset.queueId)).toEqual(['first', 'second']);
+  expect(cards[0]?.textContent).toContain(first.text);
+  expect(cards[1]?.textContent).toContain(second.text);
+  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(2);
   for (const card of cards) {
-    expect((card as HTMLElement).style.cursor).not.toBe('grab');
-    expect((card as HTMLElement).style.touchAction).not.toBe('none');
+    expect(card.draggable).toBe(false);
+    expect(card.style.cursor).not.toBe('grab');
+    expect(card.style.touchAction).not.toBe('none');
   }
-  expect(region?.querySelectorAll('li')).toHaveLength(0);
-  // The switch keeps its label and hint.
-  const toggle = view.container.querySelector('[role="switch"]');
-  expect(toggle).not.toBeNull();
-  expect(view.container.textContent).toContain(messages.Sessions.autoStart);
-  expect(
-    view.container.querySelector(`[title="${messages.Sessions.autoStartHint}"]`),
-  ).not.toBeNull();
+  const edit = view.buttons('Move queued request to draft: Then draft the reply')[0];
+  await act(async () => {
+    edit?.focus();
+    edit?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(summary);
+  expect(summary?.getAttribute('aria-expanded')).toBe('false');
+  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(0);
 });
 
 it('shows a saved request’s images as file tiles, as its text attachments', async () => {
@@ -133,22 +157,36 @@ it('shows a saved request’s images as file tiles, as its text attachments', as
       images: [image],
     }),
   ]);
-  const tiles = [...view.container.querySelectorAll('.group\\/qm [role="img"]')].map((node) =>
+  const tiles = [...view.container.querySelectorAll('[data-queue-id] [role="img"]')].map((node) =>
     node.getAttribute('aria-label'),
   );
   expect(tiles).toEqual(['notes.txt', 'screen.png']);
   // The tile has no bytes to show, so it is the file glyph, never an empty picture.
-  expect(view.container.querySelector('.group\\/qm img')).toBeNull();
+  expect(view.container.querySelector('[data-queue-id] img')).toBeNull();
 });
 
-it('Start now, Edit and Remove call the existing handlers with the saved entry', async () => {
+it('keeps one saved request actionable beside a warning from the previous run', async () => {
+  const warning = 'Some usage was not reported';
+  const view = await mount([entry('first', 'Review the result')], false, { warning });
+  expect(view.container.textContent).toContain(warning);
+  expect(view.container.querySelector('[aria-expanded="false"]')).not.toBeNull();
+  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
+  expect(view.buttons('Move queued request to draft: Review the result')).toHaveLength(1);
+  expect(view.buttons('Remove queued request: Review the result')).toHaveLength(1);
+  const toggle = await expand(view.container);
+  const details = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
+  expect(details?.textContent).toContain(warning);
+  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
+});
+
+it('Start now, Move to draft and Remove call the existing handlers with the saved entry', async () => {
   const first = entry('first', 'Summarize the report');
   const view = await mount([first]);
   const [start] = view.buttons(messages.Sessions.startNow);
   expect(start?.disabled).toBe(false);
   await act(async () => start?.click());
   expect(view.handlers.onStart).toHaveBeenCalledWith(first);
-  const [edit] = view.buttons('Edit queued request: Summarize the report');
+  const [edit] = view.buttons('Move queued request to draft: Summarize the report');
   await act(async () => edit?.click());
   expect(view.handlers.onEdit).toHaveBeenCalledWith(first);
   const [remove] = view.buttons('Remove queued request: Summarize the report');
@@ -305,8 +343,9 @@ it.each([
       },
     });
     const f = await mount([first, restored], false, { running: true, autoStart: true });
-    const edit = f.buttons('Edit queued request: Restored')[0];
-    const card = edit?.closest('[data-queue-id]') ?? edit?.closest('.group\\/qm');
+    await expand(f.container);
+    const edit = f.buttons('Move queued request to draft: Restored')[0];
+    const card = edit?.closest('[data-queue-id]');
     expect(card?.textContent).toContain(label);
     expect(edit?.parentElement?.classList.contains('opacity-0')).toBe(false);
     expect(f.handlers.onStart).not.toHaveBeenCalled();

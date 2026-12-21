@@ -715,7 +715,7 @@ describe('the meeting’s activity bar', () => {
     // No row is where an instruction goes.
     expect(panel).not.toContain(messages.Activity.joinTarget);
     expect(panel).not.toContain(messages.Activity.pause);
-    // Something written: Send's place is Send, and Stop is in the bar.
+    // The same Stop stays at the end of the input.
     const box = f.box();
     if (!box) throw new Error('the message box');
     await act(async () => {
@@ -725,8 +725,10 @@ describe('the meeting’s activity bar', () => {
       );
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(activity(f.container)?.textContent).toContain(messages.Activity.stop);
-    expect(f.container.querySelector('[data-testid="composer-stop"]')).toBeNull();
+    expect(activity(f.container)?.textContent).not.toContain(messages.Activity.stop);
+    expect(
+      f.container.querySelectorAll('[data-slot="composer-host"] [data-testid="composer-stop"]'),
+    ).toHaveLength(1);
   });
 
   it('the secretary has its row by name', async () => {
