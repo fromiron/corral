@@ -6,7 +6,7 @@ import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
-it.each([true, false, 'running'] as const)(
+it.each([true, false, 'running', 'command conflict'] as const)(
   'protects the original handoff request and cancels the active result (approval %s)',
   async (approval) => {
     const root = mkdtempSync(join(tmpdir(), 'corral-handoff-boundary-'));
@@ -202,7 +202,7 @@ it.each([true, false, 'running'] as const)(
       expect(server.coordinator.listRuns()).toHaveLength(before);
       const receipt = await (await call('GET', `${path}/handoffs/handoff`)).json();
       expect(receipt.handoff).toMatchObject({ state: 'drafted', runId: null });
-      hold = approval === 'running';
+      hold = typeof approval === 'string';
       const started = await (
         await call('POST', `${path}/handoffs/handoff/start`, {
           commandId: 'launch',
@@ -210,10 +210,12 @@ it.each([true, false, 'running'] as const)(
         })
       ).json();
       expect(started.handoff.state).toBe('started');
-      if (approval === 'running') {
+      if (hold) {
         const c = server.coordinator;
         const runId = started.handoff.runId;
-        await vi.waitFor(() => expect(c.getSnapshot(runId).projection.status).toBe('running'));
+        await vi.waitFor(() => expect(wait.waiting).toBe(1));
+        expect(c.getSnapshot(runId).projection.status).toBe('running');
+        const conflict = approval === 'command conflict';
         const submit = c.submit.bind(c);
         let changed = false;
         const spy = vi.spyOn(c, 'submit').mockImplementation((command) => {
@@ -221,7 +223,7 @@ it.each([true, false, 'running'] as const)(
             changed = true;
             submit({
               type: 'patch',
-              commandId: 'patch_before_stop',
+              commandId: conflict ? command.commandId : 'patch_before_stop',
               schemaVersion: '0.1',
               expectedControlRevision: 0,
               runId,
@@ -238,13 +240,17 @@ it.each([true, false, 'running'] as const)(
         const first = await stop();
         spy.mockRestore();
         expect(changed).toBe(true);
-        expect(first.status).toBe(503);
+        expect(first.status).toBe(conflict ? 503 : 200);
+        expect(c.getSnapshot(runId).projection).toMatchObject({
+          controlRevision: 1,
+          status: conflict ? 'running' : 'cancelling',
+        });
         const pending = await (await call('GET', `${path}/handoffs/handoff`)).json();
         expect(pending.handoff.state).toBe('uncertain');
         const again = await stop();
         expect(again.status).toBe(200);
         const after = (await again.json()).handoff;
-        if (after.result.phase !== 'cancelled') expect(after.state).toBe('uncertain');
+        expect(after).toMatchObject({ state: 'uncertain', runId, result: { phase: 'stopping' } });
         wait.open();
         await vi.waitFor(async () => {
           const current = await (await call('GET', `${path}/handoffs/handoff`)).json();
