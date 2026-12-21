@@ -1045,8 +1045,9 @@ test('meeting file references insert at the caret, survive reload and preserve r
   await popover.getByRole('button', { name: 'Reference lines', exact: true }).click();
   const value = 'First @main.ts:L1-L3 Last';
   await expect(field).toHaveValue(value);
+  await expect(popover).toHaveCount(0);
   await expect(field).toBeFocused();
-  await field.press('x');
+  await page.keyboard.press('x');
   await expect(field).toHaveValue('First @main.ts:L1-L3 xLast');
   await field.press('Backspace');
   const references = () =>

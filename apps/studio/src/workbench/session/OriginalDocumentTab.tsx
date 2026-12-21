@@ -148,6 +148,7 @@ export function OriginalDocumentTab({
             open={referenceOpen}
             onOpenChange={setReferenceOpen}
             anchor={more}
+            restoreFocusOnSubmit={false}
             action={t('referenceLines')}
             range={range}
             lineCount={lineCount}

@@ -819,7 +819,7 @@ Then 원본 폴더의 README.md 읽기 전용 탭이 따로 열리고, 그 탭�
 
 Given 워크트리가 없는 대화에서 파일 탭이 선택돼 있다
 When 트리에서 README.md를 열고, 더 보기 메뉴의 "줄 참조 넣기"로 첫 줄을 넣는다
-Then 읽기 전용 README.md 탭이 열리고 입력창 초안에 그 줄의 참조가 들어간다
+Then 읽기 전용 README.md 탭이 열리고 [작성창](composer-flow.md#화면-틀)에 그 줄의 참조가 들어간다. 다시 클릭하지 않고 키를 누르면 참조 뒤에 글자가 입력된다
 When 트리에서 src/version.ts를 연다
 Then version.ts 탭이 따로 열리고 README.md 탭은 남는다
 
