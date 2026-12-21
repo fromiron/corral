@@ -326,6 +326,58 @@ async function setupTools(page: Page, corral: Harness) {
   }
 }
 
+test('the source folder follows the selected agent policy and disabled MCP servers can be re-enabled', async ({
+  page,
+  corral,
+}) => {
+  const fixture = await setupTools(page, corral);
+  try {
+    const { api, url, projectId, servers } = fixture;
+    await api('/external-agents', 'POST', {
+      preset: 'custom',
+      name: 'External runner',
+      command: ['unprobed-runner'],
+    });
+    const { session } = await api('/sessions', 'POST', { projectId, title: 'External tools' });
+    const path = `/harness/projects/${projectId}/tools`;
+    const tools = await api(path);
+    await api(path, 'PUT', {
+      expectedRevision: tools.revision,
+      config: {
+        checks: [],
+        lspServers: [],
+        mcpServers: servers.map(({ id }) => ({
+          ...tools.mcpServers.find((server: { id: string }) => server.id === id),
+          enabled: false,
+        })),
+      },
+    });
+    await page.goto(`${url}/sessions/${session.sessionId}`);
+    const place = page.getByRole('combobox', { name: 'Where the next request runs' });
+    await place.click();
+    await expect(page.getByRole('option', { name: /^Source folder/ })).toContainText(
+      'commands can change it',
+    );
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Model: / }).click();
+    await page.getByRole('option', { name: /^External runner/ }).click();
+    await page.keyboard.press('Escape');
+    await place.click();
+    await expect(page.getByRole('option', { name: /^Source folder/ })).toContainText(
+      'external agent controls file access',
+    );
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Request tools' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Request tools' });
+    await expect(dialog).toContainText('Enable a connection in Settings → MCP servers.');
+    await expect(dialog.getByRole('group')).toHaveCount(0);
+    expect(fixture.mcpCalls).toBe(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('an external agent receives only the tool explicitly selected for this request', async ({
   page,
   corral,

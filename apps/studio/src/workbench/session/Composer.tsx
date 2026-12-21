@@ -643,7 +643,7 @@ function SessionComposer({
     text,
     attachments,
     ready:
-      (!live || profileRead !== null) &&
+      (!live || !!choice.externalAgent || profileRead !== null) &&
       (mode === 'browser' || folder.access !== 'unknown' || Boolean(folder.failed)) &&
       (permission.mode !== null || permission.unread),
     blocked: !!(
@@ -658,9 +658,8 @@ function SessionComposer({
       folder.failed ||
       folder.access === 'copy' ||
       (folder.git && workPlace !== 'worktree') ||
-      choice.externalAgent ||
       session.advisor ||
-      (profileRead === 'failed' && live) ||
+      (profileRead === 'failed' && live && !choice.externalAgent) ||
       draft.skill ||
       images.length ||
       references.length ||
@@ -1625,6 +1624,7 @@ function SessionComposer({
       }
       beforeTarget={
         <WorkFolderEntry
+          external={Boolean(choice.externalAgent)}
           folder={folder}
           place={going ? 'direct' : workPlace}
           placeDisabled={busy || Boolean(going)}

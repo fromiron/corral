@@ -311,11 +311,11 @@ function Sources({ sources }: { sources: ProcessRow['sources'] }) {
 }
 
 /** A step's name as the work log shows it on its row. */
-export function useStepName() {
+export function useStepName(simulated = false) {
   const t = useTranslations('Turn');
   return (row: ProcessRow) =>
     row.kind === 'model'
-      ? t('request', { no: row.no })
+      ? t(simulated ? 'simulatedRequest' : 'request', { no: row.no })
       : row.kind === 'agent'
         ? row.label
         : t.has(`tool.${row.name}`)
@@ -419,7 +419,7 @@ export function TurnProcess({
     words(presenceOf(status, executionId)) ?? status;
   const panel = useId();
   const panelWords = useTranslations('SessionPanel');
-  const stepName = useStepName();
+  const stepName = useStepName(projection.mode === 'mock');
   const process = useMemo(
     () => given ?? buildTurnProcess(events, projection, {}, label),
     [given, events, projection, label],

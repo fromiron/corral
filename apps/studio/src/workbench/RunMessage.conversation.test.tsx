@@ -149,6 +149,25 @@ it('renders the retained ordinary answer without reading or reinstalling a relea
   expect(container.querySelector(`[aria-label="${messages.Results.openResults}"]`)).toBeNull();
 });
 
+it.each(['mock', 'live'] as const)(
+  'distinguishes a default simulated reply from live output in %s mode',
+  async (mode) => {
+    const store = fixture.store;
+    if (!store || !fixture.turn) throw new Error('missing conversation');
+    const raw =
+      'Simulated response from Assistant. No model was called. This example demonstrates the conversation flow; connect a model for an answer to your request.';
+    fixture.turn = { ...fixture.turn, answer: raw };
+    const projection = store.getState().projection;
+    if (!projection) throw new Error('missing projection');
+    store.setState({ projection: { ...projection, mode } });
+    const container = await show();
+    expect(container.textContent).toContain(
+      mode === 'mock' ? 'Simulated reply. No model was called.' : raw,
+    );
+    expect(fixture.turn.answer).toBe(raw);
+  },
+);
+
 it.each(['run', 'artifact'])('does not use a different %s as the answer fallback', async (kind) => {
   if (!fixture.turn) throw new Error('fixture conversation missing');
   fixture.turn = {

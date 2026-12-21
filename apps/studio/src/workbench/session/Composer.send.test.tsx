@@ -2822,7 +2822,9 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
   await act(async () => thirdModel?.click());
   expect(thirdModel?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => (await pickerOption('Codex Fixture Model')).click());
-  expect(thirdModel?.getAttribute('aria-description')).toMatch(/ACP v1.*no Corral sandbox/is);
+  expect(thirdModel?.getAttribute('aria-description')).toMatch(
+    /no Corral sandbox.*outside the worktree/is,
+  );
   await act(async () => button('Start 3 runs')?.click());
   expect(compareLaunch.mock.calls[0]).toEqual([
     'session',

@@ -157,9 +157,6 @@ export function ProjectToolSettings({
                 }
               : {})}
           />
-          {kind === 'lsp' ? (
-            <p className="text-caption text-muted-foreground">{t('lspSetupHint')}</p>
-          ) : null}
           {list.length ? (
             <ul
               aria-label={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
@@ -256,6 +253,7 @@ export function ProjectToolSettings({
           ))}
           <label className="flex flex-col gap-1">
             {t('lspArgv')}
+            <span className="text-caption text-muted-foreground">{t('lspSetupHint')}</span>
             <Textarea
               rows={3}
               value={draft.argv}

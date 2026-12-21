@@ -22,6 +22,66 @@ async function post<T>(page: Page, path: string, body: unknown): Promise<T> {
   );
 }
 
+for (const changed of [false, true]) {
+  test(
+    changed
+      ? 'holds the first project request if the saved ACP model differs'
+      : 'sends the first project request once with the searched ACP model without native profiles',
+    async ({ page, corral }) => {
+      await corral.open('/');
+      const { agentId } = await post<{ agentId: string }>(page, '/external-agents', {
+        name: 'Project driver · High',
+        preset: 'custom',
+        command: [
+          process.execPath,
+          fileURLToPath(
+            new URL('../../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url),
+          ),
+        ],
+      });
+      await post(page, `/external-agents/${agentId}/discover-catalog`, {});
+      if (changed) {
+        await page.route('**/api/v1/sessions/*', (route) => {
+          if (route.request().method() !== 'PATCH') return route.continue();
+          const patch = route.request().postDataJSON();
+          patch.choice.externalAgent.config.model.value = 'default';
+          return route.continue({ postData: JSON.stringify(patch) });
+        });
+      } else {
+        await page.route('**/api/v1/model-profiles', (route) => route.fulfill({ json: [] }));
+      }
+      await page.goto(`${corral.server.url}/projects/default`);
+      const first = page.getByTestId('project-request');
+      const draft = '@say Project answer';
+      await first.getByRole('textbox', { name: 'First request' }).fill(draft);
+      const model = first.getByRole('button', { name: /^Model: / });
+      await model.click();
+      const search = page.getByRole('combobox', { name: 'Search models' });
+      await search.fill('hig');
+      await expect(page.getByRole('option')).toHaveCount(1);
+      await page.getByRole('option', { name: /^High, Project driver/ }).click();
+      await expect(model).toHaveAccessibleName('Model: High');
+      await search.press('Escape');
+      await first.getByRole('button', { name: 'Send', exact: true }).click();
+      const { coordinator } = corral.server;
+      if (changed) {
+        await expect(page.getByText(/Review the draft before sending/)).toBeVisible();
+        await expect(requestBox(page)).toHaveValue(draft);
+        expect(coordinator.listRuns()).toHaveLength(0);
+      } else {
+        await expect.poll(() => coordinator.listRuns().map((r) => r.status)).toEqual(['succeeded']);
+        const [run] = coordinator.listRuns();
+        expect(run && coordinator.getRunSnapshot(run.runId)?.main).toMatchObject({
+          externalAgentId: agentId,
+          externalAgentConfig: { model: { configId: 'model', value: 'high' } },
+        });
+        await expect(requestBox(page)).toHaveValue('');
+      }
+      expect(corral.errors).toEqual([]);
+    },
+  );
+}
+
 test('saves separate ACP model and effort choices for a participant and the secretary', async ({
   page,
   corral,
@@ -54,14 +114,11 @@ test('saves separate ACP model and effort choices for a participant and the secr
       .getByRole('option', { name: new RegExp(`^${name},`) })
       .click();
     await expect(field).toContainText(name);
-    await expect(field).toHaveAttribute('aria-expanded', 'false');
-    await field.click();
+    await expect(field).toHaveAttribute('aria-expanded', 'true');
     const picker = page.getByRole('dialog', { name: label, exact: true });
-    const effort = picker.getByRole('combobox', { name: 'Reasoning effort' });
+    const effort = picker.getByRole('radio', { name: level, exact: true });
     await effort.click();
-    await page.getByRole('option', { name: level, exact: true }).click();
-    await expect(effort).toContainText(level);
-    await expect(effort).toHaveAttribute('aria-expanded', 'false');
+    await expect(effort).toBeChecked();
     await expect(effort).toBeFocused();
     await picker.getByRole('combobox', { name: 'Search models' }).press('Escape');
     await expect(picker).toBeHidden();
@@ -110,18 +167,27 @@ test('ACP selection explains host access at narrow width and preserves the draft
   await expect(limits).toBeVisible();
   await model.press('Enter');
   const search = page.getByRole('combobox', { name: 'Search models' });
-  const reasoning = page.getByRole('combobox', { name: 'Reasoning effort' });
+  const reasoning = page.getByRole('radiogroup', { name: 'Reasoning effort' });
   await expect(reasoning).toBeVisible();
   await search.press('End');
   const panel = page.getByRole('dialog', { name: 'Model settings' });
-  const note = panel.getByText(/no Corral sandbox/i);
+  const note = panel.getByText(/may access files outside the worktree/i);
+  const scope = panel.getByRole('button', { name: 'Execution scope' });
+  await expect(scope).toHaveAttribute('aria-expanded', 'false');
   await expect(note).toBeInViewport({ ratio: 1 });
   expect(
     await note.evaluate(
       (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
     ),
   ).toBe(true);
-  await expect(note).toContainText('Not checked');
+  await expect(panel.getByRole('option', { name: /^Unprobed runner/ })).toContainText(
+    'Not checked',
+  );
+  await scope.focus();
+  await scope.press('Enter');
+  await expect(panel.getByText(/no Corral sandbox/i)).toBeInViewport();
+  await scope.press('Enter');
+  await search.focus();
   await search.press('Enter');
   await expect(model).toHaveAccessibleName('Model: Unprobed runner');
   await expect(model).toHaveAccessibleDescription(/no Corral sandbox/i);
@@ -170,22 +236,17 @@ test('keeps ACP reasoning independent for each comparison choice', async ({ page
   const field = dialog.getByRole('button', { name: /^Model 1:/ });
   await field.click();
   await page.getByRole('option', { name: /^Alpha,/ }).click();
-  await expect(field).toHaveAttribute('aria-expanded', 'false');
-  await field.click();
+  await expect(field).toHaveAttribute('aria-expanded', 'true');
   const selector = page.getByRole('dialog', { name: 'Model 1', exact: true });
-  const effort = selector.getByRole('combobox', { name: 'Reasoning effort' });
-  await expect(effort).toBeVisible();
+  const effort = selector.getByRole('radio', { name: 'high', exact: true });
   await effort.click();
-  await page.getByRole('option', { name: 'high', exact: true }).click();
-  await expect(effort).toContainText('high');
+  await expect(effort).toBeChecked();
   await expect(effort).toBeFocused();
   await selector.getByRole('combobox', { name: 'Search models' }).press('Escape');
   await expect(selector).toBeHidden();
   await dialog.getByRole('button', { name: /^Model 2:/ }).click();
   const second = page.getByRole('dialog', { name: 'Model 2', exact: true });
-  await expect(second.getByRole('combobox', { name: 'Reasoning effort' })).not.toContainText(
-    'high',
-  );
+  await expect(second.getByRole('radio', { name: /^high$/i, checked: true })).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 
@@ -216,8 +277,9 @@ test('an unchecked connection stays unchecked from Settings to the conversation 
   const picker = page.getByRole('dialog', { name: 'Model settings' });
   const runner = picker.getByRole('option', { name: /^Offline runner/ });
   await runner.hover();
-  const warning = picker.getByText(/no Corral sandbox/i);
-  await expect(warning).toContainText('Not checked');
+  const warning = picker.getByText(/may access files outside the worktree/i);
+  await expect(warning).toBeVisible();
+  await expect(runner).toContainText('Not checked');
   await runner.click();
   await expect(model).toHaveAccessibleName('Model: Offline runner');
   await expect(model).toHaveAccessibleDescription(/no Corral sandbox/i);

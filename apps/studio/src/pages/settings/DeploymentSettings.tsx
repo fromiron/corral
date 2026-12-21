@@ -197,13 +197,17 @@ export function DeploymentSettings({
               {t(key)}
               <Textarea
                 rows={3}
+                placeholder={key === 'argv' ? 'deploy\n--preview' : 'status\n--json'}
                 value={draft[key]}
                 onChange={(event) => setDraft((draft) => ({ ...draft, [key]: event.target.value }))}
               />
             </label>
           ))}
           <p className="text-caption text-muted-foreground">{t('argvHint')}</p>
-          <p className="text-caption text-muted-foreground">{t('readbackHint')}</p>
+          <details className="text-caption text-muted-foreground">
+            <summary className="cursor-pointer text-foreground">{t('readbackFormat')}</summary>
+            <p>{t('readbackHint')}</p>
+          </details>
           <label className="flex flex-col gap-1">
             {t('timeout')}
             <Input

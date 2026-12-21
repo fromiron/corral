@@ -1,5 +1,5 @@
 import type { ModelChoice, PermissionMode, TextAttachment } from '@corral/contracts';
-import { textAttachmentKey } from '@corral/contracts';
+import { canonicalJson, textAttachmentKey } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import type { RegisteredRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
@@ -110,10 +110,9 @@ export interface RequestScope {
 function key(scope: RequestScope) {
   const { model, profile, folder, permission, text, attachments } = scope;
   return JSON.stringify([
-    model.modelProfile,
-    model.reasoning,
-    profile?.provider,
-    profile?.modelId,
+    model.externalAgent
+      ? canonicalJson(model.externalAgent)
+      : [model.modelProfile, model.reasoning, profile?.provider, profile?.modelId],
     folder.bindingId,
     folder.git,
     folder.missing,

@@ -34,14 +34,9 @@ test('independent choices preserve effort and block conflicting saves or unsuppo
   const chip = page.getByRole('button', { name: /^Model(: .+)?$/ });
   const settings = page.getByRole('dialog', { name: 'Model settings', exact: true });
   await chip.click({ timeout: 3000 });
-  const policy = settings.getByRole('combobox', { name: 'Reasoning effort' });
-  await policy.click();
-  await page.getByRole('option', { name: 'Low', exact: true }).click();
-  await expect(policy).toHaveAttribute('aria-expanded', 'false');
-  await expect(settings.getByRole('tab', { name: 'Low', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  const low = settings.getByRole('radio', { name: 'Low', exact: true });
+  await low.click();
+  await expect(low).toBeChecked();
   await expect(chip).toHaveAttribute('aria-description', /Low/);
   await expect(settings).toBeVisible();
   await page.keyboard.press('Escape');
@@ -109,11 +104,8 @@ test('independent choices preserve effort and block conflicting saves or unsuppo
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
   await chip.press('Enter');
-  await expect(settings.getByRole('tablist', { name: 'Effort' })).toBeVisible();
-  await expect(settings.getByRole('tab', { name: 'Low', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(low).toBeInViewport();
+  await expect(low).toBeChecked();
   await page.keyboard.press('Escape');
   await expect(chip).toBeFocused();
 });

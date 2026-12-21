@@ -1,5 +1,5 @@
 import type { ModelChoice } from '@corral/contracts';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -52,16 +52,16 @@ function show(
 
 describe('composer model picker', () => {
   it('shows actual model and reasoning choices together without unsupported demo controls', async () => {
-    const user = userEvent.setup();
     show();
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('listbox', { name: 'Model' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('combobox', { name: 'Reasoning effort' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('tablist', { name: 'Effort' })).toBeInTheDocument();
-    expect(within(dialog).queryByRole('radiogroup')).toBeNull();
-    await user.click(within(dialog).getByRole('combobox', { name: 'Reasoning effort' }));
+    const efforts = within(dialog).getByRole('radiogroup', { name: 'Reasoning effort' });
+    await waitFor(() =>
+      expect(within(efforts).getByRole('radio', { name: 'High', checked: true })).toBeVisible(),
+    );
     for (const name of ['Provider default', 'Extra high'])
-      expect(await screen.findByRole('option', { name })).toBeInTheDocument();
+      expect(within(efforts).getByRole('radio', { name })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Model:/ })).toHaveTextContent('High');
     expect(within(dialog).queryByText('Speed')).toBeNull();
     expect(within(dialog).queryByText('Quality')).toBeNull();
     expect(within(dialog).queryByText('Cost')).toBeNull();
@@ -88,8 +88,8 @@ describe('composer model picker', () => {
     const missing = screen.getByRole('option', { name: /removed-profile/ });
     expect(missing).toHaveAttribute('aria-selected', 'true');
     expect(missing).toHaveAttribute('aria-disabled', 'true');
-    const effort = screen.getByRole('tab', { name: 'Maximum · Unsupported' });
-    expect(effort).toHaveAttribute('aria-selected', 'true');
+    const effort = screen.getByRole('radio', { name: 'Maximum · Unsupported' });
+    expect(effort).toHaveAttribute('aria-checked', 'true');
     expect(effort).toHaveAttribute('aria-disabled', 'true');
   });
 
@@ -99,24 +99,23 @@ describe('composer model picker', () => {
       { disabled: true },
     );
     fireEvent.click(screen.getByRole('option', { name: /Provider A · Model A/ }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Low' }));
-    expect(screen.getByRole('combobox', { name: 'Reasoning effort' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Low' }));
+    expect(screen.getByRole('radio', { name: 'Low' })).toHaveAttribute('aria-disabled', 'true');
     expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Model: Provider B · Model B' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Model: Provider B · Model B Low' })).toBeDisabled();
   });
 
   it('keeps an unsupported provider default selected but only accepts supported replacements', async () => {
     const user = userEvent.setup();
     const { onChange } = show({ modelProfile: 'model-b', reasoning: { mode: 'provider_default' } });
     expect(screen.queryByRole('tablist')).toBeNull();
-    await user.click(screen.getByRole('combobox', { name: 'Reasoning effort' }));
-    const providerDefault = await screen.findByRole('option', { name: 'Provider default' });
-    expect(providerDefault).toHaveAttribute('aria-selected', 'true');
+    const providerDefault = await screen.findByRole('radio', { name: 'Provider default' });
+    expect(providerDefault).toHaveAttribute('aria-checked', 'true');
     expect(providerDefault).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.queryByRole('option', { name: 'Chosen per request' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Chosen per request' })).toBeNull();
     fireEvent.click(providerDefault);
     expect(onChange).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('option', { name: 'Low' }));
+    await user.click(screen.getByRole('radio', { name: 'Low' }));
     expect(onChange).toHaveBeenCalledWith({
       modelProfile: 'model-b',
       reasoning: { mode: 'fixed', level: 'low' },
@@ -126,15 +125,30 @@ describe('composer model picker', () => {
   it('offers one OpenAI default and the supported levels for the selected model', async () => {
     const user = userEvent.setup();
     const { onChange } = show();
-    const policy = screen.getByRole('combobox', { name: 'Reasoning effort' });
-    await user.click(policy);
-    expect(screen.queryByRole('option', { name: 'Not specified' })).toBeNull();
-    expect(screen.queryByRole('option', { name: 'Chosen per request' })).toBeNull();
-    await user.click(await screen.findByRole('option', { name: 'Provider default' }));
+    expect(screen.queryByRole('radio', { name: 'Not specified' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Chosen per request' })).toBeNull();
+    await user.click(await screen.findByRole('radio', { name: 'Provider default' }));
     expect(onChange).toHaveBeenLastCalledWith({
       modelProfile: 'model-a',
       reasoning: { mode: 'provider_default' },
     });
+  });
+
+  it('filters without changing the model and recalls a favorite after reopening', async () => {
+    const user = userEvent.setup();
+    const first = show();
+    await user.click(screen.getByRole('button', { name: /Favorite.*Model A/ }));
+    await user.click(screen.getByRole('button', { name: 'Favorites' }));
+    expect(screen.queryByRole('option', { name: /Model B/ })).toBeNull();
+    expect(first.onChange).not.toHaveBeenCalled();
+    first.unmount();
+    const { onChange } = show({ modelProfile: 'model-b' });
+    const search = screen.getByRole('combobox', { name: 'Search models' });
+    await user.click(screen.getByRole('button', { name: 'openai' }));
+    expect(screen.queryByRole('option', { name: /Model B/ })).toBeNull();
+    expect(screen.getByRole('option', { name: /Model A/ })).toBeVisible();
+    fireEvent.keyDown(search, { key: '1', ctrlKey: true });
+    expect(onChange).toHaveBeenCalledWith({ modelProfile: 'model-a' });
   });
 
   it('omits reasoning controls for a context that does not use them', () => {
@@ -144,7 +158,7 @@ describe('composer model picker', () => {
     expect(screen.getAllByRole('combobox').map((box) => box.getAttribute('aria-label'))).toEqual([
       'Search models',
     ]);
-    expect(screen.queryByRole('combobox', { name: 'Reasoning effort' })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Reasoning effort' })).toBeNull();
     expect(screen.queryByRole('tablist')).toBeNull();
   });
 });

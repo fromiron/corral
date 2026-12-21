@@ -99,7 +99,9 @@ export function useAgentReasoning(
     ariaLabel: tq('label'),
     value,
     options,
-    ...(supported ? { effort: { label: tc('modelPicker.effort'), value, options: levels } } : {}),
+    ...(selected
+      ? { effort: levels.find((item) => item.value === value)?.label ?? selected.value }
+      : {}),
     onValueChange: (next) => {
       if (next && (!option || !levels.some((item) => item.value === next))) return;
       onChange({
@@ -166,18 +168,16 @@ export function useObservedWords() {
 export function useExternalModelOptions(agents: readonly ExternalAgentView[], meeting = false) {
   const t = useTranslations('ExternalAgents');
   const words = useObservedWords();
-  const boundary = [t('hostPolicy'), t('scope')].join(' ');
+  const boundary = [t('hostPolicy'), t('scope'), t('toolPolicy')].join(' ');
   const agentDetails = (agent?: ExternalAgentView) => {
     const observed = agent && words(agent);
     return {
-      runnable: observed?.runnable,
+      runnable: [observed?.runnable, agent?.observed.auth === 'required' && observed?.auth]
+        .filter(Boolean)
+        .join(' · '),
       tag: {
         triggerTag: 'ACP',
-        notice: [
-          agent && observed ? [agent.name, observed.status].join(' · ') : t('unavailable'),
-          meeting && t('meetingReadOnly'),
-          boundary,
-        ]
+        notice: [!agent && t('unavailable'), meeting && t('meetingReadOnly'), boundary]
           .filter(Boolean)
           .join('\n'),
       },
@@ -186,8 +186,17 @@ export function useExternalModelOptions(agents: readonly ExternalAgentView[], me
   const options = agents.flatMap<{ option: ModelOption; choice: ExternalAgentChoice }>((agent) => {
     if (registryForMissingPreset(agent, agents)) return [];
     const { models, modelConfigId } = agent.observed.catalog;
+    const separator = ' · ';
+    const split = agent.name.lastIndexOf(separator);
+    const searchName =
+      split > 0 && models.some((model) => model.name === agent.name.slice(split + separator.length))
+        ? agent.name.slice(0, split)
+        : agent.name;
     const logo = agentMark(agent);
-    const mark = logo ? { mark: logo } : { markText: agent.name };
+    const mark = {
+      source: { id: `acp:${agent.agentId}`, label: agent.name },
+      ...(logo ? { mark: logo } : { markText: agent.name }),
+    };
     const { tag, runnable } = agentDetails(agent);
     return [
       ...(models.length
@@ -218,7 +227,8 @@ export function useExternalModelOptions(agents: readonly ExternalAgentView[], me
             id: externalModelOptionId(agent.agentId, model.modelId),
             name: model.name,
             description: [agent.name, noReadOnly ? t('noReadOnly') : runnable].join(' · '),
-            keywords: `${agent.name} ${model.modelId}`,
+            ...(!noReadOnly ? { groupDetail: [agent.name, runnable].join(' · ') } : {}),
+            keywords: `${searchName} ${model.modelId}`,
             group: model.userConfigured ? t('customModelGroup') : t('reportedGroup'),
           },
           choice: {

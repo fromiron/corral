@@ -93,7 +93,7 @@ export function ProjectMaterialPicker({
         variant="chip"
         disabled={disabled || busy || value.length >= TEXT_ATTACHMENT_MAX_COUNT}
         value={null}
-        placeholder={t('attachPlaceholder')}
+        placeholder={t('choose')}
         options={
           materials.length
             ? materials.map((item) => ({
