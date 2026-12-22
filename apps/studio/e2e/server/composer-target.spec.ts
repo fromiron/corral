@@ -106,7 +106,7 @@ test('file and line references remain independent and Escape clears only an empt
     await expect(box).toHaveValue(/@README\.md:L1-L3/);
     await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
     await page.reload();
-    const koreanBox = page.getByRole('combobox', { name: '요청', exact: true });
+    const koreanBox = page.getByRole('textbox', { name: '요청', exact: true });
     const koreanRange = page.getByRole('button', {
       name: 'README.md:L1-L3 참조 빼기',
       exact: true,

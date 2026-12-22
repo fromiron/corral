@@ -150,7 +150,7 @@
     "apps/studio/src/workbench/SettingsDialog.tsx": 1,
     "apps/studio/src/workbench/SettingsLifecycle.tsx": 3,
     "apps/studio/src/workbench/SettingsNavigation.tsx": 1,
-    "apps/studio/src/workbench/Sidebar.tsx": 8,
+    "apps/studio/src/workbench/Sidebar.tsx": 7,
     "apps/studio/src/workbench/TerminalWriterNotice.tsx": 1,
     "apps/studio/src/workbench/TextAttachments.tsx": 1,
     "apps/studio/src/workbench/TopbarSlot.tsx": 2,

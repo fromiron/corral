@@ -124,6 +124,20 @@
   [data-settings-guard] {
     outline: 1px solid CanvasText;
   }
+
+  [data-slot="composer-card"],
+  [data-slot="composer-host"]:not([data-slot="composer-card"] *) {
+    border: 1px solid FieldText;
+
+    &:has(textarea:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+
+    &[data-dropping] {
+      border-style: dashed;
+    }
+  }
 }
 .mobile-sidebar-dialog {
   position: fixed;
@@ -303,9 +317,10 @@
 }
 /*
  * The bar is fitted to its own width (workbench/topbarTier.ts). In its last tiers it wraps: the
- * menu, path and search keep the first row; the page's actions take the second.
+ * menu and search keep the first row, and the page's actions take the last.
  */
 .app-topbar[data-topbar-rows="2"] {
+  container: topbar / inline-size;
   flex-wrap: wrap;
   height: auto;
   min-height: var(--workspace-topbar-height);
@@ -323,6 +338,18 @@
 .app-topbar[data-topbar-rows="2"] > .app-topbar-actions {
   order: 2;
   margin-left: auto;
+}
+@container topbar (width < 18rem) {
+  .app-topbar > .app-sidebar-trigger {
+    margin-right: auto;
+  }
+  .app-topbar[data-topbar-rows="2"] > nav {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .app-topbar[data-topbar-rows="2"]::after {
+    display: none;
+  }
 }
 /* Past the last tier nothing more can fold: the actions wrap instead of leaving the bar. */
 .app-topbar[data-topbar-tier="two-rows"] > .app-topbar-actions {

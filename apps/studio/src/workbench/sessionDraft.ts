@@ -361,6 +361,11 @@ export function trackDraftSelection(
   };
 }
 
+export function composerDraftStamp(sessionId: string, revision: number) {
+  const current = revisions.get(sessionId);
+  return current?.revision === revision ? (current.stored ?? null) : null;
+}
+
 export function composerDraftRevision(sessionId: string) {
   return (
     revisions.get(sessionId)?.revision ??

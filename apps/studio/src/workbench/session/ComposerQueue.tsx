@@ -26,7 +26,7 @@ export interface SessionQueue {
     description?: string | undefined;
   };
   busy: boolean;
-  onStart: (entry: SessionEntry) => void;
+  onStart: ((entry: SessionEntry) => void) | undefined;
   onEdit: (entry: SessionEntry) => void;
   onRemove: (entry: SessionEntry) => void;
 }
@@ -80,7 +80,7 @@ export function ComposerQueue({
           },
         ]
       : queue.queued.map((entry) => {
-          const { promotion } = queue;
+          const { promotion, onStart } = queue;
           const send = queue.running
             ? promotion?.available(entry)
               ? {
@@ -89,7 +89,9 @@ export function ComposerQueue({
                   run: () => void promotion.send(entry),
                 }
               : null
-            : { label: t('startNow'), run: () => queue.onStart(entry) };
+            : onStart
+              ? { label: t('startNow'), run: () => onStart(entry) }
+              : null;
           return {
             id: entry.entryId,
             message: entry,

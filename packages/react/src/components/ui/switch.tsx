@@ -1,7 +1,7 @@
 'use client';
 
 import { Switch as SwitchPrimitive } from '@base-ui/react/switch';
-import { animate, motion, type Transition, useMotionValue } from 'motion/react';
+import { motion, type Transition, useMotionValue } from 'motion/react';
 import {
   forwardRef,
   type HTMLAttributes,
@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { usePositionTransition } from '../../hooks/use-position-transition.ts';
 import { focusRing } from '../../lib/focus.ts';
 import { omit } from '../../lib/omit.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
@@ -75,6 +76,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
     ref,
   ) => {
     const labelId = useId();
+    const { move, transition } = usePositionTransition(thumbTransition ?? spring.moderate);
     const hasMounted = useRef(false);
     const [hovered, setHovered] = useState(false);
     const [pressed, setPressed] = useState(false);
@@ -120,9 +122,9 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
       if (!hasMounted.current) {
         motionX.set(thumbX);
       } else {
-        animate(motionX, thumbX, thumbTransition ?? spring.moderate);
+        move(motionX, thumbX);
       }
-    }, [thumbX, motionX, thumbTransition]);
+    }, [thumbX, motionX, move]);
 
     // ─── Pointer handlers ────────────────────────────────────────────────────
 
@@ -188,7 +190,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           onToggle();
         } else {
           const snapTarget = checked ? THUMB_OFFSET + thumbTravel : THUMB_OFFSET;
-          animate(motionX, snapTarget, thumbTransition ?? spring.moderate);
+          move(motionX, snapTarget);
         }
 
         requestAnimationFrame(() => {
@@ -197,7 +199,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
       }
 
       pointerStart.current = null;
-    }, [checked, onToggle, motionX, thumbTransition, m, thumbTravel]);
+    }, [checked, onToggle, motionX, move, m, thumbTravel]);
 
     const handlePointerCancel = useCallback(() => {
       if (!pointerStart.current) return;
@@ -207,11 +209,11 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
         dragging.current = false;
         // Gesture cancelled by the system: snap back without toggling
         const snapTarget = checked ? THUMB_OFFSET + thumbTravel : THUMB_OFFSET;
-        animate(motionX, snapTarget, thumbTransition ?? spring.moderate);
+        move(motionX, snapTarget);
       }
 
       pointerStart.current = null;
-    }, [checked, motionX, thumbTransition, thumbTravel]);
+    }, [checked, motionX, move, thumbTravel]);
 
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: The row extends the hit target; the Base UI switch owns semantics and keyboard interaction.
@@ -255,6 +257,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           tabIndex={0}
           className={cn(
             'relative shrink-0 rounded-full cursor-pointer',
+            'forced-colors:before:absolute forced-colors:before:inset-0 forced-colors:before:rounded-full forced-colors:before:border forced-colors:before:border-[ButtonText]',
             'transition-colors duration-80',
             focusRing,
           )}
@@ -293,7 +296,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
                 <motion.span
                   {...rest}
                   // Placed only by the x/y transforms.
-                  className="absolute top-0 left-0 block rounded-full bg-white shadow-sm"
+                  className="absolute top-0 left-0 block rounded-full bg-white shadow-sm forced-colors:bg-[ButtonText]"
                   initial={false}
                   style={{
                     ...(baseStyle as React.CSSProperties | undefined),
@@ -306,9 +309,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
                   }}
                   // No animation on the first render; afterwards shape changes
                   // share x's spring.
-                  transition={
-                    hasMounted.current ? (thumbTransition ?? spring.moderate) : { duration: 0 }
-                  }
+                  transition={hasMounted.current ? transition : { duration: 0 }}
                 />
               );
             }}

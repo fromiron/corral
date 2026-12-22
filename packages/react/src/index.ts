@@ -13,7 +13,7 @@ export {
   useExecutionLabel,
 } from './run/advisor.ts';
 export { buildRunAgentGraph, consultationFor, type RunAgentGraphNode } from './run/agent-graph.ts';
-export { observedAgentModels } from './run/agent-models.ts';
+export { observedAgentModels, useModelDisplayName } from './run/agent-models.ts';
 export {
   stopAsks,
   useCancelConfirmation,

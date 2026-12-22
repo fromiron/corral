@@ -6,6 +6,7 @@ import {
   type RunTrace,
   type TraceCall,
   useAgentName,
+  useModelDisplayName,
   useRunDisplayPast,
 } from '@corral/react';
 import {
@@ -55,6 +56,7 @@ export function TraceStepLedger({
   const callState = useTraceCallState();
   const nameCall = useTraceCallName();
   const nameOf = useAgentName(snapshot);
+  const modelName = useModelDisplayName();
   const ink = traceColors(projection.executionOrder);
   const heading = useId();
   const past = useRunDisplayPast();
@@ -100,7 +102,7 @@ export function TraceStepLedger({
           const execution = projection.executions[step.executionId];
           const name = nameOf(step.purpose, execution?.name);
           const advice = consultations.get(step.executionId);
-          const models = observedAgentModels(projection, [step.executionId]).map(
+          const models = observedAgentModels(projection, [step.executionId], modelName).map(
             (model) => model.name,
           );
           const elapsed = span((step.finished ? step.endMs : horizon) - step.startMs);

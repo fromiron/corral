@@ -44,9 +44,16 @@ it('closes reference suggestions when focus leaves the request for a reference c
       input.current?.dispatchEvent(new KeyboardEvent('keyup', { key: 'd', bubbles: true }));
     });
     await act(async () => vi.advanceTimersByTimeAsync(80));
-    expect(input.current?.getAttribute('aria-expanded')).toBe('true');
+    expect(input.current?.getAttribute('role')).toBeNull();
+    expect(input.current?.hasAttribute('aria-expanded')).toBe(false);
+    expect(input.current?.getAttribute('aria-autocomplete')).toBe('list');
+    expect(input.current?.getAttribute('aria-haspopup')).toBe('listbox');
+    const list = document.getElementById(input.current?.getAttribute('aria-controls') ?? '');
+    expect(list?.getAttribute('role')).toBe('listbox');
+    expect(input.current?.hasAttribute('aria-activedescendant')).toBe(false);
     await act(async () => container.querySelector('button')?.focus());
-    expect(input.current?.getAttribute('aria-expanded')).toBe('false');
+    expect(input.current?.hasAttribute('aria-controls')).toBe(false);
+    expect(input.current?.hasAttribute('aria-activedescendant')).toBe(false);
     expect(document.querySelector('[role="listbox"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -420,8 +427,16 @@ it('keeps a new text selection made immediately after accepting a suggestion', a
 it('picking a command that takes a value leaves its name and a space, and runs nothing yet', async () => {
   const view = await withCommands('enter', '/autoc');
   try {
-    expect(view.input.current?.getAttribute('aria-expanded')).toBe('true');
+    const list = document.getElementById(view.input.current?.getAttribute('aria-controls') ?? '');
+    const option = document.getElementById(
+      view.input.current?.getAttribute('aria-activedescendant') ?? '',
+    );
+    expect(list?.getAttribute('role')).toBe('listbox');
+    expect(option?.getAttribute('aria-selected')).toBe('true');
+    expect(list?.contains(option)).toBe(true);
     await view.press();
+    expect(view.input.current?.hasAttribute('aria-controls')).toBe(false);
+    expect(view.input.current?.hasAttribute('aria-activedescendant')).toBe(false);
     expect(view.text()).toBe('/autocompaction ');
     expect(view.takes).not.toHaveBeenCalled();
     expect(view.onSend).not.toHaveBeenCalled();
@@ -441,7 +456,13 @@ it.each([
   async (sendKey, modifiers) => {
     const view = await withCommands(sendKey, '/autocompaction');
     try {
-      expect(view.input.current?.getAttribute('aria-expanded')).toBe('true');
+      const list = document.getElementById(view.input.current?.getAttribute('aria-controls') ?? '');
+      const option = document.getElementById(
+        view.input.current?.getAttribute('aria-activedescendant') ?? '',
+      );
+      expect(list?.getAttribute('role')).toBe('listbox');
+      expect(option?.getAttribute('aria-selected')).toBe('true');
+      expect(list?.contains(option)).toBe(true);
       await view.press(modifiers);
       expect(view.onSend).toHaveBeenCalledWith('send');
       expect(view.text()).toBe('/autocompaction');

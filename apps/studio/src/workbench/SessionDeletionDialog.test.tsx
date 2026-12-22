@@ -32,6 +32,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
   fixture.forgotten = [];
 });
 
@@ -231,6 +232,11 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   fixture.documents = {};
   fixture.recoveries = [];
   localStorage.setItem('corral:session-draft:session', 'gone');
+  const uncertain = (workspace: string, mode: string) =>
+    `corral:submission:v1:${JSON.stringify(['server', workspace, 'project', 'session', mode])}`;
+  sessionStorage.setItem(uncertain('host', 'live'), 'unconfirmed');
+  sessionStorage.setItem(uncertain('host', 'mock'), 'unconfirmed');
+  sessionStorage.setItem(uncertain('other', 'live'), 'stay');
   localStorage.setItem(dockMemoryKey('session'), 'open');
   localStorage.setItem('corral:meeting-handoff:session:decision_1', '{}');
   localStorage.setItem('corral:meeting-records:v1:session', '1');
@@ -253,6 +259,9 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   expect(localStorage.getItem('corral:meeting-deferred:v1:session')).toBeNull();
   expect(localStorage.getItem('corral:meeting-deferred:v1:other')).toBe('["g1"]');
   expect(localStorage.getItem('corral:session-draft:other')).toBe('stay');
+  expect(sessionStorage.getItem(uncertain('host', 'live'))).toBeNull();
+  expect(sessionStorage.getItem(uncertain('host', 'mock'))).toBeNull();
+  expect(sessionStorage.getItem(uncertain('other', 'live'))).toBe('stay');
 });
 
 it('warns that applied source folder changes and their restore points go with the session', async () => {

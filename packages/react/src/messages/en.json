@@ -1761,6 +1761,10 @@
     "refreshFailed": "Could not refresh this conversation. Reopen it in a moment.",
     "checkingCancellation": "Checking cancellation…",
     "checkCancellation": "Check cancellation",
+    "checkRequest": "Check request",
+    "requestUnknown": "We couldn’t confirm receipt. We’ll resend the original request only if it’s missing and your draft hasn’t changed.",
+    "requestConfirmed": "Request confirmed.",
+    "recoveryUnavailable": "Keep this tab open until you confirm the result. Reloading will lose the recovery details.",
     "queueCancelUnknown": "Cancellation hasn’t been confirmed. The queued request may still start.",
     "queueCancelRejected": "Could not cancel this queued request. Your draft is still here. Check the queue for its current status.",
     "queueCancelled": "Queued request cancelled. Your draft is still here.",
@@ -2234,6 +2238,7 @@
     "sidebar": "Projects and conversations",
     "collapseSidebar": "Hide the sidebar",
     "expandSidebar": "Show the sidebar",
+    "skipToMain": "Skip to main content",
     "resizeSidebar": "Sidebar width",
     "sessions": "Conversations",
     "needsYou": "Needs you ({count})",
@@ -2462,6 +2467,8 @@
       "policyDefault": "Default",
       "demo": "Simulation",
       "demoEmpty": "The demo runs without a live model.",
+      "simulationEmpty": "No live model is called in simulation.",
+      "simulationVariant": "Simulation {variant}",
       "search": "Search models",
       "noMatch": "No model matches “{query}”.",
       "profiles": "Profiles",
@@ -6733,7 +6740,7 @@
     },
     "paddock": {
       "name": "Worktree",
-      "meaning": "A separate Git worktree for this conversation, so runs never touch the project source folder."
+      "meaning": "A separate Git worktree for this conversation that does not restrict access to the original project folder."
     },
     "outrider": {
       "name": "Advisor",

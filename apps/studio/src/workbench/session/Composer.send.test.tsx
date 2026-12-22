@@ -32,6 +32,8 @@ import { editRequest } from '../RefusalHelp.tsx';
 import { readComposerDraft, writeComposerDraft } from '../sessionDraft.ts';
 import type { FolderState } from '../WorkFolderNotice.tsx';
 import { Composer } from './Composer.tsx';
+import { submissionRecovery } from './composer/recovery.ts';
+import { forgetSubmissions } from './composer/useSubmission.ts';
 
 // features/composer-flow.md "전송", "합류 대상", "대기 요청과 넘겨받기": what the composer sends
 // while a run goes, where it goes, and that the server, not the page, starts queued requests.
@@ -86,7 +88,9 @@ afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   setCommands('composer', null);
   fixture.profiles = null;
+  forgetSubmissions(baseSession, 'host');
   window.localStorage.clear();
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -1392,7 +1396,7 @@ describe('one request at a time', () => {
 describe('the composer', () => {
   async function retryLostSend(container: HTMLElement) {
     const retry = [...container.querySelectorAll('button')].find(
-      (node) => node.textContent === messages.Refusal.retry,
+      (node) => node.textContent === messages.Sessions.checkRequest,
     );
     expect(retry).toBeDefined();
     await act(async () => retry?.click());
@@ -1468,42 +1472,152 @@ describe('the composer', () => {
     expect(lastEntry(f.repository)).toMatchObject({ text: 'Keep this draft' });
   });
 
-  it('checks only the original withdrawal after losing the cancel response', async () => {
-    const f = await mount();
-    const saved = Promise.withResolvers<Awaited<ReturnType<typeof f.repository.addSessionEntry>>>();
-    f.repository.addSessionEntry.mockReturnValueOnce(saved.promise);
-    const confirmed = Promise.withResolvers<void>();
-    const cancelStart = vi
-      .fn(async () => {
-        await confirmed.promise;
-        return { queue: 'withdrawn', start: null, cancellation: null };
-      })
-      .mockRejectedValueOnce(new Error('connection reset'));
-    Object.assign(fixture.services.transport as object, { cancelStart });
+  it('checks the original receipt on Enter after editing, keeping the new message separate', async () => {
+    const f = await mount({ active: null });
+    f.startRun.mockRejectedValueOnce(new Error('connection reset'));
     await f.type('Review the diff');
-    await f.press({ altKey: true });
-    const cancel = f.container.querySelector<HTMLButtonElement>(
-      '[data-slot="composer-run-header"]',
-    );
-    expect(cancel?.disabled).toBe(false);
-    await act(async () => cancel?.click());
-    await act(async () => saved.resolve({ ok: true, session: baseSession }));
-    const check = [...f.container.querySelectorAll('button')].find(
-      (node) => node.textContent === 'Check cancellation',
-    );
-    expect(check).toBeDefined();
-    await act(async () => check?.click());
-    expect(f.container.textContent).toContain(messages.Sessions.checkingCancellation);
     await f.press();
-    await act(async () => confirmed.resolve());
-    expect(f.container.textContent).not.toContain(messages.Sessions.checkingCancellation);
-    expect(cancelStart).toHaveBeenCalledTimes(2);
-    expect(cancelStart.mock.calls[1]).toEqual(cancelStart.mock.calls[0]);
-    expect(f.repository.addSessionEntry).toHaveBeenCalledTimes(1);
-    expect(f.startRun).not.toHaveBeenCalled();
-    expect(f.box().value).toBe('Review the diff');
-    expect(f.container.textContent).toContain('Queued request cancelled');
+    const original = f.startRun.mock.calls[0]?.[0] as { commandId: string };
+    expect(original).toMatchObject({ commandId: expect.any(String) });
+    const getStartReceipt = vi.fn(async (commandId: string) => ({
+      runId: running.runId,
+      sessionId: baseSession.sessionId,
+      receipt: { commandId, status: 'accepted' },
+    }));
+    Object.assign(fixture.services.transport as object, { getStartReceipt });
+    await f.render(running);
+    await f.type('More context');
+    await f.press();
+    expect(getStartReceipt.mock.calls[0]?.[0]).toBe(original.commandId);
+    expect(lastEntry(f.repository)).toMatchObject({
+      commandId: original.commandId,
+      state: 'started',
+      text: 'Review the diff',
+      runId: running.runId,
+    });
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('More context');
+    await f.press();
+    expect(steerPayload(f.sendCommand)).toMatchObject({ text: 'More context' });
   });
+
+  it('restores an unknown start only for the original workspace, project, conversation and mode', async () => {
+    const f = await mount({ active: null });
+    f.startRun.mockRejectedValueOnce(new Error('offline'));
+    await f.type('Restore this request');
+    await f.press();
+    const server = { mode: 'server', live: true, workspaceId: 'host' } as const;
+    const recovery = submissionRecovery(baseSession, server);
+    expect(recovery.read()?.request).toEqual(f.startRun.mock.calls[0]?.[0]);
+    expect(submissionRecovery(baseSession, { ...server, workspaceId: 'peer' }).read()).toBeNull();
+    expect(submissionRecovery(baseSession, { ...server, live: false }).read()).toBeNull();
+    expect(submissionRecovery({ ...baseSession, projectId: 'other' }, server).read()).toBeNull();
+    expect(submissionRecovery({ ...baseSession, sessionId: 'other' }, server).read()).toBeNull();
+    await retryLostSend(f.container);
+    expect(f.box().value).toBe('');
+    expect(recovery.read()).toBeNull();
+  });
+
+  it('offers Start now for a queued item only after the previous send is resolved', async () => {
+    const f = await mount({ active: null, queued: [saved] });
+    const start = () =>
+      [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.getAttribute('aria-label') === messages.Sessions.startNow,
+      );
+    expect(start()).toBeDefined();
+    f.startRun.mockRejectedValueOnce(new Error('offline'));
+    await f.type('Check the release');
+    await f.press();
+    expect(start()).toBeUndefined();
+    await f.type('Changed draft');
+    await retryLostSend(f.container);
+    expect(start()?.disabled).toBe(false);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.box().value).toBe('Changed draft');
+  });
+
+  it('does not resend when the draft changes during a missing receipt lookup', async () => {
+    const f = await mount({ active: null });
+    f.startRun.mockRejectedValueOnce(new Error('offline'));
+    await f.type('Original request');
+    await f.press();
+    const lookup = Promise.withResolvers<null>();
+    const getStartReceipt = vi.fn(() => lookup.promise);
+    Object.assign(fixture.services.transport as object, { getStartReceipt });
+    await retryLostSend(f.container);
+    expect(getStartReceipt).toHaveBeenCalledOnce();
+    await f.type('My new draft');
+    await act(async () => lookup.resolve(null));
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('My new draft');
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ text: 'My new draft' });
+  });
+
+  it.each([false, true])(
+    'checks only the original withdrawal after losing the cancel response (storage full: %s)',
+    async (full) => {
+      const f = await mount();
+      const saved =
+        Promise.withResolvers<Awaited<ReturnType<typeof f.repository.addSessionEntry>>>();
+      f.repository.addSessionEntry.mockReturnValueOnce(saved.promise);
+      const confirmed = Promise.withResolvers<void>();
+      const cancelStart = vi
+        .fn(async (_command: unknown) => {
+          await confirmed.promise;
+          return { queue: 'withdrawn', start: null, cancellation: null };
+        })
+        .mockRejectedValueOnce(new Error('connection reset'));
+      Object.assign(fixture.services.transport as object, { cancelStart });
+      await f.type('Review the diff');
+      await f.press({ altKey: true });
+      const cancel = f.container.querySelector<HTMLButtonElement>(
+        '[data-slot="composer-run-header"]',
+      );
+      expect(cancel?.disabled).toBe(false);
+      const recovery = submissionRecovery(baseSession, {
+        mode: 'server',
+        live: true,
+        workspaceId: 'host',
+      });
+      expect(recovery.read()?.retry?.input.intent).toBe('queue');
+      const save = vi.spyOn(Storage.prototype, 'setItem');
+      if (full)
+        save.mockImplementationOnce(() => {
+          throw new DOMException('Storage full', 'QuotaExceededError');
+        });
+      try {
+        await act(async () => cancel?.click());
+      } finally {
+        save.mockRestore();
+      }
+      await act(async () => saved.resolve({ ok: true, session: baseSession }));
+      const check = [...f.container.querySelectorAll('button')].find(
+        (node) => node.textContent === 'Check cancellation',
+      );
+      expect(check).toBeDefined();
+      if (full) {
+        expect(f.container.textContent).toContain(messages.Sessions.recoveryUnavailable);
+        expect(recovery.read()).toBeNull();
+      } else {
+        expect(recovery.read()?.retry?.withdrawal).toEqual(cancelStart.mock.calls[0]?.[0]);
+      }
+      await act(async () => check?.click());
+      expect(f.container.textContent).toContain(messages.Sessions.checkingCancellation);
+      await f.press();
+      await act(async () => confirmed.resolve());
+      expect(f.container.textContent).not.toContain(messages.Sessions.checkingCancellation);
+      expect(cancelStart).toHaveBeenCalledTimes(2);
+      expect(cancelStart.mock.calls[1]).toEqual(cancelStart.mock.calls[0]);
+      expect(f.repository.addSessionEntry).toHaveBeenCalledTimes(1);
+      expect(f.startRun).not.toHaveBeenCalled();
+      expect(f.box().value).toBe('Review the diff');
+      expect(f.container.textContent).toContain('Queued request cancelled');
+      expect(recovery.read()).toBeNull();
+    },
+  );
 
   it('says when an interrupt was read at the next request instead', async () => {
     const f = await mount();
@@ -1568,7 +1682,8 @@ describe('the composer', () => {
   it('sends nothing with any key while a command is being chosen', async () => {
     const f = await mount();
     await f.type('/zzz');
-    expect(f.box().getAttribute('aria-expanded')).toBe('true');
+    const menu = document.getElementById(f.box().getAttribute('aria-controls') ?? '');
+    expect(menu?.getAttribute('role')).toBe('listbox');
     for (const init of [{}, { ctrlKey: true }, { altKey: true }]) await f.press(init);
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();

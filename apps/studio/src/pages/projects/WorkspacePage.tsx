@@ -146,7 +146,11 @@ export function WorkspacePage() {
   return (
     <WorkbenchLayout
       main={
-        <main className="flex min-h-0 flex-1 flex-col">
+        <main
+          id="studio-main"
+          tabIndex={-1}
+          className="flex min-h-0 flex-1 flex-col focus-visible:-outline-offset-2"
+        >
           <Page
             title={shown}
             toolbar={

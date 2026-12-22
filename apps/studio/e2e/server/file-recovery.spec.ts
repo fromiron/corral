@@ -94,7 +94,7 @@ for (const locale of ['en', 'ko'] as const) {
       const results = page.getByTestId('chat-timeline').getByTestId('run-result-line');
       const send = async (request: string, count: number) => {
         await page
-          .getByRole('combobox', { name: m.Sessions.requestLabel, exact: true })
+          .getByRole('textbox', { name: m.Sessions.requestLabel, exact: true })
           .fill(request);
         await page.getByRole('button', { name: m.Sessions.send, exact: true }).click();
         await expect(results).toHaveCount(count, { timeout: 20_000 });

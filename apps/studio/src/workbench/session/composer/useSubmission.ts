@@ -1,7 +1,10 @@
-import type { SessionEntry } from '@corral/core';
+import type { SessionEntry, SessionLocation } from '@corral/core';
 import { type SetStateAction, useState } from 'react';
 import { createStore, useStore } from 'zustand';
-import { type PendingStart, pendingSessionCommands, type Refusal } from './send.ts';
+import { createPendingSessionCommands } from '../../../pendingCommands.ts';
+import type { StudioServices } from '../../../services.tsx';
+import { submissionRecovery } from './recovery.ts';
+import type { ComposerSend, PendingStart, Refusal } from './send.ts';
 
 interface SubmissionState {
   busy: boolean;
@@ -17,21 +20,37 @@ interface SubmissionState {
 
 const active = new Map<string, ReturnType<typeof createSubmission>>();
 
-function createSubmission(sessionId: string) {
+function createSubmission(sessionId: string, recovery: ReturnType<typeof submissionRecovery>) {
+  const restored = recovery.read();
+  const commands = createPendingSessionCommands<ComposerSend>();
+  if (restored) commands.set(sessionId, restored);
   const state = createStore<SubmissionState>(() => ({
     busy: false,
     starting: false,
     confirmingMessage: false,
     acceptedRunId: null,
     edited: null,
-    refusal: null,
+    refusal: restored?.retry?.withdrawal
+      ? { message: '', withdrawal: true }
+      : restored
+        ? { message: '', network: true }
+        : null,
     notice: null,
     error: null,
     noticeRunId: null,
   }));
   const submission = {
     state,
-    pending: { current: pendingSessionCommands.get(sessionId) ?? null },
+    pending: { current: restored },
+    remember: recovery.remember,
+    store: {
+      ...commands,
+      delete(id: string) {
+        const removed = commands.delete(id);
+        if (removed) recovery.clear();
+        return removed;
+      },
+    },
     pendingStart: { current: null as PendingStart | null },
     sending: { current: false },
     setSending: (busy: boolean, confirmingMessage = false) =>
@@ -54,14 +73,38 @@ function createSubmission(sessionId: string) {
       })),
   };
   state.subscribe(({ busy, starting, refusal, edited, notice, error }) => {
-    if (busy || starting || edited || notice || error || refusal?.network || refusal?.withdrawal)
-      active.set(sessionId, submission);
-    else if (active.get(sessionId) === submission) active.delete(sessionId);
+    if (
+      busy ||
+      starting ||
+      edited ||
+      notice ||
+      error ||
+      refusal?.network ||
+      refusal?.withdrawal ||
+      submission.pending.current
+    )
+      active.set(recovery.scope, submission);
+    else if (active.get(recovery.scope) === submission) active.delete(recovery.scope);
   });
   return submission;
 }
 
-export function useSubmission(sessionId: string) {
-  const [submission] = useState(() => active.get(sessionId) ?? createSubmission(sessionId));
+export function forgetSubmissions(session: SessionLocation, workspaceId?: string) {
+  for (const live of [true, false]) {
+    const recovery = submissionRecovery(session, {
+      mode: 'server',
+      live,
+      ...(workspaceId ? { workspaceId } : {}),
+    });
+    active.delete(recovery.scope);
+    recovery.clear();
+  }
+}
+
+export function useSubmission(session: SessionLocation, services: StudioServices) {
+  const [submission] = useState(() => {
+    const recovery = submissionRecovery(session, services);
+    return active.get(recovery.scope) ?? createSubmission(session.sessionId, recovery);
+  });
   return { ...submission, ...useStore(submission.state) };
 }

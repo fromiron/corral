@@ -95,6 +95,8 @@ Appearance is one choice: system, light and dark use the palette above; a built-
 
 ## Typography
 
+Type sizes and line heights below are CSS pixels at a 16px root. The [system text size](docs/specs/features/themes.md#시스템-색과-글자-크기) scales both together through root-relative tokens, including the compact and reading roles.
+
 Use the kit's six semantic roles. Font family is `Inter, "Pretendard Variable", system-ui, sans-serif`. The kit ships no font files, so the studio bundles the Inter variable font for Latin and the Pretendard Variable font for Hangul only (by `unicode-range`), and serves both from its own origin; the system font is the fallback while they load. Do not add a remote font request.
 
 Code, paths, diffs, the code editor and the terminal use `"JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace` (`font-mono`). The kit names no monospace font, and the system one differs from machine to machine, so the studio bundles the JetBrains Mono variable font the same way as Inter: by `unicode-range`, from its own origin. Its bundled subsets hold no box-drawing or block characters, so those come from the Geist Mono subset that holds them, bundled the same way: both faces advance 0.6em, so a directory tree or a box-drawn table keeps its columns on every machine. Geist Mono draws nothing else. Characters neither face holds, such as arrows, check marks and Hangul, fall through to the system families after them. The coding ligatures are off everywhere: `!=` and `->` stay the characters that were written. The code editor, the terminal and the diff viewer read the family and the ligature setting from the same token. The code editor and the terminal open after every face of the two bundled families has loaded, so they measure their columns with those faces and not with a fallback.
@@ -110,7 +112,7 @@ Code, paths, diffs, the code editor and the terminal use `"JetBrains Mono", "Gei
 
 A run's result document, opened to read, sets its body at 15 / 28px (`text-reader`) for reading at length. Compact controls use the kit's 12 / 18px body scale. Headings use medium or semibold weight; body text uses regular weight. Do not uppercase every section label. Conversation answers use 14 / 22px (`text-chat`) in the foreground color, so the answer is the most prominent thing in a turn. These two reading roles are Corral's own beside the kit's six; running text takes one of them, never a heading step's size or leading. Preserve Korean and English labels without clipping or forced single-line paragraphs. Because Inter and Pretendard Variable are bundled, the kit's `font-variation-settings` weights render on every machine, in Korean as well as Latin. Korean interface text uses one register: statements end in the 합니다 form ("저장했습니다", "세션이 없습니다"), and instructions use the 하세요 form ("모델을 연결하세요"). The 해요 form ("없어요", "열려요") is not used. Numbers are written in full with grouping (2,400, not 2.4천).
 
-Editable fields use the 16px `--fs-field-touch` size on coarse pointers to prevent iOS focus zoom, preserving their existing line height.
+Editable fields use at least 16px (`--fs-field-touch`) on coarse pointers to prevent iOS focus zoom, preserving their existing line height.
 
 ## Layout, Spacing and Shape
 

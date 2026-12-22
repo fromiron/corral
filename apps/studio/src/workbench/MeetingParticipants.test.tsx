@@ -4,9 +4,11 @@ import { act, cloneElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+const services = vi.hoisted(() => ({ mode: 'server', live: true }));
+vi.mock('../services.tsx', () => ({ useServices: () => services }));
 vi.mock('use-intl', () => ({
-  useTranslations: () => (key: string, values?: { name?: string }) =>
-    values?.name ? `${key}:${values.name}` : key,
+  useTranslations: () => (key: string, values?: { name?: string; variant?: string }) =>
+    values?.name ? `${key}:${values.name}` : `${key}${values?.variant ?? ''}`,
 }));
 vi.mock('./useModels.ts', () => ({
   useModelProfiles: () => [
@@ -42,6 +44,7 @@ let root: ReturnType<typeof createRoot> | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   document.body.replaceChildren();
+  services.live = true;
 });
 
 const view = {
@@ -55,6 +58,19 @@ const view = {
   },
   rounds: [],
 } as unknown as MeetingView;
+
+it('distinguishes simulated participants and secretary from matching configured profile IDs', () => {
+  services.live = false;
+  const container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  act(() => root?.render(<MeetingParticipants view={view} />));
+  const reviewer = container.querySelector('[data-participant="p2"]');
+  expect(reviewer?.textContent).toContain('simulationVariantB');
+  expect(reviewer?.textContent).not.toContain('OpenAI');
+  expect(container.querySelector('[data-participant="secretary"]')?.textContent).toContain(
+    'simulationVariantA',
+  );
+});
 
 it('lists each participant with a short role behind one button, and says nothing of answering, waiting or failing', () => {
   const host = document.body.appendChild(document.createElement('div'));

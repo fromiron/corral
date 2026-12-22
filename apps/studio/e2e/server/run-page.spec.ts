@@ -610,6 +610,9 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
     record.getByRole('heading', { name: 'Compare the evidence.', exact: true }),
   ).toHaveCount(0);
   await snapshotOpen.click();
+  const main = page.getByRole('main');
+  await expect(main).toHaveCount(1);
+  await expect(main.getByRole('tabpanel', { name: 'Trace', exact: true })).toBeVisible();
   const head = record.getByTestId('run-header');
   await expect(
     head.getByRole('heading', { name: 'Compare the evidence.', exact: true }),

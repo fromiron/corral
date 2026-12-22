@@ -91,6 +91,7 @@ import { ReviewSetup } from '../ReviewSetup.tsx';
 import {
   clearSentComposerDraft,
   composerDraftRevision,
+  composerDraftStamp,
   hasComposerDraftHistory,
   isComposerDraftChangedElsewhere,
   readComposerDraft,
@@ -138,7 +139,6 @@ import {
   type ComposerSend,
   cancelPendingStart,
   newCommandId,
-  pendingSessionCommands,
   sendRequest,
 } from './composer/send.ts';
 import { useComposerDraft, useFileReference } from './composer/useComposerDraft.ts';
@@ -270,6 +270,8 @@ function SessionComposer({
   const [localBusy, setBusy] = useState(false);
   const {
     busy: submitting,
+    store: commandStore,
+    remember,
     pending,
     sending,
     pendingStart,
@@ -290,8 +292,11 @@ function SessionComposer({
     error,
     setError,
     clearFeedback,
-  } = useSubmission(session.sessionId);
+  } = useSubmission(session, services);
   const busy = localBusy || submitting;
+  const recovering = Boolean(refusal?.network || refusal?.withdrawal);
+  const clearRefusal = () =>
+    setRefusal((current) => (current?.network || current?.withdrawal ? current : null));
   const [pinning, setPinning] = useState(0);
   const pendingPins = useRef<PinSpan[]>([]);
   const nextPinId = useRef(0);
@@ -373,7 +378,7 @@ function SessionComposer({
   const commands: CommandSlot = {
     sessionId: session.sessionId,
     pending,
-    store: pendingSessionCommands,
+    store: commandStore,
     newId: newCommandId,
     sending,
   };
@@ -423,7 +428,7 @@ function SessionComposer({
     setBusy(false);
     if (!ready) return;
     setWorkPlace('worktree');
-    setRefusal(null);
+    clearRefusal();
   };
   const draft = useComposerDraft({
     session,
@@ -432,7 +437,7 @@ function SessionComposer({
     branchDraft,
     busy,
     input,
-    onEditRequest: () => setRefusal(null),
+    onEditRequest: clearRefusal,
   });
   if (branchDraft && seenBranch !== branchDraft.sessionId) {
     setSeenBranch(branchDraft.sessionId);
@@ -483,7 +488,7 @@ function SessionComposer({
     value: draft.tools,
     apply: (value) => {
       draft.setTools(value);
-      setRefusal(null);
+      clearRefusal();
       setError(null);
       if (value && intent === 'steer') chooseQueue();
     },
@@ -525,6 +530,10 @@ function SessionComposer({
     });
   const { modelBlocked, profile, reasoningBlocked, ...availability } = availableFor(intent);
   const { liveUnavailable, unavailable, heldForNew } = availability;
+  const modelLabel =
+    runMode === 'mock' && !session.choice && !profiles?.length && !choice.externalAgent
+      ? tc('modelPicker.demo')
+      : (profile?.label ?? choice.modelProfile);
   const held = [
     ...heldForNew,
     ...(going && worktreeChosen && text.trim() ? (['worktree'] as const) : []),
@@ -552,18 +561,33 @@ function SessionComposer({
     setError,
   };
 
-  const submit = async ({ input, settings }: ComposerSend) => {
+  const submit = async (submission: ComposerSend, checking = false) => {
+    const { input, settings, withdrawal } = submission;
+    const checkOnly = () =>
+      checking &&
+      !withdrawal &&
+      (input.revision !== composerDraftRevision(session.sessionId) ||
+        isComposerDraftChangedElsewhere(session.sessionId));
+    let volatile = checking && !!refusal?.volatile;
     setLowered(false);
     const outcome = await sendRequest(
       {
         ...startDeps,
         ...settings,
+        checkOnly,
+        commands: {
+          ...commands,
+          remember: (command, withdrawal) => {
+            volatile =
+              remember(command, withdrawal ? { ...submission, withdrawal } : submission) === false;
+          },
+        },
         runMode,
         onStarted: setAcceptedRun,
         setBusy: (value) => setSending(value, value && input.intent === 'steer'),
         setRefusal: (failure) => {
-          if (failure?.network && pending.current) pending.current.retry = { input, settings };
-          setRefusal(failure);
+          if (failure?.network && pending.current) pending.current.retry = submission;
+          setRefusal(failure?.network && volatile ? { ...failure, volatile } : failure);
         },
         clearDraft: (sent, keepAttachments, keepImages) => {
           if (settings.ownActive && draft.revision() === sent) setSentRevision(sent);
@@ -573,8 +597,12 @@ function SessionComposer({
       input,
     );
     if (outcome.unconfirmedWithdrawal && pending.current) {
-      pending.current.retry = { input, settings, withdrawal: outcome.unconfirmedWithdrawal };
-      setRefusal({ message: t('queueCancelUnknown'), withdrawal: true });
+      pending.current.retry = { ...submission, withdrawal: outcome.unconfirmedWithdrawal };
+      setRefusal({ message: '', withdrawal: true, volatile });
+    }
+    if (checking && !withdrawal && !pending.current) {
+      if (outcome.sent) setNotice(t('requestConfirmed'));
+      else if (checkOnly()) setNotice(first('hold'));
     }
     if (outcome.queueCancellation) {
       setNotice(
@@ -600,15 +628,15 @@ function SessionComposer({
   const send = async (pick: SendKeyRole, action?: 'readOnly' | 'retry' | 'new') => {
     if (pinning) return;
     const retry = pending.current?.retry;
-    if (action === 'retry' || (!action && retry?.input.revision === draft.revision())) {
-      if (busy || admission.busy || settingsSaving.current) return;
-      if (!retry || (!retry.withdrawal && retry.input.revision !== draft.revision())) {
-        setRefusal(null);
-        setNotice(first('hold'));
-        return;
-      }
+    if (retry || action === 'retry') {
+      if (!retry || busy || admission.busy || settingsSaving.current) return;
+      const revision = draft.revision();
+      const restored =
+        retry.input.revision < 0 &&
+        retry.stamp &&
+        retry.stamp === composerDraftStamp(session.sessionId, revision);
       setNotice(null);
-      return submit(retry);
+      return submit(restored ? { ...retry, input: { ...retry.input, revision } } : retry, true);
     }
     const readOnly = action === 'readOnly';
     const typed = valueCommand(text, slashCommands);
@@ -649,6 +677,7 @@ function SessionComposer({
       return;
     }
     const revision = draft.revision();
+    const stamp = composerDraftStamp(session.sessionId, revision);
     const requiresPermission = !goalControl && needsPermission(how.intent);
     if (requiresPermission && (permissionBlocked || waitingPermission.current)) return;
     const wait = requiresPermission && permission.saving ? Symbol() : null;
@@ -681,6 +710,7 @@ function SessionComposer({
       if (readOnly) setWorkPlace('direct');
     }
     await submit({
+      stamp,
       settings: {
         ownActive: ownActive ? { runId: ownActive.runId } : null,
         choice,
@@ -719,6 +749,7 @@ function SessionComposer({
       (mode === 'browser' || folder.access !== 'unknown' || Boolean(folder.failed)) &&
       (permission.mode !== null || permission.unread),
     blocked: !!(
+      recovering ||
       busy ||
       going ||
       active ||
@@ -812,7 +843,7 @@ function SessionComposer({
           references: [{ kind: 'run', runId: work.currentRunId }],
         });
         chooseQueue();
-        setRefusal(null);
+        clearRefusal();
         setError(null);
         setNotice(null);
         input.current?.focus();
@@ -947,13 +978,14 @@ function SessionComposer({
   const onText = (value: string) => applyText(value, input.current?.selectionStart ?? null);
 
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
-  const destination =
-    heldJoin ??
-    (loading
-      ? tc('joinTargetChecking')
-      : intent === 'steer'
-        ? tc('activeMessage')
-        : tc(`destination.${intent}`));
+  const destination = recovering
+    ? t(refusal?.withdrawal ? 'checkCancellation' : 'checkRequest')
+    : (heldJoin ??
+      (loading
+        ? tc('joinTargetChecking')
+        : intent === 'steer'
+          ? tc('activeMessage')
+          : tc(`destination.${intent}`)));
   const sendMeaning = selectionUnavailable && !loading ? tc('targetNone') : destination;
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
@@ -1372,6 +1404,7 @@ function SessionComposer({
     harnesses: services.harnesses,
     intent,
     browserMode: services.mode === 'browser',
+    simulatedDefault: runMode === 'mock' && !session.choice,
     externalAgents: services.mode === 'server',
     choice,
     profiles,
@@ -1398,6 +1431,7 @@ function SessionComposer({
     <>
       <RequestTools {...requestTools} />
       {runMode === 'live' &&
+      !recovering &&
       services.workspaces?.compareLaunch &&
       (intent === 'next' || intent === 'queue') ? (
         <CompareLaunch
@@ -1414,14 +1448,16 @@ function SessionComposer({
     </>
   );
   const destinationControls: SendTarget = {
+    hideSend: recovering,
     badge:
-      intent === 'queue' && !heldJoin ? (
+      !recovering && intent === 'queue' && !heldJoin ? (
         <span className="whitespace-nowrap text-caption text-muted-foreground">
           {tc('nextBadge')}
         </span>
       ) : null,
     meaning: heldJoin ?? sendMeaning,
     menu:
+      !recovering &&
       going &&
       text.trim() &&
       !heldJoin &&
@@ -1474,7 +1510,7 @@ function SessionComposer({
                 ...promotion,
                 description: offeredTarget ? tc('activeMessage') : undefined,
               },
-              onStart: (entry) => void queue.start(entry),
+              onStart: recovering ? undefined : (entry) => void queue.start(entry),
               onEdit: (entry) => void queue.edit(entry),
               onRemove: (entry) => void queue.remove(entry),
             }
@@ -1603,7 +1639,7 @@ function SessionComposer({
               onReadOnly={() => void send(lastPick.current, 'readOnly')}
             />
           ) : null}
-          {confirmNewRequest ? (
+          {!recovering && confirmNewRequest ? (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
               <p role="status" className="m-0 text-muted-foreground">
                 {tc('joinTargetChanged')}
@@ -1617,7 +1653,7 @@ function SessionComposer({
               </Button>
             </div>
           ) : null}
-          {!heldJoin && !loading && going && selectionUnavailable ? (
+          {!recovering && !heldJoin && !loading && going && selectionUnavailable ? (
             <p role="status" className="text-caption text-warning">
               {tc('targetNone')}
             </p>
@@ -1631,7 +1667,7 @@ function SessionComposer({
           <ComposerNotices
             sessionId={session.sessionId}
             intent={intent}
-            blockedModel={modelBlocked ? (profile?.label ?? choice.modelProfile) : null}
+            blockedModel={modelBlocked ? modelLabel : null}
             connectRef={connectModel}
             refusal={refusal}
             prepareActions={
@@ -1818,12 +1854,7 @@ function SessionComposer({
   return (
     <ComposerSurface.Shell>
       {activity}
-      <AsideCard
-        aside={aside}
-        modelLabel={profile?.label ?? choice.modelProfile}
-        inputRef={input}
-        onCite={addAttachment}
-      />
+      <AsideCard aside={aside} modelLabel={modelLabel} inputRef={input} onCite={addAttachment} />
       {compose}
       {tools.dialog}
       <ComposerStatus
@@ -1852,7 +1883,7 @@ function SessionComposer({
         open={modelsOpen}
         onOpenChange={setModelsOpen}
         runMode={runMode}
-        model={profile?.label ?? choice.modelProfile}
+        model={modelLabel}
         serverMode={mode === 'server'}
       />
       <ConversationGrantsDialog

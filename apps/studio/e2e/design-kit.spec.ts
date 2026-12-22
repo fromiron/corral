@@ -1,5 +1,182 @@
-import { expect, test } from '@playwright/test';
-import { newConversation, requestBox } from './workbench.ts';
+import { expect, type Locator, test } from '@playwright/test';
+import {
+  newConversation,
+  newConversationFromShortcut,
+  openSettings,
+  requestBox,
+} from './workbench.ts';
+
+function edges(control: Locator) {
+  return control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return ['border-block-end', 'border-inline-start', 'outline'].flatMap((edge) => {
+      const line = style.getPropertyValue(`${edge}-style`);
+      const width = Number.parseFloat(style.getPropertyValue(`${edge}-width`));
+      return line !== 'none' && width > 0 ? [[line, width]] : [];
+    });
+  });
+}
+
+test('forced colors distinguish selection, the request surface and keyboard focus', async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await page.goto('/projects/default');
+  const first = page.getByTestId('project-request').getByRole('textbox');
+  const card = page.locator('[data-slot="composer-card"]');
+  const attach = page.getByRole('button', { name: 'Attachments', exact: true });
+  const selected = page.getByRole('tab', { selected: true });
+  await expect(first).toBeVisible({ timeout: 20_000 });
+  expect(await edges(selected)).not.toEqual(
+    await edges(page.getByRole('tab', { selected: false }).first()),
+  );
+  const checkFocus = async (box: Locator) => {
+    await box.click();
+    const focused = await edges(card);
+    await page.keyboard.press('Tab');
+    await expect(attach).toBeFocused();
+    const idle = await edges(card);
+    expect(idle).not.toHaveLength(0);
+    expect(focused).not.toEqual(idle);
+    expect(await edges(attach)).not.toHaveLength(0);
+    const tip = page.getByRole('tooltip', { name: 'Attachments' });
+    await expect(tip).toBeVisible();
+    expect(await edges(tip)).not.toHaveLength(0);
+    const input = await box.boundingBox();
+    const hint = await tip.boundingBox();
+    if (!input || !hint) throw new Error('The request and its attachment hint must be visible.');
+    expect(
+      hint.y >= input.y + input.height ||
+        hint.y + hint.height <= input.y ||
+        hint.x >= input.x + input.width ||
+        hint.x + hint.width <= input.x,
+      'Attachment help must leave the request text visible',
+    ).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(tip).toBeHidden();
+  };
+  await checkFocus(first);
+  await newConversation(page);
+  await checkFocus(requestBox(page));
+  expect(await edges(page.locator('[data-slot="model-picker-trigger"]'))).not.toHaveLength(0);
+  expect(await edges(page.getByRole('button', { name: 'Send', exact: true }))).not.toHaveLength(0);
+  expect(await edges(page.locator('[data-session-row] [aria-current="page"]'))).not.toHaveLength(0);
+});
+
+test('a switch follows reduced motion without reopening settings', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/projects/default');
+  const dialog = await openSettings(page);
+  const toggle = dialog.getByRole('switch', { name: 'In-app notifications', exact: true });
+  await toggle.focus();
+  const previous = await toggle.getAttribute('aria-checked');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const probe = await toggle.evaluateHandle((track) => {
+    const thumb = track.firstElementChild;
+    if (!(track instanceof HTMLElement) || !thumb) throw new Error('Missing switch thumb.');
+    const offset = () =>
+      Math.round(thumb.getBoundingClientRect().left - track.getBoundingClientRect().left);
+    const seen = new Set([offset()]);
+    let frame = 0;
+    const sample = () => {
+      seen.add(offset());
+      frame = requestAnimationFrame(sample);
+    };
+    sample();
+    return {
+      finish: () => {
+        cancelAnimationFrame(frame);
+        return [...seen];
+      },
+    };
+  });
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-checked', previous === 'true' ? 'false' : 'true');
+  await expect(toggle).toBeFocused();
+  const positions = await probe.evaluate(async ({ finish }) => {
+    for (let frame = 0; frame < 12; frame++) await new Promise(requestAnimationFrame);
+    return finish();
+  });
+  await probe.dispose();
+  expect(positions).toHaveLength(2);
+});
+
+test('doubling the root text size scales request text and leading without clipping Send', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/projects/default');
+  const first = page.getByTestId('project-request').getByRole('textbox');
+  await expect(first).toBeVisible({ timeout: 20_000 });
+  const type = (target: Locator) =>
+    target.evaluate((element) => {
+      const { fontSize, lineHeight } = getComputedStyle(element);
+      return [fontSize, lineHeight].map(Number.parseFloat);
+    });
+  const body = page.locator('body');
+  const bodySize = await type(body);
+  const requestSize = await type(first);
+  const draft = 'Check\n한글\nLine 3\nLine 4';
+  await first.fill(draft);
+  const remaining = (box: Locator) => box.evaluate((el) => el.scrollHeight - el.clientHeight);
+  await expect.poll(() => remaining(first)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await expect.poll(() => type(body)).toEqual(bodySize.map((size) => size * 2));
+  await expect.poll(() => remaining(first)).toBeLessThanOrEqual(1);
+  await expect(first).toHaveValue(draft);
+  const checkRequest = async (box: Locator) => {
+    expect(await type(box)).toEqual(requestSize.map((size) => size * 2));
+    for (const width of [320, 640]) {
+      await page.setViewportSize({ width, height: 844 });
+      await box.fill('Check 한글');
+      const send = page.getByRole('button', { name: 'Send', exact: true });
+      await send.scrollIntoViewIfNeeded();
+      await expect(send).toBeInViewport({ ratio: 1 });
+      await expect(box).toBeInViewport({ ratio: 1 });
+      if (box === first) {
+        const card = page.getByTestId('project-request');
+        const offset = await card.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          return Math.abs(rect.left - (innerWidth - rect.right));
+        });
+        expect(offset).toBeLessThanOrEqual(1);
+      }
+      expect(await remaining(box)).toBeLessThanOrEqual(1);
+      await send.click({ trial: true });
+      await expect(box).toHaveValue('Check 한글');
+    }
+  };
+  await checkRequest(first);
+  await newConversation(page);
+  await checkRequest(requestBox(page));
+});
+
+test('sidebar links keep their own space as the root text size changes', async ({ page }) => {
+  await page.goto('/projects/default');
+  await newConversation(page);
+  await requestBox(page).fill('A draft in the first conversation');
+  await newConversationFromShortcut(page);
+  const links = page.locator('[data-session-row] a[href^="/sessions/"]');
+  await expect(links).toHaveCount(2);
+  const normal = await links.first().evaluate((link) => link.getBoundingClientRect().height);
+  for (const scale of [2, 1]) {
+    await page.evaluate((factor) => {
+      document.documentElement.style.fontSize = `${factor * 100}%`;
+    }, scale);
+    await expect
+      .poll(() =>
+        links.evaluateAll(([first, second], height) => {
+          if (!first || !second) return false;
+          const row = first.getBoundingClientRect();
+          const next = second.getBoundingClientRect();
+          return Math.abs(row.height - height) < 1 && Math.abs(next.top - row.bottom) < 1;
+        }, normal * scale),
+      )
+      .toBe(true);
+  }
+});
 
 test('the kit themes preserve project creation and explicit theme choice', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -282,4 +459,29 @@ test('expanding a participant keeps the meeting form anchored and its submit act
   const create = dialog.getByRole('button', { name: 'Create meeting', exact: true });
   await expect(create).toBeInViewport({ ratio: 1 });
   await create.click({ trial: true });
+});
+
+test('the skip link reaches both meeting views without changing the route', async ({ page }) => {
+  await page.goto('/projects/default');
+  await page.getByRole('button', { name: 'New meeting', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
+  await dialog.getByLabel('Meeting name', { exact: true }).fill('Keyboard meeting');
+  await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
+  const main = page.getByRole('main');
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  for (const view of ['chat', 'board']) {
+    if (view === 'board')
+      await page
+        .locator('[data-meeting-views]')
+        .getByRole('button', { name: 'Whiteboard' })
+        .click();
+    await expect(page.locator(`[data-meeting-stage="${view}"]`)).toBeVisible();
+    const address = page.url();
+    await skip.press('Enter');
+    await expect(main).toHaveCount(1);
+    await expect(main).toBeFocused();
+    expect(page.url()).toBe(address);
+    await page.keyboard.press('Tab');
+    await expect(main.locator(':focus')).toBeVisible();
+  }
 });

@@ -62,7 +62,8 @@ export interface StudioServices {
     'scanCliSessions' | 'importCliSession' | 'importedHistory'
   >;
   providerHandoff?: HttpSseTransport['providerHandoff'];
-  transport: RuntimeTransport & Partial<Pick<HttpSseTransport, 'reviewHistory' | 'reviewOnce'>>;
+  transport: RuntimeTransport &
+    Partial<Pick<HttpSseTransport, 'reviewHistory' | 'reviewOnce' | 'commandRecovery'>>;
   readHistory: (runId: string) => Promise<RunArchive>;
   runFor: (runId: string) => RunSessionStore;
   sessionFor: (sessionId: string) => RunSessionStore;

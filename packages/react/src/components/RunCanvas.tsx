@@ -29,7 +29,11 @@ import {
   workBranches,
 } from '../run/agent-graph-layout.ts';
 import { type AgentGraphRoute, TILE } from '../run/agent-graph-routes.ts';
-import { type ObservedAgentModel, observedAgentModels } from '../run/agent-models.ts';
+import {
+  type ObservedAgentModel,
+  observedAgentModels,
+  useModelDisplayName,
+} from '../run/agent-models.ts';
 import { type RunDisplaySnapshot, useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
 import { reportedRoutes } from '../run/reported-graph.ts';
 import type { NodeRunStatus } from '../run/selectors.ts';
@@ -289,6 +293,7 @@ export function RunCanvas({
   onFitWidthZoom?: (zoom: number) => void;
 }) {
   const t = useTranslations('RunCanvas');
+  const modelName = useModelDisplayName();
   const statusText = useTranslations('Canvas.nodeStatus');
   const reduce = useReducedMotion() ?? false;
   const shape = useShape();
@@ -314,7 +319,10 @@ export function RunCanvas({
       previousEvents = events;
       const graph = buildRunAgentGraph(projection);
       const models = Object.fromEntries(
-        graph.nodes.map((node) => [node.id, observedAgentModels(projection, node.executionIds)]),
+        graph.nodes.map((node) => [
+          node.id,
+          observedAgentModels(projection, node.executionIds, modelName),
+        ]),
       );
       const calls = Map.groupBy(
         Object.values(projection?.toolCalls ?? {}),
@@ -335,7 +343,7 @@ export function RunCanvas({
       });
       return serialized;
     };
-  }, []);
+  }, [modelName]);
   const signature = useRunDisplay(session, readGraph);
   const adviceText = useTranslations('Advice');
   const advisorWord = adviceText('advisor');

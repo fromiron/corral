@@ -269,7 +269,7 @@ export async function disableQueueAutoStart(page: Page) {
 
 /** The mounted request box; hidden views are included for draft-preservation assertions. */
 export const requestBox = (page: Page) =>
-  page.getByRole('combobox', { name: 'Request', exact: true, includeHidden: true });
+  page.getByRole('textbox', { name: 'Request', exact: true, includeHidden: true });
 
 /** Runs a `/` command from the request box, keeping nothing else typed. */
 export async function slash(page: Page, command: string) {

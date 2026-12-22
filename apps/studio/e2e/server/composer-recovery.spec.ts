@@ -186,7 +186,7 @@ test('a queue change refused while away stays with its conversation', async ({ p
 for (const stage of ['queued', 'running', 'finished'] as const) {
   for (const queued of [true, false]) {
     if (!queued && stage === 'queued') continue;
-    test(`Send again recovers a ${queued ? 'queued' : 'direct'} submission while ${stage}`, async ({
+    test(`Check request recovers a ${queued ? 'queued' : 'direct'} submission while ${stage}`, async ({
       page,
       corral,
     }) => {
@@ -207,7 +207,7 @@ for (const stage of ['queued', 'running', 'finished'] as const) {
       await input.press(queued ? 'Alt+Enter' : 'Enter');
       const retry = page
         .getByTestId('refusal')
-        .getByRole('button', { name: 'Send again', exact: true });
+        .getByRole('button', { name: 'Check request', exact: true });
       await expect(retry).toBeVisible();
       await expect(input).toHaveValue('Recover this request');
       expect(posted).toHaveLength(1);
@@ -248,6 +248,238 @@ for (const stage of ['queued', 'running', 'finished'] as const) {
   }
 }
 
+async function checkEnlargedRecovery(page: Page, diagnostics: boolean) {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  const alert = page.getByTestId('refusal');
+  if (diagnostics) {
+    await alert.locator('summary').press('Enter');
+    await expect(alert.locator('details p')).toBeVisible();
+  }
+  const check = alert.getByRole('button', { name: 'Check request', exact: true });
+  await check.scrollIntoViewIfNeeded();
+  await expect(check).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      alert.evaluate((el) =>
+        [el, ...el.querySelectorAll('p, summary, button')].every(
+          (item) => item.scrollWidth <= item.clientWidth + 1,
+        ),
+      ),
+    )
+    .toBe(true);
+}
+
+for (const lost of ['start', 'entry', 'queue', 'edited'] as const) {
+  test(`a reload after losing the ${lost} reply recovers only the original submission`, async ({
+    page,
+    corral,
+  }) => {
+    const queued = lost === 'queue';
+    const { input, entries, statuses } = await open(page, corral, queued);
+    const starts: string[] = [];
+    const records: string[] = [];
+    const directives: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() !== 'POST') return;
+      const path = new URL(req.url()).pathname;
+      if (path === '/api/v1/runs') starts.push(req.postDataJSON().commandId);
+      if (path.endsWith('/entries')) records.push(req.postDataJSON().commandId);
+      if (path.endsWith('/commands') && req.postDataJSON().type === 'steer')
+        directives.push(req.postDataJSON().commandId);
+    });
+    const atStart = lost === 'start' || lost === 'edited';
+    const path = atStart ? '**/api/v1/runs' : saves;
+    await page.route(path, async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await page.unroute(path);
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      await route.abort('failed');
+    });
+    const original = 'Review the release notes';
+    await input.fill(original);
+    await input.press(queued ? 'Alt+Enter' : 'Enter');
+    const recovery = page.getByTestId('refusal');
+    await expect(recovery).toBeVisible();
+    const id = queued ? records[0] : starts[0];
+    expect(id).toBeTruthy();
+    if (lost === 'entry') {
+      first.resolve();
+      await expect.poll(statuses).toEqual(['succeeded']);
+      await checkEnlargedRecovery(page, true);
+    }
+    const expected = lost === 'edited' ? `${original}!` : original;
+    if (lost === 'edited') await input.fill(expected);
+    await page.reload();
+    await expect(input).toHaveValue(expected);
+    await expect(recovery).toBeVisible();
+    if (lost === 'entry') await checkEnlargedRecovery(page, false);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+    expect(starts).toEqual(queued ? [] : [id]);
+    expect(records).toEqual(atStart ? [] : [id]);
+    if (lost === 'entry' || queued)
+      await recovery.getByRole('button', { name: 'Check request', exact: true }).click();
+    else await input.press('Enter');
+    await expect(recovery).toHaveCount(0);
+    await expect(input).toHaveValue(lost === 'edited' ? expected : '');
+    await expect
+      .poll(async () => (await entries()).at(-1))
+      .toMatchObject({
+        commandId: id,
+        text: original,
+        intent: queued ? 'queue' : 'next',
+        state: queued ? 'queued' : 'started',
+      });
+    expect(await entries()).toHaveLength(queued ? 2 : 1);
+    expect(starts).toEqual(queued ? [] : [id]);
+    expect(records).toEqual([id]);
+    expect(directives).toEqual([]);
+    expect(statuses()).toEqual([lost === 'entry' ? 'succeeded' : 'running']);
+    expect(corral.errors).toEqual(['Failed to load resource: net::ERR_FAILED']);
+  });
+}
+
+test('after a reload a failed receipt lookup holds the original command until a successful check', async ({
+  page,
+  corral,
+}) => {
+  const { input, entries, statuses } = await open(page, corral, false);
+  const attempts: string[] = [];
+  const checked: string[] = [];
+  await page.route('**/api/v1/runs', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    attempts.push(route.request().postDataJSON().commandId);
+    if (attempts.length === 1) return route.abort('failed');
+    await route.continue();
+  });
+  await page.route('**/api/v1/start-commands/*', async (route) => {
+    checked.push(new URL(route.request().url()).pathname.slice('/api/v1/start-commands/'.length));
+    if (checked.length === 1) return route.abort('failed');
+    await route.continue();
+  });
+  const text = 'Check the original command';
+  await input.fill(text);
+  await input.press('Enter');
+  const retry = page.getByRole('button', { name: 'Check request', exact: true });
+  await expect(retry).toBeVisible();
+  await page.reload();
+  await retry.click();
+  await expect.poll(() => checked.length).toBe(1);
+  await expect(retry).toBeEnabled();
+  await expect(input).toHaveValue(text);
+  expect(attempts).toHaveLength(1);
+  expect(statuses()).toHaveLength(0);
+  await page.reload();
+  await retry.click();
+  await expect(input).toHaveValue('');
+  const id = attempts[0];
+  expect(checked).toEqual([id, id]);
+  expect(attempts).toEqual([id, id]);
+  expect(statuses()).toEqual(['running']);
+  expect(await entries()).toMatchObject([{ commandId: id, text, state: 'started' }]);
+  await page.reload();
+  await expect(input).toHaveValue('');
+  await expect(retry).toHaveCount(0);
+  expect(corral.errors).toEqual([
+    'Failed to load resource: net::ERR_FAILED',
+    'Failed to load resource: net::ERR_FAILED',
+    'Failed to load resource: the server responded with a status of 404 (Not Found)',
+  ]);
+});
+
+test('a newer draft in another tab prevents a missing request from being sent by the original tab', async ({
+  page,
+  corral,
+}) => {
+  const { input, statuses, entries } = await open(page, corral, false);
+  const attempts: string[] = [];
+  await page.route('**/api/v1/runs', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    attempts.push(route.request().postDataJSON().commandId);
+    if (attempts.length === 1) return route.abort('failed');
+    await route.continue();
+  });
+  await input.fill('First draft');
+  await input.press('Enter');
+  const check = page.getByRole('button', { name: 'Check request', exact: true });
+  await expect(check).toBeEnabled();
+  const peer = await page.context().newPage();
+  try {
+    await peer.goto(page.url());
+    const other = requestBox(peer);
+    await expect(other).toHaveValue('First draft');
+    await other.fill('Replacement draft');
+    await peer.reload();
+    await expect(other).toHaveValue('Replacement draft');
+    const lookup = page.waitForResponse(`**/api/v1/start-commands/${attempts[0]}`);
+    await check.click();
+    expect((await lookup).status()).toBe(404);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    expect(attempts).toHaveLength(1);
+    expect(statuses()).toEqual([]);
+    expect(await entries()).toEqual([]);
+    await page.reload();
+    await expect(input).toHaveValue('Replacement draft');
+    await expect(check).toHaveCount(0);
+    expect(corral.errors).toEqual([
+      'Failed to load resource: net::ERR_FAILED',
+      'Failed to load resource: the server responded with a status of 404 (Not Found)',
+    ]);
+  } finally {
+    await peer.close();
+  }
+});
+
+test('a committed start survives a reload in flight and never consumes a newer identical draft from another tab', async ({
+  page,
+  corral,
+}) => {
+  const { input, statuses, entries } = await open(page, corral, false);
+  const posted: string[] = [];
+  const committed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/v1/runs', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posted.push(route.request().postDataJSON().commandId);
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    committed.resolve();
+    await release.promise;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  const text = 'Repeat this intentionally';
+  const peer = await page.context().newPage();
+  try {
+    await input.fill(text);
+    await input.press('Enter');
+    await committed.promise;
+    await peer.goto(page.url());
+    const other = requestBox(peer);
+    await expect(other).toHaveValue(text);
+    await expect(peer.getByTestId('refusal')).toHaveCount(0);
+    await other.fill(`${text} revised`);
+    await other.fill(text);
+    await page.reload();
+    await expect(input).toHaveValue(text);
+    await expect(page.getByRole('button', { name: 'Check request' })).toBeEnabled();
+    await input.press('Enter');
+    await expect.poll(entries).toMatchObject([{ commandId: posted[0], state: 'started', text }]);
+    await expect(page.getByTestId('refusal')).toHaveCount(0);
+    await expect(input).toHaveValue(text);
+    await peer.reload();
+    await expect(other).toHaveValue(text);
+    expect(posted).toHaveLength(1);
+    expect(statuses()).toEqual(['running']);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    release.resolve();
+    await peer.close();
+  }
+});
+
 test('a conflict after a lost withdrawal ends confirmation and keeps the draft', async ({
   page,
   corral,
@@ -277,7 +509,7 @@ test('a conflict after a lost withdrawal ends confirmation and keeps the draft',
     const changed = await page.evaluate(async (entryId) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       return (
-        await fetch('/api/v1' + location.pathname + '/entries/' + entryId, {
+        await fetch(`/api/v1${location.pathname}/entries/${entryId}`, {
           method: 'PATCH',
           headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
           body: JSON.stringify({
@@ -372,6 +604,10 @@ for (const phase of ['preparing', 'in flight', 'saved', 'unconfirmed', 'started'
         await returnToConversation(page);
         const check = page.getByRole('button', { name: 'Check cancellation', exact: true });
         await expect(check).toBeVisible();
+        await page.reload();
+        await expect(input).toHaveValue('Withdraw this queued request');
+        await expect(check).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
         await check.click();
       }
       if (phase === 'started') {

@@ -57,7 +57,6 @@ export function MeetingActivity({
   const tb = useTranslations('MeetingBoard');
   const ta = useTranslations('Activity');
   const tp = useTranslations('Presence');
-  const modelLabel = useMeetingModelLabel();
   // Answering, or, once its message was stopped and until it ends, stopping (features/presence.md).
   const answeringWord = (stopping: boolean) =>
     stopping ? tp('state.stopping') : t('status.running');
@@ -73,6 +72,7 @@ export function MeetingActivity({
           seen.current.set(runId, startedAt ? Date.parse(startedAt) : Date.now());
   const line = meetingLine(view, { visible, open });
   const active = activeMeetingRound(view);
+  const modelLabel = useMeetingModelLabel(active?.mode);
   const stage = active?.collaboration ? active : undefined;
   const group = stage ? collaborationRounds(view, stage) : [];
   const latest = group.findLast(canReadStage);

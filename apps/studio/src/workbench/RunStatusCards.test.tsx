@@ -125,6 +125,38 @@ it('keeps run usage out of the overview cards', async () => {
   expect(container.querySelector('[data-testid^="usage-call-"]')).toBeNull();
 });
 
+it('names the pinned simulated model once in run info', async () => {
+  const projection = liveExecution('succeeded', 'mock');
+  projection.modelProfiles['model-b'] = {
+    profile: 'model-b',
+    provider: null,
+    modelId: null,
+    auth: 'mock',
+  };
+  const session = createRunSession({} as never);
+  session.setState({ runId: 'run_cards', projection, snapshot: runSnapshot() });
+  const container = await showOpen(session);
+  expect(container.querySelector('[data-testid="status-connections"] li')?.textContent).toBe(
+    'Simulation B',
+  );
+});
+
+it('keeps an external profile without a reported model distinct from a simulated model', async () => {
+  const projection = liveExecution('succeeded');
+  projection.modelProfiles['model-a'] = {
+    profile: 'model-a',
+    provider: null,
+    modelId: null,
+    auth: 'external_acp',
+  };
+  const session = createRunSession({} as never);
+  session.setState({ runId: 'run_cards', projection, snapshot: runSnapshot() });
+  const container = await showOpen(session);
+  expect(container.querySelector('[data-testid="status-connections"] li')?.textContent).toBe(
+    'model-a · ACP',
+  );
+});
+
 function liveExecution(status: 'active' | 'succeeded', mode: 'live' | 'mock' = 'live') {
   const projection = emptyProjection('run_cards');
   projection.mode = mode;

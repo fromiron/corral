@@ -192,9 +192,10 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     try {
       await page.getByRole('button', { name: 'Cancel request', exact: true }).click();
       await expect(page.getByTestId('refusal')).toHaveAttribute('data-kind', 'network');
-      await expect(page.getByTestId('refusal')).toContainText(
-        'Corral could not connect to this server.',
-      );
+      await expect(page.getByTestId('refusal')).toContainText('We couldn’t confirm receipt');
+      const detail = page.getByTestId('refusal').locator('details');
+      await expect(detail).toContainText('Corral could not connect to this server.');
+      await expect(detail.locator('p')).toBeHidden();
     } finally {
       releaseWorker();
       releaseResponse();
@@ -204,7 +205,8 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}`));
     await expect(requestBox(page)).toHaveValue(text);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Check request', exact: true }).click();
     expect(starts).toHaveLength(1);
     await expect.poll(() => checked).toEqual([starts[0]]);
     await expect

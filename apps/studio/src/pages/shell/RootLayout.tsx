@@ -478,6 +478,20 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               minWidth={220}
               maxWidth={420}
             >
+              {match?.status === 'success' &&
+              (match.routeId === '/projects/$projectId' ||
+                match.routeId === '/sessions/$sessionId') ? (
+                <Button
+                  render={<a href="#studio-main" />}
+                  className="fixed start-3 top-3 z-50 -translate-y-[calc(100%+1rem)] focus:translate-y-0"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    document.getElementById('studio-main')?.focus();
+                  }}
+                >
+                  {tw('skipToMain')}
+                </Button>
+              ) : null}
               {narrow ? (
                 <SidebarDrawer
                   model={navigation}

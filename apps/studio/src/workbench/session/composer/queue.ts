@@ -48,6 +48,7 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
   const { sending } = deps.commands;
   if (
     deps.busy ||
+    deps.commands.pending.current?.retry ||
     sending.current ||
     deps.pendingStart.current ||
     deps.settingsSaving.current ||
