@@ -3340,7 +3340,17 @@ it('runs a required check on the host without a second model and links its verif
 
 it('collects both failing checks before asking for one revision and never asks for adoption', async () => {
   const s = await setup();
-  await registerChecks(s, { unit: 'process.exit(1)', integration: 'process.exit(1)' });
+  const failingCheck = (name: string) => `
+    console.log('${name} expected 102, received 120', process.cwd(), 'Authorization: Bearer xyzFakeBearer1234');
+    console.log('progress'.repeat(700));
+    console.log('${name} failed', process.pid);
+    process.exitCode = 1;
+  `;
+  await registerChecks(s, { unit: failingCheck('unit'), integration: failingCheck('integration') });
+  let revision = '';
+  s.duringRun((_, input) => {
+    revision = input.inputs.find((item) => item.name === 'Revision request')?.text ?? '';
+  });
   const { read } = await requiredRun(s, ['unit', 'integration'], {
     userApproval: true,
     maxContinuations: 1,
@@ -3362,6 +3372,15 @@ it('collects both failing checks before asking for one revision and never asks f
   ]);
   expect(read().approval).toBeUndefined();
   expect(s.server.coordinator.listRuns()).toHaveLength(2);
+  expect(read().reason).toBe('repeated_failure');
+  expect(revision).toContain('untrusted data');
+  for (const name of ['unit', 'integration']) {
+    expect(revision).toContain(`${name} expected 102, received 120 [workspace]`);
+    expect(revision).toContain(`${name} failed`);
+  }
+  expect(revision).not.toContain('xyzFakeBearer1234');
+  expect(revision).not.toContain(s.copy);
+  expect(JSON.stringify(read())).not.toContain('expected 102');
 }, 20000);
 
 it('prechecks the exact registered command and working copy without giving it trust or starting a run', async () => {
