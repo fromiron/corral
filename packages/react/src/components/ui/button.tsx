@@ -47,8 +47,12 @@ const surfaceVariants = cva(
       iconLeft: { true: '' },
       iconRight: { true: '' },
     },
-    // An icon sits 4px closer to its edge than text does.
     compoundVariants: [
+      {
+        variant: ['primary', 'secondary', 'tertiary'],
+        className: 'forced-colors:border forced-colors:border-[ButtonText]',
+      },
+      // An icon sits 4px closer to its edge than text does.
       { size: 'compact', iconLeft: true, className: 'pl-2' },
       { size: 'default', iconLeft: true, className: 'pl-3' },
       { size: 'compact', iconRight: true, className: 'pr-2' },

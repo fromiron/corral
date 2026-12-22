@@ -6,7 +6,6 @@
 import { Slider as SliderPrimitive } from '@base-ui/react/slider';
 import {
   AnimatePresence,
-  animate,
   type MotionValue,
   motion,
   useMotionValue,
@@ -23,6 +22,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { usePositionTransition } from '../../hooks/use-position-transition.ts';
 import { fontWeights } from '../../lib/font-weight';
 import { omit } from '../../lib/omit';
 import { useShape } from '../../lib/shape-context';
@@ -369,6 +369,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
     },
     ref,
   ) => {
+    const { move: moveThumb } = usePositionTransition(spring.moderate);
     const isRange = Array.isArray(value);
     const values = toPrimitiveValues(value);
     const shape = useShape();
@@ -526,16 +527,16 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
           const mn = minRef.current;
           const mx = maxRef.current;
           const px0 = valueToPixel(v[0], mn, mx, w);
-          animate(motionX0, px0, spring.moderate);
+          moveThumb(motionX0, px0);
           if (isRange && v[1] !== undefined) {
             const px1 = valueToPixel(v[1], mn, mx, w);
-            animate(motionX1, px1, spring.moderate);
+            moveThumb(motionX1, px1);
           }
         }
       });
       ro.observe(el);
       return () => ro.disconnect();
-    }, [isRange, motionX0, motionX1]);
+    }, [isRange, motionX0, motionX1, moveThumb]);
 
     // ─── Sync motion values on value change (keyboard, programmatic) ─────────
     // Keyed on a string: `values` is a new array every render, which would
@@ -548,12 +549,12 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
       if (tw <= 0) return;
       const v = valuesRef.current;
       const px0 = valueToPixel(v[0], min, max, tw);
-      animate(motionX0, px0, spring.moderate);
+      moveThumb(motionX0, px0);
       if (isRange && v[1] !== undefined) {
         const px1 = valueToPixel(v[1], min, max, tw);
-        animate(motionX1, px1, spring.moderate);
+        moveThumb(motionX1, px1);
       }
-    }, [valuesKey, min, max, isRange, motionX0, motionX1]);
+    }, [valuesKey, min, max, isRange, motionX0, motionX1, moveThumb]);
 
     // ─── Range crossing prevention ───────────────────────────────────────────
     // Each thumb stops half a thumb short of the other, so they never swap.
@@ -622,7 +623,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
         const snappedPx = valueToPixel(snappedValue, min, max, layoutWidth);
 
         const finalPx = clampForRange(snappedPx, activeDragThumb.current);
-        animate(motionX, finalPx, spring.moderate);
+        moveThumb(motionX, finalPx);
 
         // From the clamped pixel, so the value matches where the thumb stopped.
         const finalValue = pixelToValue(finalPx, min, max, step, layoutWidth, stepValues);
@@ -640,6 +641,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
         stepValues,
         motionX0,
         motionX1,
+        moveThumb,
         clampForRange,
         emitChange,
       ],
@@ -684,8 +686,8 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
       const currentPx = motionX.get();
       const snapped = pixelToValue(currentPx, min, max, step, tw, stepValues);
       const snappedPx = valueToPixel(snapped, min, max, tw);
-      animate(motionX, snappedPx, spring.moderate);
-    }, [min, max, step, stepValues, motionX0, motionX1]);
+      moveThumb(motionX, snappedPx);
+    }, [min, max, step, stepValues, motionX0, motionX1, moveThumb]);
 
     // ─── Keyboard changes from the slider primitive ──────────────────────────
     // Arrow keys are handled by the Base UI slider underneath. In steps mode
@@ -1139,6 +1141,7 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
     },
     ref,
   ) => {
+    const { move: moveFill } = usePositionTransition(spring.fast);
     const containerRef = useRef<HTMLDivElement>(null);
     // Row presses and the scrubber's handle strip track their drags apart.
     const dragging = useRef(false);
@@ -1277,9 +1280,9 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
     useEffect(() => {
       if (dragging.current || handleDragging.current) return;
       const percent = max === min ? 0 : Math.max(0, Math.min(1, (value - min) / (max - min)));
-      animate(fillPercent, percent, spring.fast);
-      animate(zeroOffset, value === min ? zeroTarget : 0, spring.fast);
-    }, [value, min, max, variant, fillPercent, zeroOffset, zeroTarget]);
+      moveFill(fillPercent, percent);
+      moveFill(zeroOffset, value === min ? zeroTarget : 0);
+    }, [value, min, max, variant, fillPercent, zeroOffset, zeroTarget, moveFill]);
 
     // Visual x over visual width holds at any ancestor scale. Clamping maps
     // presses in the 8px gutters to min or max.
@@ -1315,11 +1318,11 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
         const newVal = getValueFromX(e.clientX);
         onChange(newVal);
         const newPercent = Math.max(0, Math.min(1, (newVal - min) / (max - min)));
-        animate(fillPercent, newPercent, spring.fast);
-        animate(zeroOffset, newVal === min ? zeroTarget : 0, spring.fast);
+        moveFill(fillPercent, newPercent);
+        moveFill(zeroOffset, newVal === min ? zeroTarget : 0);
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       },
-      [disabled, getValueFromX, onChange, fillPercent, zeroOffset, zeroTarget, min, max],
+      [disabled, getValueFromX, onChange, fillPercent, zeroOffset, zeroTarget, min, max, moveFill],
     );
 
     const handlePointerMove = useCallback(
@@ -1333,11 +1336,11 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
         if (variant === 'scrubber') {
           fillPercent.set(newPercent);
         } else {
-          animate(fillPercent, newPercent, spring.fast);
+          moveFill(fillPercent, newPercent);
         }
-        animate(zeroOffset, newVal === min ? zeroTarget : 0, spring.fast);
+        moveFill(zeroOffset, newVal === min ? zeroTarget : 0);
       },
-      [getValueFromX, onChange, variant, fillPercent, zeroOffset, zeroTarget, min, max],
+      [getValueFromX, onChange, variant, fillPercent, zeroOffset, zeroTarget, min, max, moveFill],
     );
 
     // No settle step on release: every move already landed on a snapped value.
@@ -1360,10 +1363,10 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
         const newVal = getValueFromX(e.clientX);
         onChange(newVal);
         fillPercent.set(Math.max(0, Math.min(1, (newVal - min) / (max - min))));
-        animate(zeroOffset, newVal === min ? zeroTarget : 0, spring.fast);
+        moveFill(zeroOffset, newVal === min ? zeroTarget : 0);
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       },
-      [disabled, getValueFromX, onChange, fillPercent, zeroOffset, zeroTarget, min, max],
+      [disabled, getValueFromX, onChange, fillPercent, zeroOffset, zeroTarget, min, max, moveFill],
     );
 
     const handleResizePointerMove = useCallback(
@@ -1372,9 +1375,9 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
         const newVal = getValueFromX(e.clientX);
         onChange(newVal);
         fillPercent.set(Math.max(0, Math.min(1, (newVal - min) / (max - min))));
-        animate(zeroOffset, newVal === min ? zeroTarget : 0, spring.fast);
+        moveFill(zeroOffset, newVal === min ? zeroTarget : 0);
       },
-      [getValueFromX, onChange, fillPercent, zeroOffset, zeroTarget, min, max],
+      [getValueFromX, onChange, fillPercent, zeroOffset, zeroTarget, min, max, moveFill],
     );
 
     const handleResizePointerUp = useCallback(() => {

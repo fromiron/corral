@@ -210,12 +210,12 @@ export function FirstRequest({
       data-testid="project-request"
       className="mx-auto grid w-full min-w-0 max-w-2xl gap-3 text-left"
     >
-      <div
+      <h3
         className="mb-2 text-balance text-center text-title text-foreground sm:text-display"
         style={{ fontVariationSettings: fontWeights.semibold }}
       >
         {t('heading')}
-      </div>
+      </h3>
       <fieldset disabled={busy} className="min-w-0">
         <ComposerCard
           label={t('label')}
@@ -250,7 +250,7 @@ export function FirstRequest({
           }
           attach={
             <Menu>
-              <Tooltip content={tc('attachmentActions')}>
+              <Tooltip content={tc('attachmentActions')} side="left">
                 <MenuTrigger
                   render={
                     <Button
@@ -286,12 +286,13 @@ export function FirstRequest({
           }
           settings={
             <>
-              {profiles?.length || agents.length || choice.externalAgent ? (
+              {profiles?.length || agents.length || selected ? (
                 <AutoModelMenu
                   limitShortcut
                   value={choice}
                   profiles={profiles ?? []}
                   agents={agents}
+                  simulation={runMode === 'mock' && !selected ? 'server' : null}
                   {...(!selected && !profile ? { missingName: tc('modelPicker.unavailable') } : {})}
                   showReasoning={!!profile || !!choice.externalAgent}
                   disabled={busy}

@@ -98,6 +98,7 @@ function ToolLine({
               harnesses={null}
               intent="next"
               browserMode={false}
+              simulatedDefault={false}
               externalAgents={false}
               choice={choice}
               profiles={profiles}

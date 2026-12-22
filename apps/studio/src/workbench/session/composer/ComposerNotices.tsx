@@ -159,12 +159,34 @@ export function ComposerNotices({
           title={t('modelNotReady', { model: blockedModel })}
         />
       ) : null}
-      {refusal?.withdrawal ? (
-        <Banner status="warning" contrast="high" role="alert">
-          <BannerTitle>{refusal.message}</BannerTitle>
-          <BannerActions>
-            <Button variant="secondary" disabled={busy} onClick={onRetry}>
-              {t('checkCancellation')}
+      {refusal?.withdrawal || refusal?.network ? (
+        <Banner
+          status="warning"
+          contrast="high"
+          role="alert"
+          data-testid="refusal"
+          data-kind={refusal.withdrawal ? 'withdrawal' : 'network'}
+          className="items-start @max-sm/composer:p-2"
+        >
+          <div className="col-start-2 row-start-1 min-w-0 space-y-1 wrap-anywhere">
+            <BannerTitle>
+              {t(refusal.withdrawal ? 'queueCancelUnknown' : 'requestUnknown')}
+            </BannerTitle>
+            {refusal.volatile ? <p>{t('recoveryUnavailable')}</p> : null}
+            {refusal.message ? (
+              <details className="text-caption">
+                <summary>{tr('diagnostics')}</summary>
+                <p>{refusal.message}</p>
+              </details>
+            ) : null}
+          </div>
+          <BannerActions className="self-center @max-sm/banner:col-start-1 @max-sm/banner:col-end-[-1]">
+            <Button
+              className="h-auto min-h-9 max-w-full whitespace-normal wrap-anywhere @max-sm/banner:px-2"
+              disabled={busy}
+              onClick={onRetry}
+            >
+              {t(refusal.withdrawal ? 'checkCancellation' : 'checkRequest')}
             </Button>
           </BannerActions>
         </Banner>
@@ -199,7 +221,6 @@ export function ComposerNotices({
           code={refusal.code}
           owner={refusal.owner}
           reason={refusal.reason}
-          network={refusal.network}
           onRetry={onRetry}
           onAdvisor={onAdvisor}
         />

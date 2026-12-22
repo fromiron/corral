@@ -854,11 +854,11 @@ describe('the meeting’s activity bar', () => {
     expect(words).not.toMatch(/repl/);
   });
 
-  it('an empty meeting: the line is there, the same height, saying nothing', async () => {
+  it('an empty meeting keeps its live region silent and leaves no blank activity row', async () => {
     const f = await mount(view([]));
     expect(activity(f.container)?.getAttribute('data-line')).toBe('none');
-    expect(line(f.container)?.textContent).toBe('');
-    expect(line(f.container)?.className).toContain('h-8');
+    expect(activity(f.container)?.querySelector('[role="status"]')?.textContent).toBe('');
+    expect(activity(f.container)?.querySelector('[data-activity-bar]')).toBeNull();
   });
 });
 

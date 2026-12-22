@@ -1,5 +1,6 @@
 import type { MeetingConfig, ModelChoice } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
+import { useModelDisplayName } from '@corral/react';
 
 import {
   Button,
@@ -113,6 +114,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
   const { repository, mode, live } = useServices();
   const navigate = useNavigate();
   const profiles = useModelProfiles();
+  const modelName = useModelDisplayName();
   const formId = useId();
   const liveModels = sessionRunMode(mode, live) === 'live';
   const agents = useExternalAgents().value?.agents ?? [];
@@ -143,7 +145,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
       <ModelSelect
         label={label}
         value={choice.modelProfile}
-        options={available.map((id) => ({ id, name: id, description: '' }))}
+        options={available.map((id) => ({ id, name: modelName(id, 'mock'), description: '' }))}
         onValueChange={(modelProfile) => onChange({ modelProfile })}
       />
     );
@@ -167,7 +169,9 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
   ]);
   const participants = draftParticipants.map((item, index) => {
     const choice = item.choice.modelProfile ? item.choice : pick(index);
-    const profile = profiles?.find((entry) => entry.profileId === choice.modelProfile);
+    const profile = liveModels
+      ? profiles?.find((entry) => entry.profileId === choice.modelProfile)
+      : undefined;
     const model =
       externalOption(choice)?.name ??
       (profile && modelNameAlone(profile)) ??

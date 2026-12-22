@@ -95,6 +95,7 @@ function harness(overrides: Partial<SendDeps> = {}) {
       live: true,
       transport: {
         startRun,
+        getReceipt: async () => null,
         prepareRun: vi.fn(async () => ({ ready: true, problems: [] })),
         sendCommand,
       },
@@ -324,6 +325,36 @@ describe('composer send paths', () => {
       network: true,
     });
     expect(h.deps.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it('leaving during a receipt lookup cannot cancel a committed run or drop the missing entry', async () => {
+    const h = harness();
+    h.startRun.mockRejectedValueOnce(new Error('lost response'));
+    await sendRequest(h.deps, input());
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const cancelStart = vi.fn(async () => ({ start: null, cancellation: null }));
+    Object.assign(h.deps.services.transport, {
+      cancelStart,
+      getStartReceipt: async (commandId: string, signal?: AbortSignal) => {
+        reading.resolve();
+        await release.promise;
+        signal?.throwIfAborted();
+        return { sessionId: 'session', runId: 'run_committed', receipt: { commandId } };
+      },
+    });
+    const retry = sendRequest(h.deps, input());
+    await reading.promise;
+    cancelPendingStart(h.deps.services, 'session', h.deps.pendingStart.current, () => 'stop');
+    release.resolve();
+    const outcome = await retry;
+    expect(cancelStart).not.toHaveBeenCalled();
+    expect(outcome.startedRunId).toBe('run_committed');
+    expect(h.addSessionEntry).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({ commandId: 'cmd_fixed', state: 'started', runId: 'run_committed' }),
+    );
+    expect(h.startRun).toHaveBeenCalledTimes(1);
   });
 
   it('recovers a start receipt before retrying a missing conversation entry', async () => {

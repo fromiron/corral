@@ -166,7 +166,7 @@ test('global destinations stay available with the list hidden and Chats restores
     .getByTestId('app-sidebar')
     .getByRole('link', { name: 'New conversation', exact: true })
     .click();
-  const request = page.getByRole('combobox', { name: 'Request', exact: true });
+  const request = page.getByRole('textbox', { name: 'Request', exact: true });
   await request.fill('미완성 초안');
   const path = new URL(page.url()).pathname;
   await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
@@ -239,7 +239,7 @@ test('navigates across projects without downloading other conversations and thei
     (url) =>
       url.pathname === '/sessions/session_remote_1' && url.searchParams.get('compose') === 'true',
   );
-  const request = page.getByRole('combobox', { name: 'Request', exact: true });
+  const request = page.getByRole('textbox', { name: 'Request', exact: true });
   await expect(request).toBeVisible();
   await request.fill('Draft for Team 1');
   await sidebar.getByText('Project note 10', { exact: true }).click();

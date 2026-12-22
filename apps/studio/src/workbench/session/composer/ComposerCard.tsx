@@ -30,6 +30,7 @@ export interface SendTarget {
   menu: ReactNode;
   /** Send is held: nothing to send, or this send cannot go now. */
   sendDisabled: boolean;
+  hideSend?: boolean;
   /** A send key, or Send, was pressed. */
   send: (role: SendKeyRole) => void;
 }
@@ -157,7 +158,7 @@ export function ComposerCard({
       }
       renderAction={(action) => (
         <>
-          {!stop || hasText ? (
+          {!target.hideSend && (!stop || hasText) ? (
             <Tooltip content={target.meaning} shortcut={sendKeyLabel(sendKey)}>
               {pending
                 ? cloneElement(action, { loading: true, 'aria-busy': true } as Record<

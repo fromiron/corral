@@ -5,7 +5,9 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const translate = vi.hoisted(() => (key: string) => key);
+const translate = vi.hoisted(
+  () => (key: string, values?: { variant?: string }) => `${key}${values?.variant ?? ''}`,
+);
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const search = vi.hoisted(() => ({ current: {} as Record<string, string> }));
@@ -2370,6 +2372,7 @@ function collaborationView(complete: boolean) {
   const endedAt = '2026-10-15T00:00:07.600Z';
   const base = {
     ...firstRound(),
+    mode: 'mock' as const,
     collaboration: 'verify' as const,
     blind: true,
     answers: [
@@ -2505,6 +2508,17 @@ it('opens a cited passage in the public answer and keeps the other position and 
   expect(dialog.textContent).toContain('The deadline is unknown.');
 });
 
+it('keeps live profile IDs in a recorded collaboration when the current host simulates', async () => {
+  const session = collaborationView(true);
+  for (const round of session.rounds) round.mode = 'live';
+  const f = await mount(session);
+  await act(async () => must(f.button('openSources'), 'read the original answers').click());
+  const articles = document.querySelector('[role="dialog"] [role="tabpanel"]:not([hidden])');
+  expect(articles?.textContent).toContain('model-a');
+  expect(articles?.textContent).toContain('model-b');
+  expect(articles?.textContent).not.toContain('simulationVariant');
+});
+
 it('pairs each participant’s analysis and review across ordering and model reuse, keeping the selected reader', async () => {
   const session = collaborationView(true);
   session.config = {
@@ -2532,14 +2546,14 @@ it('pairs each participant’s analysis and review across ordering and model reu
     await vi.waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
   };
   expect(articles()).toHaveLength(2);
-  expect(articles().every((text) => text?.includes('model-a'))).toBe(true);
+  expect(articles().every((text) => text?.includes('simulationVariantA'))).toBe(true);
   await stage('compareStages');
   await vi.waitFor(() => expect(articles()[0]).toContain('noAddition'));
   expect(articles()[0]).toContain('The deadline is unknown.');
   expect(articles()[1]).toContain('Six seats remain.');
   expect(articles()[1]).toContain('The limit is lower.');
   await click('oneReader');
-  await click('Builder · model-a');
+  await click('Builder · simulationVariantA');
   await click('stackSources');
   expect(articles()).toHaveLength(1);
   expect(articles()[0]).toContain('The limit is lower.');
@@ -2564,7 +2578,9 @@ it('reads only the finished stage while waiting and stays open when the result a
   expect(bar.textContent).toContain('0:07');
   expect(bar.textContent).not.toContain('readAnalysis');
   expect(bar.textContent).toContain('reviewLabel');
-  expect(bar.querySelector('[data-activity-role="review/p2"]')?.textContent).toContain('model-b');
+  expect(bar.querySelector('[data-activity-role="review/p2"]')?.textContent).toContain(
+    'simulationVariantB',
+  );
   const openers = bar.querySelectorAll<HTMLButtonElement>('[data-activity-role] button');
   expect(openers).toHaveLength(1);
   await act(async () => openers[0]!.click());

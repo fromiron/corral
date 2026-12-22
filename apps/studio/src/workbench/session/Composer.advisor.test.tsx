@@ -744,6 +744,6 @@ it('a refusal that left no message is said under the input, with what helps', as
   expect(refusal?.getAttribute('role')).toBe('alert');
   expect(said(f)).toHaveLength(1);
   expect([...(refusal?.querySelectorAll('button') ?? [])].map((node) => node.textContent)).toEqual([
-    messages.Refusal.retry,
+    messages.Sessions.checkRequest,
   ]);
 });

@@ -258,9 +258,9 @@ export function CollaborationSources({
   showConclusion: (id: string) => void;
 }) {
   const tb = useTranslations('MeetingBoard');
-  const label = useMeetingModelLabel();
   const content = useRef<HTMLDivElement>(null);
   const first = view.rounds.find((round) => round.roundId === reading.roundId);
+  const label = useMeetingModelLabel(first?.mode);
   const [active, setActive] = useState<string>(first?.kind ?? 'all');
   const [layout, setLayout] = useRemembered<Layout>('corral:meeting-source-layout:v1', 'columns');
   const [single, setSingle] = useState(Boolean(reading.source));

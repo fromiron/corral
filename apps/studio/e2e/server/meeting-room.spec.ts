@@ -67,9 +67,9 @@ async function createMeeting(page: Page, corral: Harness, development = true) {
     await dialog.getByRole('button', { name: 'Apply development roles', exact: true }).click();
   await dialog.getByRole('button', { name: 'Remove participant 3', exact: true }).click();
   if (development) {
-    await chooseModel(page, 'Participant 1 model', 'model-b');
+    await chooseModel(page, 'Participant 1 model', 'Simulation B');
     await expect(
-      dialog.getByRole('button', { name: 'Participant 1 model: model-b', exact: true }),
+      dialog.getByRole('button', { name: 'Participant 1 model: Simulation B', exact: true }),
     ).toBeVisible();
   }
   await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
@@ -368,7 +368,7 @@ test.describe('a long cross-review', () => {
     await activity.getByRole('button', { name: 'Activity details' }).click();
     await expect(shortcut).toHaveCount(0);
     await expect(activity.getByText('Cross-review', { exact: true })).toBeVisible();
-    await expect(activity).toContainText('model-b');
+    await expect(activity).toContainText('Simulation B');
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(1);
     await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
@@ -559,7 +559,7 @@ test.describe('reading a long analysis during synthesis', () => {
     await checkTab('Compare stages');
     await page.setViewportSize(desktop);
     await expect.poll(split).toBe(true);
-    await dialog.getByRole('button', { name: 'Architect · model-b', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Architect · Simulation B', exact: true }).click();
     await expect(combined).toContainText('Architect');
     await expect(combined).not.toContainText('Builder');
     await dialog.getByRole('button', { name: 'Go to conclusion' }).press('Enter');

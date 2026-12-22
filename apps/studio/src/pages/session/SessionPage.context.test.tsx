@@ -325,6 +325,53 @@ it('exposes the demo model picker as simulation without pretending a model is co
   expect(document.querySelector('[role="switch"]')).toBeNull();
 });
 
+it('shows simulation for the default on a server with live models switched off', async () => {
+  fixture.profiles = [];
+  const f = await mount('simulation_default', null);
+  const picker = f.container.querySelector('[data-slot="model-picker-trigger"]');
+  expect(picker?.textContent).toContain('Simulation');
+  expect(picker?.getAttribute('aria-description') ?? '').not.toMatch(/model-a|Unavailable profile/);
+  await f.click('Model: Simulation');
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('No live model is called');
+  expect(dialog?.textContent).not.toMatch(/demo|model-a|Unavailable profile/i);
+  expect(dialog?.querySelector('[role="option"], [role="radio"]')).toBeNull();
+});
+
+it('keeps an explicitly saved missing profile even when its ID matches the simulated default', async () => {
+  fixture.profiles = [];
+  const f = await mount('missing_saved', null, [], [], 'server', false, {
+    session: { choice: { modelProfile: 'model-a' } },
+  });
+  await f.click('Model: model-a');
+  const option = document.querySelector('[role="option"]');
+  expect(option?.getAttribute('aria-disabled')).toBe('true');
+  expect(option?.textContent).toContain('model-a');
+  expect(option?.textContent).toContain(messages.Composer.modelPicker.missing);
+});
+
+it('keeps a saved ACP model and effort visible when the server has no native profiles', async () => {
+  fixture.profiles = [];
+  const f = await mount('missing_acp', null, [], [], 'server', false, {
+    session: {
+      choice: {
+        modelProfile: 'model-a',
+        externalAgent: {
+          agentId: 'writer',
+          config: {
+            model: { configId: 'model', value: 'model-b' },
+            reasoning: { configId: 'effort', value: 'high' },
+          },
+        },
+      },
+    },
+  });
+  const picker = f.container.querySelector('[data-slot="model-picker-trigger"]');
+  expect(picker?.getAttribute('aria-label')).toBe('Model: model-b high');
+  expect(picker?.getAttribute('aria-description')).toContain(messages.ExternalAgents.unavailable);
+  expect(picker?.textContent).not.toContain('Simulation');
+});
+
 it('queues a captured source with the draft images, consumes both, and starts that snapshot without consuming a later draft', async () => {
   const sessionId = 'queue_capture';
   writeComposerDraft(sessionId, {
@@ -523,11 +570,14 @@ it('clears a bare slash on Escape without sending it', async () => {
     input?.setSelectionRange(1, 1);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(input?.getAttribute('aria-expanded')).toBe('true');
+  const menu = document.getElementById(input?.getAttribute('aria-controls') ?? '');
+  expect(menu?.getAttribute('role')).toBe('listbox');
   await act(async () =>
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
   );
   expect(input?.value).toBe('');
+  expect(input?.hasAttribute('aria-controls')).toBe(false);
+  expect(menu?.isConnected).toBe(false);
   expect(f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled).toBe(
     true,
   );

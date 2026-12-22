@@ -7,6 +7,7 @@ import {
   observedAgentModels,
   type RunSessionStore,
   type TraceStep,
+  useModelDisplayName,
 } from '@corral/react';
 import { Button, PresenceLabel, SafeMarkdown, useReleasedWords } from '@corral/react/components';
 import { useState } from 'react';
@@ -86,7 +87,10 @@ export function ConsultationDetail({
   const done =
     TERMINAL_RUN_STATUSES.has(projection.status) ||
     TERMINAL_EXECUTION_STATUSES.has(execution.status);
-  const models = observedAgentModels(projection, [execution.executionId]).map((m) => m.name);
+  const modelName = useModelDisplayName();
+  const models = observedAgentModels(projection, [execution.executionId], modelName).map(
+    (m) => m.name,
+  );
   const body = (id: string | undefined, markdown = false) =>
     id && readable(id) ? (
       <ConsultationText session={session} id={id} markdown={markdown} />

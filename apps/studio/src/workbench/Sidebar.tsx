@@ -382,10 +382,8 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
 }
 
 /**
- * Row heights of the project list, per density. A session row holds its title and one line of
- * state and time, each at its type role's full line height, so neither line is clipped. The
- * virtual list estimates rows by these and draws session rows at exactly these heights. Every
- * project row uses one measured button height when that reading is non-zero.
+ * Row heights at a 16px root. Session links hold the title and state at full line height.
+ * The virtual list scales these estimates with the root and measures the project button.
  */
 export function sidebarRowHeights(compact: boolean) {
   return compact
@@ -671,12 +669,22 @@ function ProjectsPane({
   const [contextOpen, setContextOpen] = useState(false);
   const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
   const scroll = useRef<HTMLElement>(null);
+  const primaryMenu = useRef<HTMLUListElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const size = useSize();
   const compact = size.variant === 'compact';
-  const heights = useMemo(() => sidebarRowHeights(compact), [compact]);
+  const [textScale, setTextScale] = useState(1);
   const [projectHeight, setProjectHeight] = useState<number | undefined>(undefined);
+  const heights = useMemo(() => {
+    const base = sidebarRowHeights(compact);
+    return {
+      heading: PROJECTS_HEADER_HEIGHT * textScale,
+      project: projectHeight ?? base.project * textScale,
+      session: base.session * textScale,
+      empty: base.empty * textScale,
+    };
+  }, [compact, projectHeight, textScale]);
   const currentSessions = useMemo(
     () =>
       model.sessions.map((session) => {
@@ -740,12 +748,7 @@ function ProjectsPane({
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
-    estimateSize: (index) => {
-      const row = rows[index];
-      if (row?.kind === 'heading') return PROJECTS_HEADER_HEIGHT;
-      if (row?.kind === 'project') return projectHeight ?? heights.project;
-      return heights[row?.kind ?? 'session'];
-    },
+    estimateSize: (index) => heights[rows[index]?.kind ?? 'session'],
     scrollMargin,
     overscan: 2,
     getItemKey: useCallback(
@@ -768,19 +771,23 @@ function ProjectsPane({
     if (!viewport || !menu) return;
     // The primary menu and project label share this scroller. Their measured
     // height is the virtual list's origin, not another scroll surface.
-    const measure = () =>
+    const measure = () => {
+      const rem = Number.parseFloat(getComputedStyle(menu.ownerDocument.documentElement).fontSize);
+      setTextScale(rem > 0 ? rem / 16 : 1);
       setScrollMargin(
         menu.getBoundingClientRect().top -
           viewport.getBoundingClientRect().top +
           viewport.scrollTop,
       );
+    };
     measure();
     const observer = new ResizeObserver(measure);
     const content = menu.closest('[data-sidebar="content"]');
     observer.observe(content ?? menu);
+    if (primaryMenu.current) observer.observe(primaryMenu.current);
     return () => observer.disconnect();
   }, []);
-  // A density change resizes every row: the virtual list lays them out again.
+  // estimateSize changes do not invalidate the virtualizer's cached positions.
   const laidOut = useRef(heights);
   useLayoutEffect(() => {
     if (laidOut.current === heights) return;
@@ -809,14 +816,6 @@ function ProjectsPane({
     observer.observe(button);
     return () => observer.disconnect();
   }, [renderedRows, heights]);
-  // estimateSize is not a measurement dependency, so a new project height has
-  // to drop the cached estimate explicitly.
-  const measuredProject = useRef(projectHeight);
-  useLayoutEffect(() => {
-    if (measuredProject.current === projectHeight) return;
-    measuredProject.current = projectHeight;
-    virtual.measure();
-  }, [projectHeight, virtual]);
   const measurements = virtual.measurementsCache;
   const tree = useMemo(() => {
     const groups: {
@@ -842,7 +841,7 @@ function ProjectsPane({
         });
       const group = groups.at(-1);
       if (!group || row.kind === 'heading') {
-        offset += row.kind === 'heading' ? PROJECTS_HEADER_HEIGHT : heights.session;
+        offset += heights[row.kind];
         continue;
       }
       const measured = useMeasured ? measurements[index] : undefined;
@@ -1165,7 +1164,7 @@ function ProjectsPane({
           }}
         >
           <SidebarGroup>
-            <SidebarMenu>
+            <SidebarMenu ref={primaryMenu}>
               <SidebarMenuItem>
                 {newShortcut ? (
                   // The row already says what it does; its tooltip adds only the shortcut.

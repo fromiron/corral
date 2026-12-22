@@ -515,11 +515,11 @@ export function ComposerInput({
         aria-label={label}
         {...(menus
           ? {
-              role: 'combobox',
-              'aria-expanded': open,
               'aria-autocomplete': 'list' as const,
-              'aria-controls': open ? listId : undefined,
-              'aria-activedescendant': open && count ? `${listId}-${selected}` : undefined,
+              'aria-haspopup': 'listbox' as const,
+              'aria-controls': open && placement ? listId : undefined,
+              'aria-activedescendant':
+                open && placement && count ? `${listId}-${selected}` : undefined,
             }
           : {})}
         value={value}

@@ -216,6 +216,33 @@ function show(
   return { container, step, onSelectExecution, onSelectCall, render };
 }
 
+it('labels simulated steps by the recorded run and keeps identical live model names intact', () => {
+  const mock = projection({
+    mode: 'mock',
+    status: 'running',
+    modelProfiles: {
+      'model-a': { profile: 'model-a', provider: null, modelId: null, auth: 'mock' },
+      'model-b': { profile: 'model-b', provider: null, modelId: null, auth: 'mock' },
+    },
+  });
+  const { container, render } = show({ projection: mock });
+  const step = (id: string) => container.querySelector(`[data-step-entry="${id}"]`);
+  expect(step('lead')?.textContent).toContain('Simulation A');
+  expect(step('helper')?.textContent).toContain('Simulation B');
+  expect(step('lead')?.querySelector('[title="model-a"]')).toBeNull();
+  render(
+    projection({
+      mode: 'live',
+      modelProfiles: {
+        'model-a': { profile: 'model-a', provider: 'local', modelId: 'model-a', auth: 'api_key' },
+      },
+    }),
+  );
+  expect(step('lead')?.textContent).toContain('model-a');
+  expect(step('helper')?.textContent).toContain('model-b');
+  expect(step('lead')?.textContent).not.toContain('Simulation');
+});
+
 it('lists each execution under the one that delegated it, a failed one with its recorded reason', () => {
   const { container, step, onSelectExecution } = show({ waterfall: true });
   expect(

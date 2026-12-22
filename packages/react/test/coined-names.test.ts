@@ -41,8 +41,8 @@ describe('the names and meanings in the glossary', () => {
       'paddock',
       'Worktree',
       '워크트리',
-      'A separate Git worktree for this conversation, so runs never touch the project source folder.',
-      '프로젝트 원본 폴더를 건드리지 않고 실행이 일하도록 대화마다 따로 두는 Git 워크트리입니다.',
+      'A separate Git worktree for this conversation that does not restrict access to the original project folder.',
+      '이 대화에서 작업할 별도의 Git 워크트리로, 원본 폴더에 대한 접근까지 차단하지는 않습니다.',
     ],
   ])(
     '%s has its name and meaning in both languages',

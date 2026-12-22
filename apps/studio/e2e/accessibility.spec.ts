@@ -23,6 +23,12 @@ async function activate(page: Page, target: Locator) {
   await page.keyboard.press('Enter');
 }
 
+async function elementId(element: Locator) {
+  const id = await element.getAttribute('id');
+  if (!id) throw new Error(`Missing ID on ${element}`);
+  return id;
+}
+
 test('the keyboard runs the example and opens the command list without sending a second request', async ({
   page,
 }) => {
@@ -32,8 +38,20 @@ test('the keyboard runs the example and opens the command list without sending a
   await tabTo(page, requestBox(page));
   const box = requestBox(page);
   await box.press('/');
-  await expect(page.getByRole('listbox', { name: 'Commands' })).toBeVisible();
+  const commands = page.getByRole('listbox', { name: 'Commands' });
+  await expect(commands).toBeVisible();
+  await expect(box).toHaveRole('textbox');
+  await expect(box).toHaveAttribute('aria-controls', await elementId(commands));
+  const selected = commands.getByRole('option', { selected: true });
+  const first = await elementId(selected);
+  await box.press('ArrowDown');
+  await expect(selected).not.toHaveAttribute('id', first);
+  await expect(box).toHaveAttribute('aria-activedescendant', await elementId(selected));
+  await expect(box).toBeFocused();
   await box.press('Escape');
+  await expect(commands).toHaveCount(0);
+  await expect(box).not.toHaveAttribute('aria-controls');
+  await expect(box).not.toHaveAttribute('aria-activedescendant');
   await expect(box).toBeFocused();
   await expect(page.getByTestId('chat-timeline').locator('[data-testid^=run-card-]')).toHaveCount(
     2,
@@ -46,6 +64,10 @@ for (const instruction of ['일차 자료만 사용하고 확인하지 못한 �
     await page.getByRole('button', { name: 'Run example' }).click();
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20000 });
     const input = requestBox(page);
+    await expect(page.locator('[data-work-phase=completed]')).toBeVisible({ timeout: 20_000 });
+    await expect(input).toHaveAccessibleDescription(
+      'Send to: new run in this conversation · new request',
+    );
     await input.fill(instruction);
     await dispatchInPage(input, 'compositionstart', { data: '' });
     await dispatchInPage(input, 'compositionupdate', { data: instruction });

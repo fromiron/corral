@@ -10,7 +10,7 @@ can still describe an earlier layout. Record any divergence you observe.
 - **Timeline** (`getByTestId('chat-timeline')`). Requests, work logs and replies.
   Rows are virtualized. Use [both scroll directions](../references/interactions.md#virtual-timelines)
   to check a long timeline.
-- **Composer** (region `Request`). The `Request` combobox, its accessible
+- **Composer** (region `Request`). The multiline `Request` textbox, its accessible
   destination description and the send controls. Stop stays in the composer.
 - **Activity bar** (`getByTestId('activity-bar')`). Run status, the queue when
   present, `Overview` and the disclosure for details and roles.
@@ -21,7 +21,7 @@ can still describe an earlier layout. Record any divergence you observe.
 
 In a fresh workspace on `/projects/default`, use the main area's `New conversation`
 button. The sidebar entry with the same name is a link. Wait for a new
-`/sessions/session_…` path and a visible `Request` combobox. This is
+`/sessions/session_…` path and a visible `Request` textbox. This is
 `conversation-idle`. The [setup snippet](../references/interactions.md#set-up-one-conversation)
 provides `input`, `button`, `expect` and `readSession`.
 

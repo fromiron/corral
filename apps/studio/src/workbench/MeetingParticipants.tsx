@@ -1,5 +1,6 @@
 import { type MeetingView, type ModelChoice, SECRETARY_ID } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
+import { useModelDisplayName } from '@corral/react';
 import {
   AgentAvatar,
   Button,
@@ -11,10 +12,13 @@ import {
 } from '@corral/react/components';
 import { Users } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
+import { useServices } from '../services.tsx';
+import { sessionRunMode } from './modelChoice.ts';
 import { useModelProfiles } from './useModels.ts';
 
-export function useMeetingModelLabel() {
+export function useMeetingModelLabel(mode: 'mock' | 'live' | undefined) {
   const profiles = useModelProfiles();
+  const modelName = useModelDisplayName();
   return ({ modelProfile: profileId, externalAgent }: ModelChoice, name: string, short = false) => {
     if (externalAgent) {
       const label = externalAgent.config?.model.value;
@@ -22,8 +26,9 @@ export function useMeetingModelLabel() {
         .filter(Boolean)
         .join(' · ');
     }
-    const profile = profiles?.find((item) => item.profileId === profileId);
-    const label = profile?.label ?? profileId;
+    const profile =
+      mode === 'mock' ? undefined : profiles?.find((item) => item.profileId === profileId);
+    const label = profile?.label ?? modelName(profileId, mode);
     const model = profile && modelNameAlone(profile);
     if (name === label || name === model) return null;
     return short ? (model ?? label) : label;
@@ -37,7 +42,8 @@ export function useMeetingModelLabel() {
  */
 export function MeetingParticipants({ view }: { view: MeetingView }) {
   const t = useTranslations('Meetings');
-  const model = useMeetingModelLabel();
+  const { mode, live } = useServices();
+  const model = useMeetingModelLabel(sessionRunMode(mode, live));
   const people = [
     ...view.config.participants.map((participant) => ({
       id: participant.participantId,

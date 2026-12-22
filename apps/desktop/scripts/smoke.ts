@@ -17,6 +17,7 @@ import { _electron, expect, type Page } from '@playwright/test';
 import {
   lastRunSucceeded,
   newConversation,
+  openSettings,
   requestBox,
   runGoing,
   slash,
@@ -64,6 +65,13 @@ const pauseActiveRun = async (page: Page) => {
   await expect(
     page.getByTestId('activity-bar').getByRole('button', { name: 'Resume', exact: true }),
   ).toBeVisible();
+};
+const showSidebar = async (page: Page) => {
+  const sidebar = page.getByTestId('app-sidebar');
+  const opener = page.getByRole('button', { name: 'Show the sidebar', exact: true });
+  await expect(sidebar.or(opener).first()).toBeVisible({ timeout: 30000 });
+  if (!(await sidebar.isVisible())) await opener.click();
+  await expect(sidebar).toBeVisible();
 };
 let application: Awaited<ReturnType<typeof launch>> | null = null;
 try {
@@ -250,7 +258,8 @@ try {
   );
   await slash(page, 'resume');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30000 });
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await showSidebar(page);
+  const settingsDialog = await openSettings(page);
   await page
     .getByRole('radiogroup', { name: 'Appearance', exact: true })
     .getByRole('radio', { name: 'Dark', exact: true })
@@ -279,7 +288,6 @@ try {
     ),
     2,
   );
-  const settingsDialog = page.getByRole('dialog', { name: 'Settings', exact: true });
   await expect(
     settingsDialog.getByRole('button', { name: 'Close settings', exact: true }),
   ).toBeInViewport();
@@ -309,7 +317,7 @@ try {
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   console.log('Settings modal: native 200% zoom, shortcut boundary and work return passed');
   await page
-    .getByRole('combobox', { name: 'Request', exact: true })
+    .getByRole('textbox', { name: 'Request', exact: true })
     .fill('A draft preserved across restart');
   mkdirSync(join(desktop, 'release'), { recursive: true });
   await page.screenshot({ path: join(desktop, 'release/desktop-smoke.png') });
@@ -322,7 +330,7 @@ try {
   await restored.waitForURL(/\/sessions\/session_/, { timeout: 30000 });
   await expect(lastRunSucceeded(restored)).toBeVisible();
   await expect(restored.getByTestId('chat-timeline').getByTestId('chat-result')).toBeVisible();
-  await expect(restored.getByRole('combobox', { name: 'Request', exact: true })).toHaveValue(
+  await expect(restored.getByRole('textbox', { name: 'Request', exact: true })).toHaveValue(
     'A draft preserved across restart',
   );
   await expect(restored.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -364,7 +372,7 @@ try {
   await expect(ended).toBeVisible();
   console.log('Interrupted turn notice passed');
   await expect(runGoing(restored)).toHaveCount(0);
-  await restored.getByRole('combobox', { name: 'Request', exact: true }).fill('Quit while paused');
+  await restored.getByRole('textbox', { name: 'Request', exact: true }).fill('Quit while paused');
   await restored.getByRole('button', { name: 'Send', exact: true }).click();
   await pauseActiveRun(restored);
   const stopped = application.waitForEvent('close');
@@ -390,11 +398,15 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
   }, state.workspace);
-  await recovery.evaluate(() => {
-    void (
-      window as unknown as { corralDesktop: { openWorkspace: () => Promise<void> } }
-    ).corralDesktop.openWorkspace();
-  });
+  await Promise.all([
+    recovery.waitForURL('corral://startup/'),
+    recovery.evaluate(() => {
+      void (
+        window as unknown as { corralDesktop: { openWorkspace: () => Promise<void> } }
+      ).corralDesktop.openWorkspace();
+    }),
+  ]);
+  await showSidebar(recovery);
   await expect(
     recovery.getByTestId('app-sidebar').getByRole('link', { name: /^Desktop packaged smoke/ }),
   ).toBeVisible({

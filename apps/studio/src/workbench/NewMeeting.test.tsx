@@ -3,17 +3,22 @@
 import type { MeetingConfig } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createTranslator } from 'use-intl/core';
 import { afterEach, expect, it, vi } from 'vitest';
+import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import type { ProfileInfo } from './useModels.ts';
 
+const picker = createTranslator({ locale: 'ko', messages: ko.Composer.modelPicker });
 const state = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   profiles: null as ProfileInfo[] | null,
   navigate: vi.fn(),
 }));
 vi.mock('use-intl', () => ({
-  useTranslations: () => (key: string, values?: { number?: number }) =>
-    `${key}${values?.number ?? ''}`,
+  useTranslations: (namespace: string) =>
+    namespace === 'Composer.modelPicker'
+      ? picker
+      : (key: string, values?: { number?: number }) => `${key}${values?.number ?? ''}`,
 }));
 vi.mock('../services.tsx', () => ({ useServices: () => state.services }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => state.profiles }));
@@ -518,9 +523,26 @@ it('with no connected model says only that, leaves the models empty and offers t
   expect(f.container.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it('uses readable numbered participant names for simulated models', async () => {
+it('labels simulated models in Korean and saves the chosen IDs with numbered participant names', async () => {
   const f = await mount(null, false);
+  const participant = f.container.querySelector<HTMLSelectElement>(
+    '[aria-label="participantModel1"]',
+  );
+  const secretary = f.container.querySelector<HTMLSelectElement>('[aria-label="secretaryModel"]');
+  if (!participant || !secretary) throw new Error('Missing meeting model choices');
+  const options = [...participant.options].filter((option) => option.value);
+  expect(options.map((option) => [option.value, option.text])).toEqual([
+    ['model-a', '시뮬레이션 A'],
+    ['model-b', '시뮬레이션 B'],
+  ]);
+  expect(secretary.selectedOptions[0]?.text).toBe('시뮬레이션 A');
+  await act(async () => {
+    participant.value = 'model-b';
+    participant.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   const meeting = await submit(f);
+  expect(meeting?.participants[0]?.modelProfile).toBe('model-b');
+  expect(meeting?.secretary.modelProfile).toBe('model-a');
   expect(meeting?.participants.map((item) => item.name)).toEqual([
     'participantDefault1',
     'participantDefault2',

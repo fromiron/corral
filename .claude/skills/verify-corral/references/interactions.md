@@ -21,7 +21,7 @@ const { withWriteReply, timelineKeys, firstFeedback } =
 const button = (root, name) => root.getByRole('button', { name, exact: true });
 await button(page.getByRole('main'), 'New conversation').click();
 await page.waitForURL(url => url.pathname.startsWith('/sessions/session_'));
-const input = page.getByRole('combobox', { name: 'Request', exact: true });
+const input = page.getByRole('textbox', { name: 'Request', exact: true });
 await expect(input).toBeVisible();
 const path = new URL(page.url()).pathname;
 const readSession = async () => {
@@ -72,11 +72,15 @@ page.on('requestfailed', r => {
   if (startsRun(r)) failed.push(r.failure()?.errorText);
 });
 await input.fill('Synthetic request');
+await expect(button(page.getByRole('region', { name: 'Request', exact: true }), 'Send')).toBeEnabled();
 await withWriteReply(page, { method: 'POST', path: '/api/v1/runs', status: 201, drop: true },
   () => input.press('Enter'));
-const retry = button(page.getByTestId('refusal'), 'Send again');
+const retry = button(page.getByTestId('refusal'), 'Check request');
+await expect(retry).toBeVisible();
+await page.reload();
 await expect(retry).toBeVisible();
 await expect(input).toHaveValue('Synthetic request');
+expect(sent).toHaveLength(1);
 await retry.click();
 await expect(input).toHaveValue('');
 await expect(retry).toBeHidden();
