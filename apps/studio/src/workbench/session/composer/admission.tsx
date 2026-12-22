@@ -1,15 +1,10 @@
 import type { PaddockSetup, WorkspacesApi, WorktreeView } from '@corral/client';
 import type { WorktreeSourceReason } from '@corral/contracts';
-import {
-  type ActivityBarLine,
-  Banner,
-  BannerActions,
-  BannerTitle,
-  Button,
-} from '@corral/react/components';
+import { type ActivityBarLine, Button } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
+import { ComposerSurface } from '../../ComposerSurface.tsx';
 import { createFromBranch, unavailableBase, worktreeFailure } from '../../gitBrowseData.ts';
 import { SetupOutput } from '../../PaddockSetupStatus.tsx';
 import { readWorkspaceAgain } from '../../workspaceEvents.ts';
@@ -264,7 +259,7 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
         text={own.output.text}
         failure={own.output.failure}
         onRetry={openOutput}
-        className="mx-3 mb-1"
+        className="mx-2 mt-2"
       />
     ) : null,
     openOutput,
@@ -289,23 +284,25 @@ export function AdmissionFailed({
 }) {
   const tc = useTranslations('Composer');
   return (
-    <Banner data-testid="worktree-admission-failed" status="error" contrast="high">
-      <BannerTitle>{failure.line}</BannerTitle>
-      <BannerActions>
-        {failure.setup ? (
-          <Button variant="tertiary" onClick={onOutput}>
-            {tc('workPlace.openOutput')}
-          </Button>
-        ) : null}
-        <Button variant="secondary" disabled={disabled} onClick={onRetry}>
-          {tc('workPlace.tryAgain')}
+    <ComposerSurface.Notice
+      data-testid="worktree-admission-failed"
+      status="error"
+      contrast="high"
+      title={failure.line}
+    >
+      {failure.setup ? (
+        <Button variant="tertiary" onClick={onOutput}>
+          {tc('workPlace.openOutput')}
         </Button>
-        {failure.readOnly ? (
-          <Button variant="tertiary" disabled={disabled} onClick={onReadOnly}>
-            {tc('workPlace.sendDirect')}
-          </Button>
-        ) : null}
-      </BannerActions>
-    </Banner>
+      ) : null}
+      <Button variant="secondary" disabled={disabled} onClick={onRetry}>
+        {tc('workPlace.tryAgain')}
+      </Button>
+      {failure.readOnly ? (
+        <Button variant="tertiary" disabled={disabled} onClick={onReadOnly}>
+          {tc('workPlace.sendDirect')}
+        </Button>
+      ) : null}
+    </ComposerSurface.Notice>
   );
 }

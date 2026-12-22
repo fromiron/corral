@@ -43,6 +43,7 @@ import {
   ExtensionUiNotice,
   ExtensionUiRequest,
   type ExtensionUiResult,
+  ExternalAgentDetail,
   type ExternalPlan,
   type ExternalTerminalExecution,
   type ExternalTerminalHandle,
@@ -201,6 +202,7 @@ import { investigationAgent } from './execution.ts';
 import {
   type ExternalRules,
   externalApprovalRefusal,
+  externalDetailRef,
   externalHost,
   externalRulesOf,
 } from './external-driver.ts';
@@ -4987,6 +4989,19 @@ export class Coordinator {
   getRunSnapshot(runId: string): RunSnapshot | null {
     const snapshot = this.store.getRun(runId)?.snapshot;
     return snapshot ? JSON.parse(canonicalJson(snapshot)) : null;
+  }
+
+  getExternalAgentDetail(
+    runId: string,
+    executionId: string,
+    agent: number,
+  ): ExternalAgentDetail | null | undefined {
+    const execution = this.projectionOf(runId)?.executions[executionId];
+    if (!execution?.reportedAgents?.[agent]) return undefined;
+    const id = execution.modelCallIds.at(-1);
+    if (!id) return null;
+    const body = this.store.getArtifactText(runId, externalDetailRef(executionId, agent, id));
+    return body === null ? null : ExternalAgentDetail.parse(JSON.parse(body));
   }
 
   getProviderHandoff(runId: string): ProviderHandoffPacket | null {
@@ -10266,6 +10281,12 @@ export class Coordinator {
       mode: run.snapshot.permissionMode ?? 'legacy',
       rules: run.externalRules.get(input.purpose),
       activePrompt: () => prompt()?.id,
+      saveDetail: (number, ref, detail) => {
+        if (run.stop.aborted || !run.projection.executions[executionId]?.reportedAgents?.[number])
+          return;
+        if (this.store.getArtifactText(run.runId, ref) === null)
+          this.store.putArtifactText(run.runId, ref, canonicalJson(detail));
+      },
       reportPlan: (items) => {
         if (input.purpose !== 'main' || run.snapshot.meeting || this.storageError) return;
         const update = WorkPlanUpdate.safeParse(this.bindPlan(run, input, items));

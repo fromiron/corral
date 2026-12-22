@@ -28,6 +28,7 @@ import {
   isAntigravityPermissionQuestion,
   isAntigravityPromptProgress,
 } from './antigravity.ts';
+import { childDetails } from './child-detail.ts';
 import { acpPermissionPolicy, unknownRecord } from './client-policy.ts';
 import {
   acpTerminalPrompt,
@@ -188,6 +189,7 @@ function v2PromptState() {
   });
   return {
     completed,
+    details: childDetails(),
     get active() {
       return started && !ended;
     },
@@ -412,7 +414,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       !turn.cancellation.aborted &&
       (version === 1 || v2?.active)
     )
-      turn.collaboration?.(sessionId, addressed, update, version === 1);
+      turn.collaboration?.(sessionId, addressed, update, version === 1, v2?.details);
     if ((version === 2 || addressed !== undefined) && addressed !== sessionId) return;
     if (version === 2 && update?.sessionUpdate === 'state_update') {
       if (Array.isArray(update.background)) {
@@ -1090,6 +1092,14 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           timedOut ||
           incomplete ||
           ('error' in outcome && !(cut && (state.cancelled || state.interrupted)));
+        if (v2 && !lost && !cut && !state.cancelled && host.reportExternalAgentDetail) {
+          for (const [agent, detail] of v2.details.entries()) {
+            if (state.cancelled) break;
+            try {
+              await host.reportExternalAgentDetail(permit.modelCallId, agent, detail);
+            } catch {}
+          }
+        }
         const progressText = v2?.progressText();
         await host.observe({
           kind: 'model_completed',

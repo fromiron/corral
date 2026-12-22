@@ -1,9 +1,10 @@
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
+import { Button } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { createContext, useContext, useEffect } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useServices } from '../services.tsx';
+import { ComposerSurface } from './ComposerSurface.tsx';
 import { type TerminalStore, terminalStore } from './terminals/store.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
@@ -55,30 +56,30 @@ function WriterNotice({ sessionId, store }: { sessionId: string; store: Terminal
   }, [sessionId, store]);
   if (!terminal) return null;
   return (
-    <Banner data-testid="terminal-writer-notice" status="warning" role="status">
-      <BannerTitle>
-        {t(terminal.state === 'uncertain' ? 'writerUncertainNotice' : 'writerNotice')}
-      </BannerTitle>
-      <BannerActions>
-        <Button
-          variant="secondary"
-          render={
-            <Link
-              to="/sessions/$sessionId"
-              params={{ sessionId }}
-              search={{ panel: 'terminal', terminal: terminal.terminalId }}
-              onClick={(event) => {
-                if (!openTerminal || event.defaultPrevented || event.button !== 0) return;
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                openTerminal(terminal.terminalId);
-              }}
-            />
-          }
-        >
-          {t('openControls')}
-        </Button>
-      </BannerActions>
-    </Banner>
+    <ComposerSurface.Notice
+      data-testid="terminal-writer-notice"
+      status="warning"
+      role="status"
+      title={t(terminal.state === 'uncertain' ? 'writerUncertainNotice' : 'writerNotice')}
+    >
+      <Button
+        variant="secondary"
+        render={
+          <Link
+            to="/sessions/$sessionId"
+            params={{ sessionId }}
+            search={{ panel: 'terminal', terminal: terminal.terminalId }}
+            onClick={(event) => {
+              if (!openTerminal || event.defaultPrevented || event.button !== 0) return;
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              openTerminal(terminal.terminalId);
+            }}
+          />
+        }
+      >
+        {t('openControls')}
+      </Button>
+    </ComposerSurface.Notice>
   );
 }

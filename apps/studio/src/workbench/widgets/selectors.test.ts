@@ -347,7 +347,8 @@ describe('chat widget selectors', () => {
         provisional: true,
         state: 'ready',
         files: 4,
-        lines: 12,
+        additions: 9,
+        deletions: 3,
         uncounted: 0,
       }),
       environment: { simulated: true, restricted: false },
@@ -377,7 +378,6 @@ describe('chat widget selectors', () => {
         provisional: false,
         state: 'unavailable',
         files: 0,
-        lines: 0,
         uncounted: 0,
       }).kind,
     ).not.toBe('count');

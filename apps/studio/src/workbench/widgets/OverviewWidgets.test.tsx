@@ -92,7 +92,6 @@ function model(patch: Partial<ChatWidgetModel> = {}): ChatWidgetModel {
     chips: ['context', 'changes'],
     changesLabel: 'fixed',
     changeFiles: 12,
-    changeLines: 3616,
     changeAdditions: 2589,
     changeDeletions: 1027,
     agents: null,
@@ -156,7 +155,7 @@ const widgets = (container: HTMLElement) =>
     (node) => node.dataset.overviewWidget,
   );
 
-it('shows the run in kit widgets whose details open in place', async () => {
+it('shows finished run totals and opens that run’s review from Overview', async () => {
   const container = await render(model());
   expect(widgets(container)).toEqual(['results', 'changes', 'context', 'usage']);
   const usage = container.querySelector<HTMLElement>('[data-overview-widget="usage"]');
@@ -167,6 +166,7 @@ it('shows the run in kit widgets whose details open in place', async () => {
   expect(usage?.textContent).not.toMatch(/limit|held|budget/i);
   expect(container.querySelector('[data-overview-widget="context"]')?.textContent).toContain('71%');
   const changes = container.querySelector('[data-overview-widget="changes"]');
+  expect(changes?.textContent).toContain('12 changed files');
   expect(changes?.textContent).toContain('+2,589');
   expect(changes?.textContent).toContain('−1,027');
   const resultButton = container.querySelector<HTMLButtonElement>(

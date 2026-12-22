@@ -125,7 +125,8 @@ export function ComposerCard({
       data-slot="composer-host"
       {...(framed
         ? {
-            className: '@container/composer gap-0 bg-transparent pt-0 shadow-none',
+            className:
+              '@container/composer gap-0 bg-transparent shadow-none not-has-[[data-slot=banner]]:pt-0',
             style: { boxShadow: 'none' },
           }
         : {
@@ -185,7 +186,11 @@ export function ComposerCard({
           ) : null}
         </>
       )}
-      contentSlot={notices}
+      contentSlot={
+        notices ? (
+          <div className="flex min-w-0 flex-col gap-1.5 has-data-[slot=banner]:pb-1">{notices}</div>
+        ) : null
+      }
       renderInput={(inputProps) => (
         <ComposerInput
           inputRef={inputProps.ref}

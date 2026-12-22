@@ -1028,6 +1028,12 @@ function RunWorkspace({
                     render: () => (
                       <RunCanvas
                         session={session}
+                        {...(workspaces
+                          ? {
+                              loadExternalAgentDetail: (id, executionId, agent) =>
+                                workspaces.externalAgentDetail(id, executionId, agent),
+                            }
+                          : {})}
                         display={graphDisplay}
                         onDisplayChange={setGraphChoice}
                         onFitWidthZoom={fitZoomed}

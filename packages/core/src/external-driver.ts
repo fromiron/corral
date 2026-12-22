@@ -5,6 +5,10 @@ import {
   type DecisionCancellation,
   type EffectiveHarnessSnapshot,
   type EventPayload,
+  EXTERNAL_AGENT_LIMIT,
+  EXTERNAL_DETAIL_PREFIX,
+  EXTERNAL_TEXT_LIMIT,
+  ExternalAgentDetail,
   type ExternalPermissionAnswer,
   type ExternalPermissionBasis,
   type ExternalPermissionOption,
@@ -23,6 +27,7 @@ import {
   type ToolProposal,
   type UserInputRequest,
 } from '@corral/contracts';
+import { redactPortableText } from './redact.ts';
 import { type ToolApprovalGrant, toolDescriptorHash, toolPermission } from './tool-policy.ts';
 
 export interface ExternalRules {
@@ -184,6 +189,23 @@ export type ExternalDraft =
   | Draft<'effect.settled'>
   | Draft<'external.permission_answered'>;
 
+export const externalDetailRef = (executionId: string, agent: number, modelCallId: string) =>
+  `${EXTERNAL_DETAIL_PREFIX}${encodeURIComponent(executionId)}:${agent}:${encodeURIComponent(modelCallId)}`;
+
+function safeReportText(value: ExternalAgentDetail['task']) {
+  if (!value) return null;
+  const text = redactPortableText(
+    value.text
+      .replace(/\bAuthorization:\s*Basic\s+\S+/gi, 'Authorization: Basic [redacted]')
+      .replace(/\b(?:xox[a-z]-|gh[pousr]_|github_pat_|sk-)[\w.-]+/gi, '[redacted]')
+      .replace(/\b[a-z]:\/[^\s<>"']+/gi, '[path]'),
+  );
+  return {
+    text: text.slice(0, EXTERNAL_TEXT_LIMIT).replace(/[\uD800-\uDBFF]$/, ''),
+    truncated: value.truncated || text.length > EXTERNAL_TEXT_LIMIT,
+  };
+}
+
 export interface ExternalHostPort {
   executionId: string;
   attemptNo: number;
@@ -192,6 +214,7 @@ export interface ExternalHostPort {
   rules: ExternalRules | undefined;
   activePrompt(): string | undefined;
   reportPlan(items: ExternalPlan): void;
+  saveDetail(agent: number, ref: string, detail: ExternalAgentDetail): void;
   nextId(kind: 'tool_call' | 'effect'): string;
   owned(): boolean;
   commit(drafts: ExternalDraft[]): void;
@@ -232,6 +255,7 @@ type ExternalHost = Pick<AgentHost, 'startExternalTerminal'> &
       | 'answerExternalPermission'
       | 'askExternalQuestion'
       | 'reportExternalPlan'
+      | 'reportExternalAgentDetail'
       | 'reportExternalCollaboration'
       | 'reportExternalTool'
       | 'beforeExternalPrompt'
@@ -353,6 +377,24 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
         }
       : {}),
     reportExternalTool: async (update) => report(update),
+    reportExternalAgentDetail: async (id, agent, input) => {
+      if (
+        !port.owned() ||
+        port.activePrompt() !== id ||
+        !Number.isSafeInteger(agent) ||
+        agent < 1 ||
+        agent > EXTERNAL_AGENT_LIMIT
+      )
+        return;
+      const result = ExternalAgentDetail.safeParse(input);
+      if (!result.success) return;
+      const detail = result.data;
+      port.saveDetail(agent, externalDetailRef(executionId, agent, id), {
+        ...detail,
+        task: safeReportText(detail.task),
+        reply: safeReportText(detail.reply),
+      });
+    },
     reportExternalCollaboration: async (report) => {
       if (!port.owned() || !port.activePrompt()) return;
       port.commit([

@@ -1,5 +1,5 @@
-import { cn } from '@corral/react/components';
-import type { ComponentProps } from 'react';
+import { Banner, BannerActions, BannerTitle, cn, useShape } from '@corral/react/components';
+import type { ComponentProps, ReactNode } from 'react';
 
 function Shell({ className, ...props }: ComponentProps<'div'>) {
   return (
@@ -27,6 +27,34 @@ function Host({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
+function Notice({
+  title,
+  details,
+  children,
+  ...props
+}: Pick<ComponentProps<typeof Banner>, 'status' | 'contrast' | 'role'> & {
+  title: string;
+  details?: ReactNode;
+  children: ReactNode;
+}) {
+  const shape = useShape();
+  return (
+    <Banner
+      {...props}
+      size="compact"
+      className={cn(shape.item, 'items-start wrap-anywhere break-keep')}
+    >
+      <div className="col-start-2 row-start-1 min-w-0 space-y-1 text-caption">
+        <BannerTitle>{title}</BannerTitle>
+        {details}
+      </div>
+      <BannerActions className="self-center empty:hidden @max-lg/banner:col-start-2 @max-lg/banner:row-start-3 @max-lg/banner:m-0 @max-lg/banner:mt-2">
+        {children}
+      </BannerActions>
+    </Banner>
+  );
+}
+
 function ContextStrip({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
@@ -40,4 +68,4 @@ function ContextStrip({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-export const ComposerSurface = { Shell, Host, ContextStrip };
+export const ComposerSurface = { Shell, Host, Notice, ContextStrip };
