@@ -11,9 +11,6 @@ import {
 } from '@corral/contracts';
 import type { MeetingResult } from '@corral/core';
 import {
-  Banner,
-  BannerActions,
-  BannerTitle,
   Button,
   Dialog,
   DialogContent,
@@ -410,18 +407,16 @@ export function MeetingSend({
               </div>
             ) : null}
             {summaryFailed ? (
-              <Banner role="alert" status="error" contrast="high">
-                <BannerTitle>{t('summaryFailed')}</BannerTitle>
-                <BannerActions>
-                  <Button
-                    variant="tertiary"
-                    disabled={cannotRequestMinutes}
-                    onClick={requestMinutes}
-                  >
-                    {t('retrySummary')}
-                  </Button>
-                </BannerActions>
-              </Banner>
+              <ComposerSurface.Notice
+                role="alert"
+                status="error"
+                contrast="high"
+                title={t('summaryFailed')}
+              >
+                <Button variant="tertiary" disabled={cannotRequestMinutes} onClick={requestMinutes}>
+                  {t('retrySummary')}
+                </Button>
+              </ComposerSurface.Notice>
             ) : null}
             {attachments.length ? (
               <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />

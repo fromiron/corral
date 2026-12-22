@@ -110,7 +110,6 @@ export function ComposerActivity({
   const showTray = () => (respond ? respond() : revealPendingTray(tray, sessionId));
 
   const planStatus = model?.live && model.plan.status.state === 'ready' ? model.plan.status : null;
-  // A part says something or is left out: no empty plan, no change summary of nothing.
   const counted =
     planStatus && 'completed' in planStatus && planStatus.total > 0 ? planStatus : null;
   const plan = planStatus && 'plan' in planStatus ? planStatus.plan : null;
@@ -121,10 +120,7 @@ export function ComposerActivity({
       : null;
   // Left out of the parts, not only the chip, so no dot stays behind for it.
   const changes = Boolean(
-    !changesTabShown &&
-      model?.runId &&
-      model.chips.includes('changes') &&
-      (model.changesLabel === 'error' || model.changeFiles !== 0),
+    model?.live && model.runId && !changesTabShown && model.chips.includes('changes'),
   );
   const parts =
     counted || changes ? (
@@ -278,7 +274,7 @@ export function ComposerActivity({
           model.failedExecutionId &&
           projection?.executions[model.failedExecutionId]?.status === 'active';
         const attention = !priorToolFailure && unansweredAttention(model);
-        if (!run.live && run.presence.kind === 'succeeded' && !attention && !changes) return null;
+        if (!run.live && run.presence.kind === 'succeeded' && !attention) return null;
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
         return {
           glyph: run.presence.glyph,

@@ -1819,7 +1819,7 @@ function SessionComposer({
         <>
           <div
             data-slot="composer-notes"
-            className="flex min-w-0 flex-nowrap items-center gap-1 px-1.5 empty:hidden"
+            className="flex min-w-0 flex-nowrap items-center gap-1 px-2 pt-2 pb-1 empty:hidden"
           >
             <ComposerHeader
               starting={submitting && pending.current?.retry?.withdrawal ? 'cancelling' : starting}

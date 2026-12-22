@@ -3942,6 +3942,15 @@ export class WorkspacesApi {
       | { bodyAvailable: false };
     return body.bodyAvailable ? body.context.messages : null;
   }
+  externalAgentDetail(
+    runId: string,
+    executionId: string,
+    agent: number,
+  ): Promise<import('@corral/contracts').ExternalAgentDetail | null> {
+    return this.send(
+      `/runs/${encodeURIComponent(runId)}/executions/${encodeURIComponent(executionId)}/collaborators/${agent}`,
+    );
+  }
   runEvidence(runId: string): Promise<import('@corral/contracts').RunEvidence> {
     return this.send(`/runs/${encodeURIComponent(runId)}/evidence`);
   }

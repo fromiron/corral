@@ -136,6 +136,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/annotate/StyleView.tsx',
   ],
   conversation: [
+    'apps/studio/src/workbench/ComposerSurface.tsx',
     'apps/studio/src/workbench/session/Composer.tsx',
     'apps/studio/src/workbench/session/composer/ComposerNotices.tsx',
     'apps/studio/src/workbench/session/composer/ComposerTools.tsx',
@@ -266,6 +267,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /className="min-w-0 gap-1 px-1.5"/,
   },
   { file: 'apps/studio/src/workbench/browser/NoteChips.tsx', near: /'removeNote'/ },
+  // The kit's inline Banner uses compact actions inside the composer slot, including router links.
+  { file: 'apps/studio/src/workbench/ComposerSurface.tsx', near: /^<Banner\b/ },
   // The request composer's action row: the kit composer's slot controls are compact.
   {
     file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx',

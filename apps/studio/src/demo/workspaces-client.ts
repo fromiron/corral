@@ -164,6 +164,7 @@ export function createDemoWorkspaces(
     },
     runtimeCheckpoints: async () => [],
     runtimeCheckpointContext: async () => null,
+    externalAgentDetail: async () => null,
     runEvidence: async () => {
       throw new Error('Run evidence requires the local server.');
     },

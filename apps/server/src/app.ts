@@ -5870,6 +5870,18 @@ async function createCorralServer(
       return reply.code(204).send();
     },
   );
+  app.get<{ Params: { runId: string; executionId: string; agent: string } }>(
+    '/api/v1/runs/:runId/executions/:executionId/collaborators/:agent',
+    async (request, reply) => {
+      const { runId, executionId, agent } = request.params;
+      const detail = /^[1-9]\d*$/.test(agent)
+        ? coordinator.getExternalAgentDetail(runId, executionId, Number(agent))
+        : undefined;
+      return detail === undefined
+        ? fail(reply, 'TARGET_NOT_FOUND', 'No such external collaborator')
+        : reply.header('Cache-Control', 'private, no-store').type('application/json').send(detail);
+    },
+  );
   app.get<RunParams>('/api/v1/runs/:runId/evidence', async (request, reply) => {
     const { runId } = request.params;
     const read = evidence.read(runId, await files.runCommands(runId));

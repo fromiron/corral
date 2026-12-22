@@ -9,6 +9,7 @@ import type {
 import { Button } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
+import { ComposerSurface } from './ComposerSurface.tsx';
 import { useSettingsNavigation } from './navigation.ts';
 import { HOLDER_KINDS, type RefusalKind, refusalKind, terminalOwner } from './refusal.ts';
 
@@ -194,29 +195,26 @@ export function RefusalHelp(props: RefusalProps) {
   const t = useTranslations('Refusal');
   const kind = refusalKind(props);
   return (
-    <div
+    <ComposerSurface.Notice
       role="alert"
       data-testid="refusal"
       data-kind={kind}
-      className="flex flex-col gap-1.5 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-caption"
+      status="error"
+      contrast="high"
+      title={t(kind)}
+      details={
+        REFUSAL_DIAGNOSTICS.has(kind) ? (
+          <details>
+            <summary>{t('diagnostics')}</summary>
+            <p title={code}>{message}</p>
+            {owner ? <RefusalOwner owner={owner} /> : null}
+          </details>
+        ) : (
+          <p title={code}>{message}</p>
+        )
+      }
     >
-      <p className="text-danger">{t(kind)}</p>
-      {REFUSAL_DIAGNOSTICS.has(kind) ? (
-        <details>
-          <summary>{t('diagnostics')}</summary>
-          <p className="text-muted-foreground wrap-anywhere" title={code}>
-            {message}
-          </p>
-          {owner ? <RefusalOwner owner={owner} /> : null}
-        </details>
-      ) : (
-        <p className="text-muted-foreground wrap-anywhere" title={code}>
-          {message}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-1">
-        <RefusalActions {...props} kind={kind} />
-      </div>
-    </div>
+      <RefusalActions {...props} kind={kind} />
+    </ComposerSurface.Notice>
   );
 }

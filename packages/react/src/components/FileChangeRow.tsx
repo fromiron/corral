@@ -21,7 +21,13 @@ export function ChangeOriginMark({
   const t = useTranslations('Files');
   const key = commandWindow && provenance === 'mixed' ? 'commandWindow' : provenance;
   return (
-    <Badge size="compact" title={t(`provenance.${key}`)}>
+    <Badge
+      size="compact"
+      variant="dot"
+      color={provenance === 'mixed' || provenance === 'unknown' ? 'amber' : 'gray'}
+      className="border-border/80 text-muted-foreground @max-[19rem]/file:h-auto @max-[19rem]/file:min-h-5 @max-[19rem]/file:whitespace-normal @max-[19rem]/file:py-0.5"
+      title={t(`provenance.${key}`)}
+    >
       {t(`provenanceMark.${key}`)}
     </Badge>
   );
@@ -39,6 +45,7 @@ export function FileChangeRow({
   selected = false,
   reviewed = false,
   read = false,
+  reserveReviewMark = true,
   unmarked = false,
   onChoose,
   className,
@@ -49,6 +56,7 @@ export function FileChangeRow({
   selected?: boolean;
   reviewed?: boolean;
   read?: boolean;
+  reserveReviewMark?: boolean;
   unmarked?: boolean;
   onChoose?: (path: string) => void;
 } & Omit<ButtonProps, 'children' | 'onClick' | 'variant' | 'title'>) {
@@ -56,42 +64,59 @@ export function FileChangeRow({
   const compact = useSize().variant === 'compact';
   const cut = file.path.lastIndexOf('/') + 1;
   const isRead = !reviewed && read;
+  const showMark = reserveReviewMark || reviewed || read;
   const status = whole ? STATUS_MARKS[file.status] : undefined;
   const counts =
     whole && file.additions !== null ? `+${file.additions} −${file.deletions ?? 0}` : undefined;
   return (
     <Button
       {...rest}
-      variant={selected ? 'secondary' : 'ghost'}
+      variant="ghost"
+      active={selected}
       aria-current={selected ? 'true' : undefined}
       title={file.path}
       onClick={() => onChoose?.(file.path)}
       className={cn(
-        'h-auto w-full justify-start whitespace-normal px-2 py-1 text-left',
+        '@container/file h-auto w-full justify-start whitespace-normal px-0 py-1 text-left',
         compact ? 'min-h-7' : 'min-h-9',
         className,
       )}
     >
       <span
         aria-hidden
-        className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5"
+        className={cn(
+          'grid min-w-0 flex-1 items-center gap-x-1.5 gap-y-0.5 px-2 @min-[19rem]/file:grid-flow-col',
+          showMark ? 'grid-cols-[auto_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]',
+        )}
       >
-        <span
-          className="grid size-3.5 shrink-0 place-items-center"
-          title={reviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined}
-        >
-          {reviewed ? (
-            <Check className="text-success" />
-          ) : isRead ? (
-            <Eye className="text-muted-foreground" />
-          ) : null}
-        </span>
-        <span className="min-w-0 truncate font-mono">
+        {showMark ? (
+          <span
+            className="grid size-3.5 shrink-0 place-items-center"
+            title={reviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined}
+          >
+            {reviewed ? (
+              <Check className="text-success" />
+            ) : isRead ? (
+              <Eye className="text-muted-foreground" />
+            ) : null}
+          </span>
+        ) : null}
+        <span className="min-w-0 truncate font-mono text-foreground">
           {file.path.slice(cut)}
           {cut > 0 ? (
             <span className="text-muted-foreground"> {file.path.slice(0, cut - 1)}</span>
           ) : null}
         </span>
+        {file.provenance && file.provenance !== 'managed_agent' && !unmarked ? (
+          <span
+            className={cn(
+              'flex @max-[19rem]/file:order-last @max-[19rem]/file:col-span-2',
+              showMark ? '@max-[19rem]/file:col-start-2' : '@max-[19rem]/file:col-start-1',
+            )}
+          >
+            <ChangeOriginMark provenance={file.provenance} commandWindow={file.commandWindow} />
+          </span>
+        ) : null}
         <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
           {status ? (
             <span className={status.tone} title={t(`status.${file.status}`)}>
@@ -108,11 +133,6 @@ export function FileChangeRow({
             </>
           ) : null}
         </span>
-        {file.provenance && file.provenance !== 'managed_agent' && !unmarked ? (
-          <span className="col-start-2 flex">
-            <ChangeOriginMark provenance={file.provenance} commandWindow={file.commandWindow} />
-          </span>
-        ) : null}
       </span>
       <span className="sr-only">
         {[

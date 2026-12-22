@@ -59,7 +59,6 @@ function fixture(live = true): ChatWidgetModel {
     chips: ['context', 'agents', 'changes', 'environment'],
     changesLabel: live ? 'provisional' : 'fixed',
     changeFiles: 3,
-    changeLines: 24,
     changeAdditions: 18,
     changeDeletions: 6,
     agents: { total: 2, working: live ? 1 : 0, waiting: live ? 1 : 0, failed: 0 },

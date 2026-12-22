@@ -19,7 +19,7 @@
 | 묶음 | 본문 | 언제까지 |
 |---|---|---|
 | A | 최종 결과, 단계 결과, 기본 길이 가리키는 비공개 근거(취소된 작업의 초안 포함), 완성된 모델 응답(압축 요약 포함), 검사 출력 | 세션을 지울 때까지 |
-| B | 도구 결과 본문, 조립한 맥락(런타임 체크포인트와 그 의존 본문, 가지·이어가기 Run의 시작 맥락) | 정착 때 보존 예산이 받아 주면 세션을 지울 때까지 |
+| B | 도구 결과 본문, [자식 세션의 비공개 보고](features/acp-adapter.md#자식-세션의-비공개-보고), 조립한 맥락(런타임 체크포인트와 그 의존 본문, 가지·이어가기 Run의 시작 맥락) | 정착 때 보존 예산이 받아 주면 세션을 지울 때까지 |
 
 - **보존 예산.** 세션마다 남긴 B 바이트를 세고 모든 세션의 합이 2 GiB를 넘지 않게 한다. 예산을 넘으면 그 Run의 B 본문을 정착 때 남기지 않는다. 예산은 Run마다 한 번 답한다: 이미 답을 받은 Run을 다시 물으면 앞선 답을 그대로 주고 바이트를 다시 세지 않는다. 남긴 B 본문은 합이 예산을 넘을 때 마지막 활동이 가장 오래된 세션부터 Run 하나씩 해제한다. 30일 안에 활동한 세션, 실행 중인 Run이 있거나 이어가기 결정을 기다리는 세션은 해제하지 않고, 도는 Run이 있는 동안에는 해제를 시작하지 않는다.
 - 기록기가 끝나기 전에 서버가 멈춰도 이미 남긴 B 본문은 다음 보존 결정을 내리기 전에 예산에 반영한다. 중단 뒤 이어가기 결정을 기다리느라 정리를 미룬 본문은 결정 후 정착할 때 한 번만 센다.
@@ -50,6 +50,7 @@
 | POST /runs | 대화, 명령 ID, 요청·모델 선택과 선택적 검증 조건, 목표, 첨부, 출처 | requestId, runId와 영수증. 준비 상태를 재검사하고 실제 사용 조건을 고정한다 |
 | POST /runs/fork/preview | 분기할 원래 요청과 파일 기준 | [분기 가능 여부와 거절 원인](features/request-fork.md) |
 | GET /runs/:id/snapshot | — | read model + snapshotSeq |
+| GET /runs/:id/executions/:executionId/collaborators/:agent | — | 인증된 로컬 조회 전용. 해당 Run과 실행의 외부 참여자 번호(1부터)로 [자식 세션의 비공개 보고](features/acp-adapter.md#자식-세션의-비공개-보고)를 읽는다. 최근 프롬프트의 `ExternalAgentDetail` 또는 기록이 없거나 해제된 경우 `null`을 private, no-store로 반환한다. Run·실행·참여자가 없으면 404 `TARGET_NOT_FOUND`다. |
 | GET /runs/:id/conversation-turn | — | 종료된 일반 Run의 원래 요청·대표 답변 한 차례. `runId`, `request`, `answer`, `status`, `artifactVersionId`와 선택적 `answerOmitted`. 기존 인증·Host/Origin 경계를 유지하고 private/no-store로 응답한다. 없는 Run·미확정 차례·회의 Run은 `TARGET_NOT_FOUND`. 임의 산출물 ID를 선택하거나 해제된 본문을 복구하는 API가 아니다 |
 | GET /model-attempts | `ownerId?`, `runId?`, `sessionId?`, `before?`, `limit?` (1–100; 기본 50) | `{items,nextCursor}`. 물리 시도·nullable usage·subscription/unknown 가격 상태. private/no-store. 본문·자격 증명 제외 |
 | GET /runs/:id/events?after=N | cursor | commit된 domain events의 SSE; token frames 별도 type |
