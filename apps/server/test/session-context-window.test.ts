@@ -6,8 +6,15 @@ import { HttpSseTransport } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
-import { type Context, getCurrentTools } from '@earendil-works/pi-ai';
+import {
+  type Context,
+  getCurrentTools,
+  type JsonObject,
+  normalizeContext,
+} from '@earendil-works/pi-ai';
+import { stream as piMessages } from '@earendil-works/pi-ai/api/pi-messages';
 import { expect, it } from 'vitest';
+import { checkpointContext } from '../../../packages/adapter-pi/src/request-record.ts';
 import { type ServerOptions, startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
@@ -666,6 +673,91 @@ it('loads editing tools only for the working turn and reviews the same copy with
     expect(reviewTools).not.toMatch(/"(edit|write_file|write|run_command|delete_file|move_file)"/);
     expect(reviewBody).toContain(after);
     expect(readFileSync(target, 'utf8')).toBe(after);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
+
+it('keeps unread lines out of a Pi edit, its reopened result, checkpoint and pi-messages body', async () => {
+  const { root, source, fake, serve, signIn } = linkedSession(128000);
+  const server = await serve();
+  try {
+    const path = 'goal.txt';
+    writeFileSync(join(source, path), 'UNREAD_ABOVE\nold value\nUNREAD_BELOW\n');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', source, '-c', 'user.name=t', '-c', 'user.email=t@e', ...args]);
+    git('init', '-q');
+    git('add', path);
+    git('commit', '-qm', 'initial');
+    const client = await signIn(server);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', { projectId: 'default', title: 'Partial' });
+    const { sessionId } = session;
+    await client.send(`/sessions/${sessionId}/worktree`, {});
+    const tool = (name: string, args: JsonObject) =>
+      fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
+    let final: Context | undefined;
+    fake.setResponses([
+      tool('load_tools', { names: ['read', 'edit', 'read_artifact'] }),
+      tool('read', { path, offset: 2, limit: 1 }),
+      tool('edit', { path, edits: [{ oldText: 'old value', newText: 'new value' }] }),
+      () => {
+        const run = server.coordinator.listRuns({ sessionId })[0]!;
+        const { toolCalls } = server.coordinator.getSnapshot(run.runId).projection;
+        const edit = Object.values(toolCalls).find((call) => call.name === 'edit')!;
+        return tool('read_artifact', { toolCallId: edit.toolCallId });
+      },
+      (ctx) => {
+        final = ctx;
+        return fauxAssistantMessage('Done.');
+      },
+    ]);
+    const start = await client.send('/runs', {
+      schemaVersion: '0.1',
+      commandId: 'partial_edit',
+      sessionId,
+      brief: 'Edit one line.',
+      choice: { modelProfile: 'model-a' },
+      mode: 'live',
+      editingMode: 'pi',
+      permissionMode: 'auto',
+    });
+    const result = await waitForProjection(client.transport, start.runId, (p) =>
+      ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+    );
+    expect(result.status).toBe('succeeded');
+    const ctx = final!;
+    const page = ctx.messages.findLast((m) => m.role === 'toolResult');
+    expect(page).toMatchObject({ toolName: 'read_artifact', isError: false });
+    expect(JSON.stringify(page)).toContain('Successfully replaced');
+    expect(JSON.stringify(checkpointContext(ctx, 'pi-sdk').value)).not.toContain('UNREAD_');
+    let body = '';
+    await piMessages(
+      {
+        id: 'fixture',
+        name: 'Local serialization',
+        api: 'pi-messages',
+        provider: 'fixture',
+        baseUrl: 'https://fixture.invalid',
+        input: ['text'],
+        reasoning: false,
+        contextWindow: 128000,
+        maxTokens: 500,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+      normalizeContext(ctx),
+      {
+        apiKey: 'fixture',
+        fetch: async (_, init) => {
+          body = String(init?.body);
+          throw new Error('captured before send');
+        },
+      },
+    ).result();
+    expect(body).toContain('Successfully replaced');
+    expect(body).toContain('"firstChangedLine":2');
+    expect(body).not.toContain('UNREAD_');
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });

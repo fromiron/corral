@@ -4,6 +4,49 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 const hash = (text: string) => bytesToHex(sha256(utf8ToBytes(text)));
 
+export function checkpointForReplay(state: RuntimeCheckpointState): RuntimeCheckpointState {
+  const edited = new Set<string>();
+  const sources = state.sources?.map((source) => {
+    if (!source.sourceRef.startsWith('result_') || !source.text.includes('"piResult"'))
+      return source;
+    let result: { piResult?: { details?: Record<string, unknown> } };
+    try {
+      result = JSON.parse(source.text);
+    } catch {
+      return source;
+    }
+    const details = result?.piResult?.details;
+    if (!details?.diff && !details?.patch) return source;
+    if (source.toolCallId) edited.add(source.toolCallId);
+    edited.add(source.sourceRef);
+    details.diff = '';
+    details.patch = '';
+    return { ...source, text: JSON.stringify(result) };
+  });
+  const messages = state.context.context.messages.map((message) => {
+    if (message.role !== 'toolResult') return message;
+    const details = message.details as Record<string, unknown> | undefined;
+    if (message.toolName === 'edit' && (details?.diff || details?.patch))
+      return { ...message, details: { ...details, diff: '', patch: '' } };
+    const ref = details?.toolCallId ?? details?.artifactVersionId;
+    if (message.toolName === 'read_artifact' && typeof ref === 'string' && edited.has(ref))
+      return {
+        ...message,
+        details: {},
+        content: [{ type: 'text', text: 'Prior edit result. Read the updated file if needed.' }],
+      };
+    return message;
+  });
+  if (!edited.size && messages.every((m, i) => m === state.context.context.messages[i]))
+    return state;
+  const context = { messages };
+  return {
+    ...state,
+    context: { ...state.context, context, contextHash: hash(canonicalJson(context)) },
+    ...(sources ? { sources } : {}),
+  };
+}
+
 /** Existing immutable artifact bodies provide content-addressed storage within the Run. */
 export function encodeContextCheckpoint(
   state: RuntimeCheckpointState,

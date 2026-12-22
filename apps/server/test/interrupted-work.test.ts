@@ -191,7 +191,11 @@ async function reboot(before: Host, afterCut?: (image: string) => void | Promise
   before.machine.clock.advance(1000);
   return boot(before.machine);
 }
-async function checkpoint(attempt: Attempt, text = privateText) {
+async function checkpoint(
+  attempt: Attempt,
+  text = privateText,
+  toolMessages: Record<string, unknown>[] = [],
+) {
   const { host, input } = attempt;
   const permit = await host.prepareModelRequest();
   await host.modelRequestDispatched!(permit.modelCallId);
@@ -201,7 +205,7 @@ async function checkpoint(attempt: Attempt, text = privateText) {
     text: 'Settled before loss',
     usage: { inputTokens: 7, outputTokens: 4 },
   });
-  const context = { messages: [{ role: 'user', content: text, timestamp: 1 }] };
+  const context = { messages: [{ role: 'user', content: text, timestamp: 1 }, ...toolMessages] };
   const point = await host.checkpointContext!({
     version: 1,
     piVersion: '1.3.0',
@@ -456,6 +460,185 @@ it('marks context partial when a checkpoint was skipped while a tool was open', 
   const evidence = await before.send('GET', `/runs/${sourceId}/evidence`);
   expect(evidence.body.levels.context).toEqual({ level: 'partial', reason: 'checkpoint_skipped' });
 });
+
+const legacyEdit = {
+  role: 'toolResult',
+  toolCallId: 'edit_1',
+  toolName: 'edit',
+  content: [{ type: 'text', text: 'Edited one block.' }],
+  details: { firstChangedLine: 3, diff: 'unread neighbor', patch: 'unread prefix' },
+  timestamp: 2,
+};
+
+it('resumes a legacy edit without replaying the diff or changing the checkpoint', async () => {
+  const before = await boot(workspace());
+  const original = await before.start(await before.session());
+  const { point } = await checkpoint(original, privateText, [legacyEdit]);
+  const id = original.input.runId;
+  const refs = checkpointReferences(
+    JSON.parse(before.store.getArtifactText(id, point.contextRef)!),
+  );
+  const bodies = refs.map((ref) => before.store.getArtifactText(id, ref));
+  expect(bodies).toContain(canonicalJson(legacyEdit));
+  const after = await reboot(before);
+  await after.drain();
+  const replay = after.attempts[0]!.input.resumeContext!;
+  expect(JSON.stringify(replay)).not.toContain('unread');
+  expect(replay.context.context.messages[1]).toMatchObject({
+    content: legacyEdit.content,
+    details: { firstChangedLine: 3 },
+  });
+  expect(replay.context.contextHash).toBe(hash(replay.context.context));
+  expect(refs.map((ref) => after.store.getArtifactText(id, ref))).toEqual(bodies);
+});
+
+async function finishForBranch(s: Host, original: Attempt, modelCallId: string) {
+  original.settle({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+  const sourceRunId = original.input.runId;
+  return vi.waitFor(() => {
+    const { projection } = s.server.coordinator.getSnapshot(sourceRunId);
+    expect(projection.status).toBe('succeeded');
+    const [artifactVersionId] = Object.keys(projection.artifacts);
+    if (!artifactVersionId) throw new Error('No answer to branch from');
+    return { sourceRunId, artifactVersionId };
+  }, wait);
+}
+
+it('refuses a branch before preparing a session when two checkpoint sources disagree', async () => {
+  const { before, original, sourceId } = await source();
+  const ref = original.input.inputs.find((item) => item.sourceRef)?.sourceRef;
+  if (!ref) throw new Error('No input source to reopen');
+  before.db
+    .prepare(
+      'INSERT OR REPLACE INTO artifact_texts (run_id, artifact_version_id, text_body) VALUES (?,?,?)',
+    )
+    .run(sourceId, ref, 'changed after the first checkpoint');
+  const read = await original.host.invokeTool({
+    name: 'read_artifact',
+    args: { artifactVersionId: ref },
+  });
+  expect(read).toMatchObject({ ok: true, result: { text: 'changed after the first checkpoint' } });
+  const { modelCallId } = await checkpoint(original, 'Reopened the source.');
+  const selected = await finishForBranch(before, original, modelCallId);
+  const { coordinator } = before.server;
+  const conflict = expect.objectContaining({
+    code: 'REVISION_CONFLICT',
+    message: 'Checkpoint sources disagree.',
+  });
+  expect(() => coordinator.branchPreview(selected)).toThrowError(conflict);
+  const prepare = vi.fn(async () => ({ sessionId: 'never_created' }));
+  const branch = await coordinator.branchRun(
+    { ...selected, commandId: 'conflicting_sources', expectedHash: '0'.repeat(64) },
+    prepare,
+  );
+  expect(branch.receipt.error).toEqual(conflict);
+  expect(prepare).not.toHaveBeenCalled();
+});
+
+it('branches from a legacy edit after removing oversized details from the worker input', async () => {
+  const s = await boot(workspace());
+  const original = await s.start(await s.session());
+  const large = 'unread'.repeat(360000);
+  const { point, modelCallId } = await checkpoint(original, privateText, [
+    { ...legacyEdit, details: { ...legacyEdit.details, diff: large, patch: large } },
+  ]);
+  const selected = await finishForBranch(s, original, modelCallId);
+  const { coordinator } = s.server;
+  const preview = coordinator.branchPreview(selected);
+  expect(preview.checkpointId).toBe(point.checkpointId);
+  const branch = await coordinator.branchRun(
+    { ...selected, commandId: 'branch_edit', expectedHash: preview.hash },
+    async () => ({ sessionId: await s.session() }),
+  );
+  expect(branch.receipt.status).toBe('applied');
+  await vi.waitFor(() => expect(s.attempts).toHaveLength(2), wait);
+  const input = s.attempts[1]!.input;
+  expect(input.runId).toBe(branch.runId);
+  expect(JSON.stringify(input)).not.toContain('unread');
+  expect(input.resumeContext?.context.context.messages[1]).toMatchObject({
+    content: legacyEdit.content,
+    details: { firstChangedLine: 3 },
+  });
+});
+
+it('resumes a reopened Pi edit and can read the shared result by either call ID', async () => {
+  const before = await boot(workspace());
+  await repository(before);
+  const sessionId = await before.session();
+  expect((await before.send('POST', `/sessions/${sessionId}/worktree`, {})).status).toBe(201);
+  const profile = await before.send('PUT', '/harness/profiles/resume_edit', {
+    expectedRevision: 0,
+    profile: {
+      name: 'Edit and reopen',
+      policy: 'strict',
+      allowedTools: ['read_file', 'edit', 'read_artifact'],
+      resources: [],
+      startupCommands: [],
+    },
+  });
+  expect(profile.status).toBe(200);
+  const start = await before.send('POST', '/runs', {
+    schemaVersion: '0.1',
+    commandId: 'edit_and_reopen',
+    sessionId,
+    mode: 'live',
+    choice: { modelProfile: 'model-a' },
+    editingMode: 'pi',
+    harness: { profileId: 'resume_edit', revision: 1 },
+    permissionMode: 'auto',
+    brief: 'Edit the note.',
+  });
+  expect(start.status).toBe(201);
+  await vi.waitFor(() => expect(before.attempts).toHaveLength(1));
+  const attempt = before.attempts[0]!;
+  const path = 'note.txt';
+  const { host } = attempt;
+  const read = await host.invokeTool({ name: 'read_file', args: { path, offset: 0, limit: 8 } });
+  expect(read).toMatchObject({ ok: true, result: { text: 'original', complete: false } });
+  const edit = await host.invokeTool({
+    name: 'edit',
+    args: { path, edits: [{ oldText: 'original', newText: 'revised' }] },
+  });
+  expect(edit).toMatchObject({ ok: true });
+  const reopen = (agent: AgentHost, toolCallId: string) =>
+    agent.invokeTool({ name: 'read_artifact', args: { toolCallId } });
+  const page = await reopen(host, edit.toolCallId);
+  expect(page).toMatchObject({
+    ok: true,
+    result: { text: expect.stringContaining('Successfully replaced') },
+  });
+  const context = { messages: [{ role: 'user', content: 'Edited the note.', timestamp: 1 }] };
+  expect(
+    await host.checkpointContext!({
+      version: 1,
+      piVersion: '1.3.0',
+      runtime: 'pi-sdk',
+      context,
+      contextHash: hash(context),
+    }),
+  ).not.toBeNull();
+  const after = await reboot(before);
+  const id = attempt.input.runId;
+  const [point] = (await after.send('GET', `/runs/${id}/runtime-checkpoints`)).body;
+  expect(point).toMatchObject({ ready: true, blockers: [] });
+  const resumed = await after.send('POST', `/runs/${id}/resume-runtime`, {
+    commandId: 'resume_reopened',
+    expectedSourceSeq: point.sourceSeq,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  });
+  expect(resumed.body).toMatchObject({ receipt: { status: 'applied' } });
+  await after.drain();
+  expect(after.server.coordinator.admitting).toBe(true);
+  await vi.waitFor(() => expect(after.attempts).toHaveLength(1));
+  for (const id of [edit.toolCallId, page.toolCallId]) {
+    const reopened = await reopen(after.attempts[0]!.host, id);
+    expect(reopened).toMatchObject({
+      ok: true,
+      result: { text: page.ok && page.result.text },
+    });
+  }
+}, 15000);
 
 it('continues from the held private checkpoint and keeps the source and successor linked', async () => {
   const { before, sessionId, original, sourceId, point } = await source();
