@@ -11394,6 +11394,13 @@ export class WorkspaceService implements FileTools {
           if (!whole) {
             reads.delete(args.path);
             this.readRanges.get(reads)?.set(args.path, { hash: String(applied.sha256), spans: [] });
+            return {
+              ...applied,
+              piResult: {
+                content: edited.result.content,
+                details: { ...edited.result.details, diff: '', patch: '' },
+              },
+            };
           }
           return { ...applied, piResult: edited.result };
         });

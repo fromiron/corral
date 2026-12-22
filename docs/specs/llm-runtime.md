@@ -30,6 +30,8 @@
 
 검사 실패, 검토의 `revise`, 목표의 `unmet`만 자동 보완의 근거가 된다. [요청 전체의 한도](features/conversation-goal.md#보완-한도)가 남고 실패한 대상이 그대로일 때, 실패 근거와 직전 결과를 다음 회차에 전달한다. 새 결과에 필요한 조건을 모두 다시 확인한다. 같은 대상에서 같은 실패가 반복되거나 한도를 다 썼으면 ‘보완 필요’로 끝낸다. 사람의 반려나 취소, 미실행, 시간 초과, 판정 불가, 대상 변경, 정리 미확인은 자동 보완하지 않는다. 근거가 부족한 경우 ‘확인 불가’와 그 이유를 남긴다. 사람이 종료 후 다시 고치도록 요청하면 원래 결과를 참조하는 새 요청이다.
 
+검사 실패로 보완할 때 `Revision request`의 요약에는 직전 회차에서 실패한 검사 ID를 모두 남긴다. [가림 처리한 출력](harness-contract.md#h5-등록-검사)이 있는 검사만 ID와 출력을 신뢰할 수 없는 JSON 데이터로 덧붙인다. 짧은 출력은 한 번만 싣고, 남는 분량은 긴 출력에 나눈다. 긴 출력은 앞과 끝을 보존하고 가운데 생략을 표시한다. 검사당 분량이 128 미만이면 생략 표시와 끝부분을 우선한다. 발췌 전체는 생략 표시를 포함해 UTF-16 코드 단위 4,096개 이내이고, 문자 쌍을 자르지 않는다. 검사 원본과 같은 실패를 판정하는 요약은 발췌에 따라 바뀌지 않는다.
+
 [대기열](features/composer-flow.md#대기-요청과-넘겨받기)은 앞 요청의 검토·판정·승인·보완·정리가 끝날 때까지 새 항목을 받되 수동·자동 시작을 모두 보류한다. 한 회차가 끝난 뒤 조건을 확인하거나 보완을 준비하는 동안에는 읽기 전용 요청도 같은 대화에서 앞서 시작할 수 없다. 진행 중인 쓰기 작업 옆에서 읽기 전용으로 확인하는 동작과 별도 [곁질문](features/transparent-context.md#곁질문)은 유지한다. 해당 요청에 대한 제어와 보완은 계속할 수 있다. 결과 대상의 확인과 잠금 해제가 끝날 때까지 중지 중으로 두고 대기열을 깨우지 않는다. [전체 중지](features/steering.md)는 후속 작업까지 막는다. 재접속·재시작 때 요청과 회차, 대상, 시도, revision과 영수증을 확인한다. 완료 여부가 불확실한 효과를 재발행하지 않는다. 정리를 확인한 뒤에만 자동 시작을 허용한 다음 항목을 한 번 시작한다.
 
 ## 독립 검토
@@ -65,6 +67,8 @@ IPC core 8 / SDK 9 reject mixed workers. Text, thinking and tool arguments trave
 ## Context, cache and source access
 
 Immutable input/history/artifact storage is distinct from model-visible projection. Host inputs without an artifact receive scoped immutable source references; `read_artifact` accepts only owned artifacts, input sources or finished owned tool results, with Unicode offsets and a maximum 8,192-character page. A partial file read is not evidence of full-file coverage.
+
+The [Pi edit result](technical-design.md#71-채택-범위) is also the source for tool-result reads. Checkpoint replay and branching verify the original checkpoint before preparing a new copy. When prior read coverage cannot be established, the copy excludes the edit diff and patch from tool messages, their reopenable sources and previously returned pages of those sources. Branch previews check the size and hash of the copy that will be used. Multiple tool calls referencing the same source retain their individual IDs and share one immutable body. Conflicting bodies prevent admission before the working copy is reserved. Keep the original checkpoint, authored artifacts, inputs and unrelated tool results intact.
 
 Stable system instructions, required skills and compatible tool declarations come first. For a managed session request the target model's frozen context window is divided among system and tool declarations, a structured ledger, relevant repository inputs, conversation history and reserved output. The current request, selected references, required images and Coordinator state have space before older history is allocated. Linking a folder exposes scoped tools. Repository inputs are selected by the request's references and actual file reads. A repository tree is never copied wholesale into a request.
 
