@@ -701,6 +701,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     // Locator.click would wait for an accidentally disabled button.
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await expect.poll(() => cancelled).toEqual([run.runId]);
+    await expect.poll(statuses).toEqual(['cancelling']);
     first.resolve();
     await expect.poll(statuses).toEqual(['cancelled']);
     expect(corral.errors).toEqual([]);
