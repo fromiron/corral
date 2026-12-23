@@ -4,13 +4,14 @@ import { useModelDisplayName } from '@corral/react';
 import {
   AgentAvatar,
   Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
   fontWeights,
-  Popover,
-  PopoverPopup,
-  PopoverTrigger,
-  Tooltip,
 } from '@corral/react/components';
-import { Users } from '@corral/react/icons';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -39,14 +40,22 @@ export function useMeetingModelLabel(mode: 'mock' | 'live' | undefined) {
 }
 
 /**
- * Who is in the meeting, behind one button: each by name, short role and model. Whether one
- * answers, waits or failed is said by the answer rows and the activity bar, not here
- * (workbench.md, the meeting).
+ * Who is in the meeting: each by name, short role and model. Whether one answers, waits or failed
+ * is said by the answer rows and the activity bar, not here (workbench.md, the meeting).
  */
-export function MeetingParticipants({ view, projectId }: { view: MeetingView; projectId: string }) {
+export function MeetingParticipants({
+  view,
+  projectId,
+  open,
+  onOpenChange,
+}: {
+  view: MeetingView;
+  projectId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBots');
-  const [open, setOpen] = useState(false);
   const [savingTeam, setSavingTeam] = useState(false);
   const { mode, live } = useServices();
   const model = useMeetingModelLabel(sessionRunMode(mode, live));
@@ -68,61 +77,52 @@ export function MeetingParticipants({ view, projectId }: { view: MeetingView; pr
   ];
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
-        <Tooltip content={t('participants')}>
-          <PopoverTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-compact"
-                aria-label={t('participants')}
-                className="shrink-0"
-              />
-            }
-          >
-            <Users />
-          </PopoverTrigger>
-        </Tooltip>
-        <PopoverPopup side="top" align="end" width="md" padding="compact">
-          <ul aria-label={t('participants')} className="flex flex-col">
-            {people.map((person) => (
-              <li
-                key={person.id}
-                data-participant={person.id}
-                className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 px-2 py-1.5"
-              >
-                <AgentAvatar
-                  name={person.name}
-                  face={person.face}
-                  size={24}
-                  className="row-span-2 self-start"
-                />
-                <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span
-                    className="min-w-0 wrap-anywhere"
-                    style={{ fontVariationSettings: fontWeights.semibold }}
-                  >
-                    {person.name}
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t('participants')}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <ul aria-label={t('participants')} className="flex flex-col">
+              {people.map((person) => (
+                <li
+                  key={person.id}
+                  data-participant={person.id}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 py-1.5"
+                >
+                  <AgentAvatar
+                    name={person.name}
+                    face={person.face}
+                    size={24}
+                    className="row-span-2 self-start"
+                  />
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span
+                      className="min-w-0 wrap-anywhere"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                    >
+                      {person.name}
+                    </span>
+                    {person.role ? (
+                      <span className="shrink-0 text-caption text-muted-foreground">
+                        {person.role}
+                      </span>
+                    ) : null}
                   </span>
-                  {person.role ? (
-                    <span className="shrink-0 text-caption text-muted-foreground">
-                      {person.role}
+                  {person.model ? (
+                    <span className="col-start-2 wrap-anywhere text-caption text-muted-foreground">
+                      {person.model}
                     </span>
                   ) : null}
-                </span>
-                {person.model ? (
-                  <span className="col-start-2 wrap-anywhere text-caption text-muted-foreground">
-                    {person.model}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-1 flex flex-wrap gap-1 border-t border-border/60 px-1 pt-1.5">
+                </li>
+              ))}
+            </ul>
+          </DialogPanel>
+          <DialogFooter>
             <Button
-              variant="ghost"
+              variant="tertiary"
               onClick={() => {
-                setOpen(false);
+                onOpenChange(false);
                 openNewMeeting(projectId, {
                   participants: view.config.participants,
                   secretary: view.config.secretary,
@@ -132,17 +132,17 @@ export function MeetingParticipants({ view, projectId }: { view: MeetingView; pr
               {tb('sameTeam')}
             </Button>
             <Button
-              variant="ghost"
+              variant="tertiary"
               onClick={() => {
-                setOpen(false);
+                onOpenChange(false);
                 setSavingTeam(true);
               }}
             >
               {tb('saveTeam')}
             </Button>
-          </div>
-        </PopoverPopup>
-      </Popover>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {savingTeam ? (
         <SaveTeamDialog config={view.config} onClose={() => setSavingTeam(false)} />
       ) : null}

@@ -1807,11 +1807,14 @@ it('a chip chooses whom the message is for and writes nothing into the box', asy
   expect(f.box.value).toBe('Ask now');
   expect(f.chosen()).toBe('Builder');
   expect(f.meetings.send).not.toHaveBeenCalled();
-  // No row of participants stands above the conversation, and none is listed until asked for.
+  // The row holds only the chips; who is in the meeting opens from the meeting's own actions.
+  expect(f.recipients()?.querySelectorAll('button:not([data-recipient]), svg')).toHaveLength(0);
   expect(document.body.querySelector('ul[aria-label="participants"]')).toBeNull();
-  const everyone = must(f.button('participants'), 'the participants button');
-  expect(f.recipients()?.contains(everyone)).toBe(true);
-  await act(async () => everyone.click());
+  const people = must(
+    registeredCommands().find((command) => command.id === 'session:participants'),
+    'the participants command',
+  );
+  await act(async () => void people.run());
   await vi.waitFor(() =>
     expect(
       [...document.body.querySelectorAll('ul[aria-label="participants"] [data-participant]')].map(

@@ -26,11 +26,13 @@ export function MeetingActions({
   activeRoundId,
   board,
   onView,
+  onParticipants,
 }: {
   session: WorkSession;
   activeRoundId: string | null;
   board: boolean;
   onView(view: 'chat' | 'board'): void;
+  onParticipants(): void;
 }) {
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
@@ -80,6 +82,12 @@ export function MeetingActions({
   };
   const group = command('groups.session');
   useRegisterCommands('session', [
+    {
+      id: 'session:participants',
+      title: tm('participants'),
+      group,
+      run: onParticipants,
+    },
     {
       id: 'session:rename',
       title: command('rename'),
@@ -162,6 +170,7 @@ export function MeetingActions({
         <MenuPopup align="end" className="min-w-52">
           {chatDensityRow()}
           {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
+          <MenuItem onClick={onParticipants}>{tm('participants')}</MenuItem>
           <MenuSeparator />
           <MenuItem disabled={busy} onClick={() => setRenaming(session)}>
             {td('rename')}

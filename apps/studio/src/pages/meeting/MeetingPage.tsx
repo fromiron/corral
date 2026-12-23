@@ -30,6 +30,7 @@ import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
 import { OUTLINE_COMMAND } from '../../workbench/ConversationOutline.tsx';
 import type { FileReference } from '../../workbench/FilePanel.tsx';
 import { MeetingHandoffLinks, refreshHandoffs } from '../../workbench/MeetingHandoff.tsx';
+import { MeetingParticipants } from '../../workbench/MeetingParticipants.tsx';
 import {
   activeMeetingRound,
   canReadStage,
@@ -134,6 +135,7 @@ export function MeetingPage({
   const [requestingMinutes, setRequestingMinutes] = useState(false);
   const [handoffFocus, setHandoffFocus] = useState<{ key: string; commandId: string }>();
   const [left, setLeft] = useState(false);
+  const [people, setPeople] = useState(false);
   const [handoffs, setHandoffs] = useState<{
     sessionId: string;
     list: MeetingHandoffReceipt[];
@@ -635,6 +637,13 @@ export function MeetingPage({
         activeRoundId={active?.roundId ?? null}
         board={board}
         onView={showView}
+        onParticipants={() => setPeople(true)}
+      />
+      <MeetingParticipants
+        view={view}
+        projectId={session.projectId}
+        open={people}
+        onOpenChange={setPeople}
       />
       <div
         ref={stage}

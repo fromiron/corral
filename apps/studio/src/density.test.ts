@@ -238,13 +238,11 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /size="compact"\s+variant="ghost"/,
   },
-  // The recipients row above the composer card: its chips and the participants button at its
-  // end are the composer's chips.
+  // The recipients row above the composer card: its chips are the composer's chips.
   {
     file: 'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     near: /data-recipient=\{recipient\}/,
   },
-  { file: 'apps/studio/src/workbench/MeetingParticipants.tsx', near: /'participants'/ },
   // The blind round toggle beside it is the same slot control, an icon when narrow.
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
