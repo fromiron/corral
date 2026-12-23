@@ -10,6 +10,8 @@ import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { blockInputHash } from '../src/pull-requests/block-inputs.ts';
+import { ciLogReader } from '../src/pull-requests/ci-logs.ts';
+import { PullRequestDetails } from '../src/pull-requests/detail.ts';
 import { type GhResult, ghRunner } from '../src/pull-requests/gh.ts';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -54,7 +56,7 @@ async function fixture() {
     headRepositoryOwner: { login: 'acme' },
     headRepository: { name: 'widgets' },
     updatedAt: at,
-    statusCheckRollup: [],
+    statusCheckRollup: [] as object[],
     reviewDecision: '',
     mergeable: 'MERGEABLE',
     author: { login: 'dev' },
@@ -74,6 +76,11 @@ async function fixture() {
     lost: false,
     denied: false,
     moreReplies: false,
+    log: { code: 0, stdout: '' } as GhResult,
+    rerun: { code: 0, stdout: '' } as GhResult,
+    logs: [] as string[],
+    reruns: [] as string[],
+    afterLog: () => {},
     blob: null as Buffer | null,
     files: [
       {
@@ -88,6 +95,15 @@ async function fixture() {
   const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data) });
   const gh = async (args: string[]): Promise<GhResult> => {
     if (args[1] === 'user') return { code: 0, stdout: state.viewer };
+    if (args[0] === 'run' && args[1] === 'rerun') {
+      state.reruns.push(args[2]!);
+      return state.rerun;
+    }
+    if (args[0] === 'run') {
+      state.logs.push(args[args.indexOf('--job') + 1]!);
+      state.afterLog();
+      return state.log;
+    }
     if (args[1] === 'list') return ok([pr]);
     if (args[1] === 'view') {
       const result = ok(pr);
@@ -212,6 +228,12 @@ async function fixture() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+  const rerun = (body: object) =>
+    call(url + 'checks/rerun', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
   const query = { ...target, expectedViewer: 'A', expectedBaseSha: base, expectedHeadSha: head };
   const refresh = {
     ...target,
@@ -255,12 +277,15 @@ async function fixture() {
     );
   };
   return {
+    gh,
+    base,
     pr,
     state,
     copy,
     original,
     get,
     post,
+    rerun,
     refresh,
     query,
     seed,
@@ -611,4 +636,175 @@ it('keeps a session without a copy read-only and serves its remote patch', async
     code: 'REVISION_CONFLICT',
   });
   expect(f.state.edits).toBe(0);
+});
+
+const actions = (runId: number, jobId: number) =>
+  `https://github.com/acme/widgets/actions/runs/${runId}/job/${jobId}`;
+const checkRun = (name: string, conclusion: string, detailsUrl: string) => ({
+  name,
+  workflowName: 'CI',
+  status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+  conclusion,
+  detailsUrl,
+  startedAt: at,
+  completedAt: at,
+});
+const logLine = (text: string, step = 'Run tests') =>
+  `unit-tests\t${step}\t2026-12-23T00:00:00.0000000Z ${text}`;
+it('reads the end of a failed check log with original line numbers and masked text', async () => {
+  const f = await fixture();
+  f.pr.statusCheckRollup = [
+    checkRun('unit-tests', 'FAILURE', actions(5, 50)),
+    checkRun('lint', 'SUCCESS', actions(5, 51)),
+    { context: 'external', state: 'FAILURE', targetUrl: 'https://ci.example/1' },
+  ];
+  const detail = await (await f.get('detail')).json();
+  expect(detail.currentChecks).toMatchObject([
+    { name: 'unit-tests', status: 'failed', runId: '5', jobId: '50' },
+    { name: 'lint', status: 'passed', runId: '5', jobId: '51' },
+    { name: 'external', status: 'failed', runId: null, jobId: null },
+  ]);
+  const lines = Array.from({ length: 2500 }, (_, i) => logLine('line ' + (i + 1)));
+  lines[2490] = logLine(
+    '^[[31m##[group]at file:///home/runner/work/widgets/widgets/src/a.ts:12 /home/private/x ' +
+      secret,
+  );
+  lines[2495] = logLine('##[error]Expected 1, received 2');
+  f.state.log = { code: 0, stdout: lines.join('\n') + '\n', skippedLines: 10 };
+  const query = { ...target, expectedHeadSha: f.pr.headRefOid, jobId: '50' };
+  const log = await (await f.get('check-log', query)).json();
+  expect(log).toMatchObject({ jobId: '50', step: 'Run tests', firstLine: 511, truncated: true });
+  expect(log.lines).toHaveLength(2000);
+  expect(log.lines[1995]).toEqual({ text: 'Expected 1, received 2', error: true });
+  expect(log.lines[1990].text).toContain('src/a.ts:12 [path]');
+  expect(JSON.stringify(log)).not.toMatch(/ghp_|home\/|\^\[|##\[/);
+  for (const jobId of ['51', '99'])
+    expect((await f.get('check-log', { ...query, jobId })).status).toBe(409);
+  expect(f.state.logs).toEqual(['50']);
+});
+it('says why a failed check has no log and discards one that arrives after the head moved', async () => {
+  const f = await fixture();
+  f.pr.statusCheckRollup = [checkRun('unit-tests', 'FAILURE', actions(5, 50))];
+  const query = { ...target, expectedHeadSha: f.pr.headRefOid, jobId: '50' };
+  const read = async () => (await f.get('check-log', query)).json();
+  f.state.log = { code: 1, stdout: '', stderr: 'failed to get run log: HTTP 410: Server Error' };
+  expect(await read()).toEqual({ jobId: '50', unavailable: 'no_log' });
+  f.state.log = { code: 1, stdout: '', stderr: 'log not found: 50' };
+  expect(await read()).toEqual({ jobId: '50', unavailable: 'no_log' });
+  f.state.log = {
+    code: 1,
+    stdout: '',
+    stderr: 'run 5 is still in progress; logs will be available',
+  };
+  expect(await read()).toEqual({ jobId: '50', unavailable: 'not_ready' });
+  f.state.log = { code: 1, stdout: '', stderr: 'dial tcp: ' + secret };
+  const failed = await f.get('check-log', query);
+  expect(failed.status).toBeGreaterThanOrEqual(400);
+  expect(await failed.text()).not.toContain(secret);
+  f.state.log = { code: 0, stdout: logLine('##[error]late') };
+  f.state.afterLog = () => {
+    f.pr.headRefOid = 'b'.repeat(40);
+  };
+  expect((await f.get('check-log', query)).status).toBe(409);
+});
+it('reruns failed checks of its own PR once, even with uncommitted changes', async () => {
+  const f = await fixture();
+  writeFileSync(join(f.copy, 'a.txt'), 'dirty');
+  f.pr.statusCheckRollup = [
+    checkRun('unit-tests', 'FAILURE', actions(5, 50)),
+    checkRun('e2e', 'FAILURE', actions(6, 60)),
+    checkRun('build', '', actions(7, 70)),
+    checkRun('docs', 'FAILURE', actions(7, 71)),
+  ];
+  const command = {
+    ...target,
+    operationId: 'rerun_1',
+    expectedHeadSha: f.pr.headRefOid,
+    runIds: ['5'],
+  };
+  const [first, again] = await Promise.all([f.rerun(command), f.rerun(command)]);
+  expect(await first.json()).toEqual({ runs: [{ runId: '5', status: 'requested' }] });
+  expect(await again.json()).toEqual({ runs: [{ runId: '5', status: 'requested' }] });
+  f.state.rerun = { code: 'timeout', stdout: '' };
+  const lost = { ...command, operationId: 'rerun_2', runIds: ['6'] };
+  expect(await (await f.rerun(lost)).json()).toEqual({ runs: [{ runId: '6', status: 'unknown' }] });
+  f.state.rerun = { code: 0, stdout: '' };
+  expect(await (await f.rerun(lost)).json()).toEqual({ runs: [{ runId: '6', status: 'unknown' }] });
+  f.state.rerun = { code: 1, stdout: '', stderr: 'failed to rerun: HTTP 403: ' + secret };
+  const refused = await f.rerun({ ...command, operationId: 'rerun_3' });
+  expect(await refused.json()).toEqual({ runs: [{ runId: '5', status: 'refused' }] });
+  expect(f.state.reruns).toEqual(['5', '6', '5']);
+  for (const change of [{ runIds: ['7'] }, { runIds: ['8'] }, { expectedHeadSha: 'b'.repeat(40) }])
+    expect(
+      (await f.rerun({ ...command, operationId: 'no_' + JSON.stringify(change).length, ...change }))
+        .status,
+    ).toBe(409);
+  expect(f.state.reruns).toHaveLength(3);
+});
+it('lets a session without the PR read the log but refuses its rerun', async () => {
+  const f = await fixture();
+  f.pr.statusCheckRollup = [checkRun('unit-tests', 'FAILURE', actions(5, 50))];
+  f.state.log = { code: 0, stdout: logLine('##[error]broken') };
+  f.db.prepare('UPDATE pull_request_watches SET ended_at=? WHERE session_id=?').run(at, f.id);
+  const expectedHeadSha = f.pr.headRefOid;
+  expect((await f.get('check-log', { ...target, expectedHeadSha, jobId: '50' })).status).toBe(200);
+  const refused = await f.rerun({
+    ...target,
+    operationId: 'other',
+    expectedHeadSha,
+    runIds: ['5'],
+  });
+  expect(await refused.json()).toMatchObject({
+    error: { code: 'CAPABILITY_DENIED', reason: 'read_only' },
+  });
+  expect(f.state.reruns).toEqual([]);
+});
+
+it('gives the agent only the failed checks of its own open PR and stops on cancel', async () => {
+  const f = await fixture();
+  f.pr.statusCheckRollup = [
+    checkRun('unit-tests', 'FAILURE', actions(5, 50)),
+    checkRun('lint', 'SUCCESS', actions(5, 51)),
+  ];
+  const lines = Array.from({ length: 300 }, (_, i) => logLine('line ' + (i + 1)));
+  lines[298] = logLine('##[error]broken /home/private/x ' + secret);
+  f.state.log = { code: 0, stdout: lines.join('\n') + '\n' };
+  const copy = { root: f.copy, worktree: f.copy, copyGeneration: 1, baseTree: '' };
+  const session = { sessionId: f.id, projectId: 'default', archivedAt: null };
+  let watched: { repo: string; number: number } | null = { repo, number: 21 };
+  const details = new PullRequestDetails({
+    db: f.db,
+    gh: f.gh,
+    now: () => at,
+    session: () => session,
+    files: { copyOf: () => copy },
+    projects: async () => [{ projectId: 'default' }],
+    project: async () => ({ bindingId: 'b', root: f.original, originRepository: repo }),
+  } as unknown as ConstructorParameters<typeof PullRequestDetails>[0]);
+  const read = ciLogReader({ watched: () => watched, details: () => details });
+  const cancellation = { aborted: false, onCancel: () => () => {} };
+  const authorize = vi.fn();
+  const call = (request: object) => read(f.id, request, cancellation, authorize);
+  expect(await call({})).toMatchObject({
+    trust: 'untrusted_reference',
+    failedChecks: [{ name: 'unit-tests', workflow: 'CI', jobId: '50' }],
+  });
+  const log = await call({ jobId: '50', tail: 3 });
+  expect(log).toMatchObject({ truncated: true, errorLines: [299] });
+  expect((log as { text: string }).text.split('\n')).toEqual([
+    '298: line 298',
+    expect.stringMatching(/^299: broken \[path\] (?!.*ghp_)/),
+    '300: line 300',
+  ]);
+  expect(authorize).toHaveBeenCalledTimes(2);
+  await expect(call({ jobId: '51' })).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  expect(f.state.logs).toEqual(['50']);
+  f.state.afterLog = () => {
+    cancellation.aborted = true;
+    f.pr.headRefOid = 'b'.repeat(40);
+  };
+  await expect(call({ jobId: '50' })).rejects.toMatchObject({ code: 'TARGET_TERMINAL' });
+  watched = null;
+  cancellation.aborted = false;
+  await expect(call({})).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
 });

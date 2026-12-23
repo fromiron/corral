@@ -37,6 +37,7 @@ export const WorkTool = z.enum([
   'read_batch',
   'code_graph',
   'recall',
+  'ci_logs',
   'write_file',
   'delete_file',
   'move_file',

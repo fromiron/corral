@@ -135,6 +135,7 @@ const MINIMAL_PROFILE: HarnessProfile = {
     'code_graph',
     'read_batch',
     'recall',
+    'ci_logs',
   ],
   resources: [],
   startupCommands: [],

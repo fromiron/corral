@@ -306,6 +306,9 @@ describe('session conversation continuity', () => {
     expect(redactPortableText(numericExt)).toBe('See [path] and [path]');
     expect(redactPortableText(sentenceEnd)).toBe('Compare [path]. Then see index.ts');
     expect(redactPortableText(pair)).toBe('Compare [path] and [path]');
+    expect(redactPortableText('expected 7 to be 10 // Object.is, //host/share /etc/x')).toBe(
+      'expected 7 to be 10 // Object.is, [path] [path]',
+    );
     expect(redactPortableText(prose)).toBe('Review [path] today');
     expect(redactPortableText(proseFile)).toBe('Compare [path] and see index.ts');
     const s = setup({ providers: true, answer: 'Observed reply' });

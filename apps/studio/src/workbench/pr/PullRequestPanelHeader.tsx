@@ -16,7 +16,7 @@ import { LineageRail, READ_TIME } from '../PullRequestLineage.tsx';
 import { useFetchLatest } from '../PullRequestRow.tsx';
 import { PullRequestSettlement } from '../PullRequestSettlement.tsx';
 import type { Comparison } from './comparison.ts';
-import { PullRequestChecksPopover } from './PullRequestChecksPopover.tsx';
+import { PullRequestCheckCounts } from './PullRequestCheckCounts.tsx';
 
 export function PullRequestPanelHeader({
   detail,
@@ -24,12 +24,14 @@ export function PullRequestPanelHeader({
   context,
   reload,
   onReviewRefresh,
+  onChecks,
 }: {
   detail: PullRequestDetail;
   session: WorkSession;
   context: Comparison;
   reload: () => void;
   onReviewRefresh: () => void;
+  onChecks: () => void;
 }) {
   const { repository, number, pr, author, updatedAt, comparison } = detail;
   const { identity, mergeTarget, deleteTarget, review, moved } = context;
@@ -108,7 +110,7 @@ export function PullRequestPanelHeader({
         <span className="text-destructive">−{format.number(detail.deletions)}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 tabular-nums">
-        <PullRequestChecksPopover detail={detail} />
+        <PullRequestCheckCounts detail={detail} onOpen={onChecks} />
         {context.matched ? (
           <Badge variant="dot">{t('observed', { sha: shortTree(detail.headSha) })}</Badge>
         ) : null}

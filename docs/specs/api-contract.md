@@ -102,6 +102,8 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /sessions/:id/pull-request/detail | `expectedRepository`, `number` | [PR 상세와 본문 동기화 상태](features/pull-requests.md#상세-조회) |
 | GET /sessions/:id/pull-request/timeline | [PR과 페이지](features/pull-requests.md#상세-조회) | 리뷰와 댓글 스레드 |
 | GET /sessions/:id/pull-request/diff | [PR과 페이지·파일](features/pull-requests.md#상세-조회) | 변경 파일 목록 또는 선택한 파일의 비교 |
+| GET /sessions/:id/pull-request/check-log | `expectedRepository`, `number`, `expectedHeadSha`, `jobId` | [실패한 검사의 로그 끝부분](features/pull-requests.md#검사-로그와-다시-실행) 또는 열 수 없는 까닭 |
+| POST /sessions/:id/pull-request/checks/rerun | `{operationId, expectedRepository, number, expectedHeadSha, runIds}` | [실패한 검사 다시 실행](features/pull-requests.md#검사-로그와-다시-실행)의 실행별 접수 결과 |
 | POST /sessions/:id/pull-request/evidence-block | `{number}` | [본문에 증거 절 넣기](features/pull-requests.md#본문-동기화) |
 | POST /sessions/:id/pull-request/evidence-block/refresh | [갱신 대상과 작업 ID](features/pull-requests.md#본문-동기화) | 기존 블록 갱신 결과와 동기화 상태·사유 |
 | POST /sessions/:id/pull-request/merge | `{operationId, target}` | [세션 PR 병합](features/pull-requests.md#세션-pr-병합) |

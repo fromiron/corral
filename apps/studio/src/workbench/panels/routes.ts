@@ -18,7 +18,7 @@ export interface RunDetailSearch {
    */
   respond?: true | undefined;
 }
-export type PrView = 'brief' | 'summary' | 'timeline' | 'code';
+export type PrView = 'brief' | 'summary' | 'checks' | 'timeline' | 'code';
 export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   review?: true | undefined;
   brief?: true | undefined;
@@ -76,7 +76,13 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
       out.repository = tab.repository;
       out.pr = tab.number;
       const view = search.prView;
-      if (view === 'brief' || view === 'summary' || view === 'timeline' || view === 'code')
+      if (
+        view === 'brief' ||
+        view === 'summary' ||
+        view === 'checks' ||
+        view === 'timeline' ||
+        view === 'code'
+      )
         out.prView = view;
       if (
         view === 'code' &&

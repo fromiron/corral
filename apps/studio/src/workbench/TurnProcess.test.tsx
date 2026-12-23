@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection } from '@corral/core';
+import { ExecutionToolGroup } from '@corral/react/components';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
@@ -761,4 +762,35 @@ it('a role row says its state in words while no overview of its run is on screen
 it('a role row yields its state word to the overview shown beside it, keeping the mark', () => {
   showRunView('run_team', 'summary');
   expect(teamLog('run_team')).toEqual({ word: null, mark: 'Working' });
+});
+
+it('opens the check log the model received as plain lines', () => {
+  const container = document.createElement('div');
+  container.innerHTML = renderToStaticMarkup(
+    <IntlProvider locale="en" messages={en}>
+      <ExecutionToolGroup
+        detailsOnly
+        tools={[
+          {
+            kind: 'tool',
+            seq: 1,
+            toolCallId: 'call_log',
+            name: 'ci_logs',
+            status: 'finished',
+            detail: null,
+            resultRef: 'result_log',
+            args: { jobId: '50' },
+          },
+        ]}
+        body={{
+          of: () => ({
+            text: JSON.stringify({ jobId: '50', text: '298: ok\n299: <b>broken</b>' }),
+          }),
+          load: () => {},
+        }}
+      />
+    </IntlProvider>,
+  );
+  expect(container.textContent).toContain('298: ok\n299: <b>broken</b>');
+  expect(container.querySelector('b')).toBeNull();
 });

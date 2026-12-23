@@ -51,3 +51,23 @@ it('ends a gh that does not finish in time and leaves the outcome unknown', asyn
   stub('sleep 5');
   expect((await ghRunner({ cwd: temp(), timeoutMs: 200 })(['pr', 'create'])).code).toBe('timeout');
 });
+
+it('keeps only the end of a log past the output limit and counts what it dropped', async () => {
+  stub('seq -f "line %.0f of a long failed step log" 1 200000; echo last');
+  const result = await ghRunner({ cwd: temp() })(['run', 'view'], undefined, { keepTail: true });
+  expect(result.code).toBe(0);
+  const lines = result.stdout.trimEnd().split('\n');
+  expect(lines.at(-1)).toBe('last');
+  expect(result.skippedLines! + lines.length).toBe(200_001);
+  expect(lines[0]).toBe(`line ${result.skippedLines! + 1} of a long failed step log`);
+});
+
+it('stops gh when the caller cancels', async () => {
+  stub('exec sleep 20');
+  const controller = new AbortController();
+  const reading = ghRunner({ cwd: temp() })(['run', 'view'], undefined, {
+    signal: controller.signal,
+  });
+  controller.abort();
+  expect((await reading).code).toBe('timeout');
+});

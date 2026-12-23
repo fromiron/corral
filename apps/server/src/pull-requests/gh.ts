@@ -1,12 +1,17 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 export type GhResult = {
   code: number | 'missing' | 'timeout';
   stdout: string;
   stderr?: string;
   truncated?: true;
+  skippedLines?: number;
 };
-export type GhRunner = (args: string[], input?: string) => Promise<GhResult>;
+export interface GhOptions {
+  keepTail?: boolean;
+  signal?: AbortSignal;
+}
+export type GhRunner = (args: string[], input?: string, options?: GhOptions) => Promise<GhResult>;
 
 export function isGhSignedOut(result: GhResult) {
   return (
@@ -47,6 +52,19 @@ export function parseGitHubRemote(url: string): { owner: string; name: string } 
     : null;
 }
 
+export function hasGitHubOrigin(root: string) {
+  try {
+    const url = execFileSync('git', ['-C', root, 'config', '--get', 'remote.origin.url'], {
+      encoding: 'utf8',
+      timeout: 2_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseGitHubRemote(url) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export class GhOutputLimit extends Error {
   constructor() {
     super('GitHub output exceeded the 4 MiB read limit.');
@@ -54,9 +72,21 @@ export class GhOutputLimit extends Error {
 }
 
 export const OUTPUT_LIMIT = 4 * 1024 * 1024;
+const TAIL_LIMIT = 1024 * 1024;
+
+function keepTail(text: string) {
+  if (text.length <= TAIL_LIMIT * 2) return { text, skipped: 0 };
+  const from = text.length - TAIL_LIMIT;
+  const line = text.indexOf('\n', from);
+  if (line >= 0)
+    return { text: text.slice(line + 1), skipped: text.slice(0, line).split('\n').length };
+  const skipped = text.slice(0, from).split('\n').length - 1;
+  const word = /\s/.exec(text.slice(from));
+  return { text: word ? text.slice(from + word.index + 1) : '', skipped };
+}
 
 export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner {
-  return (args, input) =>
+  return (args, input, { keepTail: tailOnly = false, signal } = {}) =>
     new Promise((resolve) => {
       const child = spawn('gh', args, {
         cwd: options.cwd,
@@ -75,18 +105,29 @@ export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner
       let bytes = 0;
       let stdout = '';
       let stderr = '';
+      let skippedLines = 0;
       let settled = false;
       const finish = (result: GhResult) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve(result);
+        signal?.removeEventListener('abort', stop);
+        resolve(tailOnly ? { ...result, skippedLines } : result);
       };
-      const timer = setTimeout(() => {
+      const stop = () => {
         child.kill('SIGKILL');
         finish({ code: 'timeout', stdout, stderr });
-      }, options.timeoutMs ?? 30_000);
+      };
+      const timer = setTimeout(stop, options.timeoutMs ?? 30_000);
+      if (signal?.aborted) stop();
+      else signal?.addEventListener('abort', stop, { once: true });
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        if (tailOnly) {
+          const kept = keepTail(stdout + chunk);
+          stdout = kept.text;
+          skippedLines += kept.skipped;
+          return;
+        }
         bytes += Buffer.byteLength(chunk);
         if (bytes > OUTPUT_LIMIT) {
           child.kill('SIGKILL');

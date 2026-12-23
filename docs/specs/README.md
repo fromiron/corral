@@ -29,7 +29,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 워크트리에서 갈라 나온 서브세션·목록의 가족·부모에 합치기 | [features/sub-sessions.md](features/sub-sessions.md) |
 | 새 워크트리마다 한 번 도는 준비 명령·기다리는 요청·중지와 다시 준비 | [features/paddock-setup.md](features/paddock-setup.md) |
 | 서버·CLI·데스크톱의 시작 실패 안내·손상된 설정과 DB·CLI 인자와 포트 | [features/startup-failures.md](features/startup-failures.md) |
-| GitHub 풀 리퀘스트 열기·찾기·상태(gh)·공개 본문의 Corral 블록과 설정 | [features/pull-requests.md](features/pull-requests.md) |
+| GitHub 풀 리퀘스트 열기·찾기·상태(gh)·검사 로그와 다시 실행·공개 본문의 Corral 블록과 설정 | [features/pull-requests.md](features/pull-requests.md) |
 | 대화·PR 참조 고정, 제안한 첨부와 실린 첨부, 읽기 전용 곁질문, 프롬프트 보관함, 비교 검색 | [features/transparent-context.md](features/transparent-context.md) |
 | 세션 화면의 틀·패널의 탭·폭·서랍·주소와 기억·실행 조작의 자리 | [features/session-panel.md](features/session-panel.md) |
 | 행·카드·탭의 오른쪽 버튼 메뉴, 여는 길과 시스템 메뉴가 남는 자리 | [features/context-menu.md](features/context-menu.md) |

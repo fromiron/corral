@@ -246,6 +246,17 @@ function parsed(text: string): unknown {
   }
 }
 
+function shownResult(name: string, text: string): unknown {
+  const value = parsed(text);
+  return name === 'ci_logs' &&
+    value &&
+    typeof value === 'object' &&
+    'text' in value &&
+    typeof value.text === 'string'
+    ? value.text
+    : value;
+}
+
 /** A recorded call as a kit tool call. */
 function useToolCalls({
   tools,
@@ -284,7 +295,7 @@ function useToolCalls({
     const inline = tool.resultRef?.startsWith('result_') ? body?.of(tool.resultRef) : undefined;
     const inlineResult =
       typeof inline === 'object'
-        ? { result: parsed(inline.text) }
+        ? { result: shownResult(tool.name, inline.text) }
         : inline === 'loading'
           ? {
               resultContent: (

@@ -578,29 +578,32 @@ describe('worker lifecycle and protocol checks', () => {
     }
   });
 
-  it('offers recall only to an opted-in session agent', async () => {
-    for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
-      const { adapter, worker, received } = scriptedWorker();
-      const input = startInput();
-      if (option !== 'no-session') input.sessionId = 'session';
-      else delete input.sessionId;
-      input.agent.allowedWorkTools = option === 'disabled' ? [] : ['recall'];
-      if (option === 'external') input.agent.externalAgentId = 'acp';
-      const handle = await adapter.start(input, recordingHost().host);
-      worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
-      await tick();
-      try {
-        expect(
-          StartFrame.parse(received.find((message) => message.type === 'start')).tools.includes(
-            'recall',
-          ),
-        ).toBe(option === 'enabled');
-      } finally {
-        worker.kill();
-        await handle.waitForSettlement();
+  it.each(['recall', 'ci_logs'] as const)(
+    'offers %s only to an opted-in session agent',
+    async (tool) => {
+      for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
+        const { adapter, worker, received } = scriptedWorker();
+        const input = startInput();
+        if (option !== 'no-session') input.sessionId = 'session';
+        else delete input.sessionId;
+        input.agent.allowedWorkTools = option === 'disabled' ? [] : [tool];
+        if (option === 'external') input.agent.externalAgentId = 'acp';
+        const handle = await adapter.start(input, recordingHost().host);
+        worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
+        await tick();
+        try {
+          expect(
+            StartFrame.parse(received.find((message) => message.type === 'start')).tools.includes(
+              tool,
+            ),
+          ).toBe(option === 'enabled');
+        } finally {
+          worker.kill();
+          await handle.waitForSettlement();
+        }
       }
-    }
-  });
+    },
+  );
   it('offers image generation only with agent permission and a configured profile', async () => {
     for (const enabled of [false, true]) {
       const { adapter, worker, received } = scriptedWorker();

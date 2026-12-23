@@ -1,7 +1,12 @@
 import {
+  type CiLogsRequest,
+  CiLogsResult,
   canonicalJson,
   PR_BODY_LIMIT_BYTES,
   type PrComparisonIdentity,
+  PullRequestCheckLog,
+  type PullRequestCheckLogQuery,
+  PullRequestChecksRerun,
   PullRequestDetail,
   type PullRequestDetailQuery,
   PullRequestDiff,
@@ -11,6 +16,7 @@ import {
   PullRequestTimeline,
   type PullRequestTimelineQuery,
   type RefreshPrEvidenceBlock,
+  type RerunPullRequestChecks,
 } from '@corral/contracts';
 import { redactCredentialsAndPaths, type WorkSession } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
@@ -19,7 +25,8 @@ import { gitText } from '../files/git.ts';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { activeGithubViewer, githubBinding } from '../github-work.ts';
 import { bodySync, type PrBodyWriter } from './body.ts';
-import { checkFailed, checkRunning, currentChecks } from './checks.ts';
+import { actionsJob, readCheckLog, tailBytes, unavailableLog } from './check-log.ts';
+import { checkFailed, checkRunning, currentChecks, type RollupCheck } from './checks.ts';
 import { limited, readDiff } from './diff.ts';
 import { GhOutputLimit, type GhRunner, OUTPUT_LIMIT, repositoryReadFailure } from './gh.ts';
 import { readTimeline } from './remarks.ts';
@@ -60,6 +67,7 @@ const reference = z.object({
 });
 const bodyReference = reference.extend({ body: z.string() });
 const fileReference = reference.extend({ changedFiles: z.int().nonnegative() });
+const checksReference = reference.extend({ statusCheckRollup: z.array(check).nullish() });
 const header = reference.extend({
   title: z.string(),
   body: z.string(),
@@ -98,6 +106,8 @@ const conflict = () =>
     'The PR, account or working copy changed. Reload the PR.',
   );
 const invalid = () => new PrReadError('read_failed');
+const CI_LOG_TAIL = 200;
+const CI_LOG_BYTES = 64 * 1024;
 const remoteTrees = z.object({ mergeBase: sha, baseTree: sha, headTree: sha });
 type Trees = z.infer<typeof remoteTrees>;
 async function comparisonTrees(
@@ -133,8 +143,26 @@ async function comparisonTrees(
     return null;
   }
 }
+function checkRows(
+  rollup: readonly RollupCheck[],
+  repo: string,
+  clean: (text: string) => string,
+): PullRequestDetail['currentChecks'] {
+  return currentChecks(rollup).map((check) => {
+    const url = check.detailsUrl ?? check.targetUrl;
+    return {
+      name: clean(check.name ?? check.context ?? ''),
+      workflow: check.workflowName ? clean(check.workflowName) : null,
+      status: checkFailed(check) ? 'failed' : checkRunning(check) ? 'pending' : 'passed',
+      url:
+        url && url.startsWith('https://') && clean(url) === url && URL.canParse(url) ? url : null,
+      ...actionsJob(check, repo),
+    };
+  });
+}
 export class PullRequestDetails {
   private readonly deps: Deps;
+  private readonly checkLogs = new Map<string, Promise<PullRequestCheckLog>>();
   constructor(deps: Deps) {
     this.deps = deps;
   }
@@ -189,7 +217,11 @@ export class PullRequestDetails {
       return false;
     }
   }
-  private async scope(sessionId: string, input: PullRequestDetailQuery) {
+  private async scope(
+    sessionId: string,
+    input: PullRequestDetailQuery & { expectedHeadSha?: string; expectedBaseSha?: string },
+    signal?: AbortSignal,
+  ) {
     const session = this.deps.session(sessionId);
     if (!session) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such session');
     const repo = input.expectedRepository;
@@ -203,7 +235,7 @@ export class PullRequestDetails {
       }).replace(/[\p{Cs}\0]/gu, '�');
     if (clean(repo) !== repo) throw invalid();
     const gh: GhRunner = async (args, stdin) => {
-      const result = await this.deps.gh(args, stdin);
+      const result = await this.deps.gh(args, stdin, signal && { signal });
       if (result.truncated || Buffer.byteLength(result.stdout) > OUTPUT_LIMIT)
         throw new GhOutputLimit();
       if (result.code !== 0)
@@ -218,7 +250,12 @@ export class PullRequestDetails {
     const viewer = await account();
     if (input.expectedViewer && viewer !== input.expectedViewer) throw conflict();
     const read = async <
-      T extends typeof header | typeof reference | typeof bodyReference | typeof fileReference,
+      T extends
+        | typeof header
+        | typeof reference
+        | typeof bodyReference
+        | typeof fileReference
+        | typeof checksReference,
     >(
       schema: T,
     ) => {
@@ -240,10 +277,8 @@ export class PullRequestDetails {
       )
         throw conflict();
       if (
-        'expectedHeadSha' in input &&
-        (pr.headRefOid !== input.expectedHeadSha ||
-          !('expectedBaseSha' in input) ||
-          pr.baseRefOid !== input.expectedBaseSha)
+        (input.expectedHeadSha && pr.headRefOid !== input.expectedHeadSha) ||
+        (input.expectedBaseSha && pr.baseRefOid !== input.expectedBaseSha)
       )
         throw conflict();
       return pr as z.output<T>;
@@ -266,11 +301,13 @@ export class PullRequestDetails {
       headSha: pr.headRefOid,
       baseSha: pr.baseRefOid,
     });
-    const compare = async (pr: Reference) => {
+    const link = async (pr: Reference) => {
       const origin = session.reviewPrOrigin;
       const sameRepo = headInRepository(pr, repo);
       const review =
-        origin?.number === pr.number && origin.repository.toLowerCase() === repo.toLowerCase();
+        origin?.number === pr.number && origin.repository.toLowerCase() === repo.toLowerCase()
+          ? origin
+          : null;
       const branch = copy
         ? await gitText(copy.worktree, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')
         : '';
@@ -290,6 +327,10 @@ export class PullRequestDetails {
         : watched()
           ? 'author'
           : 'unlinked';
+      return { review, branch, watched, context };
+    };
+    const compare = async (pr: Reference) => {
+      const { review, branch, watched, context } = await link(pr);
       const remote = await comparisonTrees(binding.root, pr, gh, repo);
       const tree =
         copy && context !== 'unlinked'
@@ -298,10 +339,10 @@ export class PullRequestDetails {
       const local = tree && copy ? { baseTree: copy.baseTree, headTree: tree } : null;
       const moved =
         review &&
-        (origin.headSha !== pr.headRefOid ||
-          origin.baseSha !== pr.baseRefOid ||
-          origin.baseRefName !== pr.baseRefName ||
-          origin.headRefName !== pr.headRefName ||
+        (review.headSha !== pr.headRefOid ||
+          review.baseSha !== pr.baseRefOid ||
+          review.baseRefName !== pr.baseRefName ||
+          review.headRefName !== pr.headRefName ||
           copy?.pinnedHeadTree !== tree);
       const status =
         !remote || !local
@@ -339,7 +380,7 @@ export class PullRequestDetails {
           : null;
       return { context, comparison, identity, watched };
     };
-    return { read, finish, common, compare, clean, gh, repo, copy };
+    return { read, finish, common, link, compare, clean, gh, repo, copy };
   }
   async detail(id: string, input: PullRequestDetailQuery) {
     const scope = await this.scope(id, input);
@@ -407,18 +448,7 @@ export class PullRequestDetails {
       additions: row.additions,
       deletions: row.deletions,
       changedFiles: row.changedFiles,
-      currentChecks: currentChecks(raw.statusCheckRollup).map((check) => {
-        const url = check.detailsUrl ?? check.targetUrl;
-        return {
-          name: clean(check.name ?? check.context ?? ''),
-          workflow: check.workflowName ? clean(check.workflowName) : null,
-          status: checkFailed(check) ? 'failed' : checkRunning(check) ? 'pending' : 'passed',
-          url:
-            url && url.startsWith('https://') && clean(url) === url && URL.canParse(url)
-              ? url
-              : null,
-        };
-      }),
+      currentChecks: checkRows(raw.statusCheckRollup, repo, clean),
       body: body.text,
       truncated: body.truncated,
       reason: body.truncated ? 'body_limit' : null,
@@ -449,6 +479,135 @@ export class PullRequestDetails {
     );
     await finish(pr);
     return PullRequestDiff.parse({ ...common(pr), ...result });
+  }
+  private async failedLog(
+    jobId: string,
+    repo: string,
+    clean: (text: string) => string,
+    signal?: AbortSignal,
+  ) {
+    const result = await this.deps.gh(
+      ['run', 'view', '--repo', repo, '--job', jobId, '--log-failed'],
+      undefined,
+      { keepTail: true, ...(signal ? { signal } : {}) },
+    );
+    const unavailable = unavailableLog(result);
+    if (unavailable) return { jobId, unavailable };
+    if (result.code !== 0) throw new PrReadError(await repositoryReadFailure(this.deps.gh, result));
+    return readCheckLog(jobId, result, clean);
+  }
+  checkLog(id: string, input: PullRequestCheckLogQuery): Promise<PullRequestCheckLog> {
+    const key = canonicalJson([id, input]);
+    const reading = this.checkLogs.get(key);
+    if (reading) return reading;
+    const read = async () => {
+      const scope = await this.scope(id, input);
+      const pr = await scope.read(checksReference);
+      const rows = checkRows(pr.statusCheckRollup ?? [], scope.repo, scope.clean);
+      if (!rows.some((row) => row.status === 'failed' && row.jobId === input.jobId))
+        throw conflict();
+      const log = await this.failedLog(input.jobId, scope.repo, scope.clean);
+      await scope.finish(pr);
+      return PullRequestCheckLog.parse(log);
+    };
+    const task = read().finally(() => this.checkLogs.delete(key));
+    this.checkLogs.set(key, task);
+    return task;
+  }
+  async rerunChecks(id: string, input: RerunPullRequestChecks): Promise<PullRequestChecksRerun> {
+    const scope = await this.scope(id, input);
+    const pr = await scope.read(checksReference);
+    const { context, watched } = await scope.link(pr);
+    if (context !== 'author')
+      throw new WorkspaceError(
+        'CAPABILITY_DENIED',
+        'Only the session that authored this PR can rerun its checks.',
+      );
+    const rows = checkRows(pr.statusCheckRollup ?? [], scope.repo, scope.clean);
+    const rerunnable = (runId: string) => {
+      const checks = rows.filter((row) => row.runId === runId);
+      return (
+        checks.some((row) => row.status === 'failed') &&
+        !checks.some((row) => row.status === 'pending')
+      );
+    };
+    if (pr.state !== 'OPEN' || !input.runIds.every(rerunnable)) throw conflict();
+    await scope.finish(pr);
+    if (!watched()) throw conflict();
+    const runs: PullRequestChecksRerun['runs'] = [];
+    for (const runId of input.runIds) {
+      const result = await this.deps
+        .gh(['run', 'rerun', runId, '--failed', '--repo', scope.repo])
+        .catch(() => null);
+      const refused = /\bHTTP 4\d\d\b|cannot be rerun/i.test(result?.stderr ?? '');
+      runs.push({
+        runId,
+        status: result?.code === 0 ? 'requested' : refused ? 'refused' : 'unknown',
+      });
+    }
+    return PullRequestChecksRerun.parse({ runs });
+  }
+  async ciLogs(
+    id: string,
+    target: { repo: string; number: number },
+    request: CiLogsRequest,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<CiLogsResult> {
+    authorize();
+    const scope = await this.scope(
+      id,
+      { expectedRepository: target.repo, number: target.number },
+      signal,
+    );
+    const pr = await scope.read(checksReference);
+    const { context, watched } = await scope.link(pr);
+    if (context !== 'author' || pr.state !== 'OPEN') throw conflict();
+    const failed = checkRows(pr.statusCheckRollup ?? [], scope.repo, scope.clean).filter(
+      (row) => row.status === 'failed',
+    );
+    const reference = {
+      trust: 'untrusted_reference' as const,
+      number: pr.number,
+      headSha: pr.headRefOid,
+    };
+    const { jobId } = request;
+    if (!jobId) {
+      await scope.finish(pr);
+      if (!watched()) throw conflict();
+      return CiLogsResult.parse({
+        ...reference,
+        failedChecks: failed.map(({ name, workflow, jobId, url }) => ({
+          name,
+          workflow,
+          jobId,
+          url,
+        })),
+      });
+    }
+    if (!failed.some((row) => row.jobId === jobId))
+      throw new WorkspaceError(
+        'CAPABILITY_DENIED',
+        'That job is not a failed check on this pull request. Call ci_logs without jobId to list them.',
+      );
+    const log = await this.failedLog(jobId, scope.repo, scope.clean, signal);
+    await scope.finish(pr);
+    if (!watched()) throw conflict();
+    if ('unavailable' in log) return CiLogsResult.parse({ ...reference, ...log });
+    const numbered = log.lines.map((line, at) => ({ ...line, no: log.firstLine + at }));
+    const tail = tailBytes(
+      numbered.slice(-(request.tail ?? CI_LOG_TAIL)),
+      CI_LOG_BYTES,
+      (line) => `${line.no}: ${line.text}`,
+    );
+    return CiLogsResult.parse({
+      ...reference,
+      jobId,
+      step: log.step,
+      truncated: log.truncated || tail.length < log.lines.length,
+      errorLines: tail.filter((line) => line.error).map((line) => line.no),
+      text: tail.map((line) => `${line.no}: ${line.text}`).join('\n'),
+    });
   }
   async author(
     id: string,

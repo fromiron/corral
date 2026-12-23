@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { GitHubNumber, GitHubRepository } from './attachments.ts';
 import { Identifier } from './ids.ts';
 import { PrBodyWriteState } from './pr-body.ts';
+import { ActionsId } from './pull-request-checks.ts';
 import {
   PullRequestHead,
   PullRequestLineage,
@@ -98,6 +99,8 @@ export const PullRequestDetail = z.strictObject({
       workflow: z.string().nullable(),
       status: z.enum(['passed', 'failed', 'pending']),
       url: z.url().nullable(),
+      runId: ActionsId.nullable(),
+      jobId: ActionsId.nullable(),
     }),
   ),
   body: z.string(),

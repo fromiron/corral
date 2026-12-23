@@ -2,10 +2,13 @@ import {
   type ErrorCode,
   GitHubNumber,
   type PrEvidenceBlockResult,
+  PullRequestCheckLogQuery,
+  type PullRequestChecksRerun,
   PullRequestDetailQuery,
   PullRequestDiffQuery,
   PullRequestTimelineQuery,
   RefreshPrEvidenceBlock,
+  RerunPullRequestChecks,
 } from '@corral/contracts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -39,7 +42,12 @@ function failure(error: unknown) {
   if (error instanceof GhOutputLimit)
     return { ...prFailure('PULL_REQUEST_READ_FAILED', 'read_failed'), message: error.message };
   if (error instanceof WorkspaceError)
-    return { ok: false as const, code: error.code, message: error.message, reason: 'pr_changed' };
+    return {
+      ok: false as const,
+      code: error.code,
+      message: error.message,
+      reason: error.code === 'CAPABILITY_DENIED' ? 'read_only' : 'pr_changed',
+    };
   const reason = error instanceof PrReadError ? error.kind : 'read_failed';
   return prFailure(
     reason === 'read_failed' ? 'PULL_REQUEST_READ_FAILED' : 'CAPABILITY_DENIED',
@@ -77,6 +85,26 @@ export function registerPrBodyRoutes(app: FastifyInstance, deps: PrBodyRouteDeps
   read('detail', PullRequestDetailQuery, (id, query) => details.detail(id, query));
   read('timeline', PullRequestTimelineQuery, (id, query) => details.timeline(id, query));
   read('diff', PullRequestDiffQuery, (id, query) => details.diff(id, query));
+  read('check-log', PullRequestCheckLogQuery, (id, query) => details.checkLog(id, query));
+  app.post<Params>(root + '/checks/rerun', async (request, reply) => {
+    const body = RerunPullRequestChecks.safeParse(request.body);
+    if (!body.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid rerun request');
+    const { sessionId } = request.params;
+    if (!(await deps.sessionExists(sessionId)))
+      return fail(reply, 'TARGET_NOT_FOUND', 'No such session');
+    const result = await deps.operations.run<PullRequestChecksRerun>(
+      sessionId,
+      'pr.checks.rerun',
+      body.data,
+      () =>
+        details
+          .rerunChecks(sessionId, body.data)
+          .then((value) => ({ ok: true as const, value }), failure),
+    );
+    return result.ok
+      ? result.value
+      : fail(reply, result.code, result.message, undefined, result.reason);
+  });
   app.post<Params>(root + '/evidence-block', async (request, reply) => {
     const body = AddEvidenceBlock.safeParse(request.body);
     if (!body.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid evidence request');

@@ -362,6 +362,10 @@ it('requires a repository and positive PR, and isolates PR views from ReviewSear
       review: true,
     }),
   ).toEqual(code);
+  expect(validateSessionSearch({ ...code, prView: 'checks' })).toEqual({
+    ...target,
+    prView: 'checks',
+  });
   expect(validateSessionSearch({ ...code, prView: 'invalid' })).toEqual(target);
   expect(validateSessionSearch({ ...code, prFile: '../outside' })).toEqual({
     ...target,
