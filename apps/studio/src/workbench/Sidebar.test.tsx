@@ -970,6 +970,8 @@ it('puts a session’s title and its state line on full lines of their own, the 
   const mark = lines[1]?.querySelector('[role="img"][data-presence="awaiting_user"]');
   expect(mark?.getAttribute('aria-label')).toBe(messages.Presence.state.awaiting_user);
   expect(mark?.querySelector('svg')).not.toBeNull();
+  // The mark hangs under the row's icon, out of the line the time starts on.
+  expect(mark?.closest('.absolute')?.parentElement).toBe(lines[1]);
   // Neither line borrows a tighter line height than its type role's.
   for (const line of lines) expect(line?.className).not.toMatch(/leading-\d/);
   // The row carries no separate badge: the state is said once.

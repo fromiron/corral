@@ -400,9 +400,9 @@ async function populateGraph(
   );
 }
 
-it("puts the session's line above the header's own title row, inside the run header", async () => {
+it("puts the session's other requests at the end of the title's line", async () => {
   const lead = <p data-testid="lead-line">Run #2</p>;
-  // The line stands only over the conversation (maximized, drawer).
+  // They stand in the header only over the conversation (maximized, drawer).
   const host = { sessionId: 'session_layout', respond: () => {}, operable: false };
   const { container } = await mount(
     { view: 'run' },
@@ -416,11 +416,10 @@ it("puts the session's line above the header's own title row, inside the run hea
   const header = container.querySelector('[data-testid="run-header"]');
   const line = header?.querySelector('[data-testid="lead-line"]');
   expect(line).not.toBeNull();
-  // First in the header, before the title and the controls.
-  expect(header?.firstElementChild).toBe(line);
   const title = header?.querySelector('[data-run-title]') as Node;
+  expect(header?.children).toHaveLength(1);
   expect(
-    (line?.compareDocumentPosition(title) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    (line?.compareDocumentPosition(title) ?? 0) & Node.DOCUMENT_POSITION_PRECEDING,
   ).toBeTruthy();
 });
 

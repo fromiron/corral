@@ -166,13 +166,13 @@ it('lists each skill in a package and hides archived entries until requested, wi
   ]);
   const host = await show();
   expect(rows(host)).toEqual([
-    ...['Alpha', 'Beta', 'Gamma'].map((n) => [n, `For ${n}`, 'Needs trust']),
-    ['Off', 'For Off', 'Disabled'],
-    ['Older', 'For Older', 'New version available'],
-    ['Newer', 'For Newer', ''],
+    ...['Alpha', 'Beta', 'Gamma'].map((n) => [`${n}Needs trust`, `For ${n}`]),
+    ['OffDisabled', 'For Off'],
+    ['OlderNew version available', 'For Older'],
+    ['Newer', 'For Newer'],
   ]);
   await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
-  expect(rows(host)).toContainEqual(['Archived', 'For Archived', 'Archived']);
+  expect(rows(host)).toContainEqual(['ArchivedArchived', 'For Archived']);
 });
 it('walks a successor chain in order, renders the chosen version and its execution policies', async () => {
   const last = fixture('Third', '3');
@@ -204,7 +204,7 @@ it('retries a failed package lookup rather than showing an empty or usable list'
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
   expect(host.textContent).not.toContain(messages.Resources.emptySkills);
   await click(host, 'Try again');
-  expect(rows(host)).toEqual([['Review', 'For Review', 'Disabled']]);
+  expect(rows(host)).toEqual([['ReviewDisabled', 'For Review']]);
 });
 it('shows only local-server availability without a harness service', async () => {
   services.harnesses = null;
@@ -243,7 +243,7 @@ it('searches names, descriptions and package names, with a distinct no-matches r
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, query);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    return rows(host).map((row) => row[0]);
+    return [...host.querySelectorAll('tbody tr button')].map((button) => button.textContent);
   };
   expect(await search('alph')).toEqual(['Alpha']);
   expect(await search('IMAGES')).toEqual(['Alpha']);

@@ -9,12 +9,14 @@ export function RunVerdictLine({
   bundle,
   workRound,
   compact = false,
+  stateShown = false,
   modelObservation,
   noRequests,
 }: {
   verdict: RunVerdictSummary;
   workRound?: number | undefined;
   compact?: boolean;
+  stateShown?: boolean;
   modelObservation?: ObservationLevel | undefined;
   noRequests?: boolean;
   bundle?: RunResultBundle | null | undefined;
@@ -22,7 +24,7 @@ export function RunVerdictLine({
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
   const parts: string[] = [];
-  if (!compact) {
+  if (!compact && !stateShown) {
     parts.push(
       workRound && verdict.runStatus === 'succeeded'
         ? t('roundFinished', { round: workRound })
