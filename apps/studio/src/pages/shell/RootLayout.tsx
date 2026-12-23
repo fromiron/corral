@@ -46,7 +46,7 @@ import { shortcutLabel } from '../../shortcuts.ts';
 import { ConnectionIndicator, useConnectionState } from '../../workbench/ConnectionIndicator.tsx';
 import { documentStore } from '../../workbench/documents/store.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
-import { NEW_MEETING, NewMeetingHost } from '../../workbench/NewMeeting.tsx';
+import { NewMeetingHost } from '../../workbench/NewMeeting.tsx';
 import {
   SettingsNavigationContext,
   sessionIdInPath,
@@ -59,6 +59,7 @@ import {
   withoutSettingsItem,
   workHref,
 } from '../../workbench/navigation.ts';
+import { NEW_MEETING } from '../../workbench/newMeetingRequest.ts';
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';

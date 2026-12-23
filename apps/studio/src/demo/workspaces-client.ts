@@ -1,6 +1,11 @@
 import { ApiError, type WorkspacesApi } from '@corral/client';
-import type { Clock, NeedsYouItem } from '@corral/contracts';
-import { type CorralRepository, isAsideRun, type RuntimeTransport } from '@corral/core';
+import type { Clock, NeedsYouItem, RunEvent } from '@corral/contracts';
+import {
+  type CorralRepository,
+  isAsideRun,
+  type RuntimeTransport,
+  requestWaits,
+} from '@corral/core';
 import type { DemoWorkspaceCall } from '../runtime.ts';
 import { demoConversationSignals } from './conversation-signals.ts';
 
@@ -46,6 +51,26 @@ export function createDemoWorkspaces(
     clock,
     activeCollaboration,
   );
+  const waitOf = async (runId: string): Promise<Pick<NeedsYouItem, 'waits' | 'since'>> => {
+    const { projection, seq } = await transport.getSnapshot(runId);
+    let stop: (() => void) | undefined;
+    const events = await new Promise<RunEvent[]>((resolve, reject) => {
+      const read: RunEvent[] = [];
+      stop = transport.subscribe(runId, 0, {
+        onEvent(event) {
+          if (event.runSeq > seq) return;
+          read.push(event);
+          if (event.runSeq === seq) resolve(read);
+        },
+        onError: reject,
+      });
+    }).finally(() => stop?.());
+    if (projection.status !== 'paused') return requestWaits(events, projection) ?? {};
+    const since = events.findLast(
+      (event) => event.type === 'run.state_changed' && event.payload.to === 'paused',
+    )?.recordedAt;
+    return since ? { since } : {};
+  };
   /** Stopped work in this browser's sessions, by the server's rules; the demo writes nothing uncertain. */
   const needsYou = async (projectId?: string) => {
     const projects = (await repository.listProjects()).filter(
@@ -66,6 +91,7 @@ export function createDemoWorkspaces(
           sessionTitle: s.title,
           runId: run.runId,
           detail: run.status === 'paused' ? 'paused' : null,
+          ...(await waitOf(run.runId)),
         });
     }
     return items;

@@ -1,8 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, type Harness, test } from './harness.ts';
 
-// docs/specs/features/inbox.md: answering in Needs you uses the run's own receipt, then real
-// keyboard focus moves to the next item rather than to a composer.
+// docs/specs/features/inbox.md: answering in Needs you uses the run's own receipt, then the
+// item folds and real keyboard focus moves to the next one rather than to a composer.
 
 test.use({
   agentReply: {
@@ -25,7 +25,7 @@ test.use({
 async function answer(item: Locator) {
   const question = item.locator('[data-question]');
   await question.getByRole('textbox', { name: 'Your answer' }).fill('Proceed.');
-  await question.locator('button[data-answer-submit]').click();
+  await question.locator('button[data-answer-submit]').press('Enter');
 }
 
 async function twoDecisions(page: Page, corral: Harness) {
@@ -66,99 +66,65 @@ async function twoDecisions(page: Page, corral: Harness) {
   await expect.poll(status, { timeout: 30_000 }).toEqual(['awaiting_user', 'awaiting_user']);
 
   await page.goto(`${corral.server.url}/inbox`);
-  const response = page.getByRole('list', { name: 'Waiting for you', exact: true });
-  await expect(response.getByRole('listitem')).toHaveCount(2);
-  // The rows' order is the server's; answer whichever comes first, then the one after it.
-  const titles = (
-    await response
-      .getByRole('button')
-      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label') ?? ''))
-  ).map((label) => label.split(' · ')[0] ?? '');
-  expect([...titles].sort()).toEqual(['First decision', 'Second decision']);
-  const [title = '', nextTitle = ''] = titles;
-  // The group names the state; a decision's row names its run. Every item is in one project,
-  // so no row names it.
-  const row = (name: string) => page.getByRole('button', { name: `${name} · Run #1`, exact: true });
-  const detail = (name: string) => page.getByRole('region', { name, exact: true });
-  return { status, response, title, nextTitle, row, detail };
+  const column = page.getByRole('list', { name: 'Needs you', exact: true });
+  await expect(column.getByRole('listitem')).toHaveCount(2);
+  // The longest waiting comes first; which run asked first is not this test's to decide.
+  const headings = await column.getByRole('heading').allTextContents();
+  const [title = '', nextTitle = ''] = headings.map((heading) => heading.split(' / ')[1]);
+  expect([title, nextTitle].sort()).toEqual(['First decision', 'Second decision']);
+  const item = (name: string) =>
+    page.getByRole('region', { name: `My project / ${name}`, exact: true });
+  const done = (name: string) => page.getByRole('link', { name: `${name} Answered` });
+  return { status, title, nextTitle, item, done };
 }
 
-test('answers a waiting run in Needs you and moves focus to the next item after the receipt', async ({
+test('answers waiting runs where they stand and moves focus on after each receipt', async ({
   page,
   corral,
 }) => {
-  const { status, title, nextTitle, row, detail } = await twoDecisions(page, corral);
-  // Until an item is chosen its place stands empty.
-  await expect(page.getByTestId('inbox-detail')).toHaveCount(0);
+  const { status, title, nextTitle, item, done } = await twoDecisions(page, corral);
+  // Both questions are there to answer without opening anything.
+  await expect(page.getByRole('textbox', { name: 'Your answer' })).toHaveCount(2);
 
-  await row(title).focus();
-  await page.keyboard.press('Enter');
-  await expect(detail(title)).toBeFocused();
-  // The heading names the session and links to the run; the row beside it keeps the run number.
-  await expect(detail(title).getByText('Run #1', { exact: true })).toBeHidden();
-  await expect(detail(title).getByRole('link', { name: 'Open run', exact: true })).toHaveAttribute(
-    'href',
-    /^\/sessions\/[^/?]+\?panel=run&view=run&run=/,
-  );
-  await expect(row(nextTitle)).toBeVisible();
-  // Escape closes the detail and is not an answer.
-  await page.keyboard.press('Escape');
-  await expect(detail(title)).toHaveCount(0);
-  await expect(row(title)).toBeFocused();
+  // Leaving for the conversation and coming Back is not an answer, and finds the same item.
+  await item(nextTitle).getByRole('link', { name: nextTitle }).click();
+  await expect(page).toHaveURL(/\/sessions\/[^/?]+\?panel=run/);
+  await page.goBack();
+  await expect(item(nextTitle)).toBeFocused();
   expect(status()).toEqual(['awaiting_user', 'awaiting_user']);
 
-  await page.keyboard.press('Enter');
-  await answer(detail(title));
-  await expect(row(title)).toHaveCount(0);
-  await expect(row(nextTitle)).toBeFocused();
-  await expect(detail(title)).toContainText('This item was handled.');
+  await answer(item(title));
+  await expect(done(title)).toBeVisible();
+  await expect(item(title)).toHaveCount(0);
+  await expect(item(nextTitle)).toBeFocused();
   const answered = title === 'First decision' ? 0 : 1;
   await expect
     .poll(status, { timeout: 30_000 })
     .toEqual(answered === 0 ? ['succeeded', 'awaiting_user'] : ['awaiting_user', 'succeeded']);
 
-  // The last answer leaves nothing after it: focus goes to the list's heading.
-  await page.keyboard.press('Enter');
-  await answer(detail(nextTitle));
-  await expect(row(nextTitle)).toHaveCount(0);
+  // The last answer leaves nothing to go to: focus goes to the page's heading.
+  await answer(item(nextTitle));
+  await expect(done(nextTitle)).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: 'Needs you' })).toBeFocused();
   await expect(page.getByText('All quiet in the Corral', { exact: true })).toBeVisible();
   expect(corral.errors).toEqual([]);
 });
 
-test('a narrow window shows the chosen item in the list’s place and leads back to it', async ({
+test('a narrow window holds the same column without scrolling sideways', async ({
   page,
   corral,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const { status, response, title, nextTitle, row, detail } = await twoDecisions(page, corral);
-  const sideways = () =>
-    page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-  await expect(page.getByTestId('inbox-detail')).toHaveCount(0);
-  expect(await sideways()).toBe(0);
-
-  await row(title).click();
-  await expect(detail(title)).toBeFocused();
-  // In the list's place, the item carries its row's run number.
-  await expect(detail(title).getByText('Run #1', { exact: true })).toBeVisible();
-  await expect(response).toBeHidden();
-  await expect(detail(title).getByRole('button', { name: 'Close', exact: true })).toBeHidden();
-  expect(await sideways()).toBe(0);
-  // The way back is not an answer.
-  await detail(title).getByRole('button', { name: 'Back to list', exact: true }).click();
-  await expect(detail(title)).toHaveCount(0);
-  await expect(row(title)).toBeFocused();
-  expect(status()).toEqual(['awaiting_user', 'awaiting_user']);
-
-  // After the receipt the list is back, with the notice above it and focus on the next item.
-  await row(title).click();
-  await answer(detail(title));
-  await expect(detail(title)).toContainText('This item was handled.');
-  await expect(row(title)).toHaveCount(0);
-  await expect(row(nextTitle)).toBeFocused();
-  await detail(title).getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(detail(title)).toHaveCount(0);
+  const { title, nextTitle, item, done } = await twoDecisions(page, corral);
+  await expect(page.getByRole('textbox', { name: 'Your answer' })).toHaveCount(2);
+  for (const name of [title, nextTitle]) {
+    const box = await item(name).boundingBox();
+    expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 999) <= 390).toBe(true);
+    const wider = await item(name).evaluate((section) => section.scrollWidth - section.clientWidth);
+    expect(wider).toBeLessThanOrEqual(0);
+  }
+  await answer(item(title));
+  await expect(done(title)).toBeVisible();
+  await expect(item(nextTitle)).toBeFocused();
   expect(corral.errors).toEqual([]);
 });

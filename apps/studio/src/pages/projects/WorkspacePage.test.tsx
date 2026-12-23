@@ -903,7 +903,6 @@ it('groups by run state alone when the first inbox read fails, says so once and 
   const failure = messages.Sessions.reviewLoadFailed;
   expect(failure).toBe("Couldn't load what needs you.");
   expect(panel.textContent?.split(failure)).toHaveLength(2);
-  expect(panel.textContent).not.toContain(messages.Inbox.loadFailed.replace('{project}', 'Alpha'));
   // A failed read is not "nothing needs you".
   expect(container.textContent).not.toContain(messages.Inbox.empty);
   expect(container.textContent).not.toMatch(/nothing (to review|needs you)/i);

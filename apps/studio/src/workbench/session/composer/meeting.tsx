@@ -55,7 +55,7 @@ import {
   readComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
-import { TextAttachmentPicker } from '../../TextAttachments.tsx';
+import { QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { RecipientChips, type Recipients } from './RecipientChips.tsx';
@@ -190,10 +190,14 @@ export function MeetingSend({
     }),
     [text, recipients, attachments, images, picked],
   );
-  const draftRevision = useRef(0);
-  const clearingSent = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useFileReference({ reference, input, text, write: setText, setPicked, onReferenceUsed });
+  const untouched = view.rounds.length === 0;
+  useEffect(() => {
+    if (untouched && document.activeElement === document.body) input.current?.focus();
+  }, [untouched]);
+  const draftRevision = useRef(0);
+  const clearingSent = useRef(false);
   useEffect(() => {
     draftRevision.current = writeComposerDraft(
       view.sessionId,
@@ -587,35 +591,42 @@ function EvidenceChips({
   disabled: boolean;
 }) {
   const t = useTranslations('Meetings');
+  const remove = (item: TextAttachment) =>
+    onChange(value.filter((entry) => textAttachmentKey(entry) !== textAttachmentKey(item)));
   return (
     <ul
       aria-label={t('evidenceSelected', { count: value.length })}
       className="flex flex-wrap gap-1"
     >
-      {value.map((item) => (
-        <li
-          key={textAttachmentKey(item)}
-          className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
-        >
-          <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
-          <span className="truncate" title={item.name}>
-            {item.name}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-compact"
+      {value.map((item) =>
+        item.provenance?.kind === 'reply' ? (
+          <QuoteChip
+            key={textAttachmentKey(item)}
+            item={item}
             disabled={disabled}
-            aria-label={t('removeEvidence', { name: item.name })}
-            onClick={() =>
-              onChange(
-                value.filter((entry) => textAttachmentKey(entry) !== textAttachmentKey(item)),
-              )
-            }
+            onRemove={() => remove(item)}
+          />
+        ) : (
+          <li
+            key={textAttachmentKey(item)}
+            className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
           >
-            <X />
-          </Button>
-        </li>
-      ))}
+            <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+            <span className="truncate" title={item.name}>
+              {item.name}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              disabled={disabled}
+              aria-label={t('removeEvidence', { name: item.name })}
+              onClick={() => remove(item)}
+            >
+              <X />
+            </Button>
+          </li>
+        ),
+      )}
     </ul>
   );
 }
@@ -661,12 +672,20 @@ function QueuedMessageEditor({
         className="w-full"
         onChange={(event) => setText(event.target.value)}
       />
+      {attachments.length ? (
+        <EvidenceChips
+          value={attachments}
+          onChange={setAttachments}
+          disabled={saving || attachmentLoading || filesLoading}
+        />
+      ) : null}
       <TextAttachmentPicker
         value={attachments}
         onChange={setAttachments}
         onLoading={setFilesLoading}
         disabled={saving || attachmentLoading}
         enabled
+        hideList
       />
       {results ? (
         <MeetingEvidencePicker

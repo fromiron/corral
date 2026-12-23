@@ -300,7 +300,7 @@ import {
   prepareBranchSession,
   recoverRequestWorkers,
 } from './session-branches.ts';
-import { readInbox } from './session-inbox.ts';
+import { readInboxWaits } from './session-inbox.ts';
 import { conversationRun, createSessionQueue } from './session-queue.ts';
 import { SessionRecall } from './session-recall.ts';
 import { SessionSearch } from './session-search.ts';
@@ -4590,9 +4590,9 @@ async function createCorralServer(
       }
     },
   );
-  app.get('/api/v1/inbox', async () => readInbox(db, { shares: files.sharedDevelopment }));
+  app.get('/api/v1/inbox', async () => readInboxWaits(db, { shares: files.sharedDevelopment }));
   app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) =>
-    readInbox(db, { projectId: request.params.projectId, shares: files.sharedDevelopment }),
+    readInboxWaits(db, { projectId: request.params.projectId, shares: files.sharedDevelopment }),
   );
   app.get<ProjectParams>(
     '/api/v1/projects/:projectId/session-evidence',

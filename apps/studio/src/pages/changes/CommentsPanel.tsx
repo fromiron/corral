@@ -21,8 +21,8 @@ import {
   reasoningUnsupported,
   sessionRunMode,
 } from '../../workbench/modelChoice.ts';
-import { openNewMeeting } from '../../workbench/NewMeeting.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { openNewMeeting } from '../../workbench/newMeetingRequest.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';

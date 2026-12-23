@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { createTranslator } from 'use-intl/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { openNewMeeting } from './newMeetingRequest.ts';
 import { readComposerDraft } from './sessionDraft.ts';
 import type { ProfileInfo } from './useModels.ts';
 
@@ -77,7 +78,7 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
   ),
 }));
 // The searchable model field, as a native select over the same rows.
-const { NewMeetingHost, openNewMeeting, StartMeeting } = await import('./NewMeeting.tsx');
+const { NewMeetingHost, StartMeeting } = await import('./NewMeeting.tsx');
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();

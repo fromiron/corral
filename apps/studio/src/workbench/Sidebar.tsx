@@ -90,9 +90,9 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { ConnectionIndicator, type ConnectionState } from './ConnectionIndicator.tsx';
 import { useLiveRunPresences } from './liveRunPresence.ts';
-import { openNewMeeting } from './NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
 import { useNeedsYouSnapshot } from './needsYouData.ts';
+import { openNewMeeting } from './newMeetingRequest.ts';
 import {
   completionBody,
   completionHref,

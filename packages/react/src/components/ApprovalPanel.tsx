@@ -619,15 +619,17 @@ export function ApprovalPanel({
         {approvals.map((approval, index) => {
           const plan =
             approval.tool?.purpose === 'tool' ? toolPlans[approval.tool.bodyRef] : undefined;
-          const summary = plan ? permissionSummary(plan, t) : null;
+          const summary = plan
+            ? (permissionSummary(plan, t) ?? lineSummary(plan, toolLabel))
+            : null;
           const title = summary?.title ?? headingText(approval);
-          const detail =
-            summary?.facts ??
-            (plan ? (
-              <p className="text-muted-foreground">
-                {plan.descriptor.name} · {plan.descriptor.source}
-              </p>
-            ) : null);
+          const detail = summary ? (
+            summary.facts
+          ) : plan ? (
+            <p className="text-muted-foreground">
+              {plan.descriptor.name} · {plan.descriptor.source}
+            </p>
+          ) : null;
           return (
             <AgentCard
               key={approval.approvalId}
@@ -874,6 +876,14 @@ export const shellNames: Record<string, string> = {
   bash: 'Bash',
   sh: 'Shell',
 };
+
+function lineSummary(plan: ToolPermissionPlan, toolLabel: (name: string) => string) {
+  const { tool, subject, whole } = callLine(plan, toolLabel);
+  if (whole) return { title: tool, facts: null, body: <pre className={CODE}>{subject}</pre> };
+  return plan.descriptor.source === 'corral' && !Object.keys(plan.arguments ?? {}).length
+    ? { title: tool, facts: null, body: <></> }
+    : null;
+}
 
 /** Summaries only change presentation. The verified body/fingerprint still authorizes the exact call. */
 function permissionSummary(

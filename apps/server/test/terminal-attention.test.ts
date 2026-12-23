@@ -52,6 +52,7 @@ it('reports the exact unconfirmed terminal writer even when the session has no r
       sessionId: 'session',
       sessionTitle: 'Terminal only',
       runId: null,
+      since: 'now',
       terminalId: 'terminal',
       detail: null,
     },

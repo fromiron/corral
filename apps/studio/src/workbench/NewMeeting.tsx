@@ -1,9 +1,4 @@
-import type {
-  MeetingConfig,
-  MeetingParticipant,
-  ModelChoice,
-  TextAttachment,
-} from '@corral/contracts';
+import type { MeetingConfig, ModelChoice } from '@corral/contracts';
 import {
   AgentAvatar,
   BotFaces,
@@ -41,6 +36,7 @@ import {
   seatsFor,
 } from './meetingRoster.ts';
 import { useSettingsNavigation } from './navigation.ts';
+import { NEW_MEETING, type NewMeetingRequest, type NewMeetingSeed } from './newMeetingRequest.ts';
 import { writeComposerDraft } from './sessionDraft.ts';
 
 const TEMPLATE = ['architect', 'builder', 'tester'] as const;
@@ -54,19 +50,6 @@ const COLUMNS =
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus();
 
-/** What a new meeting opens with instead of the defaults. */
-export interface NewMeetingSeed {
-  participants?: MeetingParticipant[];
-  secretary?: MeetingConfig['secretary'];
-  title?: string;
-  draft?: { text: string; attachments: TextAttachment[] };
-}
-
-export interface NewMeetingRequest {
-  projectId: string;
-  seed?: NewMeetingSeed | undefined;
-}
-
 /** opens a group chat; nothing runs until the person sends a message. */
 export function StartMeeting({ projectId }: { projectId: string }) {
   const t = useTranslations('Meetings');
@@ -79,15 +62,6 @@ export function StartMeeting({ projectId }: { projectId: string }) {
       </Button>
       {open ? <NewMeetingDialog projectId={projectId} onClose={() => setOpen(false)} /> : null}
     </div>
-  );
-}
-
-export const NEW_MEETING = 'corral:new-meeting';
-
-/** Opens the same new-meeting dialog as the project page, from the sidebar or the palette. */
-export function openNewMeeting(projectId: string, seed?: NewMeetingSeed) {
-  window.dispatchEvent(
-    new CustomEvent<NewMeetingRequest>(NEW_MEETING, { detail: { projectId, seed } }),
   );
 }
 

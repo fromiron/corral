@@ -15,6 +15,8 @@ export const SessionSearchRequest = z.strictObject({
 });
 export type SessionSearchRequest = z.input<typeof SessionSearchRequest>;
 
+export type NeedsYouWait = 'approval' | 'question' | 'secret' | 'continue';
+
 export interface NeedsYouItem {
   projectId: string;
   sessionId: string;
@@ -23,6 +25,8 @@ export interface NeedsYouItem {
   runId: string | null;
   detail: string | null;
   terminalId?: string;
+  waits?: NeedsYouWait[];
+  since?: string;
 }
 
 export type SessionSettleReason = 'manual' | 'pr_merged' | 'proof_approved' | 'parent_merged';

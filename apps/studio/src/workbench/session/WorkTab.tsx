@@ -20,6 +20,7 @@ import { MeetingHandoffLinks } from '../MeetingHandoff.tsx';
 import type { SeenMemory } from '../panel/memory.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
+import { READING_TOP_PAD } from '../ported/readingLanding.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
 import { AttemptGroupRow, sentFrom, useAttemptGroups } from './AttemptGroups.tsx';
@@ -289,7 +290,9 @@ export function WorkTab({
             capturedReturn?.runId === returning.runId &&
             capturedReturn.taskId === returning.taskId
               ? capturedReturn.offset
-              : 0
+              : linkedMessage
+                ? READING_TOP_PAD
+                : 0
           }
           onMessagePlaced={
             returning || (departure && linkedMessage)

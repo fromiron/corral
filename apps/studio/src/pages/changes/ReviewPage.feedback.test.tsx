@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/NewMeeting.tsx';
+import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
