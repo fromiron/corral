@@ -154,8 +154,15 @@ export const BranchedFrom = z.strictObject({
 export type BranchedFrom = z.infer<typeof BranchedFrom>;
 
 /** a session follow-up continues the conversation through this ended run. */
-export const ConversationSource = z.strictObject({ throughRunId: Identifier });
+export const ConversationSource = z.strictObject({
+  throughRunId: Identifier,
+  compact: z.literal(true).optional(),
+});
 export type ConversationSource = z.infer<typeof ConversationSource>;
+export interface ReturnCompactionOffer {
+  throughRunId: string;
+  availableAt: string;
+}
 /** One earlier request and its answer, copied from the Coordinator's own records. */
 export const ConversationTurn = z.strictObject({
   runId: Identifier,
@@ -194,6 +201,7 @@ export const ConversationWindow = z.strictObject({
   repositoryTokens: z.int().nonnegative(),
   requiredTooLarge: z.literal(true).optional(),
   historyUnavailable: z.literal(true).optional(),
+  compact: z.literal(true).optional(),
   ledger: ConversationLedger,
   summary: ConversationSummary.optional(),
 });
@@ -212,6 +220,7 @@ export const ContinuedConversation = z.strictObject({
   omittedTurns: z.int().min(0),
   contextHash: ContentHash,
   windowSourceHash: ContentHash.optional(),
+  compact: z.literal(true).optional(),
   handoff: z.strictObject({ runId: Identifier, textHash: ContentHash }).optional(),
 });
 export type ContinuedConversation = z.infer<typeof ContinuedConversation>;

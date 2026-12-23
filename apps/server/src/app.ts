@@ -5240,6 +5240,14 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/return-compaction',
+    async (request, reply) => {
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      return { offer: coordinator.returnCompaction(session.sessionId) };
+    },
+  );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/attempt-groups', async (request, reply) => {
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;

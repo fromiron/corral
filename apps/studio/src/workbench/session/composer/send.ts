@@ -125,6 +125,7 @@ export interface StartDeps {
   tools?: import('../../sessionDraft.ts').ToolSettings | undefined;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
+  compact?: boolean;
   commands: CommandSlot;
   pendingStart: Ref<PendingStart | null>;
   onStarting: (choosing: boolean) => void;
@@ -271,7 +272,9 @@ export async function startNext(
         brief,
         choice: deps.choice,
         ...deps.tools,
-        ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
+        ...(deps.throughRunId
+          ? { throughRunId: deps.throughRunId, ...(deps.compact ? { compact: true } : {}) }
+          : {}),
         ...(refs.length ? { references: refs } : {}),
       });
   if (goal) proposed.goal = goal;
@@ -394,7 +397,7 @@ export interface SendInput {
 
 export interface ComposerSend {
   input: SendInput;
-  settings: Pick<SendDeps, 'choice' | 'tools' | 'throughRunId' | 'ownActive'>;
+  settings: Pick<SendDeps, 'choice' | 'tools' | 'throughRunId' | 'compact' | 'ownActive'>;
   withdrawal?: CancelStartRequest;
   stamp?: string | null;
 }
@@ -415,6 +418,7 @@ export function submissionKey({ input, settings }: ComposerSend) {
   const seed =
     requestCommandSeed(body, refs, settings.choice, settings.tools) +
     (permissionMode ? `\u0000permission:${permissionMode}` : '') +
+    (settings.compact ? '\u0000compact' : '') +
     (invokedSkill ? `\u0000skill:${invokedSkill.resourceHash}:${invokedSkill.entry}` : '');
   return intent === 'queue' ? `queue\u0000${seed}` : seed;
 }

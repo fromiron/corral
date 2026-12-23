@@ -151,6 +151,80 @@ it('budgets a 16K conversation across runs and reuses its verified summary with 
   throw new Error('a refused summary did not surface');
 });
 
+it('folds a long conversation once when the request asks for it, and goes on uncompacted when that fails', async () => {
+  const contextPolicy = resolveProfileContext(
+    { contextWindow: 200_000 },
+    { contextWindow: 200_000, source: 'catalog' },
+    'return-compaction',
+    8192,
+  ).policy!;
+  let refuseSummary = true;
+  let summaries = 0;
+  const prompts: string[] = [];
+  const respond: FauxResponseStep = (context) => {
+    const text = context.messages.map(textOf).join('\n');
+    if (text.includes('Condense the conversation above')) {
+      summaries++;
+      return fauxAssistantMessage(refuseSummary ? '' : 'CHOSEN_CHECKPOINT. Continue the work.');
+    }
+    prompts.push(text);
+    return fauxAssistantMessage('checked the working copy again. '.repeat(2600));
+  };
+  const { transport, coordinator } = liveRuntime(
+    Array.from({ length: 60 }, () => respond),
+    { contextPolicy },
+  );
+  let throughRunId: string | undefined;
+  const next = async (brief: string, compact = false) => {
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: `return_${brief}`,
+      sessionId: 'session_return',
+      mode: 'live',
+      choice: { modelProfile: 'model-a' },
+      brief,
+      ...(throughRunId
+        ? { conversation: { throughRunId, ...(compact ? { compact: true as const } : {}) } }
+        : {}),
+    });
+    if (!runId) throw new Error('continuation was refused');
+    const result = await waitForProjection(transport, runId, (p) =>
+      ['succeeded', 'failed', 'interrupted'].includes(p.status),
+    );
+    expect(result.status).toBe('succeeded');
+    throughRunId = runId;
+    return result;
+  };
+  await next('OLDEST_REQUEST');
+  expect(coordinator.returnCompaction('session_return')).toBeNull();
+  for (const brief of ['second', 'third', 'fourth']) await next(brief);
+  const latest = await next('fifth');
+  expect(coordinator.returnCompaction('session_return')).toEqual({
+    throughRunId,
+    availableAt: new Date(Date.parse(latest.endedAt!) + 3_600_000).toISOString(),
+  });
+  expect(summaries).toBe(0);
+
+  const failed = await next('sixth', true);
+  expect(Object.values(failed.compactions ?? {}).map((entry) => entry.phase)).toEqual(['failed']);
+  expect(prompts.at(-1)).toContain('OLDEST_REQUEST');
+
+  refuseSummary = false;
+  const before = prompts.at(-1)!.length;
+  const folded = await next('seventh', true);
+  expect(Object.values(folded.compactions ?? {}).map((entry) => entry.phase)).toEqual([
+    'completed',
+  ]);
+  expect(prompts.at(-1)).toContain('CHOSEN_CHECKPOINT');
+  expect(prompts.at(-1)!.length).toBeLessThan(before / 2);
+  expect(coordinator.returnCompaction('session_return')).toBeNull();
+
+  const after = summaries;
+  await next('eighth');
+  expect(prompts.at(-1)).toContain('CHOSEN_CHECKPOINT');
+  expect(summaries).toBe(after);
+});
+
 it('turns precede the assignment and later follow-ups reuse them as a cached prefix', async () => {
   const firstRequests: Context['messages'][] = [];
   const respond: FauxResponseStep = (context) => {

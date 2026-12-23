@@ -47,6 +47,9 @@ export type TransportSignal = typeof globalThis extends { AbortSignal: { prototy
 export interface RuntimeTransport {
   startRun(request: CreateRunRequest, signal?: TransportSignal): Promise<StartRunResult>;
   getStartReceipt?(commandId: string, signal?: TransportSignal): Promise<StartRunResult | null>;
+  returnCompaction?(sessionId: string): Promise<{
+    offer: import('@corral/contracts').ReturnCompactionOffer | null;
+  }>;
   prepareRun(request: CreateRunRequest, signal?: TransportSignal): Promise<RunReadiness>;
   cancelStart(request: CancelStartRequest): Promise<CancelStartResult>;
   getWorkRequest(requestId: string): Promise<WorkRequest | null>;

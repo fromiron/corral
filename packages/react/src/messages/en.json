@@ -2784,7 +2784,11 @@
     },
     "activeMessage": "Message the agent working on this request",
     "nextBadge": "Next request",
-    "writeRequest": "Write your request after the command."
+    "writeRequest": "Write your request after the command.",
+    "returnCompaction": {
+      "label": "Compact",
+      "hint": "Summarize earlier turns, then send"
+    }
   },
   "Commands": {
     "changeTheme": "Change theme",

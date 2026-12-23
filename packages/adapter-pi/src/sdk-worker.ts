@@ -1587,10 +1587,13 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 modelCallIds: calls,
               },
             });
-          throw historyPlan && !cancelled ? sessionHistory.refuse() : error;
+          if (!historyPlan?.chosen || cancelled)
+            throw historyPlan && !cancelled ? sessionHistory.refuse() : error;
+          sessionHistory.declineChosen();
         } finally {
           compactionCalls = outer;
         }
+        return compactSessionContext!(context, signal, force);
       };
       const compactRegion = async (
         context: Context,

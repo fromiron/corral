@@ -2784,7 +2784,11 @@
     },
     "activeMessage": "진행 중인 작업에 메시지 보내기",
     "nextBadge": "다음 요청",
-    "writeRequest": "명령 뒤에 요청을 입력하세요."
+    "writeRequest": "명령 뒤에 요청을 입력하세요.",
+    "returnCompaction": {
+      "label": "압축",
+      "hint": "이전 대화를 요약한 뒤 보내기"
+    }
   },
   "Commands": {
     "changeTheme": "테마 바꾸기",
