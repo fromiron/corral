@@ -3,12 +3,12 @@ import {
   type Clock,
   type CriteriaMatrixBlock,
   canonicalJson,
-  Identifier,
   type MeetingCriteriaSource,
   type MeetingHandoffOrigin,
   type MeetingHandoffReceipt,
   MeetingHandoffRequest,
   MeetingHandoffStartRequest,
+  MeetingRediscussRequest,
   type MeetingRoundRequest,
   type Receipt,
   TERMINAL_WORK_PHASES,
@@ -17,6 +17,7 @@ import {
 import {
   activeMeetingDecision,
   decisionBrief,
+  handoffSpeakers,
   type MeetingResult,
   meetingDecisionCriteria,
   planCriteriaLimit,
@@ -27,7 +28,6 @@ import {
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { z } from 'zod';
 
 export interface MeetingHandoffStart {
   meetingHandoff: MeetingHandoffOrigin;
@@ -572,16 +572,31 @@ export class MeetingHandoffService {
   async rediscuss(
     sourceSessionId: string,
     commandId: string,
-    request: { commandId: string; mode: 'mock' | 'live' },
+    { ask, ...request }: MeetingRediscussRequest,
   ): Promise<MeetingResult> {
     const receipt = this.receipt(sourceSessionId, commandId);
     const result = receipt?.runId ? this.deps.runResult(receipt.runId) : null;
     if (!receipt?.runId || !result || !TERMINAL_WORK_PHASES.has(result.phase))
       throw new MeetingHandoffError('Wait for a terminal work result before discussing it.', 409);
-    const text = `Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\n${conditionSummary(result.runId, result.conditions)}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
+    const meeting = ask && this.repository.session(sourceSessionId)?.meeting;
+    const speaker =
+      meeting &&
+      handoffSpeakers(receipt, meeting).find((item) => item.participantId === ask.participantId);
+    if (ask && !speaker)
+      throw new MeetingHandoffError('This participant raised nothing this handoff rests on.');
+    const lead =
+      ask && speaker
+        ? `${ask.question}\n\n${[...new Set([...speaker.raised, ...speaker.objected])].map((line) => `- ${line}`).join('\n')}\n\n`
+        : '';
+    const text = `${lead}Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\n${conditionSummary(result.runId, result.conditions)}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
     if (text.length > 20_000)
       throw new MeetingHandoffError('This result is too long for a meeting message.');
-    return this.deps.discuss(sourceSessionId, { kind: 'message', ...request, text });
+    return this.deps.discuss(sourceSessionId, {
+      kind: 'message',
+      ...request,
+      text,
+      ...(ask ? { mentions: [ask.participantId] } : {}),
+    });
   }
 
   private stored(sourceSessionId: string, commandId: string): Stored | null {
@@ -746,9 +761,7 @@ export function registerMeetingHandoffRoutes(app: FastifyInstance, service: Meet
   app.post<{ Params: { sessionId: string; commandId: string } }>(
     '/api/v1/sessions/:sessionId/meeting/handoffs/:commandId/rediscuss',
     async (request, reply) => {
-      const body = z
-        .strictObject({ commandId: Identifier, mode: z.enum(['mock', 'live']) })
-        .safeParse(request.body);
+      const body = MeetingRediscussRequest.safeParse(request.body);
       if (!body.success)
         return reply.code(400).send({ error: { message: 'Invalid discussion request.' } });
       try {

@@ -62,6 +62,7 @@ import type {
   MeetingDecisionWithdrawal,
   MeetingHandoffReceipt,
   MeetingHandoffRequest,
+  MeetingRediscussRequest,
   MeetingRoundRequest,
   MeetingTeam,
   MeetingView,
@@ -683,11 +684,7 @@ export class MeetingHandoffsApi {
       request,
     );
   }
-  rediscuss(
-    sessionId: string,
-    commandId: string,
-    request: { commandId: string; mode: 'mock' | 'live' },
-  ) {
+  rediscuss(sessionId: string, commandId: string, request: MeetingRediscussRequest) {
     return this.request<MeetingResult>(`${this.path(sessionId, commandId)}/rediscuss`, request);
   }
   private path(sessionId: string, commandId?: string) {

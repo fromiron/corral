@@ -8,12 +8,14 @@ import {
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
+  handoffSpeakers,
   meetingDecisionCriteria,
   planCriteriaLimit,
   type WorkSession,
 } from '@corral/core';
 import { failureSentence, useFailureText } from '@corral/react';
 import {
+  AgentAvatar,
   Button,
   fontWeights,
   Input,
@@ -506,9 +508,17 @@ export function MeetingHandoffLinks({
     retryRead.current = watcher.refresh;
     return watcher.dispose;
   }, [api, sessionId, failureText]);
+  const speakersOf = (receipt: MeetingHandoffReceipt) =>
+    meeting
+      ? handoffSpeakers(receipt, meeting).flatMap(
+          ({ participantId }) =>
+            meeting.config.participants.find((p) => p.participantId === participantId) ?? [],
+        )
+      : [];
   const actOn = async (
     receipt: MeetingHandoffReceipt,
     action: 'cancel' | 'rediscuss' | 'start',
+    askedId?: string,
   ) => {
     if (!api || busy) return;
     setBusy(true);
@@ -516,7 +526,7 @@ export function MeetingHandoffLinks({
     try {
       if (action === 'cancel') await api.cancel(receipt.sourceSessionId, receipt.commandId);
       else {
-        const actionKey = `${action}:${receipt.commandId}`;
+        const actionKey = `${action}:${receipt.commandId}:${askedId ?? ''}`;
         const command = actionCommands[actionKey] ?? {
           commandId: newCommandId(),
           targetHasDraft: hasUnsentInput(receipt.targetSessionId),
@@ -537,6 +547,7 @@ export function MeetingHandoffLinks({
           const result = await api.rediscuss(receipt.sourceSessionId, receipt.commandId, {
             commandId: command.commandId,
             mode: sessionRunMode(services.mode, services.live),
+            ...(askedId ? { ask: { participantId: askedId, question: t('askQuestion') } } : {}),
           });
           if (!result.ok) {
             setError(result.message);
@@ -641,7 +652,7 @@ export function MeetingHandoffLinks({
           receipt.sourceSessionId === sessionId &&
           receipt.result &&
           TERMINAL_WORK_PHASES.has(receipt.result.phase) ? (
-            <div>
+            <div className="flex min-w-0 flex-wrap gap-2">
               <Button
                 variant="tertiary"
                 disabled={busy}
@@ -649,6 +660,18 @@ export function MeetingHandoffLinks({
               >
                 {t('rediscuss')}
               </Button>
+              {speakersOf(receipt).map((person) => (
+                <Button
+                  key={person.participantId}
+                  variant="tertiary"
+                  className="max-w-full min-w-0 gap-2 px-2.5"
+                  disabled={busy}
+                  onClick={() => void actOn(receipt, 'rediscuss', person.participantId)}
+                >
+                  <AgentAvatar name={person.name} face={person.face} size={20} />
+                  <span className="truncate">{t('askAgain', { name: person.name })}</span>
+                </Button>
+              ))}
             </div>
           ) : null}
           {!receipt.sourceDeleted &&

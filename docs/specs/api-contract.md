@@ -136,7 +136,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /meeting-bots | — | 저장한 [회의 봇과 팀](features/meeting-bots.md) `{bots, teams}`. 기본 제공은 싣지 않는다 |
 | PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
 | PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |
-| POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 결과 본문의 `@이름`은 멘션이 아니다. 자동 토론 없음 |
+| POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode,ask?:{participantId,question}}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 결과 본문의 `@이름`은 멘션이 아니다. `ask`가 있으면 [그 참가자에게만 다시 묻는다](features/meeting-whiteboard-plan.md#원래-발언자에게-다시-묻기). 이 인계의 기준이나 반론을 낸 참가자가 아니면 400. 자동 토론 없음 |
 | POST /runs/explain | `{commandId, sessionId, question, modelProfile, mode, startFrom?, aside?}` | 결과 질문 Run(에이전트 하나). 세션의 프로젝트에 기록. 도구 없이 답한다. `aside: true`는 [곁질문](features/transparent-context.md#곁질문-1)이다: `startFrom` 없이 끝난 마지막 실행까지의 차례를 읽고, 실행 목록과 대화가 이어받는 차례에서 빠지며 파일 접근을 잡지 않는다 |
 | POST /sessions/:id/context-pin | `ContextPinRequest` | 같은 프로젝트의 다른 대화나 PR을 한 번 읽어 고정한 텍스트 첨부 `{attachment}`. [고정 참조](features/transparent-context.md#고정-참조) |
 | POST /sessions/:id/regenerate-title | `{operationId,expectedRevision}` | 세션 모델을 이용해 제목을 정하고 `{title,revision}`을 돌려준다. 같은 작업을 다시 읽으면 원래 결과다. 빈 대화는 `TARGET_NOT_FOUND/no_messages`, 모델 미설정·생성 실패는 `MODEL_UNAVAILABLE/no_model·generation_failed`, 판 충돌은 `REVISION_CONFLICT`다. |

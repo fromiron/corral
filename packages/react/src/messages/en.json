@@ -6079,7 +6079,9 @@
     },
     "startDraft": "Start saved handoff",
     "resultLink": "Open result",
-    "draftChanged": "The target now has unsent input. Resolve that input before retrying this unconfirmed start; the original handoff command is preserved."
+    "draftChanged": "The target now has unsent input. Resolve that input before retrying this unconfirmed start; the original handoff command is preserved.",
+    "askAgain": "Ask {name} again",
+    "askQuestion": "You raised the points below in this meeting. Does this work result settle them? For each one, answer settled, still open or cannot tell, and say which part of the result shows it."
   },
   "MeetingBoard": {
     "title": "Whiteboard",
