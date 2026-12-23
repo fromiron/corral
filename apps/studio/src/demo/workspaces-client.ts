@@ -51,7 +51,7 @@ export function createDemoWorkspaces(
     clock,
     activeCollaboration,
   );
-  const waitOf = async (runId: string): Promise<Pick<NeedsYouItem, 'waits' | 'since'>> => {
+  const waitOf = async (runId: string): Promise<Pick<NeedsYouItem, 'waits' | 'since' | 'call'>> => {
     const { projection, seq } = await transport.getSnapshot(runId);
     let stop: (() => void) | undefined;
     const events = await new Promise<RunEvent[]>((resolve, reject) => {

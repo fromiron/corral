@@ -842,8 +842,6 @@
       "gitLogin": "이번 명령에 기존 Git 설정과 GitHub 로그인 사용",
       "proposedFileContent": "쓸 파일 내용",
       "requestedReplacements": "요청한 교체 내용",
-      "before": "교체 전",
-      "after": "교체 후",
       "runCommand": "명령 실행",
       "shell": "셸",
       "workingDirectory": "작업 디렉터리",

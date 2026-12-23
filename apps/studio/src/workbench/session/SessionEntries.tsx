@@ -21,7 +21,7 @@ import {
   Skeleton,
   Tooltip,
 } from '@corral/react/components';
-import { Pencil, Settings } from '@corral/react/icons';
+import { Pencil, Settings, Users } from '@corral/react/icons';
 import { memo, type ReactNode, type RefObject } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -30,6 +30,7 @@ import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
+import { openNewMeeting } from '../newMeetingRequest.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
@@ -38,7 +39,7 @@ import { RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
-import { TextAttachmentList } from '../TextAttachments.tsx';
+import { quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
@@ -49,6 +50,7 @@ import { pendingWork, type ResultActions, WorkOutcome } from './WorkResponse.tsx
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
 export const EntryCard = memo(function EntryCard({
+  projectId,
   sessionId,
   entry,
   runs,
@@ -66,6 +68,7 @@ export const EntryCard = memo(function EntryCard({
   arriving = false,
   superseded = false,
 }: {
+  projectId: string;
   sessionId: string;
   entry: SessionEntry;
   runs: RunSummary[];
@@ -94,6 +97,12 @@ export const EntryCard = memo(function EntryCard({
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
   const mode = entry.intent === 'steer' ? null : requestMode(entry.text);
+  const text = mode
+    ? entry.text
+        .trimStart()
+        .slice(mode.length + 1)
+        .trimStart()
+    : entry.text;
   const { workspaces } = useServices();
   const tm = useTranslations('MessageBody');
   const tq = useTranslations('Reasoning');
@@ -228,6 +237,23 @@ export const EntryCard = memo(function EntryCard({
           actions={
             <SizeScope size="compact">
               <CopyTextButton text={entry.text} />
+              {!reply && !entry.meetingHandoff && text.trim() ? (
+                <Tooltip content={tc('discussSelection')}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={tc('discussSelection')}
+                    onClick={() =>
+                      openNewMeeting(projectId, {
+                        title: quoteOpening(text).opening.trim(),
+                        draft: { text, attachments: attachments ?? [] },
+                      })
+                    }
+                  >
+                    <Users />
+                  </Button>
+                </Tooltip>
+              ) : null}
               {request.intent !== 'steer' && request.runId && request.state === 'started' ? (
                 requestRun && TERMINAL_RUN_STATUSES.has(requestRun.status) ? (
                   <MessageBranch
@@ -312,17 +338,7 @@ export const EntryCard = memo(function EntryCard({
           ) : entry.meetingHandoff ? (
             <DecisionBrief text={entry.text} />
           ) : (
-            <MessageBody
-              text={
-                mode
-                  ? entry.text
-                      .trimStart()
-                      .slice(mode.length + 1)
-                      .trimStart()
-                  : entry.text
-              }
-              copy={false}
-            />
+            <MessageBody text={text} copy={false} />
           )}
           {attachments?.length ? (
             <SentQuotes attachments={attachments} owner={entry.entryId} />

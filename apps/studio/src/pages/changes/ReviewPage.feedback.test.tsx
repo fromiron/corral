@@ -621,6 +621,34 @@ it('takes the draft comments to a new meeting without sending or changing them',
   expect(view.startRun).not.toHaveBeenCalled();
 });
 
+it('takes and sends only the chosen comments, leaving the others as drafts', async () => {
+  const view = await mount();
+  expect(view.container.querySelector('[role="checkbox"]')).toBeNull();
+  view.addDraft();
+  await view.render();
+  const boxes = () => [
+    ...view.container.querySelectorAll<HTMLElement>('[role="checkbox"][aria-label]'),
+  ];
+  const button = (name: string) =>
+    [...view.container.querySelectorAll('button')].find((item) => item.textContent === name);
+  expect(boxes().map((box) => box.getAttribute('aria-checked'))).toEqual(['true', 'true']);
+  await act(async () => boxes()[0]?.click());
+  await act(async () => button('Review.discuss')?.click());
+  expect(view.feedbackText).toHaveBeenLastCalledWith(view.session.sessionId, ['comment_2'], {
+    withChange: true,
+  });
+  await act(async () => boxes()[1]?.click());
+  expect(button('Review.discuss')?.disabled).toBe(true);
+  expect(button('Review.sendReview')?.disabled).toBe(true);
+  await act(async () => boxes()[1]?.click());
+  await view.clickSend();
+  expect(view.recordFeedback).toHaveBeenCalledWith(
+    view.session.sessionId,
+    expect.objectContaining({ commentIds: ['comment_2'] }),
+  );
+  expect(view.comments().map((comment) => comment.state)).toEqual(['draft', 'submitted']);
+});
+
 it('says so instead of opening a meeting when the comments cannot be read', async () => {
   const view = await mount();
   view.feedbackText.mockRejectedValueOnce(new Error('No connection'));

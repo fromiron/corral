@@ -257,6 +257,7 @@ async function show(value: SessionEntry, props: Partial<Parameters<typeof EntryC
         >
           <BranchConversation.Provider value={{ api, title: fixture.sourceTitle }}>
             <EntryCard
+              projectId="project"
               sessionId="session_turn"
               entry={value}
               runs={runs}
@@ -767,6 +768,7 @@ it('every finished run of a conversation has its result under it, and the result
         {runs.map((run) => (
           <EntryCard
             key={run.runId}
+            projectId="project"
             sessionId="session_turn"
             entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
             runs={runs}

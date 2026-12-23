@@ -230,9 +230,42 @@ it('edit permission shows the exact replacement pairs without claiming a current
     edits: [{ oldText: 'const value = 1;', newText: 'const value = 2;' }],
   });
   expect(await screen.findByText('Requested replacements')).toBeVisible();
-  expect(screen.getByText('const value = 1;')).toBeVisible();
-  expect(screen.getByText('const value = 2;')).toBeVisible();
+  expect(screen.getByText('- const value = 1;')).toBeVisible();
+  expect(screen.getByText('+ const value = 2;')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+});
+
+it('edit permission shows only the lines that change and those beside them', async () => {
+  const kept = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => `kept ${from + index}`);
+  const around = (middle: string[]) => [...kept(1, 8), ...middle, ...kept(9, 16)].join('\n');
+  await renderCorralTool('edit', {
+    path: 'src/main.ts',
+    edits: [
+      { oldText: around(['limit = 1']), newText: around(['limit = 2', 'log(limit)']) },
+      { oldText: 'import a;', newText: '' },
+    ],
+  });
+  const [first, second] = await screen.findAllByTestId('edit-approval-lines');
+  const lines = (box: HTMLElement | undefined) =>
+    [...(box?.querySelectorAll('[data-diff]') ?? [])].map((line) => [
+      line.getAttribute('data-diff'),
+      line.textContent,
+    ]);
+  expect(lines(first)).toEqual([
+    ['gap', '⋯'],
+    ['same', '  kept 7'],
+    ['same', '  kept 8'],
+    ['removed', '- limit = 1'],
+    ['added', '+ limit = 2'],
+    ['added', '+ log(limit)'],
+    ['same', '  kept 9'],
+    ['same', '  kept 10'],
+    ['gap', '⋯'],
+  ]);
+  expect(lines(second)).toEqual([['removed', '- import a;']]);
+  fireEvent.click(screen.getByRole('button', { name: 'Call details' }));
+  await vi.waitFor(() => expect(screen.getByText(/kept 1\\nkept 2/)).toBeVisible());
 });
 
 const commandArgs = (mode: 'service' | 'foreground') => ({
@@ -267,7 +300,7 @@ const summaryLabels = {
     ['Run command', 'Shell', 'Working directory', 'Worktree root', 'Mode', 'Foreground', 'Timeout'],
     ['Run command', 'Mode', 'Service'],
     ['Proposed file content'],
-    ['Requested replacements', 'Before', 'After'],
+    ['Requested replacements'],
     ['Edit file'],
   ],
   ko: [
@@ -282,7 +315,7 @@ const summaryLabels = {
     ],
     ['명령 실행', '실행 방식', '서비스'],
     ['쓸 파일 내용'],
-    ['요청한 교체 내용', '교체 전', '교체 후'],
+    ['요청한 교체 내용'],
     ['파일 변경'],
   ],
 } as const;

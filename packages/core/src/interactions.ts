@@ -84,6 +84,7 @@ export function requestWaits(events: readonly RunEvent[], projection: RunProject
   const open = pendingInteractions(events, projection)
     .map((view) => ({
       wait: waitOf(view),
+      tool: view.kind === 'approval' ? view.approval.tool : undefined,
       at:
         view.kind === 'approval'
           ? (askedAt.get(view.approval.approvalId) ?? '')
@@ -92,7 +93,12 @@ export function requestWaits(events: readonly RunEvent[], projection: RunProject
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   if (!open.length) return null;
   const since = open.find(({ at }) => at)?.at;
-  return { waits: [...new Set(open.map(({ wait }) => wait))], ...(since ? { since } : {}) };
+  const call = open.find(({ tool }) => tool?.purpose === 'tool')?.tool;
+  return {
+    waits: [...new Set(open.map(({ wait }) => wait))],
+    ...(since ? { since } : {}),
+    ...(call ? { call: { bodyRef: call.bodyRef, fingerprint: call.fingerprint } } : {}),
+  };
 }
 
 export function questionsLeftOpen(

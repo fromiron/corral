@@ -31,6 +31,7 @@ import {
   fontWeights,
   SizeScope,
 } from './index.ts';
+import { LineDiff } from './LineDiff.tsx';
 import {
   RequestAreaContext,
   RequestCardHead,
@@ -919,14 +920,17 @@ function permissionSummary(
       title: t('toolSummary.requestedReplacements'),
       facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
       body: (
-        <ol className="max-h-80 space-y-3 overflow-auto">
+        <ol className="max-h-80 space-y-2 overflow-auto rounded-lg">
           {parsed.data.edits.map((edit, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the fingerprint fixes this immutable ordered edit list.
             <li key={`${plan.fingerprint}:${index}`}>
-              <p className="text-muted-foreground">{t('toolSummary.before')}</p>
-              <pre className={CODE}>{edit.oldText}</pre>
-              <p className="text-muted-foreground">{t('toolSummary.after')}</p>
-              <pre className={CODE}>{edit.newText}</pre>
+              <LineDiff
+                data-testid="edit-approval-lines"
+                before={edit.oldText}
+                after={edit.newText}
+                context={2}
+                className="rounded-lg bg-muted px-3 py-2"
+              />
             </li>
           ))}
         </ol>

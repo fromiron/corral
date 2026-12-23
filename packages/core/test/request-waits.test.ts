@@ -33,7 +33,7 @@ it('names each kind of response once, in the order the waiting began', () => {
   const projection = run([
     { approvalId: 'limit_1', limit: { kind: 'no_progress', used: 6, max: 6 } },
     { approvalId: 'secret_1', tool: { purpose: 'secret' }, secretRequest: {} },
-    { approvalId: 'a_1', tool: { purpose: 'tool' } },
+    { approvalId: 'a_1', tool: { purpose: 'check' } },
   ]);
   expect(requestWaits(events, projection)).toEqual({
     waits: ['question', 'approval', 'secret', 'continue'],
@@ -50,7 +50,7 @@ it('drops an answered request and counts from the oldest one still open', () => 
   ];
   const projection = run([
     { approvalId: 'a_old', status: 'approved' },
-    { approvalId: 'a_1', tool: { purpose: 'tool' } },
+    { approvalId: 'a_1', tool: { purpose: 'check' } },
   ]);
   expect(requestWaits(events, projection)).toEqual({ waits: ['approval'], since: at(6) });
 });
@@ -58,4 +58,23 @@ it('drops an answered request and counts from the oldest one still open', () => 
 it('says nothing when no request is open or the run has ended', () => {
   expect(requestWaits([], run())).toBeNull();
   expect(requestWaits([asked('q_1', 1)], run([], 'cancelled'))).toBeNull();
+});
+
+it('points at the call that waited longest, by its body and fingerprint alone', () => {
+  const tool = (name: string, purpose = 'tool') => ({
+    purpose,
+    bodyRef: `body_${name}`,
+    fingerprint: name,
+  });
+  const events = [approvalAsked('check', 1), approvalAsked('late', 3), approvalAsked('early', 2)];
+  const projection = run([
+    { approvalId: 'late', tool: tool('late') },
+    { approvalId: 'check', tool: tool('check', 'check') },
+    { approvalId: 'early', tool: tool('early') },
+  ]);
+  expect(requestWaits(events, projection)).toEqual({
+    waits: ['approval'],
+    since: at(1),
+    call: { bodyRef: 'body_early', fingerprint: 'early' },
+  });
 });

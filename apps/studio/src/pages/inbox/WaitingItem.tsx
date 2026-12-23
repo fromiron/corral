@@ -14,10 +14,12 @@ import {
   CardGroup,
   CardHeader,
   CardTitle,
+  callLine,
   cn,
   focusRing,
   fontWeights,
   SafeMarkdown,
+  waitingToolPlan,
 } from '@corral/react/components';
 import { ChevronRight, Play } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -117,11 +119,13 @@ export function WaitingRow({
   waited,
   onOpen,
 }: Shown & { onOpen: () => void }) {
+  const call = useWaitingCall(item);
+  const waits = [line, call].filter(Boolean).join(' · ');
   return (
     <CardGroup orientation="inline" className="-mx-4 max-sm:-mx-3">
       <Card
         data-inbox-row={key}
-        label={[project, item.sessionTitle, line, waited].filter(Boolean).join(' · ')}
+        label={[project, item.sessionTitle, waits, waited].filter(Boolean).join(' · ')}
         onClick={onOpen}
       >
         <CardHeader className="[overflow-wrap:anywhere]">
@@ -129,7 +133,11 @@ export function WaitingRow({
             <ProjectName name={project} />
             {item.sessionTitle}
           </CardTitle>
-          {line ? <CardDescription>{line}</CardDescription> : null}
+          {waits ? (
+            <CardDescription title={call ?? undefined} className="truncate">
+              {waits}
+            </CardDescription>
+          ) : null}
         </CardHeader>
         <CardFooter>
           <Waited waited={waited} since={item.since} />
@@ -137,6 +145,22 @@ export function WaitingRow({
       </Card>
     </CardGroup>
   );
+}
+
+function useWaitingCall({ runId, call }: InboxPlace['item']) {
+  const t = useTranslations('Turn');
+  const { transport } = useServices();
+  const body = useReading(call?.bodyRef ?? '', '', async () =>
+    runId && call ? await transport.getArtifactText(runId, call.bodyRef) : null,
+  );
+  if (!call || !body.value) return null;
+  try {
+    return callLine(waitingToolPlan(body.value, call.fingerprint), (name) =>
+      t.has(`tool.${name}`) ? t(`tool.${name}`) : name,
+    ).text;
+  } catch {
+    return null;
+  }
 }
 
 function ProjectName({ name }: { name: string | null }) {
