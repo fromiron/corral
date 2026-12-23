@@ -122,6 +122,41 @@ it('a passage in one reply shows the toolbar, and its button makes the quote chi
   expect(toolbar()).toBeNull();
 });
 
+it('a passage stays chosen while its reply grows and as its words are drawn anew', async () => {
+  let draw: (reply: ReactNode) => void = () => {};
+  function Reply() {
+    const [reply, setReply] = useState<ReactNode>(<p data-testid="first">{REPLY}</p>);
+    draw = setReply;
+    return (
+      <ReplyBody runId="run_a" modelCallId="call_a">
+        {reply}
+      </ReplyBody>
+    );
+  }
+  await mount(<Reply />);
+  await select(text('first'), 4, text('first'), 15);
+  await act(async () => draw(<p data-testid="first">{`${REPLY} And it goes on.`}</p>));
+  expect(document.getSelection()?.toString()).toBe('quick brown');
+  await act(async () => draw(<div data-testid="first">{`${REPLY} And it is done.`}</div>));
+  expect(document.getSelection()?.toString()).toBe('quick brown');
+  await act(async () => quoteButton()?.click());
+  expect(attached[0]?.attachment.text).toBe('quick brown');
+});
+
+it('the toolbar goes with the reply it stands over', async () => {
+  let leave: () => void = () => {};
+  function Row() {
+    const [shown, setShown] = useState(true);
+    leave = () => setShown(false);
+    return shown ? replies() : null;
+  }
+  await mount(<Row />);
+  await select(text('first'), 4, text('first'), 15);
+  expect(toolbar()).not.toBeNull();
+  await act(async () => leave());
+  expect(toolbar()).toBeNull();
+});
+
 it('takes at most 32 characters of context on each side', async () => {
   const long = `${'a'.repeat(40)} chosen ${'b'.repeat(40)}`;
   await mount(replies(long));

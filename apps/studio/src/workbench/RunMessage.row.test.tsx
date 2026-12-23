@@ -998,6 +998,30 @@ it('keeps the last words of a finishing run until its answer is read, even once 
   expect(answer()?.textContent).toContain('The answer body');
 });
 
+it('draws the reply in one block from its first words to its answer', async () => {
+  const first = running();
+  const f = await show(first);
+  const words = () => f.container.querySelector('[data-reply-body] p');
+  await act(async () =>
+    fixture.store?.setState({
+      artifactTexts: {},
+      loadArtifact: () => new Promise<void>(() => {}),
+      streams: { call: { text: 'The answer body', next: 1, broken: false, completed: false } },
+    }),
+  );
+  const drawn = words();
+  expect(drawn?.textContent).toBe('The answer body');
+  const done = answered(first);
+  const answer = done.artifacts.answer;
+  if (!answer) throw new Error('answer');
+  done.artifacts.answer = { ...answer, modelCallId: 'call' };
+  await f.set(done);
+  expect(words()).toBe(drawn);
+  await act(async () => fixture.store?.setState({ artifactTexts: { answer: 'The answer body' } }));
+  expect(f.container.querySelector('[data-testid="chat-result"]')?.contains(drawn)).toBe(true);
+  expect(f.container.querySelectorAll('[data-reply-body]')).toHaveLength(1);
+});
+
 // A later run of the conversation succeeding releases this run's answer body (superseded) while
 // the row still waits for the turn's record, which keeps the answer: the row never draws less
 // than it drew while it waits.

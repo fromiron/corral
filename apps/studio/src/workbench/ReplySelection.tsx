@@ -55,6 +55,19 @@ const bodyOf = (node: Node | null) =>
     '[data-reply-body]',
   ) ?? null;
 
+const replyBodyOf = ({ runId, modelCallId }: ReplySource) =>
+  [...document.querySelectorAll<HTMLElement>('[data-reply-body]')].find(
+    (node) => node.dataset.runId === runId && node.dataset.modelCallId === modelCallId,
+  );
+
+const staticRange = ({ startContainer, startOffset, endContainer, endOffset }: Range) =>
+  new StaticRange({ startContainer, startOffset, endContainer, endOffset });
+const sameRange = (a: Range, b: StaticRange) =>
+  a.startContainer === b.startContainer &&
+  a.startOffset === b.startOffset &&
+  a.endContainer === b.endContainer &&
+  a.endOffset === b.endOffset;
+
 /**
  * The text nodes a body's words are: what is drawn in it, but the decorations a copy leaves out
  * (a code block's language and its copy button, marked `data-copy-skip`).
@@ -388,6 +401,42 @@ export function ReplySelection({
   useEffect(() => {
     const held = { current: false };
     let shown = '';
+    let kept: { passage: ReplyPassage; range: StaticRange } | null = null;
+    const drawn = new MutationObserver((records) => {
+      if (!kept || held.current) return;
+      const { passage, range } = kept;
+      const selection = document.getSelection();
+      const now = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      if (now && sameRange(now, range) && passage.body.isConnected) return;
+      const ends = [range.startContainer, range.endContainer];
+      if (
+        ends.every((node) => node.isConnected) &&
+        !records.some((record) => ends.includes(record.target))
+      )
+        return;
+      const body = replyBodyOf(passage.source);
+      const at = body && findPassage(bodyText(body), passage.source, passage.text);
+      const found = at && rangeIn(body, at.start, at.end);
+      if (found) {
+        selection?.removeAllRanges();
+        selection?.addRange(found);
+      }
+      keep(found ? passageOf(selection) : null);
+    });
+    const keep = (next: ReplyPassage | null) => {
+      shown = passageKey(next);
+      const selection = document.getSelection();
+      drawn.disconnect();
+      kept =
+        next && selection ? { passage: next, range: staticRange(selection.getRangeAt(0)) } : null;
+      if (next)
+        drawn.observe(next.body.closest('[data-testid="chat-timeline"]') ?? document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      setPassage(next);
+    };
     // The toolbar always shows the selection as it is now.
     const read = () => {
       if (held.current) return;
@@ -405,10 +454,9 @@ export function ReplySelection({
       const next = passageOf(selection);
       const key = passageKey(next);
       if (key === shown) return;
-      shown = key;
       // A new selection is a new choice: what was put away or quoted before shows again.
       setDismissed('');
-      setPassage(next);
+      keep(next);
     };
     // A drag shows the toolbar where it ends, not at every step on the way; whatever the
     // pointer leaves chosen is a choice of its own, even the same words again.
@@ -416,6 +464,7 @@ export function ReplySelection({
       if (event.button !== 0) return;
       if (event.target instanceof Node && bar.current?.contains(event.target)) return;
       shown = '\u0000';
+      kept = null;
       holdPointer(held);
       window.addEventListener('pointerup', () => queueMicrotask(read), {
         once: true,
@@ -427,6 +476,7 @@ export function ReplySelection({
     return () => {
       document.removeEventListener('selectionchange', read);
       document.removeEventListener('pointerdown', press, true);
+      drawn.disconnect();
     };
   }, []);
   // Another conversation ends the looks still going on in the one before.
@@ -441,11 +491,7 @@ export function ReplySelection({
       request.handled = true;
       const { rowOf, onPlace, onFollow } = latest.current;
       // Only this reply's body: the same words in another reply are not its passage.
-      const bodyNow = () =>
-        [...document.querySelectorAll<HTMLElement>('[data-reply-body]')].find(
-          (node) =>
-            node.dataset.runId === source.runId && node.dataset.modelCallId === source.modelCallId,
-        );
+      const bodyNow = () => replyBodyOf(source);
       let settled = false;
       let origin: ReturnType<typeof placeOf> = null;
       let placed: PlacedRow | null = null;
