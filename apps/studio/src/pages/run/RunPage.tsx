@@ -235,24 +235,45 @@ export function RunDetail({
     };
   }, [transport, runId]);
 
+  if ((error || missing) && (activeRunId !== runId || !snapshot))
+    return (
+      <main className="flex flex-col items-start gap-3 p-6">
+        {lead}
+        <EmptyView
+          role="status"
+          className="mx-auto w-full max-w-xl"
+          title={
+            <h2 className="m-0">{error ?? t(mode === 'server' ? 'missingServer' : 'missing')}</h2>
+          }
+          action={{
+            ...(error
+              ? {
+                  before: (
+                    <Button
+                      variant="tertiary"
+                      size="compact"
+                      onClick={() => void session.getState().open(runId)}
+                    >
+                      {t('retry')}
+                    </Button>
+                  ),
+                }
+              : {}),
+            label: shell('allProjects'),
+            render: <Link to="/projects" />,
+          }}
+        />
+      </main>
+    );
   if (activeRunId !== runId || !snapshot) {
     return (
       <main className="flex flex-col items-start gap-3 p-6">
-        {error || missing ? lead : null}
         <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('heading', { runId })}
         </h2>
         <p role="status" className="text-body text-muted-foreground">
-          {error ?? (missing ? t(mode === 'server' ? 'missingServer' : 'missing') : t('loading'))}
+          {t('loading')}
         </p>
-        {error ? (
-          <Button variant="tertiary" onClick={() => void session.getState().open(runId)}>
-            {t('retry')}
-          </Button>
-        ) : null}
-        <Link to="/projects" className="text-body underline">
-          {shell('allProjects')}
-        </Link>
       </main>
     );
   }

@@ -630,7 +630,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   );
 }
 
-const LONE_VIEW = 'm-auto w-full max-w-xl p-6';
+const LONE_VIEW = 'mx-auto grid min-h-[70dvh] w-full max-w-xl content-center p-6';
 
 export function NotFoundView() {
   const t = useTranslations('Studio');
