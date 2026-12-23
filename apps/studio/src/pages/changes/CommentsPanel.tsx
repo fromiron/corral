@@ -323,22 +323,16 @@ export function CommentsPanel({
     }
   };
 
-  const sendButtons = (
-    <div className={cn('flex flex-wrap gap-2', sendSlot === undefined && 'self-start')}>
-      {pending ? null : (
-        <Button variant="tertiary" type="button" disabled={busy} onClick={() => void discuss()}>
-          {t('discuss')}
-        </Button>
-      )}
-      <Button
-        variant={stepBack ? 'tertiary' : 'primary'}
-        type="button"
-        disabled={busy || startBlocked || (!pending && Boolean(active) && !steerTo)}
-        onClick={() => void send()}
-      >
-        {t(pending ? 'retrySend' : 'sendReview')}
-      </Button>
-    </div>
+  const sendButton = (
+    <Button
+      variant={stepBack ? 'tertiary' : 'primary'}
+      type="button"
+      disabled={busy || startBlocked || (!pending && Boolean(active) && !steerTo)}
+      onClick={() => void send()}
+      className={sendSlot === undefined ? 'self-start' : undefined}
+    >
+      {t(pending ? 'retrySend' : 'sendReview')}
+    </Button>
   );
 
   const headed = drafts.length > 0 || sentComments.length > 0 || Boolean(pending);
@@ -387,6 +381,17 @@ export function CommentsPanel({
               </li>
             ))}
           </ul>
+          {pending ? null : (
+            <Button
+              variant="tertiary"
+              type="button"
+              disabled={busy}
+              onClick={() => void discuss()}
+              className="self-start"
+            >
+              {t('discuss')}
+            </Button>
+          )}
           {waiting ? (
             <p role="status" className="m-0 text-caption text-muted-foreground">
               {t('waitForResult')}
@@ -410,9 +415,9 @@ export function CommentsPanel({
             </div>
           ) : null}
           {sendSlot === undefined
-            ? sendButtons
+            ? sendButton
             : sendSlot
-              ? createPortal(sendButtons, sendSlot)
+              ? createPortal(sendButton, sendSlot)
               : null}
         </>
       ) : null}
