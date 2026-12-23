@@ -278,6 +278,61 @@ it('saves a team as the meeting has it: a changed bot as a new one, the bot itse
   ]);
 });
 
+it('duplicates what is written now as a new bot and leaves the first one alone', async () => {
+  const { host, saved } = await open({ bots: [{ ...mina, aliases: ['Min'] }], teams: [] });
+  await press('Mina', host);
+  await type(dialog()?.querySelector('textarea'), 'Look for lost orders.');
+  await press('Duplicate', dialog() as HTMLElement);
+  expect(saved).toEqual([]);
+  expect([...(dialog()?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).not.toContain(
+    'Delete',
+  );
+  await press('Save', dialog() as HTMLElement);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.[0]).not.toBe('bot_mina');
+  expect(saved[0]?.[1]).toEqual({
+    expectedRevision: 0,
+    draft: {
+      name: 'Mina (2)',
+      role: 'Security',
+      prompt: 'Look for lost orders.',
+      face: 'koala',
+    },
+  });
+});
+
+it('makes a bot while choosing a team’s members and comes back with it chosen', async () => {
+  const book: MeetingBotBook = { bots: [mina], teams: [] };
+  const teams: unknown[] = [];
+  const { toolbar } = await open(book, {
+    saveBot: async (botId, { draft }) => {
+      const made = { ...draft, botId, revision: 1, updatedAt: at };
+      book.bots = [made, ...book.bots];
+      return made;
+    },
+    saveTeam: async (_id, input) => {
+      teams.push(input.draft);
+      return { ...input.draft, teamId: 'team_1', revision: 1, updatedAt: at };
+    },
+  });
+  await press('New team', toolbar);
+  const team = dialog() as HTMLElement;
+  const chosen = () =>
+    [...team.querySelectorAll('[role="checkbox"][aria-label][aria-checked="true"]')].map((box) =>
+      box.getAttribute('aria-label'),
+    );
+  await type(team.querySelector('input'), 'Orders');
+  await act(async () => team.querySelector<HTMLElement>('[role="checkbox"]')?.click());
+  await type(team.querySelector<HTMLInputElement>('input[type="search"]'), 'Taro');
+  await press('called “Taro”', team);
+  const editor = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1);
+  await press('Save', editor);
+  expect(teams).toEqual([]);
+  expect(chosen()).toEqual([expect.stringContaining('Taro'), expect.stringContaining('Mina')]);
+  await press('Save', team);
+  expect(teams).toMatchObject([{ botIds: ['bot_mina', expect.stringMatching(/^bot_/)] }]);
+});
+
 it('gives a new bot the look and name of an imported pet, and offers the installed ones', async () => {
   const drawn: PetFace = `pet:${'a'.repeat(64)}`;
   const installed: PetFace = `pet:${'b'.repeat(64)}`;
