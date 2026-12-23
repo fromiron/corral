@@ -2793,6 +2793,7 @@ async function createCorralServer(
     app,
     sheets,
     installedPets(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'pets'), sheets),
+    imageGeneration,
   );
   resources.defer(() => {
     for (const { controller } of handoffStarts.values()) controller.abort();

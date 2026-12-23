@@ -13,7 +13,7 @@ import {
 } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
-import { GeneratedMediaStore } from './artifact-store.ts';
+import { describeGeneratedPng, GeneratedMediaStore } from './artifact-store.ts';
 
 /** Supplied only by the server's registered profile/credential resolver. Never sent to Studio. */
 export interface ResolvedImageProfile {
@@ -49,6 +49,135 @@ async function boundedJson(response: Response): Promise<unknown> {
   } finally {
     await reader.cancel();
   }
+}
+
+interface ImageReference {
+  name: string;
+  mime: string;
+  bytes: Buffer;
+}
+
+function imageEndpoint(resolved: ResolvedImageProfile, references: number) {
+  const endpoint = new URL(
+    `${resolved.baseUrl.replace(/\/+$/, '')}/images/${references ? 'edits' : 'generations'}`,
+  );
+  if (
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.search ||
+    endpoint.hash ||
+    (endpoint.protocol !== 'https:' &&
+      !(
+        endpoint.protocol === 'http:' &&
+        ['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname)
+      ))
+  )
+    throw new ImageGenerationUnavailable('image profile endpoint is unsupported', 'not_started');
+  return endpoint;
+}
+
+function startedAttempt(
+  intent: ModelAttempt['intent'],
+  profile: ImageGenerationProfile,
+  args: GenerateImageArgs,
+  startedAt: string,
+): ModelAttempt {
+  return {
+    version: 2,
+    attemptId: `image_${intent.owner.runId ? `${intent.owner.runId}_` : ''}${intent.requestId}`,
+    intent,
+    provider: profile.api,
+    modelId: profile.modelId,
+    status: 'started',
+    startedAt,
+    endedAt: null,
+    payloadHash: hash(args),
+    payloadBytes: Buffer.byteLength(canonicalJson(args)),
+    firstEventAt: null,
+    failure: null,
+    usage: {
+      version: 2,
+      inputTokens: null,
+      outputTokens: null,
+      reasoningTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      source: 'unknown',
+      costStatus: 'unknown',
+      costUsd: null,
+    },
+  };
+}
+
+function imageRequest(
+  profile: ImageGenerationProfile,
+  args: GenerateImageArgs,
+  references: ImageReference[],
+  key: string,
+): RequestInit {
+  const fields = {
+    model: profile.modelId,
+    prompt: args.prompt,
+    n: 1,
+    output_format: 'png',
+    ...(args.size ? { size: args.size } : {}),
+    ...(args.quality ? { quality: args.quality } : {}),
+  };
+  let body: string | FormData = JSON.stringify(fields);
+  if (references.length) {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, String(value));
+    for (const image of references)
+      form.append(
+        'image[]',
+        new Blob([new Uint8Array(image.bytes)], { type: image.mime }),
+        image.name,
+      );
+    body = form;
+  }
+  return {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      ...(references.length ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body,
+  };
+}
+
+async function imageAnswer(response: Response) {
+  if (!response.ok) throw new Error(`image provider HTTP ${response.status}`);
+  const body = (await boundedJson(response)) as {
+    data?: { b64_json?: unknown }[];
+    usage?: { input_tokens?: unknown; output_tokens?: unknown };
+  };
+  const tokenCount = (value: unknown) =>
+    Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null;
+  const usage = {
+    inputTokens: tokenCount(body.usage?.input_tokens),
+    outputTokens: tokenCount(body.usage?.output_tokens),
+  };
+  return {
+    usage,
+    source:
+      usage.inputTokens !== null && usage.outputTokens !== null
+        ? ('reported' as const)
+        : ('unknown' as const),
+    bytes() {
+      const encoded = body.data?.length === 1 ? body.data[0]?.b64_json : null;
+      if (
+        typeof encoded !== 'string' ||
+        encoded.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)
+      )
+        throw new Error('image provider returned unsupported image content');
+      const bytes = Buffer.from(encoded, 'base64');
+      if (bytes.toString('base64') !== encoded)
+        throw new Error('noncanonical generated image encoding');
+      return bytes;
+    },
+  };
 }
 
 export class ImageGenerationService {
@@ -115,21 +244,7 @@ export class ImageGenerationService {
       throw new ImageGenerationUnavailable('image profile changed after Run start', 'not_started');
     if (profile.profileId !== args.profileId)
       throw new ImageGenerationUnavailable('image profile changed', 'not_started');
-    const endpoint = new URL(
-      `${resolved.baseUrl.replace(/\/+$/, '')}/images/${references.length ? 'edits' : 'generations'}`,
-    );
-    if (
-      endpoint.username ||
-      endpoint.password ||
-      endpoint.search ||
-      endpoint.hash ||
-      (endpoint.protocol !== 'https:' &&
-        !(
-          endpoint.protocol === 'http:' &&
-          ['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname)
-        ))
-    )
-      throw new ImageGenerationUnavailable('image profile endpoint is unsupported', 'not_started');
+    const endpoint = imageEndpoint(resolved, references.length);
     const identity = hash({
       owner,
       args,
@@ -166,10 +281,8 @@ export class ImageGenerationService {
       );
     if (cancellation.aborted)
       throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
-    const attempt: ModelAttempt = {
-      version: 2,
-      attemptId: `image_${owner.runId}_${owner.effectId}`,
-      intent: {
+    const attempt = startedAttempt(
+      {
         requestId: owner.effectId,
         purpose: 'image',
         revision: owner.attemptNo,
@@ -180,27 +293,10 @@ export class ImageGenerationService {
           executionId: owner.executionId,
         },
       },
-      provider: profile.api,
-      modelId: profile.modelId,
-      status: 'started',
-      startedAt: this.now(),
-      endedAt: null,
-      payloadHash: hash(args),
-      payloadBytes: Buffer.byteLength(canonicalJson(args)),
-      firstEventAt: null,
-      failure: null,
-      usage: {
-        version: 2,
-        inputTokens: null,
-        outputTokens: null,
-        reasoningTokens: null,
-        cacheReadTokens: null,
-        cacheWriteTokens: null,
-        source: 'unknown',
-        costStatus: 'unknown',
-        costUsd: null,
-      },
-    };
+      profile,
+      args,
+      this.now(),
+    );
     try {
       this.db.transaction(() => {
         this.db
@@ -218,71 +314,31 @@ export class ImageGenerationService {
     const timer = setTimeout(() => abort.abort(), profile.timeoutMs);
     let dispatched = false;
     try {
-      const fields = {
-        model: profile.modelId,
-        prompt: args.prompt,
-        n: 1,
-        output_format: 'png',
-        ...(args.size ? { size: args.size } : {}),
-        ...(args.quality ? { quality: args.quality } : {}),
-      };
-      let requestBody: string | FormData = JSON.stringify(fields);
-      if (references.length) {
-        const form = new FormData();
-        for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
-        for (const image of references)
-          form.append(
-            'image[]',
-            new Blob([Buffer.from(image.data, 'base64')], { type: image.mime }),
-            image.name,
-          );
-        requestBody = form;
-      }
+      const request = imageRequest(
+        profile,
+        args,
+        references.map(({ name, mime, data }) => ({
+          name,
+          mime,
+          bytes: Buffer.from(data, 'base64'),
+        })),
+        key,
+      );
       if (abort.signal.aborted || cancellation.aborted)
         throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
       authorizeDispatch?.();
       if (abort.signal.aborted || cancellation.aborted)
         throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
       dispatched = true;
-      const response = await this.fetcher(endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        signal: abort.signal,
-        headers: {
-          Authorization: `Bearer ${key}`,
-          ...(references.length ? {} : { 'Content-Type': 'application/json' }),
-        },
-        body: requestBody,
-      });
-      if (!response.ok) throw new Error(`image provider HTTP ${response.status}`);
-      const body = (await boundedJson(response)) as {
-        data?: { b64_json?: unknown }[];
-        usage?: { input_tokens?: unknown; output_tokens?: unknown };
-      };
-      const tokenCount = (value: unknown) =>
-        Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null;
-      const usage = {
-        inputTokens: tokenCount(body.usage?.input_tokens),
-        outputTokens: tokenCount(body.usage?.output_tokens),
-      };
-      attempt.usage = {
-        ...attempt.usage,
-        ...usage,
-        source: usage.inputTokens !== null && usage.outputTokens !== null ? 'reported' : 'unknown',
-      };
+      const answer = await imageAnswer(
+        await this.fetcher(endpoint, { ...request, signal: abort.signal }),
+      );
+      const { usage, source } = answer;
+      attempt.usage = { ...attempt.usage, ...usage, source };
       this.attempts?.put(attempt);
-      const encoded = body.data?.length === 1 ? body.data[0]?.b64_json : null;
-      if (
-        typeof encoded !== 'string' ||
-        encoded.length % 4 !== 0 ||
-        !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)
-      )
-        throw new Error('image provider returned unsupported image content');
+      const bytes = answer.bytes();
       if (cancellation.aborted || abort.signal.aborted)
         throw new Error('image generation cancelled after dispatch');
-      const bytes = Buffer.from(encoded, 'base64');
-      if (bytes.toString('base64') !== encoded)
-        throw new Error('noncanonical generated image encoding');
       const media = this.media.put(owner, bytes);
       const result: ImageGenerationResult = {
         media,
@@ -323,6 +379,57 @@ export class ImageGenerationService {
     } finally {
       clearTimeout(timer);
       off();
+    }
+  }
+  async draw(
+    drawingId: string,
+    args: GenerateImageArgs,
+    references: ImageReference[],
+    left: AbortSignal,
+  ): Promise<Buffer> {
+    const resolved = await this.resolve(args.profileId);
+    const key = await resolved?.apiKey();
+    if (!resolved || !key)
+      throw new ImageGenerationUnavailable(
+        'configure an image generation profile in model settings',
+        'not_started',
+      );
+    const { profile } = resolved;
+    const endpoint = imageEndpoint(resolved, references.length);
+    const attempt = startedAttempt(
+      {
+        requestId: drawingId,
+        purpose: 'image',
+        revision: 0,
+        owner: { kind: 'image', id: drawingId },
+      },
+      profile,
+      args,
+      this.now(),
+    );
+    this.attempts?.put(attempt);
+    try {
+      const answer = await imageAnswer(
+        await this.fetcher(endpoint, {
+          ...imageRequest(profile, args, references, key),
+          signal: AbortSignal.any([left, AbortSignal.timeout(profile.timeoutMs)]),
+        }),
+      );
+      attempt.usage = { ...attempt.usage, ...answer.usage, source: answer.source };
+      const bytes = answer.bytes();
+      describeGeneratedPng(bytes);
+      attempt.status = 'completed';
+      return bytes;
+    } catch (error) {
+      attempt.status = 'unknown';
+      attempt.failure = providerFailure(error);
+      throw new ImageGenerationUnavailable(
+        error instanceof Error ? error.message : 'the image provider failed',
+        'unknown',
+      );
+    } finally {
+      attempt.endedAt = this.now();
+      this.attempts?.put(attempt);
     }
   }
   read(runId: string, versionId: string) {

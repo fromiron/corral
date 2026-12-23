@@ -5992,6 +5992,55 @@
     "petUnreadable": "This is not a readable Codex pet. Choose the downloaded zip, or its pet.json and spritesheet files.",
     "petFailed": "The pet could not be saved. Try again."
   },
+  "HatchPet": {
+    "open": "Make a new pet",
+    "resume": "Back to the pet in progress",
+    "title": "Make a pet",
+    "look": "What the pet looks like",
+    "lookPlaceholder": "For example: a calm purple octopus with round glasses",
+    "reference": "Choose a reference picture",
+    "dropReference": "Remove the reference picture",
+    "style": "Art style",
+    "model": "Image model",
+    "noModel": "There is no image model yet. Add one under Models in Settings first.",
+    "sketch": "Draw the look",
+    "sketching": "Drawing…",
+    "discard": "Throw away",
+    "again": "Draw again",
+    "animate": "Draw {count} motions",
+    "progress": "Drawing {drawn}/{count}",
+    "use": "Use this pet",
+    "redraw": "Draw {motion} again",
+    "unreadable": "The poses in the picture could not be told apart. Draw that motion again.",
+    "failed": "Drawing failed. {reason}",
+    "unsaved": "The pet could not be saved. Try again.",
+    "styles": {
+      "auto": "Match the description",
+      "pixel": "Pixel art",
+      "plush": "Plush toy",
+      "clay": "Clay",
+      "sticker": "Sticker",
+      "flat-vector": "Flat illustration",
+      "3d-toy": "3D toy",
+      "painterly": "Painterly"
+    },
+    "motions": {
+      "idle": "Resting",
+      "running-right": "Moving",
+      "waving": "Waving",
+      "jumping": "Cheering",
+      "failed": "Let down",
+      "waiting": "Waiting",
+      "running": "Working",
+      "review": "Reviewing"
+    },
+    "states": {
+      "waiting": "waiting its turn",
+      "drawing": "drawing",
+      "done": "done",
+      "failed": "failed"
+    }
+  },
   "MeetingsDecisions": {
     "gate": "Final decision",
     "waiting": "Ask the secretary to propose a decision for you to review and adopt.",

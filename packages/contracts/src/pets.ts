@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GenerateImageArgs } from './media-artifact.ts';
 import type { PetFace } from './meeting.ts';
 
 export const PET_CELL = { width: 192, height: 208 } as const;
@@ -29,3 +30,11 @@ export interface InstalledPet {
 }
 
 export const petSheetPath = (face: PetFace) => `/api/v1/meeting-pets/${face.slice(4)}`;
+
+export const PET_DRAWING_MAX_BYTES = 24 * 1024 * 1024;
+export const PetDrawingRequest = GenerateImageArgs.pick({
+  profileId: true,
+  prompt: true,
+  size: true,
+}).extend({ references: z.array(z.base64()).max(3) });
+export type PetDrawingRequest = z.infer<typeof PetDrawingRequest>;
