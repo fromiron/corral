@@ -5979,7 +5979,12 @@
     "starters": "Built-in bots",
     "mine": "My bots",
     "fromStarterBot": "New bot from a built-in one",
-    "fromStarterTeam": "New team from a built-in one"
+    "fromStarterTeam": "New team from a built-in one",
+    "pick": "Choose bots",
+    "chosen": "{count} chosen",
+    "seat": "Bring to the meeting",
+    "saveTeam": "Save as a team",
+    "sameTeam": "New meeting with these people"
   },
   "MeetingsDecisions": {
     "gate": "Final decision",

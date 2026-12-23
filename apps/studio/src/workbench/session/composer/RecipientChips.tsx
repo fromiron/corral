@@ -1,3 +1,4 @@
+import type { MeetingBotFace } from '@corral/contracts';
 import { AgentAvatar, Button, cn } from '@corral/react/components';
 import { ArrowRight } from '@corral/react/icons';
 import type { MouseEvent, ReactNode } from 'react';
@@ -10,6 +11,7 @@ const pressedByPointer = (event: MouseEvent) => event.detail > 0;
 function Chip({
   recipient,
   name,
+  face,
   avatar = false,
   pressed,
   disabled,
@@ -17,6 +19,7 @@ function Chip({
 }: {
   recipient: string;
   name: string;
+  face?: MeetingBotFace | undefined;
   avatar?: boolean;
   pressed: boolean;
   disabled: boolean;
@@ -34,7 +37,7 @@ function Chip({
       onClick={onPress}
       className={cn('max-w-44 min-w-0 aria-pressed:text-foreground', avatar && 'pl-1.5')}
     >
-      {avatar ? <AgentAvatar name={name} size={18} /> : null}
+      {avatar ? <AgentAvatar name={name} face={face} size={18} /> : null}
       <span data-slot="recipient-name" className="min-w-0 truncate">
         {name}
       </span>
@@ -56,7 +59,7 @@ export function RecipientChips({
 }: {
   id?: string;
   value: Recipients;
-  people: readonly { id: string; name: string }[];
+  people: readonly { id: string; name: string; face?: MeetingBotFace | undefined }[];
   alone?: string;
   disabled: boolean;
   auto?: boolean;
@@ -111,6 +114,7 @@ export function RecipientChips({
             key={person.id}
             recipient={person.id}
             name={person.name}
+            face={person.face}
             avatar
             pressed={chosen.includes(person.id)}
             disabled={disabled}

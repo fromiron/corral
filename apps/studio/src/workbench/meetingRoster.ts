@@ -1,0 +1,117 @@
+import {
+  type MeetingBotFace,
+  type MeetingParticipant,
+  type ModelChoice,
+  SECRETARY_ID,
+  TEAM_BOTS_MAX,
+} from '@corral/contracts';
+import { type BotCard, parseAliases } from './meetingBots.ts';
+
+export interface RosterDraft {
+  key: string;
+  name: string | null;
+  aliases: string;
+  role: string;
+  prompt: string;
+  choice: ModelChoice;
+  wanted?: ModelChoice | undefined;
+  bot?: { botId: string; face: MeetingBotFace } | undefined;
+  kept?: boolean;
+  open: boolean;
+}
+
+export const NO_MODEL: ModelChoice = { modelProfile: '' };
+
+const RESERVED = [
+  SECRETARY_ID,
+  '비서',
+  ...Array.from({ length: TEAM_BOTS_MAX }, (_, index) => `p${index + 1}`),
+];
+
+const newKey = () => `person_${crypto.randomUUID()}`;
+
+export const blankDraft = (key = newKey(), kept = false): RosterDraft => ({
+  key,
+  name: null,
+  aliases: '',
+  role: '',
+  prompt: '',
+  choice: NO_MODEL,
+  kept,
+  open: false,
+});
+
+export const callingsOf = (drafts: readonly RosterDraft[]) =>
+  new Set([
+    ...RESERVED,
+    ...drafts.flatMap((draft) =>
+      draft.name === null
+        ? []
+        : [draft.name.trim(), ...parseAliases(draft.aliases, draft.name)].map((calling) =>
+            calling.toLowerCase(),
+          ),
+    ),
+  ]);
+
+export function freeName(name: string, taken: ReadonlySet<string>) {
+  let free = name.slice(0, 40);
+  for (let number = 2; taken.has(free.toLowerCase()); number++) {
+    const suffix = ` (${number})`;
+    free = `${name.slice(0, 40 - suffix.length)}${suffix}`;
+  }
+  return free;
+}
+
+const isDefault = (draft: RosterDraft) => !draft.bot && !draft.kept;
+
+export const seatsFor = (drafts: readonly RosterDraft[]) =>
+  TEAM_BOTS_MAX - drafts.filter((draft) => !draft.bot && draft.kept).length;
+
+export function seatBots(current: readonly RosterDraft[], bots: readonly BotCard[]) {
+  const chosen = new Set(bots.map((bot) => bot.botId));
+  const staying = current.filter((draft) => (draft.bot ? chosen.has(draft.bot.botId) : draft.kept));
+  const seated = new Set(staying.map((draft) => draft.bot?.botId));
+  const taken = callingsOf(staying);
+  const named = bots
+    .filter((bot) => !seated.has(bot.botId))
+    .map((bot) => {
+      const name = freeName(bot.name, taken);
+      taken.add(name.toLowerCase());
+      return { bot, name };
+    });
+  const joining = named.map(({ bot, name }): RosterDraft => {
+    const aliases = (bot.aliases ?? []).filter((alias) => !taken.has(alias.toLowerCase()));
+    for (const alias of aliases) taken.add(alias.toLowerCase());
+    return {
+      ...blankDraft(),
+      name,
+      aliases: aliases.join(', '),
+      role: bot.role ?? '',
+      prompt: bot.prompt,
+      wanted: bot.model,
+      bot: { botId: bot.botId, face: bot.face },
+    };
+  });
+  const roster = [...staying, ...joining];
+  const spare = bots.length ? 2 : 3;
+  const defaults = current.filter(isDefault);
+  while (roster.length < spare) roster.push(defaults.shift() ?? blankDraft());
+  return roster;
+}
+
+export const sameBots = (drafts: readonly RosterDraft[], botIds: readonly string[]) =>
+  drafts.length === botIds.length && botIds.every((id) => drafts.some((d) => d.bot?.botId === id));
+
+export const draftsFrom = (participants: readonly MeetingParticipant[]) =>
+  participants.map(
+    ({ name, aliases, role, prompt, botId, face, participantId: _id, ...wanted }): RosterDraft => ({
+      ...blankDraft(),
+      name,
+      aliases: aliases?.join(', ') ?? '',
+      role: role ?? '',
+      prompt,
+      wanted,
+      bot: botId && face ? { botId, face } : undefined,
+      kept: true,
+    }),
+  );

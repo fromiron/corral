@@ -1,5 +1,5 @@
 import type { MeetingBotFace } from '@corral/contracts';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 const INK = '#2b2430';
 const CREAM = '#fff6ea';
@@ -266,7 +266,8 @@ export function BotFace({ face, size }: { face: MeetingBotFace; size: number }) 
       height={size}
       aria-hidden="true"
       data-bot-face={face}
-      className="block shrink-0 overflow-hidden rounded-full"
+      className="block size-(--bot-face) shrink-0 overflow-hidden rounded-full"
+      style={{ '--bot-face': `${size}px` } as CSSProperties}
     >
       <circle cx="24" cy="24" r="24" fill={background} />
       {drawing}

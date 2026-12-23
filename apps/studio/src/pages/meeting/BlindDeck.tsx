@@ -1,4 +1,4 @@
-import type { MeetingAnswerView } from '@corral/contracts';
+import type { MeetingAnswerView, MeetingBotFace } from '@corral/contracts';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -25,11 +25,13 @@ export function BlindDeck({
   answers,
   sealed,
   nameOf,
+  faceOf,
   children,
 }: {
   answers: readonly MeetingAnswerView[];
   sealed: boolean;
   nameOf(participantId: string): string;
+  faceOf(participantId: string): MeetingBotFace | undefined;
   children(answer: MeetingAnswerView): ReactNode;
 }) {
   const t = useTranslations('MeetingBoard');
@@ -80,6 +82,7 @@ export function BlindDeck({
               <div data-blind-sealed={answer.participantId} className="p-3">
                 <AgentIdentity
                   name={nameOf(answer.participantId)}
+                  face={faceOf(answer.participantId)}
                   avatarSize={20}
                   trailing={
                     answer.status === 'answered' ? (

@@ -1,4 +1,9 @@
-import { type MeetingAnswerSource, type MeetingAnswerView, SECRETARY_ID } from '@corral/contracts';
+import {
+  type MeetingAnswerSource,
+  type MeetingAnswerView,
+  type MeetingBotFace,
+  SECRETARY_ID,
+} from '@corral/contracts';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -37,6 +42,7 @@ function quotePreview(quote: string) {
 export function AnswerCard({
   answer,
   name,
+  face,
   stopped,
   minutes,
   anchor,
@@ -50,6 +56,7 @@ export function AnswerCard({
   reading?: React.ReactNode;
   sourceLink?: (source: MeetingAnswerSource) => { name: string; stage: string; open: () => void };
   name: string;
+  face?: MeetingBotFace | undefined;
   stopped: boolean;
   minutes?: { summary: string; onOpen(): void } | undefined;
   anchor?: string;
@@ -142,6 +149,7 @@ export function AnswerCard({
       <header>
         <AgentIdentity
           name={name}
+          face={face}
           avatarSize={20}
           trailing={
             <>
