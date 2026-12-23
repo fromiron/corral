@@ -121,7 +121,6 @@ export function MeetingParticipants({ view, projectId }: { view: MeetingView; pr
           <div className="mt-1 flex flex-wrap gap-1 border-t border-border/60 px-1 pt-1.5">
             <Button
               variant="ghost"
-              size="compact"
               onClick={() => {
                 setOpen(false);
                 openNewMeeting(projectId, {
@@ -134,7 +133,6 @@ export function MeetingParticipants({ view, projectId }: { view: MeetingView; pr
             </Button>
             <Button
               variant="ghost"
-              size="compact"
               onClick={() => {
                 setOpen(false);
                 setSavingTeam(true);
