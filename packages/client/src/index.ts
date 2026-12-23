@@ -56,11 +56,14 @@ import type {
   InstallAcpRegistryAgent,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
+  MeetingBot,
+  MeetingBotBook,
   MeetingDecisionVersion,
   MeetingDecisionWithdrawal,
   MeetingHandoffReceipt,
   MeetingHandoffRequest,
   MeetingRoundRequest,
+  MeetingTeam,
   MeetingView,
   MeetingWithdrawDecisionRequest,
   NeedsYouItem,
@@ -85,6 +88,8 @@ import type {
   RegisterExternalAgent,
   RegressionEval,
   RestoreCheckpoint,
+  SaveMeetingBot,
+  SaveMeetingTeam,
   SecretResponseSubmission,
   SharedConfigStatus,
   SkillAdoption,
@@ -695,6 +700,46 @@ export class MeetingHandoffsApi {
     );
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as T;
+  }
+}
+
+export interface MeetingBotsClient {
+  list(): Promise<MeetingBotBook>;
+  saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot>;
+  removeBot(botId: string): Promise<void>;
+  saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam>;
+  removeTeam(teamId: string): Promise<void>;
+}
+
+export class MeetingBotsApi implements MeetingBotsClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  list(): Promise<MeetingBotBook> {
+    return this.http.json('/meeting-bots');
+  }
+  saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot> {
+    return this.http.json(`/meeting-bots/${encodeURIComponent(botId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  }
+  removeBot(botId: string) {
+    return this.remove(`/meeting-bots/${encodeURIComponent(botId)}`);
+  }
+  saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam> {
+    return this.http.json(`/meeting-teams/${encodeURIComponent(teamId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  }
+  removeTeam(teamId: string) {
+    return this.remove(`/meeting-teams/${encodeURIComponent(teamId)}`);
+  }
+  private async remove(path: string) {
+    const response = await this.http.request(path, { method: 'DELETE' });
+    if (!response.ok) throw await apiError(response);
   }
 }
 

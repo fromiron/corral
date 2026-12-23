@@ -65,6 +65,7 @@ export {
   meetingDecisionBrief,
   meetingNoteLine,
 } from './meeting-board.ts';
+export { MeetingBotError, type MeetingBotStore, MeetingBots } from './meeting-bots.ts';
 export { decisionBrief, decisionSections } from './meeting-brief.ts';
 export {
   type MeetingBudgetPolicy,
