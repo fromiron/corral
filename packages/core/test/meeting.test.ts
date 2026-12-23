@@ -1325,6 +1325,24 @@ describe('meeting messages', () => {
     });
   });
 
+  it('reads no mention in a quoted record, and still sends it to the chosen participant', async () => {
+    const f = await fixture();
+    const text = 'Result: moved to @tanstack/react-router. @Tester was not asked.';
+    expect(await f.send('typed', text)).toMatchObject({ ok: false, error: 'invalid' });
+    expect(
+      await f.meetings.send(
+        f.sessionId,
+        { kind: 'message', commandId: 'quoted', mode: 'mock', text, mentions: ['architect'] },
+        { quotedText: true },
+      ),
+    ).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message: text,
+      participantIds: ['architect'],
+    });
+  });
+
   it('checks the addressee immediately before a parenthesized file reference', async () => {
     const f = await fixture();
     const message = '@architect(@builder.ts:L1) 이 부분을 확인해 주세요';
