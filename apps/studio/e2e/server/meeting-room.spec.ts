@@ -1114,3 +1114,44 @@ test('meeting file references insert at the caret, survive reload and preserve r
   expect(view.rounds[1]?.participantIds).toEqual([view.config.participants[1]?.participantId]);
   expect(corral.errors).toEqual([]);
 });
+
+// docs/specs/features/meeting-bots.md "답변의 구절로 여는 회의"
+test('a passage of a reply opens a meeting, and its sent quote leads back to the passage', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  await requestBox(page).fill('Should we split the service?');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const reply = page.locator('[data-reply-body]').filter({ hasText: 'preserve the API' });
+  await expect(reply).toBeVisible({ timeout: 20_000 });
+  const source = new URL(page.url()).pathname;
+  await reply.locator('p').first().click({ clickCount: 3 });
+  const toolbar = page.getByTestId('reply-selection');
+  await toolbar.getByRole('button', { name: 'Discuss in a meeting', exact: true }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
+  await expect(dialog.getByLabel('Meeting name', { exact: true })).toHaveValue(
+    'Keep one service and preserve the API.',
+  );
+  await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
+  const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('');
+  const id = new URL(page.url()).pathname.split('/').at(-1) ?? '';
+  expect((await meeting(page, id)).rounds).toEqual([]);
+
+  await send(page, 'What does this miss?');
+  const chip = page.getByRole('button', { name: /^Go to the quoted passage/ });
+  await expect(chip).toBeVisible();
+  await finishReplies(page, id, 0);
+  await chip.click();
+  await expect(page).toHaveURL((url) => url.pathname === source);
+  await expect(reply).toBeFocused();
+  expect(await page.evaluate(() => document.getSelection()?.toString())).toBe(
+    'Keep one service and preserve the API.',
+  );
+  await expect(requestBox(page)).toHaveValue('');
+  expect(corral.errors).toEqual([]);
+});

@@ -17,7 +17,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { SaveTeamDialog } from './MeetingBotEditor.tsx';
 import { sessionRunMode } from './modelChoice.ts';
-import { openNewMeeting } from './NewMeeting.tsx';
+import { openNewMeeting } from './newMeetingRequest.ts';
 import { useModelProfiles } from './useModels.ts';
 
 export function useMeetingModelLabel(mode: 'mock' | 'live' | undefined) {

@@ -72,13 +72,13 @@ import { ANNOTATE_SHORTCUT } from './workbench/browser/annotate.tsx';
 import { holdPages } from './workbench/browser/overlap.ts';
 import { returnFocusToPage } from './workbench/browser/pageFocus.ts';
 import { modalConfirmationOpen } from './workbench/modalConfirmation.ts';
-import { openNewMeeting } from './workbench/NewMeeting.tsx';
 import {
   SETTINGS_GROUPS,
   sessionIdInPath,
   settingsInteractionBlocked,
   useSettingsNavigation,
 } from './workbench/navigation.ts';
+import { openNewMeeting } from './workbench/newMeetingRequest.ts';
 import { usePreferences } from './workbench/preferences.ts';
 import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
 import { cycleRegion } from './workbench/regionFocus.ts';

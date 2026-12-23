@@ -1,11 +1,24 @@
-import type { MeetingConfig, MeetingView } from '@corral/contracts';
+import type { MeetingConfig, MeetingView, TextAttachment } from '@corral/contracts';
 import { ChatMessage, CopyTextButton } from '@corral/react/components';
 import { useFormatter, useTranslations } from 'use-intl';
 import { ImageAttachmentList } from '../../workbench/ImageAttachments.tsx';
 import { MeetingRoundStatus } from '../../workbench/MeetingRoundStatus.tsx';
+import { useQuoteHome } from '../../workbench/quoteHome.ts';
+import { SentQuotes } from '../../workbench/ReplySelection.tsx';
 import { TextAttachmentList } from '../../workbench/TextAttachments.tsx';
 
 type RoundView = MeetingView['rounds'][number];
+
+function MeetingQuotes({
+  attachments,
+  roundId,
+}: {
+  attachments: TextAttachment[];
+  roundId: string;
+}) {
+  const openHome = useQuoteHome();
+  return <SentQuotes attachments={attachments} owner={roundId} onReveal={openHome} />;
+}
 
 export function MeetingMessage({
   sessionId,
@@ -21,6 +34,7 @@ export function MeetingMessage({
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
   const format = useFormatter();
+  const files = round.attachments?.filter((item) => item.provenance?.kind !== 'reply') ?? [];
   const created = new Date(round.createdAt);
   const dated = !Number.isNaN(created.getTime());
   const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
@@ -70,7 +84,10 @@ export function MeetingMessage({
         {round.images?.length ? (
           <ImageAttachmentList sessionId={sessionId} images={round.images} />
         ) : null}
-        {round.attachments?.length ? <TextAttachmentList attachments={round.attachments} /> : null}
+        {round.attachments && files.length < round.attachments.length ? (
+          <MeetingQuotes attachments={round.attachments} roundId={round.roundId} />
+        ) : null}
+        {files.length ? <TextAttachmentList attachments={files} /> : null}
       </ChatMessage>
     </div>
   );

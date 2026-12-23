@@ -974,10 +974,7 @@ export function ChatView({
                     // activity bar's View focuses it so), and stops being so once the focus leaves.
                     tabIndex={item.id === messageId || item.id === selfFocused ? -1 : undefined}
                     // Its own block, so the row's margins belong to its measured size.
-                    className={cn(
-                      'flow-root scroll-mt-4 scroll-mb-2 transition-none',
-                      item.id === messageId && 'rounded-lg ring-2 ring-focus-ring',
-                    )}
+                    className="flow-root scroll-mt-4 scroll-mb-2 transition-none"
                     ref={rows.measureElement}
                     style={between > 0 ? { marginTop: between } : undefined}
                     onFocusCapture={(event) => {

@@ -321,11 +321,10 @@ it('keeps an older message action in place when the conversation overflows by le
   expect(top).toBe(200);
 });
 
-it('identifies and highlights the message selected from search', async () => {
+it('identifies the message selected from search', async () => {
   const container = await render(undefined, false, 'entry');
   const row = container.querySelector('[data-chat-item="entry"]');
   expect(row?.getAttribute('aria-current')).toBe('location');
-  expect(row?.className).toContain('ring-focus-ring');
 });
 
 it('returns to the same search hit after leaving its link and reading elsewhere', async () => {

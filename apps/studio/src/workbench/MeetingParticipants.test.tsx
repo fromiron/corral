@@ -39,7 +39,7 @@ vi.mock('@corral/react/components', () => ({
 }));
 
 import { MeetingParticipants } from './MeetingParticipants.tsx';
-import { NEW_MEETING } from './NewMeeting.tsx';
+import { NEW_MEETING } from './newMeetingRequest.ts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReturnType<typeof createRoot> | undefined;
