@@ -599,6 +599,13 @@ it('takes the draft comments to a new meeting without sending or changing them',
   await act(async () => button?.click());
   window.removeEventListener(NEW_MEETING, hear);
   expect(asked).toHaveLength(1);
+  expect(view.feedbackText).toHaveBeenCalledWith(
+    expect.any(String),
+    [view.comments()[0]?.commentId],
+    {
+      withChange: true,
+    },
+  );
   expect(asked[0]).toMatchObject({
     projectId: 'project',
     seed: {

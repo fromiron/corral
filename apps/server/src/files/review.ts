@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { Clock, ReviewDecisionRequest } from '@corral/contracts';
+import {
+  type Clock,
+  type ReviewDecisionRequest,
+  TEXT_ATTACHMENT_MAX_BYTES,
+} from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
 import { effectiveReviewDecisions } from './effective-review-decisions.ts';
@@ -30,6 +34,12 @@ export interface CommentView {
   batchId: string | null;
   createdAt: string;
 }
+
+const listed = (comments: CommentView[]) =>
+  comments.map(
+    (c, i) =>
+      `${i + 1}. ${c.path} lines ${c.startLine}–${c.endLine} (${c.side === 'after' ? 'current' : 'removed'} text):\n   > ${c.quote.split('\n').join('\n   > ')}\n   ${c.body}`,
+  );
 
 export interface DecisionView {
   decisionId: string;
@@ -244,17 +254,48 @@ export class ReviewService {
 
   /** The text a batch of drafts sends: each comment with where it points and what it quotes. */
   batchText(sessionId: string, commentIds: string[]): string {
+    return [
+      'Review comments on the working copy. Change the files so each one is addressed:',
+      ...listed(this.chosenDrafts(sessionId, commentIds)),
+    ].join('\n');
+  }
+
+  async discussionText(sessionId: string, commentIds: string[]): Promise<string> {
+    const chosen = this.chosenDrafts(sessionId, commentIds);
+    let text = [
+      'Review comments on a change that is still under review. The project folder may not contain this change yet; judge the comments by the diff below, not by the files in the folder.',
+      '',
+      'Comments:',
+      ...listed(chosen),
+      '',
+      'Diff of the commented files:',
+    ].join('\n');
+    const compared = new Map(chosen.map((c) => [`${c.from} ${c.to} ${c.path}`, c]));
+    for (const { from, to, path } of compared.values()) {
+      const found = await this.files.filePatch(sessionId, from, to, path);
+      if (!found) {
+        text += `\n(${path}: the diff could not be read)`;
+        continue;
+      }
+      const cut = `\n(the rest of the diff, from ${path} on, is left out)`;
+      const room = TEXT_ATTACHMENT_MAX_BYTES - Buffer.byteLength(text) - Buffer.byteLength(cut) - 1;
+      const patch = Buffer.from(found.patch);
+      const kept =
+        patch.length <= room
+          ? patch
+          : patch.subarray(0, patch.subarray(0, Math.max(0, room)).lastIndexOf(10) + 1);
+      text += `\n${kept.toString('utf8').trimEnd()}`;
+      if (found.truncated || kept.length < patch.length) return text + cut;
+    }
+    return text;
+  }
+
+  private chosenDrafts(sessionId: string, commentIds: string[]): CommentView[] {
     const chosen = this.comments(sessionId).filter(
       (c) => commentIds.includes(c.commentId) && c.state === 'draft',
     );
     if (chosen.length === 0) throw new WorkspaceError('SCHEMA_INVALID', 'choose draft comments');
-    return [
-      'Review comments on the working copy. Change the files so each one is addressed:',
-      ...chosen.map(
-        (c, i) =>
-          `${i + 1}. ${c.path} lines ${c.startLine}–${c.endLine} (${c.side === 'after' ? 'current' : 'removed'} text):\n   > ${c.quote.split('\n').join('\n   > ')}\n   ${c.body}`,
-      ),
-    ].join('\n');
+    return chosen;
   }
 
   recordBatch(

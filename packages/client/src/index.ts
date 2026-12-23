@@ -4161,10 +4161,15 @@ export class WorkspacesApi {
       state,
     });
   }
-  async feedbackText(sessionId: string, commentIds: string[]): Promise<string> {
+  async feedbackText(
+    sessionId: string,
+    commentIds: string[],
+    options: { withChange?: boolean } = {},
+  ): Promise<string> {
     return (
       await this.send<{ text: string }>(`${this.s(sessionId)}/feedback/text`, 'POST', {
         commentIds,
+        ...options,
       })
     ).text;
   }
