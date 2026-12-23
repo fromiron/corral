@@ -52,6 +52,30 @@ test('a long conversation restores the request anchor without mounting the whole
     )!;
     return { id: item.dataset.chatItem!, offset: item.getBoundingClientRect().top - top };
   });
+  // To an early message through the conversation's menu, and back to the same line.
+  await page
+    .getByRole('button', { name: /^Actions for / })
+    .last()
+    .click();
+  await page.getByRole('menuitem', { name: 'Conversation outline' }).click();
+  const outline = page.getByRole('dialog', { name: 'Conversation outline' });
+  await expect(outline.locator('[aria-current="location"]')).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await expect(outline.getByRole('button', { name: /^2 ?Request 1 / })).toBeFocused();
+  await expect(outline.getByRole('button', { name: /^2 ?Request 1 / })).toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(timeline.locator('[data-chat-item="entry_fixture1"]')).toBeFocused();
+  await page.getByRole('button', { name: 'Back to where I was' }).click();
+  await expect
+    .poll(() =>
+      timeline.evaluate((box, { id, offset }) => {
+        const row = box.querySelector(`[data-chat-item="${id}"]`);
+        const top = box.getBoundingClientRect().top;
+        return row ? Math.abs(row.getBoundingClientRect().top - top - offset) : Infinity;
+      }, anchor),
+    )
+    .toBeLessThan(2);
   const conversationUrl = page.url();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(/settings=general/);

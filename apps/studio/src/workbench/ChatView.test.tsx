@@ -5,10 +5,13 @@ import { act, useContext, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { registeredCommands } from '../commandRegistry.ts';
 import { ChatView, followChatEnd, type PlacedRow, placeChatRow } from './ChatView.tsx';
 import { CenteredEmptyContext } from './centeredEmpty.ts';
+import type { OutlineExtra, OutlineItem } from './conversationOutline.ts';
+import { READING_TOP_PAD } from './ported/readingLanding.ts';
 import { SessionConnectionContext } from './session/SessionConnection.tsx';
 
 const resizeCallbacks = new Set<(entries?: unknown) => void>();
@@ -593,6 +596,8 @@ async function mountConversation(initial: {
   landOn?: string;
   messageId?: string;
   onMessagePlaced?: () => void;
+  outline?: OutlineItem[];
+  outlineExtra?: OutlineExtra;
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
@@ -640,6 +645,8 @@ async function mountConversation(initial: {
           landOn={initial.landOn}
           messageId={messageId}
           onMessagePlaced={initial.onMessagePlaced}
+          outline={initial.outline}
+          outlineExtra={initial.outlineExtra}
           composer={<textarea aria-label="request" />}
         />
       </IntlProvider>,
@@ -1192,6 +1199,8 @@ async function mountLong(
     messageId?: string;
     client?: number;
     onMessagePlaced?: () => void;
+    outline?: OutlineItem[];
+    outlineExtra?: OutlineExtra;
   } = {},
 ) {
   const chat = await mountConversation({
@@ -1202,6 +1211,8 @@ async function mountLong(
     landOn: place.landOn,
     messageId: place.messageId,
     onMessagePlaced: place.onMessagePlaced,
+    outline: place.outline,
+    outlineExtra: place.outlineExtra,
   });
   if (place.client) chat.metrics.client = place.client;
   chat.metrics.height = 24 + count * 260 + 8;
@@ -2211,5 +2222,214 @@ describe('landing on an unseen long answer at entry', () => {
     await linked.scroll(linked.top);
     await linked.resize();
     expect(linked.top).toBe(rowTop(10));
+  });
+});
+
+describe('conversation outline', () => {
+  beforeEach(() => {
+    Element.prototype.getAnimations ??= () => [];
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+
+  const outline = Array.from({ length: 60 }, (_, index) => ({
+    id: `turn-${index}`,
+    text: `Question ${index}`,
+  }));
+  const open = () =>
+    act(async () => {
+      registeredCommands()
+        .find((command) => command.id === 'search:outline')
+        ?.run();
+    });
+  const listed = () => document.querySelector<HTMLElement>('[data-testid="conversation-outline"]');
+  const choose = async (text: string) => {
+    await open();
+    const row = [...(listed()?.querySelectorAll('button') ?? [])].find((button) =>
+      button.textContent?.endsWith(text),
+    );
+    if (!row) throw new Error(`${text} is not listed`);
+    await act(async () => row.click());
+  };
+  const button = (name: string) =>
+    [...document.querySelectorAll('button')].find(
+      (item) => (item.getAttribute('aria-label') ?? item.textContent) === name,
+    );
+  /** The person reads the row at `top`, away from the end. */
+  const read = async (chat: Awaited<ReturnType<typeof mountLong>>, top: number) => {
+    await act(async () => {
+      chat.box.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -900 }));
+    });
+    await chat.scroll(top);
+    await chat.resize();
+  };
+  const mount = () => {
+    sessionStorage.clear();
+    return mountLong(60, undefined, { outline });
+  };
+  const settle = async (chat: Awaited<ReturnType<typeof mountLong>>) => {
+    await chat.scroll(chat.top);
+    await chat.resize();
+  };
+
+  it('goes to a message out of the window and back to the line being read', async () => {
+    const chat = await mount();
+    await read(chat, 24 + 42 * 260 + 131);
+    await choose('Question 8');
+    await settle(chat);
+    expect(chat.top).toBe(24 + 8 * 260 - READING_TOP_PAD);
+    expect(document.activeElement?.getAttribute('data-chat-item')).toBe('turn-8');
+    const back = button(messages.Outline.back);
+    await act(async () => back?.click());
+    await settle(chat);
+    expect(chat.top).toBe(24 + 42 * 260 + 131);
+    expect(document.activeElement).toBe(chat.box);
+    expect(button(messages.Outline.back)).toBeUndefined();
+  });
+
+  it('keeps the first place left through further moves and the person’s own scrolling', async () => {
+    const chat = await mount();
+    await read(chat, 24 + 42 * 260 + 50);
+    await choose('Question 8');
+    await settle(chat);
+    await choose('Question 20');
+    await settle(chat);
+    await read(chat, 24 + 15 * 260);
+    await act(async () => button(messages.Outline.back)?.click());
+    await settle(chat);
+    expect(chat.top).toBe(24 + 42 * 260 + 50);
+  });
+
+  it('offers only the latest when the end was followed, and forgets the place once a message is sent', async () => {
+    const chat = await mount();
+    await choose('Question 8');
+    await settle(chat);
+    expect(button(messages.Outline.back)).toBeUndefined();
+    expect(button(messages.Desktop.toLatest)).toBeDefined();
+    // Moving on from there, the end is still where the person came from.
+    await choose('Question 20');
+    await settle(chat);
+    expect(button(messages.Outline.back)).toBeUndefined();
+    await act(async () => button(messages.Desktop.toLatest)?.click());
+    await read(chat, 24 + 42 * 260);
+    await choose('Question 8');
+    await settle(chat);
+    expect(button(messages.Outline.back)).toBeDefined();
+    await chat.update({ sent: 1 });
+    expect(chat.top).toBe(chat.end());
+    expect(button(messages.Outline.back)).toBeUndefined();
+  });
+
+  it('has nowhere to return to in another conversation', async () => {
+    const chat = await mount();
+    await read(chat, 24 + 42 * 260);
+    await choose('Question 8');
+    await settle(chat);
+    expect(button(messages.Outline.back)).toBeDefined();
+    await chat.update({ sessionId: 'session-other' });
+    expect(button(messages.Outline.back)).toBeUndefined();
+  });
+
+  it('lets another place asked for take over the return', async () => {
+    const chat = await mount();
+    await read(chat, 24 + 42 * 260);
+    await choose('Question 8');
+    await settle(chat);
+    await act(async () => {
+      placeChatRow('session-follow', 'turn-30', 0);
+    });
+    await settle(chat);
+    expect(button(messages.Outline.back)).toBeUndefined();
+  });
+
+  it('opens on the message being read, moves by keys, and closes without moving the conversation', async () => {
+    const chat = await mount();
+    const top = 24 + 42 * 260 + 100;
+    await read(chat, top);
+    await open();
+    const focused = () => document.activeElement?.textContent;
+    await vi.waitFor(() => expect(focused()).toMatch(/Question 42$/));
+    expect(document.activeElement?.getAttribute('aria-current')).toBe('location');
+    const press = (key: string) => {
+      const target = document.activeElement;
+      return target ? chat.key(target, key) : undefined;
+    };
+    await press('ArrowDown');
+    expect(focused()).toMatch(/Question 43$/);
+    await press('Home');
+    expect(focused()).toMatch(/Question 0$/);
+    await press('End');
+    expect(focused()).toMatch(/Question 59$/);
+    await press('Escape');
+    await vi.waitFor(() => expect(listed()).toBeNull());
+    expect(chat.top).toBe(top);
+  });
+
+  const press = (index: number) =>
+    act(async () => {
+      document
+        .querySelector(`[data-outline-tick="${index}"]`)
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+
+  it('opens the list at the first message of a mark that stands for several', async () => {
+    const chat = await mount();
+    expect(document.querySelectorAll('[data-outline-tick]')).toHaveLength(24);
+    await press(2);
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toMatch(/Question 5$/));
+    expect(chat.top).toBe(chat.end());
+  });
+
+  it('goes straight to the message of a mark that stands for one', async () => {
+    sessionStorage.clear();
+    const chat = await mountLong(60, undefined, { outline: outline.slice(0, 10) });
+    await press(7);
+    await settle(chat);
+    expect(chat.top).toBe(24 + 7 * 260 - READING_TOP_PAD);
+    expect(listed()).toBeNull();
+  });
+
+  it('has no marks beside a conversation of few messages', async () => {
+    sessionStorage.clear();
+    await mountLong(60, undefined, { outline: outline.slice(0, 4) });
+    expect(document.querySelector('[data-testid="outline-rail"]')).toBeNull();
+    expect(registeredCommands().some((command) => command.id === 'search:outline')).toBe(true);
+  });
+
+  it('goes to a part of a row, marks what the row holds, and leaves out of the marks what has no row', async () => {
+    sessionStorage.clear();
+    const elsewhere = vi.fn();
+    const chat = await mountLong(60, undefined, {
+      outline: [
+        ...outline.slice(0, 10),
+        { id: 'dissent:a', text: 'Too soon', kind: 'dissent', row: 'turn-12' },
+        { id: 'dissent:b', text: 'No one on call', kind: 'dissent', row: null },
+      ],
+      outlineExtra: { onElsewhere: elsewhere },
+    });
+    expect(document.querySelectorAll('[data-outline-tick]')).toHaveLength(11);
+    await open();
+    await act(async () =>
+      listed()?.querySelector<HTMLElement>('[data-outline-item="dissent:a"]')?.click(),
+    );
+    await settle(chat);
+    expect(chat.top).toBe(24 + 12 * 260 - READING_TOP_PAD);
+    expect(document.activeElement?.getAttribute('data-chat-item')).toBe('turn-12');
+    await open();
+    expect(listed()?.querySelector('[aria-current]')?.textContent).toContain('Too soon');
+    await act(async () =>
+      listed()?.querySelector<HTMLElement>('[data-outline-item="dissent:b"]')?.click(),
+    );
+    expect(elsewhere).toHaveBeenCalledExactlyOnceWith('dissent:b');
+    expect(chat.top).toBe(24 + 12 * 260 - READING_TOP_PAD);
+  });
+
+  it('has no entry without messages', async () => {
+    sessionStorage.clear();
+    await mountLong(60);
+    expect(registeredCommands().some((command) => command.id === 'search:outline')).toBe(false);
   });
 });

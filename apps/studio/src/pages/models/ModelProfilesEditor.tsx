@@ -5,7 +5,7 @@ import {
   type ProfileConfig,
 } from '@corral/client';
 import { type ProfileContextResolution, SCHEMA_VERSION } from '@corral/contracts';
-import { parseWorkspaceConfig } from '@corral/core';
+import { parseWorkspaceConfig, readableModelName } from '@corral/core';
 
 import {
   Button,
@@ -313,7 +313,7 @@ export function ModelProfilesEditor({
     return [
       {
         id: key,
-        name: known?.modelName ?? row.model,
+        name: readableModelName({ modelId: row.model, modelName: known?.modelName }),
         description: t('notConnected'),
         group: known?.providerName ?? row.provider,
         disabled: true,

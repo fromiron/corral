@@ -1080,7 +1080,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             ) : (
               current && <Glyph model={current} small />
             )}
-            <span className={cn('relative inline-grid min-w-0', field && 'flex-1')}>
+            <span className={cn('relative inline-grid min-w-0', field && !fieldHint && 'flex-1')}>
               <AnimatePresence initial={false} mode="popLayout">
                 <motion.span
                   key={current?.id}
@@ -1102,14 +1102,21 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               <>
                 {' '}
                 <span
-                  title={fieldHint}
-                  className={cn(
-                    'min-w-0 max-w-[45%] truncate text-muted-foreground',
-                    !field && 'shrink-0',
-                    size.type.caption,
-                  )}
+                  className={
+                    field ? 'flex h-lh min-w-0 flex-1 flex-wrap overflow-hidden' : 'contents'
+                  }
                 >
-                  {fieldHint}
+                  {field ? <span aria-hidden className="h-full w-px" /> : null}
+                  <span
+                    title={fieldHint}
+                    className={cn(
+                      'truncate text-muted-foreground',
+                      field ? 'min-w-0 flex-1 basis-16' : 'max-w-[45%] min-w-0 shrink-0',
+                      size.type.caption,
+                    )}
+                  >
+                    {fieldHint}
+                  </span>
                 </span>
               </>
             ) : null}

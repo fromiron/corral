@@ -34,11 +34,16 @@ export async function openLibrary(page: Page, view: 'Resources' | 'Skills') {
 }
 
 /**
- * On a project page: starts an empty conversation from the page header (the sidebar's New
- * conversation link does the same for the project opened last).
+ * On a project page: starts an empty conversation from the page header, or by the shortcut while
+ * the project is empty and its header has no such button.
  */
 export async function newConversation(page: Page) {
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  const start = page
+    .getByRole('main')
+    .getByRole('button', { name: /^(New conversation|새 대화)$/ });
+  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  else await page.keyboard.press('Control+Alt+n');
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
@@ -537,15 +542,16 @@ export async function openChangesView(page: Page, view: string) {
 /**
  * Unfolds the review's file list and returns it. Narrower than its three columns, as in the panel
  * beside the conversation, the review opens on its first changed file with the list folded into
- * its head ("2 files"), and folds it again once a file is chosen.
+ * that file's name ("notes.md 2 files"), and folds it again once a file is chosen.
  */
 export async function showReviewFiles(page: Page) {
-  const files = page.getByRole('navigation', { name: 'Review changes', exact: true });
-  const fold = files.getByRole('button', { name: /^\d+ files?$/ });
+  const fold = page
+    .getByRole('navigation', { name: 'Review changes', exact: true })
+    .getByRole('button', { name: / \d+ files?$/ });
   await expect(fold).toBeVisible();
   if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
   await expect(fold).toHaveAttribute('aria-expanded', 'true');
-  return files;
+  return page.locator(`[id="${await fold.getAttribute('aria-controls')}"]`);
 }
 
 /** Shows the run workspace's Results view: every version the run made. */

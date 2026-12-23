@@ -731,7 +731,7 @@ it('leaves a waiting approval out of the row: the needed-now tray draws and answ
   expect(parts?.parentElement?.children).toHaveLength(1);
 });
 
-it('waits for the reply with the kit mark alone, and names the step in progress', async () => {
+it('waits for the reply with the kit mark, and says what goes on', async () => {
   const f = await show(running());
   const pending = () => f.container.querySelector<HTMLElement>('[data-testid="reply-pending"]');
   // No step yet: the mark, no words (the head already says the run is running).
@@ -742,7 +742,6 @@ it('waits for the reply with the kit mark alone, and names the step in progress'
       .map((node) => node.textContent)
       .join('');
   expect(visibleWords()).toBe('');
-  // A model request in progress has no name worth reading: still the mark alone.
   const request = {
     type: 'model.request_prepared',
     runSeq: 1,
@@ -753,9 +752,8 @@ it('waits for the reply with the kit mark alone, and names the step in progress'
   expect(f.container.querySelector('[data-testid="turn-process"]')?.textContent).toContain(
     messages.Turn.request.replace('{no}', '1'),
   );
-  expect(pending()).not.toBeNull();
-  expect(visibleWords()).toBe('');
-  // A tool in progress names itself as the log does, and the log's rows do not end the wait.
+  expect(visibleWords()).toContain(messages.Turn.now.thinking);
+  // A tool in progress says what it works on, and the log's rows do not end the wait.
   await act(async () =>
     fixture.store?.setState({
       events: [
@@ -774,7 +772,28 @@ it('waits for the reply with the kit mark alone, and names the step in progress'
     }),
   );
   expect(pending()).not.toBeNull();
-  expect(visibleWords()).toContain(messages.Turn.tool.read_file);
+  expect(visibleWords()).toContain(messages.Turn.now.read.replace('{target}', 'README.md'));
+  // A public event carries only a hash of the arguments: the kind of work is still said.
+  await act(async () =>
+    fixture.store?.setState({
+      events: [
+        request,
+        {
+          type: 'tool.requested',
+          actor: { kind: 'agent', id: 'lead' },
+          payload: {
+            executionId: 'lead',
+            toolCallId: 'call_run',
+            name: 'run_command',
+            validatedArgs: { hash: 'a'.repeat(64), bytes: 24 },
+          },
+        },
+      ] as unknown as RunEvent[],
+    }),
+  );
+  expect(visibleWords()).toContain(
+    messages.Turn.now.command.replace('{target}', messages.Turn.nowTarget.command),
+  );
   expect(pending()?.textContent).not.toContain(messages.Presence.state.working);
   // The first words take its place.
   await act(async () =>
@@ -996,6 +1015,30 @@ it('keeps the last words of a finishing run until its answer is read, even once 
   await act(async () => fixture.store?.setState({ artifactTexts: { answer: 'The answer body' } }));
   expect(live()).toBeNull();
   expect(answer()?.textContent).toContain('The answer body');
+});
+
+it('draws the reply in one block from its first words to its answer', async () => {
+  const first = running();
+  const f = await show(first);
+  const words = () => f.container.querySelector('[data-reply-body] p');
+  await act(async () =>
+    fixture.store?.setState({
+      artifactTexts: {},
+      loadArtifact: () => new Promise<void>(() => {}),
+      streams: { call: { text: 'The answer body', next: 1, broken: false, completed: false } },
+    }),
+  );
+  const drawn = words();
+  expect(drawn?.textContent).toBe('The answer body');
+  const done = answered(first);
+  const answer = done.artifacts.answer;
+  if (!answer) throw new Error('answer');
+  done.artifacts.answer = { ...answer, modelCallId: 'call' };
+  await f.set(done);
+  expect(words()).toBe(drawn);
+  await act(async () => fixture.store?.setState({ artifactTexts: { answer: 'The answer body' } }));
+  expect(f.container.querySelector('[data-testid="chat-result"]')?.contains(drawn)).toBe(true);
+  expect(f.container.querySelectorAll('[data-reply-body]')).toHaveLength(1);
 });
 
 // A later run of the conversation succeeding releases this run's answer body (superseded) while

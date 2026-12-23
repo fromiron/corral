@@ -141,7 +141,7 @@ export function DecisionPanel({
     focusNext.current = true;
     await reload();
   };
-  const applies = linked && !review;
+  const tone = { quiet: judged && !settled, silent: !judged };
   const pinned = barSlot !== undefined;
 
   const bar = (
@@ -183,7 +183,7 @@ export function DecisionPanel({
         <div className={pinned ? pinnedActions : 'flex flex-wrap items-center gap-2'}>
           {settled ? null : (
             <Button
-              variant={primary ? (applies ? 'secondary' : 'primary') : 'tertiary'}
+              variant={primary ? 'primary' : 'tertiary'}
               type="button"
               disabled={busy}
               onClick={() => void act(() => decide('approved'))}
@@ -234,6 +234,7 @@ export function DecisionPanel({
             held={active}
             changed={changed}
             runNumber={runNumber}
+            {...tone}
           />
         ) : linked && !review ? (
           <WorktreeApply
@@ -241,6 +242,7 @@ export function DecisionPanel({
             held={active}
             changed={changed}
             runNumber={runNumber}
+            {...tone}
           />
         ) : folderFailed && !review && runId && !read.failed ? (
           <div className="flex flex-col items-start gap-2">

@@ -44,7 +44,7 @@ import type { FileReference } from '../../FilePanel.tsx';
 import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
-import { MeetingParticipants } from '../../MeetingParticipants.tsx';
+import { useMeetingModelLabel } from '../../MeetingParticipants.tsx';
 import { activeMeetingRound } from '../../meetingActivity.ts';
 import { usePreferences } from '../../preferences.ts';
 import {
@@ -97,14 +97,25 @@ export interface MeetingComposerProps {
 }
 
 /** The people a message can be for: the participants, then the secretary on its own. */
-function recipientsOf(config: MeetingConfig, secretary: string) {
+function recipientsOf(
+  config: MeetingConfig,
+  secretary: string,
+  model?: ReturnType<typeof useMeetingModelLabel>,
+) {
   return [
     ...config.participants.map((participant) => ({
       id: participant.participantId,
       name: participant.name,
+      detail: [participant.role, model?.(participant, participant.name, true)]
+        .filter(Boolean)
+        .join(' · '),
       face: participant.face,
     })),
-    { id: SECRETARY_ID, name: secretary },
+    {
+      id: SECRETARY_ID,
+      name: secretary,
+      detail: model?.(config.secretary, secretary, true) ?? undefined,
+    },
   ];
 }
 
@@ -152,6 +163,7 @@ export function MeetingSend({
   const tb = useTranslations('MeetingBoard');
   const tc = useTranslations('Composer');
   const serverMode = useServices().mode === 'server';
+  const model = useMeetingModelLabel(mode);
   const { sendKey } = usePreferences();
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
   const [method, setMethod] = useState<'chat' | 'blind' | 'synthesize' | 'verify'>('chat');
@@ -333,17 +345,16 @@ export function MeetingSend({
   };
   return (
     <ComposerSurface.Shell>
-      <div className="pb-1.5">
+      <div className="mx-1 pb-1.5 @sm/composer-surface:mx-5">
         <RecipientChips
           id={recipientsId}
           value={broadcast ? everyone : recipients}
-          people={recipientsOf(view.config, t('secretary'))}
+          people={recipientsOf(view.config, t('secretary'), model)}
           alone={SECRETARY_ID}
           disabled={sending || broadcast}
           {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
           onChange={setRecipients}
           onPointerPress={() => input.current?.focus()}
-          trailing={<MeetingParticipants view={view} projectId={projectId} />}
         />
       </div>
       <MeetingActivity
@@ -486,7 +497,7 @@ export function MeetingSend({
             <Tooltip content={tb('collaborationHint')}>
               <Button
                 variant="ghost"
-                size={compact ? 'icon' : 'default'}
+                size={compact ? 'icon-compact' : 'compact'}
                 active={Boolean(collaboration)}
                 aria-pressed={Boolean(collaboration)}
                 {...(compact ? { 'aria-label': tb('collaborate') } : {})}

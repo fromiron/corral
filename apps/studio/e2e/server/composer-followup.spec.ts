@@ -24,7 +24,7 @@ test.describe('saved requests with a stale instruction draft', () => {
       hold();
       try {
         await corral.open('/');
-        await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+        await newConversation(page);
         const box = requestBox(page);
         await box.fill('Original request');
         await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -172,7 +172,7 @@ test.describe('queued request destination', () => {
         reached = Promise.withResolvers<void>();
         try {
           await corral.open('/');
-          await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+          await newConversation(page);
           const box = requestBox(page);
           await box.fill('Prepare release notes');
           await box.press('Enter');

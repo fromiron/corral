@@ -18,9 +18,11 @@ import {
 import { Link } from '@tanstack/react-router';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
-import { useProjectsVersion } from '../../projects.ts';
+import { useCurrentProject, useProjectsVersion } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
+import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useReading } from '../../workbench/reading.ts';
+import { useWorkspaceVersion } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
 import { GitHubDetail } from './GitHubDetail.tsx';
 import { ViewControls } from './ViewControls.tsx';
@@ -174,6 +176,8 @@ function Results({
   const { automation } = useServices();
   const [selection, select] = useState<Selection | null>(null);
   const sources = data.repositories;
+  const navigation = useSettingsNavigation();
+  const project = useCurrentProject();
   const [more, setMore] = useState('');
   const [failure, setFailure] = useState<'viewerChanged' | 'read_failed' | null>(null);
   const query = useDeferredValue(filters);
@@ -215,8 +219,12 @@ function Results({
       <EmptyState
         title={t('noRepositories')}
         action={
-          <Button size="compact" variant="tertiary" render={<Link to="/projects" />}>
-            {t('projects')}
+          <Button
+            size="compact"
+            variant="tertiary"
+            render={<Link {...navigation.link('workspace', project)} />}
+          >
+            {t('connect')}
           </Button>
         }
       />
@@ -323,6 +331,13 @@ function WorkList({ kind }: { kind: Kind }) {
   const [pages, setPages] = useState<{ first: GitHubWorkList; combined: GitHubWorkList }>();
   const data = pages && pages.first === entries.value ? pages.combined : entries.value;
   const sources = data?.repositories;
+  const unlinked = sources?.length === 0;
+  const workspace = useWorkspaceVersion();
+  const [seen, setSeen] = useState(workspace);
+  if (seen !== workspace) {
+    setSeen(workspace);
+    if (unlinked) refresh((r) => r + 1);
+  }
   const rows = useMemo(
     () => sources?.flatMap((source) => source.items.map((item) => ({ item, source }))) ?? [],
     [sources],
@@ -332,7 +347,7 @@ function WorkList({ kind }: { kind: Kind }) {
       <Page
         title={shell(kind)}
         toolbar={
-          services.mode === 'server' ? (
+          services.mode === 'server' && !unlinked ? (
             <ViewControls
               kind={kind}
               storageKey={`corral:github-views:${services.workspaceId ?? 'local'}:${kind}`}

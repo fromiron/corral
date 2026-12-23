@@ -3,6 +3,7 @@ import type { RunProjection, RunSnapshot } from '@corral/core';
 import {
   executionViewPresence,
   observedAgentModels,
+  type Presence,
   type RunTrace,
   type TraceCall,
   useAgentName,
@@ -20,6 +21,7 @@ import {
 import { ChevronRight, CircleAlert } from '@corral/react/icons';
 import { type CSSProperties, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { PresenceMark } from './PresenceMark.tsx';
 import {
   consultationsByCaller,
   type PreviewQuestion,
@@ -39,6 +41,7 @@ export function TraceStepLedger({
   selectedCall,
   onSelectExecution,
   onSelectCall,
+  shown = null,
 }: {
   trace: RunTrace;
   previewQuestion: PreviewQuestion;
@@ -48,6 +51,7 @@ export function TraceStepLedger({
   selectedCall: TraceCall | null;
   onSelectExecution: (id: string) => void;
   onSelectCall: ((call: TraceCall) => void) | undefined;
+  shown?: Presence | null;
 }) {
   const t = useTranslations('RunSummary');
   const verdict = useTranslations('RunVerdict');
@@ -70,6 +74,11 @@ export function TraceStepLedger({
   const horizon = Math.max(trace.endMs, following ? now - trace.originMs : 0);
   const consultations = consultationsByCaller(trace.steps, projection);
   const work = trace.steps.filter((step) => step.purpose !== 'advisor');
+  const sole = shown && work.length === 1;
+  const runMs = projection.startedAt
+    ? (projection.endedAt ? Date.parse(projection.endedAt) - trace.originMs : horizon) -
+      (Date.parse(projection.startedAt) - trace.originMs)
+    : null;
   const waitName = {
     waiting_children: 'waitChildren',
     waiting_message: 'waitMessage',
@@ -105,7 +114,12 @@ export function TraceStepLedger({
           const models = observedAgentModels(projection, [step.executionId], modelName).map(
             (model) => model.name,
           );
-          const elapsed = span((step.finished ? step.endMs : horizon) - step.startMs);
+          const presence = execution ? executionViewPresence(execution, projection) : null;
+          const stepMs = (step.finished ? step.endMs : horizon) - step.startMs;
+          const elapsed =
+            sole && runMs !== null && Math.abs(runMs - stepMs) < 1000 ? null : span(stepMs);
+          const repeated =
+            sole && presence?.kind === shown.kind && presence.detailKey === shown.detailKey;
           const chosen = selectedExecution === step.executionId;
           const open =
             expanded[step.executionId] ??
@@ -151,9 +165,11 @@ export function TraceStepLedger({
                     </span>
                   </span>
                   <span className="ml-auto grid min-w-0 justify-items-end gap-0.5 text-caption text-muted-foreground">
-                    {execution ? (
+                    {presence && repeated ? (
+                      <PresenceMark presence={presence} />
+                    ) : presence ? (
                       <PresenceLabel
-                        presence={executionViewPresence(execution, projection)}
+                        presence={presence}
                         {...(past ? {} : { target: `execution:${step.executionId}` as const })}
                       />
                     ) : step.status === 'waiting_children' ? (

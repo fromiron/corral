@@ -9,6 +9,7 @@ import type {
   SkillKey,
   SkillUpdatePreview,
 } from '@corral/contracts';
+import { modelProfileLabel } from '@corral/core';
 
 import {
   Button,
@@ -412,7 +413,7 @@ export function SkillQualityPanel({
                       .filter((profile) => mode === 'mock' || profile.available)
                       .map((profile) => ({
                         ...profile,
-                        label: `${profile.providerName} · ${profile.modelName ?? profile.modelId}`,
+                        label: modelProfileLabel(profile),
                       })),
                     {
                       profiles: tc('modelPicker.profiles'),

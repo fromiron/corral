@@ -191,6 +191,13 @@ const reads = () =>
   fixture.services.workspaces as Record<'gitStatus' | 'parentMerge', ReturnType<typeof vi.fn>>;
 const retries = (container: HTMLElement) =>
   [...container.querySelectorAll('button')].filter((item) => item.textContent === 'Files.retry');
+const branchInMenu = async (container: HTMLElement) => {
+  const more = container.querySelector<HTMLButtonElement>('button[aria-label="Review.more"]');
+  await act(async () => more?.click());
+  const said = document.querySelector('[role="menu"]')?.textContent;
+  await act(async () => more?.click());
+  return said;
+};
 const merging = (container: HTMLElement) =>
   [...container.querySelectorAll('a, button')].some(
     (item) => item.textContent === 'Git.mergeIntoParent',
@@ -198,14 +205,14 @@ const merging = (container: HTMLElement) =>
 
 it('says a failed Git state read with Try again instead of dropping the branch read before', async () => {
   const view = await render(sub, { ...ready, commits: 2 });
-  expect(view.container.textContent).toContain('corral/x-abc123');
+  expect(await branchInMenu(view.container)).toContain('corral/x-abc123');
   reads().gitStatus.mockRejectedValue(new Error('git offline'));
   await readAgain();
   const alerts = view.container.querySelectorAll('[role="alert"]');
   expect(alerts).toHaveLength(1);
   expect(alerts[0]?.textContent).toContain('Files.gitReadFailed');
   expect(retries(view.container)).toHaveLength(1);
-  expect(view.container.textContent).toContain('corral/x-abc123');
+  expect(await branchInMenu(view.container)).toContain('corral/x-abc123');
   expect(merging(view.container)).toBe(true);
 });
 
@@ -244,7 +251,7 @@ it('says both failed reads in one place with one Try again that reads both again
   expect(parentMerge.mock.calls.length).toBe(before.merge + 1);
   expect(view.container.querySelectorAll('[role="alert"]')).toHaveLength(0);
   expect(retries(view.container)).toHaveLength(0);
-  expect(view.container.textContent).toContain('corral/x-abc123');
+  expect(await branchInMenu(view.container)).toContain('corral/x-abc123');
 });
 
 it('tells every view to read again from Try again, since the Git view keeps its own read', async () => {

@@ -158,7 +158,7 @@ export function RunResult({
     !bundle.proposals.length &&
     !Object.values(resultSummary(bundle).review).some(Boolean);
   return (
-    <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
+    <div data-testid="run-result" className="flex min-w-0 flex-col pb-2 text-caption">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <button
           type="button"
@@ -200,7 +200,11 @@ export function RunResult({
           </Button>
         ) : null}
         {bundle.verdict?.nextAction === 'review_changes' ? (
-          <Button variant="ghost" onClick={() => onOpenChanges({ scope: 'run', runId })}>
+          <Button
+            variant="secondary"
+            size="compact"
+            onClick={() => onOpenChanges({ scope: 'run', runId })}
+          >
             {verdictLabel('review')}
           </Button>
         ) : !quietInterruption && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
@@ -208,28 +212,21 @@ export function RunResult({
             {traceLabel('inspectFailure')}
           </Button>
         ) : null}
-        {guideFiles !== null ? (
-          <Button
-            size="compact"
-            variant="ghost"
-            data-testid="run-result-brief"
-            onClick={() => onOpenBrief('guide')}
-          >
-            <PanelRight aria-hidden />
-            {t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', { count: guideFiles })}
-          </Button>
-        ) : null}
         {open ? (
           <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-            {briefed && guideFiles === null ? (
+            {briefed ? (
               <button
                 type="button"
                 data-testid="run-result-brief"
-                onClick={() => onOpenBrief()}
+                onClick={() => (guideFiles === null ? onOpenBrief() : onOpenBrief('guide'))}
                 className={lineAction}
               >
                 <PanelRight aria-hidden size={12} />
-                {t('openBrief')}
+                {guideFiles === null
+                  ? t('openBrief')
+                  : t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', {
+                      count: guideFiles,
+                    })}
               </button>
             ) : null}
             {onInspect && verdict?.nextAction !== 'inspect_failure' ? (
@@ -317,13 +314,13 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
-  if (summary.files && (!bundle.verdict || (summary.files.counted && summary.files.count > 0)))
+  if (summary.files && !bundle.verdict)
     parts.push({
       key: 'files',
       node: (
         <>
           <FileDiff aria-hidden size={12} className="shrink-0" />
-          {!bundle.verdict && tw('changeCount', { count: summary.files.count })}
+          {tw('changeCount', { count: summary.files.count })}
           {summary.files.counted && summary.files.count ? (
             <span className="tabular-nums">
               +{summary.files.additions} −{summary.files.deletions}
@@ -333,6 +330,7 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
       ),
     });
   else if (
+    !summary.files &&
     bundle.changes.kind === 'unavailable' &&
     bundle.changes.reason !== 'no_workspace' &&
     bundle.changes.reason !== 'no_command'

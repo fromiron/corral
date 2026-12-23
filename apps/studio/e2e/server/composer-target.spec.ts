@@ -53,7 +53,7 @@ test('file and line references remain independent and Escape clears only an empt
     await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
     await expect(folder).toContainText('no uncommitted changes');
     await closeSettings(page);
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     const box = requestBox(page);
     await box.fill('@README');
     await page
@@ -153,7 +153,7 @@ test.describe('command selection', () => {
     corral,
   }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     const box = requestBox(page);
     const changes: boolean[] = [];
     page.on('request', (request) => {
@@ -246,7 +246,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('Keep this request active.');
       await box.press('Enter');
@@ -287,7 +287,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('First request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -346,7 +346,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('First request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -403,7 +403,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('First request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -471,7 +471,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('Initial local request');
       await box.press('Enter');
@@ -519,7 +519,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('Initial local request');
       await box.press('Enter');

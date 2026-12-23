@@ -29,6 +29,7 @@ import {
   AccordionTrigger,
   ArtifactViewer,
   Button,
+  cn,
   EmptyView,
   ExecutionTranscript,
   FailureNotice,
@@ -177,7 +178,7 @@ export function RunDetail({
   sessionId?: string | null;
   /** The request that started the run, when the caller knows it: the run's title. */
   request?: string | null;
-  /** A line the caller puts above the header's own (a session's run going elsewhere). */
+  /** What the caller puts at the end of the title's line (a session's other requests). */
   lead?: ReactNode;
   runId: string;
   search: RunDetailSearch;
@@ -237,6 +238,7 @@ export function RunDetail({
   if (activeRunId !== runId || !snapshot) {
     return (
       <main className="flex flex-col items-start gap-3 p-6">
+        {error || missing ? lead : null}
         <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('heading', { runId })}
         </h2>
@@ -978,6 +980,7 @@ function RunWorkspace({
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
+                        stateShown={!operable && search.atSeq === undefined}
                         previewQuestion={previewQuestion}
                         bundle={resultBundle}
                         handoff={
@@ -1469,7 +1472,7 @@ function RunHeader({
   session: RunSessionStore;
   snapshot: RunSnapshot;
   request: string | null;
-  /** One line above the header's own, from the caller. */
+  /** What the caller puts at the end of the title's line. */
   lead?: ReactNode;
   /**
    * Beside an operable conversation: the head keeps only what the conversation does not say
@@ -1579,14 +1582,21 @@ function RunHeader({
       aria-label={t('summary')}
       className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
     >
-      {lead}
       <div className="flex min-h-9 min-w-0 items-center gap-x-3 gap-y-1 @max-[44rem]/run-head:flex-wrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @max-[44rem]/run-head:basis-full">
+        <div
+          className={cn(
+            'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1',
+            lead ? '@max-[44rem]/run-head:contents' : '@max-[44rem]/run-head:basis-full',
+          )}
+        >
           <h2
             title={title}
             tabIndex={-1}
             data-run-title
-            className="line-clamp-2 min-w-[16ch] shrink whitespace-pre-line text-subtitle outline-none [overflow-wrap:anywhere]"
+            className={cn(
+              'line-clamp-2 min-w-[16ch] shrink whitespace-pre-line text-subtitle outline-none [overflow-wrap:anywhere]',
+              lead && '@max-[44rem]/run-head:basis-full',
+            )}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {title}
@@ -1607,6 +1617,7 @@ function RunHeader({
         </div>
         {recoveryLine}
         {failure}
+        {lead ? <div className="ml-auto min-w-0 max-w-full shrink-0">{lead}</div> : null}
       </div>
     </section>
   );
@@ -1818,11 +1829,13 @@ function RunElapsed({
   lead?: ReactNode;
 }) {
   const t = useTranslations('RunPage');
+  const span = useSpanText();
   const now = useNow(1000, live && startedAt !== null);
   if (!startedAt) return null;
   const end = endedAt ? Date.parse(endedAt) : live ? now : null;
   if (end === null) return null;
-  const clock = formatClock(end - Date.parse(startedAt));
+  const elapsed = end - Date.parse(startedAt);
+  const clock = endedAt ? span(elapsed) : formatClock(elapsed);
   return (
     <>
       {lead}

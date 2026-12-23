@@ -60,6 +60,8 @@ export function RunApply({
   unread = false,
   listed,
   className,
+  quiet = false,
+  silent = false,
 }: {
   sessionId: string;
   runId: string | undefined;
@@ -69,6 +71,8 @@ export function RunApply({
   unread?: boolean;
   listed?: readonly string[] | undefined;
   className?: string;
+  quiet?: boolean;
+  silent?: boolean;
 }) {
   const t = useTranslations('RunResult');
   const tf = useTranslations('Files');
@@ -180,7 +184,8 @@ export function RunApply({
       {unconfirmed || applying || settling ? null : value && view ? (
         <Plan
           view={view}
-          bare={rows.length === 0}
+          bare={rows.length === 0 && !silent}
+          quiet={quiet}
           disabled={busy || plan.state !== 'ready'}
           held={held}
           runNumber={runNumber}
@@ -212,7 +217,10 @@ export function WorktreeApply({
   held,
   changed,
   runNumber,
+  ...tone
 }: {
+  quiet?: boolean;
+  silent?: boolean;
   sessionId: string;
   held: boolean;
   changed: string | number;
@@ -231,6 +239,7 @@ export function WorktreeApply({
           .reverse()}
         held={held}
         runNumber={runNumber}
+        {...tone}
       />
     </div>
   );
@@ -242,7 +251,10 @@ export function LatestRunApply({
   held,
   changed,
   runNumber,
+  ...tone
 }: {
+  quiet?: boolean;
+  silent?: boolean;
   sessionId: string;
   runId: string;
   held: boolean;
@@ -279,6 +291,7 @@ export function LatestRunApply({
         integrations={[...outside, ...bundle.integrations]}
         held={held}
         runNumber={runNumber}
+        {...tone}
       />
     </div>
   ) : null;
@@ -298,6 +311,7 @@ function useOriginText(runNumber: RunNumber | undefined) {
 function Plan({
   view,
   bare,
+  quiet,
   disabled,
   held,
   runNumber,
@@ -306,6 +320,7 @@ function Plan({
 }: {
   view: PlanView;
   bare: boolean;
+  quiet: boolean;
   disabled: boolean;
   held: boolean;
   runNumber: RunNumber | undefined;
@@ -315,9 +330,10 @@ function Plan({
   const t = useTranslations('RunResult');
   const [ownOpen, setOwnOpen] = useState(false);
   const ownId = useId();
-  const exceptions = [...view.conflicts, ...view.foreign];
+  const plain = [...view.foreign, ...view.own];
   const echoes =
-    !exceptions.length &&
+    !view.conflicts.length &&
+    !view.foreign.length &&
     listed !== undefined &&
     listed.length === view.own.length &&
     view.own.every((file) => listed.includes(file.path));
@@ -330,19 +346,14 @@ function Plan({
   return (
     <>
       <p className="m-0 text-muted-foreground">{t('wholeWorktree')}</p>
-      {exceptions.length ? (
+      {view.conflicts.length ? (
         <ul data-testid="apply-plan" className="m-0 flex list-none flex-col gap-1 p-0">
-          {exceptions.map((file) => (
-            <PlanRow
-              key={file.path}
-              file={file}
-              runNumber={runNumber}
-              marked={view.conflicts.length > 0}
-            />
+          {view.conflicts.map((file) => (
+            <PlanRow key={file.path} file={file} runNumber={runNumber} marked />
           ))}
         </ul>
       ) : null}
-      {view.own.length && !echoes ? (
+      {plain.length && !echoes ? (
         <div className="flex min-w-0 flex-col">
           <button
             type="button"
@@ -354,7 +365,9 @@ function Plan({
               focusRing,
             )}
           >
-            {t('own', { count: view.own.length })}
+            {view.foreign.length
+              ? t('included', { foreign: view.foreign.length })
+              : t('own', { count: plain.length })}
             <DisclosureChevron open={ownOpen} size={12} className="shrink-0 text-current" />
           </button>
           <ul
@@ -363,7 +376,7 @@ function Plan({
             data-testid="apply-own"
             className="m-0 flex list-none flex-col gap-1 p-0 pt-1"
           >
-            {view.own.map((file) => (
+            {plain.map((file) => (
               <PlanRow
                 key={file.path}
                 file={file}
@@ -380,7 +393,7 @@ function Plan({
       {view.applying ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pt-1">
           <Button
-            variant="primary"
+            variant={quiet ? 'secondary' : 'primary'}
             type="button"
             data-testid="apply-original"
             disabled={disabled || held}

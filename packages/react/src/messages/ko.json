@@ -229,7 +229,7 @@
     "loading": "GitHub에서 읽는 중…",
     "demo": "GitHub 작업은 로컬 서버에 연결해 사용할 수 있습니다.",
     "noRepositories": "GitHub 저장소가 연결된 프로젝트가 없습니다.",
-    "projects": "모든 프로젝트",
+    "connect": "저장소 연결",
     "noMatches": "조건에 맞는 항목이 없습니다.",
     "noIssues": "열린 이슈가 없습니다.",
     "noPulls": "열린 풀 리퀘스트가 없습니다.",
@@ -338,7 +338,6 @@
   },
   "FirstRequest": {
     "label": "첫 요청",
-    "heading": "어떤 작업을 원하세요?",
     "placeholder": "이 프로젝트에서 할 일을 적어 주세요.",
     "open": "대화에서 열기",
     "openHint": "작성창을 열어 파일을 첨부하거나 요청을 다듬으세요.",
@@ -2164,6 +2163,7 @@
     "unconfirmed": "반영 결과를 확인하지 못했습니다.",
     "checkAgain": "다시 확인",
     "own": "이 실행이 바꾼 파일 {count, number}개",
+    "included": "파일 목록 · 다른 출처 {foreign, number}개",
     "same": "원본에 이미 같은 파일 {count, number}개",
     "action": {
       "write": "쓸 예정",
@@ -2295,6 +2295,23 @@
     "unsupported": "여기서는 알림을 사용할 수 없습니다. 소리만 선택할 수 있습니다.",
     "succeeded": "실행 완료",
     "failed": "실행 실패"
+  },
+  "Outline": {
+    "title": "대화 목차",
+    "range": "질문 {from}–{to}",
+    "attachment": "첨부한 파일",
+    "back": "읽던 곳으로",
+    "filter": "종류",
+    "board": "화이트보드",
+    "handoffsFailed": "작업 인계를 불러오지 못했습니다",
+    "retry": "다시 시도",
+    "kind": {
+      "all": "전체",
+      "question": "질문",
+      "dissent": "이견",
+      "decision": "결정",
+      "handoff": "작업 인계"
+    }
   },
   "Desktop": {
     "quitHold": "종료하려면 <key>{shortcut}</key>를 누르고 있거나 두 번 누르세요",
@@ -6400,6 +6417,25 @@
     "commands": "명령 {count, number}개 실행",
     "requests": "모델 요청 {count, number}건",
     "request": "모델 요청 {no}",
+    "now": {
+      "thinking": "생각하는 중",
+      "read": "{target} 읽는 중",
+      "edit": "{target} 편집하는 중",
+      "delete": "{target} 삭제하는 중",
+      "move": "{target} 옮기는 중",
+      "list": "{target} 목록 보는 중",
+      "search": "{target} 찾는 중",
+      "command": "{target} 실행하는 중"
+    },
+    "nowTarget": {
+      "read": "파일",
+      "edit": "파일",
+      "delete": "파일",
+      "move": "파일",
+      "list": "폴더",
+      "search": "내용",
+      "command": "명령"
+    },
     "requestPreparing": "응답 준비 중",
     "requestGenerating": "응답 생성 중",
     "requestFinished": "응답 완료",

@@ -11,10 +11,11 @@ import { Ellipsis, MessagesSquare, Presentation } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { useRegisterCommands } from '../../commandRegistry.ts';
+import { useRegisterCommands, useRegisteredCommands } from '../../commandRegistry.ts';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useChatDensityRow } from '../../workbench/ChatView.tsx';
+import { OUTLINE_COMMAND } from '../../workbench/ConversationOutline.tsx';
 import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { useSessionArchive } from '../../workbench/sessionArchive.ts';
@@ -25,11 +26,13 @@ export function MeetingActions({
   activeRoundId,
   board,
   onView,
+  onParticipants,
 }: {
   session: WorkSession;
   activeRoundId: string | null;
   board: boolean;
   onView(view: 'chat' | 'board'): void;
+  onParticipants(): void;
 }) {
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
@@ -38,6 +41,7 @@ export function MeetingActions({
   const td = useTranslations('Desktop');
   const chatDensityRow = useChatDensityRow();
   const command = useTranslations('Commands');
+  const outline = useRegisteredCommands().find((command) => command.id === OUTLINE_COMMAND);
   const [busy, setBusy] = useState(false);
   const [localError, setError] = useState('');
   const { archiving, setArchived, refusedSessionId } = useSessionArchive(
@@ -78,6 +82,12 @@ export function MeetingActions({
   };
   const group = command('groups.session');
   useRegisterCommands('session', [
+    {
+      id: 'session:participants',
+      title: tm('participants'),
+      group,
+      run: onParticipants,
+    },
     {
       id: 'session:rename',
       title: command('rename'),
@@ -159,6 +169,8 @@ export function MeetingActions({
         </MenuTrigger>
         <MenuPopup align="end" className="min-w-52">
           {chatDensityRow()}
+          {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
+          <MenuItem onClick={onParticipants}>{tm('participants')}</MenuItem>
           <MenuSeparator />
           <MenuItem disabled={busy} onClick={() => setRenaming(session)}>
             {td('rename')}

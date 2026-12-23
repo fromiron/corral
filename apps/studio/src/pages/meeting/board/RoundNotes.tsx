@@ -217,6 +217,7 @@ function DecisionCard({
     <section
       ref={land}
       data-decision-point={point.id}
+      data-chat-part={point.id}
       data-decision-state={state}
       aria-label={point.question}
       tabIndex={-1}
@@ -390,6 +391,7 @@ function RaisedLine({
   return (
     <div
       data-raised-note={card.cardId}
+      data-chat-part={card.cardId}
       tabIndex={-1}
       className={cn('group/note flex min-w-0 items-start gap-2 rounded-lg', focusRing)}
     >

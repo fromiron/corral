@@ -139,7 +139,7 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
     await expect(
       page
         .getByRole('navigation', { name: 'Review changes', exact: true })
-        .getByRole('button', { name: '301 files', exact: true }),
+        .getByRole('button', { name: / 301 files$/ }),
     ).toBeVisible({ timeout: 60_000 });
     const files = await showReviewFiles(page);
     const big = files.getByRole('button', { name: /big\.txt/ });

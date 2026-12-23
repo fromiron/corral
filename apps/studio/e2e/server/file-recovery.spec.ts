@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunIntegrationReceipt, WholeCopyPlan } from '@corral/contracts';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { expect, test } from './harness.ts';
@@ -119,7 +119,14 @@ for (const locale of ['en', 'ko'] as const) {
       const historyPlan = await historical;
       const chat = page.getByTestId('chat-timeline').getByTestId('run-apply').first();
       await expect(chat).toContainText(m.RunResult.wholeWorktree);
-      await expect(chat.getByTestId('apply-plan')).toContainText('b.txt');
+      // Nothing conflicts, so the files to write stay folded in one line until opened.
+      const openPlan = async (area: Locator) => {
+        await area
+          .locator('button[aria-expanded="false"]:has(+ [data-testid="apply-own"])')
+          .click();
+        return area.getByTestId('apply-own');
+      };
+      await expect(await openPlan(chat)).toContainText('b.txt');
       for (const width of [1440, 1080, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(chat.getByTestId('apply-original')).toBeVisible();
@@ -163,7 +170,7 @@ for (const locale of ['en', 'ko'] as const) {
         .getByRole('complementary', { name: m.Review.decisionArea })
         .getByTestId('run-apply');
       await expect(applying).toContainText(m.RunResult.wholeWorktree);
-      const plan = applying.getByTestId('apply-plan');
+      const plan = await openPlan(applying);
       await expect(plan).toContainText('a.txt');
       await expect(plan).toContainText('b.txt');
       await expect(plan).toContainText(m.RunResult.origin.person);
@@ -172,6 +179,7 @@ for (const locale of ['en', 'ko'] as const) {
         const [visiblePlan] = await Promise.all([readPlan(latestRun), openReview()]);
         expect(visiblePlan).toEqual(currentPlan);
         await expect(applying.getByTestId('apply-original')).toBeVisible();
+        await openPlan(applying);
         await expect(plan).toContainText('b.txt');
         await page.screenshot({
           path: test.info().outputPath(`direct-review-${locale}-${width}.png`),

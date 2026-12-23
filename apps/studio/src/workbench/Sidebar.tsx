@@ -496,16 +496,15 @@ const SessionRow = memo(function SessionRow({
           </span>
           <span
             data-session-line="state"
-            className={cn(
-              size.type.caption,
-              'truncate text-muted-foreground',
-              origin && 'flex items-center',
-            )}
+            className={cn(size.type.caption, 'relative flex text-muted-foreground')}
           >
-            {/* The state is the kit mark and its name, never words: the
-                                    body says it (docs/specs/features/presence.md). The slot
-                                    stays without a mark, so the time never moves. */}
-            <span className="mr-1.5 inline-flex align-middle">
+            {/* The state is the kit mark and its name, never words: the body says it
+                (docs/specs/features/presence.md). It hangs under the row's icon, so the
+                time starts on the title's line and never moves. */}
+            <span
+              className="absolute inset-y-0 right-full mr-2 flex items-center justify-center"
+              style={{ width: size.icon }}
+            >
               {unreadDot ? (
                 <span
                   className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
@@ -517,16 +516,20 @@ const SessionRow = memo(function SessionRow({
                 <PresenceMark presence={presence} />
               )}
             </span>
-            {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-            {draft ? (
-              <span className="shrink-0 whitespace-pre text-foreground">{ts('localDraft')} · </span>
-            ) : null}
-            {origin ? (
-              <span className="min-w-0 truncate" title={origin}>
-                {origin}
-              </span>
-            ) : null}
-            {origin ? <span className="shrink-0 whitespace-pre">{` · ${age}`}</span> : age}
+            <span className={cn('min-w-0 truncate', origin && 'flex items-center')}>
+              {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
+              {draft ? (
+                <span className="shrink-0 whitespace-pre text-foreground">
+                  {ts('localDraft')} ·{' '}
+                </span>
+              ) : null}
+              {origin ? (
+                <span className="min-w-0 truncate" title={origin}>
+                  {origin}
+                </span>
+              ) : null}
+              {origin ? <span className="shrink-0 whitespace-pre">{` · ${age}`}</span> : age}
+            </span>
           </span>
           {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
           {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}

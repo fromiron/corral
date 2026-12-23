@@ -2,6 +2,7 @@ import type { HarnessApi } from '@corral/client';
 import type { HarnessEntryView } from '@corral/contracts';
 import { BUILTIN_SKILLS } from '@corral/core';
 import {
+  Badge,
   Button,
   CardTitle,
   EmptyState,
@@ -33,6 +34,13 @@ type Editor = { importing?: boolean; entry?: HarnessEntryView };
 
 /** The bundled pack each bundled version is, by its hash (docs/specs/features/builtin-skills.md). */
 const BUNDLED_PACKS = new Map(BUILTIN_SKILLS.map((skill) => [skill.resourceHash, skill.pack]));
+
+const STATE_COLOR = {
+  archived: 'gray',
+  skillDisabled: 'gray',
+  needsTrust: 'amber',
+  newVersion: 'blue',
+} as const;
 
 type UsageData<T> = { state: 'loading' | 'failed' } | { state: 'ready'; value: T };
 
@@ -307,9 +315,8 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
           <Table aria-label={t('skills')} className="table-fixed">
             <TableHeader>
               <TableRow className={chosen === 0 ? ABOVE_CHOSEN_TABLE_ROW : undefined}>
-                <TableHead>{l('resources.name')}</TableHead>
+                <TableHead className="w-1/3">{l('resources.name')}</TableHead>
                 <TableHead>{t('whenToUse')}</TableHead>
-                <TableHead className="w-1/4">{l('resources.status')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -341,24 +348,30 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
                     }
                   >
                     <TableCell>
-                      <button
-                        className="block w-full break-words text-left text-foreground after:absolute after:inset-0 after:content-['']"
-                        type="button"
-                        aria-pressed={chosen === i}
-                        onClick={() => choose(entry)}
-                      >
-                        {entry.name}
-                        {(names.get(entry.name) ?? 0) > 1 ? (
-                          <small className="block text-caption text-muted-foreground">
-                            {entry.resource.name} · {source}
-                          </small>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <button
+                          className="block min-w-0 break-words text-left text-foreground after:absolute after:inset-0 after:content-['']"
+                          type="button"
+                          aria-pressed={chosen === i}
+                          onClick={() => choose(entry)}
+                        >
+                          {entry.name}
+                          {(names.get(entry.name) ?? 0) > 1 ? (
+                            <small className="block text-caption text-muted-foreground">
+                              {entry.resource.name} · {source}
+                            </small>
+                          ) : null}
+                        </button>
+                        {state ? (
+                          <Badge variant="dot" size="compact" color={STATE_COLOR[state]}>
+                            {t(state)}
+                          </Badge>
                         ) : null}
-                      </button>
+                      </div>
                     </TableCell>
                     <TableCell className="break-words">
                       <span className="line-clamp-2">{entry.description}</span>
-                    </TableCell>
-                    <TableCell className="break-words">{state ? t(state) : null}</TableCell>
+                    </TableCell>{' '}
                   </TableRow>
                 );
               })}

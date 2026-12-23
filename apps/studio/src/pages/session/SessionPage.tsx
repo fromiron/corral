@@ -951,7 +951,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           ? document.querySelector<HTMLElement>('[data-session-details-trigger]')
           : source;
       const back =
-        own?.isConnected && !side.current?.contains(own)
+        own?.isConnected && !own.closest('[role="dialog"]') && !side.current?.contains(own)
           ? own
           : document.querySelector<HTMLElement>('[data-session-panel-toggle]');
       back?.focus();

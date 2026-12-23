@@ -279,7 +279,7 @@ export function NewMeetingDialog({
         if (!next && !saving) onClose();
       }}
     >
-      <DialogContent size="lg" position="top" className="origin-top overflow-hidden">
+      <DialogContent size="lg" position="top" className="max-w-160 origin-top overflow-hidden">
         <form
           id={formId}
           className="grid max-h-[calc(88dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
@@ -383,7 +383,7 @@ export function NewMeetingDialog({
                             </span>
                           ) : null}
                         </div>
-                        <div className="col-start-2 row-start-2 min-w-0 @sm:col-start-3 @sm:row-start-1">
+                        <div className="col-span-2 col-start-2 row-start-2 min-w-0 @sm:col-span-1 @sm:col-start-3 @sm:row-start-1">
                           {field(t('participantModel', { number }), item.choice, (choice) =>
                             write(item.key, { choice }),
                           )}
@@ -408,7 +408,7 @@ export function NewMeetingDialog({
                         ) : null}
                       </div>
                       <Collapse id={details} open={item.open}>
-                        <div className="grid gap-2 px-9 pt-2 pb-1.5 @sm:grid-cols-[minmax(0,1fr)_7.5rem]">
+                        <div className="grid gap-2 ps-9 pt-2 pb-1.5 @sm:pe-9 @sm:grid-cols-[minmax(0,1fr)_7.5rem]">
                           <label className="flex min-w-0 flex-col gap-1">
                             <span aria-hidden className={FIELD_LABEL}>
                               {t('aliasesLabel')}

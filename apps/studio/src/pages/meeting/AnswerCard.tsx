@@ -21,6 +21,7 @@ import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { Elapsed } from '../../workbench/Elapsed.tsx';
 import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
 import { answerLabel } from '../../workbench/meetingActivity.ts';
 import { preferences } from '../../workbench/preferences.ts';
@@ -142,6 +143,7 @@ export function AnswerCard({
     <article
       aria-label={name}
       data-meeting-answer={anchor}
+      data-chat-part={anchor}
       tabIndex={anchor ? -1 : undefined}
       className={cn(
         'turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere outline-none',
@@ -173,6 +175,7 @@ export function AnswerCard({
                   className={failed ? 'text-danger' : undefined}
                 />
               ) : null}
+              {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
               {reading}
               {detailed && answer.runId ? (
                 <Link

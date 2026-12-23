@@ -37,10 +37,33 @@ vi.mock('../../workbench/MeetingEvidence.tsx', () => ({
 vi.mock('../../workbench/ChatView.tsx', () => ({
   useChatDensityRow: () => () => null,
   placeChatRow: (_sessionId: string, rowId: string) => chatRows.placed.push(rowId),
-  ChatView: ({ items, composer, header, children, expandedHeader, sent, tray }: any) => (
+  ChatView: ({
+    items,
+    composer,
+    header,
+    children,
+    expandedHeader,
+    sent,
+    tray,
+    outline,
+    outlineExtra,
+  }: any) => (
     <div data-sent={sent}>
+      {outline?.length ? (
+        <ConversationOutline
+          items={outline}
+          current={null}
+          overflows
+          view={{ current: null }}
+          onJump={(id: string) => {
+            const item = outline.find((one: any) => one.id === id);
+            chatRows.placed.push([item.row, item.part].filter(Boolean).join(' > '));
+          }}
+          {...outlineExtra}
+        />
+      ) : null}
       {header}
-      <section data-testid="chat-timeline" hidden={expandedHeader}>
+      <section data-testid="chat-timeline" tabIndex={-1} hidden={expandedHeader}>
         {children}
         {items.map((item: any) => (
           <div key={item.id} data-chat-item={item.id}>
@@ -72,6 +95,7 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
   ),
 }));
 
+const { ConversationOutline } = await import('../../workbench/ConversationOutline.tsx');
 const { MeetingPage } = await import('./MeetingPage.tsx');
 const { writeComposerDraft } = await import('../../workbench/sessionDraft.ts');
 const { preferences } = await import('../../workbench/preferences.ts');
@@ -414,6 +438,19 @@ it('a participant waiting for its turn has no row in the timeline: the activity 
   expect(f.container.querySelector('article[aria-label="Architect"]')).not.toBeNull();
   expect(f.container.querySelector('[data-activity-bar]')?.textContent).toContain(
     'activity.waiting',
+  );
+});
+
+it('a running answer says how long it has been answering', async () => {
+  const current = view();
+  current.rounds[0]!.active = true;
+  current.rounds[0]!.answers[0] = {
+    ...answer('p1', 'running'),
+    startedAt: new Date(Date.now() - 57_000).toISOString(),
+  };
+  const f = await mount(current);
+  expect(f.container.querySelector('article[aria-label="Architect"] header')?.textContent).toMatch(
+    /status\.running0:5[78]$/,
   );
 });
 
@@ -1770,11 +1807,14 @@ it('a chip chooses whom the message is for and writes nothing into the box', asy
   expect(f.box.value).toBe('Ask now');
   expect(f.chosen()).toBe('Builder');
   expect(f.meetings.send).not.toHaveBeenCalled();
-  // No row of participants stands above the conversation, and none is listed until asked for.
+  // The row holds only the chips; who is in the meeting opens from the meeting's own actions.
+  expect(f.recipients()?.querySelectorAll('button:not([data-recipient]), svg')).toHaveLength(0);
   expect(document.body.querySelector('ul[aria-label="participants"]')).toBeNull();
-  const everyone = must(f.button('participants'), 'the participants button');
-  expect(f.recipients()?.contains(everyone)).toBe(true);
-  await act(async () => everyone.click());
+  const people = must(
+    registeredCommands().find((command) => command.id === 'session:participants'),
+    'the participants command',
+  );
+  await act(async () => void people.run());
   await vi.waitFor(() =>
     expect(
       [...document.body.querySelectorAll('ul[aria-label="participants"] [data-participant]')].map(
@@ -2542,8 +2582,10 @@ it('pairs each participant’s analysis and review across ordering and model reu
       ),
       label,
     );
-    await act(async () => tab.click());
-    await vi.waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    await vi.waitFor(async () => {
+      await act(async () => tab.click());
+      expect(tab.getAttribute('aria-selected')).toBe('true');
+    });
   };
   expect(articles()).toHaveLength(2);
   expect(articles().every((text) => text?.includes('simulationVariantA'))).toBe(true);
@@ -2599,6 +2641,25 @@ it('reads only the finished stage while waiting and stays open when the result a
     expect(document.activeElement?.getAttribute('data-team-result')).toBe('result'),
   );
   expect(chatRows.placed).toContain('result:result');
+});
+
+it('says in the conversation whom a collaboration waits for, without what anyone has written', async () => {
+  const current = collaborationView(false);
+  current.rounds[1]!.answers[1]!.startedAt = new Date(Date.now() - 57_000).toISOString();
+  await mount(current);
+  const rows = () =>
+    [...(timeline()?.querySelectorAll('[data-chat-item]') ?? [])].map((row) =>
+      row.getAttribute('data-chat-item'),
+    );
+  expect(rows()).toEqual(['round_1:message', 'round_1:waiting']);
+  const people = [...(timeline()?.querySelectorAll('[data-waiting-for]') ?? [])];
+  expect(people.map((row) => row.getAttribute('data-waiting-for'))).toEqual(['p1', 'p2']);
+  expect(people[0]?.textContent).toMatch(/Architectstatus\.answered$/);
+  expect(people[1]?.textContent).toMatch(/Builderreviewing0:5[78]$/);
+  expect(timeline()?.textContent).not.toContain('Private until all are done');
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  await mount(collaborationView(true));
+  expect(rows()).toEqual(['round_1:message', 'result:result']);
 });
 
 it('shows one budget notice with the finished analysis, excluding an unstarted review', async () => {
@@ -2734,4 +2795,137 @@ it('while a blind round runs, the bar counts the answers and the live region spe
   expect(bar.textContent).toContain('blindProgress');
   expect(bar.querySelector('[role="status"].sr-only')?.textContent).toBe('blindStarted');
   expect(f.button('summarise')?.hasAttribute('disabled')).toBe(true);
+});
+
+describe('the outline of a meeting', () => {
+  const listed = () => document.querySelector<HTMLElement>('[data-testid="conversation-outline"]');
+  const open = () =>
+    act(async () => {
+      registeredCommands()
+        .find((command) => command.id === 'search:outline')
+        ?.run();
+    });
+  const entries = () =>
+    [...(listed()?.querySelectorAll('[data-outline-item]') ?? [])].map((row) =>
+      row.getAttribute('data-outline-item'),
+    );
+  const choose = async (id: string) => {
+    await open();
+    await act(async () =>
+      listed()
+        ?.querySelector<HTMLElement>(`[data-outline-item="${CSS.escape(id)}"]`)
+        ?.click(),
+    );
+  };
+  const receipt = {
+    commandId: 'handoff_1',
+    sourceSessionId: 'session_1',
+    decisionVersionId: 'v1',
+    targetSessionId: 'work',
+    targetTitle: 'Release work',
+    execution: { choice: { modelProfile: 'model-a' } },
+    state: 'started',
+    detail: null,
+    runId: null,
+    result: null,
+  };
+  const disputed = () => {
+    const base = releaseDay();
+    return releaseDay({
+      board: {
+        ...base.board,
+        cards: [
+          ...(base.board?.cards ?? []),
+          ...boardOf([
+            {
+              cardId: 'd_said',
+              kind: 'dissent',
+              title: 'Too soon',
+              text: 'Friday is too soon',
+              sourceRefs: [{ roundId: 'round_1', participantId: 'p1' }],
+            },
+            { cardId: 'd_board', kind: 'dissent', title: 'Too soon', text: 'Nobody is on call' },
+          ]).cards,
+        ],
+      } as NonNullable<MeetingView['board']>,
+    });
+  };
+  const handoffs = (list: () => Promise<unknown>) => ({ extra: { meetingHandoffs: { list } } });
+
+  it('lists each kind once, narrows to one, and goes to the answer that raised a dissent', async () => {
+    const list = vi.fn(async () => ({ handoffs: [receipt] }));
+    const f = await mount(disputed(), {}, handoffs(list));
+    expect(list).not.toHaveBeenCalled();
+    await open();
+    expect(list).toHaveBeenCalledOnce();
+    expect(entries()).toEqual([
+      'round_1:message',
+      'dissent:d_said',
+      'dissent:d_board',
+      'handoff:session_1:handoff_1',
+    ]);
+    const kind = (name: string) => listed()?.querySelector<HTMLElement>(`[data-kind="${name}"]`);
+    expect(kind('dissent')?.textContent).toBe('kind.dissent2');
+    // An open decision is not a decision made.
+    expect(kind('decision')).toBeNull();
+    await act(async () => kind('dissent')?.click());
+    expect(entries()).toEqual(['dissent:d_said', 'dissent:d_board']);
+    await choose('dissent:d_said');
+    expect(chatRows.placed).toEqual(['round_1:p1']);
+    expect(whiteboard()).toBeNull();
+    expect(f.meetings.send).not.toHaveBeenCalled();
+  });
+
+  it('goes to the very card on the whiteboard and comes back to the place left', async () => {
+    const f = await mount(disputed());
+    expect(stage()?.dataset.rail).toBe('open');
+    await choose('dissent:d_board');
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-board-card')).toBe('d_board'),
+    );
+    expect(whiteboard()?.hidden).toBe(false);
+    expect(registeredCommands().some((command) => command.id === 'search:outline')).toBe(false);
+    await act(async () => f.button('back')?.click());
+    expect(whiteboard()?.hidden).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(timeline()));
+    expect(stage()?.dataset.rail).toBe('open');
+    expect(chatRows.placed).toEqual([]);
+    // Opened by the view switch, the whiteboard has no place to go back to.
+    await act(async () => f.button('views.board')?.click());
+    expect(f.button('back')).toBeUndefined();
+  });
+
+  it('focuses the record of a handoff without opening or starting its work', async () => {
+    const list = vi.fn(async () => ({ handoffs: [receipt] }));
+    await mount(disputed(), {}, handoffs(list));
+    await choose('handoff:session_1:handoff_1');
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-handoff')).toBe('handoff_1'),
+    );
+  });
+
+  it('keeps the other kinds when the handoffs cannot be read, and reads only them again', async () => {
+    const list = vi.fn<() => Promise<unknown>>().mockRejectedValueOnce(new Error('offline'));
+    list.mockResolvedValue({ handoffs: [receipt] });
+    const f = await mount(disputed(), {}, handoffs(list));
+    const views = f.meetings.view.mock.calls.length;
+    await open();
+    expect(entries()).toEqual(['round_1:message', 'dissent:d_said', 'dissent:d_board']);
+    expect(listed()?.textContent).toContain('handoffsFailed');
+    await act(async () => f.button('retry')?.click());
+    expect(entries()).toContain('handoff:session_1:handoff_1');
+    expect(listed()?.textContent).not.toContain('handoffsFailed');
+    expect(f.meetings.view.mock.calls.length).toBe(views);
+  });
+
+  it('gives way to the core decisions, which open the same list', async () => {
+    const f = await mount(disputed());
+    expect(stage()?.dataset.rail).toBe('open');
+    expect(document.querySelector('[data-testid="outline-rail"]')).toBeNull();
+    await act(async () =>
+      document.querySelector<HTMLElement>('[data-anchor-widget] [data-anchor-outline]')?.click(),
+    );
+    expect(entries()).toContain('dissent:d_said');
+    expect(f.meetings.send).not.toHaveBeenCalled();
+  });
 });

@@ -165,10 +165,10 @@ async function mount({
 it('selects review files through the Changes tab that holds the review', async () => {
   {
     const view = await mount();
-    const file = [...view.container.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('README.md'),
+    const file = view.container.querySelector<HTMLButtonElement>(
+      'button[data-review-file="README.md"]',
     );
-    expect(file).toBeDefined();
+    expect(file).not.toBeNull();
     await act(async () => file?.click());
     {
       expect(view.searchChanged).toHaveBeenLastCalledWith({ file: 'README.md' });

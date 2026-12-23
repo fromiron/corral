@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { newConversation } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -369,7 +370,7 @@ test('focused pages keep only the rail, preserve desktop preferences and return 
   const rail = page.getByRole('separator', { name: 'Sidebar width' });
   await rail.press('ArrowRight');
   await expect.poll(() => savedSidebar(page)).toEqual({ open: true, width: 236 });
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const session = new URL(page.url()).pathname;
   const inbox = nav.getByRole('link', { name: 'Needs you', exact: true });

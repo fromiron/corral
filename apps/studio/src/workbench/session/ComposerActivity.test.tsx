@@ -798,7 +798,7 @@ it("says a live run's tool as the work log names it, and its state only off scre
   expect(visibleText(view.panel())).toContain(messages.Turn.tool.read_file);
 });
 
-it('keeps a link and live mark but never repeats Working when the run row is visible', async () => {
+it('leaves the live mark and Working to the run row while it is visible', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
     projection: runProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
@@ -814,11 +814,12 @@ it('keeps a link and live mark but never repeats Working when the run row is vis
   );
   expect(line()).not.toContain(messages.Presence.state.working);
   expect(view.line()?.querySelector('[data-panel-link]')).toBeNull();
+  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe('none');
+  await view.setTimeline(null);
+  expect(line()).toContain(messages.Presence.state.working);
   expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
     'running',
   );
-  await view.setTimeline(null);
-  expect(line()).toContain(messages.Presence.state.working);
 });
 
 it('names a past run in its snapshot only while its own row is out of view', async () => {

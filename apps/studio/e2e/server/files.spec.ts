@@ -78,16 +78,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .getByTestId('chat-timeline')
       .getByRole('region', { name: 'Assistant reply', exact: true });
     await expect(card).toContainText(/^Assistant·Completed·/, { timeout: 20_000 });
-    // The finished run says its result in one closed line; opened, it lists the file, which
-    // opens this run's review.
+    // The finished run says its result, with the lines it added and removed, in one closed line;
+    // opened, it lists the file, which opens this run's review.
     const result = card.getByTestId('run-result-line');
-    const totals = card.getByTestId('run-result').getByText(/^\+[1-9]\d* −0$/);
-    await expect(result).toContainText('1 file changed');
-    await expect(totals).toBeHidden();
+    await expect(result).toContainText(/1 file changed\s*\+[1-9]\d*\s*−0/);
     await expect(result).toHaveAttribute('aria-expanded', 'false');
     await result.click();
     await expect(result).toHaveAttribute('aria-expanded', 'true');
-    await expect(totals).toBeVisible();
     const changedFile = card.getByTestId('run-result-files').getByRole('button', {
       name: /^notes\/main\.md · Added/,
     });
@@ -183,7 +180,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .toBeGreaterThanOrEqual(400);
     const fileList = page
       .getByRole('navigation', { name: 'Review changes', exact: true })
-      .getByRole('button', { name: '1 file', exact: true });
+      .getByRole('button', { name: / 1 file$/ });
     await expect(fileList).toBeVisible();
     await expect(decisionArea).toBeVisible();
     // At 390 there is no room beside the conversation: the panel withdraws, and its toggle shows
@@ -321,10 +318,11 @@ test.describe('single conversation results', () => {
         name: 'AI review guide · All changes (1)',
         exact: true,
       });
+      await expect(result.getByTestId('run-result-line')).toHaveAttribute('aria-expanded', 'false');
+      await expect(brief).toHaveCount(0);
+      await result.getByTestId('run-result-line').click();
       await expect(brief).toBeVisible();
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
-      await expect(result.getByTestId('run-result-line')).toHaveAttribute('aria-expanded', 'false');
-      await result.getByTestId('run-result-line').click();
       const composer = requestBox(page);
       const draft = 'Keep this draft while inspecting the result.';
       await composer.fill(draft);

@@ -238,14 +238,16 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /size="compact"\s+variant="ghost"/,
   },
-  // The recipients row above the composer card: its chips and the participants button at its
-  // end are the composer's chips.
+  // The recipients row above the composer card: its chips are the composer's chips.
   {
     file: 'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     near: /data-recipient=\{recipient\}/,
   },
-  { file: 'apps/studio/src/workbench/MeetingParticipants.tsx', near: /'participants'/ },
-  // The blind round toggle beside it is the same slot control, an icon when narrow.
+  // The collaborate and blind round toggles are the same slot controls, icons when narrow.
+  {
+    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
+    near: /aria-pressed=\{Boolean\(collaboration\)\}/,
+  },
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /aria-pressed=\{blind\}/,
@@ -296,6 +298,11 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet
   // ones, like the actions in a run row's line, never controls the size of the composer's.
   { file: 'apps/studio/src/workbench/session/EntryStatus.tsx', near: /<SizeScope size="compact">/ },
+  // Its icon actions stand in the same line, so an empty line does not push the reply away.
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /<SizeScope size="compact">/,
+  },
   // The annotation note beside a page's element is a small composer: its controls are the kit
   // composer's slot controls, compact (its text keeps the body size).
   { file: 'apps/studio/src/annotate/NoteCard.tsx', near: /<SizeScope size="compact">/ },

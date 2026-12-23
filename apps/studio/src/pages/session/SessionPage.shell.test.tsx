@@ -628,9 +628,8 @@ it('shows a pending command in the conversation only, and removes it on settleme
   expect(receipts(main())).toHaveLength(1);
   expect(buttons(W.pause, runHeader())).toEqual([]);
   expect(buttons(W.cancelRun, runHeader())).toEqual([]);
-  const stops = operableStops();
-  expect(stops).toHaveLength(1);
-  expect(composer()?.contains(stops[0] as HTMLElement)).toBe(true);
+  await until(() => operableStops().length === 1);
+  expect(composer()?.contains(operableStops()[0] as HTMLElement)).toBe(true);
 
   // Applied: nothing is left to confirm.
   await world.releaseReplies();
@@ -3041,6 +3040,30 @@ it('실행 #1 탭을 대화의 행에서 열었다가 닫았다 → 패널 밖�
   await key(document.activeElement as HTMLElement, TOGGLE_KEY);
   await until(() => presentation() === 'closed');
   expect(document.activeElement).toBe(link);
+});
+
+it('닫히는 중인 대화상자의 조작으로 패널을 열었다 → 포커스가 패널 안에 있을 때 패널을 닫으면 포커스는 여닫기 버튼으로 간다', async () => {
+  const { world, runId } = await quietRun();
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  const leaving = document.createElement('div');
+  leaving.setAttribute('role', 'dialog');
+  const choice = leaving.appendChild(document.createElement('button'));
+  document.body.append(leaving);
+  cleanups.push(() => leaving.remove());
+  await act(async () => choice.focus());
+  await act(async () => {
+    void shell.router.navigate({
+      to: '/sessions/$sessionId',
+      params: { sessionId: world.sessionId },
+      search: { panel: 'run', run: runId } as never,
+    });
+  });
+  await settle();
+  await until(() => document.activeElement === tabNamed(W.run));
+
+  await key(document.activeElement as HTMLElement, TOGGLE_KEY);
+  await until(() => presentation() === 'closed');
+  expect(document.activeElement).toBe(toggleButton());
 });
 
 it.each([['빠른 열기로 열었고 그 목록은 닫혀 사라졌다']] as const)(
