@@ -129,7 +129,13 @@ it('a handoff that started closes its form and keeps the way to the conversation
     '/sessions/$sessionId:work',
   );
 });
-async function mount(links = false, savedReceipt = receipt, source = false, onClose?: () => void) {
+async function mount(
+  links = false,
+  savedReceipt = receipt,
+  source = false,
+  onClose?: () => void,
+  meeting?: MeetingView,
+) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
   const api = {
@@ -168,7 +174,10 @@ async function mount(links = false, savedReceipt = receipt, source = false, onCl
     root.render(
       <IntlProvider locale="en">
         {links ? (
-          <MeetingHandoffLinks sessionId={source ? 'meeting' : 'work'} />
+          <MeetingHandoffLinks
+            sessionId={source ? 'meeting' : 'work'}
+            {...(meeting ? { meeting } : {})}
+          />
         ) : (
           <MeetingHandoff
             session={session}
@@ -389,6 +398,42 @@ it('a failed result without an artifact can be explicitly discussed again', asyn
     'h',
     expect.objectContaining({ mode: 'mock', commandId: expect.stringMatching(/^cmd_/) }),
   );
+});
+it('asks the one who raised a criterion, and repeats the same command after a lost reply', async () => {
+  const person = (participantId: string, name: string) => ({ participantId, name, prompt: '' });
+  const f = await mount(
+    true,
+    {
+      ...receipt,
+      state: 'started',
+      runId: 'run1',
+      criteria: ['Keeps the draft'],
+      criteriaItemMap: [
+        {
+          position: 1,
+          itemId: 'i1',
+          sourceRefs: [{ roundId: 'round_1', participantId: 'p2' }],
+        },
+      ],
+      result: { runId: 'run1', phase: 'completed', status: 'succeeded', artifactVersionId: null },
+    },
+    true,
+    undefined,
+    {
+      config: { participants: [person('p1', 'Moa'), person('p2', 'Loop')] },
+      decisions: [],
+    } as unknown as MeetingView,
+  );
+  const asks = () =>
+    [...f.container.querySelectorAll('button')].filter((b) => b.textContent?.includes('askAgain'));
+  expect(asks()).toHaveLength(1);
+  f.api.rediscuss.mockRejectedValueOnce(new Error('connection lost'));
+  await act(async () => asks()[0]?.click());
+  await act(async () => asks()[0]?.click());
+  const calls = f.api.rediscuss.mock.calls as unknown as [string, string, object][];
+  expect(calls).toHaveLength(2);
+  expect(calls[0]?.[2]).toMatchObject({ ask: { participantId: 'p2', question: 'askQuestion' } });
+  expect(calls[1]).toEqual(calls[0]);
 });
 it('reopening an uncertain handoff shows its frozen target instead of new-request defaults', async () => {
   const first = await mount();

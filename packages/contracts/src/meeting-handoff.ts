@@ -54,6 +54,15 @@ export const MeetingHandoffStartRequest = z.strictObject({
 });
 export type MeetingHandoffStartRequest = z.infer<typeof MeetingHandoffStartRequest>;
 
+export const MeetingRediscussRequest = z.strictObject({
+  commandId: Identifier,
+  mode: z.enum(['mock', 'live']),
+  ask: z
+    .strictObject({ participantId: Identifier, question: z.string().trim().min(1).max(1000) })
+    .optional(),
+});
+export type MeetingRediscussRequest = z.infer<typeof MeetingRediscussRequest>;
+
 export const MeetingHandoffRequest = z.strictObject({
   commandId: Identifier,
   decisionVersionId: Identifier,
