@@ -231,6 +231,7 @@ import { registerCanvas } from './interactive-canvas/service.ts';
 import { RunContinuations } from './interrupted-work.ts';
 import { meetingBotFile, registerMeetingBotRoutes } from './meeting-bots.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
+import { installedPets, petSheets, registerMeetingPetRoutes } from './meeting-pets.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
 import { registerModelImportRoutes } from './models/import-routes.ts';
@@ -2786,6 +2787,12 @@ async function createCorralServer(
       meetingBotFile(join(workspace.root, '.corral-state', 'meeting-bots.json')),
       clock,
     ),
+  );
+  const sheets = petSheets(join(workspace.root, '.corral-state', 'meeting-pets'));
+  registerMeetingPetRoutes(
+    app,
+    sheets,
+    installedPets(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'pets'), sheets),
   );
   resources.defer(() => {
     for (const { controller } of handoffStarts.values()) controller.abort();

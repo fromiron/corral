@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import type { MeetingBotsClient } from '@corral/client';
-import type { MeetingBotBook, SaveMeetingBot } from '@corral/contracts';
+import type { MeetingBotsClient, PetsClient } from '@corral/client';
+import type { MeetingBotBook, PetFace, SaveMeetingBot } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -28,7 +28,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function open(book: MeetingBotBook, overrides: Partial<MeetingBotsClient> = {}) {
+async function open(
+  book: MeetingBotBook,
+  overrides: Partial<MeetingBotsClient> = {},
+  pets?: PetsClient,
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -46,7 +50,7 @@ async function open(book: MeetingBotBook, overrides: Partial<MeetingBotsClient> 
     removeTeam: async () => {},
     ...overrides,
   } as MeetingBotsClient;
-  fixture.services = { mode: 'browser', live: false, meetingBots: client };
+  fixture.services = { mode: 'browser', live: false, meetingBots: client, pets };
   const toolbar = document.body.appendChild(document.createElement('div'));
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -140,4 +144,34 @@ it('asks once more before deleting', async () => {
   expect(removed).toEqual([]);
   await press('Delete', dialog() as HTMLElement);
   expect(removed).toEqual(['bot_mina']);
+});
+
+it('gives a new bot the look and name of an imported pet, and offers the installed ones', async () => {
+  const drawn: PetFace = `pet:${'a'.repeat(64)}`;
+  const installed: PetFace = `pet:${'b'.repeat(64)}`;
+  const { toolbar, saved } = await open(
+    { bots: [], teams: [] },
+    {},
+    { save: async () => drawn, installed: async () => [{ name: 'Rocky', face: installed }] },
+  );
+  await press('New bot', toolbar);
+  const within = dialog() as HTMLElement;
+  expect(within.querySelector('input[aria-label="Rocky"]')).toBeTruthy();
+  const input = within.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+  const choose = async (files: File[]) => {
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((done) => setTimeout(done, 20));
+    });
+  };
+  await choose([new File(['{}'], 'pet.json')]);
+  expect(within.querySelector('[role="alert"]')?.textContent).toContain('not a readable Codex pet');
+  await choose([
+    new File(['{"displayName":"Tilly"}'], 'pet.json'),
+    new File(['picture'], 'spritesheet.webp'),
+  ]);
+  expect(within.querySelector('[role="alert"]')).toBeNull();
+  await press('Save', within);
+  expect(saved[0]?.[1].draft).toMatchObject({ name: 'Tilly', face: drawn });
 });

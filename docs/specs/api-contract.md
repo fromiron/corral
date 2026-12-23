@@ -136,6 +136,9 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /meeting-bots | — | 저장한 [회의 봇과 팀](features/meeting-bots.md) `{bots, teams}`. 기본 제공은 싣지 않는다 |
 | PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
 | PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |
+| POST /meeting-pets | `image/webp` 또는 `image/png` spritesheet, 16 MiB까지 | [펫 얼굴](features/meeting-bots.md#codex-펫을-얼굴로)을 저장하고 `{face}`를 돌려준다. 같은 그림은 같은 얼굴이다. 규격이 다르면 400 |
+| GET /meeting-pets/:sheet | — | 저장한 펫 그림. 없으면 404 |
+| GET /codex-pets | — | 이 컴퓨터의 Codex에 설치한 펫 `{pets:[{name, face}]}`. 읽을 수 없는 펫은 뺀다 |
 | POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode,ask?:{participantId,question}}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 결과 본문의 `@이름`은 멘션이 아니다. `ask`가 있으면 [그 참가자에게만 다시 묻는다](features/meeting-whiteboard-plan.md#원래-발언자에게-다시-묻기). 이 인계의 기준이나 반론을 낸 참가자가 아니면 400. 자동 토론 없음 |
 | POST /runs/explain | `{commandId, sessionId, question, modelProfile, mode, startFrom?, aside?}` | 결과 질문 Run(에이전트 하나). 세션의 프로젝트에 기록. 도구 없이 답한다. `aside: true`는 [곁질문](features/transparent-context.md#곁질문-1)이다: `startFrom` 없이 끝난 마지막 실행까지의 차례를 읽고, 실행 목록과 대화가 이어받는 차례에서 빠지며 파일 접근을 잡지 않는다 |
 | POST /sessions/:id/context-pin | `ContextPinRequest` | 같은 프로젝트의 다른 대화나 PR을 한 번 읽어 고정한 텍스트 첨부 `{attachment}`. [고정 참조](features/transparent-context.md#고정-참조) |

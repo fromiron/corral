@@ -1,5 +1,6 @@
-import type { MeetingBotFace } from '@corral/contracts';
+import { type DrawnFace, type MeetingBotFace, type PetFace, petSheetPath } from '@corral/contracts';
 import type { CSSProperties, ReactNode } from 'react';
+import { type PetPose, PetSprite } from './pet-sprite.tsx';
 
 const INK = '#2b2430';
 const CREAM = '#fff6ea';
@@ -22,7 +23,7 @@ const smile = (y: number, color = INK) => (
   />
 );
 
-const FACES: Record<MeetingBotFace, { background: string; drawing: ReactNode }> = {
+const FACES: Record<DrawnFace, { background: string; drawing: ReactNode }> = {
   rabbit: {
     background: '#f6cfa3',
     drawing: (
@@ -257,7 +258,32 @@ const FACES: Record<MeetingBotFace, { background: string; drawing: ReactNode }> 
   },
 };
 
-export function BotFace({ face, size }: { face: MeetingBotFace; size: number }) {
+const PET_FILL = 0.9;
+const TINTS = Object.values(FACES).map(({ background }) => background);
+const tintOf = (face: PetFace) => TINTS[Number.parseInt(face.slice(4, 6), 16) % TINTS.length];
+
+export const isPetFace = (face: MeetingBotFace): face is PetFace => face.startsWith('pet:');
+
+export function BotFace({
+  face,
+  size,
+  pose,
+}: {
+  face: MeetingBotFace;
+  size: number;
+  pose?: PetPose | undefined;
+}) {
+  if (isPetFace(face))
+    return (
+      <span
+        aria-hidden
+        data-bot-face="pet"
+        className="grid shrink-0 place-items-center overflow-hidden rounded-full"
+        style={{ width: size, height: size, backgroundColor: tintOf(face) }}
+      >
+        <PetSprite src={petSheetPath(face)} size={size * PET_FILL} pose={pose} />
+      </span>
+    );
   const { background, drawing } = FACES[face];
   return (
     <svg

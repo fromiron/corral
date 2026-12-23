@@ -29,7 +29,11 @@ export const MEETING_BOT_FACES = [
   'frog',
   'koala',
 ] as const;
-export const MeetingBotFace = z.enum(MEETING_BOT_FACES);
+export const DrawnFace = z.enum(MEETING_BOT_FACES);
+export type DrawnFace = z.infer<typeof DrawnFace>;
+export const PetFace = z.templateLiteral(['pet:', z.string().regex(/^[a-f0-9]{64}$/)]);
+export type PetFace = z.infer<typeof PetFace>;
+export const MeetingBotFace = z.union([DrawnFace, PetFace]);
 export type MeetingBotFace = z.infer<typeof MeetingBotFace>;
 
 export const MeetingParticipant = z.strictObject({

@@ -96,7 +96,7 @@ export {
   type AgentTreeLabels,
   type AgentTreeNode,
 } from './agent/agent-tree.tsx';
-export { BotFace } from './agent/bot-face.tsx';
+export { BotFace, isPetFace } from './agent/bot-face.tsx';
 export { BotFaces, type BotFacesProps } from './agent/bot-faces.tsx';
 export {
   ConnectedMark,
@@ -149,6 +149,7 @@ export {
   type ModelPickerReasoning,
   type ModelPickerSearch,
 } from './agent/model-picker.tsx';
+export { type PetPose, PetSprite } from './agent/pet-sprite.tsx';
 export {
   type PlanStep,
   PlanVsActual,

@@ -26,7 +26,7 @@ function Tile({ onOpen, children }: { onOpen: () => void; children: ReactNode })
       onClick={onOpen}
       className={cn(
         focusRing,
-        'flex min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/60 p-3 text-left',
+        'pet-greets flex min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/60 p-3 text-left',
         'transition-colors hover:bg-hover motion-reduce:transition-none',
       )}
     >
