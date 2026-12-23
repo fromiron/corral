@@ -1,4 +1,4 @@
-import type { FileDocument } from '@corral/contracts';
+import type { FileDocument, PullRequestCheckLog } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import {
   TabItem,
@@ -15,8 +15,10 @@ import { useServices } from '../../services.tsx';
 import type { PrView, SessionSearch } from '../panels/routes.ts';
 import { useReading } from '../reading.ts';
 import { serverResult } from '../workspaceReading.ts';
+import { useCheckRerun } from './checkRerun.ts';
 import { comparisonOf } from './comparison.ts';
 import { PullRequestBriefSyncBar } from './PullRequestBriefSyncBar.tsx';
+import { PullRequestChecksTab } from './PullRequestChecksTab.tsx';
 import { PullRequestCodeTab } from './PullRequestCodeTab.tsx';
 import { PullRequestPanelHeader } from './PullRequestPanelHeader.tsx';
 import { PullRequestSummaryTab } from './PullRequestSummaryTab.tsx';
@@ -34,10 +36,24 @@ interface Props {
   onDocument(doc: FileDocument): void;
   onReviewRefresh?: () => void;
 }
-const views = ['brief', 'summary', 'timeline', 'code'] as const;
+const views = ['brief', 'summary', 'checks', 'timeline', 'code'] as const;
 export function PullRequestPanel(props: Props) {
   const [viewed, setViewed] = useState(new Set<string>());
-  return props.visible ? <ActivePanel {...props} viewed={viewed} onViewed={setViewed} /> : null;
+  const [round, setRound] = useState(0);
+  const [logs] = useState(() => new Map<string, PullRequestCheckLog>());
+  const reload = () => setRound((v) => v + 1);
+  const checks = useCheckRerun(props.session.sessionId, reload);
+  return props.visible ? (
+    <ActivePanel
+      {...props}
+      viewed={viewed}
+      onViewed={setViewed}
+      round={round}
+      reload={reload}
+      logs={logs}
+      checks={checks}
+    />
+  ) : null;
 }
 function ActivePanel({
   session,
@@ -50,12 +66,20 @@ function ActivePanel({
   runs,
   viewed,
   onViewed,
-}: Props & { viewed: Set<string>; onViewed(value: Set<string>): void }) {
+  round,
+  reload,
+  logs,
+  checks,
+}: Props & {
+  viewed: Set<string>;
+  onViewed(value: Set<string>): void;
+  round: number;
+  reload(): void;
+  logs: Map<string, PullRequestCheckLog>;
+  checks: ReturnType<typeof useCheckRerun>;
+}) {
   const { workspaces } = useServices();
   const t = useTranslations('PrPanel');
-  const [round, setRound] = useState(0);
-
-  const reload = () => setRound((v) => v + 1);
   const read = useReading(JSON.stringify([session.sessionId, repository, number, round]), '', () =>
     serverResult(
       workspaces?.pullRequestDetail(session.sessionId, { expectedRepository: repository, number }),
@@ -74,7 +98,7 @@ function ActivePanel({
     read.value.pr.number !== number
   )
     return <ReadError reload={reload} />;
-  const detail = read.value;
+  const detail = checks.shown(read.value);
   const context = comparisonOf(detail, session);
   const view = search.prView ?? (context.linked ? 'brief' : 'summary');
   const shared = { detail, session, context, reload };
@@ -86,7 +110,11 @@ function ActivePanel({
       className="h-full min-w-0 overflow-y-auto break-words bg-surface-2"
     >
       <div className="z-10 border-b border-border bg-surface-2 px-3 pt-2 pb-1 [@media(min-height:640px)]:sticky [@media(min-height:640px)]:top-0">
-        <PullRequestPanelHeader {...shared} onReviewRefresh={onReviewRefresh ?? reload} />
+        <PullRequestPanelHeader
+          {...shared}
+          onReviewRefresh={onReviewRefresh ?? reload}
+          onChecks={() => onView('checks')}
+        />
         <TabsList className={tabStripList} aria-label={t('views')}>
           {views.map((v) => (
             <TabItem key={v} value={v} className={tabStripItem} label={t(v)} />
@@ -112,6 +140,15 @@ function ActivePanel({
             {...shared}
             onDocument={onDocument}
             onBrief={() => onView('brief')}
+          />
+        ) : null}
+        {view === 'checks' ? (
+          <PullRequestChecksTab
+            detail={detail}
+            session={session}
+            logs={logs}
+            rerun={checks.rerun}
+            reload={reload}
           />
         ) : null}
         {view === 'timeline' ? (

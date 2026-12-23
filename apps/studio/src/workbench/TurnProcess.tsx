@@ -59,6 +59,7 @@ type IconName =
   | 'x';
 const ICONS: Record<string, IconName> = {
   load_tools: 'sliders-horizontal',
+  ci_logs: 'terminal',
   read_batch: 'file',
   read: 'file',
   write: 'pencil',

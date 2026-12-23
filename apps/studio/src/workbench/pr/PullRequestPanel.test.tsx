@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import type {
   PrBodySync,
+  PullRequestCheckLog,
+  PullRequestCheckLogQuery,
   PullRequestDetail,
   PullRequestDiff,
   PullRequestDiffQuery,
   PullRequestTimeline,
+  RerunPullRequestChecks,
 } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, useState } from 'react';
@@ -92,7 +95,9 @@ const detail: PullRequestDetail = {
   deletions: 1,
   labels: ['urgent'],
   reviewers: [],
-  currentChecks: [{ name: 'build', workflow: 'CI', url: null, status: 'passed' }],
+  currentChecks: [
+    { name: 'build', workflow: 'CI', url: null, status: 'passed', runId: null, jobId: null },
+  ],
   body: block,
   context: 'author',
   comparison: { local: trees, remote, status: 'matched', reason: null },
@@ -181,6 +186,21 @@ async function setup(
       sync: { ...data.sync, status: 'synced', action: null },
       state: 'written',
     }));
+  const checkLog = vi.fn(
+    async (_id: string, q: PullRequestCheckLogQuery): Promise<PullRequestCheckLog> => ({
+      jobId: q.jobId,
+      step: 'Run tests',
+      firstLine: 41,
+      lines: [
+        { text: 'setup', error: false },
+        { text: `broken ${q.jobId}`, error: true },
+      ],
+      truncated: true,
+    }),
+  );
+  const rerun = vi.fn(async (_id: string, q: RerunPullRequestChecks) => ({
+    runs: q.runIds.map((runId) => ({ runId, status: 'requested' as const })),
+  }));
   const open = vi.fn(),
     changes = vi.fn(async () => ({ from: trees.baseTree, to: trees.headTree, files: [file] }));
   f.services = {
@@ -190,6 +210,8 @@ async function setup(
       pullRequestDetail: async () => data,
       pullRequestTimeline: timeline,
       pullRequestDiff: diff,
+      pullRequestCheckLog: checkLog,
+      rerunPullRequestChecks: rerun,
       comments: async () => [],
       decisions: async () => [
         {
@@ -249,7 +271,7 @@ async function setup(
   const render = async (visible: boolean) =>
     act(async () => root.render(<Host visible={visible} />));
   await render(true);
-  return { timeline, diff, attach, refresh, readDocument, open, changes, render };
+  return { checkLog, rerun, timeline, diff, attach, refresh, readDocument, open, changes, render };
 }
 it('keeps one active Brief and defers timeline and code until chosen', async () => {
   const f = await setup();
@@ -531,22 +553,6 @@ it.each([
     expect(button(messages.PullRequests.addEvidenceBlock)).toBeUndefined();
   }
 });
-it('wraps header controls and closes the checks overlay with Escape before leaving the panel', async () => {
-  await setup();
-  const trigger = button('Checks');
-  expect(trigger?.parentElement?.className).toContain('flex-wrap');
-  trigger?.focus();
-  await click(trigger);
-  expect(text()).toContain('build');
-  await act(async () => {
-    document.activeElement?.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-    );
-  });
-  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
-  await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
-});
-
 it('refuses a stale refresh when the visible body contains repeated markers', async () => {
   await setup({ body: block + '\n' + block });
   expect(button('Refresh evidence')).toBeUndefined();
@@ -573,4 +579,99 @@ it('opens a Brief file in the PR Code view', async () => {
     expectedViewer: 'user',
     file: file.path,
   });
+});
+
+const failing = (name: string, runId: string | null, jobId: string | null) => ({
+  name,
+  workflow: 'CI',
+  status: 'failed' as const,
+  url: `https://github.com/org/repo/actions/runs/${runId}/job/${jobId}`,
+  runId,
+  jobId,
+});
+const passing = { ...failing('lint', '1', '12'), status: 'passed' as const };
+const row = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[aria-expanded]')].find((b) =>
+    b.textContent?.includes(name),
+  );
+it('opens the checks view from the header and shows each error once', async () => {
+  const f = await setup({
+    currentChecks: [passing, failing('unit', '1', '10'), failing('e2e', '1', '11')],
+  });
+  expect(f.checkLog).not.toHaveBeenCalled();
+  await click(button('Checks Passed 1 Failed 2 '));
+  expect(f.checkLog.mock.calls.map(([, q]) => q.jobId)).toEqual(['10', '11']);
+  const log = document.querySelector('[aria-label="Run tests log"]');
+  expect(log?.textContent).toContain('40 earlier lines omitted');
+  expect(log?.textContent).toContain('42Error broken 10');
+  expect(text()?.split('broken 10')).toHaveLength(2);
+  expect(row('unit')?.getAttribute('aria-expanded')).toBe('true');
+  await click(row('e2e'));
+  expect(row('unit')?.getAttribute('aria-expanded')).toBe('false');
+  expect(document.querySelector('[data-error]')?.textContent).toContain('broken 11');
+  await click(tab('Timeline'));
+  await click(tab('Checks'));
+  expect(f.checkLog).toHaveBeenCalledTimes(2);
+});
+it('names a missing log without hiding the others and retries only a failed read', async () => {
+  const g = await setup({
+    currentChecks: [
+      failing('gone', '1', '10'),
+      failing('flaky', '1', '11'),
+      failing('ext', null, null),
+    ],
+  });
+  const normal = g.checkLog.getMockImplementation()!;
+  let down = true;
+  g.checkLog.mockImplementation(async (id, q) => {
+    if (q.jobId === '10') return { jobId: '10', unavailable: 'no_log' };
+    if (down) throw new Error('offline');
+    return normal(id, q);
+  });
+  await click(tab('Checks'));
+  expect(text()).toContain(messages.PrPanel.logMissing);
+  expect(row('gone')).toBeUndefined();
+  expect(row('ext')).toBeUndefined();
+  expect(row('flaky')?.getAttribute('aria-expanded')).toBe('true');
+  expect(text()).toContain(messages.PrPanel.logFailed);
+  down = false;
+  await click(button(messages.PrPanel.retryLog));
+  expect(text()).toContain('broken 11');
+  expect(g.checkLog.mock.calls.filter(([, q]) => q.jobId === '10')).toHaveLength(1);
+});
+it('reruns failed checks of its own PR and shows them pending until a new job arrives', async () => {
+  const busy = { ...failing('slow', '2', '21'), status: 'pending' as const };
+  const f = await setup({
+    currentChecks: [failing('unit', '1', '10'), failing('held', '2', '20'), busy],
+  });
+  await click(tab('Checks'));
+  await click(button(messages.PrPanel.rerunChecks));
+  expect(f.rerun).toHaveBeenCalledExactlyOnceWith('s', {
+    operationId: expect.any(String),
+    expectedRepository: repository,
+    number,
+    expectedHeadSha: headSha,
+    runIds: ['1'],
+  });
+  expect(button('Checks Pending 2 Failed 1 ')).toBeDefined();
+  expect(row('unit')).toBeUndefined();
+  expect(button(messages.PrPanel.rerunChecks)).toBeUndefined();
+});
+it('keeps one operation while the rerun answer is lost and offers none for another PR', async () => {
+  const f = await setup({ currentChecks: [failing('unit', '1', '10')] }, 'checks');
+  f.rerun.mockRejectedValueOnce(new TypeError('network'));
+  await click(button(messages.PrPanel.rerunChecks));
+  expect(text()).toContain(messages.PrPanel.rerunProblem.unknown);
+  await click(button(messages.PrPanel.rerunChecks));
+  const ids = f.rerun.mock.calls.map(([, q]) => q.operationId);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  const other = await setup(
+    { context: 'review', currentChecks: [failing('unit', '1', '10')] },
+    'checks',
+  );
+  expect(other.checkLog).toHaveBeenCalledOnce();
+  expect(button(messages.PrPanel.rerunChecks)).toBeUndefined();
 });

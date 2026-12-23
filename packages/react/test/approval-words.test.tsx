@@ -199,9 +199,9 @@ describe('approval result lines and cards without identifiers', () => {
         en.Approvals.doneTool.replace('{call}', `${en.Turn.tool.run_command} · npm test`),
       ),
     );
-    // The waiting card heads itself with the tool permission and no execution id under it.
+    // The waiting card heads itself with what it asks for and no execution id under it.
     const card = screen.getByTestId('approval-appr_two');
-    expect(card.textContent).toContain(en.Approvals.toolHeading);
+    expect(card).toHaveAccessibleName(en.Approvals.toolSummary.runCommand);
     expect(visibleText(container)).not.toMatch(RAW_ID);
   });
 

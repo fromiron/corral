@@ -142,6 +142,13 @@ export async function openExecStudio(
   workspace: string,
   explicit?: string,
 ): Promise<StudioConnection | null> {
+  const studio = await locateStudio(workspace, explicit);
+  return studio && connectExecStudio(studio.origin, studio.token);
+}
+export async function locateStudio(
+  workspace: string,
+  explicit?: string,
+): Promise<{ origin: string; token: string } | null> {
   const id = read(join(workspace, '.corral-state', 'workspace-id'))?.trim();
   if (!id || !z.uuid().safeParse(id).success) {
     if (explicit) throw new Error('Studio workspace does not match.');
@@ -200,7 +207,7 @@ export async function openExecStudio(
     }
     throw new Error('Studio link is unavailable or belongs to another workspace.');
   }
-  return connectExecStudio(origin, token);
+  return { origin, token };
 }
 export async function connectExecStudio(origin: string, token: string): Promise<StudioConnection> {
   origin = address(origin).origin;

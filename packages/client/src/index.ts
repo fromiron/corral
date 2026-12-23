@@ -3741,6 +3741,18 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').PullRequestDiff> {
     return this.readPr(sessionId, 'diff', input);
   }
+  pullRequestCheckLog(
+    sessionId: string,
+    input: import('@corral/contracts').PullRequestCheckLogQuery,
+  ): Promise<import('@corral/contracts').PullRequestCheckLog> {
+    return this.readPr(sessionId, 'check-log', input);
+  }
+  rerunPullRequestChecks(
+    sessionId: string,
+    input: import('@corral/contracts').RerunPullRequestChecks,
+  ): Promise<import('@corral/contracts').PullRequestChecksRerun> {
+    return this.send(`${this.s(sessionId)}/pull-request/checks/rerun`, 'POST', input);
+  }
   refreshPullRequestEvidenceBlock(
     sessionId: string,
     input: import('@corral/contracts').RefreshPrEvidenceBlock,

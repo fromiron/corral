@@ -11,6 +11,7 @@ try {
     cwd: process.cwd(),
     signal: controller.signal,
     write: (line) => console.log(line),
+    lines: () => createInterface({ input: process.stdin, signal: controller.signal }),
     ...(process.stdin.isTTY
       ? {
           onLine: (listener: (line: string) => void) => {

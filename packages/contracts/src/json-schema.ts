@@ -38,6 +38,14 @@ import {
   VisualScenarioConfig,
 } from './proof-brief.ts';
 import {
+  CiLogsRequest,
+  CiLogsResult,
+  PullRequestCheckLog,
+  PullRequestCheckLogQuery,
+  PullRequestChecksRerun,
+  RerunPullRequestChecks,
+} from './pull-request-checks.ts';
+import {
   PrBodySync,
   PrComparisonIdentity,
   PrEvidenceBlockResult,
@@ -315,6 +323,28 @@ const SOURCES = {
     'WorktreeSourceReason',
   ],
   'structural-pair.schema.json': [StructuralPair, 'urn:corral:structural-pair:1', 'StructuralPair'],
+  'pull-request-check-log-query.schema.json': [
+    PullRequestCheckLogQuery,
+    'urn:corral:pull-request-check-log-query:1',
+    'PullRequestCheckLogQuery',
+  ],
+  'pull-request-check-log.schema.json': [
+    PullRequestCheckLog,
+    'urn:corral:pull-request-check-log:1',
+    'PullRequestCheckLog',
+  ],
+  'rerun-pull-request-checks.schema.json': [
+    RerunPullRequestChecks,
+    'urn:corral:rerun-pull-request-checks:1',
+    'RerunPullRequestChecks',
+  ],
+  'pull-request-checks-rerun.schema.json': [
+    PullRequestChecksRerun,
+    'urn:corral:pull-request-checks-rerun:1',
+    'PullRequestChecksRerun',
+  ],
+  'ci-logs-request.schema.json': [CiLogsRequest, 'urn:corral:ci-logs-request:1', 'CiLogsRequest'],
+  'ci-logs-result.schema.json': [CiLogsResult, 'urn:corral:ci-logs-result:1', 'CiLogsResult'],
   'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
   'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],
   'proof-auth-profile.schema.json': [

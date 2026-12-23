@@ -29,12 +29,27 @@ Set a conversation goal with `corral exec --text "/goal <criteria>"`. Use `--ses
 | `exec --text <brief> [--answers <file>] [--json] [--demo]` | Runs once using Studio in the same workspace when available. See [Waiting for input](#waiting-for-input). |
 | `inspect <run-id>` or `inspect --archive <file>` | Prints a saved run or reads an exported JSON archive. |
 | `export <run-id> [--redact \| --private] [--out <file>]` | Writes a redacted archive by default. `--private` can include transcript content. `--out` requires a new file. |
-| `proof <run-id> --db <path> [--json]` | Reads the recorded public Brief from a Corral database. |
+| `runs [--session <id>] [--status <status>] [--limit <n>] [--json]` | Lists recent runs, newest first. |
+| `status <run-id> [--wait] [--timeout <seconds>] [--json]` | Reads a run and the verdicts of its checks. See [Read runs from another agent](#read-runs-from-another-agent). |
+| `proof <run-id> [--db <path>] [--json]` | Reads the public Brief of a run in the workspace, or in the given database. |
+| `mcp` | Serves the same reads to another agent over stdio MCP. |
 | `config inspect <dir> [--json]` | Inspects shared project configuration and reports its hash. |
 | `verify <dir> --list` | Lists registered checks and their commands. Review them before using `verify <dir> --check <id> --trust-hash <hash>`, which runs the selected command in that directory. |
 | `eval list <dir>` | Lists saved regression cases. |
 | `eval <suite.json> [--demo] [--out <file>]` | Runs a [comparison suite](../../docs/guides/evaluation.md) independently of Studio. |
 | `local-ai install\|status [--data-dir <dir>]` | Installs the local AI bundle or reports its status. |
+
+## Read runs from another agent
+
+`corral mcp` is a read-only MCP server over stdio. Register it with the workspace whose runs the agent should read. In the desktop app, **Settings → About → Connect other agents** copies the command with the app's workspace filled in. For example, in Claude Code:
+
+```sh
+claude mcp add corral -- corral mcp --workspace /path/to/workspace
+```
+
+The agent gets `list_runs`, `run_status` and `run_brief`. They return statuses, check verdicts and the public Brief, never requests, answers, titles or check output. Studio can be closed or restarted without reconnecting. While it is open, results include a link to the run.
+
+`corral status <run-id> --wait` returns when the run ends or needs a person. It exits with code 0 on success, 1 on failure, 3 when the run needs a person or 4 when the time is up.
 
 ## Waiting for input
 

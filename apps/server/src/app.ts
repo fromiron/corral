@@ -261,9 +261,10 @@ import { PrBlockInputs } from './pull-requests/block-inputs.ts';
 import { type PrBlockFunctions, PrBodyWriter } from './pull-requests/body.ts';
 import { registerPrBodyRoutes } from './pull-requests/body-routes.ts';
 import { readPrBodySettings, registerPrBodySettings } from './pull-requests/body-settings.ts';
+import { ciLogReader } from './pull-requests/ci-logs.ts';
 import { PullRequestDetails } from './pull-requests/detail.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
-import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
+import { type GhRunner, ghRunner, hasGitHubOrigin, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { PullRequestOperations } from './pull-requests/operations.ts';
 import { ProjectPullRequests } from './pull-requests/project-list.ts';
@@ -894,6 +895,10 @@ async function createCorralServer(
   evidence.start();
   const coordinator = new Coordinator({
     recall: recall.search.bind(recall),
+    ciLogs: ciLogReader({
+      watched: (sessionId) => pullRequestWatch?.bodyTarget(sessionId) ?? null,
+      details: () => prDetails,
+    }),
     meetingBudgets,
     continuations,
     goalStore: new SqliteGoalStore(db),
@@ -2461,6 +2466,10 @@ async function createCorralServer(
       request.sessionId
         ? (schedules.admission(signal)?.workspace ?? files.sessionFiles(request.sessionId))
         : { mode: 'none' as const, reason: 'unlinked' as const },
+    ciLogs: (sessionId) => {
+      const copy = files.copyOf(sessionId);
+      return Boolean(copy && !copy.reviewPrOrigin && hasGitHubOrigin(copy.root));
+    },
     sessionHarness: (request, _signal, preview) =>
       request.sessionId
         ? preview

@@ -23,6 +23,8 @@ import {
   type BrokerFileToolName,
   CancelScope,
   CheckPlan,
+  CiLogsRequest,
+  CiLogsResult,
   type Clock,
   CodeGraphQuery,
   type CommandError,
@@ -681,6 +683,12 @@ export interface CoordinatorDeps {
     cancellation: ToolCancellation,
     authorize: () => void,
   ) => Promise<RecallResult>;
+  ciLogs?: (
+    sessionId: string,
+    request: CiLogsRequest,
+    cancellation: ToolCancellation,
+    authorize: () => void,
+  ) => Promise<CiLogsResult>;
   files?: FileTools;
   harnesses?: HarnessResolver;
   clock: Clock;
@@ -1038,6 +1046,7 @@ export class Coordinator {
   private readonly timers: Scheduler;
   private readonly tools: ExternalTools | undefined;
   private readonly recall: CoordinatorDeps['recall'];
+  private readonly ciLogs: CoordinatorDeps['ciLogs'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
   private readonly comparisonPermission: CoordinatorDeps['comparisonPermission'];
@@ -1111,6 +1120,7 @@ export class Coordinator {
     this.timers = deps.timers ?? NO_DEADLINES;
     this.tools = deps.tools;
     this.recall = deps.recall;
+    this.ciLogs = deps.ciLogs;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
     this.comparisonPermission = deps.comparisonPermission;
@@ -8794,6 +8804,7 @@ export class Coordinator {
           'preview_file',
           'code_graph',
           'recall',
+          'ci_logs',
           'preview_app',
           'preview_action',
           'generate_image',
@@ -8982,6 +8993,7 @@ export class Coordinator {
         case 'edit_hashline':
         case 'code_graph':
         case 'recall':
+        case 'ci_logs':
         case 'lsp_query':
         case 'edit':
         case 'write':
@@ -10556,6 +10568,9 @@ export class Coordinator {
       recall: Boolean(
         this.recall && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
       ),
+      ciLogs: Boolean(
+        this.ciLogs && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
+      ),
       fileTools: this.files?.available(run.runId) ?? false,
       ...(input.purpose === 'check' && run.snapshot.checks
         ? { checkSelection: run.snapshot.checks }
@@ -12041,6 +12056,18 @@ export class Coordinator {
           ...reply,
           hits: reply.hits.map(({ excerpt: _excerpt, ...reference }) => reference),
         };
+      } else if (proposal.name === 'ci_logs') {
+        if (!this.ciLogs || !input.sessionId)
+          throw new ToolRefusal('CAPABILITY_DENIED', 'check logs unavailable');
+        cancelTimer();
+        cancelTimer = this.timers.after(120_000, timeout);
+        result = CiLogsResult.parse(
+          await this.ciLogs(input.sessionId, CiLogsRequest.parse(proposal.args), cancellation, () =>
+            authorize({ kind: 'execution', id: executionId }),
+          ),
+        );
+        if (!tool.stillAuthorized?.())
+          throw new ToolRefusal('TARGET_TERMINAL', 'check log read stopped');
       } else if (proposal.name === 'code_graph') {
         result = await graph(CodeGraphQuery.parse(proposal.args));
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {

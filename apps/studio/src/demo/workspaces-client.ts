@@ -101,6 +101,8 @@ export function createDemoWorkspaces(
     setup: noTasks,
     pullRequest: noGit,
     pullRequestDetail: noGit,
+    pullRequestCheckLog: noGit,
+    rerunPullRequestChecks: noGit,
     pullRequestTimeline: noGit,
     pullRequestDiff: noGit,
     refreshPullRequestEvidenceBlock: noGit,

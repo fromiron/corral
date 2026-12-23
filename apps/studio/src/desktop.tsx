@@ -185,6 +185,11 @@ export function DesktopWorkspace() {
   );
 }
 
+function shellWord(value: string, platform: string) {
+  if (/^[\w@%+=:,./\\-]+$/.test(value)) return value;
+  return platform.startsWith('win') ? `"${value}"` : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const target = useSettingsRowTarget();
   const t = useTranslations('Desktop');
@@ -193,6 +198,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const [notices, setNotices] = useState<Awaited<ReturnType<DesktopBridge['notices']>>>([]);
   const [noticeName, setNoticeName] = useState('');
   const [pathBusy, setPathBusy] = useState(false);
+  const [mcpCopied, setMcpCopied] = useState(false);
   useEffect(() => {
     if (desktop) void desktop.info().then(setInfo, () => setError(true));
   }, []);
@@ -209,6 +215,10 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   };
   const path = info?.cliPath;
   const linked = path?.status === 'installed' || path?.status === 'shell_unsupported';
+  const mcpCommand =
+    info && path && linked
+      ? `${shellWord(path.command, info.platform)} mcp --workspace ${shellWord(info.workspace, info.platform)}`
+      : null;
   const changePath = async () => {
     if (!desktop || !info) return;
     setPathBusy(true);
@@ -303,6 +313,25 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
           </div>
           <Button variant="tertiary" disabled={pathBusy} onClick={changePath}>
             {t(linked ? 'removeFromPath' : 'addToPath')}
+          </Button>
+        </section>
+      ) : null}
+      {mcpCommand ? (
+        <section className="settings-row">
+          <div>
+            <h3>{t('mcpServer')}</h3>
+            <p className="break-all font-mono">{mcpCommand}</p>
+          </div>
+          <Button
+            variant="tertiary"
+            onClick={() =>
+              void navigator.clipboard.writeText(mcpCommand).then(
+                () => setMcpCopied(true),
+                () => setError(true),
+              )
+            }
+          >
+            <span role="status">{t(mcpCopied ? 'mcpCopied' : 'copyMcp')}</span>
           </Button>
         </section>
       ) : null}

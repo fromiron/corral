@@ -716,3 +716,81 @@ it('authorizes recall once and withholds its query and excerpts from durable too
     done.open();
   }
 });
+
+it('authorizes ci_logs once, keeps what the model received and refuses it without a reader', async () => {
+  for (const available of [true, false]) {
+    const done = new Gate(),
+      ready = new Gate(),
+      store = new InMemoryRunStore();
+    let host!: AgentHost;
+    const log = {
+      trust: 'untrusted_reference' as const,
+      number: 12,
+      headSha: 'a'.repeat(40),
+      jobId: '50',
+      step: 'Run tests',
+      truncated: true,
+      errorLines: [412],
+      text: '412: Expected 1, received 2',
+    };
+    const ciLogs = vi.fn<NonNullable<import('../src/coordinator.ts').CoordinatorDeps['ciLogs']>>(
+      async (_session, _request, _cancel, grant) => {
+        grant();
+        return log;
+      },
+    );
+    const coordinator = new Coordinator({
+      store,
+      clock: new FakeClock(),
+      ids: new SequentialIdFactory(),
+      ...(available ? { ciLogs } : {}),
+      agents: {
+        async start(_input, h) {
+          host = h;
+          ready.open();
+          return {
+            cancel: async () => done.open(),
+            waitForSettlement: async () => {
+              await done.wait();
+              return { outcome: 'failed' as const };
+            },
+          };
+        },
+      },
+    });
+    const definition = runRequest();
+    definition.main.allowedWorkTools = ['ci_logs'];
+    const { runId } = coordinator.startRun({
+      ...definition,
+      commandId: 'ci_logs',
+      sessionId: 'current',
+    });
+    if (!runId) throw Error('ci_logs role rejected');
+    await ready.wait();
+    try {
+      const invoke = (args: Record<string, unknown>) => host.invokeTool({ name: 'ci_logs', args });
+      const response = await invoke({ jobId: '50' });
+      if (!available) {
+        expect(response).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+        continue;
+      }
+      expect(await invoke({ jobId: '50', repository: 'other/repo' })).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID' },
+      });
+      expect(response).toMatchObject({ ok: true, result: log });
+      expect(ciLogs).toHaveBeenCalledTimes(1);
+      expect(ciLogs.mock.calls[0]?.slice(0, 2)).toEqual(['current', { jobId: '50' }]);
+      const authorized = store
+        .readEvents(runId, 0)
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload.target.tool);
+      expect(authorized).toEqual(['ci_logs']);
+      expect(JSON.parse(store.getArtifactText(runId, 'result_' + response.toolCallId)!)).toEqual(
+        log,
+      );
+    } finally {
+      done.open();
+    }
+  }
+});
