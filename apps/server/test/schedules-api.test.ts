@@ -613,6 +613,46 @@ it('worktree cleanup keeps scheduled Run evidence and a new occurrence gets its 
   ).toEqual([second.sessionId, first.sessionId]);
 }, 60000);
 
+it('skips a new worktree run until the source folder has a new commit', async () => {
+  const s = await setup();
+  const schedule = await s.ok('/schedules', 'POST', { ...base, condition: 'files_changed' });
+  const fire = async () => {
+    const before = (await s.ok('/schedules/' + schedule.id + '/occurrences')).occurrences.length;
+    await s.clock.advance(60_000);
+    return vi.waitFor(
+      async () => {
+        const { occurrences } = await s.ok('/schedules/' + schedule.id + '/occurrences');
+        expect(occurrences.length).toBeGreaterThan(before);
+        expect(occurrences[0].outcome).not.toBeNull();
+        return occurrences[0];
+      },
+      { timeout: 20_000 },
+    );
+  };
+  const first = await fire();
+  expect(first).toMatchObject({ outcome: 'started' });
+  await s.finish(first.runId);
+  const { requestId } = s.server.coordinator.getRunSnapshot(first.runId)!;
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getWorkRequest(requestId)?.phase).toBe('completed'),
+    { timeout: 10_000 },
+  );
+  writeFileSync(join(s.original, 'note.txt'), 'not committed');
+  expect(await fire()).toMatchObject({ outcome: 'skipped', reason: 'unchanged', sessionId: null });
+  const git = (...args: string[]) => execFileSync('git', ['-C', s.original, ...args]);
+  git('add', '.');
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'note',
+  );
+  expect(await fire()).toMatchObject({ outcome: 'started' });
+}, 60_000);
+
 it('runs in a fresh copy and waits for adoption before firing again', async () => {
   const s = await setup();
   const created = await s.ok('/schedules', 'POST', {

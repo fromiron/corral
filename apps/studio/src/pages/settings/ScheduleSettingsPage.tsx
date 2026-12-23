@@ -1,5 +1,11 @@
 import { ApiError, SchedulesApi } from '@corral/client';
-import type { Schedule, ScheduleDraft, ScheduledOccurrence, ScheduleRule } from '@corral/contracts';
+import type {
+  Schedule,
+  ScheduleCondition,
+  ScheduleDraft,
+  ScheduledOccurrence,
+  ScheduleRule,
+} from '@corral/contracts';
 import {
   Button,
   cn,
@@ -36,6 +42,7 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const PAGE = 20;
+const CONDITIONS: ScheduleCondition[] = ['always', 'files_changed', 'pull_requests_changed'];
 
 type When = 'weekdays' | 'daily' | 'hourly' | 'weekly' | 'once' | 'interval';
 type Problem = 'conflict' | 'missing' | 'again' | 'invalid';
@@ -49,6 +56,7 @@ interface Form {
   at: string;
   minutes: string;
   where: string;
+  condition: ScheduleCondition;
   model: string;
 }
 
@@ -279,6 +287,7 @@ function ScheduleRow({
     });
   const meta = [
     when(schedule),
+    schedule.condition === 'always' ? '' : t(`condition.${schedule.condition}`),
     schedule.enabled && schedule.nextAt ? t('next', { time: stamp(schedule.nextAt) }) : '',
   ]
     .filter(Boolean)
@@ -500,6 +509,7 @@ function formOf(schedule: Schedule | undefined): Form {
     at: nextHour(),
     minutes: '15',
     where: 'worktree',
+    condition: 'always',
     model: '',
   };
   if (!schedule) return blank;
@@ -510,6 +520,7 @@ function formOf(schedule: Schedule | undefined): Form {
     title: schedule.title,
     brief: schedule.request.brief,
     model: schedule.request.choice.modelProfile,
+    condition: schedule.condition,
     where: destination.kind === 'new' ? destination.target : `session:${destination.sessionId}`,
   };
   switch (rule.kind) {
@@ -605,6 +616,7 @@ function ScheduleDialog({
         : { kind: 'existing', sessionId: form.where.slice('session:'.length) },
       timezone: zone,
       rule,
+      condition: form.when === 'once' ? 'always' : form.condition,
       request: {
         ...settings,
         brief: form.brief.trim(),
@@ -748,6 +760,17 @@ function ScheduleDialog({
           onValueChange={(where) => set({ where })}
         />
       </div>
+      {form.when === 'once' ? null : (
+        <div className="flex flex-col gap-1">
+          <span aria-hidden>{t('fields.condition')}</span>
+          <Select
+            label={t('fields.condition')}
+            value={form.condition}
+            options={CONDITIONS.map((value) => ({ value, label: t(`condition.${value}`) }))}
+            onValueChange={(condition) => set({ condition })}
+          />
+        </div>
+      )}
       {fresh && runMode === 'live' ? (
         <div className="flex flex-col gap-1">
           <span aria-hidden>{t('fields.model')}</span>

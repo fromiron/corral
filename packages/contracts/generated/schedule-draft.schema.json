@@ -152,6 +152,15 @@
         }
       ]
     },
+    "condition": {
+      "default": "always",
+      "type": "string",
+      "enum": [
+        "always",
+        "files_changed",
+        "pull_requests_changed"
+      ]
+    },
     "request": {
       "type": "object",
       "properties": {

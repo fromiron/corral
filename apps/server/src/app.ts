@@ -887,6 +887,7 @@ async function createCorralServer(
       }),
   );
   let goalRunner: GoalRunner | undefined;
+  let scheduleRuntime: ScheduleRuntime | undefined;
   const meetingBudgets = new MeetingBudgets(
     new SqliteMeetingBudgetStore(db),
     options.meetingBudget,
@@ -931,6 +932,7 @@ async function createCorralServer(
     workChecks: (projection, tree, selection, final) =>
       files.runEndEvidence.selectedChecks(projection, tree, selection, final),
     onWorkEnded: (work) => {
+      scheduleRuntime?.workEnded(work.requestId);
       if (work.sessionId) void sessionQueue?.onEntryQueued(work.sessionId);
     },
     guardWorkTarget: async (work, commit) => {
@@ -2614,9 +2616,44 @@ async function createCorralServer(
         ? !TERMINAL_WORK_PHASES.has(work.phase)
         : !TERMINAL_RUN_STATUSES.has(run.projection.status);
     },
+    succeeded: (runId) => {
+      const run = store.getRun(runId);
+      if (!run) return false;
+      const work = store.getWorkRequest(run.snapshot.requestId);
+      return work ? work.phase === 'completed' : run.projection.status === 'succeeded';
+    },
+    openPullRequests: async (projectId) => {
+      const repository = (await githubProject(projectId))?.originRepository;
+      if (!repository) return null;
+      const read = await gh([
+        'pr',
+        'list',
+        '--repo',
+        repository,
+        '--state',
+        'open',
+        '--limit',
+        '1000',
+        '--json',
+        'number,headRefOid,baseRefName,isDraft',
+      ]);
+      if (read.code !== 0) return null;
+      return z
+        .array(
+          z.object({
+            number: z.number(),
+            headRefOid: z.string(),
+            baseRefName: z.string(),
+            isDraft: z.boolean(),
+          }),
+        )
+        .parse(JSON.parse(read.stdout))
+        .sort((a, b) => a.number - b.number);
+    },
     preflight: workStarter.preflight,
     startWork: (request, context) => workStarter.start(request, context),
   });
+  scheduleRuntime = schedules;
   registerScheduleRoutes(app, schedules.service);
   resources.defer(() => schedules.service.close());
   resources.defer(() => {
