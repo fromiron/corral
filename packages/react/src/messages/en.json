@@ -3475,6 +3475,7 @@
     "views": "Library views",
     "view": {
       "skills": "Skills",
+      "bots": "Bots",
       "resources": "Resources"
     },
     "project": "Project",
@@ -5870,6 +5871,115 @@
       "board": "Whiteboard"
     },
     "chatBeside": "Conversation alongside"
+  },
+  "MeetingBots": {
+    "bots": "Bots",
+    "teams": "Teams",
+    "newBot": "New bot",
+    "newTeam": "New team",
+    "loadFailed": "Could not load your saved bots and teams.",
+    "retry": "Try again",
+    "editBot": "Edit bot",
+    "editTeam": "Edit team",
+    "face": "Face",
+    "faces": {
+      "rabbit": "Rabbit",
+      "cat": "Cat",
+      "bear": "Bear",
+      "owl": "Owl",
+      "penguin": "Penguin",
+      "fox": "Fox",
+      "turtle": "Turtle",
+      "dog": "Dog",
+      "frog": "Frog",
+      "koala": "Koala"
+    },
+    "name": "Name",
+    "role": "Role",
+    "rolePlaceholder": "For example: Failure cases",
+    "description": "About",
+    "descriptionPlaceholder": "What it looks for, in one sentence",
+    "prompt": "Instructions",
+    "promptPlaceholder": "Which view it takes in a meeting, and what it bases its words on",
+    "aliases": "Also called",
+    "aliasesPlaceholder": "It answers to these names too, separated by commas",
+    "model": "Model",
+    "secretary": "Secretary model",
+    "modelLater": "Choose when creating a meeting",
+    "clearModel": "Clear the model",
+    "save": "Save",
+    "saving": "Saving…",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "deleteBot": "Deleting {name} also takes it out of its teams. Past meetings stay as they are.",
+    "deleteTeam": "This deletes the team {name}. Its bots and past meetings stay as they are.",
+    "conflict": "This was changed in another window first. What you wrote is still here.",
+    "reload": "Load the saved version",
+    "saveFailed": "Could not save. Try again.",
+    "deleteFailed": "Could not delete. Try again.",
+    "teamName": "Team name",
+    "tooFew": "Choose two or more bots.",
+    "search": "Find a bot",
+    "noMatch": "No bot matches.",
+    "starterBot": {
+      "moa": {
+        "name": "Moa",
+        "role": "First-time user",
+        "description": "Points at unfamiliar words and places people get stuck.",
+        "prompt": "Speak as someone who opened this product for the first time today. Point at words you cannot understand, moments when the next step is unclear, and things you are asked for without a reason. Say where you got stuck and what you expected there. Do not excuse the trouble on behalf of the makers."
+      },
+      "loop": {
+        "name": "Loop",
+        "role": "Failure cases",
+        "description": "Finds what is lost when people cancel or try again.",
+        "prompt": "Look for what goes wrong on cancel, retry, double submission, disconnection and late replies. Give the steps to reproduce it and what is lost. Keep checked facts apart from guesses, and say so when a case is very unlikely."
+      },
+      "pin": {
+        "name": "Pin",
+        "role": "Implementer",
+        "description": "Shows the smallest change and what it costs.",
+        "prompt": "Propose the smallest change that meets the need. Name what changes, what already exists and can be reused, and the cost. When something cannot be done, give the reason and an alternative."
+      },
+      "nemo": {
+        "name": "Nemo",
+        "role": "Contrarian",
+        "description": "Challenges what everyone takes for granted.",
+        "prompt": "Pick one assumption this discussion takes for granted and argue against it. Say how the decision changes if the assumption is wrong. Do not object for its own sake; when you agree, say what convinced you."
+      },
+      "danbi": {
+        "name": "Danbi",
+        "role": "Release lead",
+        "description": "Catches what is missing before it ships.",
+        "prompt": "Ask what would be missing if this shipped now. Separate what must be finished from what can wait, and check the way back and who needs to be told."
+      },
+      "yeoul": {
+        "name": "Yeoul",
+        "role": "Incident responder",
+        "description": "Asks how a failure is noticed and rolled back.",
+        "prompt": "Assume this change caused a problem in the middle of the night. Ask what would reveal it, who is affected, and what the fastest way back is. Leave the questions that have no answer yet."
+      },
+      "orae": {
+        "name": "Orae",
+        "role": "Long-time user",
+        "description": "Points at habits a change would break.",
+        "prompt": "Speak as someone who has used this product for a long time. Point at the daily routines that break when something changes or goes away, and check whether there is another way. If a feature is hardly used, say that it can go."
+      },
+      "ieum": {
+        "name": "Ieum",
+        "role": "Maintainer",
+        "description": "Weighs the burden kept and what could be removed.",
+        "prompt": "Speak as the person who will still look after this decision in a year. Point at new rules and exceptions, places that must change together, and what could be deleted. When a proposal adds something, ask what it removes."
+      }
+    },
+    "starterTeam": {
+      "firstUse": "First-use check",
+      "launch": "Before launch",
+      "trim": "Trim a feature"
+    },
+    "starters": "Built-in bots",
+    "mine": "My bots",
+    "fromStarterBot": "New bot from a built-in one",
+    "fromStarterTeam": "New team from a built-in one"
   },
   "MeetingsDecisions": {
     "gate": "Final decision",
