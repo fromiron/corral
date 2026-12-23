@@ -2070,7 +2070,9 @@
     "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub.",
     "notReady": "Could not prepare this request.",
     "waitForResult": "Send comments when the current request has finished.",
-    "originalUnavailable": "Could not load the original request. Your comments are still here."
+    "originalUnavailable": "Could not load the original request. Your comments are still here.",
+    "discuss": "Discuss in a meeting first",
+    "discussQuestion": "Please look at the attached review comments before they go to the work. Which should we apply, and which should be dropped or changed?"
   },
   "RunResult": {
     "readFailed": "The result could not be read.",

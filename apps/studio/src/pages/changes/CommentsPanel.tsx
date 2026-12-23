@@ -1,6 +1,11 @@
 import type { ChangeSetView, ReviewCommentView } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
+import {
+  createTextAttachment,
+  type RunSummary,
+  type SessionEntryStart,
+  type WorkSession,
+} from '@corral/core';
 import { Button, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -16,6 +21,7 @@ import {
   reasoningUnsupported,
   sessionRunMode,
 } from '../../workbench/modelChoice.ts';
+import { openNewMeeting } from '../../workbench/NewMeeting.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
 import { useReading } from '../../workbench/reading.ts';
@@ -294,6 +300,30 @@ export function CommentsPanel({
     }
   };
 
+  const discuss = async () => {
+    if (!workspaces || busy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const text = await workspaces.feedbackText(
+        session.sessionId,
+        drafts.map((c) => c.commentId),
+        { withChange: true },
+      );
+      openNewMeeting(session.projectId, {
+        title: session.title,
+        draft: {
+          text: t('discussQuestion'),
+          attachments: [createTextAttachment('review-comments.txt', 'text/plain', text)],
+        },
+      });
+    } catch (failure) {
+      setNote(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendButton = (
     <Button
       variant={stepBack ? 'tertiary' : 'primary'}
@@ -352,6 +382,17 @@ export function CommentsPanel({
               </li>
             ))}
           </ul>
+          {pending ? null : (
+            <Button
+              variant="tertiary"
+              type="button"
+              disabled={busy}
+              onClick={() => void discuss()}
+              className="self-start"
+            >
+              {t('discuss')}
+            </Button>
+          )}
           {waiting ? (
             <p role="status" className="m-0 text-caption text-muted-foreground">
               {t('waitForResult')}

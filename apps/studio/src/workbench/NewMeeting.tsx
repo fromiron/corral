@@ -1,4 +1,9 @@
-import type { MeetingConfig, MeetingParticipant, ModelChoice } from '@corral/contracts';
+import type {
+  MeetingConfig,
+  MeetingParticipant,
+  ModelChoice,
+  TextAttachment,
+} from '@corral/contracts';
 import {
   AgentAvatar,
   BotFaces,
@@ -36,6 +41,7 @@ import {
   seatsFor,
 } from './meetingRoster.ts';
 import { useSettingsNavigation } from './navigation.ts';
+import { writeComposerDraft } from './sessionDraft.ts';
 
 const TEMPLATE = ['architect', 'builder', 'tester'] as const;
 
@@ -52,9 +58,11 @@ const focusOnMount = (element: HTMLElement | null) => element?.focus();
 export interface NewMeetingSeed {
   participants?: MeetingParticipant[];
   secretary?: MeetingConfig['secretary'];
+  title?: string;
+  draft?: { text: string; attachments: TextAttachment[] };
 }
 
-interface NewMeetingRequest {
+export interface NewMeetingRequest {
   projectId: string;
   seed?: NewMeetingSeed | undefined;
 }
@@ -125,7 +133,7 @@ export function NewMeetingDialog({
   const library = useMeetingBots();
   const [picking, setPicking] = useState<string[] | null>(null);
   const [picked, setPicked] = useState(false);
-  const [title, setTitle] = useState(t('defaultTitle'));
+  const [title, setTitle] = useState(seed?.title || t('defaultTitle'));
   const [draftParticipants, setParticipants] = useState<RosterDraft[]>(() =>
     seed?.participants ? draftsFrom(seed.participants) : TEMPLATE.map((id) => blankDraft(id)),
   );
@@ -197,6 +205,8 @@ export function NewMeetingDialog({
         meeting,
       });
       if (!result.ok) return setError(result.message);
+      if (seed?.draft)
+        writeComposerDraft(result.session.sessionId, { ...seed.draft, references: [] });
       projectsChanged();
       onClose();
       await navigate({

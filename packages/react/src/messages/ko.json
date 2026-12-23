@@ -2070,7 +2070,9 @@
     "decisionCorralOnly": "이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다.",
     "notReady": "요청을 준비하지 못했습니다.",
     "waitForResult": "현재 요청이 끝나면 검토 의견을 보낼 수 있습니다.",
-    "originalUnavailable": "원래 요청을 불러오지 못했습니다. 작성한 검토 의견은 그대로 남아 있습니다."
+    "originalUnavailable": "원래 요청을 불러오지 못했습니다. 작성한 검토 의견은 그대로 남아 있습니다.",
+    "discuss": "회의에서 먼저 논의",
+    "discussQuestion": "첨부한 변경 의견을 작업에 넘기기 전에 함께 봐 주세요. 어떤 의견을 반영하고, 어떤 것은 빼거나 바꿔야 할까요?"
   },
   "RunResult": {
     "readFailed": "결과를 읽지 못했습니다.",

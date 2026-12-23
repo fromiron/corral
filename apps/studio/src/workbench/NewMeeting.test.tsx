@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
 import type { MeetingBotBook, MeetingConfig } from '@corral/contracts';
+import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createTranslator } from 'use-intl/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { readComposerDraft } from './sessionDraft.ts';
 import type { ProfileInfo } from './useModels.ts';
 
 const picker = createTranslator({ locale: 'ko', messages: ko.Composer.modelPicker });
@@ -75,7 +77,7 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
   ),
 }));
 // The searchable model field, as a native select over the same rows.
-const { StartMeeting } = await import('./NewMeeting.tsx');
+const { NewMeetingHost, openNewMeeting, StartMeeting } = await import('./NewMeeting.tsx');
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -659,4 +661,35 @@ it('creates a meeting as before when the saved bots cannot be read', async () =>
   expect(f.container.querySelector('[role="alert"]')?.textContent).toContain('loadFailed');
   await press(f, 'cancel');
   expect((await submit(f))?.participants).toHaveLength(3);
+});
+
+it('has the opening question and its attachment in the new meeting before going there', async () => {
+  const f = await mount([profile('ready')]);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.clear();
+  });
+  await act(async () => root.render(<NewMeetingHost />));
+  const attachment = createTextAttachment('review.txt', 'text/plain', 'README.md:1');
+  await act(async () =>
+    openNewMeeting('project_1', {
+      title: 'Session',
+      draft: { text: 'Which of these?', attachments: [attachment] },
+    }),
+  );
+  let held: unknown;
+  state.navigate.mockImplementationOnce(async () => {
+    held = readComposerDraft('meeting_1');
+  });
+  expect(host.querySelector('input')?.value).toBe('Session');
+  await act(async () =>
+    host
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+  );
+  expect(f.createSession).toHaveBeenCalledTimes(1);
+  expect(held).toMatchObject({ text: 'Which of these?', attachments: [attachment] });
 });
