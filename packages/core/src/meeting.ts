@@ -195,8 +195,9 @@ function messageMentions(
   selected: string[],
   config: MeetingConfig,
   modelNames?: ModelNames,
+  quotedText = false,
 ): string[] | null {
-  const typed = mentionsIn(text, config, true, modelNames);
+  const typed = quotedText ? [] : mentionsIn(text, config, true, modelNames);
   if (!typed) return null;
   const all = new Set([...selected, ...typed]);
   const known = [...config.participants.map((p) => p.participantId), SECRETARY_ID];
@@ -471,7 +472,11 @@ export class MeetingService {
     });
   }
 
-  send(sessionId: string, input: MeetingRoundRequest): Promise<MeetingResult> {
+  send(
+    sessionId: string,
+    input: MeetingRoundRequest,
+    { quotedText = false }: { quotedText?: boolean } = {},
+  ): Promise<MeetingResult> {
     return this.locked(sessionId, async () => {
       const parsed = MeetingRoundRequest.safeParse(input);
       if (!parsed.success) return err('invalid', 'The meeting request is not valid.');
@@ -513,6 +518,7 @@ export class MeetingService {
               request.mentions ?? [],
               meeting.config,
               this.deps.modelNames,
+              quotedText,
             );
         if (!mentions)
           return err('invalid', 'Mention meeting participants, or call the secretary on its own.');
