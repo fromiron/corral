@@ -7,6 +7,7 @@ import type {
 import {
   Badge,
   Button,
+  cn,
   EmptyState,
   SectionLabel,
   Table,
@@ -22,6 +23,7 @@ import { type DependencyList, useCallback, useEffect, useId, useState } from 're
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { type SettingsSection, useSettingsNavigation } from '../../workbench/navigation.ts';
+import { STACKED_TABLE } from '../../workbench/stackedTable.ts';
 
 // The library's resources: what is installed and whether it works, read-only. Editing, trust,
 // installation and unsaved-change protection stay in the settings dialog, which "Manage" opens
@@ -146,13 +148,7 @@ function map<T, U>(loaded: Loaded<T>, rows: (value: T) => U): Loaded<U> {
   return loaded.state === 'ready' ? { state: 'ready', value: rows(loaded.value) } : loaded;
 }
 
-export function LibraryResources({
-  projectId,
-  returnTo,
-}: {
-  projectId: string;
-  returnTo?: string | undefined;
-}) {
+export function LibraryResources({ projectId }: { projectId: string }) {
   const t = useTranslations('Library.resources');
   const { harnesses } = useServices();
   const [entries, retryEntries] = useLoaded(harnesses ? () => harnesses.entries() : null, [
@@ -185,29 +181,7 @@ export function LibraryResources({
     return rows.state === 'ready' && rows.value.length === 0;
   });
   const loading = RESOURCE_GROUPS.some((group) => rowsOf(group).state === 'loading');
-  const skillsLink = (
-    <div className="flex items-center border-b border-border py-1">
-      <Button
-        variant="ghost"
-        render={
-          <Link
-            to="/library/skills"
-            search={{ project: projectId, ...(returnTo ? { returnTo } : {}) }}
-          />
-        }
-      >
-        {t('openSkills')}
-      </Button>
-    </div>
-  );
-  // Availability is one state; the Skills link is navigation, not another resource group.
-  if (!harnesses)
-    return (
-      <div className="grid gap-4">
-        {skillsLink}
-        <EmptyState title={t('localOnly')} />
-      </div>
-    );
+  if (!harnesses) return <EmptyState title={t('localOnly')} />;
   if (!loading && listed.length === 0)
     return (
       <div className="grid justify-items-center gap-4">
@@ -215,12 +189,10 @@ export function LibraryResources({
           <EmptyState title={t('emptyTitle')} />
         </div>
         <AddResources groups={empty} projectId={projectId} />
-        {skillsLink}
       </div>
     );
   return (
     <div className="flex flex-col gap-8">
-      {skillsLink}
       {listed.map((group) => (
         <ResourceSection
           key={group}
@@ -279,7 +251,11 @@ function ResourceSection({
   const heading = useId();
   const name = t(`group.${group}`);
   return (
-    <section data-resource-group={group} aria-labelledby={heading} className="flex flex-col gap-2">
+    <section
+      data-resource-group={group}
+      aria-labelledby={heading}
+      className="@container flex flex-col gap-2"
+    >
       <div id={heading}>
         <SectionLabel {...(rows.state === 'ready' ? { count: rows.value.length } : {})}>
           {name}
@@ -312,8 +288,8 @@ export function ResourceTable({
   const t = useTranslations('Library.resources');
   const navigation = useSettingsNavigation();
   return (
-    <Table aria-label={t(`group.${group}`)}>
-      <TableHeader>
+    <Table aria-label={t(`group.${group}`)} className={STACKED_TABLE.table}>
+      <TableHeader className={STACKED_TABLE.head}>
         <TableRow>
           <TableHead>{t('name')}</TableHead>
           <TableHead>{t('scope')}</TableHead>
@@ -324,17 +300,17 @@ export function ResourceTable({
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody className={STACKED_TABLE.body}>
         {rows.map((row, index) => (
-          <TableRow key={row.key} index={index}>
-            <TableCell className="text-foreground">
+          <TableRow key={row.key} index={index} className={STACKED_TABLE.row}>
+            <TableCell className="text-foreground @max-lg:col-span-2">
               <span className="break-words">{row.name}</span>
               {row.detail ? (
                 <span className="ml-2 text-caption text-muted-foreground">{row.detail}</span>
               ) : null}
             </TableCell>
             <TableCell>{t(`scopes.${row.scope}`)}</TableCell>
-            <TableCell>
+            <TableCell className="@max-lg:pl-0">
               <Badge
                 variant="dot"
                 size="compact"
@@ -349,7 +325,7 @@ export function ResourceTable({
                 {t(`states.${row.state}`)}
               </Badge>
             </TableCell>
-            <TableCell>
+            <TableCell className={cn('@max-lg:empty:hidden', STACKED_TABLE.wide)}>
               {row.issue ? (
                 <span className="flex flex-col gap-0.5">
                   <span>{t(`issue.${row.issue}.cause`)}</span>
@@ -359,7 +335,7 @@ export function ResourceTable({
                 <span className="text-caption">{t('trustNext')}</span>
               ) : null}
             </TableCell>
-            <TableCell className="text-right">
+            <TableCell className="text-right @max-lg:col-start-3 @max-lg:row-start-1">
               <Button
                 variant="ghost"
                 size="compact"

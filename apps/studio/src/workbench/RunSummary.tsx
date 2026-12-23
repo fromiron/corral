@@ -11,6 +11,7 @@ import {
   executionViewPresence,
   type ModelPrices,
   type Presence,
+  projectionPresence,
   type RunTrace,
   type TraceCall,
   type TraceStep,
@@ -53,6 +54,7 @@ export interface RunSummaryProps {
   snapshot: RunSnapshot;
   prices?: ModelPrices | undefined;
   compact?: boolean;
+  stateShown?: boolean;
   waterfall?: boolean;
   modelObservation?: ObservationLevel | undefined;
   singleTask?: (executionId: string) => ReactNode;
@@ -77,6 +79,7 @@ export function RunSummary({
   snapshot,
   prices,
   compact = false,
+  stateShown = false,
   waterfall = false,
   modelObservation,
   singleTask,
@@ -132,13 +135,14 @@ export function RunSummary({
           ? 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption text-muted-foreground empty:hidden'
           : failures
             ? 'trace-failure-notice'
-            : 'flex flex-wrap items-center justify-between gap-2 text-body'
+            : 'flex flex-wrap items-center justify-between gap-2 text-body empty:hidden'
       }
     >
       <RunVerdictLine
         verdict={result}
         bundle={bundle?.verdict ? bundle : undefined}
         compact={compact}
+        stateShown={stateShown}
         modelObservation={modelObservation}
         noRequests={Object.keys(projection.modelCalls).length === 0}
       />
@@ -179,7 +183,13 @@ export function RunSummary({
       ) : null}
       {!compact ? (
         <>
-          {trace?.steps.length ? <TraceStepLedger {...controls} trace={trace} /> : null}
+          {trace?.steps.length ? (
+            <TraceStepLedger
+              {...controls}
+              trace={trace}
+              shown={stateShown ? projectionPresence(projection, events) : null}
+            />
+          ) : null}
           <div className="grid min-w-0 items-start gap-3 @min-[48rem]/summary:grid-cols-2">
             <TraceContext rows={context} projection={projection} snapshot={snapshot} />
             <TraceUsage

@@ -1,3 +1,4 @@
+import type { FileChangeView } from '@corral/client';
 import {
   type ExecutionStatus,
   TERMINAL_EXECUTION_STATUSES,
@@ -79,7 +80,7 @@ export interface ChatWidgetModel {
   chips: ReturnType<typeof visibleWidgets>;
   changesLabel: 'provisional' | 'fixed' | 'unavailable' | 'error' | null;
   changeFiles: number | null;
-  changeLines: number | null;
+  changeRows?: readonly FileChangeView[];
   changeAdditions: number | null;
   changeDeletions: number | null;
   agents: { total: number; working: number; waiting: number; failed: number } | null;
@@ -210,9 +211,11 @@ function useChatWidgetState(
     target: typeof target;
     source: typeof workspaces;
     value: ReturnType<typeof changesPresentation> | null;
+    files: readonly FileChangeView[];
   } | null>(null);
-  const changes =
-    changeRead?.target === target && changeRead.source === workspaces ? changeRead.value : null;
+  const currentChanges =
+    changeRead?.target === target && changeRead.source === workspaces ? changeRead : null;
+  const changes = currentChanges?.value ?? null;
   const { revision: fileRevision, poll: pollChanges } = useMemo(
     () => fileChangeSignals(Object.values(projection?.toolCalls ?? {}), projection?.status, live),
     [projection?.toolCalls, projection?.status, live],
@@ -223,8 +226,10 @@ function useChatWidgetState(
     if (!presentationRunId || !workspaces) return;
     let current = true;
     let pending = false;
-    const setChanges = (value: ReturnType<typeof changesPresentation> | null) =>
-      setChangeRead({ target, source: workspaces, value });
+    const setChanges = (
+      value: ReturnType<typeof changesPresentation> | null,
+      files: readonly FileChangeView[] = [],
+    ) => setChangeRead({ target, source: workspaces, value, files });
     const read = () => {
       if (pending) return;
       pending = true;
@@ -241,18 +246,17 @@ function useChatWidgetState(
           ).length;
           const additions = value.files.reduce((sum, file) => sum + (file.additions ?? 0), 0);
           const deletions = value.files.reduce((sum, file) => sum + (file.deletions ?? 0), 0);
-          const lines = additions + deletions;
           setChanges(
             changesPresentation({
               baselineApplied: true,
               provisional: live,
               state: value.unavailable ? 'unavailable' : 'ready',
               files: value.files.length,
-              lines: uncounted ? null : lines,
               additions: uncounted ? null : additions,
               deletions: uncounted ? null : deletions,
               uncounted,
             }),
+            value.files,
           );
         })
         .catch((cause: unknown) => {
@@ -518,7 +522,7 @@ function useChatWidgetState(
             ? 'error'
             : null,
     changeFiles: changes?.kind === 'count' ? changes.files : null,
-    changeLines: changes?.kind === 'count' ? changes.lines : null,
+    changeRows: currentChanges?.value?.kind === 'count' ? currentChanges.files : [],
     changeAdditions: changes?.kind === 'count' ? changes.additions : null,
     changeDeletions: changes?.kind === 'count' ? changes.deletions : null,
     agents,

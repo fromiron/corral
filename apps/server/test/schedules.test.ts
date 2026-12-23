@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ResolvedPermissionMode, ScheduleDraft } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate } from '@corral/testkit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { type ScheduleDependencies, ScheduleService } from '../src/schedules/service.ts';
 import { ScheduleStore } from '../src/schedules/store.ts';
 import { nextScheduleTime } from '../src/schedules/time.ts';
@@ -19,6 +19,7 @@ const draft: ScheduleDraft = {
   timezone: 'UTC',
   destination: { kind: 'existing', sessionId: 'conversation' },
   rule: { kind: 'daily', time: '09:00' },
+  condition: 'always',
   request: { brief: 'Summarize the notes.', choice: { modelProfile: 'model-a' }, mode: 'mock' },
 };
 
@@ -36,6 +37,8 @@ function fixture() {
   let refusal: 'folder_unavailable' | 'project_missing' | null = null;
   let pause: Gate | undefined;
   let busy = false;
+  let seen: string | null = 'first';
+  const failed = new Set<string>();
   const active = new Set<string>();
   const results = new Map<
     string,
@@ -51,6 +54,8 @@ function fixture() {
     inspect: () => ({ permission, target: 'direct', problem: refusal }),
     busy: () => busy,
     active: (id) => active.has(id),
+    succeeded: (id) => !failed.has(id),
+    observe: async () => seen,
     previous: (id) => results.get(id) ?? null,
     async start(s, o, signal, admit) {
       await pause?.wait();
@@ -83,6 +88,10 @@ function fixture() {
     results,
     started,
     recorded,
+    failed,
+    see: (value: string | null) => {
+      seen = value;
+    },
     set: (value: string) => {
       now = value;
     },
@@ -136,6 +145,47 @@ it('claims one due slot across two SQLite connections and ticks, and resolves pe
   } finally {
     db2.close();
   }
+});
+
+it('starts a conditional schedule only when what it watches changed since the last successful run', async () => {
+  const s = fixture();
+  let schedule = s.service.create({ ...draft, condition: 'files_changed' });
+  let day = 19;
+  const fire = async () => {
+    s.active.clear();
+    s.set(`2026-10-${day++}T09:00:00.000Z`);
+    await s.service.tick();
+    return s.service.history(schedule.id).occurrences[0];
+  };
+  const unchanged = { outcome: 'skipped', reason: 'unchanged', runId: null, basis: null };
+  expect(await fire()).toMatchObject({ outcome: 'started', basis: 'first' });
+  expect(await fire()).toMatchObject(unchanged);
+  s.see('second');
+  expect(await fire()).toMatchObject({ outcome: 'started', basis: 'second' });
+  s.see('written by the run');
+  s.service.workEnded((runId) => runId === 'run_2');
+  await vi.waitFor(() =>
+    expect(s.store.lastStarted(schedule.id)?.basis).toBe('written by the run'),
+  );
+  expect(await fire()).toMatchObject(unchanged);
+  s.failed.add('run_2');
+  expect(await fire()).toMatchObject({ outcome: 'started' });
+  s.see(null);
+  expect(await fire()).toMatchObject({ outcome: 'blocked', reason: 'condition_unreadable' });
+  s.see('written by the run');
+  expect(await fire()).toMatchObject(unchanged);
+  schedule = s.service.update(
+    schedule.id,
+    { ...draft, condition: 'files_changed', request: { ...draft.request, brief: 'Another.' } },
+    schedule.revision,
+  );
+  expect(await fire()).toMatchObject({ outcome: 'started' });
+  s.active.clear();
+  expect(await s.service.runNow(schedule.id, schedule.revision, 'by_hand')).toMatchObject({
+    outcome: 'started',
+    manual: true,
+  });
+  expect(s.started).toHaveLength(5);
 });
 
 it('compresses obsolete wall-clock slots and fires the latest only inside Harbor’s inclusive ten-minute grace', async () => {

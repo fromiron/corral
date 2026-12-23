@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "refused",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "runs"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:pull-request-checks-rerun:1",
+  "title": "PullRequestChecksRerun"
+}

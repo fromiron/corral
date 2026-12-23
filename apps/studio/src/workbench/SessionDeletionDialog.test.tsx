@@ -5,6 +5,9 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { fileSourceKey, treeState, updateTreeState } from './fileTreeState.ts';
+import { dockMemoryKey } from './panel/dock.ts';
+import { panelMemoryKey } from './panel/memory.ts';
 import { memoryPromptStash } from './promptStash.testing.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 
@@ -29,6 +32,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
   fixture.forgotten = [];
 });
 
@@ -140,6 +144,8 @@ async function mount(preview: SessionDeletionSummary, remove = vi.fn(async () =>
   };
 }
 
+const memories = [panelMemoryKey, dockMemoryKey, fileSourceKey];
+
 it('lists what this session would lose and waits while a run is unfinished', async () => {
   fixture.documents = {
     a: {
@@ -175,7 +181,17 @@ it('lists what this session would lose and waits while a run is unfinished', asy
   view.refresh(summary());
   await act(async () => view.button(messages.Sessions.deleteStop)?.click());
   expect(view.button(messages.Sessions.deleteConfirm)?.disabled).toBe(false);
+  for (const key of memories) {
+    localStorage.setItem(key('session'), 'remove');
+    localStorage.setItem(key('other'), 'keep');
+  }
+  updateTreeState('session', { query: 'filter' });
   await act(async () => view.button(messages.Sessions.deleteConfirm)?.click());
+  for (const key of memories) {
+    expect(localStorage.getItem(key('session'))).toBeNull();
+    expect(localStorage.getItem(key('other'))).toBe('keep');
+  }
+  expect(treeState('session').query).toBe('');
   expect(view.remove).toHaveBeenCalledWith('session', {
     expectedRevision: 4,
     copyGeneration: 3,
@@ -204,7 +220,9 @@ it('a copy still held cannot be deleted, and a stale revision is not success', a
       throw new ApiError(409, 'REVISION_CONFLICT', 'the session changed');
     }),
   );
+  localStorage.setItem(panelMemoryKey('session'), 'open');
   await act(async () => late.button(messages.Sessions.deleteConfirm)?.click());
+  expect(localStorage.getItem(panelMemoryKey('session'))).toBe('open');
   expect(late.onDeleted).not.toHaveBeenCalled();
   expect(late.remove).toHaveBeenCalledTimes(1);
   expect(late.dialog()?.querySelector('[role="alert"]')?.textContent).toContain('changed');
@@ -214,6 +232,12 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   fixture.documents = {};
   fixture.recoveries = [];
   localStorage.setItem('corral:session-draft:session', 'gone');
+  const uncertain = (workspace: string, mode: string) =>
+    `corral:submission:v1:${JSON.stringify(['server', workspace, 'project', 'session', mode])}`;
+  sessionStorage.setItem(uncertain('host', 'live'), 'unconfirmed');
+  sessionStorage.setItem(uncertain('host', 'mock'), 'unconfirmed');
+  sessionStorage.setItem(uncertain('other', 'live'), 'stay');
+  localStorage.setItem(dockMemoryKey('session'), 'open');
   localStorage.setItem('corral:meeting-handoff:session:decision_1', '{}');
   localStorage.setItem('corral:meeting-records:v1:session', '1');
   localStorage.setItem('corral:meeting-deferred:v1:session', '["g1"]');
@@ -227,6 +251,7 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   );
   await act(async () => view.button(messages.Sessions.deleteConfirm)?.click());
   expect(view.onDeleted).toHaveBeenCalled();
+  expect(localStorage.getItem(dockMemoryKey('session'))).toBeNull();
   expect(fixture.forgotten).toEqual(['session']);
   expect(localStorage.getItem('corral:session-draft:session')).toBeNull();
   expect(localStorage.getItem('corral:meeting-handoff:session:decision_1')).toBeNull();
@@ -234,6 +259,9 @@ it('a repeated delete that is no longer found is done and clears this browser', 
   expect(localStorage.getItem('corral:meeting-deferred:v1:session')).toBeNull();
   expect(localStorage.getItem('corral:meeting-deferred:v1:other')).toBe('["g1"]');
   expect(localStorage.getItem('corral:session-draft:other')).toBe('stay');
+  expect(sessionStorage.getItem(uncertain('host', 'live'))).toBeNull();
+  expect(sessionStorage.getItem(uncertain('host', 'mock'))).toBeNull();
+  expect(sessionStorage.getItem(uncertain('other', 'live'))).toBe('stay');
 });
 
 it('warns that applied source folder changes and their restore points go with the session', async () => {

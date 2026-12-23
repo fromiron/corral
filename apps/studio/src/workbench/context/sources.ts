@@ -43,11 +43,15 @@ type PinnedSource = Extract<
   TextAttachmentProvenance,
   { kind: 'thread' | 'pull_request' | 'issue' }
 >;
+const isQuoteSource = (
+  source: TextAttachmentProvenance,
+): source is Extract<TextAttachmentProvenance, { kind: 'reply' | 'meeting_answer' }> =>
+  source.kind === 'reply' || source.kind === 'meeting_answer';
 const ownsSource = (
   services: StudioServices,
   source: Exclude<
     TextAttachmentProvenance,
-    { kind: 'reply' | 'page' | 'thread' | 'pull_request' | 'issue' }
+    { kind: 'reply' | 'meeting_answer' | 'page' | 'thread' | 'pull_request' | 'issue' }
   >,
 ) =>
   services.mode === 'server' &&
@@ -144,7 +148,7 @@ export async function readAttachmentSource(
   if (source?.kind === 'pull_request' || source?.kind === 'issue') return { state: 'pinned' };
   if (source?.kind === 'thread') return readThread(services, source);
   // A reply quote and a page note name no workspace; they are never read back from one.
-  if (!source || source.kind === 'reply' || source.kind === 'page' || !ownsSource(services, source))
+  if (!source || isQuoteSource(source) || source.kind === 'page' || !ownsSource(services, source))
     return unavailable();
   try {
     if (source.kind === 'code') return await readCode(services, item, source);
@@ -271,7 +275,7 @@ export async function recaptureAttachmentSource(
   if (source?.kind === 'thread' || source?.kind === 'pull_request' || source?.kind === 'issue')
     return repin(services, source, sessionId);
   // A reply quote and a page note name no workspace; they are never read back from one.
-  if (!source || source.kind === 'reply' || source.kind === 'page' || !ownsSource(services, source))
+  if (!source || isQuoteSource(source) || source.kind === 'page' || !ownsSource(services, source))
     return null;
   if (source.kind === 'preview') return null;
   if (source.kind === 'code') {

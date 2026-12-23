@@ -1005,6 +1005,58 @@ it('reopens when the ACP preference changes and resumes the resulting v2 session
   expect(events('prompt').at(-1)?.sessionId).toBe(v2SessionId);
 });
 
+it('reads private child evidence only at the authenticated run, execution and participant address', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'v2');
+  const agent = await f.registerFixture();
+  const p = await f.finish(f.start(f.external(agent.agentId, '@inspect-child @inspect-secrets')));
+  expect(p.status).toBe('succeeded');
+  const [executionId] = p.executionOrder;
+  if (!executionId) throw new Error('Missing lead');
+  expect(p.executionOrder).toHaveLength(1);
+  expect(
+    Object.values(p.toolCalls)
+      .map((call) => call.name)
+      .sort(),
+  ).toEqual(['submit_result', 'write_artifact']);
+  expect((await f.transport().getConversationTurn(p.runId))?.answer).toBe('final answer');
+  const path = (id: string, execution = executionId, run = p.runId) =>
+    `/runs/${run}/executions/${execution}/collaborators/${id}`;
+  expect((await fetch(`${f.server.url}/api/v1${path('1')}`)).status).toBe(401);
+  for (const url of [path('0'), path('3'), path('1', 'other'), path('1', executionId, 'other')]) {
+    const absent = await f.request(url);
+    expect(absent.status).toBe(404);
+    expect(await absent.json()).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
+  }
+  await f.restart();
+  const response = await f.request(path('1'));
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(await response.json()).toEqual({
+    authority: 'driver_reported',
+    task: { text: 'Review the patch', truncated: false },
+    reply: { text: 'Ready for review', truncated: false },
+    tools: { items: [{ kind: 'read', status: 'completed' }], truncated: false },
+  });
+  const secret = await f.files().externalAgentDetail(p.runId, executionId, 2);
+  expect(secret?.task?.text).toContain('Check');
+  expect(secret?.reply?.text).toContain('Checked');
+  expect(JSON.stringify(secret)).not.toMatch(
+    /fixture|private|Users|very-secret|abc-123|msg-secret/,
+  );
+  const store = new SqliteRunStore(f.db);
+  const records = JSON.stringify([
+    store.readEvents(p.runId, 0),
+    p,
+    await f.transport().exportRun(p.runId),
+  ]);
+  expect(records).not.toMatch(
+    /Review the patch|Ready for review|worker-private|private-title|private-call|private-message|very-secret|abc-123/,
+  );
+  const evidence = new SqliteEvidenceStore(f.db);
+  evidence.release({ runId: p.runId, sessionId: f.sessionId, bytes: 0 }, new Date().toISOString());
+  expect(await f.files().externalAgentDetail(p.runId, executionId, 1)).toBeNull();
+});
+
 it('keeps earlier ACP v2 messages only in run-scoped Trace detail across restart', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'v2');
   const agent = await f.registerFixture();

@@ -1,5 +1,34 @@
+import { z } from 'zod';
 import type { EvidenceAuthority } from './acp-outcomes.ts';
+import { ExternalToolKind } from './events.ts';
 import type { RuntimeCheckpointState } from './runtime-checkpoints.ts';
+
+export const EXTERNAL_AGENT_LIMIT = 32;
+export const EXTERNAL_TOOL_LIMIT = 32;
+export const EXTERNAL_TEXT_LIMIT = 4096;
+export const EXTERNAL_DETAIL_PREFIX = 'acp_child_';
+
+const reportedText = z.strictObject({
+  text: z.string().max(EXTERNAL_TEXT_LIMIT),
+  truncated: z.boolean(),
+});
+export const ExternalAgentDetail = z.strictObject({
+  authority: z.literal('driver_reported'),
+  task: reportedText.nullable(),
+  reply: reportedText.nullable(),
+  tools: z.strictObject({
+    items: z
+      .array(
+        z.strictObject({
+          kind: ExternalToolKind,
+          status: z.enum(['pending', 'in_progress', 'completed', 'failed', 'cancelled', 'unknown']),
+        }),
+      )
+      .max(EXTERNAL_TOOL_LIMIT),
+    truncated: z.boolean(),
+  }),
+});
+export type ExternalAgentDetail = z.infer<typeof ExternalAgentDetail>;
 
 export const OBSERVATION_KEYS = [
   'modelRequests',
@@ -14,6 +43,7 @@ export const OBSERVATION_KEYS = [
 export type ObservationKey = (typeof OBSERVATION_KEYS)[number];
 
 export const TIER_B_BODY_PREFIXES = [
+  EXTERNAL_DETAIL_PREFIX,
   'advice_',
   'result_',
   'progress_',

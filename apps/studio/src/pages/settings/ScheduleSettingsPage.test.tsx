@@ -46,6 +46,7 @@ function schedule(overrides: Partial<Schedule> = {}): Schedule {
     destination: { kind: 'new', target: 'worktree' },
     timezone: 'UTC',
     rule: { kind: 'weekly', time: '09:00', weekdays: [1, 2, 3, 4, 5] },
+    condition: 'always',
     request: { brief: 'Read the failing tests', choice: { modelProfile: 'model-a' }, mode: 'mock' },
     revision: 1,
     createdAt: '2026-12-09T08:00:00.000Z',
@@ -75,6 +76,7 @@ function occurrence(overrides: Partial<ScheduledOccurrence> = {}): ScheduledOccu
     permissionMode: 'auto',
     permissionModeSource: 'project',
     target: 'worktree',
+    basis: null,
     ...overrides,
   };
 }
@@ -270,7 +272,7 @@ it('creates a weekday-morning schedule in the window’s time zone for a new wor
   expect(view.toggle()?.getAttribute('aria-checked')).toBe('true');
 });
 
-it('saves a chosen interval in minutes', async () => {
+it('saves a chosen interval in minutes with its condition', async () => {
   const view = await shown();
   await view.press(words.new);
   const dialog = await vi.waitFor(() =>
@@ -298,11 +300,28 @@ it('saves a chosen interval in minutes', async () => {
     return must(found);
   });
   await view.type(minutes, '30');
+  await act(async () =>
+    dialog
+      .querySelector<HTMLElement>(`button[role="combobox"][aria-label="${words.fields.condition}"]`)
+      ?.click(),
+  );
+  const changed = await vi.waitFor(() =>
+    must(
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (option) => option.textContent === words.condition.files_changed,
+      ),
+    ),
+  );
+  await act(async () => changed.click());
   await view.press(words.create, dialog);
   await vi.waitFor(() =>
     expect(view.server.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
       rule: { kind: 'interval', everyMs: 1_800_000 },
+      condition: 'files_changed',
     }),
+  );
+  await vi.waitFor(() =>
+    expect(view.container.textContent).toContain(words.condition.files_changed),
   );
 });
 
@@ -401,6 +420,33 @@ it('says a change made elsewhere in place and reads the list again', async () =>
   );
   await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
   expect(view.container.textContent).not.toContain('server words');
+});
+
+it('returns focus without deleting on Escape and preserves a schedule when removal fails', async () => {
+  const view = await shown([schedule()]);
+  await vi.waitFor(() => expect(view.row()).not.toBeNull());
+  await act(async () => view.row()?.click());
+  const confirm = () => must(document.querySelector<HTMLElement>('[role="dialog"]'));
+  const trigger = () =>
+    [...view.container.querySelectorAll('button')].find(
+      (button) => button.textContent === words.delete,
+    );
+  await view.press(words.delete);
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(words.cancel));
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(view.server.calls.some((call) => call.method === 'DELETE')).toBe(false);
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger()));
+  await view.press(words.delete);
+  view.server.refuse = { code: 'INTERNAL', status: 503 };
+  await view.press(words.delete, confirm());
+  await vi.waitFor(() => expect(view.container.querySelector('[role="alert"]')).not.toBeNull());
+  expect(view.container.textContent).toContain('Morning check');
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger()));
 });
 
 it('deletes only after the confirmation names the schedule', async () => {

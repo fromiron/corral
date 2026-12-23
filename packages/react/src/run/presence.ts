@@ -33,7 +33,7 @@ export interface Presence {
   /** The kit glyph; a session without a run has none. */
   glyph: AgentStatus | null;
   /** Key in the `Presence` message namespace. */
-  labelKey: `state.${PresenceKind | 'cancelling'}`;
+  labelKey: `state.${PresenceKind | 'cancelling' | 'needs_revision'}`;
   detailKey?: `detail.${PresenceDetail}`;
 }
 

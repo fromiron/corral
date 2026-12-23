@@ -398,6 +398,31 @@ for (const protocol of ['v1', 'v2'] as const) {
     const info = page.getByRole('dialog');
     await expect(info).toContainText('Agent 1');
     await expect(info).toContainText('2 messages');
+    if (protocol === 'v2') {
+      await expect(info.getByText('Check the release notes.')).toBeVisible();
+      await expect(info.getByText('Private content')).toBeVisible();
+      await expect(info).not.toContainText(/fork-private|private-skill|private-task/);
+    } else {
+      await expect(info).not.toContainText(/Private content|Details unavailable/);
+    }
+    await expect(info.getByRole('button')).toHaveCount(1);
+    if (protocol === 'v2') {
+      await page.keyboard.press('Escape');
+      await expect(info).toBeHidden();
+      await graph.getByRole('button', { name: /^Agent 1 ·/ }).click();
+      await expect(info.getByText('Check the release build.')).toBeVisible();
+      const close = info.getByRole('button', { name: 'Close quick information' });
+      await close.focus();
+      await page.keyboard.press('Tab');
+      await expect(info.getByText('Tool activity')).toBeInViewport();
+      const end = info.getByText('Truncated', { exact: true });
+      await expect(end).not.toBeInViewport();
+      await page.keyboard.press('End');
+      await expect(end).toBeInViewport();
+      await expect(info.getByRole('heading', { name: 'Agent 1' })).toBeInViewport();
+      await expect(close).toBeInViewport();
+      await expect(info).not.toContainText('After cancellation.');
+    }
     await page.reload();
     await show.click();
     await graph.getByRole('button', { name: 'List', exact: true }).click();

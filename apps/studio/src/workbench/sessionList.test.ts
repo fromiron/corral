@@ -132,6 +132,20 @@ describe('sessionGroups', () => {
     });
   });
 
+  it('marks a conversation whose result needs revision as such, not as done', () => {
+    const latest = { ...run('F', 'succeeded', '2026-11-01T00:00:00Z') };
+    const shown = (phase: 'needs_revision' | 'completed') =>
+      sessionPresences(
+        [listed('F')],
+        [{ ...latest, work: { phase, revision: 1, paused: false } }],
+      ).get('F');
+    expect(shown('needs_revision')).toMatchObject({
+      glyph: 'failed',
+      labelKey: 'state.needs_revision',
+    });
+    expect(shown('completed')).toMatchObject({ glyph: 'done', labelKey: 'state.succeeded' });
+  });
+
   // A waits for the person, B failed, C runs, D has only a purpose, E finished.
   const sessions = [
     listed('A'),

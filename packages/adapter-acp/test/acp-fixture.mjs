@@ -147,6 +147,11 @@ function nestedSessions(root, many) {
     });
   branch(root, 'child');
   branch('child', 'fork-private');
+  update('fork-private', {
+    sessionUpdate: 'user_message',
+    messageId: 'private-task',
+    content: [{ type: 'text', text: 'Check the release notes.' }],
+  });
   branch('unrelated', 'orphan');
   branch(root, 'sibling');
   branch('sibling', 'fork-private');
@@ -202,7 +207,23 @@ function nestedSessions(root, many) {
     content: message.content,
   });
   state('fork-private', 'idle', { stopReason: 'end_turn' });
+  update('child', {
+    sessionUpdate: 'user_message',
+    messageId: 'request',
+    content: [{ type: 'text', text: 'Check the release build.' }],
+  });
+  update('child', {
+    sessionUpdate: 'agent_message',
+    messageId: 'draft',
+    content: [{ type: 'text', text: many ? 'Partial report.\n'.repeat(300) : 'Partial report.' }],
+  });
   state('child', 'idle', { stopReason: 'cancelled' });
+  update('child', {
+    sessionUpdate: 'agent_message',
+    messageId: 'late',
+    content: [{ type: 'text', text: 'After cancellation.' }],
+  });
+  tool('child', 'late-call', 'Read', { kind: 'read' });
   state('sibling', 'idle', { stopReason: 'error' });
 }
 
@@ -345,6 +366,60 @@ function v2Modes(currentValue) {
   };
 }
 
+function inspectChild(root, long) {
+  const child = 'worker-private';
+  const block = (text) => ({ type: 'text', text });
+  const reply = (session, messageId, text) =>
+    update(session, { sessionUpdate: 'agent_message', messageId, content: [block(text)] });
+  reply(child, 'too-soon', 'unlinked');
+  update(root, {
+    sessionUpdate: 'subagent_update',
+    sessionId: child,
+    title: 'private-title',
+    state: { state: 'running' },
+  });
+  update(root, {
+    sessionUpdate: 'session_message',
+    senderSessionId: root,
+    recipientSessionId: child,
+    messageId: 'private-message',
+    content: [block(long ? 'x'.repeat(4100) : 'Review the patch')],
+  });
+  reply(child, 'notice', 'draft');
+  for (const text of long ? ['a'.repeat(4095), '🔍end'] : ['Ready ', 'for review'])
+    update(child, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'result',
+      content: block(text),
+    });
+  reply(child, 'notice', 'late edit to an earlier message');
+  reply('stranger', 'result', 'unlinked');
+  update(child, {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'private-call',
+    kind: 'read',
+    status: 'in_progress',
+    rawInput: { path: '/private/file' },
+    title: 'private-title',
+  });
+  for (let i = 0; i < 2; i++)
+    update(child, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'private-call',
+      status: 'completed',
+    });
+  if (long)
+    for (let i = 0; i < 40; i++)
+      update(child, {
+        sessionUpdate: 'tool_call',
+        toolCallId: String(i),
+        kind: 'edit',
+        status: 'failed',
+      });
+  state(child, 'idle', { stopReason: 'end_turn', usage: { inputTokens: 987, outputTokens: 654 } });
+  reply(child, 'late', 'after child ended');
+}
+
 async function v2Prompt(message) {
   const { sessionId, prompt } = message.params;
   const text = prompt.map((block) => block.text).join('');
@@ -361,6 +436,49 @@ async function v2Prompt(message) {
   state('another-session', 'idle', { stopReason: 'end_turn' });
   if (text.includes('@nested-sessions'))
     nestedSessions(sessionId, text.includes('@nested-sessions-many'));
+  if (text.includes('@inspect-child')) inspectChild(sessionId, text.includes('@long'));
+  if (text.includes('@inspect-address')) {
+    const message = { sessionUpdate: 'session_message', messageId: 'assigned' };
+    update(sessionId, { sessionUpdate: 'subagent_update', sessionId: 'recipient' });
+    update(sessionId, { ...message, recipientSessionId: 'recipient' });
+    update(sessionId, {
+      ...message,
+      sessionUpdate: 'session_message_chunk',
+      content: { type: 'text', text: 'Audit changelog' },
+    });
+    update(sessionId, { ...message, senderSessionId: sessionId });
+    if (text.includes('@cancel-recipient')) state('recipient', 'idle', { stopReason: 'cancelled' });
+    if (text.includes('@withdraw')) {
+      update(sessionId, { ...message, content: [{ type: 'text', text: 'withdrawn' }] });
+      update(sessionId, { ...message, recipientSessionId: null });
+    }
+  }
+  if (text.includes('@inspect-secrets')) {
+    update(sessionId, {
+      sessionUpdate: 'subagent_update',
+      sessionId: 'secret-child',
+      prompt: 'Check /home/fixture/private.js with token=very-secret-value',
+      state: { state: 'running' },
+    });
+    update('secret-child', {
+      sessionUpdate: 'agent_message',
+      messageId: 'msg-secret',
+      content: [{ type: 'text', text: 'Checked C:\\Users\\private\\file.txt with Bearer abc-123' }],
+    });
+  }
+  if (text.includes('@stray-child')) {
+    update(sessionId, {
+      sessionUpdate: 'session_message_chunk',
+      messageId: 'private-message',
+      content: { type: 'text', text: 'stale instruction' },
+    });
+    for (const child of ['worker-private', 'replayed-worker'])
+      update(child, {
+        sessionUpdate: 'agent_message',
+        messageId: 'stray',
+        content: [{ type: 'text', text: 'stale answer' }],
+      });
+  }
   if (text.includes('@split-report')) {
     const incoming = { sessionUpdate: 'session_message', messageId: 'from-skill' };
     const outgoing = { sessionUpdate: 'session_message', messageId: 'to-main' };
@@ -464,6 +582,14 @@ async function v2Prompt(message) {
         ? { inputTokens: 160, cachedReadTokens: 120, outputTokens: 9, totalTokens: 169 }
         : { inputTokens: 3, outputTokens: 5 },
   });
+  if (text.includes('@inspect-child')) {
+    state('worker-private', 'running');
+    update('worker-private', {
+      sessionUpdate: 'agent_message',
+      messageId: 'late',
+      content: [content('after turn')],
+    });
+  }
   if (delayedAcknowledgement) acknowledge();
 }
 const handlers = {
@@ -527,6 +653,18 @@ const handlers = {
       ...(version === 2 ? { mcpTypes: params.mcpServers?.map(({ type }) => type) } : {}),
     });
     if (version === 2) {
+      if (caps.includes('replay-child')) {
+        update(params.sessionId, {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'replayed-worker',
+          prompt: 'replayed task',
+        });
+        update('replayed-worker', {
+          sessionUpdate: 'agent_message',
+          messageId: 'old',
+          content: [{ type: 'text', text: 'replay' }],
+        });
+      }
       state(params.sessionId, 'idle', { stopReason: 'cancelled' });
       return v2Modes('default');
     }

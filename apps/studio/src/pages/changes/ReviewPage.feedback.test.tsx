@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
@@ -585,4 +586,79 @@ it('does not start another request while the finished run is waiting for result 
   await act(async () => send?.click());
   expect(view.startRun).not.toHaveBeenCalled();
   expect(view.recordFeedback).not.toHaveBeenCalled();
+});
+
+it('takes the draft comments to a new meeting without sending or changing them', async () => {
+  const view = await mount();
+  const asked: NewMeetingRequest[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent<NewMeetingRequest>).detail);
+  window.addEventListener(NEW_MEETING, hear);
+  const button = [...view.container.querySelectorAll('button')].find(
+    (item) => item.textContent === 'Review.discuss',
+  );
+  await act(async () => button?.click());
+  window.removeEventListener(NEW_MEETING, hear);
+  expect(asked).toHaveLength(1);
+  expect(view.feedbackText).toHaveBeenCalledWith(
+    expect.any(String),
+    [view.comments()[0]?.commentId],
+    {
+      withChange: true,
+    },
+  );
+  expect(asked[0]).toMatchObject({
+    projectId: 'project',
+    seed: {
+      title: 'Session',
+      draft: {
+        text: 'Review.discussQuestion',
+        attachments: [{ text: await view.feedbackText(), mime: 'text/plain' }],
+      },
+    },
+  });
+  expect(view.comments()[0]?.state).toBe('draft');
+  expect(view.recordFeedback).not.toHaveBeenCalled();
+  expect(view.startRun).not.toHaveBeenCalled();
+});
+
+it('takes and sends only the chosen comments, leaving the others as drafts', async () => {
+  const view = await mount();
+  expect(view.container.querySelector('[role="checkbox"]')).toBeNull();
+  view.addDraft();
+  await view.render();
+  const boxes = () => [
+    ...view.container.querySelectorAll<HTMLElement>('[role="checkbox"][aria-label]'),
+  ];
+  const button = (name: string) =>
+    [...view.container.querySelectorAll('button')].find((item) => item.textContent === name);
+  expect(boxes().map((box) => box.getAttribute('aria-checked'))).toEqual(['true', 'true']);
+  await act(async () => boxes()[0]?.click());
+  await act(async () => button('Review.discuss')?.click());
+  expect(view.feedbackText).toHaveBeenLastCalledWith(view.session.sessionId, ['comment_2'], {
+    withChange: true,
+  });
+  await act(async () => boxes()[1]?.click());
+  expect(button('Review.discuss')?.disabled).toBe(true);
+  expect(button('Review.sendReview')?.disabled).toBe(true);
+  await act(async () => boxes()[1]?.click());
+  await view.clickSend();
+  expect(view.recordFeedback).toHaveBeenCalledWith(
+    view.session.sessionId,
+    expect.objectContaining({ commentIds: ['comment_2'] }),
+  );
+  expect(view.comments().map((comment) => comment.state)).toEqual(['draft', 'submitted']);
+});
+
+it('says so instead of opening a meeting when the comments cannot be read', async () => {
+  const view = await mount();
+  view.feedbackText.mockRejectedValueOnce(new Error('No connection'));
+  const asked = vi.fn();
+  window.addEventListener(NEW_MEETING, asked);
+  const button = [...view.container.querySelectorAll('button')].find(
+    (item) => item.textContent === 'Review.discuss',
+  );
+  await act(async () => button?.click());
+  window.removeEventListener(NEW_MEETING, asked);
+  expect(asked).not.toHaveBeenCalled();
+  expect(view.container.textContent).toContain('No connection');
 });

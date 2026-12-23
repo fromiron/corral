@@ -353,9 +353,11 @@ const openMore = async (view: { container: HTMLElement }) => {
   await act(async () => more.click());
 };
 
-it('heads the view with the copy branch', async () => {
+it('names the copy branch in the more menu, not in the head', async () => {
   const view = await mount({ review: {} });
-  expect(view.container.textContent).toContain('corral/session-notes');
+  expect(view.container.textContent).not.toContain('corral/session-notes');
+  await openMore(view);
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('corral/session-notes');
 });
 
 it('marks the whole copy read from the more menu and tells the open views', async () => {

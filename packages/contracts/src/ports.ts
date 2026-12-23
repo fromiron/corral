@@ -15,6 +15,7 @@ import type {
   ExternalToolKind,
   ModelProfileSnapshot,
 } from './events.ts';
+import type { ExternalAgentDetail } from './evidence.ts';
 import type {
   CompactionReport,
   EffectiveHarnessSnapshot,
@@ -280,6 +281,11 @@ export interface AgentHost {
   ): Promise<ExternalQuestionAnswer>;
   reportExternalPlan?(modelCallId: string, items: ExternalPlan): Promise<void>;
   reportExternalTool?(update: ExternalToolUpdate): Promise<void>;
+  reportExternalAgentDetail?(
+    modelCallId: string,
+    agent: number,
+    detail: ExternalAgentDetail,
+  ): Promise<void>;
   reportExternalCollaboration?(report: ExternalCollaboration): Promise<void>;
   beforeExternalPrompt?(first: boolean): Promise<void>;
   checkpointContext?(

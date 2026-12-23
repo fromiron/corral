@@ -8,7 +8,7 @@ import {
 } from '@corral/contracts';
 import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import {
@@ -417,14 +417,14 @@ export function useComposerDraft({
   bringBackNow.current = bringBack;
 
   /** Editing a queued task takes it back into the box; sending again records a new version. */
-  const takeBack = (entry: SessionEntry) => {
-    bringBack(entry);
+  const takeBack = useCallback((entry: SessionEntry) => {
+    bringBackNow.current(entry);
     setTools(requestTools(entry.start));
     // Sent again, it is a next request: it waits while a run is going, else it starts. The send
     // key sends it as one, never as a join that would drop its permission mode and images.
     setQueued(true);
     setSteering(undefined);
-  };
+  }, []);
 
   const references = pickedReferences(text, picked);
   const chips = picked.filter(
@@ -502,7 +502,7 @@ export function useFileReference({
   text: string;
   write: (value: string) => void;
   setPicked: (update: (list: MentionItem[]) => MentionItem[]) => void;
-  onReferenceUsed: () => void;
+  onReferenceUsed: (() => void) | undefined;
 }) {
   const used = useRef<FileReference | null>(null);
   useEffect(() => {
@@ -519,14 +519,19 @@ export function useFileReference({
         lines: { start: reference.start, end: reference.end },
       },
     };
-    setPicked((list) => [...list, item]);
+    setPicked((list) => (list.some((other) => other.id === item.id) ? list : [...list, item]));
     const box = input.current;
     const at = box?.selectionStart ?? text.length;
     const before = text.slice(0, at);
     const token = mentionToken(item);
     const next = `${before}${before && !/\s$/.test(before) ? ' ' : ''}${token} ${text.slice(at)}`;
     write(next);
-    onReferenceUsed();
-    requestAnimationFrame(() => box?.focus());
+    onReferenceUsed?.();
+    const caret = next.length - (text.length - at);
+    requestAnimationFrame(() => {
+      if (!box?.isConnected || box.value !== next) return;
+      box.focus();
+      box.setSelectionRange(caret, caret);
+    });
   });
 }

@@ -1,4 +1,8 @@
+import type { SessionLocation } from '@corral/core';
+import { forgetDeletedTree } from './fileTreeState.ts';
+import { deviceStorage, forgetPanelMemory } from './panel/memory.ts';
 import type { PromptStash } from './promptStash.ts';
+import { forgetSubmissions } from './session/composer/useSubmission.ts';
 import { clearSessionDraft } from './sessionDraft.ts';
 
 const handoffPrefix = (sessionId: string) => `corral:meeting-handoff:${sessionId}:`;
@@ -24,8 +28,16 @@ export function sessionHandoffDraftCount(sessionId: string) {
   ).length;
 }
 
-/** Composer text, stashed prompts, handoff drafts and the meeting's view state for a deleted session. */
-export function clearDeletedSessionLocal(sessionId: string, promptStash: PromptStash) {
+export function clearDeletedSessionLocal(
+  session: SessionLocation,
+  workspaceId: string | undefined,
+  promptStash: PromptStash,
+) {
+  const { sessionId } = session;
+  forgetSubmissions(session, workspaceId);
+  const storage = deviceStorage();
+  forgetPanelMemory(storage, sessionId);
+  forgetDeletedTree(storage, sessionId);
   clearSessionDraft(sessionId);
   void promptStash.removeSession(sessionId);
   const meeting = meetingKeys(sessionId);

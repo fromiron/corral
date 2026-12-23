@@ -1,4 +1,4 @@
-import { Button, fontWeights, Select, Switch, TermHint } from '@corral/react/components';
+import { Button, EmptyView, fontWeights, Select, Switch, TermHint } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { ShortcutTable } from '../../CommandPalette.tsx';
@@ -55,12 +55,13 @@ export function SettingsLayout({
   const n = useTranslations('Navigation');
   const label = useSettingsSectionLabel();
   const needsProject = isProjectSection(active) && !projectId;
+  const choose = <EmptyView title={n('projectRequired')} className="settings-content" />;
   return (
     <div className="settings-layout flex h-full min-h-0 flex-col" data-settings-section={active}>
       {/* Narrow screens name the section in the dialog's own selector above. */}
       <header
         data-settings-header
-        className="flex shrink-0 flex-col gap-1 px-6 pt-5 pr-12 pb-4 max-sm:pt-0"
+        className="flex shrink-0 flex-col gap-1 px-6 pt-5 pr-12 pb-4 max-sm:pr-6"
       >
         {/* Below sm the row itself steps aside, so the header keeps its old spacing. */}
         <div className="flex min-w-0 items-center gap-1 max-sm:contents">
@@ -78,18 +79,18 @@ export function SettingsLayout({
             </span>
           ) : null}
         </div>
-        {needsProject ? (
-          <p className="text-body text-muted-foreground">{n('projectRequired')}</p>
-        ) : description ? (
+        {description && !needsProject ? (
           <p data-testid={descriptionId} className="text-body text-muted-foreground">
             {description}
           </p>
         ) : null}
       </header>
       {scroll ? (
-        <SettingsScroll className="min-h-0 flex-1">{needsProject ? null : children}</SettingsScroll>
+        <SettingsScroll className="min-h-0 flex-1">
+          {needsProject ? choose : children}
+        </SettingsScroll>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">{needsProject ? null : children}</div>
+        <div className="flex min-h-0 flex-1 flex-col">{needsProject ? choose : children}</div>
       )}
     </div>
   );
@@ -172,6 +173,22 @@ export function SettingsPage({
                 options={[
                   { value: 'enter', label: t('sendEnter') },
                   { value: 'mod-enter', label: t('sendModEnter') },
+                ]}
+              />
+            </section>
+
+            <section {...target('follow-up')} className="settings-row">
+              <div>
+                <h3>{t('followUp')}</h3>
+                <p>{t('followUpHint')}</p>
+              </div>
+              <Select
+                label={t('followUp')}
+                value={prefs.followUp}
+                onValueChange={(followUp) => changePreferences({ followUp })}
+                options={[
+                  { value: 'join', label: t('followUpJoin') },
+                  { value: 'queue', label: t('followUpQueue') },
                 ]}
               />
             </section>

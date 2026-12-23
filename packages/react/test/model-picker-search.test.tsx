@@ -160,6 +160,30 @@ describe('model picker search and groups', () => {
     expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-label', models[0]?.name);
   });
 
+  it('scrolls farther to reveal the last two-line option when text size doubles', async () => {
+    const models = many(40).map((model) => ({ ...model, description: 'A second line' }));
+    const root = document.documentElement;
+    const original = root.style.fontSize;
+    const reachEnd = async (fontSize: string) => {
+      root.style.fontSize = fontSize;
+      const { unmount } = render(<Picker defaultOpen models={models} />);
+      const field = await screen.findByRole('combobox', { name: 'Search models' });
+      fireEvent.keyDown(field, { key: 'End' });
+      const last = screen.getAllByRole('option').at(-1);
+      expect(last).toHaveAttribute('aria-posinset', String(models.length));
+      expect(field).toHaveAttribute('aria-activedescendant', last?.id);
+      const top = screen.getByRole('listbox').scrollTop;
+      unmount();
+      return top;
+    };
+    try {
+      const normal = await reachEnd('16px');
+      expect(await reachEnd('32px')).toBeGreaterThan(normal);
+    } finally {
+      root.style.fontSize = original;
+    }
+  });
+
   it('names as active only a row that is drawn, and gives each drawn row its place in the list', async () => {
     const models = many(600);
     const chosen = models[590] as ModelOption;

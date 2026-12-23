@@ -240,6 +240,16 @@ export function TextAttachmentList({ attachments }: { attachments: TextAttachmen
 
 const QUOTE_CHIP_LENGTH = 40;
 
+export const isQuote = (item: TextAttachment) =>
+  item.provenance?.kind === 'reply' || item.provenance?.kind === 'meeting_answer';
+
+export function quoteWords(item: TextAttachment) {
+  const words = quoteOpening(item.text);
+  if (item.provenance?.kind !== 'meeting_answer') return words;
+  const speaker = item.name.replace(/\.txt$/, '');
+  return { text: `${speaker}: ${words.text}`, opening: `${speaker} · ${words.opening}` };
+}
+
 /**
  * A quote's text on one line and its opening: the first 40 characters as a reader counts them
  * (grapheme clusters, so a joined emoji or a syllable of conjoining jamo is never cut).
@@ -270,7 +280,7 @@ export function QuoteChip({
   onRemove(): void;
 }) {
   const t = useTranslations('Composer');
-  const { text, opening } = quoteOpening(item.text);
+  const { text, opening } = quoteWords(item);
   return (
     <li className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption">
       <Quote className="size-3 shrink-0 text-muted-foreground" />

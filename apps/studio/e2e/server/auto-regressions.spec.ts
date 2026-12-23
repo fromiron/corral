@@ -135,17 +135,27 @@ for (const stop of ['cancel', 'navigate'] as const) {
   });
 }
 
+function watchStarts(page: Page) {
+  const starts: string[] = [];
+  const checked: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && path === '/api/v1/runs')
+      starts.push(request.postDataJSON().commandId);
+    const prefix = '/api/v1/start-commands/';
+    if (request.method() === 'GET' && path.startsWith(prefix))
+      checked.push(decodeURIComponent(path.slice(prefix.length)));
+  });
+  return { starts, checked };
+}
+
 for (const outcome of ['failed', 'succeeded'] as const) {
   test(`an unknown cancellation keeps the command after a ${outcome} run and session remount`, async ({
     page,
     corral,
   }) => {
     const sessionId = await openSession(page, corral);
-    const starts: unknown[] = [];
-    page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/api/v1/runs'))
-        starts.push(request.postDataJSON());
-    });
+    const { starts, checked } = watchStarts(page);
     let releaseResponse!: () => void, committed!: () => void, releaseWorker!: () => void;
     const heldResponse = new Promise<void>((resolve) => {
       releaseResponse = resolve;
@@ -182,9 +192,10 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     try {
       await page.getByRole('button', { name: 'Cancel request', exact: true }).click();
       await expect(page.getByTestId('refusal')).toHaveAttribute('data-kind', 'network');
-      await expect(page.getByTestId('refusal')).toContainText(
-        'Corral could not connect to this server.',
-      );
+      await expect(page.getByTestId('refusal')).toContainText('We couldn’t confirm receipt');
+      const detail = page.getByTestId('refusal').locator('details');
+      await expect(detail).toContainText('Corral could not connect to this server.');
+      await expect(detail.locator('p')).toBeHidden();
     } finally {
       releaseWorker();
       releaseResponse();
@@ -194,9 +205,10 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}`));
     await expect(requestBox(page)).toHaveValue(text);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => starts.length).toBe(2);
-    expect(starts[1]).toEqual(starts[0]);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Check request', exact: true }).click();
+    expect(starts).toHaveLength(1);
+    await expect.poll(() => checked).toEqual([starts[0]]);
     await expect
       .poll(async () =>
         page.evaluate(async (sessionId) => {
@@ -205,6 +217,7 @@ for (const outcome of ['failed', 'succeeded'] as const) {
         }, sessionId),
       )
       .toBe(runId);
+    expect(starts).toHaveLength(1);
     // Session chat sends no auto choice request.
     expect(corral.fake?.seen.hostRequests).toHaveLength(0);
     expect(corral.server.coordinator.listRuns()).toHaveLength(1);
@@ -215,11 +228,7 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     corral,
   }) => {
     const sessionId = await openSession(page, corral);
-    const starts: unknown[] = [];
-    page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/api/v1/runs'))
-        starts.push(request.postDataJSON());
-    });
+    const { starts, checked } = watchStarts(page);
     const text = 'Retry this queued request only after reconciling its first command';
     await write(page, `/sessions/${sessionId}/entries`, 'POST', {
       intent: 'queue',
@@ -272,8 +281,8 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}`));
     await page.getByRole('button', { name: 'Start now', exact: true }).click();
-    await expect.poll(() => starts.length).toBe(2);
-    expect(starts[1]).toEqual(starts[0]);
+    expect(starts).toHaveLength(1);
+    await expect.poll(() => checked).toEqual([starts[0]]);
     await expect
       .poll(async () =>
         page.evaluate(async (sessionId) => {
@@ -282,6 +291,7 @@ for (const outcome of ['failed', 'succeeded'] as const) {
         }, sessionId),
       )
       .toBe(runId);
+    expect(starts).toHaveLength(1);
     // Session chat sends no auto choice request.
     expect(corral.fake?.seen.hostRequests).toHaveLength(0);
     expect(corral.server.coordinator.listRuns()).toHaveLength(1);

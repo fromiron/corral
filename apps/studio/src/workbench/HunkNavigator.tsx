@@ -84,7 +84,9 @@ export function HunkNavigator({
             </span>
           </>
         ) : (
-          t('changeCount', { count: hunks.length })
+          <span className="@max-[40rem]/review:sr-only">
+            {t('changeCount', { count: hunks.length })}
+          </span>
         )}
       </p>
       <Tooltip content={t('previousChange')} shortcut={REVIEW_MOVE_KEYS.previousChange}>

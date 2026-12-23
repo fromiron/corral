@@ -54,7 +54,8 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/pr/PullRequestTimelineTab.tsx',
     'apps/studio/src/workbench/pr/PullRequestCodeTab.tsx',
     'apps/studio/src/workbench/pr/PullRequestPatchView.tsx',
-    'apps/studio/src/workbench/pr/PullRequestChecksPopover.tsx',
+    'apps/studio/src/workbench/pr/PullRequestCheckCounts.tsx',
+    'apps/studio/src/workbench/pr/PullRequestChecksTab.tsx',
     'apps/studio/src/workbench/pr/PullRequestMetadata.tsx',
     'apps/studio/src/workbench/pr/ReadError.tsx',
   ],
@@ -136,6 +137,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/annotate/StyleView.tsx',
   ],
   conversation: [
+    'apps/studio/src/workbench/ComposerSurface.tsx',
     'apps/studio/src/workbench/session/Composer.tsx',
     'apps/studio/src/workbench/session/composer/ComposerNotices.tsx',
     'apps/studio/src/workbench/session/composer/ComposerTools.tsx',
@@ -187,6 +189,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
+  // Beside the empty view's own compact action.
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /getState\(\)\.open\(runId\)/ },
   // Both actions on the trace header follow its compact controls.
   {
     file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
@@ -236,14 +240,16 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /size="compact"\s+variant="ghost"/,
   },
-  // The recipients row above the composer card: its chips and the participants button at its
-  // end are the composer's chips.
+  // The recipients row above the composer card: its chips are the composer's chips.
   {
     file: 'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     near: /data-recipient=\{recipient\}/,
   },
-  { file: 'apps/studio/src/workbench/MeetingParticipants.tsx', near: /'participants'/ },
-  // The blind round toggle beside it is the same slot control, an icon when narrow.
+  // The collaborate and blind round toggles are the same slot controls, icons when narrow.
+  {
+    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
+    near: /aria-pressed=\{Boolean\(collaboration\)\}/,
+  },
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /aria-pressed=\{blind\}/,
@@ -266,6 +272,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /className="min-w-0 gap-1 px-1.5"/,
   },
   { file: 'apps/studio/src/workbench/browser/NoteChips.tsx', near: /'removeNote'/ },
+  // The kit's inline Banner uses compact actions inside the composer slot, including router links.
+  { file: 'apps/studio/src/workbench/ComposerSurface.tsx', near: /^<Banner\b/ },
   // The request composer's action row: the kit composer's slot controls are compact.
   {
     file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx',
@@ -274,16 +282,38 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
   {
     file: 'apps/studio/src/workbench/session/Composer.tsx',
-    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{draft\.queued\}/s,
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{intent === 'queue'\}/s,
   },
   {
     file: 'apps/studio/src/workbench/session/Composer.tsx',
     near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,
   },
+  {
+    file: 'apps/studio/src/workbench/session/composer/ComposerCard.tsx',
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\bdata-testid="composer-stop"/s,
+  },
+  {
+    file: 'apps/studio/src/workbench/session/ComposerQueue.tsx',
+    near: /<SizeScope size="compact">/,
+  },
   { file: 'apps/studio/src/workbench/WorkFolderNotice.tsx', near: /working-copy-chip/ },
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet
   // ones, like the actions in a run row's line, never controls the size of the composer's.
   { file: 'apps/studio/src/workbench/session/EntryStatus.tsx', near: /<SizeScope size="compact">/ },
+  // Its icon actions stand in the same line, so an empty line does not push the reply away.
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /<SizeScope size="compact">/,
+  },
+  // A turn that did not finish offers its two actions under one caption line, not a form's footer.
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /^<Button\b(?=.*\bonClick=\{resend\})/s,
+  },
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /^<Button\b(?=.*\beditRequest\()/s,
+  },
   // The annotation note beside a page's element is a small composer: its controls are the kit
   // composer's slot controls, compact (its text keeps the body size).
   { file: 'apps/studio/src/annotate/NoteCard.tsx', near: /<SizeScope size="compact">/ },

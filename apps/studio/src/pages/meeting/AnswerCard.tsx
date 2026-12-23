@@ -1,4 +1,9 @@
-import { type MeetingAnswerSource, type MeetingAnswerView, SECRETARY_ID } from '@corral/contracts';
+import {
+  type MeetingAnswerSource,
+  type MeetingAnswerView,
+  type MeetingBotFace,
+  SECRETARY_ID,
+} from '@corral/contracts';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -11,17 +16,19 @@ import {
   SafeMarkdown,
   Tooltip,
 } from '@corral/react/components';
-import { FileText, Pin, Presentation } from '@corral/react/icons';
+import { FileText, Pin, Presentation, UserPlus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { Elapsed } from '../../workbench/Elapsed.tsx';
 import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
 import { answerLabel } from '../../workbench/meetingActivity.ts';
 import { preferences } from '../../workbench/preferences.ts';
 import { TurnActions } from '../../workbench/RunMessage.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useCorralRun } from '../../workbench/useCorralChat.ts';
+import { usePetPose } from '../../workbench/usePetPose.ts';
 
 const ANSWER_GLYPH: Record<string, AgentStatus> = {
   running: 'running',
@@ -37,12 +44,14 @@ function quotePreview(quote: string) {
 export function AnswerCard({
   answer,
   name,
+  face,
   stopped,
   minutes,
   anchor,
   embedded = false,
   onOpenFile,
   onPin,
+  onWiden,
   sourceLink,
   reading,
 }: {
@@ -50,29 +59,32 @@ export function AnswerCard({
   reading?: React.ReactNode;
   sourceLink?: (source: MeetingAnswerSource) => { name: string; stage: string; open: () => void };
   name: string;
+  face?: MeetingBotFace | undefined;
   stopped: boolean;
   minutes?: { summary: string; onOpen(): void } | undefined;
   anchor?: string;
   embedded?: boolean;
   onOpenFile?: ((path: string) => void) | undefined;
   onPin?: ((text: string) => Promise<boolean>) | undefined;
+  onWiden?: ((passage: string | null) => boolean) | undefined;
 }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
   const tp = useTranslations('Presence');
   const body = useRef<HTMLDivElement>(null);
-  const [pinNote, setPinNote] = useState('');
-  const pin = async () => {
+  const [note, setNote] = useState('');
+  const selected = () => {
     const selection = window.getSelection();
-    const text = selection?.toString().trim() ?? '';
     const inside = selection?.anchorNode && body.current?.contains(selection.anchorNode);
-    if (!text || !inside || !onPin) {
-      setPinNote(tb('pinFromAnswer'));
-      return;
-    }
-    setPinNote('');
-    if (await onPin(text)) selection?.removeAllRanges();
+    return (inside && selection.toString().trim()) || null;
   };
+  const pin = async () => {
+    const text = selected();
+    if (!text || !onPin) return setNote(tb('pinFromAnswer'));
+    setNote('');
+    if (await onPin(text)) window.getSelection()?.removeAllRanges();
+  };
+  const pose = usePetPose(answer.status);
   const read = answer.readFiles ?? [];
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
@@ -133,6 +145,7 @@ export function AnswerCard({
     <article
       aria-label={name}
       data-meeting-answer={anchor}
+      data-chat-part={anchor}
       tabIndex={anchor ? -1 : undefined}
       className={cn(
         'turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere outline-none',
@@ -142,7 +155,9 @@ export function AnswerCard({
       <header>
         <AgentIdentity
           name={name}
-          avatarSize={20}
+          face={face}
+          pose={pose}
+          avatarSize={face ? 28 : 20}
           trailing={
             <>
               {answer.status !== 'answered' ? (
@@ -162,6 +177,7 @@ export function AnswerCard({
                   className={failed ? 'text-danger' : undefined}
                 />
               ) : null}
+              {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
               {reading}
               {detailed && answer.runId ? (
                 <Link
@@ -335,11 +351,24 @@ export function AnswerCard({
               </Button>
             </Tooltip>
           ) : null}
+          {onWiden ? (
+            <Tooltip content={tb('widen')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={tb('widen')}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setNote(onWiden(selected()) ? '' : tb('widenTooLarge'))}
+              >
+                <UserPlus />
+              </Button>
+            </Tooltip>
+          ) : null}
         </TurnActions>
       ) : null}
-      {pinNote ? (
+      {note ? (
         <p role="status" className="text-caption text-muted-foreground">
-          {pinNote}
+          {note}
         </p>
       ) : null}
     </article>

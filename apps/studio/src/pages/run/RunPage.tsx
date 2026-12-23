@@ -29,6 +29,7 @@ import {
   AccordionTrigger,
   ArtifactViewer,
   Button,
+  cn,
   EmptyView,
   ExecutionTranscript,
   FailureNotice,
@@ -59,7 +60,7 @@ import {
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { Check, Copy, Info, Play, X } from '@corral/react/icons';
+import { ArrowLeft, Check, Copy, Info, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   Fragment,
@@ -177,7 +178,7 @@ export function RunDetail({
   sessionId?: string | null;
   /** The request that started the run, when the caller knows it: the run's title. */
   request?: string | null;
-  /** A line the caller puts above the header's own (a session's run going elsewhere). */
+  /** What the caller puts at the end of the title's line (a session's other requests). */
   lead?: ReactNode;
   runId: string;
   search: RunDetailSearch;
@@ -234,6 +235,36 @@ export function RunDetail({
     };
   }, [transport, runId]);
 
+  if ((error || missing) && (activeRunId !== runId || !snapshot))
+    return (
+      <main className="flex flex-col items-start gap-3 p-6">
+        {lead}
+        <EmptyView
+          role="status"
+          className="mx-auto w-full max-w-xl"
+          title={
+            <h2 className="m-0">{error ?? t(mode === 'server' ? 'missingServer' : 'missing')}</h2>
+          }
+          action={{
+            ...(error
+              ? {
+                  before: (
+                    <Button
+                      variant="tertiary"
+                      size="compact"
+                      onClick={() => void session.getState().open(runId)}
+                    >
+                      {t('retry')}
+                    </Button>
+                  ),
+                }
+              : {}),
+            label: shell('allProjects'),
+            render: <Link to="/projects" />,
+          }}
+        />
+      </main>
+    );
   if (activeRunId !== runId || !snapshot) {
     return (
       <main className="flex flex-col items-start gap-3 p-6">
@@ -241,16 +272,8 @@ export function RunDetail({
           {t('heading', { runId })}
         </h2>
         <p role="status" className="text-body text-muted-foreground">
-          {error ?? (missing ? t(mode === 'server' ? 'missingServer' : 'missing') : t('loading'))}
+          {t('loading')}
         </p>
-        {error ? (
-          <Button variant="tertiary" onClick={() => void session.getState().open(runId)}>
-            {t('retry')}
-          </Button>
-        ) : null}
-        <Link to="/projects" className="text-body underline">
-          {shell('allProjects')}
-        </Link>
       </main>
     );
   }
@@ -939,11 +962,15 @@ function RunWorkspace({
                       tabIndex={-1}
                       data-testid="run-document"
                       hidden={!documentOpen}
-                      className="min-h-0 flex-1 overflow-auto p-6 outline-none"
+                      className={cn(
+                        'min-h-0 flex-1 overflow-auto outline-none',
+                        artifact ? 'p-6' : 'py-3',
+                      )}
                       aria-label={m('results')}
                     >
                       {showSummary && documentOpen && !artifact ? (
-                        <Button variant="ghost" className="mb-3 -ml-2" onClick={closeDocument}>
+                        <Button variant="ghost" className="mx-2" onClick={closeDocument}>
+                          <ArrowLeft aria-hidden />
                           {m('backToWork')}
                         </Button>
                       ) : null}
@@ -978,6 +1005,7 @@ function RunWorkspace({
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
+                        stateShown={!operable && search.atSeq === undefined}
                         previewQuestion={previewQuestion}
                         bundle={resultBundle}
                         handoff={
@@ -1028,6 +1056,12 @@ function RunWorkspace({
                     render: () => (
                       <RunCanvas
                         session={session}
+                        {...(workspaces
+                          ? {
+                              loadExternalAgentDetail: (id, executionId, agent) =>
+                                workspaces.externalAgentDetail(id, executionId, agent),
+                            }
+                          : {})}
                         display={graphDisplay}
                         onDisplayChange={setGraphChoice}
                         onFitWidthZoom={fitZoomed}
@@ -1463,7 +1497,7 @@ function RunHeader({
   session: RunSessionStore;
   snapshot: RunSnapshot;
   request: string | null;
-  /** One line above the header's own, from the caller. */
+  /** What the caller puts at the end of the title's line. */
   lead?: ReactNode;
   /**
    * Beside an operable conversation: the head keeps only what the conversation does not say
@@ -1573,14 +1607,21 @@ function RunHeader({
       aria-label={t('summary')}
       className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
     >
-      {lead}
       <div className="flex min-h-9 min-w-0 items-center gap-x-3 gap-y-1 @max-[44rem]/run-head:flex-wrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @max-[44rem]/run-head:basis-full">
+        <div
+          className={cn(
+            'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1',
+            lead ? '@max-[44rem]/run-head:contents' : '@max-[44rem]/run-head:basis-full',
+          )}
+        >
           <h2
             title={title}
             tabIndex={-1}
             data-run-title
-            className="line-clamp-2 min-w-[16ch] shrink whitespace-pre-line text-subtitle outline-none [overflow-wrap:anywhere]"
+            className={cn(
+              'line-clamp-2 min-w-[16ch] shrink whitespace-pre-line text-subtitle outline-none [overflow-wrap:anywhere]',
+              lead && '@max-[44rem]/run-head:basis-full',
+            )}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {title}
@@ -1601,6 +1642,7 @@ function RunHeader({
         </div>
         {recoveryLine}
         {failure}
+        {lead ? <div className="ml-auto min-w-0 max-w-full shrink-0">{lead}</div> : null}
       </div>
     </section>
   );
@@ -1812,11 +1854,13 @@ function RunElapsed({
   lead?: ReactNode;
 }) {
   const t = useTranslations('RunPage');
+  const span = useSpanText();
   const now = useNow(1000, live && startedAt !== null);
   if (!startedAt) return null;
   const end = endedAt ? Date.parse(endedAt) : live ? now : null;
   if (end === null) return null;
-  const clock = formatClock(end - Date.parse(startedAt));
+  const elapsed = end - Date.parse(startedAt);
+  const clock = endedAt ? span(elapsed) : formatClock(elapsed);
   return (
     <>
       {lead}

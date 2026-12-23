@@ -17,8 +17,29 @@ const meetingModel = {
   externalAgent: ModelChoice.shape.externalAgent,
 };
 
+export const MEETING_BOT_FACES = [
+  'rabbit',
+  'cat',
+  'bear',
+  'owl',
+  'penguin',
+  'fox',
+  'turtle',
+  'dog',
+  'frog',
+  'koala',
+] as const;
+export const DrawnFace = z.enum(MEETING_BOT_FACES);
+export type DrawnFace = z.infer<typeof DrawnFace>;
+export const PetFace = z.templateLiteral(['pet:', z.string().regex(/^[a-f0-9]{64}$/)]);
+export type PetFace = z.infer<typeof PetFace>;
+export const MeetingBotFace = z.union([DrawnFace, PetFace]);
+export type MeetingBotFace = z.infer<typeof MeetingBotFace>;
+
 export const MeetingParticipant = z.strictObject({
   participantId: Identifier,
+  botId: Identifier.optional(),
+  face: MeetingBotFace.optional(),
   name: z.string().trim().min(1).max(40),
   /** What the person also calls them; messages may address them by these as by the name. */
   aliases: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
@@ -65,7 +86,14 @@ export const MEETING_SELECTION_REASONS = {
   mention: ['mention', 'participant_mention'],
   address: ['addressed'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
-  fallback: ['reply_target', 'recent_speaker', 'rotation', 'nobody_available', 'analysis_off'],
+  fallback: [
+    'reply_target',
+    'recent_speaker',
+    'rotation',
+    'nobody_available',
+    'analysis_off',
+    'only_participant',
+  ],
 } as const;
 type SelectionStrategy = keyof typeof MEETING_SELECTION_REASONS;
 export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrategy> =
@@ -96,7 +124,7 @@ export type MeetingSelection = z.infer<typeof MeetingSelection>;
 export const MeetingConfig = z
   .strictObject({
     version: z.literal(1),
-    participants: z.array(MeetingParticipant).min(2).max(6),
+    participants: z.array(MeetingParticipant).min(1).max(6),
     secretary: z.strictObject({
       ...meetingModel,
       prompt: z.string().trim().min(1).max(4000).optional(),

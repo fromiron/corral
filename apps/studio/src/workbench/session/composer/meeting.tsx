@@ -11,9 +11,6 @@ import {
 } from '@corral/contracts';
 import type { MeetingResult } from '@corral/core';
 import {
-  Banner,
-  BannerActions,
-  BannerTitle,
   Button,
   Dialog,
   DialogContent,
@@ -24,7 +21,6 @@ import {
   MenuItem,
   MenuPopup,
   MenuTrigger,
-  type QueuedMessage as QueuedCard,
   Textarea,
   Tooltip,
 } from '@corral/react/components';
@@ -35,6 +31,7 @@ import {
   ImageIcon,
   ListChecks,
   MessagesSquare,
+  Pin,
   Plus,
   X,
 } from '@corral/react/icons';
@@ -43,10 +40,14 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
+import { pickedReferences } from '../../composerMenu.ts';
+import { EarlierPinsDialog, EarlierPinsOffer } from '../../EarlierPins.tsx';
+import type { FileReference } from '../../FilePanel.tsx';
 import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
-import { MeetingParticipants } from '../../MeetingParticipants.tsx';
+import { useMeetingModelLabel } from '../../MeetingParticipants.tsx';
+import { activeMeetingRound } from '../../meetingActivity.ts';
 import { usePreferences } from '../../preferences.ts';
 import {
   CARRY_ANSWER,
@@ -56,25 +57,18 @@ import {
   readComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
-import { TextAttachmentPicker } from '../../TextAttachments.tsx';
-import { QueueLine } from '../ComposerQueue.tsx';
-import { useSettledAppearance } from '../settle.ts';
-import {
-  ComposerCard,
-  type ComposerStop,
-  type SendTarget,
-  sendPlaceStop,
-  stopsSendPlace,
-} from './ComposerCard.tsx';
+import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
+import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { RecipientChips, type Recipients } from './RecipientChips.tsx';
 
+import { useFileReference } from './useComposerDraft.ts';
+
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
 // sends to the meeting, and the row of chips above the card chooses the recipients — whoever
-// the meeting picks, or the chosen participants (workbench.md "회의"). Of the conversation's tools a meeting keeps what it supports: evidence
-// from the add menu, the waiting message, Stop in Send's place and the activity bar, and the
-// secretary's plan beside Send. `/` and
-// `@` are text here; `@name` in the text is a mention the meeting reads.
+// the meeting picks, or the chosen participants (workbench.md "회의"). The input keeps one Stop
+// beside Send. The activity bar also holds the waiting message. `/` and `@` are text here;
+// `@name` in the text is a mention the meeting reads.
 
 /** An answer that is not a reply. */
 export const FAILED_ANSWER = new Set(['failed', 'refused', 'interrupted', 'not_started']);
@@ -90,6 +84,8 @@ export interface MeetingComposerProps {
   mode: 'mock' | 'live';
   error: string;
   onReadStage?: ((roundId: string) => void) | undefined;
+  reference?: FileReference | null;
+  onReferenceUsed?: () => void;
   /** Stops the replies running and waiting; absent while nothing runs. */
   onStop?: (() => Promise<unknown> | undefined) | undefined;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
@@ -103,14 +99,38 @@ export interface MeetingComposerProps {
 }
 
 /** The people a message can be for: the participants, then the secretary on its own. */
-function recipientsOf(config: MeetingConfig, secretary: string) {
+function recipientsOf(
+  config: MeetingConfig,
+  secretary: string,
+  model?: ReturnType<typeof useMeetingModelLabel>,
+) {
   return [
     ...config.participants.map((participant) => ({
       id: participant.participantId,
       name: participant.name,
+      detail: [participant.role, model?.(participant, participant.name, true)]
+        .filter(Boolean)
+        .join(' · '),
+      face: participant.face,
     })),
-    { id: SECRETARY_ID, name: secretary },
+    {
+      id: SECRETARY_ID,
+      name: secretary,
+      detail: model?.(config.secretary, secretary, true) ?? undefined,
+    },
   ];
+}
+
+const isAlone = (config: MeetingConfig) => config.participants.length === 1;
+
+function chipsFor(config: MeetingConfig, value: Recipients, onChange: (next: Recipients) => void) {
+  if (!isAlone(config)) return { value, onChange };
+  const only = config.participants.map((participant) => participant.participantId);
+  return {
+    auto: false,
+    value: value === 'auto' ? only : value,
+    onChange: (next: Recipients) => onChange(next.includes(SECRETARY_ID) ? next : 'auto'),
+  };
 }
 
 /** A kept draft's recipients; names the meeting no longer has are dropped. */
@@ -142,6 +162,8 @@ export function MeetingSend({
   mode,
   error,
   onReadStage,
+  reference = null,
+  onReferenceUsed,
   onStop,
   send,
   onSent,
@@ -155,6 +177,7 @@ export function MeetingSend({
   const tb = useTranslations('MeetingBoard');
   const tc = useTranslations('Composer');
   const serverMode = useServices().mode === 'server';
+  const model = useMeetingModelLabel(mode);
   const { sendKey } = usePreferences();
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
   const [method, setMethod] = useState<'chat' | 'blind' | 'synthesize' | 'verify'>('chat');
@@ -165,6 +188,7 @@ export function MeetingSend({
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
+  const [picked, setPicked] = useState(restored.references);
   const [recipients, setRecipients] = useState<Recipients>(() =>
     restoredRecipients(restored, view.config),
   );
@@ -176,13 +200,18 @@ export function MeetingSend({
       meetingMentions: recipients === 'auto' ? [] : [...recipients],
       attachments,
       images,
-      references: [],
+      references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
     }),
-    [text, recipients, attachments, images],
+    [text, recipients, attachments, images, picked],
   );
+  const input = useRef<HTMLTextAreaElement>(null);
+  useFileReference({ reference, input, text, write: setText, setPicked, onReferenceUsed });
+  const untouched = view.rounds.length === 0;
+  useEffect(() => {
+    if (untouched && document.activeElement === document.body) input.current?.focus();
+  }, [untouched]);
   const draftRevision = useRef(0);
   const clearingSent = useRef(false);
-  const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     draftRevision.current = writeComposerDraft(
       view.sessionId,
@@ -197,6 +226,7 @@ export function MeetingSend({
       if (detail.sessionId !== view.sessionId || detail.revision !== draftRevision.current) return;
       clearingSent.current = true;
       setText('');
+      setPicked([]);
       setRecipients('auto');
       setAttachments([]);
       setImages([]);
@@ -248,6 +278,7 @@ export function MeetingSend({
       setSending(false);
     }
   };
+  const [sentRevision, setSentRevision] = useState<number | null>(null);
   const submit = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -267,6 +298,7 @@ export function MeetingSend({
     });
     if (result?.ok) {
       if (collaboration) setMethod('chat');
+      if (active && draftRevision.current === submittedRevision) setSentRevision(submittedRevision);
       clearSentComposerDraft(view.sessionId, submittedRevision);
     }
   };
@@ -279,6 +311,7 @@ export function MeetingSend({
   );
   // Evidence is chosen in a dialog the add menu opens; what is chosen stays in the composer.
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const showEvidence = (open: boolean) => {
     setEvidenceOpen(open);
     // Closing ends the picker and drops its pending read, so nothing is loading any more.
@@ -306,12 +339,19 @@ export function MeetingSend({
         });
       }
     : undefined;
-  // Stop that just took Send's place is not pressed by a second press meant for Send.
-  const stopSettled = useSettledAppearance(stopsSendPlace(Boolean(stop), text));
-  // While nothing is written and replies run, Send's place stops them, as a conversation's.
   const sendStop: ComposerStop | null = stop
-    ? { label: t('stopRound'), disabled: stopping || !stopSettled, onStop: stop }
+    ? {
+        label: t('stopRound'),
+        targetId: activeMeetingRound(view)?.roundId ?? view.sessionId,
+        sentRevision,
+        disabled: stopping,
+        onStop: stop,
+      }
     : null;
+  const [editing, setEditing] = useState<string | null>(null);
+  const queued = view.queued;
+  const editingQueued = queued && editing === queued.commandId;
+  const names = queued?.mentions.map((id) => nameOf(view.config, id, t('secretary'))).join(', ');
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
     badge: null,
@@ -324,19 +364,34 @@ export function MeetingSend({
   };
   return (
     <ComposerSurface.Shell>
-      <div className="pb-1.5">
+      <div className="mx-1 pb-1.5 @sm/composer-surface:mx-5">
         <RecipientChips
           id={recipientsId}
-          value={broadcast ? everyone : recipients}
-          people={recipientsOf(view.config, t('secretary'))}
+          {...chipsFor(view.config, broadcast ? everyone : recipients, setRecipients)}
+          people={recipientsOf(view.config, t('secretary'), model)}
           alone={SECRETARY_ID}
           disabled={sending || broadcast}
           {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
-          onChange={setRecipients}
           onPointerPress={() => input.current?.focus()}
-          trailing={<MeetingParticipants view={view} />}
         />
       </div>
+      <MeetingActivity
+        view={view}
+        onReadStage={onReadStage}
+        name={(id) => nameOf(view.config, id, t('secretary'))}
+        stopping={stopping}
+        queue={
+          queued && !editingQueued
+            ? {
+                message: queued,
+                recipients: names ? t('to', { names }) : '',
+                onSend: active ? undefined : () => void sendQueued(),
+                onEdit: () => setEditing(queued.commandId),
+                onRemove: () => void dropQueued(),
+              }
+            : undefined
+        }
+      />
       <ComposerCard
         label={t('message')}
         placeholder={t('placeholder')}
@@ -350,28 +405,15 @@ export function MeetingSend({
         sendLabel={t('send')}
         target={meeting}
         menus={null}
-        // One raised surface, as a conversation's: the activity bar, the waiting message, the input.
-        activity={
-          <MeetingActivity
-            view={view}
-            onReadStage={onReadStage}
-            name={(id) => nameOf(view.config, id, t('secretary'))}
-            // Stop stands in one place: in the bar only while Send's place is Send.
-            onStop={sendPlaceStop(sendStop, text) ? undefined : stop}
-            stopping={stopping}
-          />
-        }
         above={
-          view.queued ? (
-            <QueuedMessage
-              key={view.queued.commandId}
-              queued={view.queued}
+          editingQueued && queued ? (
+            <QueuedMessageEditor
+              key={queued.commandId}
+              queued={queued}
               config={view.config}
               projectId={projectId}
-              active={active}
               edit={editQueued}
-              send={() => void sendQueued()}
-              drop={() => void dropQueued()}
+              onDone={() => setEditing(null)}
             />
           ) : null
         }
@@ -395,18 +437,16 @@ export function MeetingSend({
               </div>
             ) : null}
             {summaryFailed ? (
-              <Banner role="alert" status="error" contrast="high">
-                <BannerTitle>{t('summaryFailed')}</BannerTitle>
-                <BannerActions>
-                  <Button
-                    variant="tertiary"
-                    disabled={cannotRequestMinutes}
-                    onClick={requestMinutes}
-                  >
-                    {t('retrySummary')}
-                  </Button>
-                </BannerActions>
-              </Banner>
+              <ComposerSurface.Notice
+                role="alert"
+                status="error"
+                contrast="high"
+                title={t('summaryFailed')}
+              >
+                <Button variant="tertiary" disabled={cannotRequestMinutes} onClick={requestMinutes}>
+                  {t('retrySummary')}
+                </Button>
+              </ComposerSurface.Notice>
             ) : null}
             {attachments.length ? (
               <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
@@ -465,6 +505,9 @@ export function MeetingSend({
               >
                 {t('evidenceResults')}
               </MenuItem>
+              <MenuItem icon={Pin} disabled={held} onClick={() => setPinsOpen(true)}>
+                {t('earlierPins')}
+              </MenuItem>
             </MenuPopup>
           </Menu>
         }
@@ -472,32 +515,36 @@ export function MeetingSend({
         // the key hint stays right beside Send. Narrow, it is an icon with its name.
         settings={
           <>
-            <Tooltip content={tb('collaborationHint')}>
-              <Button
-                variant="ghost"
-                size={compact ? 'icon' : 'default'}
-                active={Boolean(collaboration)}
-                aria-pressed={Boolean(collaboration)}
-                {...(compact ? { 'aria-label': tb('collaborate') } : {})}
-                disabled={sending}
-                onClick={() => setMethod(collaboration ? 'chat' : 'synthesize')}
-              >
-                {compact ? <MessagesSquare aria-hidden /> : tb('collaborate')}
-              </Button>
-            </Tooltip>
-            <Tooltip content={tb('blindHint')}>
-              <Button
-                variant="ghost"
-                size={compact ? 'icon-compact' : 'compact'}
-                active={blind}
-                aria-pressed={blind}
-                {...(compact ? { 'aria-label': tb('blindRound') } : {})}
-                disabled={sending}
-                onClick={() => setMethod(blind ? 'chat' : 'blind')}
-              >
-                {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
-              </Button>
-            </Tooltip>
+            {isAlone(view.config) ? null : (
+              <>
+                <Tooltip content={tb('collaborationHint')}>
+                  <Button
+                    variant="ghost"
+                    size={compact ? 'icon-compact' : 'compact'}
+                    active={Boolean(collaboration)}
+                    aria-pressed={Boolean(collaboration)}
+                    {...(compact ? { 'aria-label': tb('collaborate') } : {})}
+                    disabled={sending}
+                    onClick={() => setMethod(collaboration ? 'chat' : 'synthesize')}
+                  >
+                    {compact ? <MessagesSquare aria-hidden /> : tb('collaborate')}
+                  </Button>
+                </Tooltip>
+                <Tooltip content={tb('blindHint')}>
+                  <Button
+                    variant="ghost"
+                    size={compact ? 'icon-compact' : 'compact'}
+                    active={blind}
+                    aria-pressed={blind}
+                    {...(compact ? { 'aria-label': tb('blindRound') } : {})}
+                    disabled={sending}
+                    onClick={() => setMethod(blind ? 'chat' : 'blind')}
+                  >
+                    {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
+                  </Button>
+                </Tooltip>
+              </>
+            )}
             {compact ? (
               <Tooltip content={t('summarise')}>
                 <Button
@@ -527,6 +574,22 @@ export function MeetingSend({
         <p role="alert" className="px-4 pt-1 text-caption text-danger wrap-anywhere">
           {error}
         </p>
+      ) : null}
+      {untouched ? (
+        <EarlierPinsOffer
+          projectId={projectId}
+          sessionId={view.sessionId}
+          onOpen={() => setPinsOpen(true)}
+        />
+      ) : null}
+      {pinsOpen ? (
+        <EarlierPinsDialog
+          projectId={projectId}
+          sessionId={view.sessionId}
+          value={attachments}
+          onChange={setAttachments}
+          onClose={() => setPinsOpen(false)}
+        />
       ) : null}
       <Dialog open={evidenceOpen} onOpenChange={showEvidence}>
         <DialogContent>
@@ -565,111 +628,43 @@ function EvidenceChips({
   disabled: boolean;
 }) {
   const t = useTranslations('Meetings');
+  const remove = (item: TextAttachment) =>
+    onChange(value.filter((entry) => textAttachmentKey(entry) !== textAttachmentKey(item)));
   return (
     <ul
       aria-label={t('evidenceSelected', { count: value.length })}
       className="flex flex-wrap gap-1"
     >
-      {value.map((item) => (
-        <li
-          key={textAttachmentKey(item)}
-          className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
-        >
-          <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
-          <span className="truncate" title={item.name}>
-            {item.name}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-compact"
+      {value.map((item) =>
+        isQuote(item) ? (
+          <QuoteChip
+            key={textAttachmentKey(item)}
+            item={item}
             disabled={disabled}
-            aria-label={t('removeEvidence', { name: item.name })}
-            onClick={() =>
-              onChange(
-                value.filter((entry) => textAttachmentKey(entry) !== textAttachmentKey(item)),
-              )
-            }
+            onRemove={() => remove(item)}
+          />
+        ) : (
+          <li
+            key={textAttachmentKey(item)}
+            className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
           >
-            <X />
-          </Button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/**
- * A message an earlier version left waiting, in the conversation's queue line: sent now while
- * nothing answers, edited in place (keeping its command), or removed.
- */
-function QueuedMessage({
-  queued,
-  config,
-  projectId,
-  active,
-  edit,
-  send,
-  drop,
-}: {
-  queued: QueuedMeetingMessage;
-  config: MeetingConfig;
-  projectId: string;
-  active: boolean;
-  edit(message: QueuedMeetingMessage): Promise<MeetingResult | null>;
-  send(): void;
-  drop(): void;
-}) {
-  const t = useTranslations('Meetings');
-  const [editing, setEditing] = useState(false);
-  const identity = [
-    queued.commandId,
-    queued.text,
-    ...(queued.attachments ?? []).map((item) => item.sha256),
-  ].join('\u0000');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt only when the message changes
-  const items = useMemo<QueuedCard[]>(
-    () => [
-      {
-        id: queued.commandId,
-        text: queued.text,
-        files: (queued.attachments ?? []).map(
-          (item) => new File([item.text], item.name, { type: item.mime }),
-        ),
-      },
-    ],
-    [identity],
-  );
-  if (editing)
-    return (
-      <QueuedMessageEditor
-        queued={queued}
-        config={config}
-        projectId={projectId}
-        edit={edit}
-        onDone={() => setEditing(false)}
-      />
-    );
-  const names = queued.mentions.map((id) => nameOf(config, id, t('secretary'))).join(', ');
-  return (
-    <QueueLine
-      items={items}
-      onEdit={() => setEditing(true)}
-      onRemove={drop}
-      renderActions={() => (
-        <>
-          {names ? (
-            <span className="min-w-0 truncate text-caption text-muted-foreground" title={names}>
-              {t('to', { names })}
+            <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+            <span className="truncate" title={item.name}>
+              {item.name}
             </span>
-          ) : null}
-          {active ? null : (
-            <Button variant="ghost" onClick={send}>
-              {t('sendQueued')}
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              disabled={disabled}
+              aria-label={t('removeEvidence', { name: item.name })}
+              onClick={() => remove(item)}
+            >
+              <X />
             </Button>
-          )}
-        </>
+          </li>
+        ),
       )}
-    />
+    </ul>
   );
 }
 
@@ -699,11 +694,12 @@ function QueuedMessageEditor({
     <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-col gap-2 rounded-lg fill-control p-2">
       {/* The same recipients as the composer's. */}
       <RecipientChips
-        value={mentions.length ? mentions : 'auto'}
+        {...chipsFor(config, mentions.length ? mentions : 'auto', (next) =>
+          setMentions(next === 'auto' ? [] : [...next]),
+        )}
         people={recipientsOf(config, t('secretary'))}
         alone={SECRETARY_ID}
         disabled={saving}
-        onChange={(next) => setMentions(next === 'auto' ? [] : [...next])}
       />
       <Textarea
         aria-label={t('queued')}
@@ -714,12 +710,20 @@ function QueuedMessageEditor({
         className="w-full"
         onChange={(event) => setText(event.target.value)}
       />
+      {attachments.length ? (
+        <EvidenceChips
+          value={attachments}
+          onChange={setAttachments}
+          disabled={saving || attachmentLoading || filesLoading}
+        />
+      ) : null}
       <TextAttachmentPicker
         value={attachments}
         onChange={setAttachments}
         onLoading={setFilesLoading}
         disabled={saving || attachmentLoading}
         enabled
+        hideList
       />
       {results ? (
         <MeetingEvidencePicker

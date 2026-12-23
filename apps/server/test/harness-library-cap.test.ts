@@ -140,10 +140,11 @@ it('a fixed library resolves to one recorded snapshot', async () => {
     'code_graph',
     'read_batch',
     'recall',
+    'ci_logs',
   ];
   const digest = (data: unknown) => createHash('sha256').update(canonicalJson(data)).digest('hex');
   const tools = staticToolDescriptors(allowedTools);
-  expect(digest(tools)).toBe('7d26f6abea7befa7a62bbf2b54eac0c3a4adb1fc34aff311dc4a4709abfa1f0b');
+  expect(digest(tools)).toBe('c21caca5e1fb36abcbf383f77ff644854639be10637f3e70ada84f7a62014fb3');
   const expected = {
     binding,
     policy: 'strict',

@@ -10,6 +10,7 @@ import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { BranchDraftOrigin, BranchHistoryTurn } from '../BranchDraftHistory.tsx';
 import { ChatView } from '../ChatView.tsx';
+import { branchRow, outlineItems } from '../conversationOutline.ts';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
 import type { FileReference } from '../FilePanel.tsx';
@@ -19,6 +20,7 @@ import { MeetingHandoffLinks } from '../MeetingHandoff.tsx';
 import type { SeenMemory } from '../panel/memory.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
+import { READING_TOP_PAD } from '../ported/readingLanding.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
 import { AttemptGroupRow, sentFrom, useAttemptGroups } from './AttemptGroups.tsx';
@@ -288,7 +290,9 @@ export function WorkTab({
             capturedReturn?.runId === returning.runId &&
             capturedReturn.taskId === returning.taskId
               ? capturedReturn.offset
-              : 0
+              : linkedMessage
+                ? READING_TOP_PAD
+                : 0
           }
           onMessagePlaced={
             returning || (departure && linkedMessage)
@@ -302,6 +306,15 @@ export function WorkTab({
               : undefined
           }
           landOn={landing ?? null}
+          outline={
+            conversationInoperable
+              ? undefined
+              : outlineItems({
+                  turns: branch?.turns ?? [],
+                  entries: session.entries,
+                  runOnly: placement.runOnly,
+                })
+          }
           sent={sent}
           header={
             <>
@@ -336,7 +349,7 @@ export function WorkTab({
           }
           items={[
             ...(branch?.turns.map((turn) => ({
-              id: `branch:${turn.runId}`,
+              id: branchRow(turn.runId),
               content: <BranchHistoryTurn sessionId={session.sessionId} turn={turn} />,
             })) ?? []),
             ...(session.imported
@@ -362,6 +375,7 @@ export function WorkTab({
                 content: (
                   <EntryCard
                     resultRef={resultRef}
+                    projectId={session.projectId}
                     sessionId={session.sessionId}
                     entry={entry}
                     runs={runs}

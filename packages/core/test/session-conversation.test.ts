@@ -306,6 +306,9 @@ describe('session conversation continuity', () => {
     expect(redactPortableText(numericExt)).toBe('See [path] and [path]');
     expect(redactPortableText(sentenceEnd)).toBe('Compare [path]. Then see index.ts');
     expect(redactPortableText(pair)).toBe('Compare [path] and [path]');
+    expect(redactPortableText('expected 7 to be 10 // Object.is, //host/share /etc/x')).toBe(
+      'expected 7 to be 10 // Object.is, [path] [path]',
+    );
     expect(redactPortableText(prose)).toBe('Review [path] today');
     expect(redactPortableText(proseFile)).toBe('Compare [path] and see index.ts');
     const s = setup({ providers: true, answer: 'Observed reply' });
@@ -317,6 +320,28 @@ describe('session conversation continuity', () => {
     const text = handoffOf(startOf(s, next.runId)[0]);
     expect(text).toContain('Inspect "[path]"');
     expect(text).not.toMatch(/Quarterly|Reports|team plan|fixture-host/);
+  });
+
+  it.each([
+    'return Math.floor((b - a) / (1000 * 60)); total / 2',
+    'const half = (a + b)/2; const rate = (a + b)/(c + d);',
+    '/** Adds two numbers. */ export const add = 1; /* note */',
+    '<ul><li>One</li></ul><br /><></>',
+    "path.split('/').join('/')",
+  ])('keeps source code without absolute paths as written: %s', (source) => {
+    expect(redactPortableText(source)).toBe(source);
+  });
+
+  it.each([
+    ['cd /home/someone && ls /etc', 'cd [path] && ls [path]'],
+    ['cat </home/someone/notes >/tmp/out', 'cat <[path] >[path]'],
+    ['at run (/home/someone/a.js:3)', 'at run ([path]:3)'],
+    ['total /home/someone/a / 2', 'total [path] / 2'],
+    ['rm -rf /*/private /**/home/someone', 'rm -rf /*[path] /**[path]'],
+    ['$(pwd)/home/someone (x)/2024/private', '$(pwd)[path] (x)[path]'],
+    ['<include>/srv/private</include>', '<include>[path]</include>'],
+  ])('still hides absolute paths beside code: %s', (source, expected) => {
+    expect(redactPortableText(source)).toBe(expected);
   });
 
   it('continues unchanged compatible endpoints and built-in models across upgrade without a spurious handoff', async () => {

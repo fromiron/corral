@@ -57,6 +57,7 @@ export function AutoModelMenu({
   onOpenChange,
   onChange,
   missingName,
+  simulation,
 }: {
   value: ModelChoice;
   profiles: ProfileInfo[];
@@ -64,12 +65,13 @@ export function AutoModelMenu({
   showReasoning: boolean;
   limitShortcut?: boolean;
   disabled: boolean;
-  field?: { kind: 'meeting' | 'compare'; label: string };
+  field?: { kind: 'meeting' | 'compare'; label: string; placeholder?: string | undefined };
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (value: ModelChoice) => void;
   /** What a profile no longer listed is called; by default its id. */
   missingName?: string;
+  simulation?: 'demo' | 'server' | null;
 }) {
   const t = useTranslations('Sessions'),
     tq = useTranslations('Reasoning'),
@@ -102,6 +104,13 @@ export function AutoModelMenu({
     : null;
   const chosenOption = externals.find((item) => item.option.id === chosenId)?.option;
   const profile = profiles.find((p) => p.profileId === value.modelProfile);
+  const simulated = simulation && !chosen && !profiles.length;
+  const name = simulated
+    ? tc('modelPicker.demo')
+    : (profile?.label ?? missingName ?? value.modelProfile);
+  const empty = simulated
+    ? tc(simulation === 'demo' ? 'modelPicker.demoEmpty' : 'modelPicker.simulationEmpty')
+    : tc('modelPicker.empty');
   const inheritsDefault = inheritsProviderReasoning(
     profile?.provider,
     profile?.reasoningCapabilities,
@@ -125,7 +134,12 @@ export function AutoModelMenu({
           chosen.config?.model.value,
           chosen.config?.reasoning?.value,
         ]
-      : [tc('nextRequest'), profile?.label ?? missingName ?? value.modelProfile, visibleEffort]
+      : [
+          tc('nextRequest'),
+          name,
+          profile?.modelId && !name?.includes(profile.modelId) ? profile.modelId : null,
+          visibleEffort,
+        ]
   )
     .filter(Boolean)
     .join(' · ');
@@ -174,11 +188,11 @@ export function AutoModelMenu({
       group: te('defaultGroup'),
       disabled: true,
     });
-  if (!profile && !chosen && value.modelProfile)
+  if (!profile && !chosen && value.modelProfile && (!simulated || externals.length))
     models.unshift({
       id: value.modelProfile,
-      name: missingName ?? value.modelProfile,
-      description: tc('modelPicker.missing'),
+      name,
+      description: simulated ? empty : tc('modelPicker.missing'),
       disabled: true,
     });
 
@@ -186,23 +200,24 @@ export function AutoModelMenu({
   const label = provider
     ? usage('checkLimits', { provider: profile?.providerName || provider })
     : '';
-  const reasoningControl: ModelPickerReasoning | null = !showReasoning
-    ? null
-    : chosen
-      ? acpReasoning
-      : {
-          label: tc('modelPicker.reasoning'),
-          ariaLabel: tq('label'),
-          value: requested,
-          options,
-          onValueChange: (next) => {
-            if (disabled || !options.some((option) => option.value === next && !option.disabled))
-              return;
-            const reasoning = reasoningFrom(next);
-            onChange({ modelProfile: value.modelProfile, ...(reasoning ? { reasoning } : {}) });
-          },
-          ...(fixedLevel ? { effort } : {}),
-        };
+  const reasoningControl: ModelPickerReasoning | null =
+    !showReasoning || simulated
+      ? null
+      : chosen
+        ? acpReasoning
+        : {
+            label: tc('modelPicker.reasoning'),
+            ariaLabel: tq('label'),
+            value: requested,
+            options,
+            onValueChange: (next) => {
+              if (disabled || !options.some((option) => option.value === next && !option.disabled))
+                return;
+              const reasoning = reasoningFrom(next);
+              onChange({ modelProfile: value.modelProfile, ...(reasoning ? { reasoning } : {}) });
+            },
+            ...(fixedLevel ? { effort } : {}),
+          };
   const pick = (id: string) => {
     if (disabled || id === (chosenId ?? value.modelProfile)) return;
     const identity = (key: string) => {
@@ -235,6 +250,7 @@ export function AutoModelMenu({
     return (
       <ModelSelect
         label={field.label}
+        placeholder={field.placeholder}
         className="min-w-0 flex-1"
         open={open}
         onOpenChange={onOpenChange}
@@ -246,11 +262,14 @@ export function AutoModelMenu({
         reasoning={reasoningControl}
       />
     );
+  const placeholder = simulated && !models.length;
   const picker = (
     <ModelPicker
       models={models}
-      catalog={catalog}
-      value={chosenId ?? value.modelProfile}
+      {...(placeholder
+        ? { placeholder: name, footer: false }
+        : { catalog, footerText: tc('nextRequest') })}
+      value={placeholder ? '' : (chosenId ?? value.modelProfile)}
       onValueChange={pick}
       open={open}
       onOpenChange={onOpenChange}
@@ -262,11 +281,10 @@ export function AutoModelMenu({
         model: t('autoModel'),
         settings: tc('modelPicker.settings'),
         trigger: (name) => (name ? t('autoModelNamed', { name }) : t('autoModel')),
-        empty: tc('modelPicker.empty'),
+        empty,
         // The same mark, by the same name, as a connection's model list.
         image: tn('image'),
       }}
-      footerText={tc('nextRequest')}
       search={{
         label: tc('modelPicker.search'),
         noMatch: (query) => tc('modelPicker.noMatch', { query }),

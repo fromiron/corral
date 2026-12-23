@@ -249,7 +249,27 @@ test('a live run is refused until sign-in, then runs on the signed-in model', as
   corral.fake?.answerWith('Live answer from the model.');
   await corral.open('/');
   await chat(page);
-  await expect(page.getByTestId('models-not-ready')).toBeVisible();
+  const warning = page.getByTestId('models-not-ready');
+  await expect(warning).toBeVisible();
+  for (const width of [1280, 480, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const layout = await warning.evaluate((notice) => {
+      const card = notice.closest('[data-slot="composer-card"]');
+      const frame = card?.getBoundingClientRect();
+      const input = card?.querySelector('textarea')?.getBoundingClientRect();
+      const box = notice.getBoundingClientRect();
+      return {
+        inset: frame && box.top > frame.top && box.left > frame.left && box.right < frame.right,
+        aboveDraft: input && box.bottom < input.top,
+        fits: notice.scrollWidth <= notice.clientWidth && box.right <= innerWidth,
+      };
+    });
+    expect(layout).toEqual({ inset: true, aboveDraft: true, fits: true });
+    const links = warning.getByRole('link');
+    await expect(links).toHaveCount(2);
+    for (const link of await links.all()) await expect(link).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
 
   // Sign in through the API the Settings page uses (as this tab), then run again.

@@ -628,9 +628,8 @@ it('shows a pending command in the conversation only, and removes it on settleme
   expect(receipts(main())).toHaveLength(1);
   expect(buttons(W.pause, runHeader())).toEqual([]);
   expect(buttons(W.cancelRun, runHeader())).toEqual([]);
-  const stops = operableStops();
-  expect(stops).toHaveLength(1);
-  expect(composer()?.contains(stops[0] as HTMLElement)).toBe(true);
+  await until(() => operableStops().length === 1);
+  expect(composer()?.contains(operableStops()[0] as HTMLElement)).toBe(true);
 
   // Applied: nothing is left to confirm.
   await world.releaseReplies();
@@ -1370,33 +1369,111 @@ it('offers the current run in Trace whether or not it already has a tab', async 
   expect(tabNames()).toEqual([W.run]);
 });
 
-it('변경이 있는 실행의 대화에서 활동 바의 변경 칩으로 패널을 연다 → 변경 탭이 보이는 동안 칩은 없다 → 패널을 닫으면 포커스는 패널 여닫기 버튼으로 간다', async () => {
-  const { world } = await quietRun({ folder: true });
+const changesChip = () =>
+  composer()?.querySelector<HTMLButtonElement>('button[data-testid="run-changes-chip"]');
+
+it('활동 바의 변경 칩에서 전체 검토를 연다 → 변경 탭이 보이는 동안 칩은 없다 → 패널을 닫으면 포커스는 패널 여닫기 버튼으로 간다', async () => {
+  const { world, runId } = await quietRun({ folder: true });
   // The run changed one file of the conversation's copy.
   const workspaces = giveCopy(world);
   workspaces.changes = async () => ({
     files: [{ path: 'notes.md', status: 'modified', additions: 1, deletions: 0 }],
     unavailable: false,
   });
-  await open(world, `/sessions/${world.sessionId}`);
-  const chip = () =>
-    composer()?.querySelector<HTMLElement>('[data-testid="run-changes-chip"]') ?? null;
-  await until(() => Boolean(chip()));
-  expect(chip()).not.toBeNull();
-
-  await press(chip());
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  await until(() => Boolean(changesChip()));
+  const chip = changesChip();
+  expect(chip?.textContent).toContain('+1');
+  expect(chip?.textContent).not.toContain('−0');
+  await press(chip);
+  const popup = document.getElementById(chip?.getAttribute('aria-controls') ?? '');
+  const review = [...(popup?.querySelectorAll('a') ?? [])].find(
+    (link) => link.textContent === messages.Widgets.reviewAll,
+  );
+  await press(review);
   await until(() => selectedName() === W.changes);
+  expect(search(shell)).toMatchObject({ panel: 'changes', review: true, scope: 'run', runId });
+  expect(search(shell).file).toBeUndefined();
   expect(presentation()).toBe('beside');
-  await until(() => !chip());
-  expect(chip()).toBeNull();
+  await until(() => !changesChip());
+  expect(popup?.isConnected).toBe(false);
+  expect(composer()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
 
   await key(document.activeElement ?? document.body, TOGGLE_KEY);
   await until(() => presentation() === 'closed');
   expect(presentation()).toBe('closed');
   expect(document.activeElement).toBe(toggleButton());
   // Closed, the changes tab is not on screen: the chip is back.
-  await until(() => Boolean(chip()));
-  expect(chip()).not.toBeNull();
+  await until(() => Boolean(changesChip()));
+  expect(changesChip()?.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('활동 바에서 추가 조회 없이 실행의 변경 파일을 열고 Escape로 돌아가거나 고른 파일을 검토한다', async () => {
+  const { world, runId } = await quietRun({ folder: true });
+  const changes = vi.fn(async () => ({
+    files: [
+      { path: 'notes.md', status: 'modified', additions: 1, deletions: 0 },
+      { path: 'docs/draft #1.md', status: 'added', additions: 3, deletions: 0 },
+    ],
+    unavailable: null,
+  }));
+  giveCopy(world).changes = changes;
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  await until(() => Boolean(changesChip()));
+  const trigger = changesChip();
+  const reads = changes.mock.calls.length;
+  await press(trigger);
+  const picker = () => document.getElementById(trigger?.getAttribute('aria-controls') ?? '');
+  expect(picker()?.textContent).toContain(messages.Widgets.changesProvisional);
+  expect(picker()?.textContent).toContain('notes.md');
+  const draft = () => picker()?.querySelector<HTMLElement>('a[title="docs/draft #1.md"]');
+  expect(draft()?.textContent).toContain('+3');
+  await act(async () => draft()?.focus());
+  await key(document.activeElement ?? document.body, { key: 'Escape' });
+  await until(() => document.activeElement === trigger);
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+
+  await press(trigger);
+  expect(changes).toHaveBeenCalledTimes(reads);
+  await press(draft());
+  await until(() => selectedName() === W.changes);
+  expect(pathname(shell)).toBe(`/sessions/${world.sessionId}`);
+  expect(search(shell)).toMatchObject({
+    panel: 'changes',
+    review: true,
+    scope: 'run',
+    runId,
+    file: 'docs/draft #1.md',
+  });
+  expect(picker()).toBeNull();
+  expect(composer()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
+});
+
+it('실행이 끝나면 활동 바는 접히고 현황의 변경 요약에서 해당 실행의 검토를 연다', async () => {
+  const { world, runId } = await quietRun({ folder: true });
+  giveCopy(world).changes = async () => ({
+    files: [{ path: 'notes.md', status: 'modified', additions: 8, deletions: 3 }],
+    unavailable: null,
+  });
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  await until(() => Boolean(changesChip()));
+  await act(async () => {
+    await world.releaseReplies();
+    await world.runReaches(runId, ['succeeded']);
+  });
+  const overview = () =>
+    document.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]');
+  await until(() => Boolean(overview() && !overview()?.closest('[data-testid="activity-bar"]')));
+  expect(composer()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
+  expect(document.querySelector('[data-activity-bar] > div')?.classList.contains('h-0')).toBe(true);
+  await press(overview());
+  const changes = () => document.querySelector('[data-overview-widget="changes"]');
+  await until(() => Boolean(changes()?.textContent?.includes('+8')));
+  expect(changes()?.textContent).toContain('−3');
+  await press(buttons(messages.Widgets.overview.openChanges, changes())[0]);
+  await until(() => selectedName() === W.changes);
+  expect(search(shell)).toMatchObject({ panel: 'changes', review: true, scope: 'run', runId });
 });
 
 it('자리가 없어 변경 탭이 선택된 패널이 물러남이다 → 변경 탭이 화면에 없으니 활동 바의 변경 칩이 있다', async () => {
@@ -1409,10 +1486,8 @@ it('자리가 없어 변경 탭이 선택된 패널이 물러남이다 → 변�
   const shell = await open(world, `/sessions/${world.sessionId}?panel=changes`, NARROW);
   expect(presentation()).toBe('withdrawn');
   expect(search(shell).panel).toBe('changes');
-  const chip = () =>
-    composer()?.querySelector<HTMLElement>('[data-testid="run-changes-chip"]') ?? null;
-  await until(() => Boolean(chip()));
-  expect(chip()).not.toBeNull();
+  await until(() => Boolean(changesChip()));
+  expect(changesChip()).toBeTruthy();
   expect(presentation()).toBe('withdrawn');
 });
 
@@ -2965,6 +3040,30 @@ it('실행 #1 탭을 대화의 행에서 열었다가 닫았다 → 패널 밖�
   await key(document.activeElement as HTMLElement, TOGGLE_KEY);
   await until(() => presentation() === 'closed');
   expect(document.activeElement).toBe(link);
+});
+
+it('닫히는 중인 대화상자의 조작으로 패널을 열었다 → 포커스가 패널 안에 있을 때 패널을 닫으면 포커스는 여닫기 버튼으로 간다', async () => {
+  const { world, runId } = await quietRun();
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  const leaving = document.createElement('div');
+  leaving.setAttribute('role', 'dialog');
+  const choice = leaving.appendChild(document.createElement('button'));
+  document.body.append(leaving);
+  cleanups.push(() => leaving.remove());
+  await act(async () => choice.focus());
+  await act(async () => {
+    void shell.router.navigate({
+      to: '/sessions/$sessionId',
+      params: { sessionId: world.sessionId },
+      search: { panel: 'run', run: runId } as never,
+    });
+  });
+  await settle();
+  await until(() => document.activeElement === tabNamed(W.run));
+
+  await key(document.activeElement as HTMLElement, TOGGLE_KEY);
+  await until(() => presentation() === 'closed');
+  expect(document.activeElement).toBe(toggleButton());
 });
 
 it.each([['빠른 열기로 열었고 그 목록은 닫혀 사라졌다']] as const)(

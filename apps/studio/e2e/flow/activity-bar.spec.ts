@@ -180,12 +180,15 @@ test('① the bar takes space only when working or attention is needed, in both 
     await reply.reached;
     await expect(runGoing(page)).toBeVisible();
   });
-  // Stop stays in the header. It cannot take the place of the disabled empty Send button.
-  const stop = activityLine(page).getByRole('button', { name: 'Stop', exact: true });
+  const stop = page
+    .locator('[data-slot="composer-host"]')
+    .getByRole('button', { name: 'Stop', exact: true });
+  await expect(activityLine(page).getByRole('button', { name: 'Stop', exact: true })).toHaveCount(
+    0,
+  );
   const send = page.getByRole('button', { name: 'Send', exact: true });
   await expect(stop).toBeVisible();
-  await expect(send).toBeVisible();
-  await expect(send).toBeDisabled();
+  await expect(send).toHaveCount(0);
   const glyph = await stop.evaluate((button) => {
     const mark = button.querySelector('svg');
     const box = mark?.getBoundingClientRect();
@@ -597,7 +600,7 @@ test('⑤ the press that sent, and the next on the same place, do not stop the r
   try {
     const stop = page.getByTestId('composer-stop');
     await expect(stop).toBeVisible();
-    // A join sent with a double click: the second click lands where Stop now is.
+    // A double click at Send's old location must not stop the run.
     await requestBox(page).fill('Keep it short.');
     const send = page.getByRole('button', { name: 'Send', exact: true });
     const box = await send.boundingBox();
@@ -747,7 +750,7 @@ test('⑥ every width shows the full call in one card; the next call in its plac
                 '[data-pending-tray] [data-approval]:not([hidden])',
               );
               const id = card?.dataset.approval;
-              const text = card?.querySelector('[data-testid="command-approval-summary"] pre');
+              const text = card?.querySelector('pre[data-testid="command-approval-summary"]');
               if (
                 !card ||
                 !id ||

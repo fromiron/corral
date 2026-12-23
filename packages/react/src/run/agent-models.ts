@@ -1,5 +1,20 @@
 import { ModelProfileSnapshot } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
+import { useCallback } from 'react';
+import { useTranslations } from 'use-intl';
+
+export function useModelDisplayName() {
+  const t = useTranslations('Composer.modelPicker');
+  return useCallback(
+    (id: string, mode: RunProjection['mode'] | undefined, snapshot?: ModelProfileSnapshot) => {
+      if (snapshot?.modelId) return snapshot.modelId;
+      if (mode !== 'mock' || (snapshot && snapshot.auth !== 'mock')) return id;
+      const variant = id === 'model-a' ? 'A' : id === 'model-b' ? 'B' : null;
+      return variant ? t('simulationVariant', { variant }) : id;
+    },
+    [t],
+  );
+}
 
 export interface ObservedAgentModel {
   name: string;
@@ -11,6 +26,7 @@ export interface ObservedAgentModel {
 export function observedAgentModels(
   projection: RunProjection | null,
   executionIds: readonly string[],
+  displayName?: ReturnType<typeof useModelDisplayName>,
 ): ObservedAgentModel[] {
   if (!projection) return [];
   const models = new Map<string, ObservedAgentModel>();
@@ -42,7 +58,10 @@ export function observedAgentModels(
         ? JSON.stringify([snapshot.provider, snapshot.modelId])
         : `profile:${record.profile}`;
       models.set(key, {
-        name: snapshot?.modelId ?? record.profile,
+        name:
+          displayName?.(record.profile, projection.mode, snapshot) ??
+          snapshot?.modelId ??
+          record.profile,
         provider: snapshot?.provider ?? null,
         identified: !!snapshot?.modelId,
       });

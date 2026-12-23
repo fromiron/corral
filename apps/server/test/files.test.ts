@@ -3091,6 +3091,33 @@ describe('file broker', () => {
       expect(db.prepare('SELECT COUNT(*) AS n FROM file_operations').get()).toEqual({ n: 0 });
     }
   });
+  it('keeps adjacent and same-line text out of Pi edit results after a partial read', async () => {
+    const { call, service } = await setup();
+    const file = join(service.copyOf('session_1')!.worktree, 'a.txt');
+    const text = 'unread above\nother field, old value\nunread below\n';
+    writeFileSync(file, text);
+    await expect(
+      call('read_file', { path: 'a.txt', offset: text.indexOf('old'), limit: 9 }),
+    ).resolves.toMatchObject({ text: 'old value', complete: false });
+    const edit = await call('edit', {
+      path: 'a.txt',
+      edits: [{ oldText: 'old value', newText: 'new value' }],
+    });
+    expect(readFileSync(file, 'utf8')).toBe(text.replace('old', 'new'));
+    expect(JSON.stringify(edit)).not.toMatch(/unread above|other field|unread below/);
+    expect(edit).toMatchObject({
+      piResult: { details: { firstChangedLine: 2, diff: '', patch: '' } },
+    });
+    const next = await call('edit', {
+      path: 'a.txt',
+      edits: [{ oldText: 'new value', newText: '다음 값' }],
+    });
+    expect(next).toMatchObject({
+      piResult: { details: { firstChangedLine: 2, diff: '', patch: '' } },
+    });
+    expect(readFileSync(file, 'utf8')).toBe(text.replace('old value', '다음 값'));
+    await expect(call('write', { path: 'a.txt', content: 'overwrite' })).rejects.toThrow(/read/);
+  });
   it('Pi edit and write use the same read evidence and recorded atomic write path', async () => {
     const { call, db } = await setup();
     await call('read_file', { path: 'a.txt' });
@@ -3099,7 +3126,11 @@ describe('file broker', () => {
       path: 'a.txt',
       piResult: {
         content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in a.txt.' }],
-        details: { firstChangedLine: 1 },
+        details: {
+          firstChangedLine: 1,
+          diff: expect.stringContaining('two'),
+          patch: expect.stringContaining('two'),
+        },
       },
     });
     expect(await call('read_file', { path: 'a.txt' })).toMatchObject({ text: 'two\n' });
@@ -3299,6 +3330,12 @@ describe('review, applying and reverting', () => {
       body: 'Say three instead.',
     });
     expect(review.batchText('session_1', [comment.commentId])).toContain('a.txt lines 1–1');
+    const discussed = await review.discussionText('session_1', [comment.commentId]);
+    expect(discussed).toContain('Say three instead.');
+    expect(discussed).toMatch(/^-one$/m);
+    expect(discussed).toMatch(/^\+two$/m);
+    expect(discussed).not.toContain('b.txt');
+    expect(discussed).not.toContain('Change the files');
     review.recordBatch('session_1', {
       commentIds: [comment.commentId],
       intent: 'next',

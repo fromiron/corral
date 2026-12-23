@@ -7,7 +7,7 @@ import {
   type ProviderAuthView,
   type SourcedValue,
 } from '@corral/client';
-
+import { readableModelName } from '@corral/core';
 import {
   Button,
   type Connection,
@@ -380,7 +380,7 @@ function modelsOf(
     const own = view.contextPolicy ? view.contextPolicy.baseContextWindow : view.contextWindow;
     out.push({
       id: view.modelId,
-      name: view.modelName ?? view.modelId,
+      name: readableModelName(view),
       contextWindow: own !== null ? { value: own, ...config } : null,
       ...contextOf(view.modelId),
       reasoning: view.reasoningCapabilities?.levels.length

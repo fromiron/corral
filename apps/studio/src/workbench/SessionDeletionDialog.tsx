@@ -73,7 +73,7 @@ export function SessionDeletionDialog({
     } catch {
       // The session is already gone. This browser still drops what it can.
     }
-    clearDeletedSessionLocal(sessionId, promptStash);
+    clearDeletedSessionLocal({ sessionId, projectId }, workspaceId, promptStash);
     onDeleted();
   };
   const stop = async () => {

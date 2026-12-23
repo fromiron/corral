@@ -19,7 +19,7 @@
 | 묶음 | 본문 | 언제까지 |
 |---|---|---|
 | A | 최종 결과, 단계 결과, 기본 길이 가리키는 비공개 근거(취소된 작업의 초안 포함), 완성된 모델 응답(압축 요약 포함), 검사 출력 | 세션을 지울 때까지 |
-| B | 도구 결과 본문, 조립한 맥락(런타임 체크포인트와 그 의존 본문, 가지·이어가기 Run의 시작 맥락) | 정착 때 보존 예산이 받아 주면 세션을 지울 때까지 |
+| B | 도구 결과 본문, [자식 세션의 비공개 보고](features/acp-adapter.md#자식-세션의-비공개-보고), 조립한 맥락(런타임 체크포인트와 그 의존 본문, 가지·이어가기 Run의 시작 맥락) | 정착 때 보존 예산이 받아 주면 세션을 지울 때까지 |
 
 - **보존 예산.** 세션마다 남긴 B 바이트를 세고 모든 세션의 합이 2 GiB를 넘지 않게 한다. 예산을 넘으면 그 Run의 B 본문을 정착 때 남기지 않는다. 예산은 Run마다 한 번 답한다: 이미 답을 받은 Run을 다시 물으면 앞선 답을 그대로 주고 바이트를 다시 세지 않는다. 남긴 B 본문은 합이 예산을 넘을 때 마지막 활동이 가장 오래된 세션부터 Run 하나씩 해제한다. 30일 안에 활동한 세션, 실행 중인 Run이 있거나 이어가기 결정을 기다리는 세션은 해제하지 않고, 도는 Run이 있는 동안에는 해제를 시작하지 않는다.
 - 기록기가 끝나기 전에 서버가 멈춰도 이미 남긴 B 본문은 다음 보존 결정을 내리기 전에 예산에 반영한다. 중단 뒤 이어가기 결정을 기다리느라 정리를 미룬 본문은 결정 후 정착할 때 한 번만 센다.
@@ -40,6 +40,7 @@
 
 | Method/path | 요청 | 응답·효과 |
 |---|---|---|
+| GET /start-commands/:commandId | — | 원래 시작 명령의 저장된 결과를 돌려준다. 아직 결과가 없으면 404다. 시작 응답을 잃은 클라이언트는 이 결과를 우선 확인한다. 결과가 없을 때만 같은 명령 ID와 원래 입력으로 시작을 다시 요청한다. |
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사를 확인한다. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다. 각 문제는 입력 항목 `field`와 시작 거절과 같은 `code`, `message`, 선택적 `reason`을 갖는다. [조언 모델](features/advisor.md) 문제는 준비와 시작 모두 `reason: advisor_model`로 구별한다. |
 | GET /work-requests/:id | — | 요청 revision, 시작 조건, 회차별 Run, 남은 조건과 결과 |
 | GET /work-requests/:id/reviews | — | [종료 후 한 번 검토](llm-runtime.md#독립-검토)의 대상 요청과 기준 버전, 별도 시도 기록. 각 시도의 `operationId`로 응답을 놓친 요청과 대조한다. 모델을 호출하지 않는다. |
@@ -49,6 +50,7 @@
 | POST /runs | 대화, 명령 ID, 요청·모델 선택과 선택적 검증 조건, 목표, 첨부, 출처 | requestId, runId와 영수증. 준비 상태를 재검사하고 실제 사용 조건을 고정한다 |
 | POST /runs/fork/preview | 분기할 원래 요청과 파일 기준 | [분기 가능 여부와 거절 원인](features/request-fork.md) |
 | GET /runs/:id/snapshot | — | read model + snapshotSeq |
+| GET /runs/:id/executions/:executionId/collaborators/:agent | — | 인증된 로컬 조회 전용. 해당 Run과 실행의 외부 참여자 번호(1부터)로 [자식 세션의 비공개 보고](features/acp-adapter.md#자식-세션의-비공개-보고)를 읽는다. 최근 프롬프트의 `ExternalAgentDetail` 또는 기록이 없거나 해제된 경우 `null`을 private, no-store로 반환한다. Run·실행·참여자가 없으면 404 `TARGET_NOT_FOUND`다. |
 | GET /runs/:id/conversation-turn | — | 종료된 일반 Run의 원래 요청·대표 답변 한 차례. `runId`, `request`, `answer`, `status`, `artifactVersionId`와 선택적 `answerOmitted`. 기존 인증·Host/Origin 경계를 유지하고 private/no-store로 응답한다. 없는 Run·미확정 차례·회의 Run은 `TARGET_NOT_FOUND`. 임의 산출물 ID를 선택하거나 해제된 본문을 복구하는 API가 아니다 |
 | GET /model-attempts | `ownerId?`, `runId?`, `sessionId?`, `before?`, `limit?` (1–100; 기본 50) | `{items,nextCursor}`. 물리 시도·nullable usage·subscription/unknown 가격 상태. private/no-store. 본문·자격 증명 제외 |
 | GET /runs/:id/events?after=N | cursor | commit된 domain events의 SSE; token frames 별도 type |
@@ -94,12 +96,15 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /sessions/:id/goals/:goalId · POST /sessions/:id/goal/commands | 이력 조회 또는 중지·지움 | [대화 목표](features/conversation-goal.md)의 머리·회차 기록·명령. 세션 조회에 goalRevision과 goal이 실리고, /runs의 명시적 goal 필드가 첫 회차를 시작한다. |
 | POST /sessions/:id/sub-sessions | `SubSessionRequest` `{commandId, title, delegationOrigin?}` | 그 세션의 워크트리에서 서브세션을 열고 201(같은 명령의 재전송은 200)과 `{sessionId}`를 돌려준다. 시작 상태·출처·멱등성은 [서브세션](features/sub-sessions.md#계약) |
 | POST /sessions/:id/compare-launch | `CompareLaunchRequest` `{commandId, prompt, mode, permissionMode?, references?}`와 `modelProfiles` 또는 `choices` | 같은 요청을 시작한 형제 서브세션의 결과 `{ sides }`. `modelProfiles`는 Pi 프로필 ID, `choices`는 ACP를 함께 선택할 수 있는 `AutoModelChoice`의 배열이다. 선택은 둘 이상이고 `sides`는 같은 순서다. 참조·시작·재전송은 [실행 비교](features/compare.md#계약)를 따른다. |
+| GET /sessions/:id/return-compaction | — | `{offer: {throughRunId, availableAt} \| null}`. [오래 쉰 대화의 압축](features/composer-flow.md#오래-쉰-대화의-압축)을 제안할 수 있는 마지막 실행과 시각이다. 이전 대화가 짧거나 진행 중인 실행, 회의, 외부 에이전트, 라이브가 아닌 실행이면 null이다. 읽기만 하고 모델을 부르지 않는다. |
 | GET /sessions/:id/attempt-groups | — | 그 세션이 부모이거나 구성원인 시도 묶음 `AttemptGroup[]`. 읽을 때 계산하며 아무것도 쓰지 않는다. 세션이 없으면 `TARGET_NOT_FOUND`. [실행 비교](features/compare.md#계약) |
 | GET /sessions/:id/parent-merge | — | 서브세션의 브랜치를 부모에 합칠 때 들어갈 것의 읽기 전용 요약 `{parentSessionId, branch, commits, parentPaddock}`. 부모가 없으면 `TARGET_NOT_FOUND`. [서브세션](features/sub-sessions.md#계약) |
 | GET /sessions/:id/pull-request | 질의 `remote=1`(GitHub도 읽기) 또는 `passive=1`(수동 읽기) | `PullRequestView`: 세션 워크트리 브랜치의 PR과 열 수 있는 행동. [풀 리퀘스트](features/pull-requests.md#계약) |
 | GET /sessions/:id/pull-request/detail | `expectedRepository`, `number` | [PR 상세와 본문 동기화 상태](features/pull-requests.md#상세-조회) |
 | GET /sessions/:id/pull-request/timeline | [PR과 페이지](features/pull-requests.md#상세-조회) | 리뷰와 댓글 스레드 |
 | GET /sessions/:id/pull-request/diff | [PR과 페이지·파일](features/pull-requests.md#상세-조회) | 변경 파일 목록 또는 선택한 파일의 비교 |
+| GET /sessions/:id/pull-request/check-log | `expectedRepository`, `number`, `expectedHeadSha`, `jobId` | [실패한 검사의 로그 끝부분](features/pull-requests.md#검사-로그와-다시-실행) 또는 열 수 없는 까닭 |
+| POST /sessions/:id/pull-request/checks/rerun | `{operationId, expectedRepository, number, expectedHeadSha, runIds}` | [실패한 검사 다시 실행](features/pull-requests.md#검사-로그와-다시-실행)의 실행별 접수 결과 |
 | POST /sessions/:id/pull-request/evidence-block | `{number}` | [본문에 증거 절 넣기](features/pull-requests.md#본문-동기화) |
 | POST /sessions/:id/pull-request/evidence-block/refresh | [갱신 대상과 작업 ID](features/pull-requests.md#본문-동기화) | 기존 블록 갱신 결과와 동기화 상태·사유 |
 | POST /sessions/:id/pull-request/merge | `{operationId, target}` | [세션 PR 병합](features/pull-requests.md#세션-pr-병합) |
@@ -125,17 +130,25 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/meeting/decisions/withdraw | `MeetingWithdrawDecisionRequest` | 사람의 철회 사유를 별도 기록. 후보·철회/대체된 버전은 새 실행 인계 불가 |
 | POST /sessions/:id/meeting/handoffs | `MeetingHandoffRequest` | 채택한 결정을 같은 프로젝트의 일반 대화에서 초안으로 열거나 시작한다. 선택한 모델과 완료 기준을 고정한다 |
 | GET /sessions/:id/meeting/handoffs/:commandId | — | 저장된 receipt와 기존 시작 결과를 대조. 새 실행은 하지 않음 |
-| GET /sessions/:id/meeting-handoffs | — | 출처/대상 양방향 인계 이력 `{handoffs}`. `runId`는 시작 회차, `result`의 `runId, status, artifactVersionId`는 최신 회차, `phase`는 [요청의 상태](llm-runtime.md#요청과-회차)다. 한쪽 세션이 지워지면 남은 세션의 이력에 남고, 지워진 쪽은 `sourceDeleted` 또는 `targetDeleted`와 지우기 직전 제목 `sourceTitle`·`targetTitle`로 보인다 |
+| GET /sessions/:id/meeting-handoffs | — | 출처/대상 양방향 인계 이력 `{handoffs}`. `runId`는 시작 회차, `result`의 `runId, status, artifactVersionId`는 최신 회차, `phase`는 [요청의 상태](llm-runtime.md#요청과-회차)다. `sourceTitle`·`targetTitle`은 두 세션의 지금 제목이다. `reason`은 시작하지 못했거나 멈춘 이유의 코드다: `draft_open`, `active_run`, `pending_requests`, `target_busy`, `unconfirmed`, `cancelling`, `cancelled`, `criteria_limit` 또는 시작을 거절한 오류 코드. `detail`은 같은 이유의 진단 문장이다. 한쪽 세션이 지워지면 남은 세션의 이력에 남고, 지워진 쪽은 `sourceDeleted` 또는 `targetDeleted`와 지우기 직전 제목으로 보인다 |
 | POST /sessions/:id/meeting/handoffs/:commandId/start | `MeetingHandoffStartRequest` | 저장된 초안의 동일 항목·실행 구성으로 명시 시작. 대상의 미전송 입력·진행 중 작업을 다시 확인 |
 | POST /sessions/:id/meeting/handoffs/:commandId/cancel | — | 취소 의도를 저장하고 시작과 요청의 중지를 확인한다. 확인 실패는 uncertain으로 남겨 같은 인계에서 재확인 |
-| POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 자동 토론 없음 |
+| GET /meeting-bots | — | 저장한 [회의 봇과 팀](features/meeting-bots.md) `{bots, teams}`. 기본 제공은 싣지 않는다 |
+| PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}`, DELETE: `{expectedRevision}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
+| PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}`, DELETE: `{expectedRevision}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |
+| POST /meeting-pets | `image/webp` 또는 `image/png` spritesheet, 16 MiB까지 | [펫 얼굴](features/meeting-bots.md#codex-펫을-얼굴로)을 저장하고 `{face}`를 돌려준다. 같은 그림은 같은 얼굴이다. 규격이 다르면 400 |
+| GET /meeting-pets/:sheet | — | 저장한 펫 그림. 없으면 404 |
+| POST /pet-drawings | `{profileId, prompt, size?, references}`. `references`는 base64 PNG 셋까지 | [펫 만들기](features/meeting-bots.md#펫-만들기)의 그림 한 장을 PNG로 돌려준다. 저장하지 않고 모델 사용 기록만 남긴다. 이미지 모델을 쓸 수 없으면 409 `IMAGE_PROFILE_UNAVAILABLE`, 공급자가 실패하면 502 `PROVIDER_FAILED`. 클라이언트가 끊으면 요청도 끊는다. 자동으로 다시 보내지 않는다 |
+| GET /codex-pets | — | 이 컴퓨터의 Codex에 설치한 펫 `{pets:[{name, face}]}`. 읽을 수 없는 펫은 뺀다 |
+| POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode,ask?:{participantId,question}}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 결과 본문의 `@이름`은 멘션이 아니다. `ask`가 있으면 [그 참가자에게만 다시 묻는다](features/meeting-whiteboard-plan.md#원래-발언자에게-다시-묻기). 이 인계의 기준이나 반론을 낸 참가자가 아니면 400. 자동 토론 없음 |
 | POST /runs/explain | `{commandId, sessionId, question, modelProfile, mode, startFrom?, aside?}` | 결과 질문 Run(에이전트 하나). 세션의 프로젝트에 기록. 도구 없이 답한다. `aside: true`는 [곁질문](features/transparent-context.md#곁질문-1)이다: `startFrom` 없이 끝난 마지막 실행까지의 차례를 읽고, 실행 목록과 대화가 이어받는 차례에서 빠지며 파일 접근을 잡지 않는다 |
 | POST /sessions/:id/context-pin | `ContextPinRequest` | 같은 프로젝트의 다른 대화나 PR을 한 번 읽어 고정한 텍스트 첨부 `{attachment}`. [고정 참조](features/transparent-context.md#고정-참조) |
 | POST /sessions/:id/regenerate-title | `{operationId,expectedRevision}` | 세션 모델을 이용해 제목을 정하고 `{title,revision}`을 돌려준다. 같은 작업을 다시 읽으면 원래 결과다. 빈 대화는 `TARGET_NOT_FOUND/no_messages`, 모델 미설정·생성 실패는 `MODEL_UNAVAILABLE/no_model·generation_failed`, 판 충돌은 `REVISION_CONFLICT`다. |
 | GET · POST /projects/:id/tasks | 조회 또는 `{commandId,expectedRevision,name,command}` | 조회는 `{revision,tasks}`, 등록은 `{revision,task:{taskId,name,command}}`다. 명령을 재전송하면 원래 결과를 돌려준다. 사본의 작업 조회는 `candidates.projectTasks`, 명시적 시작은 기존 몸체에 `projectTaskId`를 받는다. |
 | POST /projects/:id/commands | `{type:"pin_project",pinned,commandId,expectedRevision}` 또는 `{type:"remove_project",commandId,expectedRevision}` | 같은 명령의 원래 결과인 `{projectId,commandId,type,revision,pinnedAt,deletedAt}`를 읽는다. 고정과 제거는 각각 `project.meta-updated`와 `project.deleted`로 기록된다. 프로젝트 목록은 `pinnedAt`을 포함하고 제거된 프로젝트를 제외한다. |
 | POST /cli/runs | 명령 ID, 모드, 요청, 모델 | 인증한 CLI가 일반 대화와 같은 절차로 시작한다 |
-| POST /runs/:commandId/cancel | `{sessionId,cancelCommandId}` | 시작 전 취소는 세션 범위의 영구 명령으로 저장하고 시작을 중단한다. 아직 실행이 없는 경우 파일 준비를 기다리지 않고 취소를 확인한다. 원래 시작 명령을 확인한다. 이미 시작됐으면 기존 Coordinator에서 그 요청의 현재 회차나 후속 검토·승인·보완을 중지하며 `{start,cancellation}` receipt를 돌려줘 UI가 확정된 실행을 놓치지 않게 한다 |
+| POST /outside-work | `{commandId, client, text}`와 `projectId` 또는 `sessionId` | 다른 에이전트가 [맡긴 작업](features/external-work.md#계약)을 대기 요청으로 저장하고 시작한다. 새 작업은 201, 재전송은 200과 `{sessionId}` |
+| POST /runs/:commandId/cancel | `{sessionId,cancelCommandId,queueRevision?}` | 시작 전 취소는 세션 범위의 영구 명령으로 저장하고 시작을 중단한다. 아직 실행이 없는 경우 파일 준비를 기다리지 않고 취소를 확인한다. 원래 시작 명령을 확인한다. 이미 시작됐으면 기존 Coordinator에서 그 요청의 현재 회차나 후속 검토·승인·보완을 중지하며 `{start,cancellation}` receipt를 돌려줘 UI가 확정된 실행을 놓치지 않게 한다. `queueRevision`이 있으면 [대기 저장 취소](#대기-저장-취소)만 한다. |
 | GET·PUT·PATCH·DELETE /projects/:id/workspace | PUT `{path}`, PATCH `{verifyCommands?}` | 작업 폴더 연결·검증 명령. Corral 데이터 안 폴더는 `CAPABILITY_DENIED`. 준비 명령의 필드는 [준비 명령](features/paddock-setup.md#계약) |
 | GET …/git/commits | head?, offset=0, limit=25 | 프로젝트 workspace 또는 세션 worktree에서 `{head,commits:[{sha,subject,committedAt}],nextOffset,truncated}`. 최대 100개, 한 페이지 최대 100개. unborn HEAD는 빈 목록이다. |
 | GET …/git/comparison | commit 또는 baseRef 중 하나, ignoreWhitespace=0/1, offset=0, limit=50, path?, from?, to? | 같은 범위에서 고른 커밋 또는 기준 브랜치를 비교한다. `{kind:"files",from,to,files:[{path,status,additions,deletions,binary}],nextOffset}` 또는 한 경로의 `{kind:"patch",from,to,path,patch,truncated,binary}`. 목록 한 페이지 최대 100개, 전체 메타데이터 16 MiB, 파일 패치 256 KiB다. 다음 페이지와 파일 조회에는 첫 응답의 from·to를 함께 보낸다. 바뀌면 409 REVISION_CONFLICT. |
@@ -207,7 +220,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET·POST /sessions/:id/verifications | POST `{commandId, operationId?}` | 검증 명령 실행(202)과 결과 목록. `stale`은 실행 tree가 현재 사본과 다름, `configChanged`는 그 검사의 등록 명령 정의가 지금과 다르거나 삭제됨(다른 검사 변경은 제외) |
 | GET /sessions/:id/file-operations | — | broker가 한 파일 쓰기 기록(planned·applied·failed·uncertain) |
 | GET·POST /sessions/:id/comments, PATCH …/comments/:commentId | `{from, to, path, side, startLine, endLine, quote, body}` / `{state}` | 두 tree에 묶인 검토 의견. 초안만 지울 수 있음 |
-| POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds}` / 보낸 결과 | 의견 묶음의 본문과, 지시·새 Run으로 보낸 기록 |
+| POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds, withChange?}` / 보낸 결과 | 의견 묶음의 본문(`withChange`이면 수정 지시 대신 논의용 머리말과 의견이 달린 파일의 변경 내용)과, 지시·새 Run으로 보낸 기록 |
 | GET·POST /sessions/:id/decisions | `{from, to, decision, note}` | 승인·수정 요청. 워크트리가 바뀌면 `stale`. Studio는 정확한 from/to가 같은 판단만 현재 비교의 판단으로 표시 |
 | GET /sessions/:id/integration-plan?decisionId= | — | 파일별 apply·skip·conflict |
 | GET /sessions/:id/runs/:runId/result-bundle | — | [끝난 요청의 결과 묶음](features/proof-brief.md#끝난-요청의-결과-묶음) |
@@ -215,7 +228,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /sessions/:id/integration-plan[?runId=R] | — | 승인 전 [사본 전체 계획](#실행-범위의-원본-반영) |
 | POST /sessions/:id/integrations · GET /sessions/:id/integrations/:operationId | 실행 범위 명령 / — | 한 번에 승인·반영하고 같은 작업 ID로 결과를 읽음 |
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
-| GET /inbox · GET /projects/:id/inbox | — | [확인 필요](features/inbox.md) 행의 전역 목록 또는 프로젝트 부분집합. 각 행은 `projectId, sessionId, sessionTitle, kind, runId, detail`을 가진다. decision은 runId와 일시정지일 때만 detail='paused', uncertain_write는 detail에 십진 건수, uncertain_terminal만 terminalId를 담는다. 그 밖의 runId·detail은 null이다. |
+| GET /inbox · GET /projects/:id/inbox | — | [확인 필요](features/inbox.md) 행의 전역 목록 또는 프로젝트 부분집합. 각 행은 `projectId, sessionId, sessionTitle, kind, runId, detail`을 가진다. decision은 runId와 일시정지일 때만 detail='paused', uncertain_write는 detail에 십진 건수, uncertain_terminal만 terminalId를 담는다. 그 밖의 runId·detail은 null이다. `waits`는 decision이 기다리는 응답의 종류(`approval`, `question`, `secret`, `continue`)이고 일시정지이거나 알 수 없으면 없다. `since`는 기다리기 시작한 시각이고 알 수 없으면 없다. `call`은 가장 오래 기다린 도구 호출의 `{bodyRef, fingerprint}`이고 없으면 생략한다. 요청의 본문은 담지 않는다. |
 | GET /projects/:projectId/experience-candidates | `includeDismissed=1` 선택 | [프로젝트 경험 후보](features/harness-diff.md#project-experience-candidates)를 `ExperienceCandidate[]`로 돌려준다. 기본값은 활성 후보만이다. |
 | POST /projects/:projectId/experience-candidates/:candidateId/dismiss · /restore | — | 해당 후보를 숨기거나 복원하고 변경한 후보를 반환한다. 다른 프로젝트나 없는 후보는 404다. |
 | POST /sessions/:sessionId/harness-proposals | `CreateProposal` | [하네스 제안](features/harness-diff.md) 초안을 만든다. `experience`의 `candidateId`와 `runId`가 해당 대화의 활성 근거와 맞지 않으면 404다. |
@@ -478,6 +491,12 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 시작 이벤트와 스냅샷에 실제 권한과 출처를 기록한다. 공개 내보내기나 다른 대화의 결과로 권한을 복원하지 않는다.
 
 예약 목록·편집·지금 실행·회차 기록의 HTTP 계약은 [예약 실행](features/scheduled-runs.md#계약)을 따른다.
+
+### 대기 저장 취소
+
+`POST /runs/:commandId/cancel`에 `queueRevision`을 실으면 그 세션에서 그 명령으로 저장하는 대기 요청만 철회한다. 리비전은 세션 ID, 명령 ID와 불변 입력으로 계산한 `queueSubmissionRevision`이다. 저장보다 취소가 먼저 도착하면 같은 세션에서 그 명령의 늦은 저장을 재시작 뒤에도 거절한다. 저장된 항목은 전송 당시와 입력이 같고 여전히 조향하지 않은 대기 상태일 때만 사람의 제거로 접는다. 시작 준비가 진행 중이면 시작도 차단한다. 다른 입력이나 이미 조향한 항목은 변경하지 않는다.
+
+철회와 같은 철회의 재확인은 `{queue: "withdrawn", start: null, cancellation: null}`을 돌려준다. 시작이 먼저 확정됐으면 `{queue: "started", start, cancellation: null}`로 원래 시작 결과를 돌려준다. 다른 실행이나 이미 시작된 요청에 중지 명령을 보내지 않는다.
 
 ### 대기 항목을 실행 중인 시도에 보내기
 

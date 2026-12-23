@@ -873,6 +873,7 @@ function AgentCommandDialog({
   return (
     <SettingsFormDialog
       title={t('editCommand')}
+      dirty={text !== agent.command.join('\n')}
       busy={busy}
       error={error}
       cancelLabel={tw('cancel')}

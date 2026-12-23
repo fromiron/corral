@@ -34,11 +34,16 @@ export async function openLibrary(page: Page, view: 'Resources' | 'Skills') {
 }
 
 /**
- * On a project page: starts an empty conversation from the page header (the sidebar's New
- * conversation link does the same for the project opened last).
+ * On a project page: starts an empty conversation from the page header, or by the shortcut while
+ * the project is empty and its header has no such button.
  */
 export async function newConversation(page: Page) {
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  const start = page
+    .getByRole('main')
+    .getByRole('button', { name: /^(New conversation|새 대화)$/ });
+  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  else await page.keyboard.press('Control+Alt+n');
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
@@ -247,9 +252,29 @@ export async function closeSettings(page: Page) {
   await expect(dialog).toBeHidden();
 }
 
+export async function openQueue(page: Page) {
+  const queue = page.getByRole('region', { name: 'Queued requests', exact: true });
+  const summary = queue.getByRole('button', { name: /messages? queued/ });
+  await expect(summary).toBeVisible();
+  if ((await summary.getAttribute('aria-expanded')) === 'false') await summary.click();
+  await expect(summary).toHaveAttribute('aria-expanded', 'true');
+  return queue;
+}
+
+export async function disableQueueAutoStart(page: Page) {
+  const queue = await openQueue(page);
+  const auto = queue.getByRole('switch', {
+    name: 'Start the next queued request when the run ends',
+    exact: true,
+  });
+  await expect(auto).toBeChecked();
+  await auto.click();
+  await expect(auto).not.toBeChecked();
+}
+
 /** The mounted request box; hidden views are included for draft-preservation assertions. */
 export const requestBox = (page: Page) =>
-  page.getByRole('combobox', { name: 'Request', exact: true, includeHidden: true });
+  page.getByRole('textbox', { name: 'Request', exact: true, includeHidden: true });
 
 /** Runs a `/` command from the request box, keeping nothing else typed. */
 export async function slash(page: Page, command: string) {
@@ -517,15 +542,16 @@ export async function openChangesView(page: Page, view: string) {
 /**
  * Unfolds the review's file list and returns it. Narrower than its three columns, as in the panel
  * beside the conversation, the review opens on its first changed file with the list folded into
- * its head ("2 files"), and folds it again once a file is chosen.
+ * that file's name ("notes.md 2 files"), and folds it again once a file is chosen.
  */
 export async function showReviewFiles(page: Page) {
-  const files = page.getByRole('navigation', { name: 'Review changes', exact: true });
-  const fold = files.getByRole('button', { name: /^\d+ files?$/ });
+  const fold = page
+    .getByRole('navigation', { name: 'Review changes', exact: true })
+    .getByRole('button', { name: / \d+ files?$/ });
   await expect(fold).toBeVisible();
   if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
   await expect(fold).toHaveAttribute('aria-expanded', 'true');
-  return files;
+  return page.locator(`[id="${await fold.getAttribute('aria-controls')}"]`);
 }
 
 /** Shows the run workspace's Results view: every version the run made. */
@@ -576,7 +602,7 @@ export async function openActivity(page: Page) {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
-// The same Stop control stays in the panel header, whether or not the request box has a draft.
+// The same Stop control stays at the right edge of the composer, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
 
 /** Stop asks first for concurrent work; when it asks, confirm it. */

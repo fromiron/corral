@@ -1,4 +1,4 @@
-import type { MeetingAnswerView } from '@corral/contracts';
+import type { MeetingAnswerView, MeetingBotFace } from '@corral/contracts';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -11,6 +11,7 @@ import {
 import { Columns3, EyeOff, Lock, Rows3 } from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { Elapsed } from '../../workbench/Elapsed.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useRemembered } from '../Workbench.tsx';
 
@@ -25,11 +26,13 @@ export function BlindDeck({
   answers,
   sealed,
   nameOf,
+  faceOf,
   children,
 }: {
   answers: readonly MeetingAnswerView[];
   sealed: boolean;
   nameOf(participantId: string): string;
+  faceOf(participantId: string): MeetingBotFace | undefined;
   children(answer: MeetingAnswerView): ReactNode;
 }) {
   const t = useTranslations('MeetingBoard');
@@ -80,7 +83,9 @@ export function BlindDeck({
               <div data-blind-sealed={answer.participantId} className="p-3">
                 <AgentIdentity
                   name={nameOf(answer.participantId)}
-                  avatarSize={20}
+                  face={faceOf(answer.participantId)}
+                  pose={answer.status === 'running' ? 'running' : undefined}
+                  avatarSize={faceOf(answer.participantId) ? 28 : 20}
                   trailing={
                     answer.status === 'answered' ? (
                       <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
@@ -88,14 +93,17 @@ export function BlindDeck({
                         {t('deck.sealedAnswer')}
                       </span>
                     ) : (
-                      <AgentStatusLabel
-                        status={
-                          FAILED_ANSWER.has(answer.status)
-                            ? 'failed'
-                            : (SEALED_GLYPH[answer.status] ?? 'stopped')
-                        }
-                        label={tm(`status.${answer.status}`)}
-                      />
+                      <>
+                        <AgentStatusLabel
+                          status={
+                            FAILED_ANSWER.has(answer.status)
+                              ? 'failed'
+                              : (SEALED_GLYPH[answer.status] ?? 'stopped')
+                          }
+                          label={tm(`status.${answer.status}`)}
+                        />
+                        {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
+                      </>
                     )
                   }
                 />

@@ -152,6 +152,15 @@
         }
       ]
     },
+    "condition": {
+      "default": "always",
+      "type": "string",
+      "enum": [
+        "always",
+        "files_changed",
+        "pull_requests_changed"
+      ]
+    },
     "request": {
       "type": "object",
       "properties": {
@@ -1158,6 +1167,34 @@
                           "end",
                           "prefix",
                           "suffix"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "meeting_answer"
+                          },
+                          "sessionId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                          },
+                          "roundId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                          },
+                          "participantId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "sessionId",
+                          "roundId",
+                          "participantId"
                         ],
                         "additionalProperties": false
                       },

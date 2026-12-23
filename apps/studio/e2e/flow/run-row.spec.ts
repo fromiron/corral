@@ -222,10 +222,8 @@ test('the run row holds its lines from the first words to the end', async ({ pag
   const wide = await headLine(null);
   const narrow = await headLine('96px');
   await headLine(null);
-  // One control line: the tail line's own fixed height, which the head shares.
-  const control = (await row.locator('[data-chat-part="tail"]').boundingBox())?.height ?? 0;
   record('head-line', { wide: wide.height, narrow: narrow.height, tallestValue: narrow.tallest });
-  expect(Math.abs(wide.height - control), 'head height is one control line').toBeLessThanOrEqual(1);
+  expect(Math.abs(wide.height - 28), 'head height is one compact line').toBeLessThanOrEqual(1);
   expect(Math.abs(narrow.height - wide.height), 'head height when narrow').toBeLessThanOrEqual(1);
   expect(narrow.tallest, 'no head value wraps').toBeLessThanOrEqual(wide.tallest + 1);
   expect(corral.errors).toEqual([]);

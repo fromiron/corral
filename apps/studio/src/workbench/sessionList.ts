@@ -2,7 +2,6 @@ import type { SessionEvidenceView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import type { ListedSession, RunSummary, WorkSession } from '@corral/core';
 import { type Presence, runPresence, sessionGroupOf, sessionPresence } from '@corral/react';
-import { INBOX_GROUPS } from './inbox.ts';
 import { type SessionNode, sessionTree } from './sessionOrder.ts';
 
 /** Each session's newest run, by start time. */
@@ -32,6 +31,12 @@ export function listedRunPresence(run: Pick<RunSummary, 'status'>) {
   return runPresence(run, [], []);
 }
 
+function requestPresence(run: RunSummary, shown = listedRunPresence(run)): Presence {
+  return shown.kind === 'succeeded' && run.work?.phase === 'needs_revision'
+    ? { ...shown, tone: 'danger', glyph: 'failed', labelKey: 'state.needs_revision' }
+    : shown;
+}
+
 type FollowedRuns = ReadonlyMap<string, Presence>;
 
 function presenceOf(
@@ -43,7 +48,7 @@ function presenceOf(
 ) {
   if (session.collaborationStatus)
     return listedRunPresence({ status: session.collaborationStatus });
-  const run = latest ? (followed?.get(latest.runId) ?? listedRunPresence(latest)) : null;
+  const run = latest ? requestPresence(latest, followed?.get(latest.runId)) : null;
   return sessionPresence(run, {
     terminalAttention: terminal,
     hasContent:
@@ -171,7 +176,6 @@ export const SESSION_GROUPS = [
 export type SessionGroupId = (typeof SESSION_GROUPS)[number];
 
 type InboxKind = NeedsYouItem['kind'];
-const RESPONSE_KINDS: readonly InboxKind[] = INBOX_GROUPS[0].kinds;
 
 /**
  * Why a session needs attention: a terminal to check, the latest run's state that waits on the
@@ -229,7 +233,7 @@ export function sessionGroups(
     const id: SessionGroupId =
       !session.archivedAt && session.triage?.settled
         ? 'settled'
-        : state === 'attention' || RESPONSE_KINDS.some((kind) => has.has(kind))
+        : state === 'attention' || has.size > 0
           ? 'attention'
           : state;
     return {

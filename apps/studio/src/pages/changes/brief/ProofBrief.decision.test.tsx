@@ -10,7 +10,9 @@ import { planFile, resultBundle, wholeCopyPlan } from '../../../workbench/runRes
 import {
   BASE,
   briefView,
+  checksBlock,
   click,
+  criteriaBlock,
   HEAD,
   messages,
   OLDER,
@@ -101,18 +103,17 @@ function isPrimary(element: HTMLButtonElement | undefined) {
   return marks.length > 0 && marks.every((name) => element.classList.contains(name));
 }
 
-it('puts both decisions side by side under the scope sentence, Approve first and primary', async () => {
+it('puts both decisions side by side, Approve last and primary, with the scope in its name', async () => {
   services(briefView());
   const { container } = await render(<ProofBriefPanel session={session} />);
   await settle();
   const decision = bar(container);
   expect(decision?.className).toContain('sticky');
   expect(decision?.className).toContain('pb-[env(safe-area-inset-bottom)]');
-  expect(textOf(decision)).toContain(messages.Review.decisionScope);
-  const approve = button(decision, 'Approve these changes');
+  const approve = button(decision, 'Approve all changes');
   const request = button(decision, 'Mark as needing changes');
   expect(approve?.parentElement).toBe(request?.parentElement);
-  expect(approve?.parentElement?.className).toContain('grid-cols-2');
+  expect(request?.nextElementSibling).toBe(approve);
   expect(isPrimary(approve)).toBe(true);
   expect(decision?.querySelector('[data-testid="brief-stale-warning"]')).toBeNull();
 });
@@ -125,20 +126,27 @@ it('warns of stale evidence beside the decision and drops Approve from primary',
   expect(textOf(decision?.querySelector('[data-testid="brief-stale-warning"]'))).toBe(
     `Stale evidence. Recorded on ${OLDER.slice(0, 7)}; the target is now ${HEAD.slice(0, 7)}`,
   );
-  const approve = button(decision, 'Approve these changes');
+  const approve = button(decision, 'Approve all changes');
   expect(approve).toBeDefined();
   expect(approve?.disabled).toBe(false);
   expect(isPrimary(approve)).toBe(false);
 });
 
-it('offers no decision while base and head are the same tree', async () => {
-  const workspaces = services(briefView({ headTree: BASE }));
+it('is one line, with no decision, while base and head are the same tree', async () => {
+  const workspaces = services(
+    briefView({
+      headTree: BASE,
+      latestVerdict: null,
+      criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
+      checksCompare: checksBlock({ provenance: unavailable('not_run') }),
+      visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
+    }),
+  );
   const { container } = await render(<ProofBriefPanel session={session} />);
   await settle();
-  const decision = bar(container);
-  expect(decision?.getAttribute('data-state')).toBe('noChanges');
-  expect(textOf(decision)).toBe('No changes to judge yet.');
-  expect(decision?.querySelectorAll('button')).toHaveLength(0);
+  expect(bar(container)).toBeNull();
+  expect(textOf(container)).toBe('No changes to judge yet.');
+  expect(container.querySelectorAll('button')).toHaveLength(0);
   expect(workspaces.decide).not.toHaveBeenCalled();
 });
 
@@ -157,7 +165,7 @@ it('records the decision for the compared trees and moves focus to its state', a
   const workspaces = services(briefView());
   const { container } = await render(<ProofBriefPanel session={session} />);
   await settle();
-  await click(button(bar(container), 'Approve these changes'));
+  await click(button(bar(container), 'Approve all changes'));
   await settle();
   expect(workspaces.decide).toHaveBeenCalledWith('session', {
     from: BASE,
@@ -196,7 +204,7 @@ it('binds review decisions to the displayed copy generation and pinned PR compar
     <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} />,
   );
   await settle();
-  await click(button(bar(container), 'Approve these changes'));
+  await click(button(bar(container), 'Approve all changes'));
   await settle();
   expect(workspaces.decide).toHaveBeenCalledWith('session', {
     from: BASE,
@@ -221,7 +229,7 @@ it('rereads the Proof Brief when a stale decision returns 409 REVISION_CONFLICT'
   const { container } = await render(<ProofBriefPanel session={session} />);
   await settle();
   expect(workspaces.proofBrief).toHaveBeenCalledTimes(1);
-  await click(button(bar(container), 'Approve these changes'));
+  await click(button(bar(container), 'Approve all changes'));
   await settle();
   expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
 });
@@ -264,14 +272,14 @@ it('reloads decisions and re-shows Approve when copyGeneration advances with ide
     <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} copyChanged="gen-1" />,
   );
   await settle();
-  expect(button(bar(view.container), 'Approve these changes')).toBeUndefined();
+  expect(button(bar(view.container), 'Approve all changes')).toBeUndefined();
   generation = 2;
   staleDecision = true;
   await view.rerender(
     <ProofBriefPanel session={{ ...session, reviewPrOrigin: origin }} copyChanged="gen-2" />,
   );
   await settle();
-  expect(button(bar(view.container), 'Approve these changes')).toBeDefined();
+  expect(button(bar(view.container), 'Approve all changes')).toBeDefined();
 });
 
 it('keeps capture and project tools on the panel frame only', async () => {
@@ -356,8 +364,9 @@ it.each([
     expect(Boolean(apply)).toBe(applies);
     if (!applies) return;
     expect(runResultBundle).toHaveBeenCalledWith('session', 'run_2');
-    expect(isPrimary(apply)).toBe(true);
-    expect(isPrimary(button(bar(container), 'Approve these changes'))).toBe(false);
+    expect(apply?.disabled).toBe(false);
+    expect(isPrimary(apply)).toBe(false);
+    expect(isPrimary(button(bar(container), 'Approve all changes'))).toBe(true);
   },
 );
 
@@ -401,8 +410,6 @@ it('says a review session’s decision stays in Corral, in words and not behind 
   );
   expect(line).toBeTruthy();
   expect(line?.className).not.toContain('hidden');
-  expect(textOf(decision)).not.toContain(messages.Review.decisionScope);
-  expect(decision?.querySelector(`[aria-label="${messages.Review.decisionScope}"]`)).toBeNull();
 });
 
 const pinned = {

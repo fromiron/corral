@@ -216,7 +216,7 @@ function Glyph({ model, small }: { model: ModelOption; small?: boolean }) {
       className={cn(
         'grid shrink-0 place-items-center overflow-hidden border border-border bg-background text-foreground',
         shape.chip,
-        small ? 'size-[18px]' : 'size-5',
+        small ? 'size-[1.125rem]' : 'size-5',
       )}
       style={{ fontVariationSettings: fontWeights.semibold }}
     >
@@ -242,8 +242,8 @@ type RowKind = 'detail' | 'group' | 'single' | 'double';
 const kindOf = (row: ListRow): RowKind =>
   row.kind === 'group' ? (row.detail ? 'detail' : 'group') : row.double ? 'double' : 'single';
 
-/** Row heights before the first rendered row of each kind is measured. */
-const ESTIMATE: Record<'default' | 'compact', Record<RowKind, number>> = {
+/** Row heights at a 16px root, including padding around the text. */
+const ROW_HEIGHTS: Record<SizeVariant, Record<RowKind, number>> = {
   default: { detail: 46, group: 28, single: 36, double: 48 },
   compact: { detail: 42, group: 26, single: 32, double: 44 },
 };
@@ -633,21 +633,20 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       });
       return map;
     }, [rows]);
-    const [measured, setMeasured] = useState<Partial<Record<RowKind, number>>>({});
-    const estimate = ESTIMATE[size.variant];
+    const [textScale, setTextScale] = useState(1);
+    const rowHeights = ROW_HEIGHTS[size.variant];
     const { tops, heights, total } = useMemo(() => {
       const tops: number[] = [];
       const heights: number[] = [];
       let at = 0;
       for (const row of rows) {
-        const kind = kindOf(row);
-        const height = measured[kind] ?? estimate[kind];
+        const height = rowHeights[kindOf(row)] * textScale;
         tops.push(at);
         heights.push(height);
         at += height;
       }
       return { tops, heights, total: at };
-    }, [rows, measured, estimate]);
+    }, [rows, rowHeights, textScale]);
     const [scrollTop, setScrollTop] = useState(0);
     const [viewport, setViewport] = useState(FALLBACK_VIEWPORT);
     const from = rows.length ? firstBelow(tops, heights, scrollTop - OVERSCAN) : 0;
@@ -723,25 +722,34 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       setPointing(false);
       setQuery('');
       recenter.current = true;
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const measure = () => {
+        const rem = Number.parseFloat(
+          getComputedStyle(trigger.ownerDocument.documentElement).fontSize,
+        );
+        setTextScale(rem > 0 ? rem / 16 : 1);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(trigger);
+      return () => observer.disconnect();
     }, [open, selected]);
 
-    // The first drawn row of each kind gives that kind's real height at this density.
+    const lastScale = useRef(textScale);
     useLayoutEffect(() => {
       const list = listRef.current;
       if (!list) return;
+      const scaled = lastScale.current !== textScale;
+      lastScale.current = textScale;
       const resized = list.clientHeight > 0 && list.clientHeight !== viewport;
       if (resized) setViewport(list.clientHeight);
-      if (open && (recenter.current || (resized && !pointing && active === selectedIndex))) {
+      if (open && recenter.current) {
         recenter.current = false;
         if (selectedIndex >= 0) reveal(selectedIndex, true);
+      } else if (open && !pointing && (scaled || (resized && active === selectedIndex))) {
+        reveal(active, active === selectedIndex);
       }
-      const next: Partial<Record<RowKind, number>> = {};
-      for (const kind of ['group', 'detail', 'single', 'double'] as const) {
-        if (measured[kind] !== undefined) continue;
-        const el = list.querySelector<HTMLElement>(`[data-row-kind="${kind}"]`);
-        if (el?.offsetHeight) next[kind] = el.offsetHeight;
-      }
-      if (Object.keys(next).length) setMeasured((all) => ({ ...all, ...next }));
     });
 
     useEffect(() => {
@@ -1072,7 +1080,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             ) : (
               current && <Glyph model={current} small />
             )}
-            <span className={cn('relative inline-grid min-w-0', field && 'flex-1')}>
+            <span className={cn('relative inline-grid min-w-0', field && !fieldHint && 'flex-1')}>
               <AnimatePresence initial={false} mode="popLayout">
                 <motion.span
                   key={current?.id}
@@ -1094,14 +1102,21 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               <>
                 {' '}
                 <span
-                  title={fieldHint}
-                  className={cn(
-                    'min-w-0 max-w-[45%] truncate text-muted-foreground',
-                    !field && 'shrink-0',
-                    size.type.caption,
-                  )}
+                  className={
+                    field ? 'flex h-lh min-w-0 flex-1 flex-wrap overflow-hidden' : 'contents'
+                  }
                 >
-                  {fieldHint}
+                  {field ? <span aria-hidden className="h-full w-px" /> : null}
+                  <span
+                    title={fieldHint}
+                    className={cn(
+                      'truncate text-muted-foreground',
+                      field ? 'min-w-0 flex-1 basis-16' : 'max-w-[45%] min-w-0 shrink-0',
+                      size.type.caption,
+                    )}
+                  >
+                    {fieldHint}
+                  </span>
                 </span>
               </>
             ) : null}
@@ -1317,13 +1332,16 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                             if (!q && rowOf.has(selectedIndex)) setActive(selectedIndex);
                           }}
                           className={cn(
-                            'relative max-h-80 overflow-y-auto overscroll-contain outline-none',
+                            'relative max-h-80 overflow-y-auto overscroll-contain outline-none motion-reduce:transition-none',
                             browse && 'min-h-16 max-h-[28dvh] sm:max-h-none sm:flex-1',
                             !browse && pinned && 'min-h-[min(5rem,25dvh)]',
                             shape.item,
                           )}
                         >
-                          <div className="relative" style={{ height: total }}>
+                          <div
+                            className="relative motion-reduce:transition-none"
+                            style={{ height: total }}
+                          >
                             {box && (
                               <motion.div
                                 aria-hidden

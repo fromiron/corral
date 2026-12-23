@@ -83,6 +83,9 @@ export function pullRequestWakeText(input: {
   return [
     `Note from Corral, not from the person: an update on pull request #${input.number} (${input.url}), which Corral is watching.`,
     ...lines,
+    ...(input.changes.some((change) => change.kind === 'checks_failed')
+      ? ['If you have the ci_logs tool, it reads the log of a failed check.']
+      : []),
     '',
     'Look into each item and act on it as your task requires. End your turn when you are done.',
   ].join('\n');

@@ -292,7 +292,7 @@ it.each(LIBRARY_VIEWS)('frames the %s view with the library title and its tab', 
   );
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
   const name = (tab: HTMLElement) => tab.querySelector('span > span:last-child')?.textContent;
-  expect(tabs.map(name)).toEqual(['Skills', 'Resources']);
+  expect(tabs.map(name)).toEqual(['Skills', 'Bots', 'Resources']);
   expect(
     name(tabs.find((tab) => tab.getAttribute('aria-selected') === 'true') as HTMLElement),
   ).toBe(view[0]?.toUpperCase() + view.slice(1));
@@ -336,9 +336,6 @@ it('adds the settings dialog to the current library address from Manage', async 
     settingsProject: 'project_1',
   });
   expect(container.textContent).not.toContain('Code review');
-  const skill = container.querySelector<HTMLAnchorElement>('a[href^="/library/skills"]');
-  expect(skill?.search).toContain('project=project_1');
-  expect(new URLSearchParams(skill?.search).get('returnTo')).toBe('/sessions/session_a');
   const hook = container.querySelector<HTMLAnchorElement>(
     'a[aria-label="Manage Notify on finish"]',
   );
@@ -435,7 +432,6 @@ it('shows the browser demo one empty state that says resources need the local se
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
   expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
   expect(panel.textContent?.match(/Available with the local server/g)).toHaveLength(1);
-  expect(panel.querySelector('a[href^="/library/skills"]')).toBeTruthy();
   for (const group of ['skills', 'hooks', 'extensions', 'packages', 'mcp'])
     expect(groupOf(container, group)).toBeNull();
   expect(panel.textContent).not.toContain('None');
@@ -461,7 +457,6 @@ it('shows one empty state with a way to add each kind when nothing is installed'
     (link) => new URL(link.href, 'http://x').searchParams.get('settings'),
   );
   expect(new Set(sections)).toEqual(new Set(['hooks', 'mcp']));
-  expect(panel.querySelector('a[href^="/library/skills"]')).toBeTruthy();
 });
 
 it('lists only the groups that have items or failed, and keeps the others one click away', async () => {
@@ -477,7 +472,6 @@ it('lists only the groups that have items or failed, and keeps the others one cl
   const { container, router } = await render('/library/resources?project=project_1');
   expect(groupOf(container, 'skills')).toBeNull();
   expect(container.textContent).not.toContain('Code review');
-  expect(container.querySelector('a[href^="/library/skills"]')).toBeTruthy();
   expect(groupOf(container, 'packages')?.textContent).toContain('Could not load Packages.');
   for (const group of ['hooks', 'extensions', 'mcp']) expect(groupOf(container, group)).toBeNull();
   expect(container.textContent).not.toContain('None');

@@ -11,20 +11,21 @@ export const SETTLE_MS = 600;
 export const SettleContext = createContext(SETTLE_MS);
 
 /**
- * False for the settle wait after `shown` turns true; true otherwise. What is there when the page
- * opens needs no wait: nothing else was pressed in its place.
+ * A new action or target waits. What is there when the page opens needs no wait.
  */
-export function useSettledAppearance(shown: boolean): boolean {
+export function useSettledAppearance(shown: boolean | string): boolean {
   const ms = useContext(SettleContext);
   const [state, setState] = useState({ shown, held: false });
   const changed = shown !== state.shown;
-  if (changed) setState({ shown, held: shown });
+  if (changed) setState({ shown, held: Boolean(shown) });
   const held = state.held;
   useEffect(() => {
     if (!held) return;
-    const timer = setTimeout(() => setState((current) => ({ ...current, held: false })), ms);
+    const timer = setTimeout(() => {
+      setState((current) => (current.shown === shown ? { shown, held: false } : current));
+    }, ms);
     return () => clearTimeout(timer);
-  }, [held, ms]);
+  }, [shown, held, ms]);
   return !shown || (!changed && !held);
 }
 

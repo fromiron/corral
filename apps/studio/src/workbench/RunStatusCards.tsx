@@ -1,5 +1,5 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { type RunSessionStore, useAgentName } from '@corral/react';
+import { type RunSessionStore, useAgentName, useModelDisplayName } from '@corral/react';
 import {
   AccordionContent,
   AccordionItem,
@@ -55,6 +55,7 @@ export function RunStatusCards({
   }, [sessionId, workspaces]);
   const { projection, events, snapshot } = state;
   const nameOf = useAgentName(snapshot);
+  const modelName = useModelDisplayName();
   if (!projection) return null;
   const selected = executionId ?? projection.executionOrder.at(-1);
   const execution = selected ? projection.executions[selected] : null;
@@ -178,12 +179,17 @@ export function RunStatusCards({
           <div className="space-y-2 text-caption">
             <p className="text-muted-foreground">{t('connectionNote')}</p>
             <ul>
-              {Object.values(projection.modelProfiles).map((profile) => (
-                <li key={profile.profile}>
-                  {profile.profile} · {profile.modelId ?? t('simulated')} ·{' '}
-                  {t(`auth.${profile.auth}`)}
-                </li>
-              ))}
+              {Object.values(projection.modelProfiles).map((profile) => {
+                const name = modelName(profile.profile, projection.mode, profile);
+                const auth = profile.auth === 'external_acp' ? 'ACP' : t(`auth.${profile.auth}`);
+                return (
+                  <li key={profile.profile}>
+                    {profile.auth === 'mock' && !profile.modelId && name !== profile.profile
+                      ? name
+                      : [profile.profile, profile.modelId, auth].filter(Boolean).join(' · ')}
+                  </li>
+                );
+              })}
             </ul>
             <p>{t('pinnedProfiles', { count: Object.keys(harnesses ?? {}).length })}</p>
             {failedLoads.length ? (

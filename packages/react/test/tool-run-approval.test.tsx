@@ -397,7 +397,10 @@ describe('where a command runs', () => {
       undefined,
       plan,
     );
-    const summary = await screen.findByTestId('command-approval-summary');
+    const summary = (await screen.findByTestId('command-approval-summary')).closest<HTMLElement>(
+      '[data-approval]',
+    );
+    if (!summary) throw new Error('no card');
     expect(visibleText(summary)).toContain(en.Approvals.toolSummary.gitLogin);
     expect(visibleText(summary)).toContain(command);
     expect(screen.queryByRole('button', { name: en.Approvals.approveToolConversation })).toBeNull();
@@ -421,7 +424,10 @@ describe('where a command runs', () => {
       undefined,
       plan,
     );
-    const summary = await screen.findByTestId('command-approval-summary');
+    const summary = (await screen.findByTestId('command-approval-summary')).closest<HTMLElement>(
+      '[data-approval]',
+    );
+    if (!summary) throw new Error('no card');
     const words = (locale === 'ko' ? ko : en).Approvals.toolSummary;
     const label = within(summary).getByText(words.workingDirectory);
     expect(label.nextElementSibling?.textContent).toBe(said);

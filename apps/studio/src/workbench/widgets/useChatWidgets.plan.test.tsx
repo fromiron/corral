@@ -124,15 +124,15 @@ async function mount(live: boolean, detail = false) {
     root.unmount();
     container.remove();
   });
-  const paint = (isLive: boolean) =>
+  const paint = (isLive: boolean, sessionId = 'session_plan', runId = 'run_plan') =>
     act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <ChatWidgetProvider
-            sessionId="session_plan"
-            presentationRunId="run_plan"
+            sessionId={sessionId}
+            presentationRunId={runId}
             live={isLive}
-            runIds={['run_plan']}
+            runIds={[runId]}
           >
             <Probe detail={detail} />
           </ChatWidgetProvider>
@@ -315,8 +315,13 @@ it('counts a direct conversation’s changed files, and shows none where nothing
   await settle(() => seen?.changeFiles === 1);
   expect(changes).toHaveBeenCalledWith('session_plan', { kind: 'run', runId: 'run_plan' });
   expect(worktree).not.toHaveBeenCalled();
-  expect(seen?.changeFiles).toBe(1);
-  expect(seen?.changesLabel).toBe('fixed');
+  expect(seen).toMatchObject({
+    live: false,
+    changeFiles: 1,
+    changesLabel: 'fixed',
+    changeAdditions: 2,
+    changeDeletions: 1,
+  });
   expect(seen?.chips).toContain('changes');
 
   const noWorkspace = vi.fn(async () => ({
@@ -339,4 +344,27 @@ it('counts a direct conversation’s changed files, and shows none where nothing
   for (let i = 0; i < 3; i++) await act(async () => {});
   expect(seen?.changesLabel).toBeNull();
   expect(seen?.chips).not.toContain('changes');
+});
+
+it('drops the previous files on a run switch and ignores late reads after a session switch', async () => {
+  const response = (path: string) => ({
+    files: [{ path, status: 'added', additions: 2, deletions: 0 }],
+    unavailable: null,
+  });
+  const late = Promise.withResolvers<ReturnType<typeof response>>();
+  const changes = async (sessionId: string, { runId }: { runId: string }) =>
+    sessionId === 'session_next'
+      ? response('current.md')
+      : runId === 'run_next'
+        ? late.promise
+        : response('old.md');
+  fixture.archived = null;
+  fixture.services = { ...services(runStore({})), workspaces: { changes } };
+  const view = await mount(false);
+  expect(seen?.changeRows).toMatchObject([{ path: 'old.md' }]);
+  await view.repaint(false, 'session_plan', 'run_next');
+  expect(seen?.changeRows).toEqual([]);
+  await view.repaint(false, 'session_next', 'run_new');
+  await act(async () => late.resolve(response('late.md')));
+  expect(seen?.changeRows).toMatchObject([{ path: 'current.md' }]);
 });

@@ -13,7 +13,6 @@ import {
   BannerActions,
   BannerTitle,
   Button,
-  CorralSymbol,
   cn,
   Dialog,
   DialogContent,
@@ -59,7 +58,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import { projectName, projectsChanged, setCurrentProject } from '../../projects.ts';
 import { workspaceRoute } from '../../router.tsx';
@@ -125,7 +123,6 @@ export function WorkspacePage() {
   const { newSession } = workspaceRoute.useSearch();
   const [meeting, setMeeting] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [emptyStart, setEmptyStart] = useState<HTMLElement | null>(null);
   const unlisted = !showArchived && sessions.every((x) => x.archivedAt);
   const shown = projectName(project, tp('defaultName'));
   const inboxReturn = workHref(href);
@@ -146,7 +143,11 @@ export function WorkspacePage() {
   return (
     <WorkbenchLayout
       main={
-        <main className="flex min-h-0 flex-1 flex-col">
+        <main
+          id="studio-main"
+          tabIndex={-1}
+          className="flex min-h-0 flex-1 flex-col focus-visible:-outline-offset-2"
+        >
           <Page
             title={shown}
             toolbar={
@@ -183,7 +184,7 @@ export function WorkspacePage() {
                           key={`${projectId}:${newSession ? 'new' : 'start'}`}
                           focus={Boolean(newSession)}
                           projectId={projectId}
-                          into={unlisted ? emptyStart : 'header'}
+                          offered={!unlisted}
                         />
                         <Button variant="secondary" onClick={() => setMeeting(true)}>
                           <Users aria-hidden />
@@ -226,7 +227,7 @@ export function WorkspacePage() {
                   inbox={inbox}
                   showArchived={showArchived}
                   onShowArchived={setShowArchived}
-                  startSlot={archived ? null : setEmptyStart}
+                  canStart={!archived}
                 />
               }
               runs={runsPanel}
@@ -569,11 +570,11 @@ function ProjectMenu({
 function NewConversation({
   focus,
   projectId,
-  into,
+  offered,
 }: {
   focus: boolean;
   projectId: string;
-  into: 'header' | HTMLElement | null;
+  offered: boolean;
 }) {
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workspace');
@@ -657,12 +658,13 @@ function NewConversation({
     void create();
   }, [focus]);
 
-  const variant = into === 'header' ? 'primary' : 'secondary';
-  const buttons = (
+  return (
     <>
-      <Button variant={variant} disabled={saving} onClick={() => void create()}>
-        {tw('newConversation')}
-      </Button>
+      {offered ? (
+        <Button variant="primary" disabled={saving} onClick={() => void create()}>
+          {tw('newConversation')}
+        </Button>
+      ) : null}
       {error ? (
         <p role="alert" className="basis-full text-body text-destructive">
           {error}
@@ -670,7 +672,6 @@ function NewConversation({
       ) : null}
     </>
   );
-  return into === 'header' ? buttons : into ? createPortal(buttons, into) : null;
 }
 
 type Copy =
@@ -877,8 +878,8 @@ const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty', 'settl
 
 /**
  * The project's work sessions and meetings, grouped by state (docs/specs/workbench.md#세션-목록의-
- * 상태와-처리할-항목) and searchable. Without any, one empty state holds New conversation in
- * `startSlot` (null in an archived project) and, when no model is ready, the way to one.
+ * 상태와-처리할-항목) and searchable. Without any, one empty state holds the first request, unless the project is archived,
+ * and the ways to a model and a folder while they are missing.
  */
 function SessionList({
   projectId,
@@ -888,7 +889,7 @@ function SessionList({
   inbox,
   showArchived,
   onShowArchived,
-  startSlot,
+  canStart,
 }: {
   projectId: string;
   folder: Folder;
@@ -897,7 +898,7 @@ function SessionList({
   inbox: ProjectInbox;
   showArchived: boolean;
   onShowArchived: (shown: boolean) => void;
-  startSlot: ((box: HTMLElement | null) => void) | null;
+  canStart: boolean;
 }) {
   const { sessions, runs } = useProjectMeetings(loadedSessions, loadedRuns);
   const t = useTranslations('Sessions');
@@ -983,7 +984,7 @@ function SessionList({
           ? 'evidenceLoadFailed'
           : null;
   const starter =
-    startSlot &&
+    canStart &&
     (none || (pendingFirstCreation(services, projectId) && readFirstDraft(services, projectId))) ? (
       <FirstRequest
         key={projectId}
@@ -995,9 +996,13 @@ function SessionList({
         }
       />
     ) : null;
+  const linked = folder.state === 'ready' && !folder.binding.missing;
+  const offersFolder = none
+    ? folderState(folder) === 'none' || folderState(folder) === 'missing'
+    : true;
   const entryActions = (
     <>
-      {needsModel && startSlot ? (
+      {needsModel && canStart ? (
         <Button
           variant="tertiary"
           size="compact"
@@ -1006,25 +1011,25 @@ function SessionList({
           {t('connectModel')}
         </Button>
       ) : null}
-      {startSlot && workspaces ? (
+      {canStart && workspaces && offersFolder ? (
         <Button
           variant="tertiary"
           size="compact"
           render={<Link {...navigation.link('workspace', projectId)} />}
         >
-          {folder.state === 'ready' && !folder.binding.missing ? tf('settings') : tp('linkAgain')}
+          {linked ? tf('settings') : tp('linkAgain')}
         </Button>
       ) : null}
     </>
   );
   return (
-    <section aria-labelledby="sessions-heading" className="flex flex-col gap-2">
+    <section aria-labelledby="sessions-heading" className="flex flex-col gap-4">
       <h2 id="sessions-heading" className="sr-only">
         {t('heading')}
       </h2>
       {!none ? (
         <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="max-w-64">
+          <InputGroup className="min-w-32 max-w-64 flex-1">
             <InputField
               index={0}
               type="search"
@@ -1060,26 +1065,16 @@ function SessionList({
       {none ? (
         <EmptyState
           className={
-            startSlot
+            canStart
               ? 'min-h-[min(55dvh,520px)] grid-cols-[minmax(0,1fr)] content-center gap-4 border-0 px-0 py-6'
               : undefined
           }
-          title={
-            startSlot ? (
-              <span className="flex flex-col items-center gap-2">
-                <CorralSymbol className="h-10 w-auto text-foreground" aria-hidden="true" />
-                <span className="sr-only">{t('emptyTitle')}</span>
-              </span>
-            ) : (
-              t('emptyTitle')
-            )
-          }
+          title={canStart ? <span className="sr-only">{t('emptyTitle')}</span> : t('emptyTitle')}
           action={
-            startSlot ? (
+            canStart ? (
               <>
                 {starter}
-                <div className="flex max-w-full flex-wrap items-center justify-center gap-2">
-                  <div ref={startSlot} className="contents" />
+                <div className="flex max-w-full flex-wrap items-center justify-center gap-2 empty:hidden">
                   {entryActions}
                 </div>
               </>
@@ -1262,6 +1257,9 @@ function SessionRow({
   // The latest run's own state names that run; a decision's "waiting" is not its state.
   const latest = latestSessionRun(x, runs);
   const latestKind = latest ? listedRunPresence(latest).kind : null;
+  const revises =
+    latest?.work?.phase === 'needs_revision' && latestKind === 'succeeded' && !x.triage?.settled;
+  const state = row.state ?? (revises ? 'needs_revision' : null);
   // A decision's run is the one that waits, whatever the latest run is doing.
   const decisionRun = attention.find(
     (item) => item.kind === 'decision' && item.sessionId === x.sessionId,
@@ -1342,9 +1340,9 @@ function SessionRow({
             >
               {/* A long line wraps between items, never inside one; the dot ends its line. */}
               {[
-                row.state
+                state
                   ? {
-                      text: presenceText(`state.${row.state}`),
+                      text: presenceText(`state.${state}`),
                       label: latest ? (`run:${latest.runId}` as const) : undefined,
                     }
                   : null,

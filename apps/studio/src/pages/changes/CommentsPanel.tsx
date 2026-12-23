@@ -1,7 +1,12 @@
 import type { ChangeSetView, ReviewCommentView } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
-import { Button, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
+import {
+  createTextAttachment,
+  type RunSummary,
+  type SessionEntryStart,
+  type WorkSession,
+} from '@corral/core';
+import { Button, Checkbox, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -17,6 +22,7 @@ import {
   sessionRunMode,
 } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { openNewMeeting } from '../../workbench/newMeetingRequest.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
@@ -157,6 +163,14 @@ export function CommentsPanel({
     };
   }, [services, activeRunId]);
   const drafts = comments.filter((c) => c.state === 'draft');
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set());
+  const chosen = drafts.filter((c) => !left.has(c.commentId));
+  const choose = (commentId: string) =>
+    setLeft((held) => {
+      const next = new Set(held);
+      if (!next.delete(commentId)) next.add(commentId);
+      return next;
+    });
   const sentComments = comments.filter((c) => c.state !== 'draft');
   const earlier = sentComments.filter(
     (c) => !current || c.from !== current.from || c.to !== current.to,
@@ -198,11 +212,11 @@ export function CommentsPanel({
     waiting || absent || modelBlocked || reasoningBlocked || (!pending && !runsReady);
 
   const send = async () => {
-    if (!workspaces || busy || startBlocked || (!pending && drafts.length === 0)) return;
+    if (!workspaces || busy || startBlocked || (!pending && chosen.length === 0)) return;
     setBusy(true);
     setNote(null);
     try {
-      const ids = pending ? pending.key.split('\0') : drafts.map((c) => c.commentId);
+      const ids = pending ? pending.key.split('\0') : chosen.map((c) => c.commentId);
       const text =
         pending?.request?.brief ?? (await workspaces.feedbackText(session.sessionId, ids));
       let runId: string | null = null;
@@ -294,11 +308,37 @@ export function CommentsPanel({
     }
   };
 
+  const discuss = async () => {
+    if (!workspaces || busy || !chosen.length) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const text = await workspaces.feedbackText(
+        session.sessionId,
+        chosen.map((c) => c.commentId),
+        { withChange: true },
+      );
+      openNewMeeting(session.projectId, {
+        title: session.title,
+        draft: {
+          text: t('discussQuestion'),
+          attachments: [createTextAttachment('review-comments.txt', 'text/plain', text)],
+        },
+      });
+    } catch (failure) {
+      setNote(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendButton = (
     <Button
       variant={stepBack ? 'tertiary' : 'primary'}
       type="button"
-      disabled={busy || startBlocked || (!pending && Boolean(active) && !steerTo)}
+      disabled={
+        busy || startBlocked || (!pending && (!chosen.length || (Boolean(active) && !steerTo)))
+      }
       onClick={() => void send()}
       className={sendSlot === undefined ? 'self-start' : undefined}
     >
@@ -330,6 +370,15 @@ export function CommentsPanel({
                 key={c.commentId}
                 className="flex items-start gap-1 fill-group py-1.5 pr-1 pl-2.5"
               >
+                {drafts.length > 1 && !pending ? (
+                  <Checkbox
+                    iconOnly
+                    label={`${c.path}:${c.startLine}`}
+                    checked={!left.has(c.commentId)}
+                    disabled={busy}
+                    onToggle={() => choose(c.commentId)}
+                  />
+                ) : null}
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 wrap-anywhere">
                   <CommentPlace comment={c} />
                   <CommentBody body={c.body} />
@@ -352,6 +401,17 @@ export function CommentsPanel({
               </li>
             ))}
           </ul>
+          {pending ? null : (
+            <Button
+              variant="tertiary"
+              type="button"
+              disabled={busy || !chosen.length}
+              onClick={() => void discuss()}
+              className="self-start"
+            >
+              {t('discuss')}
+            </Button>
+          )}
           {waiting ? (
             <p role="status" className="m-0 text-caption text-muted-foreground">
               {t('waitForResult')}

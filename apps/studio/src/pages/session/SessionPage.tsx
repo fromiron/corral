@@ -265,6 +265,18 @@ function useCurrentCopy(sessionId: string) {
   };
 }
 
+function SessionMain({ children }: { children: ReactNode }) {
+  return (
+    <main
+      id="studio-main"
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col focus-visible:-outline-offset-2"
+    >
+      {children}
+    </main>
+  );
+}
+
 export function SessionPage() {
   const { session } = sessionRoute.useLoaderData();
   const { workspaces, repository } = useServices();
@@ -280,7 +292,9 @@ export function SessionPage() {
     };
   }, [session.title, completion, markRead]);
   return session.meeting ? (
-    <MeetingPage key={session.sessionId} session={session} onDisplayedAnswers={noteAnswers} />
+    <SessionMain>
+      <MeetingPage key={session.sessionId} session={session} onDisplayedAnswers={noteAnswers} />
+    </SessionMain>
   ) : (
     <WorkSessionPage markRead={markRead} />
   );
@@ -937,7 +951,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           ? document.querySelector<HTMLElement>('[data-session-details-trigger]')
           : source;
       const back =
-        own?.isConnected && !side.current?.contains(own)
+        own?.isConnected && !own.closest('[role="dialog"]') && !side.current?.contains(own)
           ? own
           : document.querySelector<HTMLElement>('[data-session-panel-toggle]');
       back?.focus();
@@ -1461,7 +1475,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     <OpenTerminalContext.Provider
       value={(terminalId) => open({ panel: 'terminal', terminal: terminalId })}
     >
-      <div className="flex h-full min-h-0 flex-col">
+      <SessionMain>
         {dockArea.endDialog}
         <SessionActions
           session={session}
@@ -1753,7 +1767,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             </BrowserAnnotateProvider>
           </SessionContexts>
         </SourceNavigationContext.Provider>
-      </div>
+      </SessionMain>
     </OpenTerminalContext.Provider>
   );
 }

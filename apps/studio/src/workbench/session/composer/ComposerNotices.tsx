@@ -1,6 +1,6 @@
 import { type TextAttachment, textAttachmentKey } from '@corral/contracts';
 import type { SessionIntent } from '@corral/core';
-import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
+import { Button } from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode, RefObject } from 'react';
@@ -8,6 +8,7 @@ import { useTranslations } from 'use-intl';
 import { rememberDemoOrigin } from '../../../demo/navigation.ts';
 import { NoteChips } from '../../browser/NoteChips.tsx';
 import { isNote, noteImages } from '../../browser/noteChips.ts';
+import { ComposerSurface } from '../../ComposerSurface.tsx';
 import { type MentionItem, mentionLabel } from '../../composerMenu.ts';
 import { SourceAttachments } from '../../context/SourceAttachments.tsx';
 import type { Intake } from '../../fileDrop.ts';
@@ -37,31 +38,28 @@ function ConnectModels({
   const tc = useTranslations('Composer');
   const navigation = useSettingsNavigation();
   return (
-    <Banner data-testid={testId} status="warning" contrast="high">
-      <BannerTitle>{title}</BannerTitle>
-      <BannerActions>
-        <Button ref={connectRef} render={<Link {...navigation.link('models')} />}>
-          {tc('models.connect')}
-        </Button>
-        <Button
-          variant="tertiary"
-          render={<a href="/demo" />}
-          onClick={(event) => {
-            if (
-              !event.defaultPrevented &&
-              event.button === 0 &&
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.shiftKey &&
-              !event.altKey
-            )
-              rememberDemoOrigin();
-          }}
-        >
-          {t('tryDemo')}
-        </Button>
-      </BannerActions>
-    </Banner>
+    <ComposerSurface.Notice data-testid={testId} status="warning" contrast="high" title={title}>
+      <Button ref={connectRef} render={<Link {...navigation.link('models')} />}>
+        {tc('models.connect')}
+      </Button>
+      <Button
+        variant="tertiary"
+        render={<a href="/demo" />}
+        onClick={(event) => {
+          if (
+            !event.defaultPrevented &&
+            event.button === 0 &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          )
+            rememberDemoOrigin();
+        }}
+      >
+        {t('tryDemo')}
+      </Button>
+    </ComposerSurface.Notice>
   );
 }
 
@@ -159,7 +157,35 @@ export function ComposerNotices({
           title={t('modelNotReady', { model: blockedModel })}
         />
       ) : null}
-      {refusal?.field === 'advisor' ? (
+      {refusal?.withdrawal || refusal?.network ? (
+        <ComposerSurface.Notice
+          status="warning"
+          contrast="high"
+          role="alert"
+          data-testid="refusal"
+          data-kind={refusal.withdrawal ? 'withdrawal' : 'network'}
+          title={t(refusal.withdrawal ? 'queueCancelUnknown' : 'requestUnknown')}
+          details={
+            <>
+              {refusal.volatile ? <p>{t('recoveryUnavailable')}</p> : null}
+              {refusal.message ? (
+                <details className="text-caption">
+                  <summary>{tr('diagnostics')}</summary>
+                  <p>{refusal.message}</p>
+                </details>
+              ) : null}
+            </>
+          }
+        >
+          <Button
+            className="h-auto min-h-7 max-w-full whitespace-normal wrap-anywhere @max-sm/banner:px-2"
+            disabled={busy}
+            onClick={onRetry}
+          >
+            {t(refusal.withdrawal ? 'checkCancellation' : 'checkRequest')}
+          </Button>
+        </ComposerSurface.Notice>
+      ) : refusal?.field === 'advisor' ? (
         <RefusalHelp
           sessionId={sessionId}
           message={refusal.message}
@@ -190,7 +216,6 @@ export function ComposerNotices({
           code={refusal.code}
           owner={refusal.owner}
           reason={refusal.reason}
-          network={refusal.network}
           onRetry={onRetry}
           onAdvisor={onAdvisor}
         />

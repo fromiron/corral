@@ -15,6 +15,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 작업 사본 회수·자동 정리 설정 | [작업 사본 정리](features/worktree-cleanup.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |
+| 대화 목차·눈금·읽던 곳으로 돌아오기 | [features/conversation-outline.md](features/conversation-outline.md) |
 | 진행 중인 작업에 메시지 전달·중지, 조사 위임 | [실행 제어](features/steering.md), [위임 표시](features/delegation-view.md) |
 | 대화의 트레이스와 요청별 입력·실행 기록 | [요청에 실린 것](features/request-inputs.md), [실행 기록 관찰](features/execution-monitor.md) |
 | 요청에서 갈라 나온 대화·다시 실행·모델별 시도 비교 | [요청 분기](features/request-fork.md), [실행 비교](features/compare.md) |
@@ -25,11 +26,13 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 작업 공간의 비용·토큰·한도 | [features/usage-overview.md](features/usage-overview.md) |
 | 사용 한도로 실패한 요청을 한도가 풀린 뒤 다시 보내기 | [features/usage-limit-resend.md](features/usage-limit-resend.md) |
 | 대화의 명령에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
+| 터미널과 다른 에이전트에서 실행 읽기(CLI·MCP) | [features/external-read.md](features/external-read.md) |
+| 다른 에이전트가 작업과 검사를 맡기기(MCP) | [features/external-work.md](features/external-work.md) |
 | 공급자 인계·로컬 CLI 대화 가져오기 | [features/provider-handoff-import.md](features/provider-handoff-import.md) |
 | 워크트리에서 갈라 나온 서브세션·목록의 가족·부모에 합치기 | [features/sub-sessions.md](features/sub-sessions.md) |
 | 새 워크트리마다 한 번 도는 준비 명령·기다리는 요청·중지와 다시 준비 | [features/paddock-setup.md](features/paddock-setup.md) |
 | 서버·CLI·데스크톱의 시작 실패 안내·손상된 설정과 DB·CLI 인자와 포트 | [features/startup-failures.md](features/startup-failures.md) |
-| GitHub 풀 리퀘스트 열기·찾기·상태(gh)·공개 본문의 Corral 블록과 설정 | [features/pull-requests.md](features/pull-requests.md) |
+| GitHub 풀 리퀘스트 열기·찾기·상태(gh)·검사 로그와 다시 실행·공개 본문의 Corral 블록과 설정 | [features/pull-requests.md](features/pull-requests.md) |
 | 대화·PR 참조 고정, 제안한 첨부와 실린 첨부, 읽기 전용 곁질문, 프롬프트 보관함, 비교 검색 | [features/transparent-context.md](features/transparent-context.md) |
 | 세션 화면의 틀·패널의 탭·폭·서랍·주소와 기억·실행 조작의 자리 | [features/session-panel.md](features/session-panel.md) |
 | 행·카드·탭의 오른쪽 버튼 메뉴, 여는 길과 시스템 메뉴가 남는 자리 | [features/context-menu.md](features/context-menu.md) |
@@ -51,6 +54,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 라이브러리와 스킬 선택 | [라이브러리](features/library.md), [스킬](features/skill-library.md) |
 | 목표 설정·회차별 근거와 판정·이어가기·복구 및 중지 | [대화 목표](features/conversation-goal.md) |
 | 내장 스킬 형식과 설치 | [내장 스킬](features/builtin-skills.md) |
+| 다시 부르는 회의 봇과 팀 | [회의 봇과 팀](features/meeting-bots.md) |
 | 회의 블라인드 응답·화이트보드·실행 계획 | [회의와 실행 계획](features/meeting-whiteboard-plan.md) |
 | Git 프로젝트의 공유 설정과 신뢰 | [Shared config / .corral/](features/repo-config.md) |
 | 하네스 변경 제안과 회귀 평가 | [Harness diff & regression evals](features/harness-diff.md) |

@@ -393,28 +393,22 @@ it('shows one empty state holding the start when the project has no sessions', a
   // The old getting-started card and its separate sentence are gone.
   expect(container.textContent).not.toContain('Getting started');
   expect(panel.querySelectorAll('p').length).toBeLessThanOrEqual(1);
-  // The first message and a blank conversation both start here.
-  expect(named(box, 'New conversation')).toHaveLength(1);
-  expect(named(container, 'New conversation')).toHaveLength(1);
+  // The first message starts here, under the words a blank conversation uses; a blank
+  // conversation is the sidebar's to open.
+  expect(box.querySelector('h3')?.textContent).toBe(messages.Desktop.homeTitle);
+  expect(named(container, 'New conversation')).toHaveLength(0);
   expect(named(box, 'New meeting')).toHaveLength(0);
   expect(named(container, 'New meeting')).toHaveLength(1);
-  // It starts one session, then the conversation opens.
-  await act(async () => named(box, 'New conversation')[0]?.click());
-  await settle();
-  expect(createSession).toHaveBeenCalledTimes(1);
-  expect(createSession.mock.calls[0]).toEqual([
-    { projectId: 'alpha', title: messages.Sessions.new, autoTitle: true },
-  ]);
-  expect(router.state.location.pathname).toBe('/sessions/session_9');
+  expect(createSession).not.toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe('/projects/alpha');
 });
 
 it('keeps New conversation out of the header on every tab while nothing is listed, so no tab moves', async () => {
   const archived = { ...session('session_old', 'Old'), archivedAt: '2026-11-11T00:00:00.000Z' };
   fixture.data = { ...fixture.data, sessions: [archived] };
   const { container } = await render();
-  const header = () =>
-    named(container, 'New conversation').filter((b) => !emptyBox(container)?.contains(b));
-  expect(named(emptyBox(container) as HTMLElement, 'New conversation')).toHaveLength(1);
+  const header = () => named(container, 'New conversation');
+  expect(emptyBox(container)).not.toBeNull();
   expect(header()).toHaveLength(0);
   // Another tab: the header stays as it was, so the tab strip keeps its place.
   await act(async () => tabs(container)[1]?.click());
@@ -422,7 +416,7 @@ it('keeps New conversation out of the header on every tab while nothing is liste
   expect(named(container, 'New conversation')).toHaveLength(0);
   expect(named(container, 'New meeting')).toHaveLength(1);
   await act(async () => tabs(container)[0]?.click());
-  expect(named(emptyBox(container) as HTMLElement, 'New conversation')).toHaveLength(1);
+  expect(emptyBox(container)).not.toBeNull();
   // Showing the archived conversation fills the list, so the start goes back up.
   const show = named(container, messages.Sessions.showArchived.replace('{count}', '1'));
   await act(async () => show[0]?.click());
@@ -442,9 +436,7 @@ it('offers setup only in a working project', async () => {
     messages.Composer.attachmentActions,
     messages.FirstRequest.open,
     messages.Sessions.send,
-    'New conversation',
     messages.Sessions.connectModel,
-    messages.Workspace.folder.settings,
   ]);
   for (const dispose of disposals.splice(0)) await dispose();
   fixture.data = {
@@ -785,26 +777,26 @@ describe('the exit grace on the session groups', () => {
     countsMatch(container);
   });
 
-  it('moves a row to Completed two seconds after the end, without a next run', async () => {
+  it('moves a row to Ended two seconds after the end, without a next run', async () => {
     await poll([...base(), ran('C', 'succeeded')]);
     await advance(1500);
     await poll([...base(), ran('C', 'succeeded')]);
     expect(where(container, 'C')).toBe('In progress');
     await advance(500);
-    expect(where(container, 'C')).toBe('Completed');
+    expect(where(container, 'C')).toBe('Ended');
     countsMatch(container);
   });
 
-  it('moves a row that waits for the person to Needs attention, and a failed one to Completed, at once', async () => {
+  it('moves a row that waits for the person to Needs attention, and a failed one to Ended, at once', async () => {
     await poll([...base(), ran('C', 'awaiting_user')]);
     expect(where(container, 'C')).toBe('Needs attention');
     countsMatch(container);
     await poll([...base(), later('C', 'running')]);
     expect(where(container, 'C')).toBe('In progress');
     await poll([...base(), later('C', 'failed')]);
-    expect(where(container, 'C')).toBe('Completed');
+    expect(where(container, 'C')).toBe('Ended');
     countsMatch(container);
-    // Completed does not name the failure: the row does, once.
+    // Ended does not name the failure: the row does, once.
     const row = container.querySelector(`[role="tabpanel"] [data-session-row="C"]`);
     expect(
       [...(row?.querySelectorAll('[data-presence-label]') ?? [])].map((el) => el.textContent),
@@ -822,7 +814,7 @@ it('groups the sessions by state, in order, each headed by its name and count', 
     ['Needs attention', ['A', 'B']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
-    ['Completed', ['E']],
+    ['Ended', ['E']],
     ['Cancelled', ['X']],
     ['Empty conversation', ['Y']],
   ]);
@@ -850,7 +842,7 @@ it('starts Cancelled and Empty conversation collapsed and every other group open
     ['Needs attention', true],
     ['In progress', true],
     ['No run yet', true],
-    ['Completed', true],
+    ['Ended', true],
     ['Cancelled', false],
     ['Empty conversation', false],
   ]);
@@ -902,7 +894,7 @@ it('groups by run state alone when the first inbox read fails, says so once and 
     ['Needs attention', ['A']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
-    ['Completed', ['B', 'E']],
+    ['Ended', ['B', 'E']],
     ['Cancelled', ['X']],
     ['Empty conversation', ['Y']],
   ]);
@@ -911,7 +903,6 @@ it('groups by run state alone when the first inbox read fails, says so once and 
   const failure = messages.Sessions.reviewLoadFailed;
   expect(failure).toBe("Couldn't load what needs you.");
   expect(panel.textContent?.split(failure)).toHaveLength(2);
-  expect(panel.textContent).not.toContain(messages.Inbox.loadFailed.replace('{project}', 'Alpha'));
   // A failed read is not "nothing needs you".
   expect(container.textContent).not.toContain(messages.Inbox.empty);
   expect(container.textContent).not.toMatch(/nothing (to review|needs you)/i);
@@ -999,7 +990,7 @@ it('says on each row only what its group does not', async () => {
     rowText('Build the report', messages.Inbox.kind.uncertain_write, oneRun),
   );
   // Completed: a run that failed says so; one that succeeded says nothing.
-  expect(groups(container).find((group) => group.name === 'Completed')?.rows).toEqual(['E', 'G']);
+  expect(groups(container).find((group) => group.name === 'Ended')?.rows).toEqual(['E', 'G']);
   expect(row('G')?.textContent).toMatch(
     rowText('Grade the essays', messages.Presence.state.failed, oneRun),
   );
@@ -1219,7 +1210,7 @@ it('never moves a session to another group for its facts', async () => {
     ['Needs attention', ['A', 'B']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
-    ['Completed', ['E']],
+    ['Ended', ['E']],
     ['Cancelled', ['X']],
     ['Empty conversation', ['Y']],
   ]);

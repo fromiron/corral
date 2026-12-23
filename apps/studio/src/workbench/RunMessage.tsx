@@ -70,7 +70,7 @@ import { ReplyBody } from './ReplySelection.tsx';
 import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { useRunEvidence } from './runEvidence.ts';
-import { TurnProcess, useStepName } from './TurnProcess.tsx';
+import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
 import { useCorralRun } from './useCorralChat.ts';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
 
@@ -332,7 +332,7 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
-  const stepName = useStepName(projection?.mode === 'mock');
+  const nowDoing = useNowDoing(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
     () => buildTurnProcess(state.events, projection, {}, label),
@@ -535,13 +535,8 @@ export function RunMessage({
     !streams.some(([, stream]) => stream.text) &&
     stopped.length === 0 &&
     visible.length === 0;
-  // The wait names the tool or role in progress, as the log names it; the head already says the
-  // state. A model request's name says nothing to the person, so it waits with the mark alone.
-  const activeStep = process.rows.filter((row) => row.active).at(-1);
-  const pendingStep =
-    activeStep && activeStep.kind !== 'model' && activeStep.kind !== 'agent'
-      ? stepName(activeStep)
-      : null;
+  // The wait says what goes on as the record has it; the head already says the state.
+  const pendingStep = nowDoing(process.rows.filter((row) => row.active).at(-1));
   const pendingWord = tw(presence.kind === 'working' ? 'activityWorking' : 'activityStarting');
 
   const unfinished = Boolean(sessionId) && !working && presence.kind !== 'succeeded';
@@ -713,22 +708,47 @@ export function RunMessage({
     // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
-    const resultBlock = (result: ResultItem, index: number) => (
-      <ChatResult
-        key={result.artifactVersionId}
-        result={result}
-        text={textOf(result)}
-        projection={projection}
-        bodyMetadataCurrent={bodyMetadataCurrent}
-        readEnded={bodyCheckFailed || resultError}
-        label={label}
-        sessionId={sessionId}
-        partial={partial}
-        first={index === 0}
-        kindShown={false}
-        actionsInTail={result === tailResult}
-      />
-    );
+    const resultBlock = (result: ResultItem, index: number) => {
+      const text = textOf(result);
+      const call = projection.artifacts[result.artifactVersionId]?.modelCallId;
+      if (inline(result) && text !== undefined && call) {
+        return (
+          <ReplyText
+            key={result === tailResult && !shownText ? 'reply' : result.artifactVersionId}
+            data-testid="chat-result"
+            runId={runId}
+            modelCallId={call}
+            text={text}
+            answer
+          >
+            {result === tailResult ? null : (
+              <ResultActions
+                projection={projection}
+                result={result}
+                text={text}
+                sessionId={sessionId}
+              />
+            )}
+          </ReplyText>
+        );
+      }
+      return (
+        <ChatResult
+          key={result.artifactVersionId}
+          result={result}
+          text={text}
+          projection={projection}
+          bodyMetadataCurrent={bodyMetadataCurrent}
+          readEnded={bodyCheckFailed || resultError}
+          label={label}
+          sessionId={sessionId}
+          partial={partial}
+          first={index === 0}
+          kindShown={false}
+          actionsInTail={result === tailResult}
+        />
+      );
+    };
     // The blocks say their kind once, over them (features/presence.md), from the first block on:
     // a later one changes only the name's number, so nothing above or in the first block moves.
     // A list named by its kind, so each block is read as one of those results. Every block of a
@@ -917,73 +937,62 @@ export function RunMessage({
             data-testid="reply-pending"
             aria-live="off"
             className="h-(--lh-title) p-0"
-            // No words until a step is in progress: the mark alone.
             labels={{ status: pendingStep ?? pendingWord, words: [pendingStep ?? ''] }}
           />
         ) : null}
-        {stopped.map(([id, stream], index) => (
-          // Drawn as the reply being written is, so a cut takes nothing from its height; it reads
-          // as interrupted once something follows it or the run has ended.
-          <div
-            key={id}
-            data-testid="stopped-text"
-            className="flex min-w-0 flex-col gap-1 wrap-anywhere"
-          >
-            {/* Interrupted output can be quoted too, as that call's words. */}
-            <ReplyBody runId={runId} modelCallId={id}>
-              {working || handoff ? (
-                <SafeMarkdown text={stream.text} size="chat" />
-              ) : (
-                <MessageBody text={stream.text} markdown size="chat" copy={false} />
-              )}
-            </ReplyBody>
-            {index < stopped.length - 1 || shownText || shownResults.length || !working ? (
-              <p className="text-caption text-muted-foreground" role="note">
-                {tm('interrupted')}
-                {stream.truncated ? ` · ${tm('truncated')}` : ''}
-              </p>
-            ) : null}
-          </div>
-        ))}
-        {shownText ? (
-          // The reply being written reads as the answer it may become.
-          <div
-            data-testid="live-text"
-            aria-live="off"
-            className="live-text flex min-w-0 flex-col gap-1 wrap-anywhere"
-          >
-            <ReplyBody runId={runId} modelCallId={shownText[0]}>
-              {working || handoff ? (
-                <SafeMarkdown text={shownText[1].text} size="chat" />
-              ) : (
-                <MessageBody text={shownText[1].text} markdown size="chat" copy={false} />
-              )}
-            </ReplyBody>
-            {/* Under the words it stopped at, so they keep their place. */}
-            {cutOff ? (
-              <p className="text-caption text-muted-foreground" role="note">
-                {tm('interrupted')}
-                {shownText[1].truncated ? ` · ${tm('truncated')}` : ''}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-        {resultError ? (
-          <p role="alert" className="flex items-center gap-2 text-caption text-danger">
-            {t('resultUnavailable')}
-            <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
-              {t('retryResult')}
-            </Button>
-          </p>
-        ) : null}
-        {answer ? (
-          <div data-testid="chat-result" className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-            <span className="text-caption text-muted-foreground">{answer.attribution}</span>
-            <MessageBody text={answer.text} markdown size="chat" copy={false} />
-          </div>
-        ) : (
-          resultParts
-        )}
+        {[
+          ...stopped.map(([id, stream], index) => (
+            // Drawn as the reply being written is, so a cut takes nothing from its height; it
+            // reads as interrupted once something follows it or the run has ended.
+            <ReplyText
+              key={id}
+              data-testid="stopped-text"
+              runId={runId}
+              modelCallId={id}
+              text={stream.text}
+            >
+              {index < stopped.length - 1 || shownText || shownResults.length || !working ? (
+                <CutNote truncated={stream.truncated} />
+              ) : null}
+            </ReplyText>
+          )),
+          shownText ? (
+            <ReplyText
+              key="reply"
+              data-testid="live-text"
+              aria-live="off"
+              runId={runId}
+              modelCallId={shownText[0]}
+              text={shownText[1].text}
+            >
+              {cutOff ? <CutNote truncated={shownText[1].truncated} /> : null}
+            </ReplyText>
+          ) : null,
+          resultError ? (
+            <p
+              key="result-error"
+              role="alert"
+              className="flex items-center gap-2 text-caption text-danger"
+            >
+              {t('resultUnavailable')}
+              <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
+                {t('retryResult')}
+              </Button>
+            </p>
+          ) : null,
+          ...(answer
+            ? [
+                <div
+                  key="answer"
+                  data-testid="chat-result"
+                  className="flex min-w-0 flex-col gap-1 wrap-anywhere"
+                >
+                  <span className="text-caption text-muted-foreground">{answer.attribution}</span>
+                  <MessageBody text={answer.text} markdown size="chat" copy={false} />
+                </div>,
+              ]
+            : resultParts),
+        ]}
         {state.streamError ? (
           <p role="alert" className="text-caption text-danger">
             {state.streamError}
@@ -1203,6 +1212,51 @@ export function TurnActions({ children }: { children: ReactNode }) {
   );
 }
 
+/** Keeps its block from its first words to its answer, so a passage chosen in it stays chosen. */
+function ReplyText({
+  runId,
+  modelCallId,
+  text,
+  answer = false,
+  children,
+  ...props
+}: {
+  'data-testid': string;
+  'aria-live'?: 'off';
+  runId: string;
+  modelCallId: string;
+  text: string;
+  answer?: boolean;
+  children?: ReactNode;
+}) {
+  useReviewed(answer);
+  return (
+    <div {...props} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+      <ReplyBody runId={runId} modelCallId={modelCallId}>
+        <SafeMarkdown text={text} size="chat" />
+      </ReplyBody>
+      {children}
+    </div>
+  );
+}
+
+function CutNote({ truncated }: { truncated?: boolean | undefined }) {
+  const t = useTranslations('MessageBody');
+  return (
+    <p className="text-caption text-muted-foreground" role="note">
+      {t('interrupted')}
+      {truncated ? ` · ${t('truncated')}` : ''}
+    </p>
+  );
+}
+
+/** Reading a result in the conversation is the checklist's last step. */
+function useReviewed(shown: boolean) {
+  useEffect(() => {
+    if (shown) markRunReviewed();
+  }, [shown]);
+}
+
 /** Where a result opens: the run's results, beside the conversation when there is one. */
 function resultLink(projection: RunProjection, sessionId: string | null) {
   return {
@@ -1303,11 +1357,8 @@ function ChatResult({
     `corral:chat-result:v1:${projection.runId}:${result.artifactVersionId}`,
     first,
   );
-  // Reading a result in the conversation is the checklist's last step.
   const inline = Boolean(sessionId && !partial && !result.media);
-  useEffect(() => {
-    if ((open === true || inline) && (text !== undefined || result.media)) markRunReviewed();
-  }, [open, inline, text, result.media]);
+  useReviewed((open === true || inline) && (text !== undefined || Boolean(result.media)));
   const author = projection.executions[result.authorExecutionId];
   const readable = bodyMetadataCurrent && canReadArtifactBody(projection, result.artifactVersionId);
   // No body is on its way: what is unconfirmed or readable but unread waits for nothing.

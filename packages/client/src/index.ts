@@ -54,17 +54,24 @@ import type {
   GitWriteCommand,
   HarnessProposal,
   InstallAcpRegistryAgent,
+  InstalledPet,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
+  MeetingBot,
+  MeetingBotBook,
   MeetingDecisionVersion,
   MeetingDecisionWithdrawal,
   MeetingHandoffReceipt,
   MeetingHandoffRequest,
+  MeetingRediscussRequest,
   MeetingRoundRequest,
+  MeetingTeam,
   MeetingView,
   MeetingWithdrawDecisionRequest,
   NeedsYouItem,
   OpenPullRequest,
+  PetDrawingRequest,
+  PetFace,
   PrBodySettings,
   PrBodySettingsView,
   ProfileContextOverrides,
@@ -84,7 +91,10 @@ import type {
   ReasoningCapabilities,
   RegisterExternalAgent,
   RegressionEval,
+  RemoveMeetingItem,
   RestoreCheckpoint,
+  SaveMeetingBot,
+  SaveMeetingTeam,
   SecretResponseSubmission,
   SharedConfigStatus,
   SkillAdoption,
@@ -276,7 +286,10 @@ export interface HttpOptions {
   baseUrl: string;
   /** Injected for tests and non-browser callers. */
   fetch?: typeof fetch;
+  receiptTimeoutMs?: number;
 }
+
+const RECEIPT_TIMEOUT_MS = 30_000;
 
 type ApiErrorCode = ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED' | 'UNKNOWN';
 export class ApiError extends Error {
@@ -341,11 +354,13 @@ function callerError(failure: unknown) {
 
 export class Http {
   readonly baseUrl: string;
+  private readonly receiptTimeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private csrfToken: string | null = null;
   private readonly pending: Map<string, NavigationRead>;
 
   constructor(options: HttpOptions) {
+    this.receiptTimeoutMs = options.receiptTimeoutMs ?? RECEIPT_TIMEOUT_MS;
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     const transport = options.fetch ?? globalThis.fetch;
     this.fetchImpl = transport === globalThis.fetch ? transport.bind(globalThis) : transport;
@@ -361,11 +376,16 @@ export class Http {
     pools.set(transport, this.pending);
   }
 
+  receiptSignal(signal?: AbortSignal): AbortSignal {
+    const timeout = AbortSignal.timeout(this.receiptTimeoutMs);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
   async request(path: string, init: RequestInit = {}): Promise<Response> {
     const method = (init.method ?? 'GET').toUpperCase();
     const needsCsrf = path !== '/session' && !['GET', 'HEAD', 'OPTIONS'].includes(method);
     if (needsCsrf && !this.csrfToken) {
-      const session = await this.request('/session');
+      const session = await this.request('/session', { signal: init.signal });
       if (!session.ok) throw await apiError(session);
       const body = (await session.json()) as { csrfToken?: string };
       if (!body.csrfToken) throw new ApiError(403, 'SESSION_INVALID', 'session has no CSRF token');
@@ -668,11 +688,7 @@ export class MeetingHandoffsApi {
       request,
     );
   }
-  rediscuss(
-    sessionId: string,
-    commandId: string,
-    request: { commandId: string; mode: 'mock' | 'live' },
-  ) {
+  rediscuss(sessionId: string, commandId: string, request: MeetingRediscussRequest) {
     return this.request<MeetingResult>(`${this.path(sessionId, commandId)}/rediscuss`, request);
   }
   private path(sessionId: string, commandId?: string) {
@@ -685,6 +701,83 @@ export class MeetingHandoffsApi {
     );
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as T;
+  }
+}
+
+export interface MeetingBotsClient {
+  list(): Promise<MeetingBotBook>;
+  saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot>;
+  removeBot(botId: string, request: RemoveMeetingItem): Promise<void>;
+  saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam>;
+  removeTeam(teamId: string, request: RemoveMeetingItem): Promise<void>;
+}
+
+export class MeetingBotsApi implements MeetingBotsClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  list(): Promise<MeetingBotBook> {
+    return this.http.json('/meeting-bots');
+  }
+  saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot> {
+    return this.http.json(`/meeting-bots/${encodeURIComponent(botId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  }
+  removeBot(botId: string, request: RemoveMeetingItem) {
+    return this.remove(`/meeting-bots/${encodeURIComponent(botId)}`, request);
+  }
+  saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam> {
+    return this.http.json(`/meeting-teams/${encodeURIComponent(teamId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  }
+  removeTeam(teamId: string, request: RemoveMeetingItem) {
+    return this.remove(`/meeting-teams/${encodeURIComponent(teamId)}`, request);
+  }
+  private async remove(path: string, request: RemoveMeetingItem) {
+    const response = await this.http.request(path, {
+      method: 'DELETE',
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) throw await apiError(response);
+  }
+}
+
+export interface PetsClient {
+  save(sheet: Blob): Promise<PetFace>;
+  installed(): Promise<InstalledPet[]>;
+  draw(request: PetDrawingRequest, signal: AbortSignal): Promise<Blob>;
+}
+
+export class PetsApi implements PetsClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async save(sheet: Blob): Promise<PetFace> {
+    const { face } = await this.http.json<{ face: PetFace }>('/meeting-pets', {
+      method: 'POST',
+      headers: { 'content-type': sheet.type },
+      body: sheet,
+    });
+    return face;
+  }
+  async draw(request: PetDrawingRequest, signal: AbortSignal): Promise<Blob> {
+    const response = await this.http.request('/pet-drawings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+    });
+    if (!response.ok) throw await apiError(response);
+    return response.blob();
+  }
+  async installed(): Promise<InstalledPet[]> {
+    return (await this.http.json<{ pets: InstalledPet[] }>('/codex-pets')).pets;
   }
 }
 
@@ -790,15 +883,26 @@ export class HttpSseTransport implements RuntimeTransport {
     const starts = this.recovery?.starts;
     if (!starts) return null;
     starts.pending(path, request);
-    const response = await this.http.request(
-      `/start-commands/${encodeURIComponent(request.commandId)}`,
-    );
+    const result = await this.getStartReceipt(request.commandId);
+    if (result) starts.confirmed(request.commandId);
+    return result;
+  }
+
+  returnCompaction(
+    sessionId: string,
+  ): Promise<{ offer: import('@corral/contracts').ReturnCompactionOffer | null }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/return-compaction`);
+  }
+
+  async getStartReceipt(commandId: string, signal?: AbortSignal): Promise<StartRunResult | null> {
+    const response = await this.http.request(`/start-commands/${encodeURIComponent(commandId)}`, {
+      signal: this.http.receiptSignal(signal),
+    });
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     const result = (await response.json()) as StartRunResult;
-    if (result.receipt?.commandId !== request.commandId)
+    if (result.receipt?.commandId !== commandId)
       throw new Error('Start receipt identity mismatch.');
-    starts.confirmed(request.commandId);
     return result;
   }
 
@@ -806,7 +910,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json('/runs/prepare', {
       method: 'POST',
       body: JSON.stringify(request),
-      signal,
+      signal: this.http.receiptSignal(signal),
     });
   }
 
@@ -820,7 +924,7 @@ export class HttpSseTransport implements RuntimeTransport {
       const response = await this.http.request('/runs', {
         method: 'POST',
         body: JSON.stringify(request),
-        signal,
+        signal: this.http.receiptSignal(signal),
       });
       const body = (await response.json()) as StartRunResult;
       if (!body.receipt) {
@@ -858,6 +962,7 @@ export class HttpSseTransport implements RuntimeTransport {
       {
         method: 'POST',
         body: JSON.stringify(command),
+        signal: this.http.receiptSignal(),
       },
     );
     const body = (await response.json()) as Receipt & { error?: unknown };
@@ -879,6 +984,7 @@ export class HttpSseTransport implements RuntimeTransport {
   async getReceipt(runId: string, commandId: string): Promise<Receipt | null> {
     const response = await this.http.request(
       `/runs/${encodeURIComponent(runId)}/commands/${encodeURIComponent(commandId)}`,
+      { signal: this.http.receiptSignal() },
     );
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
@@ -886,7 +992,9 @@ export class HttpSseTransport implements RuntimeTransport {
   }
 
   getSnapshot(runId: string): Promise<RuntimeSnapshot> {
-    return this.http.json(`/runs/${encodeURIComponent(runId)}/snapshot`);
+    return this.http.json(`/runs/${encodeURIComponent(runId)}/snapshot`, {
+      signal: this.http.receiptSignal(),
+    });
   }
 
   /** A question about a result as its own run in a session. */
@@ -928,6 +1036,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/goal/commands`, {
       method: 'POST',
       body: JSON.stringify(command),
+      signal: this.http.receiptSignal(),
     });
   }
 
@@ -936,6 +1045,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json(`/runs/${encodeURIComponent(commandId)}/cancel`, {
       method: 'POST',
       body: JSON.stringify(body),
+      signal: this.http.receiptSignal(),
     });
   }
 
@@ -970,7 +1080,7 @@ export class HttpSseTransport implements RuntimeTransport {
   }
 
   listRuns(): Promise<RunSummary[]> {
-    return this.http.json('/runs');
+    return this.http.json('/runs', { signal: this.http.receiptSignal() });
   }
 
   async reviewHistory(requestId: string): Promise<ReviewHistory> {
@@ -1489,7 +1599,9 @@ export class RestCorralRepository implements CorralRepository {
   }
 
   async getSession(sessionId: string): Promise<WorkSession | null> {
-    const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`);
+    const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`, {
+      signal: this.http.receiptSignal(),
+    });
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as WorkSession;
@@ -1561,11 +1673,16 @@ export class RestCorralRepository implements CorralRepository {
     throw await apiError(response);
   }
 
-  addSessionEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult> {
+  addSessionEntry(
+    sessionId: string,
+    entry: NewSessionEntry,
+    signal?: AbortSignal,
+  ): Promise<SessionResult> {
     return this.projectWrite(
       `/sessions/${encodeURIComponent(sessionId)}/entries`,
       'POST',
       entry,
+      this.http.receiptSignal(signal),
     ) as Promise<SessionResult>;
   }
 
@@ -1578,6 +1695,7 @@ export class RestCorralRepository implements CorralRepository {
       `/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}`,
       'PATCH',
       change,
+      this.http.receiptSignal(),
     ) as Promise<SessionResult>;
   }
 
@@ -1586,15 +1704,16 @@ export class RestCorralRepository implements CorralRepository {
     path: string,
     method: string,
     body: unknown,
+    signal?: AbortSignal,
   ): Promise<ProjectResult | SessionResult> {
     let response: Response;
     try {
-      response = await this.http.request(path, { method, body: JSON.stringify(body) });
+      response = await this.http.request(path, { method, body: JSON.stringify(body), signal });
     } catch (error) {
       return {
         ok: false,
         error: 'storage_unavailable',
-        message: `Could not save: ${String(error)}`,
+        message: error instanceof Error ? error.message : String(error),
       };
     }
     if (response.ok) return (await response.json()) as ProjectResult | SessionResult;
@@ -3711,6 +3830,18 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').PullRequestDiff> {
     return this.readPr(sessionId, 'diff', input);
   }
+  pullRequestCheckLog(
+    sessionId: string,
+    input: import('@corral/contracts').PullRequestCheckLogQuery,
+  ): Promise<import('@corral/contracts').PullRequestCheckLog> {
+    return this.readPr(sessionId, 'check-log', input);
+  }
+  rerunPullRequestChecks(
+    sessionId: string,
+    input: import('@corral/contracts').RerunPullRequestChecks,
+  ): Promise<import('@corral/contracts').PullRequestChecksRerun> {
+    return this.send(`${this.s(sessionId)}/pull-request/checks/rerun`, 'POST', input);
+  }
   refreshPullRequestEvidenceBlock(
     sessionId: string,
     input: import('@corral/contracts').RefreshPrEvidenceBlock,
@@ -3912,6 +4043,15 @@ export class WorkspacesApi {
       | { bodyAvailable: false };
     return body.bodyAvailable ? body.context.messages : null;
   }
+  externalAgentDetail(
+    runId: string,
+    executionId: string,
+    agent: number,
+  ): Promise<import('@corral/contracts').ExternalAgentDetail | null> {
+    return this.send(
+      `/runs/${encodeURIComponent(runId)}/executions/${encodeURIComponent(executionId)}/collaborators/${agent}`,
+    );
+  }
   runEvidence(runId: string): Promise<import('@corral/contracts').RunEvidence> {
     return this.send(`/runs/${encodeURIComponent(runId)}/evidence`);
   }
@@ -4062,10 +4202,15 @@ export class WorkspacesApi {
       state,
     });
   }
-  async feedbackText(sessionId: string, commentIds: string[]): Promise<string> {
+  async feedbackText(
+    sessionId: string,
+    commentIds: string[],
+    options: { withChange?: boolean } = {},
+  ): Promise<string> {
     return (
       await this.send<{ text: string }>(`${this.s(sessionId)}/feedback/text`, 'POST', {
         commentIds,
+        ...options,
       })
     ).text;
   }

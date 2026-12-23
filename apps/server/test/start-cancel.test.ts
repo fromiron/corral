@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { queuedSessionCommandId } from '@corral/core';
+import { queuedSessionCommandId, queueSubmissionRevision } from '@corral/core';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -94,6 +94,19 @@ async function setup() {
   };
   const cancel = (commandId: string, targetSession = sessionId, cancelCommandId = 'cmd_cancel') =>
     json(`/runs/${commandId}/cancel`, { sessionId: targetSession, cancelCommandId });
+  const queued = (commandId: string) => ({
+    intent: 'queue' as const,
+    text: 'Review the diff',
+    state: 'queued' as const,
+    commandId,
+    start: { choice: { modelProfile: 'model-a' }, mode: 'live' as const },
+  });
+  const withdraw = (entry: ReturnType<typeof queued>, targetSession = sessionId) =>
+    json(`/runs/${entry.commandId}/cancel`, {
+      sessionId: targetSession,
+      cancelCommandId: 'cmd_withdraw',
+      queueRevision: queueSubmissionRevision(targetSession, entry),
+    });
   return {
     get server() {
       return server;
@@ -103,6 +116,8 @@ async function setup() {
     request,
     sessionId,
     cancel,
+    queued,
+    withdraw,
     holdBaseline,
     releaseWorker,
     async restart() {
@@ -112,6 +127,73 @@ async function setup() {
     },
   };
 }
+
+it('a queue withdrawal before save survives restart and only fences the original session', async () => {
+  const s = await setup();
+  const entry = s.queued('cmd_queue_late');
+  expect((await s.withdraw(entry)).body).toEqual({
+    queue: 'withdrawn',
+    start: null,
+    cancellation: null,
+  });
+  await s.restart();
+  expect((await s.json(`/sessions/${s.sessionId}/entries`, entry)).status).toBe(409);
+  expect(s.server.coordinator.listRuns()).toHaveLength(0);
+  const other = await s.json('/sessions', { projectId: 'default', title: 'Other' });
+  const saved = await s.json(`/sessions/${other.body.session.sessionId}/entries`, entry);
+  expect(saved.status).toBe(201);
+  await expect
+    .poll(() => s.server.coordinator.listRuns()[0]?.sessionId)
+    .toBe(other.body.session.sessionId);
+});
+
+it('withdraws only the unchanged queue item and fences a late manual start', async () => {
+  const s = await setup();
+  const before = await s.json('/runs', s.request('cmd_busy'));
+  const entry = s.queued('cmd_queue_saved');
+  const path = `/sessions/${s.sessionId}/entries`;
+  expect((await s.json(path, entry)).status).toBe(201);
+  expect((await s.withdraw({ ...entry, text: 'Another version' })).status).toBe(409);
+  expect(s.server.coordinator.startResult(entry.commandId)).toBeNull();
+  const first = await s.withdraw(entry);
+  expect(first.body).toEqual({ queue: 'withdrawn', start: null, cancellation: null });
+  expect((await s.withdraw(entry)).body).toEqual(first.body);
+  const other = await s.json(path, s.queued('cmd_queue_kept'));
+  expect(other.body.session.entries).toMatchObject([
+    { state: 'dismissed', dismissal: { by: 'person', reason: 'removed' } },
+    { state: 'queued' },
+  ]);
+  expect((await s.json('/runs', s.request(entry.commandId))).body.receipt.status).toBe('cancelled');
+  expect(s.server.coordinator.listRuns()).toMatchObject([
+    { runId: before.body.runId, status: 'running' },
+  ]);
+});
+
+it('a queue withdrawal during automatic preparation fences the pending start', async () => {
+  const s = await setup();
+  const entry = s.queued('cmd_queue_preparing');
+  const baseline = s.holdBaseline();
+  expect((await s.json(`/sessions/${s.sessionId}/entries`, entry)).status).toBe(201);
+  await baseline.entered;
+  expect((await s.withdraw(entry)).body.queue).toBe('withdrawn');
+  baseline.release();
+  expect(s.server.coordinator.startResult(entry.commandId)?.receipt.status).toBe('cancelled');
+  expect(s.server.coordinator.listRuns()).toHaveLength(0);
+});
+
+it('a queue withdrawal after automatic start returns that run without stopping it', async () => {
+  const s = await setup();
+  const entry = s.queued('cmd_queue_started');
+  expect((await s.json(`/sessions/${s.sessionId}/entries`, entry)).status).toBe(201);
+  await expect.poll(() => s.server.coordinator.listRuns()[0]?.status).toBe('running');
+  const runId = s.server.coordinator.listRuns()[0]!.runId;
+  expect((await s.withdraw(entry)).body).toMatchObject({
+    queue: 'started',
+    start: { runId },
+    cancellation: null,
+  });
+  expect(s.server.coordinator.listRuns()).toMatchObject([{ runId, status: 'running' }]);
+});
 
 it('acknowledges cancellation before a pending baseline returns and starts no run', async () => {
   const s = await setup();

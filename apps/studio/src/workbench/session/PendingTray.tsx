@@ -394,7 +394,7 @@ export function PendingTray({
       aria-label={t('neededNow')}
       className={cn(
         docked
-          ? 'min-w-0 [&_[data-approval]]:rounded-none [&_[data-approval]]:bg-transparent! [&_[data-approval]]:shadow-none! [&_[data-approval]_[data-request-head]]:p-0 [&_[data-approval]_[data-request-head]>svg]:hidden [&_[data-approval]_[data-request-foot]]:border-none [&_[data-approval]_[data-request-foot]]:p-0'
+          ? 'min-w-0 [&_[data-approval]]:rounded-none [&_[data-approval]]:bg-transparent! [&_[data-approval]]:shadow-none! [&_[data-approval]_[data-request-head]]:p-0 [&_[data-approval]_[data-request-head]>svg]:hidden [&_[data-approval]_[data-request-body]]:px-0 [&_[data-approval]_[data-request-body]_.bg-muted]:bg-background [&_[data-approval]_[data-request-foot]]:border-none [&_[data-approval]_[data-request-foot]]:p-0'
           : 'mb-4 flex scroll-my-2 flex-col gap-3 rounded-xl',
         focusRing,
       )}

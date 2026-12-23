@@ -2,19 +2,23 @@ import type { ObservationLevel, RunResultBundle, RunVerdictSummary } from '@corr
 import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
-import { checkCoverage } from './runResult.ts';
+import { checkCoverage, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
   verdict,
   bundle,
   workRound,
   compact = false,
+  stateShown = false,
+  checksShown = false,
   modelObservation,
   noRequests,
 }: {
   verdict: RunVerdictSummary;
   workRound?: number | undefined;
   compact?: boolean;
+  stateShown?: boolean;
+  checksShown?: boolean;
   modelObservation?: ObservationLevel | undefined;
   noRequests?: boolean;
   bundle?: RunResultBundle | null | undefined;
@@ -22,7 +26,7 @@ export function RunVerdictLine({
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
   const parts: string[] = [];
-  if (!compact) {
+  if (!compact && !stateShown) {
     parts.push(
       workRound && verdict.runStatus === 'succeeded'
         ? t('roundFinished', { round: workRound })
@@ -34,10 +38,19 @@ export function RunVerdictLine({
   if (verdict.unresolvedToolFailures)
     parts.push(t('unresolved', { count: verdict.unresolvedToolFailures }));
   if (verdict.retriedBeforeSuccess) parts.push(t('recovered'));
-  if (verdict.changedFilesCount !== null)
-    parts.push(t('changed', { count: verdict.changedFilesCount }));
+  if (verdict.changedFilesCount !== null) {
+    const files = bundle && !compact ? resultSummary(bundle).files : null;
+    parts.push(
+      [
+        t('changed', { count: verdict.changedFilesCount }),
+        files?.counted && files.count ? `+${files.additions} −${files.deletions}` : null,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }
   const checks = verdict.checks;
-  if (bundle) {
+  if (bundle && !checksShown) {
     const { earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);
     if (attemptChecks(bundle, false).kind === 'no_record') {
       if (!compact) parts.push(t('noCheckRecord'));

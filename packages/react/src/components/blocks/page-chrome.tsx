@@ -85,7 +85,7 @@ export function Page({
     <div className="h-full min-h-0 overflow-y-auto scroll-py-2">
       <div
         className={cn(
-          'grid gap-6 px-6 py-6',
+          'grid gap-6 px-[min(1.5rem,7.5%)] py-6',
           width === 'narrow' ? 'mx-auto w-full max-w-[720px]' : 'mx-auto w-full max-w-5xl',
         )}
       >

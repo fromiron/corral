@@ -32,18 +32,24 @@ export interface CancelStartRequest {
   commandId: string;
   sessionId: string;
   cancelCommandId: string;
+  queueRevision?: string;
 }
 export interface CancelStartResult {
   start: StartRunResult | null;
   cancellation: Receipt | null;
+  queue?: 'withdrawn' | 'started';
 }
 
-type TransportSignal = typeof globalThis extends { AbortSignal: { prototype: infer Signal } }
+export type TransportSignal = typeof globalThis extends { AbortSignal: { prototype: infer Signal } }
   ? Signal
   : never;
 
 export interface RuntimeTransport {
   startRun(request: CreateRunRequest, signal?: TransportSignal): Promise<StartRunResult>;
+  getStartReceipt?(commandId: string, signal?: TransportSignal): Promise<StartRunResult | null>;
+  returnCompaction?(sessionId: string): Promise<{
+    offer: import('@corral/contracts').ReturnCompactionOffer | null;
+  }>;
   prepareRun(request: CreateRunRequest, signal?: TransportSignal): Promise<RunReadiness>;
   cancelStart(request: CancelStartRequest): Promise<CancelStartResult>;
   getWorkRequest(requestId: string): Promise<WorkRequest | null>;
@@ -106,6 +112,7 @@ export class InProcessTransport implements RuntimeTransport {
   }
 
   async cancelStart(request: CancelStartRequest): Promise<CancelStartResult> {
+    if (request.queueRevision) throw new Error('Queue withdrawal requires the session server.');
     const start = this.coordinator.cancelStart(request.commandId, request.sessionId);
     const cancellation = start.runId
       ? await this.sendCommand({

@@ -311,10 +311,8 @@ export function ReviewGuideSection({
         </fieldset>
       ) : null}
       {delta ? <p className="m-0 text-caption text-muted-foreground">{t('onlyGuide')}</p> : null}
-      {(!guide || empty) && !prDrift && !unavailable ? (
-        <p className="m-0 text-body text-muted-foreground">
-          {t(empty ? 'nothing' : actions ? 'intro' : 'notSaved')}
-        </p>
+      {(empty || (!guide && !actions)) && !prDrift && !unavailable ? (
+        <p className="m-0 text-body text-muted-foreground">{t(empty ? 'nothing' : 'notSaved')}</p>
       ) : null}
       {busy === 'generate' ? (
         <span role="status" className="sr-only">

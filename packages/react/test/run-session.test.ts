@@ -625,7 +625,8 @@ describe('run session', () => {
         return inner.subscribe(runId, after, handlers);
       },
     }) as typeof inner;
-    const store = createRunSession(transport);
+    let now = 100;
+    const store = createRunSession(transport, undefined, undefined, () => now);
     await store.getState().start(work);
     const send = (modelCallId: string, chunkIndex: number, text: string) =>
       frames[0]?.({ runId: store.getState().runId ?? '', modelCallId, chunkIndex, text });
@@ -640,6 +641,13 @@ describe('run session', () => {
       call_a: { text: 'Hello', next: 2, broken: false },
       call_b: { text: 'x', next: 1, broken: true },
     });
+    expect(store.getState().lastStreamAt).toBe(100);
+    now += 60_000;
+    send('call_a', 1, 'lo');
+    send('call_b', 3, 'w');
+    send('call_c', 1, 'gap');
+    await until(store, (s) => s.streams.call_c?.broken === true);
+    expect(store.getState().lastStreamAt).toBe(100);
   });
 
   it('keeps a rejected start visible instead of pretending a run exists', async () => {

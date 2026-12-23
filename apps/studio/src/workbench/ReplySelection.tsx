@@ -7,7 +7,7 @@ import {
 } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
 import { Button, Kbd, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
-import { CircleAlert, Quote } from '@corral/react/icons';
+import { CircleAlert, Quote, Users } from '@corral/react/icons';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands } from '../commandRegistry.ts';
@@ -19,7 +19,8 @@ import {
   beginAttachmentCapture,
   type ComposerTarget,
 } from './context/bridge.ts';
-import { quoteOpening } from './TextAttachments.tsx';
+import { openNewMeeting } from './newMeetingRequest.ts';
+import { isQuote, quoteOpening, quoteWords } from './TextAttachments.tsx';
 
 // Quoting part of a reply (docs/specs/features/reply-citation.md): a passage chosen in one
 // reply's body becomes a chip in the request box, and a sent chip leads back to its passage.
@@ -54,6 +55,19 @@ const bodyOf = (node: Node | null) =>
   (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
     '[data-reply-body]',
   ) ?? null;
+
+const replyBodyOf = ({ runId, modelCallId }: ReplySource) =>
+  [...document.querySelectorAll<HTMLElement>('[data-reply-body]')].find(
+    (node) => node.dataset.runId === runId && node.dataset.modelCallId === modelCallId,
+  );
+
+const staticRange = ({ startContainer, startOffset, endContainer, endOffset }: Range) =>
+  new StaticRange({ startContainer, startOffset, endContainer, endOffset });
+const sameRange = (a: Range, b: StaticRange) =>
+  a.startContainer === b.startContainer &&
+  a.startOffset === b.startOffset &&
+  a.endContainer === b.endContainer &&
+  a.endOffset === b.endOffset;
 
 /**
  * The text nodes a body's words are: what is drawn in it, but the decorations a copy leaves out
@@ -301,6 +315,16 @@ interface RevealRequest {
   from: Element | null;
   done(result: RevealResult): void;
   handled?: boolean;
+  arriving?: boolean;
+}
+
+let arrival: { sessionId: string; request: RevealRequest } | null = null;
+
+export function revealOnArrival(sessionId: string, item: TextAttachment): Promise<RevealResult> {
+  arrival?.request.done('cancelled');
+  return new Promise((done) => {
+    arrival = { sessionId, request: { item, from: null, done, arriving: true } };
+  });
 }
 
 /** Leads back to a sent quote's passage; the conversation that shows its reply answers. */
@@ -331,6 +355,13 @@ function highlight(range: Range) {
   setTimeout(() => {
     if (registry.get(HIGHLIGHT) === mark) registry.delete(HIGHLIGHT);
   }, HIGHLIGHT_MS);
+}
+
+export function markPassage(body: HTMLElement, text: string) {
+  const nowhere = { kind: 'reply', runId: '', modelCallId: '', start: 0, end: 0 } as const;
+  const at = findPassage(bodyText(body), { ...nowhere, prefix: '', suffix: '' }, text);
+  const range = at && rangeIn(body, at.start, at.end);
+  if (range) highlight(range);
 }
 
 /** The row an element stands in and where it is on screen: a place to come back to. */
@@ -388,6 +419,42 @@ export function ReplySelection({
   useEffect(() => {
     const held = { current: false };
     let shown = '';
+    let kept: { passage: ReplyPassage; range: StaticRange } | null = null;
+    const drawn = new MutationObserver((records) => {
+      if (!kept || held.current) return;
+      const { passage, range } = kept;
+      const selection = document.getSelection();
+      const now = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      if (now && sameRange(now, range) && passage.body.isConnected) return;
+      const ends = [range.startContainer, range.endContainer];
+      if (
+        ends.every((node) => node.isConnected) &&
+        !records.some((record) => ends.includes(record.target))
+      )
+        return;
+      const body = replyBodyOf(passage.source);
+      const at = body && findPassage(bodyText(body), passage.source, passage.text);
+      const found = at && rangeIn(body, at.start, at.end);
+      if (found) {
+        selection?.removeAllRanges();
+        selection?.addRange(found);
+      }
+      keep(found ? passageOf(selection) : null);
+    });
+    const keep = (next: ReplyPassage | null) => {
+      shown = passageKey(next);
+      const selection = document.getSelection();
+      drawn.disconnect();
+      kept =
+        next && selection ? { passage: next, range: staticRange(selection.getRangeAt(0)) } : null;
+      if (next)
+        drawn.observe(next.body.closest('[data-testid="chat-timeline"]') ?? document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      setPassage(next);
+    };
     // The toolbar always shows the selection as it is now.
     const read = () => {
       if (held.current) return;
@@ -405,10 +472,9 @@ export function ReplySelection({
       const next = passageOf(selection);
       const key = passageKey(next);
       if (key === shown) return;
-      shown = key;
       // A new selection is a new choice: what was put away or quoted before shows again.
       setDismissed('');
-      setPassage(next);
+      keep(next);
     };
     // A drag shows the toolbar where it ends, not at every step on the way; whatever the
     // pointer leaves chosen is a choice of its own, even the same words again.
@@ -416,6 +482,7 @@ export function ReplySelection({
       if (event.button !== 0) return;
       if (event.target instanceof Node && bar.current?.contains(event.target)) return;
       shown = '\u0000';
+      kept = null;
       holdPointer(held);
       window.addEventListener('pointerup', () => queueMicrotask(read), {
         once: true,
@@ -427,6 +494,7 @@ export function ReplySelection({
     return () => {
       document.removeEventListener('selectionchange', read);
       document.removeEventListener('pointerdown', press, true);
+      drawn.disconnect();
     };
   }, []);
   // Another conversation ends the looks still going on in the one before.
@@ -434,23 +502,22 @@ export function ReplySelection({
   useEffect(() => {
     // Looks still going on in this conversation, ended if the person leaves it.
     const waits = new Set<() => void>();
-    const reveal = (event: Event) => {
-      const request = (event as CustomEvent<RevealRequest>).detail;
+    const reveal = (request: RevealRequest) => {
       const source = request.item.provenance;
       if (source?.kind !== 'reply') return;
       request.handled = true;
-      const { rowOf, onPlace, onFollow } = latest.current;
+      const { onPlace, onFollow } = latest.current;
       // Only this reply's body: the same words in another reply are not its passage.
-      const bodyNow = () =>
-        [...document.querySelectorAll<HTMLElement>('[data-reply-body]')].find(
-          (node) =>
-            node.dataset.runId === source.runId && node.dataset.modelCallId === source.modelCallId,
-        );
+      const bodyNow = () => replyBodyOf(source);
       let settled = false;
       let origin: ReturnType<typeof placeOf> = null;
       let placed: PlacedRow | null = null;
       let observer: MutationObserver | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const goToRow = () => {
+        const row = placed ? undefined : latest.current.rowOf(source.runId);
+        if (row) placed = latest.current.onPlace(row, 0);
+      };
       const finish = (result: RevealResult) => {
         if (settled) return;
         settled = true;
@@ -458,9 +525,10 @@ export function ReplySelection({
         observer?.disconnect();
         clearTimeout(timer);
         if (result === 'missing') {
+          if (request.arriving) goToRow();
           // Gone looking and found nothing: back to where the person asked from, unless they
           // moved meanwhile. A conversation that followed its end follows it again.
-          if (placed?.held()) {
+          else if (placed?.held()) {
             if (placed.following) onFollow();
             else if (origin) onPlace(origin.id, origin.offset);
           }
@@ -480,13 +548,16 @@ export function ReplySelection({
         // moved while it was looked for stays where they went.
         const area = visibleArea(body);
         const row = body.closest<HTMLElement>('[data-chat-item]');
-        const line = area && (linesOf(range)[0] ?? range.getBoundingClientRect?.());
+        const lines = linesOf(range);
+        const line = area && (lines[0] ?? range.getBoundingClientRect?.());
+        const last = request.arriving ? (lines.at(-1) ?? line) : line;
         if (
           area &&
           line &&
+          last &&
           row?.dataset.chatItem &&
           (placed === null || placed.held()) &&
-          (line.top < area.top || line.bottom > area.bottom)
+          (line.top < area.top || last.bottom > area.bottom)
         )
           onPlace(
             row.dataset.chatItem,
@@ -505,13 +576,13 @@ export function ReplySelection({
       const drawn = bodyNow();
       if (drawn) return settle(drawn);
       // Out of the window: its row is brought in by the link, and looked for once drawn.
-      const row = rowOf(source.runId);
       origin = placeOf(request.from);
-      placed = row ? onPlace(row, 0) : null;
-      if (!placed) return finish('missing');
+      goToRow();
+      if (!placed && !request.arriving) return finish('missing');
       const look = () => {
         const body = bodyNow();
         if (body) settle(body);
+        else goToRow();
       };
       waits.add(cancel);
       observer = new MutationObserver(look);
@@ -522,25 +593,34 @@ export function ReplySelection({
         look();
       });
     };
-    window.addEventListener(REVEAL_REPLY, reveal);
+    const asked = (event: Event) => reveal((event as CustomEvent<RevealRequest>).detail);
+    window.addEventListener(REVEAL_REPLY, asked);
+    const awaited = arrival;
+    const arrived =
+      awaited &&
+      setTimeout(() => {
+        arrival = null;
+        if (awaited.sessionId === target.sessionId) reveal(awaited.request);
+        else awaited.request.done('cancelled');
+      });
     return () => {
-      window.removeEventListener(REVEAL_REPLY, reveal);
+      if (arrived) clearTimeout(arrived);
+      window.removeEventListener(REVEAL_REPLY, asked);
       for (const cancel of [...waits]) cancel();
     };
   }, [target.sessionId]);
   const key = passageKey(passage);
-  const quote = () => {
-    if (!passage) return;
+  const chosenQuote = () => {
+    if (!passage) return null;
     if (passage.text.length > REPLY_QUOTE_MAX_LENGTH) {
       setRefused({ key, reason: 'long' });
-      return;
+      return null;
     }
-    const attachment = createTextAttachment(
-      'quote.txt',
-      'text/plain',
-      passage.text,
-      passage.source,
-    );
+    return createTextAttachment('quote.txt', 'text/plain', passage.text, passage.source);
+  };
+  const quote = () => {
+    const attachment = chosenQuote();
+    if (!attachment) return;
     const result: AttachmentResult = appendComposerAttachment(
       beginAttachmentCapture(latest.current.target),
       attachment,
@@ -549,6 +629,15 @@ export function ReplySelection({
       setRefused({ key, reason: 'failed' });
       return;
     }
+    setDismissed(key);
+  };
+  const discuss = () => {
+    const attachment = chosenQuote();
+    if (!attachment) return;
+    openNewMeeting(target.projectId, {
+      title: quoteOpening(attachment.text).opening.trim(),
+      draft: { text: '', attachments: [attachment] },
+    });
     setDismissed(key);
   };
   const shortcut = shortcutLabel('reply.quote');
@@ -563,6 +652,12 @@ export function ReplySelection({
             shortcutId: 'reply.quote',
             shortcut,
             run: quote,
+          },
+          {
+            id: 'reply:discuss',
+            title: t('discussSelection'),
+            group: t('groupRequest'),
+            run: discuss,
           },
         ]
       : [],
@@ -605,10 +700,15 @@ export function ReplySelection({
           data-testid="reply-selection"
         >
           <div className="flex flex-col p-1">
-            <Button variant="ghost" size="compact" leadingIcon={Quote} onClick={quote}>
-              {t('quoteSelection')}
-              {shortcut ? <Kbd className="ml-2 text-muted-foreground">{shortcut}</Kbd> : null}
-            </Button>
+            <div className="flex">
+              <Button variant="ghost" size="compact" leadingIcon={Quote} onClick={quote}>
+                {t('quoteSelection')}
+                {shortcut ? <Kbd className="ml-2 text-muted-foreground">{shortcut}</Kbd> : null}
+              </Button>
+              <Button variant="ghost" size="compact" leadingIcon={Users} onClick={discuss}>
+                {t('discussSelection')}
+              </Button>
+            </div>
             {reason ? (
               <p role="alert" className="max-w-64 px-2 py-1 text-caption text-danger">
                 {t(reason === 'long' ? 'quoteTooLong' : 'quoteFailed')}
@@ -628,12 +728,14 @@ export function ReplySelection({
 export function SentQuotes({
   attachments,
   owner,
+  onReveal = revealReplyQuote,
 }: {
   attachments: TextAttachment[];
   owner: string;
+  onReveal?: ((item: TextAttachment, from: Element) => Promise<RevealResult>) | undefined;
 }) {
   const t = useTranslations('Composer');
-  const quotes = attachments.filter((item) => item.provenance?.kind === 'reply');
+  const quotes = attachments.filter(isQuote);
   if (!quotes.length) return null;
   return (
     <ul aria-label={t('quotes')} className="mt-2 flex flex-wrap gap-1">
@@ -642,6 +744,7 @@ export function SentQuotes({
           key={textAttachmentKey(item)}
           item={item}
           quote={`${owner}\u0000${textAttachmentKey(item)}`}
+          onReveal={onReveal}
         />
       ))}
     </ul>
@@ -654,7 +757,15 @@ const closeDetail = (quote: string) => {
   quotesChanged();
 };
 
-function SentQuote({ item, quote }: { item: TextAttachment; quote: string }) {
+function SentQuote({
+  item,
+  quote,
+  onReveal,
+}: {
+  item: TextAttachment;
+  quote: string;
+  onReveal(item: TextAttachment, from: Element): Promise<RevealResult>;
+}) {
   const t = useTranslations('Composer');
   useSyncExternalStore(subscribeQuotes, readQuotes, readQuotes);
   const missing = missingQuotes.has(quote);
@@ -663,7 +774,7 @@ function SentQuote({ item, quote }: { item: TextAttachment; quote: string }) {
   const said = useId();
   const caption = useId();
   const area = useArea(open ? chip.current : null);
-  const { opening, text } = quoteOpening(item.text);
+  const { opening, text } = quoteWords(item);
   const Mark = missing ? CircleAlert : Quote;
   return (
     <li className="flex max-w-full">
@@ -687,7 +798,7 @@ function SentQuote({ item, quote }: { item: TextAttachment; quote: string }) {
           aria-label={t('goToQuote', { text })}
           aria-describedby={missing ? said : undefined}
           onClick={async (event) => {
-            const result = await revealReplyQuote(item, event.currentTarget);
+            const result = await onReveal(item, event.currentTarget);
             if (result === 'cancelled') return;
             if (result === 'missing') {
               missingQuotes.add(quote);

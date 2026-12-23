@@ -8,7 +8,11 @@ let missing = false;
 /** Share authentication loss across service clients without discarding their drafts. */
 export const sessionFetch: typeof fetch = async (input, init) => {
   const response = await fetch(input, init).catch((failure: unknown) => {
-    if (failure instanceof DOMException && failure.name === 'AbortError') throw failure;
+    if (failure instanceof DOMException) {
+      if (failure.name === 'AbortError') throw failure;
+      if (failure.name === 'TimeoutError')
+        throw new DOMException(currentMessages().Studio.responseTimeout, 'TimeoutError');
+    }
     throw new ServerUnreachable();
   });
   if (response.status === 401) {

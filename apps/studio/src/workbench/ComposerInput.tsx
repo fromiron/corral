@@ -299,26 +299,28 @@ export function ComposerInput({
     document.getElementById(`${listId}-${selected}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [open, selected, listId]);
 
+  const pendingInsertion = useRef<{ text: string; caret: number } | null>(null);
   useLayoutEffect(() => {
-    if (textareaProps) return;
     const box = inputRef.current;
+    const next = pendingInsertion.current;
+    pendingInsertion.current = null;
     if (!box) return;
-    void value;
-    box.style.height = 'auto';
-    box.style.height = `${Math.min(240, box.scrollHeight)}px`;
+    if (!textareaProps) {
+      box.style.height = 'auto';
+      box.style.height = `${Math.min(240, box.scrollHeight)}px`;
+    }
+    if (next && value === next.text && box.value === next.text) {
+      box.focus();
+      box.setSelectionRange(next.caret, next.caret);
+    }
   }, [value, inputRef, textareaProps]);
 
   const put = (next: { text: string; caret: number }) => {
+    pendingInsertion.current = next;
+    setCaret(next.caret);
     onChange(next.text);
     setDismissed(null);
     setRead(null);
-    requestAnimationFrame(() => {
-      const box = inputRef.current;
-      box?.focus();
-      if (box?.value !== next.text) return;
-      box.setSelectionRange(next.caret, next.caret);
-      setCaret(next.caret);
-    });
   };
   const choose = (row: Row | RetryRow | undefined) => {
     if (!row || !trigger) return;
@@ -513,11 +515,11 @@ export function ComposerInput({
         aria-label={label}
         {...(menus
           ? {
-              role: 'combobox',
-              'aria-expanded': open,
               'aria-autocomplete': 'list' as const,
-              'aria-controls': open ? listId : undefined,
-              'aria-activedescendant': open && count ? `${listId}-${selected}` : undefined,
+              'aria-haspopup': 'listbox' as const,
+              'aria-controls': open && placement ? listId : undefined,
+              'aria-activedescendant':
+                open && placement && count ? `${listId}-${selected}` : undefined,
             }
           : {})}
         value={value}

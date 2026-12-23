@@ -558,6 +558,50 @@ describe('external agent driver host', () => {
       },
     };
   }
+  it('accepts private child evidence only for the active call and a reported participant', async () => {
+    const s = await external();
+    const { modelCallId } = await s.host.prepareModelRequest();
+    const { executionId } = s.input;
+    const inspect = (agent: number) =>
+      s.coordinator.getExternalAgentDetail(s.runId, executionId, agent);
+    const report = (id: string, agent: number, text: string) =>
+      s.host.reportExternalAgentDetail?.(id, agent, {
+        authority: 'driver_reported',
+        task: { text, truncated: false },
+        reply: null,
+        tools: { items: [], truncated: false },
+      });
+    await s.host.modelRequestDispatched!(modelCallId);
+    await report(modelCallId, 1, 'unlinked');
+    await s.host.reportExternalCollaboration?.({
+      kind: 'agent',
+      agent: 1,
+      parent: 0,
+      origin: 'agent',
+      state: 'running',
+    });
+    await report('another-call', 1, 'stale');
+    expect(inspect(1)).toBeNull();
+    expect(inspect(2)).toBeUndefined();
+    await report(
+      modelCallId,
+      1,
+      'Private task /tmp/private.txt token=hidden C:/Users/test/private.txt xoxb-1234-5678-secret',
+    );
+    expect(inspect(1)?.task?.text).toContain('Private task');
+    expect(inspect(1)?.task?.text).not.toMatch(/private.txt|hidden|xoxb-1234/);
+    expect(JSON.stringify([s.events(), s.projection()])).not.toContain('Private task');
+    const [body] = s.store.listTierBBodies(s.runId);
+    if (!body) throw new Error('Expected a private evidence body');
+    expect(s.coordinator.getArtifactText(s.runId, body.id)).toBeNull();
+    await report(modelCallId, 1, 'replacement');
+    expect(inspect(1)?.task?.text).toContain('Private task');
+    s.settle({ outcome: 'cancelled' });
+    await s.ended();
+    await report(modelCallId, 1, 'late');
+    expect(inspect(1)).toBeNull();
+  });
+
   it('records native plan changes once, only during their active prompt, without tool calls or public text', async () => {
     const s = await external();
     const { modelCallId } = await s.host.prepareModelRequest();

@@ -4,6 +4,7 @@ import { type ReactNode, useId, useLayoutEffect, useMemo, useState } from 'react
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useAgentName } from '../run/advisor.ts';
+import { useModelDisplayName } from '../run/agent-models.ts';
 import type { ModelPrices } from '../run/cost.ts';
 import { useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
 import { executionHandoffs } from '../run/handoffs.ts';
@@ -275,6 +276,7 @@ export function ExecutionTree({
 }) {
   const t = useTranslations('Run');
   const tree = useTranslations('Run.tree');
+  const modelName = useModelDisplayName();
   const status = usePresenceWord();
   const presenceText = useTranslations('Presence');
   const projection = useRunDisplay(session, (s) => s.projection);
@@ -389,7 +391,9 @@ export function ExecutionTree({
       name: labelOf(id),
       ...(taskName ? { subtitle: taskName } : {}),
       ...(execution.purpose === 'advisor' ? { outsideFlow: true } : {}),
-      model: model?.modelId ?? execution.modelProfile,
+      model: execution.modelProfile
+        ? modelName(execution.modelProfile, projection.mode, model)
+        : undefined,
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
       status: executionAgentStatus(execution.status, executionAwaits(projection, execution)),
       statusLabel: status(execution.status, executionAwaits(projection, execution)),

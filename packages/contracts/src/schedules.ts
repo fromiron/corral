@@ -21,6 +21,9 @@ export const ScheduleRule = z.discriminatedUnion('kind', [
 ]);
 export type ScheduleRule = z.infer<typeof ScheduleRule>;
 
+export const ScheduleCondition = z.enum(['always', 'files_changed', 'pull_requests_changed']);
+export type ScheduleCondition = z.infer<typeof ScheduleCondition>;
+
 export const ScheduleTarget = z.enum(['worktree', 'direct']);
 export type ScheduleTarget = z.infer<typeof ScheduleTarget>;
 export const ScheduleDestination = z.discriminatedUnion('kind', [
@@ -44,6 +47,7 @@ export const ScheduleDraft = z.strictObject({
       }
     }),
   rule: ScheduleRule,
+  condition: ScheduleCondition.default('always'),
   request: WorkOptions.omit({ goal: true, startFrom: true, permissionMode: true }).extend({
     brief: z.string().trim().min(1).max(20_000),
     references: RunReferences.optional(),
@@ -65,6 +69,7 @@ export const ScheduleReason = z.enum([
   'missed_window',
   'previous_running',
   'conversation_busy',
+  'unchanged',
   'schedule_paused',
   'schedule_edited',
   'schedule_deleted',
@@ -72,6 +77,7 @@ export const ScheduleReason = z.enum([
   'session_missing',
   'session_unavailable',
   'folder_unavailable',
+  'condition_unreadable',
   'content_review_required',
   'setup_failed',
   'model_unavailable',
@@ -103,5 +109,6 @@ export const ScheduledOccurrence = z.strictObject({
   permissionMode: PermissionMode.nullable(),
   permissionModeSource: PermissionModeSource.nullable(),
   target: ScheduleTarget.nullable(),
+  basis: z.string().nullable().default(null),
 });
 export type ScheduledOccurrence = z.infer<typeof ScheduledOccurrence>;

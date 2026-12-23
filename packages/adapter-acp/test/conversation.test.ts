@@ -7,6 +7,7 @@ import type {
   AgentObservation,
   AgentStartInput,
   DeliveredDirective,
+  ExternalAgentDetail,
   ExternalPermissionAnswer,
   ExternalPermissionRequest,
   ExternalToolUpdate,
@@ -106,6 +107,7 @@ function fakeHost(mode: PermissionMode = 'auto') {
     questions: [] as UserInputRequest[],
     tools: [] as ExternalToolUpdate[],
     collaboration: [] as unknown[],
+    details: [] as { agent: number; detail: ExternalAgentDetail }[],
     observed: [] as AgentObservation[],
     streamed: [] as string[],
     turns: [] as unknown[],
@@ -160,6 +162,9 @@ function fakeHost(mode: PermissionMode = 'auto') {
         outcome: 'answered' as const,
         answers: [{ questionId: 'q1', optionIds: ['o2'] }],
       };
+    },
+    reportExternalAgentDetail: async (_id: string, agent: number, detail: ExternalAgentDetail) => {
+      state.details.push({ agent, detail });
     },
     reportExternalCollaboration: async (report: unknown) => {
       state.collaboration.push(report);
@@ -225,12 +230,110 @@ describe('acpConversation', () => {
     expect((await ask(conversation, '@say next')).collaboration).toEqual([]);
   });
 
+  it('keeps private child evidence separate from parent messages, tools, usage and later turns', async () => {
+    const { conversation } = open({
+      caps: 'v2,replay-child',
+      protocolPreference: 'v2',
+      resumeSessionId: 'stored-session',
+      resumeProtocolVersion: 2,
+    });
+    const result = await ask(conversation, '@inspect-child @stray-child @v2-ack-late');
+    expect(result.answer).toBe('final answer');
+    expect(result.tools).toEqual([]);
+    expect(result.observed).toMatchObject([{ usage: { inputTokens: 3, outputTokens: 5 } }]);
+    expect(JSON.stringify([result.collaboration, result.streamed, result.observed])).not.toMatch(
+      /private|Review the patch|Ready for review|stray|unlinked|replay/i,
+    );
+    expect(result.details).toEqual([
+      {
+        agent: 1,
+        detail: {
+          authority: 'driver_reported',
+          task: { text: 'Review the patch', truncated: false },
+          reply: { text: 'Ready for review', truncated: false },
+          tools: { items: [{ kind: 'read', status: 'completed' }], truncated: false },
+        },
+      },
+    ]);
+    const next = await ask(conversation, '@stray-child');
+    expect(next.details).toEqual([]);
+    expect(next.collaboration).toEqual([]);
+    const nested = await ask(conversation, '@nested-sessions');
+    expect(nested.details).toContainEqual({
+      agent: 2,
+      detail: {
+        authority: 'driver_reported',
+        task: { text: 'Check the release notes.', truncated: false },
+        reply: { text: 'Private content', truncated: false },
+        tools: { items: [{ kind: 'other', status: 'completed' }], truncated: false },
+      },
+    });
+  });
+
+  it('does not carry a private child message address into a follow-up prompt on the same execution', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const fake = fakeHost();
+    fake.state.onDispatched = () => {
+      if (fake.state.prepared === 1) fake.state.queued.push(directive('d1', '@stray-child'));
+    };
+    const handle = await conversation.adapter.start(startInput('@inspect-child'), fake.host);
+    expect(await handle.waitForSettlement()).toMatchObject({
+      outcome: 'succeeded',
+      finalTextModelCallId: 'call2',
+    });
+    expect(fake.state.details.map(({ detail }) => detail.task?.text)).toEqual(['Review the patch']);
+  });
+
+  it('uses private child evidence from split deliveries only while the parent link holds', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const linked = await ask(conversation, '@inspect-address');
+    expect(linked.details).toMatchObject([
+      { agent: 1, detail: { task: { text: 'Audit changelog' } } },
+    ]);
+    expect((await ask(conversation, '@inspect-address @withdraw')).details).toEqual([]);
+    const cancelled = await ask(conversation, '@inspect-address @cancel-recipient @withdraw');
+    expect(cancelled.details).toEqual(linked.details);
+  });
+
+  it('bounds private child evidence without splitting surrogate pairs and flags each omission', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const detail = (await ask(conversation, '@inspect-child @long')).details[0]?.detail;
+    expect(detail?.task?.text.length).toBe(4096);
+    expect(detail?.task?.truncated).toBe(true);
+    expect(detail?.reply).toEqual({ text: 'a'.repeat(4095), truncated: true });
+    expect(detail?.tools.items).toHaveLength(32);
+    expect(detail?.tools.truncated).toBe(true);
+  });
+
+  it('discards private child evidence on cancelled or failed prompts', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const fake = fakeHost('ask');
+    fake.state.onPermission = () => new Promise(() => {});
+    const handle = await conversation.adapter.start(
+      startInput('@inspect-child @v2-permit'),
+      fake.host,
+    );
+    await vi.waitFor(() => expect(fake.state.permissions).toHaveLength(1), WAIT);
+    await handle.cancel('Cancel the fixture turn');
+    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'cancelled' });
+    expect(fake.state.details).toEqual([]);
+    expect((await ask(conversation, '@inspect-child @v2-error')).details).toEqual([]);
+    expect((await ask(conversation, '@stray-child')).details).toEqual([]);
+    expect((await ask(conversation, '@inspect-child')).details).toHaveLength(1);
+  });
+
   it('tracks nested ACP sessions and linked messages without making child output the main reply', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const result = await ask(conversation, '@nested-sessions');
     expect(result.settlement).toMatchObject({ outcome: 'succeeded' });
     expect(result.answer).toBe('final answer');
     expect(result.streamed.join('')).not.toContain('Private');
+    expect(result.details.find(({ agent }) => agent === 1)?.detail).toEqual({
+      authority: 'driver_reported',
+      task: { text: 'Check the release build.', truncated: false },
+      reply: { text: 'Partial report.', truncated: false },
+      tools: { items: [{ kind: 'other', status: 'completed' }], truncated: false },
+    });
     expect(result.collaboration).toEqual([
       { kind: 'agent', agent: 1, parent: 0, origin: 'agent', state: 'running' },
       { kind: 'agent', agent: 2, parent: 1, origin: 'agent', state: 'running' },

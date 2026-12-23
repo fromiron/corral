@@ -81,6 +81,28 @@ it('editing language tools preserves deployment configuration with the same revi
     );
     expect(remove).toBeDefined();
     await act(async () => remove?.click());
+    expect(saveProjectTools).not.toHaveBeenCalled();
+    const action = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+        (button) => button.textContent === label,
+      );
+    await vi.waitFor(() => expect(document.activeElement).toBe(action('Harness.cancelLsp')));
+    await act(async () => action('Harness.cancelLsp')?.click());
+    expect(saveProjectTools).not.toHaveBeenCalled();
+    await act(async () => remove?.click());
+    const pending = Promise.withResolvers<never>();
+    saveProjectTools.mockReturnValueOnce(pending.promise);
+    await act(async () => action('Harness.removeTool')?.click());
+    expect(document.activeElement?.textContent).not.toBe('Harness.addLsp');
+    expect(remove?.disabled || remove?.getAttribute('aria-disabled') === 'true').toBe(true);
+    await act(async () => pending.reject(new Error('Offline')));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Offline');
+    await vi.waitFor(() => expect(document.activeElement).toBe(remove));
+    expect(saveProjectTools).toHaveBeenCalledOnce();
+    await act(async () => remove?.click());
+    await act(async () => action('Harness.removeTool')?.click());
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Harness.addLsp'));
+    expect(saveProjectTools).toHaveBeenCalledTimes(2);
     expect(saveProjectTools).toHaveBeenCalledWith('project', 3, {
       checks: [],
       mcpServers: [],

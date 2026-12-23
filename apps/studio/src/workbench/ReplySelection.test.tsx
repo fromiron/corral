@@ -9,7 +9,15 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { runShortcut } from '../commandRegistry.ts';
 import type { PlacedRow } from './ChatView.tsx';
 import { type AttachmentRequest, COMPOSER_ATTACH } from './context/bridge.ts';
-import { findPassage, ReplyBody, ReplySelection, runRow, SentQuotes } from './ReplySelection.tsx';
+import { NEW_MEETING, type NewMeetingRequest } from './newMeetingRequest.ts';
+import {
+  findPassage,
+  ReplyBody,
+  ReplySelection,
+  revealOnArrival,
+  runRow,
+  SentQuotes,
+} from './ReplySelection.tsx';
 
 // docs/specs/features/reply-citation.md: a passage chosen in one reply becomes a chip through
 // the composer's capture path; a sent chip leads back to its passage in that reply alone.
@@ -122,6 +130,41 @@ it('a passage in one reply shows the toolbar, and its button makes the quote chi
   expect(toolbar()).toBeNull();
 });
 
+it('a passage stays chosen while its reply grows and as its words are drawn anew', async () => {
+  let draw: (reply: ReactNode) => void = () => {};
+  function Reply() {
+    const [reply, setReply] = useState<ReactNode>(<p data-testid="first">{REPLY}</p>);
+    draw = setReply;
+    return (
+      <ReplyBody runId="run_a" modelCallId="call_a">
+        {reply}
+      </ReplyBody>
+    );
+  }
+  await mount(<Reply />);
+  await select(text('first'), 4, text('first'), 15);
+  await act(async () => draw(<p data-testid="first">{`${REPLY} And it goes on.`}</p>));
+  expect(document.getSelection()?.toString()).toBe('quick brown');
+  await act(async () => draw(<div data-testid="first">{`${REPLY} And it is done.`}</div>));
+  expect(document.getSelection()?.toString()).toBe('quick brown');
+  await act(async () => quoteButton()?.click());
+  expect(attached[0]?.attachment.text).toBe('quick brown');
+});
+
+it('the toolbar goes with the reply it stands over', async () => {
+  let leave: () => void = () => {};
+  function Row() {
+    const [shown, setShown] = useState(true);
+    leave = () => setShown(false);
+    return shown ? replies() : null;
+  }
+  await mount(<Row />);
+  await select(text('first'), 4, text('first'), 15);
+  expect(toolbar()).not.toBeNull();
+  await act(async () => leave());
+  expect(toolbar()).toBeNull();
+});
+
 it('takes at most 32 characters of context on each side', async () => {
   const long = `${'a'.repeat(40)} chosen ${'b'.repeat(40)}`;
   await mount(replies(long));
@@ -195,6 +238,45 @@ it('refuses a passage over 8,000 characters with the reason, and takes one of 8,
   expect(toolbar()?.querySelector('[role="alert"]')).toBeNull();
   await act(async () => quoteButton()?.click());
   expect(attached).toHaveLength(1);
+});
+
+it('a chosen passage opens a new meeting named by its opening, and leaves the request box alone', async () => {
+  const asked: NewMeetingRequest[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent<NewMeetingRequest>).detail);
+  window.addEventListener(NEW_MEETING, hear);
+  cleanup.push(async () => window.removeEventListener(NEW_MEETING, hear));
+  const discussButton = () =>
+    [...(toolbar()?.querySelectorAll('button') ?? [])].find(
+      (item) => item.textContent === messages.Composer.discussSelection,
+    );
+  await mount(replies(`${'fox '.repeat(2_001)}`));
+  await select(text('first'), 0, text('first'), 8_001);
+  await act(async () => discussButton()?.click());
+  expect(asked).toHaveLength(0);
+  expect(toolbar()?.querySelector('[role="alert"]')?.textContent).toBe(
+    messages.Composer.quoteTooLong,
+  );
+  await select(text('first'), 0, text('first'), 7);
+  await act(async () => discussButton()?.click());
+  expect(asked).toEqual([
+    {
+      projectId: 'project',
+      seed: {
+        title: 'fox fox',
+        draft: {
+          text: '',
+          attachments: [
+            expect.objectContaining({
+              text: 'fox fox',
+              provenance: expect.objectContaining({ kind: 'reply', runId: 'run_a' }),
+            }),
+          ],
+        },
+      },
+    },
+  ]);
+  expect(attached).toHaveLength(0);
+  expect(toolbar()).toBeNull();
 });
 
 // The way back from a sent quote.
@@ -974,4 +1056,35 @@ it('a chip pressed again and left in the wait still says its passage was not fou
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('a quote opened from elsewhere is found once its conversation opens, and in no other', async () => {
+  const elsewhere = revealOnArrival('another', sent());
+  await mount(replies());
+  await expect(elsewhere).resolves.toBe('cancelled');
+  await act(async () => cleanup.splice(0)[0]?.());
+  const reached = revealOnArrival(target.sessionId, sent());
+  await mount(replies());
+  await act(async () => {
+    await expect(reached).resolves.toBe('found');
+  });
+  expect(document.getSelection()?.toString()).toBe('quick brown');
+});
+
+it('an arriving quote waits for its reply, then goes to it; with its words gone, to its request', async () => {
+  const onPlace = vi.fn(() => placed());
+  const reached = revealOnArrival(target.sessionId, sent('words now gone'));
+  let row: string | undefined;
+  const view = await mount(<p>Loading</p>, { onPlace, rowOf: () => row });
+  await act(async () => new Promise((done) => setTimeout(done, 30)));
+  expect(onPlace).not.toHaveBeenCalled();
+  row = 'entry_reply';
+  const body = document.createElement('div');
+  Object.assign(body.dataset, { replyBody: '', runId: 'run_a', modelCallId: 'call_a' });
+  body.textContent = REPLY;
+  await act(async () => {
+    view.append(body);
+    await expect(reached).resolves.toBe('missing');
+  });
+  expect(onPlace.mock.calls).toEqual([['entry_reply', 0]]);
 });

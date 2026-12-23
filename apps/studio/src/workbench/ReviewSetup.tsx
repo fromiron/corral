@@ -53,11 +53,13 @@ export function ReviewSetup({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const setupOpener = useRef<HTMLButtonElement>(null);
   if (!automation || !workspaces || !workspaceId) return null;
   const status = 'value' in read ? read.value : undefined;
   const trust = configShown && status ? trustOf(status) : null;
   const action = configShown ? reviewAction(status) : null;
   const runnable = !setup && Boolean(setupCommand?.trim());
+  const afterTrust = reviewing?.thenSetup && runnable ? (setupCommand ?? null) : null;
   if (!trust && !runnable) return null;
 
   const work = async (step: () => Promise<void>) => {
@@ -93,7 +95,6 @@ export function ReviewSetup({
       else await runSetup();
     });
   const trustRead = async (expectedHash: string): Promise<'trusted' | 'moved'> => {
-    const thenSetup = reviewing?.thenSetup ?? false;
     try {
       await automation.trustReviewSharedConfig(sessionId, expectedHash);
     } catch (failure) {
@@ -106,7 +107,7 @@ export function ReviewSetup({
     setReviewing(null);
     setTick((value) => value + 1);
     onTrusted?.();
-    if (thenSetup) void work(runSetup);
+    if (afterTrust) void work(runSetup);
     return 'trusted';
   };
 
@@ -136,6 +137,7 @@ export function ReviewSetup({
             size="compact"
             className={trust ? 'ms-auto' : undefined}
             disabled={busy}
+            ref={setupOpener}
             onClick={start}
           >
             {t('setupRun')}
@@ -151,7 +153,8 @@ export function ReviewSetup({
         <Suspense fallback={null}>
           <SharedConfigReview
             status={reviewing.status}
-            returnFocus={opener}
+            setupCommand={afterTrust}
+            returnFocus={reviewing.thenSetup ? setupOpener : opener}
             onClose={() => setReviewing(null)}
             onMoved={() => setTick((value) => value + 1)}
             onTrust={trustRead}

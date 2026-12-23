@@ -84,83 +84,83 @@ export function RunPanel({
   const name = requestNames(runs, entries);
   const round = (run: RunSummary) =>
     run.round > 1 ? t('revisionRound', { round: run.round }) : null;
+  const requests =
+    runs.length > 1 ? (
+      <div className="flex min-w-0 flex-wrap items-center gap-1 text-caption">
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="compact"
+                className="min-w-0 max-w-full"
+                data-trace-requests=""
+              />
+            }
+          >
+            <span className="shrink-0">{t('requests')}</span>
+            {shown ? (
+              <bdi className="min-w-0 truncate text-muted-foreground">
+                {operable ? name(shown) || time(shown) : time(shown)}
+              </bdi>
+            ) : null}
+            {shown && round(shown) ? <span className="shrink-0">{round(shown)}</span> : null}
+            <ChevronDown aria-hidden />
+          </MenuTrigger>
+          <MenuPopup
+            align="start"
+            aria-label={t('requests')}
+            className="max-h-[min(360px,var(--available-height))] w-[min(440px,var(--available-width))] overflow-y-auto"
+          >
+            {[...runs].reverse().map((run) => {
+              const title = name(run) ?? t('untitledRequest');
+              const revision = round(run);
+              const started = time(run);
+              return (
+                <MenuItem
+                  key={run.runId}
+                  label={[title, revision, started].filter(Boolean).join(' ')}
+                  aria-current={run.runId === runId ? true : undefined}
+                  onClick={() => onSelectRequest(run.runId)}
+                >
+                  <span data-run-history-row="" className="flex w-full min-w-0 items-center gap-2">
+                    <span className="w-4 shrink-0">
+                      {run.runId === runId ? <Check aria-hidden className="size-4" /> : null}
+                    </span>
+                    <bdi className="min-w-0 flex-1 truncate">{title}</bdi>
+                    {revision ? <span className="shrink-0 text-caption">{revision}</span> : null}
+                    <time
+                      dateTime={run.startedAt}
+                      className="shrink-0 text-caption text-muted-foreground tabular-nums"
+                    >
+                      {started}
+                    </time>
+                  </span>
+                </MenuItem>
+              );
+            })}
+          </MenuPopup>
+        </Menu>
+        {elsewhere ? (
+          <Button
+            data-testid="run-active-elsewhere"
+            variant="tertiary"
+            size="compact"
+            onClick={() => onFollowRun(elsewhere.runId)}
+          >
+            {t(active ? 'viewCurrentRun' : 'viewLatest')}
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      {runs.length > 1 ? (
-        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 px-3 py-1 text-caption">
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  className="min-w-0 max-w-full"
-                  data-trace-requests=""
-                />
-              }
-            >
-              <span className="shrink-0">{t('requests')}</span>
-              {shown ? (
-                <bdi className="min-w-0 truncate text-muted-foreground">
-                  {operable ? name(shown) || time(shown) : time(shown)}
-                </bdi>
-              ) : null}
-              {shown && round(shown) ? <span className="shrink-0">{round(shown)}</span> : null}
-              <ChevronDown aria-hidden />
-            </MenuTrigger>
-            <MenuPopup
-              align="start"
-              aria-label={t('requests')}
-              className="max-h-[min(360px,var(--available-height))] w-[min(440px,var(--available-width))] overflow-y-auto"
-            >
-              {[...runs].reverse().map((run) => {
-                const title = name(run) ?? t('untitledRequest');
-                const revision = round(run);
-                const started = time(run);
-                return (
-                  <MenuItem
-                    key={run.runId}
-                    label={[title, revision, started].filter(Boolean).join(' ')}
-                    aria-current={run.runId === runId ? true : undefined}
-                    onClick={() => onSelectRequest(run.runId)}
-                  >
-                    <span
-                      data-run-history-row=""
-                      className="flex w-full min-w-0 items-center gap-2"
-                    >
-                      <span className="w-4 shrink-0">
-                        {run.runId === runId ? <Check aria-hidden className="size-4" /> : null}
-                      </span>
-                      <bdi className="min-w-0 flex-1 truncate">{title}</bdi>
-                      {revision ? <span className="shrink-0 text-caption">{revision}</span> : null}
-                      <time
-                        dateTime={run.startedAt}
-                        className="shrink-0 text-caption text-muted-foreground tabular-nums"
-                      >
-                        {started}
-                      </time>
-                    </span>
-                  </MenuItem>
-                );
-              })}
-            </MenuPopup>
-          </Menu>
-          {elsewhere ? (
-            <Button
-              data-testid="run-active-elsewhere"
-              variant="tertiary"
-              size="compact"
-              onClick={() => onFollowRun(elsewhere.runId)}
-            >
-              {t(active ? 'viewCurrentRun' : 'viewLatest')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      {operable && requests ? <div className="shrink-0 px-3 py-1">{requests}</div> : null}
       <div className="min-h-0 flex-1">
         <RunDetail
           key={runId}
           sessionId={shown?.sessionId ?? null}
+          lead={operable ? null : requests}
           conversationOperable={operable}
           tabSelected={selected}
           trace={trace}

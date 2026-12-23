@@ -9,6 +9,7 @@ import {
   Button,
   cn,
   createCorralToastManager,
+  EmptyView,
   fontWeights,
   SidebarProvider,
   type SidebarRailProps,
@@ -46,7 +47,7 @@ import { shortcutLabel } from '../../shortcuts.ts';
 import { ConnectionIndicator, useConnectionState } from '../../workbench/ConnectionIndicator.tsx';
 import { documentStore } from '../../workbench/documents/store.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
-import { NEW_MEETING, NewMeetingHost } from '../../workbench/NewMeeting.tsx';
+import { NewMeetingHost } from '../../workbench/NewMeeting.tsx';
 import {
   SettingsNavigationContext,
   sessionIdInPath,
@@ -59,6 +60,7 @@ import {
   withoutSettingsItem,
   workHref,
 } from '../../workbench/navigation.ts';
+import { NEW_MEETING } from '../../workbench/newMeetingRequest.ts';
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';
@@ -67,6 +69,7 @@ import {
   SettingsLeavePrompt,
   SettingsLifecycle,
   SettingsOperationStatus,
+  SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
 import { outsidePage, showsProjectSidebar, TopbarPath } from '../../workbench/TopbarPath.tsx';
@@ -104,6 +107,13 @@ const wideDesktopQuery = '(min-width: 1344px)';
 function readSidebarLayout() {
   if (matchMedia(drawerQuery).matches) return 'drawer';
   return matchMedia(wideDesktopQuery).matches ? 'wide' : 'compact';
+}
+
+function drawerDestination(href: string) {
+  if (!sessionIdInPath(href) || !href.includes('compose=')) return href;
+  const url = new URL(href, 'http://corral.local');
+  url.searchParams.delete('compose');
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) {
@@ -393,10 +403,11 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       for (const query of queries) query.removeEventListener('change', update);
     };
   }, []);
+  const destination = drawerDestination(location.href);
   useEffect(() => {
-    void location.href;
+    void destination;
     setMobileOpen(false);
-  }, [location.href]);
+  }, [destination]);
   // The narrow sidebar gives way to the palette or new-meeting dialog it opened, and leaves
   // focus to that dialog instead of pulling it back to the sidebar button.
   useEffect(() => {
@@ -469,6 +480,20 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               minWidth={220}
               maxWidth={420}
             >
+              {match?.status === 'success' &&
+              (match.routeId === '/projects/$projectId' ||
+                match.routeId === '/sessions/$sessionId') ? (
+                <Button
+                  render={<a href="#studio-main" />}
+                  className="fixed start-3 top-3 z-50 -translate-y-[calc(100%+1rem)] focus:translate-y-0"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    document.getElementById('studio-main')?.focus();
+                  }}
+                >
+                  {tw('skipToMain')}
+                </Button>
+              ) : null}
               {narrow ? (
                 <SidebarDrawer
                   model={navigation}
@@ -593,7 +618,9 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               ) : null}
               <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
-                <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                <SettingsOverlay value>
+                  <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                </SettingsOverlay>
               ) : null}
             </SidebarProvider>
           </TopbarFit>
@@ -603,16 +630,16 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   );
 }
 
+const LONE_VIEW = 'mx-auto grid min-h-[70dvh] w-full max-w-xl content-center p-6';
+
 export function NotFoundView() {
   const t = useTranslations('Studio');
   return (
-    <main className="flex flex-col items-start gap-3 p-6">
-      <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {t('notFound')}
-      </h2>
-      <Button variant="ghost" size="compact" render={<Link to="/" />}>
-        {t('backToProject')}
-      </Button>
+    <main className={LONE_VIEW}>
+      <EmptyView
+        title={<h2 className="m-0">{t('notFound')}</h2>}
+        action={{ label: t('backToProject'), render: <Link to="/" /> }}
+      />
     </main>
   );
 }
@@ -623,23 +650,27 @@ export function ErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   if (error instanceof ApiError && error.code === 'SESSION_INVALID') return <SessionMissingView />;
   return (
-    <main role="alert" className="flex flex-col items-start gap-3 p-6">
-      <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {error instanceof ApiError && error.status === 429
-          ? t('tooManyRequests')
-          : error instanceof ServerUnreachable
-            ? error.message
-            : failureText(error, t('pageFailed'))}
-      </h2>
-      <div className="flex gap-2">
-        <Button variant="tertiary" size="compact" onClick={() => router.invalidate()}>
-          <RefreshCw />
-          {t('retry')}
-        </Button>
-        <Button variant="ghost" size="compact" render={<Link to="/" />}>
-          {t('backToProject')}
-        </Button>
-      </div>
+    <main role="alert" className={LONE_VIEW}>
+      <EmptyView
+        title={
+          <h2 className="m-0">
+            {error instanceof ApiError && error.status === 429
+              ? t('tooManyRequests')
+              : error instanceof ServerUnreachable
+                ? error.message
+                : failureText(error, t('pageFailed'))}
+          </h2>
+        }
+        action={{
+          before: (
+            <Button variant="ghost" size="compact" render={<Link to="/" />}>
+              {t('backToProject')}
+            </Button>
+          ),
+          label: t('retry'),
+          onClick: () => void router.invalidate(),
+        }}
+      />
     </main>
   );
 }

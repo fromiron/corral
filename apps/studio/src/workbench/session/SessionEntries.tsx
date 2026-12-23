@@ -17,10 +17,11 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
+  SizeScope,
   Skeleton,
   Tooltip,
 } from '@corral/react/components';
-import { Pencil, Settings } from '@corral/react/icons';
+import { Pencil, Settings, Users } from '@corral/react/icons';
 import { memo, type ReactNode, type RefObject } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -29,6 +30,7 @@ import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
+import { openNewMeeting } from '../newMeetingRequest.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
@@ -37,17 +39,18 @@ import { RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
-import { TextAttachmentList } from '../TextAttachments.tsx';
+import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useAnswerReview } from './ReviewOnceAction.tsx';
 import { useRecordRead } from './runRecords.ts';
-import { pendingWork, type ResultActions, WorkOutcome } from './WorkResponse.tsx';
+import { pendingWork, type ResultActions, useCurrentWork, WorkOutcome } from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
 export const EntryCard = memo(function EntryCard({
+  projectId,
   sessionId,
   entry,
   runs,
@@ -65,6 +68,7 @@ export const EntryCard = memo(function EntryCard({
   arriving = false,
   superseded = false,
 }: {
+  projectId: string;
   sessionId: string;
   entry: SessionEntry;
   runs: RunSummary[];
@@ -93,13 +97,20 @@ export const EntryCard = memo(function EntryCard({
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
   const mode = entry.intent === 'steer' ? null : requestMode(entry.text);
+  const text = mode
+    ? entry.text
+        .trimStart()
+        .slice(mode.length + 1)
+        .trimStart()
+    : entry.text;
   const { workspaces } = useServices();
   const tm = useTranslations('MessageBody');
   const tq = useTranslations('Reasoning');
   const format = useFormatter();
   const now = useNow();
   const runIndex = (id: string | null) => (id ? runs.findIndex((run) => run.runId === id) : -1);
-  const index = runIndex(entry.runId);
+  const entryRunId = entry.runId;
+  const index = runIndex(entryRunId);
   const run = runs[index];
   const sentFromQueue = entry.intent === 'queue' && entry.state === 'sent' && entry.steering;
   const speaker =
@@ -155,7 +166,7 @@ export const EntryCard = memo(function EntryCard({
   const attachments = entry.intent === 'steer' ? record?.directive.attachments : entry.attachments;
   // A page note shows what it carried, with its screenshot; the rest are listed as before.
   const otherAttachments = (attachments ?? []).filter(
-    (item) => item.provenance?.kind !== 'reply' && !isPageNote(item),
+    (item) => !isQuote(item) && !isPageNote(item),
   );
   const noteShots = new Set(
     (attachments ?? []).filter(isPageNote).flatMap((item) => noteScreenshotHash(item) ?? []),
@@ -174,10 +185,19 @@ export const EntryCard = memo(function EntryCard({
           unfinished ? (
             // What to do next sits with the turn's one notice that it did not finish.
             <>
-              <Button variant="secondary" disabled={!canResend} onClick={resend}>
+              {!canResend ? (
+                <span className="text-caption text-muted-foreground">{t('retryWhenIdle')}</span>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="compact"
+                disabled={!canResend}
+                aria-description={canResend ? undefined : t('retryWhenIdle')}
+                onClick={resend}
+              >
                 {t('retryRequest')}
               </Button>
-              <Button variant="ghost" onClick={() => editRequest(entry.text, entry)}>
+              <Button variant="ghost" size="compact" onClick={() => editRequest(entry.text, entry)}>
                 {t('restoreRequest')}
               </Button>
             </>
@@ -189,13 +209,17 @@ export const EntryCard = memo(function EntryCard({
     ) : null;
   if (runOnly)
     return runRow ? (
-      <article data-testid={`entry-${entry.entryId}`} className="chat-turn flex flex-col gap-2">
+      <article data-testid={`entry-${entry.entryId}`} className="chat-turn flex flex-col">
         {runRow}
       </article>
     ) : null;
   return (
-    <article data-testid={`entry-${entry.entryId}`} className="chat-turn flex flex-col gap-2">
-      <div className="flex flex-col items-end gap-1">
+    <article
+      data-testid={`entry-${entry.entryId}`}
+      data-continued={carriedHere || undefined}
+      className="chat-turn flex flex-col"
+    >
+      <div className="flex flex-col items-end">
         {/* The kit's sent message: a plain bubble, then its one meta line. It keeps the kit's
             entrance but not its position animation: the conversation holds every row in place
             itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
@@ -205,15 +229,32 @@ export const EntryCard = memo(function EntryCard({
           layout={false}
           // The line may take the column's width, not only the message's 80%: a reason fits
           // whole at a desktop width. It stays right-aligned and runs out to the left.
-          metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
+          metaProps={{ 'data-chat-part': 'meta', className: 'w-max min-h-7 max-w-[125%]' }}
           time={
-            <time dateTime={entry.createdAt} title={full}>
+            <time dateTime={entry.createdAt} title={full} className="whitespace-nowrap">
               {when}
             </time>
           }
           actions={
-            <>
+            <SizeScope size="compact">
               <CopyTextButton text={entry.text} />
+              {!reply && !entry.meetingHandoff && text.trim() ? (
+                <Tooltip content={tc('discussSelection')}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={tc('discussSelection')}
+                    onClick={() =>
+                      openNewMeeting(projectId, {
+                        title: quoteOpening(text).opening.trim(),
+                        draft: { text, attachments: attachments ?? [] },
+                      })
+                    }
+                  >
+                    <Users />
+                  </Button>
+                </Tooltip>
+              ) : null}
               {request.intent !== 'steer' && request.runId && request.state === 'started' ? (
                 requestRun && TERMINAL_RUN_STATUSES.has(requestRun.status) ? (
                   <MessageBranch
@@ -257,7 +298,7 @@ export const EntryCard = memo(function EntryCard({
                   </PopoverPopup>
                 </Popover>
               ) : null}
-            </>
+            </SizeScope>
           }
           status={
             <EntryStatus
@@ -268,6 +309,16 @@ export const EntryCard = memo(function EntryCard({
               resendDropped={resendDropped}
               canResend={canResend}
               onResend={resend}
+              onViewRun={
+                entryRunId
+                  ? () =>
+                      onPanel('run', {
+                        run: entryRunId,
+                        view: 'run',
+                        ...(entry.executionId ? { execution: entry.executionId } : {}),
+                      })
+                  : undefined
+              }
             />
           }
         >
@@ -288,17 +339,7 @@ export const EntryCard = memo(function EntryCard({
           ) : entry.meetingHandoff ? (
             <DecisionBrief text={entry.text} />
           ) : (
-            <MessageBody
-              text={
-                mode
-                  ? entry.text
-                      .trimStart()
-                      .slice(mode.length + 1)
-                      .trimStart()
-                  : entry.text
-              }
-              copy={false}
-            />
+            <MessageBody text={text} copy={false} />
           )}
           {attachments?.length ? (
             <SentQuotes attachments={attachments} owner={entry.entryId} />
@@ -383,6 +424,7 @@ export const RunCard = memo(function RunCard({
     ),
     onRevise: (work, feedback) => resultRef?.current?.revise(work, feedback),
   });
+  const current = useCurrentWork(ended && run.work ? run : undefined);
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
@@ -427,6 +469,7 @@ export const RunCard = memo(function RunCard({
       {ended && run.work ? (
         <WorkOutcome
           run={run}
+          current={current}
           onRun={(id) => onPanel('run', { run: id, view: 'run' })}
           onChecks={() => onPanel('checks')}
           onRevise={
@@ -438,6 +481,7 @@ export const RunCard = memo(function RunCard({
         <RunResult
           workRound={run.work || revised ? run.round : undefined}
           result={result}
+          checksAbove={!!current.work?.checks?.length}
           sessionId={sessionId}
           runId={run.runId}
           latest={

@@ -1,5 +1,6 @@
 import {
   type AgentStartInput,
+  CiLogsRequest,
   CodeGraphQuery,
   CommandProposalArgs,
   deferredMcpNames,
@@ -95,6 +96,7 @@ export interface ToolGateView extends ModelGateView {
   externalTools: boolean;
   webAccess?: { selected: boolean; sourceFromSearch: boolean };
   recall?: boolean;
+  ciLogs?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
   checkSelection?: NonNullable<
@@ -583,6 +585,19 @@ const agentAllowlist: Gate<ToolGateView> = {
       return RecallRequest.safeParse(args).success
         ? allow
         : refuse('SCHEMA_INVALID', 'invalid recall request');
+    }
+    if (proposal.name === 'ci_logs') {
+      if (
+        !view.ciLogs ||
+        input.meeting ||
+        input.agent.externalAgentId ||
+        !input.agent.allowedWorkTools.includes('ci_logs') ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('check logs are unavailable');
+      return CiLogsRequest.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid check log request');
     }
     if (proposal.name === 'code_graph') {
       if (

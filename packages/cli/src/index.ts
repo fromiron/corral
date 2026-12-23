@@ -10,6 +10,7 @@ import {
   Identifier,
   parseGoalCommand,
   ReasoningLevel,
+  RunStatus,
   UserAnswerFile,
 } from '@corral/contracts';
 import {
@@ -25,10 +26,13 @@ import type { StudioConnection } from '@corral/server';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { runGoal } from './conversation-goal.ts';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
-import { headless } from './headless.ts';
+import { headless, writeProof } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
+import { serveMcp } from './mcp.ts';
+import { RUN_LIST_LIMIT, type RunView, runReader } from './observe.ts';
+import { workDesk } from './outside-work.ts';
 
-const terminal = (p: RunProjection) =>
+const terminal = (p: Pick<RunProjection, 'status'>) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
 const commandId = () => `cmd_${randomUUID()}`;
 
@@ -152,6 +156,7 @@ export interface CliIO {
   write(line: string): void;
   signal: AbortSignal;
   onLine?(listener: (line: string) => void): () => void;
+  lines?(): AsyncIterable<string>;
 }
 
 const usage = [
@@ -159,7 +164,10 @@ const usage = [
   '  corral dev [--demo] [--port <number>] [--workspace <dir>]',
   '  corral config inspect <dir> [--json]',
   '  corral verify <dir> (--list | --check <id> --trust-hash <hash>)',
-  '  corral proof <runId> --db <path> [--json]',
+  '  corral runs [--session <id>] [--status <status>] [--limit <number>] [--json]',
+  '  corral status <run-id> [--wait] [--timeout <seconds>] [--json]',
+  '  corral proof <run-id> [--db <path>] [--json]',
+  '  corral mcp [--workspace <dir>]',
   '  corral eval list <dir> [--json]',
   '  corral run (--input <file> | --text <brief>) [--model-profile <id>] [--effort <level>] [--session <id>] [--watch] [--demo] [--port <number>]',
   '  corral inspect <run-id> | corral inspect --archive <file>',
@@ -172,6 +180,7 @@ const usage = [
 ].join('\n');
 
 const DEFAULT_PORT = 4317;
+const MAX_WAIT_SECONDS = 86_400;
 const GENERIC_FAILURE = 'Command failed. Check the input, workspace, port and local model setup.';
 
 export async function runCli(args: string[], io: CliIO): Promise<number> {
@@ -205,6 +214,10 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         json: { type: 'boolean', default: false },
         out: { type: 'string' },
         'hashline-binary': { type: 'string' },
+        status: { type: 'string' },
+        limit: { type: 'string' },
+        wait: { type: 'boolean', default: false },
+        timeout: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -213,6 +226,14 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       io.write(usage);
       return 0;
     }
+    if (
+      !extra &&
+      (command === 'runs' ||
+        command === 'status' ||
+        command === 'mcp' ||
+        (command === 'proof' && values.db === undefined))
+    )
+      return await observe(command, target, values, resolve(io.cwd, values.workspace ?? '.'), io);
     if (
       ['proof', 'config', 'verify'].includes(command) ||
       (command === 'eval' && target === 'list')
@@ -496,6 +517,78 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       await server.close();
     }
   }
+}
+
+const runLine = (run: RunView) =>
+  [run.runId, run.status, run.needsPerson ? 'needs a person' : '', run.startedAt, run.url]
+    .filter(Boolean)
+    .join('  ');
+
+function wholeNumber(value: string | undefined, name: string, max: number): number | undefined {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  if (!/^\d+$/.test(value) || number < 1 || number > max)
+    throw new CliError(`${name} must be a whole number from 1 to ${max}.`);
+  return number;
+}
+
+async function observe(
+  command: 'runs' | 'status' | 'mcp' | 'proof',
+  target: string | undefined,
+  values: {
+    session?: string;
+    status?: string;
+    limit?: string;
+    wait?: boolean;
+    timeout?: string;
+    json?: boolean;
+  },
+  workspace: string,
+  io: CliIO,
+): Promise<number> {
+  const reader = runReader(workspace);
+  if (command === 'mcp') {
+    if (target || !io.lines) throw new CliError('Register corral mcp as a stdio MCP server.');
+    await serveMcp(io.lines(), io.write, reader, workDesk(workspace, io.cwd));
+    return 0;
+  }
+  if (command === 'runs') {
+    if (target) throw new CliError('Use corral status <run-id> to read one run.');
+    const status = RunStatus.optional().safeParse(values.status);
+    if (!status.success)
+      throw new CliError(`--status must be one of ${RunStatus.options.join(', ')}.`);
+    const runs = await reader.list({
+      sessionId: values.session,
+      status: status.data,
+      limit: wholeNumber(values.limit, '--limit', RUN_LIST_LIMIT),
+    });
+    io.write(values.json ? JSON.stringify(runs) : runs.map(runLine).join('\n') || 'No runs.');
+    return 0;
+  }
+  if (!target) throw new CliError(`Use corral ${command} <run-id>.`);
+  if (command === 'proof') {
+    writeProof(await reader.brief(target), values.json, io);
+    return 0;
+  }
+  const seconds = wholeNumber(values.timeout, '--timeout', MAX_WAIT_SECONDS) ?? 600;
+  let run: Awaited<ReturnType<typeof reader.status>>;
+  try {
+    run = await reader.status(
+      target,
+      values.wait ? { ms: seconds * 1000, signal: io.signal } : undefined,
+    );
+  } catch (error) {
+    if (io.signal.aborted) return 130;
+    throw error;
+  }
+  if (values.json) io.write(JSON.stringify(run));
+  else {
+    io.write(runLine(run));
+    for (const check of run.checks) io.write(`${check.name}: ${check.verdict}`);
+  }
+  if (!values.wait || run.status === 'succeeded') return 0;
+  if (run.needsPerson) return 3;
+  return terminal(run) ? 1 : 4;
 }
 
 async function localConnection(server: import('@corral/server').CorralServer) {

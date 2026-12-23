@@ -121,14 +121,23 @@ const TOOK_TURN = new Set<MeetingAnswerView['status']>([
   'refused',
   'interrupted',
 ]);
-function participantRules(external: boolean) {
+function participantRules(external: boolean, alone: boolean) {
   const access = external
     ? 'Stay in read-only mode. Never edit files or request more privileges.'
     : 'You cannot change project files or execute commands.';
-  return `You are a participant in a group chat with a person and other AI models. Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. ${access} When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself. Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.`;
+  const setting = alone
+    ? 'You are the only participant in a meeting with a person.'
+    : 'You are a participant in a group chat with a person and other AI models.';
+  const others = alone
+    ? ''
+    : ' When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself.';
+  return `${setting} Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. ${access}${others} Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.`;
 }
 const SECRETARY_RULES =
   'You are the meeting secretary, called explicitly by the person to organise the conversation. Do not give opinions of your own. Summarise what was actually discussed, the participants’ views, emerging conclusions, unresolved disagreements and unverified facts. When the person asks for a development plan, turn the supported conclusions into proposed implementation steps, scope and completion criteria. Do not force a software plan onto an everyday conversation or invent a conclusion while the discussion is still open; decision candidates may be empty. Never count silence or a failed answer as agreement. Plans remain proposals for the person to review and adopt before handing them to an implementation session. Answer in the language of the person’s latest message.';
+
+const ONE_VIEW =
+  'This meeting has one participant. One person’s view is not an agreement: never record it as one.';
 
 const err = (error: Extract<MeetingResult, { ok: false }>['error'], message: string) =>
   ({ ok: false, error, message }) as const;
@@ -156,6 +165,9 @@ function cancellable() {
   };
 }
 
+const fileLineReference =
+  /(?<![\p{L}\p{N}_])@(?:"(?:[^"\\]|\\.)+"|(?:(?![,.;:!?()[\]{}*]@)[^\s"])+?):L[1-9]\d*(?:-L[1-9]\d*)?(?![\p{N}A-Za-z_])/gu;
+
 /** Mentions written as `@name`: a display name, alias, participant ID, model calling or the secretary. */
 function mentionsIn(
   text: string,
@@ -170,7 +182,7 @@ function mentionsIn(
       ({ participantId, calling }) => ({ name: calling, participantId }),
     ),
   ].sort((a, b) => b.name.length - a.name.length);
-  const written = text.normalize('NFC');
+  const written = text.normalize('NFC').replace(fileLineReference, ' ');
   for (const match of written.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
     const rest = written.slice(match.index + 1).toLowerCase();
     const participant = names.find(
@@ -192,8 +204,9 @@ function messageMentions(
   selected: string[],
   config: MeetingConfig,
   modelNames?: ModelNames,
+  quotedText = false,
 ): string[] | null {
-  const typed = mentionsIn(text, config, true, modelNames);
+  const typed = quotedText ? [] : mentionsIn(text, config, true, modelNames);
   if (!typed) return null;
   const all = new Set([...selected, ...typed]);
   const known = [...config.participants.map((p) => p.participantId), SECRETARY_ID];
@@ -229,8 +242,8 @@ export function meetingAnswer(
   const prompt = stagePrompt
     ? `Your display name: ${name}\n${model.prompt ?? ''}\n\n${stagePrompt}`
     : participant
-      ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${participantRules(!!external)}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
-      : `${SECRETARY_RULES}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}\n\n${SECRETARY_MINUTES_INSTRUCTIONS}`;
+      ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${participantRules(!!external, config.participants.length === 1)}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
+      : `${SECRETARY_RULES}${config.participants.length === 1 ? ` ${ONE_VIEW}` : ''}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}\n\n${SECRETARY_MINUTES_INSTRUCTIONS}`;
   return {
     options: {
       mode,
@@ -468,7 +481,11 @@ export class MeetingService {
     });
   }
 
-  send(sessionId: string, input: MeetingRoundRequest): Promise<MeetingResult> {
+  send(
+    sessionId: string,
+    input: MeetingRoundRequest,
+    { quotedText = false }: { quotedText?: boolean } = {},
+  ): Promise<MeetingResult> {
     return this.locked(sessionId, async () => {
       const parsed = MeetingRoundRequest.safeParse(input);
       if (!parsed.success) return err('invalid', 'The meeting request is not valid.');
@@ -503,6 +520,8 @@ export class MeetingService {
         if (request.collaboration && (request.blind || request.mentions?.length))
           return err('invalid', 'A collaborative question goes to all participants.');
         const blind = Boolean(request.blind || request.collaboration);
+        if (blind && meeting.config.participants.length < 2)
+          return err('invalid', 'This question needs at least two participants.');
         const mentions = blind
           ? []
           : messageMentions(
@@ -510,6 +529,7 @@ export class MeetingService {
               request.mentions ?? [],
               meeting.config,
               this.deps.modelNames,
+              quotedText,
             );
         if (!mentions)
           return err('invalid', 'Mention meeting participants, or call the secretary on its own.');
@@ -732,6 +752,7 @@ export class MeetingService {
 
   private nextRebuttal(meeting: MeetingState) {
     const last = meeting.rounds.at(-1);
+    if (meeting.config.participants.length < 2) return null;
     if (!last || last.kind === 'secretary' || last.collaboration || !last.participantIds.length)
       return null;
     const rebuttalNo = last.kind === 'rebuttal' ? (last.rebuttalNo ?? 0) + 1 : 1;
@@ -1039,12 +1060,18 @@ export class MeetingService {
         : { strategy: 'mention', reason: spec.replyTo ? 'participant_mention' : 'mention' });
     const message = !spec.blind && spec.kind === 'all' ? spec.message : null;
     const address = message
-      ? readMeetingAddress(message, meeting.config.participants, this.deps.modelNames)
+      ? readMeetingAddress(
+          message.replace(fileLineReference, ' '),
+          meeting.config.participants,
+          this.deps.modelNames,
+        )
       : null;
     if (address) participantIds = participantIds.filter((id) => !address.excluded.includes(id));
     if (address?.participantIds.length) {
       participantIds = address.participantIds;
       selection = { strategy: 'address', reason: 'addressed' };
+    } else if (message && meeting.config.participants.length === 1) {
+      selection = { strategy: 'fallback', reason: 'only_participant' };
     } else if (message && this.deps.selectParticipants) {
       const history: { id: string; order: number; participantId: string | null; text: string }[] =
         [];

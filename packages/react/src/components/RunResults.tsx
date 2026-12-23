@@ -83,6 +83,7 @@ export function RunResults({
     ) ??
     kept ??
     null;
+  const alone = !runNumber && current.length === 1 && chosen === current[0];
 
   return (
     // UX-03: one column until the results have room for a list beside the text, measured on
@@ -92,41 +93,43 @@ export function RunResults({
         className="flex h-full min-h-0 flex-col overflow-auto @3xl:flex-row @3xl:overflow-hidden"
         data-testid="run-results"
       >
-        <nav
-          aria-label={t('label')}
-          className="flex max-h-40 shrink-0 flex-col gap-3 overflow-auto border-b border-border p-3 @3xl:max-h-none @3xl:w-72 @3xl:border-r @3xl:border-b-0"
-        >
-          {runNumber ? (
-            <p className="text-caption text-muted-foreground">
-              {tw('runNumber', { number: runNumber })}
-            </p>
-          ) : null}
-          {current.length === 0 && selectedId === null ? (
-            <p role="status" className="text-caption text-muted-foreground">
-              {t('noCurrentResult')}
-            </p>
-          ) : null}
-          {current.length > 0 ? (
-            <ResultSection heading={headed ? t('final') : null}>
-              {current.map((item) => (
-                <ResultButton
-                  key={item.artifactVersionId}
-                  session={session}
-                  item={item}
-                  chosen={chosen?.artifactVersionId === item.artifactVersionId}
-                  onSelect={onSelect}
-                />
-              ))}
-            </ResultSection>
-          ) : null}
-          {/* The open step result is the chosen row while it is open, under its own group, so
+        {alone ? null : (
+          <nav
+            aria-label={t('label')}
+            className="flex max-h-40 shrink-0 flex-col gap-3 overflow-auto border-b border-border p-3 @3xl:max-h-none @3xl:w-72 @3xl:border-r @3xl:border-b-0"
+          >
+            {runNumber ? (
+              <p className="text-caption text-muted-foreground">
+                {tw('runNumber', { number: runNumber })}
+              </p>
+            ) : null}
+            {current.length === 0 && selectedId === null ? (
+              <p role="status" className="text-caption text-muted-foreground">
+                {t('noCurrentResult')}
+              </p>
+            ) : null}
+            {current.length > 0 ? (
+              <ResultSection heading={headed ? t('final') : null}>
+                {current.map((item) => (
+                  <ResultButton
+                    key={item.artifactVersionId}
+                    session={session}
+                    item={item}
+                    chosen={chosen?.artifactVersionId === item.artifactVersionId}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </ResultSection>
+            ) : null}
+            {/* The open step result is the chosen row while it is open, under its own group, so
               the reader beside the list always has its row on screen. */}
-          {kept && chosen === kept ? (
-            <ResultSection heading={t(results.kind === 'partial' ? 'partial' : 'intermediate')}>
-              <ResultButton session={session} item={kept} chosen onSelect={onSelect} />
-            </ResultSection>
-          ) : null}
-        </nav>
+            {kept && chosen === kept ? (
+              <ResultSection heading={t(results.kind === 'partial' ? 'partial' : 'intermediate')}>
+                <ResultButton session={session} item={kept} chosen onSelect={onSelect} />
+              </ResultSection>
+            ) : null}
+          </nav>
+        )}
         {chosen ? (
           <ResultReader
             key={chosen.artifactVersionId}
@@ -179,7 +182,9 @@ function useExecutionLabel(
   const name = useRunDisplay(session, (s) =>
     executionId ? s.projection?.executions[executionId]?.name : undefined,
   );
-  return [name, number ? t('authorExecution', { number }) : null].filter(Boolean).join(' · ');
+  return [name, number && number > 1 ? t('authorExecution', { number }) : null]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 const useAuthorLabel = (session: RunSessionStore, item: ResultItem) =>
@@ -267,6 +272,13 @@ export function ResultReader({
     chosenFormat && formats.includes(chosenFormat) ? chosenFormat : html ? 'preview' : 'document';
   const label = t('itemName', { name: item.name, version: item.version });
 
+  const states = [
+    author,
+    embedded ? null : t('runState', { status: ts(status) }),
+    item.review ? t('reviewState', { verdict: ta(`verdict.${item.review.verdict}`) }) : null,
+    item.submitted ? null : t('notSubmitted'),
+  ].filter((state) => state !== null && state !== '');
+
   const copy = async () => {
     if (!canLoad || text === undefined) return;
     try {
@@ -339,27 +351,20 @@ export function ResultReader({
             >
               {label}
             </h2>
-            <span className="text-caption text-muted-foreground">
-              {[author, item.contract, t('bytes', { bytes: item.byteLength })]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
+            {states.length ? (
+              <ul
+                aria-label={t('stateLabel')}
+                className="flex flex-wrap items-center gap-x-1.5 text-caption text-muted-foreground"
+              >
+                {states.map((state, index) => (
+                  <li key={state} className="flex gap-1.5">
+                    {index ? <span aria-hidden>·</span> : null}
+                    {state}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
-          <ul aria-label={t('stateLabel')} className="flex flex-wrap gap-2 text-caption">
-            {embedded ? null : (
-              <li className="rounded-sm fill-control px-2 py-0.5">
-                {t('runState', { status: ts(status) })}
-              </li>
-            )}
-            <li className="rounded-sm fill-control px-2 py-0.5">
-              {item.review
-                ? t('reviewState', { verdict: ta(`verdict.${item.review.verdict}`) })
-                : t('noReview')}
-            </li>
-            <li className="rounded-sm fill-control px-2 py-0.5">
-              {item.submitted ? t('submitted') : t('notSubmitted')}
-            </li>
-          </ul>
           <div className="flex flex-wrap items-center gap-2">
             {!item.media ? (
               <>
@@ -370,9 +375,10 @@ export function ResultReader({
                 </TabsList>
                 <Button
                   type="button"
+                  className="ml-auto"
                   disabled={text === undefined}
                   onClick={() => void copy()}
-                  variant="tertiary"
+                  variant="ghost"
                 >
                   {copied ? t('copied') : t('copy')}
                 </Button>
@@ -380,7 +386,7 @@ export function ResultReader({
                   type="button"
                   disabled={text === undefined}
                   onClick={download}
-                  variant="tertiary"
+                  variant="ghost"
                 >
                   {t('download')}
                 </Button>

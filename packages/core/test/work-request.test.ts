@@ -5,6 +5,7 @@ import { Coordinator, type HarnessResolver } from '../src/coordinator.ts';
 import { asideRun } from '../src/session-runs.ts';
 import { InMemoryRunStore } from '../src/store/run-store.ts';
 import { InProcessTransport, waitForProjection } from '../src/transport.ts';
+import { checkFeedback } from '../src/work-completion.ts';
 
 function request(): StartRunRequest {
   return {
@@ -316,4 +317,54 @@ it('blocks request branches until adoption even when the last run already ended'
   );
   await coordinator.controlWork(decide);
   expect(coordinator.branchPreview(point).sourceRunId).toBe(identity.runId);
+});
+
+function revisionOutputs(outputs: string[]) {
+  const outputById = new Map(outputs.map((text, i) => ['report_' + i, text]));
+  const checks = outputs.map((_, i) => ({
+    commandId: 'test_' + i,
+    verificationId: 'report_' + i,
+    runId: 'current',
+    verdict: 'fail' as const,
+    tree: 'a'.repeat(40),
+  }));
+  const feedback = checkFeedback(
+    {
+      currentRunId: 'current',
+      checks: [
+        { ...checks[0]!, runId: 'previous', verificationId: 'previous' },
+        { ...checks[0]!, verdict: 'pass', verificationId: 'passing' },
+        ...checks,
+      ],
+    },
+    (check) => outputById.get(check.verificationId!) ?? 'wrong result',
+  );
+  if (!feedback) return [];
+  return JSON.parse(feedback.split('\n').at(-1)!) as { commandId: string; output: string }[];
+}
+
+it('gives unused space from short and empty check outputs to the longer diagnostic', () => {
+  const short = 'one 🧪 diagnostic';
+  const long = '첫 줄' + '🧪'.repeat(3000) + '\n[output omitted]\n' + '🧪'.repeat(3000) + '끝 줄';
+  const excerpts = revisionOutputs([long, '', short]);
+  expect(excerpts).toHaveLength(2);
+  expect(excerpts[1]).toEqual({ commandId: 'test_2', output: short });
+  const diagnostic = excerpts[0]!.output;
+  expect(diagnostic).toMatch(/^첫 줄🧪+\n\[output omitted\]\n🧪+끝 줄$/u);
+  expect(diagnostic.length + short.length).toBeGreaterThanOrEqual(4094);
+  expect(diagnostic.length + short.length).toBeLessThanOrEqual(4096);
+  expect(revisionOutputs(['', '  '])).toEqual([]);
+});
+
+it('retains the last diagnostic and an omission notice for each of 64 failed checks', () => {
+  const excerpts = revisionOutputs(
+    Array.from({ length: 64 }, (_, i) => '🧪'.repeat(200) + 'failure ' + i),
+  );
+  expect(excerpts).toHaveLength(64);
+  for (const [i, { commandId, output }] of excerpts.entries()) {
+    expect(commandId).toBe('test_' + i);
+    expect(output).toMatch(/\[output omitted\]\n🧪+failure \d+$/u);
+    expect(output.endsWith('failure ' + i)).toBe(true);
+  }
+  expect(excerpts.reduce((sum, entry) => sum + entry.output.length, 0)).toBeLessThanOrEqual(4096);
 });

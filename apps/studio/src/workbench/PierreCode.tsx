@@ -67,6 +67,12 @@ const codeOptions = {
 // The renderer hangs its line "+" past the number column into the code, over the line's first
 // character; it stays inside the gutter, over the hovered line's number.
 const gutterCSS = '[data-utility-button] { margin-right: 0; }';
+const paletteDiffCSS = `:host {
+  --diffs-bg-addition-override: color-mix(in srgb, var(--background) 92%, var(--success));
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--background) 92%, var(--destructive));
+  --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--background) 84%, var(--success));
+  --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--background) 84%, var(--destructive));
+}`;
 
 const viewerClass = 'h-[min(65vh,600px)] min-h-48 overflow-auto rounded-lg fill-group';
 
@@ -310,7 +316,7 @@ function DiffView({
       }}
       options={{
         ...codeOptions,
-        unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}`,
+        unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}\n${theme === NAMED_DIFF_THEMES ? paletteDiffCSS : ''}`,
         overflow: wrap ? 'wrap' : 'scroll',
         theme,
         themeType,

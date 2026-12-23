@@ -357,7 +357,7 @@ const RadioItem = forwardRef<HTMLDivElement, RadioItemProps>(
               >
                 <div
                   className={cn(
-                    'rounded-full bg-foreground',
+                    'rounded-full bg-foreground forced-colors:bg-[Highlight]',
                     compact ? 'w-[7px] h-[7px]' : 'w-[8px] h-[8px]',
                   )}
                 />

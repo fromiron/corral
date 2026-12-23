@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { validTextAttachments } from '../attachments.ts';
 import { canonicalJson } from '../canonical-json.ts';
 import { type AnswerLayout, readAnswerRequest } from '../interactions.ts';
+import type { TransportSignal } from '../transport.ts';
 import { type SessionResend, validResend } from '../usage-limit-resend.ts';
 
 export const DEFAULT_PROJECT_ID = 'default';
@@ -135,6 +136,7 @@ export interface SessionEntry {
   afterSetup?: true;
   resend?: SessionResend;
   pullRequest?: { number: number; headSha: string };
+  sentFrom?: string;
 }
 
 export const SessionEntryStart = WorkOptions;
@@ -274,6 +276,7 @@ export interface NewSessionEntry {
   afterSetup?: true;
   resend?: SessionResend;
   pullRequest?: { number: number; headSha: string };
+  sentFrom?: string;
 }
 
 export interface SessionTitle {
@@ -296,7 +299,11 @@ export interface CorralRepository {
   getSession(sessionId: string): Promise<WorkSession | null>;
   createSession(input: NewSession): Promise<SessionResult>;
   updateSession(sessionId: string, change: SessionChange): Promise<SessionResult>;
-  addSessionEntry(sessionId: string, entry: NewSessionEntry): Promise<SessionResult>;
+  addSessionEntry(
+    sessionId: string,
+    entry: NewSessionEntry,
+    signal?: TransportSignal,
+  ): Promise<SessionResult>;
   /** Only the state, run and detail of an entry change; its text never does. */
   updateSessionEntry(
     sessionId: string,
@@ -461,6 +468,32 @@ export function planSessionUpdate(
   };
 }
 
+const entryIdentity = (value: NewSessionEntry) =>
+  canonicalJson({
+    intent: value.intent,
+    text: value.text.trim(),
+    answerLayout: value.answerLayout ?? null,
+    runId: value.runId ?? null,
+    executionId: value.executionId ?? null,
+    attachments: value.attachments ?? [],
+    images: value.images ?? [],
+    references: value.references ?? [],
+    ...(value.permissionMode ? { permissionMode: value.permissionMode } : {}),
+    ...(value.harness ? { harness: value.harness } : {}),
+    taskScope: value.taskScope ?? null,
+    verificationScope: value.verificationScope ?? null,
+    meetingHandoff: value.meetingHandoff ?? null,
+    start: value.start ?? null,
+    carriedFrom: value.carriedFrom ?? null,
+    afterSetup: value.afterSetup ?? null,
+    resend: value.resend ?? null,
+  });
+
+export function queueSubmissionRevision(sessionId: string, entry: NewSessionEntry): string {
+  const input = entryIdentity({ ...entry, runId: null, executionId: null });
+  return bytesToHex(sha256(utf8ToBytes(canonicalJson([sessionId, entry.commandId, input]))));
+}
+
 /** A new entry at the end; entries are not revision-checked, they only append. */
 export function planSessionEntry(
   current: WorkSession | null,
@@ -578,6 +611,8 @@ export function planSessionEntry(
       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(entry.pullRequest.headSha))
   )
     return { ok: false, error: 'invalid', message: 'a PR wake requires a queued request' };
+  if (entry.sentFrom !== undefined && (!entry.sentFrom || entry.intent !== 'queue'))
+    return { ok: false, error: 'invalid', message: 'outside work requires a queued request' };
   const text = entry.text.trim();
   if (!text || text.length > ENTRY_MAX)
     return { ok: false, error: 'invalid', message: `A request has 1 to ${ENTRY_MAX} characters.` };
@@ -594,27 +629,7 @@ export function planSessionEntry(
   if (entry.commandId) {
     const previous = current.entries.find((value) => value.commandId === entry.commandId);
     if (previous) {
-      const identity = (value: NewSessionEntry) =>
-        canonicalJson({
-          intent: value.intent,
-          text: value.text.trim(),
-          answerLayout: value.answerLayout ?? null,
-          runId: value.runId ?? null,
-          executionId: value.executionId ?? null,
-          attachments: value.attachments ?? [],
-          images: value.images ?? [],
-          references: value.references ?? [],
-          ...(value.permissionMode ? { permissionMode: value.permissionMode } : {}),
-          ...(value.harness ? { harness: value.harness } : {}),
-          taskScope: value.taskScope ?? null,
-          verificationScope: value.verificationScope ?? null,
-          meetingHandoff: value.meetingHandoff ?? null,
-          start: value.start ?? null,
-          carriedFrom: value.carriedFrom ?? null,
-          afterSetup: value.afterSetup ?? null,
-          resend: value.resend ?? null,
-        });
-      return identity(previous) === identity(entry)
+      return entryIdentity(previous) === entryIdentity(entry)
         ? { ok: true, session: current }
         : {
             ok: false,
@@ -684,6 +699,7 @@ export function planSessionEntry(
                 },
               }
             : {}),
+          ...(entry.sentFrom ? { sentFrom: entry.sentFrom } : {}),
           ...(entry.permissionMode ? { permissionMode: entry.permissionMode } : {}),
           ...(entry.harness ? { harness: HarnessBindingRef.parse(entry.harness) } : {}),
           ...(entry.taskScope ? { taskScope: entry.taskScope } : {}),

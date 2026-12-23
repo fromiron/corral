@@ -95,6 +95,7 @@ describe('the wake', () => {
     expect(text).not.toContain('  - job-11');
     expect(text).toContain('  - and 2 more');
     expect(text).toContain('- The branch now conflicts with main.');
+    expect(text).toContain('ci_logs');
   });
 
   it("queues the wake with the latest started request's choices, or nothing without one", () => {

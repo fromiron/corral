@@ -684,7 +684,6 @@ export function changesPresentation(input: {
   provisional: boolean;
   state: 'loading' | 'error' | 'unavailable' | 'ready';
   files: number;
-  lines: number | null;
   uncounted: number;
   /** Added and removed lines; null when any file is not counted. */
   additions?: number | null;
@@ -697,7 +696,6 @@ export function changesPresentation(input: {
   | {
       kind: 'count';
       files: number;
-      lines: number | null;
       additions: number | null;
       deletions: number | null;
       provisional: boolean;
@@ -709,7 +707,6 @@ export function changesPresentation(input: {
   return {
     kind: 'count',
     files: input.files,
-    lines: input.lines,
     additions: input.additions ?? null,
     deletions: input.deletions ?? null,
     provisional: input.provisional,

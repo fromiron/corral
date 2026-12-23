@@ -1,6 +1,34 @@
 /* Copy-in kit values stay in tokens.css; Corral roles live here. */
 @import "./tokens.css";
 
+:root {
+  --fs-display: 1.75rem;
+  --lh-display: 2.125rem;
+  --fs-display-compact: 1.5rem;
+  --lh-display-compact: 1.875rem;
+  --fs-title: 1rem;
+  --lh-title: 1.375rem;
+  --fs-title-compact: 0.9375rem;
+  --lh-title-compact: 1.25rem;
+  --fs-subtitle: 0.875rem;
+  --lh-subtitle: 1.25rem;
+  --fs-subtitle-compact: 0.8125rem;
+  --lh-subtitle-compact: 1.125rem;
+  --fs-body: 0.8125rem;
+  --lh-body: 1.25rem;
+  --fs-body-compact: 0.75rem;
+  --lh-body-compact: 1.125rem;
+  --fs-caption: 0.75rem;
+  --lh-caption: 1rem;
+  --fs-caption-compact: 0.6875rem;
+  --lh-caption-compact: 0.875rem;
+  --fs-micro: 0.6875rem;
+  --lh-micro: 0.875rem;
+  --fs-micro-compact: 0.625rem;
+  --lh-micro-compact: 0.75rem;
+  --fs-field-touch: max(16px, 1rem);
+}
+
 /* Same selectors as the kit's theme blocks, so these roles win when the theme class is set. */
 :root,
 .light:not(.react-flow),
@@ -32,8 +60,8 @@
   --panel-radius: 12px;
   --shape-input-radius: var(--control-radius);
   --shape-panel-radius: var(--panel-radius);
-  --control-height: 36px;
-  --control-height-compact: 28px;
+  --control-height: 2.25rem;
+  --control-height-compact: 1.75rem;
   --chat-content-max-width: 46rem;
   --workspace-topbar-height: 52px;
   --app-scrollbar-thumb: color-mix(in srgb, var(--foreground) 18%, transparent);
@@ -91,10 +119,10 @@
   --text-2xs--line-height: var(--lh-micro);
   --text-ui: var(--fs-body);
   --text-ui--line-height: var(--lh-body);
-  --text-reader: 15px;
-  --text-reader--line-height: 28px;
-  --text-chat: 14px;
-  --text-chat--line-height: 22px;
+  --text-reader: 0.9375rem;
+  --text-reader--line-height: 1.75rem;
+  --text-chat: 0.875rem;
+  --text-chat--line-height: 1.375rem;
   --shadow-sm: var(--shadow-2);
   --shadow-md: var(--shadow-3);
   --shadow-lg: var(--shadow-4);
@@ -175,13 +203,58 @@
 
 @media (forced-colors: active) {
   [data-slot="menu-popup"],
-  [data-slot="model-picker-popup"] {
+  [data-slot="model-picker-popup"],
+  [data-slot="select-popup"],
+  [data-slot="popover-popup"],
+  [data-slot="dialog-popup"],
+  [role="tooltip"] {
     outline: 1px solid CanvasText;
+  }
+
+  [role="tooltip"] {
+    background: Canvas;
+  }
+
+  [data-slot="input-control"],
+  [data-slot="textarea-control"],
+  [data-sidebar="input"] {
+    border: 1px solid FieldText;
+  }
+
+  [data-slot="model-picker-trigger"],
+  [data-slot="select-trigger"] {
+    border: 1px solid ButtonText;
+  }
+
+  [data-slot="input-control"]:has([aria-invalid="true"]),
+  [data-slot="textarea-control"]:has([aria-invalid="true"]),
+  [data-slot="select-trigger"][aria-invalid="true"] {
+    border-style: dashed;
+  }
+
+  [role="tab"][aria-selected="true"],
+  [data-slot="button"]:is([aria-current="page"], [aria-current="true"], [aria-pressed="true"]) {
+    border-block-end: 3px solid Highlight;
+  }
+
+  [data-sidebar][data-active="true"],
+  [role="option"][aria-selected="true"] {
+    border-inline-start: 3px solid Highlight;
+  }
+
+  tr[data-selected="true"],
+  tr:has([aria-current="true"]),
+  [data-slot="model-picker-popup"] [role="option"][data-active="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   [data-slot="input-control"]:has(:focus-visible),
   [data-slot="textarea-control"]:has(:focus-visible),
   [data-slot="select-trigger"]:focus-visible,
+  [data-slot="model-picker-trigger"]:focus-visible,
+  [data-slot="model-picker-popup"] [role="combobox"]:focus-visible,
+  [data-slot="menu-trigger"]:focus-visible,
   [data-slot="button"]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;

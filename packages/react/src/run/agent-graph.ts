@@ -3,7 +3,7 @@ import type { ExecutionView, RunProjection } from '@corral/core';
 import { currentAttempts, type NodeRunSummary, taskRunSummary } from './selectors.ts';
 
 export interface RunAgentGraphNode {
-  reported?: NonNullable<ExecutionView['reportedAgents']>[number];
+  reported?: NonNullable<ExecutionView['reportedAgents']>[number] & { executionId: string };
   id: string;
   label: string;
   executionIds: string[];
@@ -164,7 +164,7 @@ export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGr
       const id = participant(reported.agent);
       nodes.set(id, {
         id,
-        reported,
+        reported: { ...reported, executionId: execution.executionId },
         label: reported.origin,
         lead: false,
         executionIds: [],

@@ -22,13 +22,9 @@ function agentTools(input: AgentStartInput): BrokerTool[] {
         name === 'list_files' || name === 'read_file' || (agent.webSourcesOnly && isWebTool(name)),
     );
   const tools: BrokerTool[] = [];
-  if (
-    input.sessionId &&
-    assignment.kind !== 'advisor' &&
-    !agent.externalAgentId &&
-    agent.allowedWorkTools.includes('recall')
-  )
-    tools.push('recall');
+  if (input.sessionId && assignment.kind !== 'advisor' && !agent.externalAgentId)
+    for (const name of ['recall', 'ci_logs'] as const)
+      if (agent.allowedWorkTools.includes(name)) tools.push(name);
   if (!agent.webSourcesOnly || !input.harness?.allowedTools.includes('load_tools'))
     for (const name of WEB_RESEARCH_TOOLS)
       if (agent.allowedWorkTools.includes(name)) tools.push(name);

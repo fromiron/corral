@@ -93,7 +93,10 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     }
   };
   return (
-    <search aria-label={t('findSetting')} className="relative z-10 mx-6 mt-4 mr-14">
+    <search
+      aria-label={t('findSetting')}
+      className="relative z-10 mx-6 mt-4 mr-14 max-sm:mt-3 max-sm:mr-6"
+    >
       <Input
         onKeyDown={onKeyDown}
         ref={input}

@@ -10,7 +10,6 @@ import {
   MenuSeparator,
   MenuShortcut,
   MenuTrigger,
-  ModelPicker,
   Select,
   Tooltip,
 } from '@corral/react/components';
@@ -75,7 +74,7 @@ export function AttachMenu({
   const materialMessages = useTranslations('Materials');
   return (
     <Menu>
-      <Tooltip content={tc('attachmentActions')}>
+      <Tooltip content={tc('attachmentActions')} side="left">
         <MenuTrigger
           render={
             <Button
@@ -262,6 +261,7 @@ function ExternalAgentModelMenu(props: ComponentProps<typeof AutoModelMenu>) {
 export function RequestTools({
   intent,
   browserMode,
+  simulatedDefault,
   externalAgents,
   choice,
   profiles,
@@ -278,6 +278,7 @@ export function RequestTools({
 }: {
   intent: SessionIntent;
   browserMode: boolean;
+  simulatedDefault: boolean;
   externalAgents: boolean;
   choice: ModelChoice;
   profiles: ProfileInfo[] | null;
@@ -292,42 +293,21 @@ export function RequestTools({
   onPermissionOpen: () => void;
   onOpenGrants?: (from: HTMLElement | null) => void;
 }) {
-  const t = useTranslations('Sessions');
-  const tc = useTranslations('Composer');
   const ModelMenu = externalAgents ? ExternalAgentModelMenu : AutoModelMenu;
   return (
     <>
       {(intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
-        profiles ? (
-          <ModelMenu
-            limitShortcut
-            value={choice}
-            profiles={profiles}
-            showReasoning={intent === 'next' || intent === 'queue'}
-            disabled={busy}
-            open={modelOpen}
-            onOpenChange={onModelOpenChange}
-            onChange={onChoiceChange}
-          />
-        ) : (
-          <ModelPicker
-            models={[]}
-            value=""
-            placeholder={tc('modelPicker.demo')}
-            reasoning={null}
-            disabled={busy}
-            open={modelOpen}
-            onOpenChange={onModelOpenChange}
-            side="top"
-            align="end"
-            labels={{
-              model: t('autoModel'),
-              settings: tc('modelPicker.settings'),
-              trigger: (name) => (name ? t('autoModelNamed', { name }) : t('autoModel')),
-              empty: tc('modelPicker.demoEmpty'),
-            }}
-          />
-        )
+        <ModelMenu
+          limitShortcut
+          value={choice}
+          profiles={profiles ?? []}
+          simulation={simulatedDefault ? (browserMode ? 'demo' : 'server') : null}
+          showReasoning
+          disabled={busy}
+          open={modelOpen}
+          onOpenChange={onModelOpenChange}
+          onChange={onChoiceChange}
+        />
       ) : null}
       {intent === 'next' || intent === 'queue' ? (
         <PermissionChip

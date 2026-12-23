@@ -26,7 +26,7 @@ export function EmptyView({
   className,
   ...props
 }: {
-  title: string;
+  title: ReactNode;
   /** Drawn right after the title, on its line (a term's info icon). */
   titleAction?: ReactNode;
   text?: string | undefined;

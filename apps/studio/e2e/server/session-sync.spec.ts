@@ -1,4 +1,4 @@
-import { newConversation, requestBox } from '../workbench.ts';
+import { newConversation, openQueue, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -185,6 +185,7 @@ test.describe('shared automatic queue', () => {
           'Run this queued item once',
         );
         await expect(tab.getByRole('button', { name: 'Start now', exact: true })).toHaveCount(0);
+        await openQueue(tab);
         const auto = tab.getByRole('switch', {
           name: 'Start the next queued request when the run ends',
           exact: true,

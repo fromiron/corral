@@ -180,6 +180,7 @@ function show(
     replayAt?: number;
     projection?: RunProjection;
     events?: RunEvent[];
+    stateShown?: boolean;
   } = {},
 ) {
   const onSelectExecution = vi.fn();
@@ -199,6 +200,7 @@ function show(
             compact={over.compact ?? false}
             waterfall={over.waterfall ?? false}
             modelObservation={over.modelObservation}
+            stateShown={over.stateShown ?? false}
             replayAt={over.replayAt}
             onSelectExecution={onSelectExecution}
             onSelectCall={onSelectCall}
@@ -215,6 +217,58 @@ function show(
   const step = (id: string) => container.querySelector<HTMLElement>(`[data-trace-step="${id}"]`);
   return { container, step, onSelectExecution, onSelectCall, render };
 }
+
+it('leaves the state and the time of a run’s only step to the head that says them', () => {
+  const alone = projection({
+    status: 'succeeded',
+    startedAt: new Date(START).toISOString(),
+    endedAt: new Date(START + 5000).toISOString(),
+    executionOrder: ['lead'],
+    executions: { lead: execution('lead', 'lead', 'succeeded') },
+  });
+  const own = events.filter((event) => !JSON.stringify(event.payload).includes('helper'));
+  const done = messages.Presence.state.succeeded;
+  const row = (container: HTMLElement) => container.querySelector('[data-step-entry="lead"]');
+
+  const headed = show({ projection: alone, events: own, stateShown: true });
+  expect(headed.container.textContent).not.toContain(done);
+  expect(row(headed.container)?.textContent).not.toContain('5.0');
+  expect(row(headed.container)?.querySelector(`[role="img"][aria-label="${done}"]`)).not.toBeNull();
+
+  const unheaded = show({ projection: alone, events: own });
+  expect(row(unheaded.container)?.textContent).toContain(done);
+  expect(row(unheaded.container)?.textContent).toContain('5.0');
+
+  const several = show({ stateShown: true });
+  expect(row(several.container)?.textContent).toContain(done);
+});
+
+it('labels simulated steps by the recorded run and keeps identical live model names intact', () => {
+  const mock = projection({
+    mode: 'mock',
+    status: 'running',
+    modelProfiles: {
+      'model-a': { profile: 'model-a', provider: null, modelId: null, auth: 'mock' },
+      'model-b': { profile: 'model-b', provider: null, modelId: null, auth: 'mock' },
+    },
+  });
+  const { container, render } = show({ projection: mock });
+  const step = (id: string) => container.querySelector(`[data-step-entry="${id}"]`);
+  expect(step('lead')?.textContent).toContain('Simulation A');
+  expect(step('helper')?.textContent).toContain('Simulation B');
+  expect(step('lead')?.querySelector('[title="model-a"]')).toBeNull();
+  render(
+    projection({
+      mode: 'live',
+      modelProfiles: {
+        'model-a': { profile: 'model-a', provider: 'local', modelId: 'model-a', auth: 'api_key' },
+      },
+    }),
+  );
+  expect(step('lead')?.textContent).toContain('model-a');
+  expect(step('helper')?.textContent).toContain('model-b');
+  expect(step('lead')?.textContent).not.toContain('Simulation');
+});
 
 it('lists each execution under the one that delegated it, a failed one with its recorded reason', () => {
   const { container, step, onSelectExecution } = show({ waterfall: true });

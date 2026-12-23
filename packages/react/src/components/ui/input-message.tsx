@@ -573,16 +573,16 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
       resizeTextarea();
     }, [value, resizeTextarea]);
 
-    // Re-measure on width change: a mount at near-zero width would pin the
-    // height at maxRows. Width-gated so height writes don't loop.
+    // A change in text size can change the padding without moving the outer edges.
+    // Watch the writing width so height writes do not loop.
     useEffect(() => {
       const el = textareaRef.current;
       if (!el || typeof ResizeObserver === 'undefined') return;
-      let lastWidth = el.offsetWidth;
-      const ro = new ResizeObserver(() => {
-        const width = el.offsetWidth;
-        if (width === lastWidth) return;
-        lastWidth = width;
+      let lastWidth: number | undefined;
+      const ro = new ResizeObserver(([entry]) => {
+        if (!entry || entry.contentRect.width === lastWidth) return;
+        lastWidth = entry.contentRect.width;
+        lineHeightCache.current = null;
         resizeTextarea();
       });
       ro.observe(el);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import type {
   CommandError,
@@ -55,6 +56,8 @@ type RuntimeOptions = {
   timers: Scheduler;
   busy(sessionId: string): boolean;
   active(runId: string): boolean;
+  succeeded(runId: string): boolean;
+  openPullRequests(projectId: string): Promise<unknown[] | null>;
   preflight(
     request: CreateRunRequest,
     context: WorkStartContext<AbortSignal>,
@@ -114,6 +117,7 @@ export class ScheduleRuntime {
       ...options,
       validate: (d) => this.validate(d),
       inspect: (s) => this.inspect(s),
+      observe: (s) => this.observe(s),
       start: (s, o, signal, admit) => this.start(s, o, signal, admit),
       previous: (id) => this.previous(id),
       record: (s, o) => {
@@ -211,6 +215,20 @@ export class ScheduleRuntime {
     if (target === 'worktree' && !binding.is_git)
       return problem('folder_unavailable', 'CAPABILITY_DENIED', inherited);
     return { problem: null, target, permission: inherited, identity };
+  }
+
+  private async observe(s: Schedule) {
+    const seen =
+      s.condition === 'pull_requests_changed'
+        ? await this.options.openPullRequests(s.projectId)
+        : await this.options.files.scheduleContent(s.projectId, s.destination);
+    return seen && createHash('sha256').update(JSON.stringify(seen)).digest('hex');
+  }
+
+  workEnded(requestId: string) {
+    this.service.workEnded(
+      (runId) => this.options.coordinator.getRunSnapshot(runId)?.requestId === requestId,
+    );
   }
 
   private started(runId: string): StartOutcome {

@@ -2,12 +2,16 @@ import {
   HarnessApi,
   HttpSseTransport,
   hasSession,
+  MeetingBotsApi,
+  type MeetingBotsClient,
   MeetingHandoffsApi,
   MeetingsApi,
   type MeetingsClient,
   ModelsApi,
   openSession,
   type PathEngineStatus,
+  PetsApi,
+  type PetsClient,
   ProjectAutomationApi,
   probeServer,
   RestCorralRepository,
@@ -17,11 +21,12 @@ import {
   TerminalsApi,
   WorkspacesApi,
 } from '@corral/client';
-import type { Clock } from '@corral/contracts';
+import { type Clock, MeetingBotBook } from '@corral/contracts';
 import {
   type CorralRepository,
   createKeyValueCorralRepository,
   type KeyValueStore,
+  MeetingBots,
   MeetingDecisionsService,
   MeetingService,
   type RunArchive,
@@ -62,7 +67,8 @@ export interface StudioServices {
     'scanCliSessions' | 'importCliSession' | 'importedHistory'
   >;
   providerHandoff?: HttpSseTransport['providerHandoff'];
-  transport: RuntimeTransport & Partial<Pick<HttpSseTransport, 'reviewHistory' | 'reviewOnce'>>;
+  transport: RuntimeTransport &
+    Partial<Pick<HttpSseTransport, 'reviewHistory' | 'reviewOnce' | 'commandRecovery'>>;
   readHistory: (runId: string) => Promise<RunArchive>;
   runFor: (runId: string) => RunSessionStore;
   sessionFor: (sessionId: string) => RunSessionStore;
@@ -98,6 +104,8 @@ export interface StudioServices {
   /** meeting rounds; the in-browser runtime runs the same service locally. */
   meetings: MeetingsClient;
   meetingHandoffs?: MeetingHandoffsApi;
+  meetingBots?: MeetingBotsClient;
+  pets?: PetsClient;
   /** User PTYs exist only on the authenticated host, never in the browser demo. */
   terminals?: TerminalsApi | null;
   /**
@@ -132,6 +140,28 @@ function browserStore(memoryOnly = false): { store: KeyValueStore; persistent: b
       setItem: (key, value) => void memory.set(key, value),
       removeItem: (key) => void memory.delete(key),
     },
+  };
+}
+
+const MEETING_BOTS_KEY = 'corral:meeting-bots:v1';
+
+function browserMeetingBots(store: KeyValueStore): MeetingBotsClient {
+  const books = new MeetingBots(
+    {
+      read: () => {
+        const saved = store.getItem(MEETING_BOTS_KEY);
+        return saved ? MeetingBotBook.parse(JSON.parse(saved)) : { bots: [], teams: [] };
+      },
+      write: (book) => store.setItem(MEETING_BOTS_KEY, JSON.stringify(book)),
+    },
+    systemClock,
+  );
+  return {
+    list: async () => books.list(),
+    saveBot: async (id, request) => books.saveBot(id, request),
+    removeBot: async (id, request) => books.removeBot(id, request),
+    saveTeam: async (id, request) => books.saveTeam(id, request),
+    removeTeam: async (id, request) => books.removeTeam(id, request),
   };
 }
 
@@ -219,6 +249,8 @@ export async function createStudioServices(): Promise<StudioServices> {
       automation: new ProjectAutomationApi(http),
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
+      meetingBots: new MeetingBotsApi(http),
+      pets: new PetsApi(http),
       terminals: new TerminalsApi(http),
       browser: window.corralDesktop?.browser ?? null,
     };
@@ -285,6 +317,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       adopt: (id, request) => meetingDecisions.adopt(id, request),
       withdraw: (id, request) => meetingDecisions.withdraw(id, request),
     },
+    meetingBots: browserMeetingBots(store),
   };
 }
 

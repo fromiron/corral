@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { runResults } from '../../../../packages/react/src/run/results.ts';
-import { openTextSearch } from '../workbench.ts';
+import { newConversation, openTextSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 async function api(page: Page, path: string, body?: unknown, method = body ? 'POST' : 'GET') {
@@ -44,8 +44,26 @@ for (const locale of ['en', 'ko'] as const) {
       corral,
     }) => {
       await corral.open('/');
-      await page.getByRole('button', { name: m.Workspace.newConversation, exact: true }).click();
-      const input = page.getByRole('combobox', { name: m.Sessions.requestLabel, exact: true });
+      const simulation = m.Composer.modelPicker.demo;
+      await expect(
+        page.getByRole('heading', { name: m.Desktop.homeTitle, level: 3 }),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('project-request').getByText(simulation, { exact: true }),
+      ).toBeVisible();
+      await newConversation(page);
+      const picker = page.getByRole('button', {
+        name: m.Sessions.autoModelNamed.replace('{name}', simulation),
+        exact: true,
+      });
+      await picker.click();
+      await expect(page.getByText(m.Composer.modelPicker.simulationEmpty)).toBeVisible();
+      await expect(page.getByText(m.Composer.modelPicker.missing)).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeFocused();
+      await page.reload();
+      await expect(picker).toBeVisible();
+      const input = page.getByRole('textbox', { name: m.Sessions.requestLabel, exact: true });
       await expect(input).toBeVisible();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       const first = locale === 'ko' ? '배송 조건 확인' : 'Review shipping';
@@ -198,7 +216,7 @@ for (const locale of ['en', 'ko'] as const) {
         await page.goto(`${corral.server.url}/sessions/${session.sessionId}`);
         for (let i = 1; i <= 2; i++) {
           await page
-            .getByRole('combobox', { name: locale === 'en' ? 'Request' : '요청', exact: true })
+            .getByRole('textbox', { name: locale === 'en' ? 'Request' : '요청', exact: true })
             .fill(`Start request ${i}`);
           await page
             .getByRole('button', { name: locale === 'en' ? 'Send' : '보내기', exact: true })

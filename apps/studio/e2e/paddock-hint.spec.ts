@@ -59,7 +59,6 @@ async function explainsAfter(page: Page, title: Locator) {
 
 async function openConversation(page: Page) {
   await page.goto('/?delay=50');
-  await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeEnabled();
   await newConversation(page);
 }
 

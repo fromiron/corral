@@ -1,7 +1,6 @@
 import type { RunSummary } from '@corral/core';
 import type { Presence } from '@corral/react';
 import {
-  ActivityBar,
   type ActivityBarLine,
   type ActivityBarRole,
   type ActivityTarget,
@@ -9,9 +8,9 @@ import {
   MetaDot,
   Tooltip,
 } from '@corral/react/components';
-import { ListChecks, Square } from '@corral/react/icons';
+import { ListChecks } from '@corral/react/icons';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { useSessionMissing } from '../../sessionConnection.ts';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import { useChatRunLabelRef } from '../shownRunView.ts';
@@ -27,7 +26,7 @@ import {
   unansweredAttention,
 } from '../widgets/ChatWidgets.tsx';
 import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
-import type { ComposerStop } from './composer/ComposerCard.tsx';
+import { ComposerQueue, type SessionQueue } from './ComposerQueue.tsx';
 import type { PanelResponse } from './PendingTray.tsx';
 import { revealPendingTray, useRespondInConversation, useTrayStore } from './pendingTrayState.ts';
 import { useLineHold } from './settle.ts';
@@ -56,7 +55,7 @@ export function ComposerActivity({
   line: composerLine = null,
   unsent = false,
   response,
-  stop,
+  queue,
 }: {
   sessionId: string;
   /** The session's run still going, or null. */
@@ -73,9 +72,10 @@ export function ComposerActivity({
   line?: ActivityBarLine | null;
   unsent?: boolean;
   response?: PanelResponse | null;
-  stop?: ComposerStop | null;
+  queue?: SessionQueue | undefined;
 }) {
   const t = useTranslations('Activity');
+  const format = useFormatter();
   const session = useTranslations('Sessions');
   const events = useTranslations('Events');
   const harness = useTranslations('Harness');
@@ -87,7 +87,7 @@ export function ComposerActivity({
   const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [openedRun, setOpenedRun] = useState<string | null>(null);
-  const current = ownActive?.runId ?? sessionId;
+  const current = queue ? sessionId : (ownActive?.runId ?? sessionId);
   const open = response
     ? response.details && response.runId === ownActive?.runId
     : openedRun === current;
@@ -110,7 +110,6 @@ export function ComposerActivity({
   const showTray = () => (respond ? respond() : revealPendingTray(tray, sessionId));
 
   const planStatus = model?.live && model.plan.status.state === 'ready' ? model.plan.status : null;
-  // A part says something or is left out: no empty plan, no change summary of nothing.
   const counted =
     planStatus && 'completed' in planStatus && planStatus.total > 0 ? planStatus : null;
   const plan = planStatus && 'plan' in planStatus ? planStatus.plan : null;
@@ -121,10 +120,7 @@ export function ComposerActivity({
       : null;
   // Left out of the parts, not only the chip, so no dot stays behind for it.
   const changes = Boolean(
-    !changesTabShown &&
-      model?.runId &&
-      model.chips.includes('changes') &&
-      (model.changesLabel === 'error' || model.changeFiles !== 0),
+    model?.live && model.runId && !changesTabShown && model.chips.includes('changes'),
   );
   const parts =
     counted || changes ? (
@@ -202,6 +198,16 @@ export function ComposerActivity({
   });
 
   const closed = ((): ActivityBarLine | null => {
+    if (activity.quietSince !== null && ownActive && onViewRun && !notice)
+      return {
+        glyph: 'running',
+        tone: 'neutral',
+        text: t('lastUpdate', {
+          time: format.dateTime(activity.quietSince, { timeStyle: 'short' }),
+        }),
+        action: { label: t('viewRecord'), onClick: () => onViewRun(ownActive.runId) },
+        parts,
+      };
     switch (line.kind) {
       case 'none':
         return null;
@@ -268,10 +274,10 @@ export function ComposerActivity({
           model.failedExecutionId &&
           projection?.executions[model.failedExecutionId]?.status === 'active';
         const attention = !priorToolFailure && unansweredAttention(model);
-        if (!run.live && run.presence.kind === 'succeeded' && !attention && !changes) return null;
+        if (!run.live && run.presence.kind === 'succeeded' && !attention) return null;
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
         return {
-          glyph: run.presence.glyph,
+          glyph: state || attention || run.presence.tone !== 'active' ? run.presence.glyph : null,
           tone: run.presence.tone,
           ...(state ? { state } : {}),
           ...(attention && model ? { text: actionLabel(model, tw), warning: true } : {}),
@@ -280,6 +286,7 @@ export function ComposerActivity({
             ? {
                 action: {
                   label: tw(model.failedExecutionId ? 'actionOpenFailure' : 'actionOpenRun'),
+                  compactLabel: t('checkRun'),
                   // The exact run's own place: its failed steps, else its record.
                   render: (
                     <RunLink model={model} executionId={model.failedExecutionId ?? undefined} />
@@ -357,8 +364,14 @@ export function ComposerActivity({
     responseLine ??
     composerLine ??
     said ??
-    (stop ? { glyph: 'running' as const, tone: 'neutral' as const, text: t('bar') } : null);
-  const visible = !!(notice || shownLine || model?.live);
+    (ownActive
+      ? {
+          glyph: 'running' as const,
+          tone: 'neutral' as const,
+          ...(queue ? {} : { text: t('bar') }),
+        }
+      : null);
+  const visible = !!(notice || shownLine || model?.live || queue);
   const matched = !response || response.runId === ownActive?.runId;
   const barLine: ActivityBarLine | null =
     notice && matched
@@ -385,7 +398,8 @@ export function ComposerActivity({
         visible ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5' : undefined
       }
     >
-      <ActivityBar
+      <ComposerQueue
+        queue={queue}
         line={barLine}
         keepLine={!centeredEmpty && !unsent && !!barLine}
         leading={
@@ -412,7 +426,7 @@ export function ComposerActivity({
           visible ? (
             <>
               {response?.navigation}
-              {stop && response && matched && projection ? (
+              {ownActive && response && matched && projection ? (
                 <Tooltip content={t('details')}>
                   <Button
                     variant="ghost"
@@ -430,20 +444,6 @@ export function ComposerActivity({
                 <Button variant="ghost" size="compact" disabled={sending} onClick={onResume}>
                   {t('resume')}
                 </Button>
-              ) : null}
-              {stop && matched ? (
-                <Tooltip content={stop.label}>
-                  <Button
-                    variant="ghost"
-                    size="icon-compact"
-                    data-testid="composer-stop"
-                    aria-label={stop.label}
-                    disabled={stop.disabled}
-                    onClick={stop.onStop}
-                  >
-                    <Square className="size-3 fill-current" />
-                  </Button>
-                </Tooltip>
               ) : null}
               {model?.live && model.runId && shownId === model.runId ? (
                 <OverviewAccess compact={!!response} />

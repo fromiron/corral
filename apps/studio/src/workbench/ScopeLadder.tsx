@@ -46,11 +46,9 @@ export function ScopeLadder({
               key={step}
               {...(here ? settingsRowTarget(navigation.item, `default:${step}`) : {})}
               aria-current={here ? 'step' : undefined}
-              className="grid grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[1rem_minmax(0,1fr)_auto]"
+              className="grid grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3 text-body sm:grid-cols-[1rem_minmax(0,1fr)_auto]"
             >
-              <span className="self-start text-caption text-muted-foreground tabular-nums">
-                {index + 1}
-              </span>
+              <span className="text-muted-foreground tabular-nums">{index + 1}</span>
               <div className="flex min-w-0 flex-col gap-0.5">
                 <h4 style={here ? { fontVariationSettings: fontWeights.semibold } : undefined}>
                   {target ? (

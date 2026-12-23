@@ -129,6 +129,7 @@ import {
   RestoreCheckpoint,
   type ReviewPrOrigin,
   RunCommandArgs,
+  type ScheduleDraft,
   type Scheduler,
   type SharedRegistrationPreview,
   type TaskCandidates,
@@ -4287,14 +4288,35 @@ export class WorkspaceService implements FileTools {
 
   /** A command's tree: a Git snapshot of a working copy, or a fingerprint that writes nothing. */
   private async commandTree(root: string, gitSnapshot: boolean): Promise<string> {
-    return gitSnapshot ? this.snapshotTree(root) : this.folderFingerprint(root);
+    return gitSnapshot ? this.snapshotTree(root) : (await this.folderFingerprint(root)).hash;
+  }
+
+  async scheduleContent(
+    projectId: string,
+    destination: ScheduleDraft['destination'],
+  ): Promise<string | null> {
+    const copy =
+      destination.kind === 'existing' ? this.availableWorktree(destination.sessionId) : null;
+    const binding = this.binding(projectId);
+    const root = copy?.worktree_path ?? binding?.root_path;
+    if (!root) return null;
+    if (destination.kind === 'new' && destination.target === 'worktree')
+      return gitText(root, ['rev-parse', '--verify', 'HEAD^{tree}']);
+    if (!copy && !binding?.is_git) {
+      const { hash, complete } = await this.folderFingerprint(root);
+      return complete ? hash : null;
+    }
+    return this.snapshotTree(root, undefined, {
+      env: await checkGitEnvironment(root),
+      excluded: ['.corral-state'],
+    });
   }
 
   /**
    * Identity of a linked folder's plain files. Symlinks, `.git` and `.corral` are skipped, so the
    * hash is not a checkpoint and does not follow a link out of the folder.
    */
-  private async folderFingerprint(root: string): Promise<string> {
+  private async folderFingerprint(root: string): Promise<{ hash: string; complete: boolean }> {
     const pending = [''];
     const parts: string[] = [];
     let visited = 0;
@@ -4338,7 +4360,10 @@ export class WorkspaceService implements FileTools {
       }
     }
     parts.sort();
-    return sha256(Buffer.from(`${truncated ? 'truncated' : 'complete'}\n${parts.join('\n')}`));
+    return {
+      hash: sha256(Buffer.from(`${truncated ? 'truncated' : 'complete'}\n${parts.join('\n')}`)),
+      complete: !truncated && !pending.length,
+    };
   }
 
   private async draftGitEnvironment(path: string, original?: string) {
@@ -5399,12 +5424,7 @@ export class WorkspaceService implements FileTools {
     return left;
   }
 
-  async fileVersions(
-    sessionId: string,
-    from: string,
-    to: string,
-    path: string,
-  ): Promise<FileVersions> {
+  private comparisonStores(sessionId: string): string[] {
     const row = this.worktree(sessionId);
     const folder =
       !row && this.sessionFiles(sessionId).mode === 'direct'
@@ -5417,6 +5437,25 @@ export class WorkspaceService implements FileTools {
     ];
     if (!stores.length)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
+    return stores;
+  }
+
+  async filePatch(sessionId: string, from: string, to: string, path: string) {
+    const rel = safeRelative(path);
+    for (const store of this.comparisonStores(sessionId)) {
+      const found = await comparisonPatch(store, from, to, rel, false).catch(() => null);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async fileVersions(
+    sessionId: string,
+    from: string,
+    to: string,
+    path: string,
+  ): Promise<FileVersions> {
+    const stores = this.comparisonStores(sessionId);
     const rel = safeRelative(path);
     // One git process per side, both at once (diff display p95 ≤ 500 ms).
     const side = async (tree: string): Promise<FileSide> => {
@@ -11394,6 +11433,13 @@ export class WorkspaceService implements FileTools {
           if (!whole) {
             reads.delete(args.path);
             this.readRanges.get(reads)?.set(args.path, { hash: String(applied.sha256), spans: [] });
+            return {
+              ...applied,
+              piResult: {
+                content: edited.result.content,
+                details: { ...edited.result.details, diff: '', patch: '' },
+              },
+            };
           }
           return { ...applied, piResult: edited.result };
         });

@@ -27,6 +27,7 @@ export interface RunPreparation {
   aside?: true;
   evaluation?: true;
   webSearch?: boolean;
+  ciLogs?: boolean;
 }
 
 export const SESSION_ADVISOR_NAME = 'Advisor';
@@ -67,6 +68,7 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
       if (workspace.mode === 'copy') allowedWorkTools.push('preview_app', 'preview_action');
     }
   }
+  if (context.ciLogs && !external && !context.aside) allowedWorkTools.push('ci_logs');
   if (request.imageProfile && !external && canEdit) allowedWorkTools.push('generate_image');
   const web = !external && mode === 'live' && context.webSearch;
   if (web) allowedWorkTools.push(...WEB_RESEARCH_TOOLS);

@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { openLibrary, openProject, openSessionSearch } from '../workbench.ts';
+import { newConversation, openLibrary, openProject, openSessionSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Measure rendered affordances, including alpha-composited borders and kit focus rings.
@@ -109,15 +109,10 @@ test.describe('model identification', () => {
         });
       });
       await corral.open('/projects/default');
-      await page
-        .getByRole('button', {
-          name: locale === 'en' ? 'New conversation' : '새 대화',
-          exact: true,
-        })
-        .click();
+      await newConversation(page);
       await expect(page).toHaveURL(/\/sessions\/session_/);
       // Ultra and the request options are gone; the model chip carries the choice.
-      const box = page.getByRole('combobox', {
+      const box = page.getByRole('textbox', {
         name: locale === 'en' ? 'Request' : '요청',
         exact: true,
       });
@@ -266,6 +261,47 @@ test('list filtering is named separately from private text search', async ({ pag
   await page.keyboard.press('Escape');
 });
 
+test('keyboard users can skip to the project or conversation without changing the address', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  const main = page.getByRole('main');
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  await expect(main).toHaveCount(1);
+  await expect(
+    main.getByRole('heading', { name: 'What should we work on?', level: 3 }),
+  ).toBeVisible();
+  const goToMain = async () => {
+    const address = page.url();
+    await expect(skip).toHaveCount(1);
+    for (let step = 0; step < 60; step++) {
+      if (await skip.evaluate((link) => document.activeElement === link)) break;
+      await page.keyboard.press(
+        (await page.evaluate(() => document.activeElement === document.body)) ? 'Tab' : 'Shift+Tab',
+      );
+    }
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeInViewport();
+    await page.keyboard.press('Enter');
+    await expect(main).toBeFocused();
+    expect(page.url()).toBe(address);
+    await page.keyboard.press('Tab');
+    await expect(main.locator(':focus')).toHaveCount(1);
+  };
+  await goToMain();
+  await newConversation(page);
+  const input = main.getByRole('textbox', { name: 'Request', exact: true });
+  await expect(input).toBeFocused();
+  await expect(main).toHaveCount(1);
+  await goToMain();
+  await input.fill('Line one');
+  await input.press('Shift+Enter');
+  await expect(input).toHaveValue('Line one\n');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
 test('browsing skills preserves the first request draft', async ({ page, corral }) => {
   await corral.open('/projects/default');
   const field = page.getByRole('textbox', { name: 'First request', exact: true });
@@ -283,9 +319,7 @@ for (const locale of ['en', 'ko'] as const) {
   }) => {
     await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
     await corral.open('/projects/default');
-    await page
-      .getByRole('button', { name: locale === 'ko' ? '새 대화' : 'New conversation', exact: true })
-      .click();
+    await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const bar = page.getByRole('banner');
     const mark = bar.getByTestId('sidebar-connection');
@@ -293,8 +327,16 @@ for (const locale of ['en', 'ko'] as const) {
       name: locale === 'ko' ? '명령과 전체 탐색' : 'Commands and global search',
       exact: true,
     });
-    for (const width of [390, 320]) {
+    for (const [width, font] of [
+      [390, 100],
+      [320, 100],
+      [320, 200],
+      [390, 200],
+    ] as const) {
       await page.setViewportSize({ width, height: 844 });
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = `${size}%`;
+      }, font);
       await expect(mark).toHaveText(locale === 'ko' ? '시뮬레이션' : 'Simulated');
       await expect(mark).toBeInViewport({ ratio: 1 });
       await expect(search).toBeInViewport({ ratio: 1 });
@@ -306,10 +348,16 @@ for (const locale of ['en', 'ko'] as const) {
               ?.getBoundingClientRect();
             const search = header.querySelector('.app-topbar-search')?.getBoundingClientRect();
             const trigger = header.querySelector('.app-sidebar-trigger')?.getBoundingClientRect();
+            const current = header.querySelector('[data-crumb="current"] [data-crumb-label]');
+            const path = header.querySelector('nav')?.getBoundingClientRect();
             return (
               mark &&
               search &&
               trigger &&
+              current &&
+              current.clientWidth >= Number.parseFloat(getComputedStyle(current).fontSize) &&
+              path &&
+              (path.right <= mark.left || path.top >= mark.bottom) &&
               mark.right <= search.left &&
               mark.top >= trigger.top &&
               mark.bottom <= trigger.bottom &&

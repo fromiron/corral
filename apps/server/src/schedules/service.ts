@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   ErrorCode,
   ResolvedPermissionMode,
@@ -17,6 +18,7 @@ type BlockReason = Extract<
   | 'session_missing'
   | 'session_unavailable'
   | 'folder_unavailable'
+  | 'condition_unreadable'
   | 'content_review_required'
   | 'setup_failed'
   | 'model_unavailable'
@@ -42,6 +44,8 @@ export interface ScheduleDependencies {
   inspect(schedule: Schedule): ScheduleInspection;
   busy(sessionId: string): boolean;
   active(runId: string): boolean;
+  succeeded(runId: string): boolean;
+  observe(schedule: Schedule): Promise<string | null>;
   previous(commandId: string): StartOutcome | null;
   start(
     schedule: Schedule,
@@ -75,6 +79,14 @@ export class ScheduleRefusal extends Error {
   }
 }
 
+const sameWork = (a: Schedule, b: Schedule) =>
+  isDeepStrictEqual(
+    [a.condition, a.destination, a.request],
+    [b.condition, b.destination, b.request],
+  );
+const runsInFolder = (s: Schedule) =>
+  s.destination.kind === 'existing' || s.destination.target === 'direct';
+
 export class ScheduleService {
   private readonly running = new Map<
     string,
@@ -82,6 +94,7 @@ export class ScheduleService {
   >();
   private cancelTimer?: () => void;
   private armed = false;
+  private readonly settling = new Set<Promise<void>>();
 
   private readonly store: ScheduleStore;
   private readonly deps: ScheduleDependencies;
@@ -202,11 +215,37 @@ export class ScheduleService {
     return true;
   }
 
+  private seen(s: Schedule) {
+    const last = this.store.lastStarted(s.id);
+    if (!last?.basis || !last.runId || !this.deps.succeeded(last.runId)) return null;
+    return sameWork(this.store.snapshot(last.id), s) ? last.basis : null;
+  }
+
+  private observe(s: Schedule) {
+    return this.deps.observe(s).catch(() => null);
+  }
+
+  workEnded(startedBy: (runId: string) => boolean) {
+    for (const s of this.list()) {
+      if (s.condition !== 'files_changed' || !runsInFolder(s)) continue;
+      const last = this.store.lastStarted(s.id);
+      if (!last?.runId || !startedBy(last.runId)) continue;
+      const settled = this.observe(this.store.snapshot(last.id))
+        .then((basis) => {
+          if (basis) this.store.setBasis(last.id, basis);
+        })
+        .catch(() => {})
+        .finally(() => this.settling.delete(settled));
+      this.settling.add(settled);
+    }
+  }
+
   private finishStarted(
     s: Schedule,
     o: ScheduledOccurrence,
     run: StartOutcome,
     target: ScheduleTarget | null,
+    basis: string | null = null,
   ) {
     if (!target) throw new Error('Missing admitted schedule target');
     const result: ScheduledOccurrence = {
@@ -219,6 +258,7 @@ export class ScheduleService {
       permissionMode: run.permission.mode,
       permissionModeSource: run.permission.source,
       target,
+      basis,
     };
     this.store.atomic(() => {
       if (this.store.finish(result)) this.deps.record(s, result);
@@ -234,6 +274,7 @@ export class ScheduleService {
 
   private async fire(s: Schedule, o: ScheduledOccurrence, signal: AbortSignal) {
     let inspection: ScheduleInspection = { target: null, permission: null, problem: null };
+    let basis: string | null = null;
     const admit = () => {
       this.current(s, o);
       if (signal.aborted) throw new ScheduleRefusal('host_interrupted', 'failed_to_start');
@@ -242,16 +283,21 @@ export class ScheduleService {
         throw new ScheduleRefusal(inspection.problem, 'blocked', inspection.errorCode);
       const sessionId = s.destination.kind === 'existing' ? s.destination.sessionId : null;
       const other = this.store.pendingConflict(o, sessionId);
-      const previous = this.store.lastStarted(s.id);
+      const previous = this.store.lastStarted(s.id)?.runId;
       if (other?.scheduleId === s.id || (previous && this.deps.active(previous)))
         throw new ScheduleRefusal('previous_running', 'skipped');
       if (other || (sessionId && this.deps.busy(sessionId)))
         throw new ScheduleRefusal('conversation_busy', 'skipped');
     };
     const record = (run: StartOutcome) =>
-      this.finishStarted(s, o, run, run.target ?? inspection.target);
+      this.finishStarted(s, o, run, run.target ?? inspection.target, basis);
     try {
       admit();
+      if (s.condition !== 'always') {
+        basis = await this.observe(s);
+        if (!o.manual && !basis) throw new ScheduleRefusal('condition_unreadable', 'blocked');
+        if (!o.manual && basis === this.seen(s)) throw new ScheduleRefusal('unchanged', 'skipped');
+      }
       const run = await this.deps.start(s, o, signal, admit);
       record(run);
     } catch (error) {
@@ -366,6 +412,6 @@ export class ScheduleService {
     this.armed = false;
     this.arm();
     for (const p of this.running.values()) p.controller.abort();
-    await Promise.allSettled([...this.running.values()].map((p) => p.work));
+    await Promise.allSettled([...[...this.running.values()].map((p) => p.work), ...this.settling]);
   }
 }

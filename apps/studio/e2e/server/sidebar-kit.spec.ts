@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { newConversation } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -166,7 +167,7 @@ test('global destinations stay available with the list hidden and Chats restores
     .getByTestId('app-sidebar')
     .getByRole('link', { name: 'New conversation', exact: true })
     .click();
-  const request = page.getByRole('combobox', { name: 'Request', exact: true });
+  const request = page.getByRole('textbox', { name: 'Request', exact: true });
   await request.fill('미완성 초안');
   const path = new URL(page.url()).pathname;
   await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
@@ -239,7 +240,7 @@ test('navigates across projects without downloading other conversations and thei
     (url) =>
       url.pathname === '/sessions/session_remote_1' && url.searchParams.get('compose') === 'true',
   );
-  const request = page.getByRole('combobox', { name: 'Request', exact: true });
+  const request = page.getByRole('textbox', { name: 'Request', exact: true });
   await expect(request).toBeVisible();
   await request.fill('Draft for Team 1');
   await sidebar.getByText('Project note 10', { exact: true }).click();
@@ -369,7 +370,7 @@ test('focused pages keep only the rail, preserve desktop preferences and return 
   const rail = page.getByRole('separator', { name: 'Sidebar width' });
   await rail.press('ArrowRight');
   await expect.poll(() => savedSidebar(page)).toEqual({ open: true, width: 236 });
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const session = new URL(page.url()).pathname;
   const inbox = nav.getByRole('link', { name: 'Needs you', exact: true });

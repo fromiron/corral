@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "trust": {
+          "type": "string",
+          "const": "untrusted_reference"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "headSha": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "failedChecks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "jobId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,19}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "workflow",
+              "jobId",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "trust",
+        "number",
+        "headSha",
+        "failedChecks"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "trust": {
+          "type": "string",
+          "const": "untrusted_reference"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "headSha": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "jobId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "errorLines": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "trust",
+        "number",
+        "headSha",
+        "jobId",
+        "step",
+        "truncated",
+        "errorLines",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "unavailable": {
+          "type": "string",
+          "enum": [
+            "no_log",
+            "not_ready"
+          ]
+        },
+        "trust": {
+          "type": "string",
+          "const": "untrusted_reference"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "headSha": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        }
+      },
+      "required": [
+        "jobId",
+        "unavailable",
+        "trust",
+        "number",
+        "headSha"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$id": "urn:corral:ci-logs-result:1",
+  "title": "CiLogsResult"
+}

@@ -13,7 +13,11 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { PREFERENCES_KEY, parsePreferences, preferences } from '../../workbench/preferences.ts';
-import { SettingsLeavePrompt, SettingsLifecycle } from '../../workbench/SettingsLifecycle.tsx';
+import {
+  SettingsLeavePrompt,
+  SettingsLifecycle,
+  SettingsOverlay,
+} from '../../workbench/SettingsLifecycle.tsx';
 import {
   applyAppearance,
   chooseAppearance,
@@ -192,8 +196,12 @@ async function show() {
     });
     return (
       <SettingsLifecycle>
-        {open ? <SettingsPage section="general" /> : null}
-        <SettingsLeavePrompt />
+        {open ? (
+          <SettingsOverlay value>
+            <SettingsPage section="general" />
+            <SettingsLeavePrompt />
+          </SettingsOverlay>
+        ) : null}
       </SettingsLifecycle>
     );
   }

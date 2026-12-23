@@ -274,6 +274,10 @@ test('the waiting question stays beside the draft while scrolling through an ear
   await requestBox(page).fill('Summarise what the review read.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+  await expect(requestBox(page)).toHaveValue('');
+  await expect(requestBox(page)).toHaveAccessibleDescription(
+    'Send to: new run in this conversation · new request',
+  );
   corral.fake?.setResponses([
     loadTools('ask_user'),
     fauxAssistantMessage(

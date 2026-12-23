@@ -2,6 +2,7 @@ import { Button, chipClass, cn, focusRing, fontWeights, Tooltip } from '@corral/
 import {
   ArrowUpRight,
   CircleDashed,
+  List,
   PanelRightClose,
   Pin,
   Presentation,
@@ -44,15 +45,18 @@ export function AnchorWidget({
   fresh,
   onJump,
   onOpenBoard,
+  onOutline,
   onCollapse,
 }: {
   trail: DecisionTrail;
   fresh: boolean;
   onJump(jump: DecisionJump): void;
   onOpenBoard(): void;
+  onOutline(): void;
   onCollapse(): void;
 }) {
   const t = useTranslations('MeetingBoard');
+  const to = useTranslations('Outline');
   return (
     <aside
       data-anchor-widget
@@ -68,6 +72,17 @@ export function AnchorWidget({
             {t('liveNotes.reading')}
           </span>
         ) : null}
+        <Tooltip content={to('title')}>
+          <Button
+            variant="ghost"
+            size="icon"
+            data-anchor-outline
+            aria-label={to('title')}
+            onClick={onOutline}
+          >
+            <List />
+          </Button>
+        </Tooltip>
         <Tooltip content={t('anchors.collapse')}>
           <Button
             variant="ghost"

@@ -16,6 +16,7 @@ export interface Preferences {
   sidebarWidth: number | null;
   /** Enter sends and Shift+Enter adds a line, or Ctrl/⌘+Enter sends and Enter adds a line. */
   sendKey: 'enter' | 'mod-enter';
+  followUp: 'join' | 'queue';
   /** Desktop app: a system notification when something needs the person (off by default). */
   notify: boolean;
   inAppNotifications: boolean;
@@ -31,6 +32,7 @@ const defaults: Preferences = {
   sidebarOpen: true,
   sidebarWidth: null,
   sendKey: 'enter',
+  followUp: 'join',
   notify: false,
   inAppNotifications: true,
   chatDensity: 'basic',
@@ -51,6 +53,7 @@ export function parsePreferences(raw: string | null): Preferences {
           ? Math.min(420, Math.max(220, value.sidebarWidth))
           : defaults.sidebarWidth,
       sendKey: value.sendKey === 'mod-enter' ? 'mod-enter' : 'enter',
+      followUp: value.followUp === 'queue' ? 'queue' : 'join',
       notify: value.notify === true,
       inAppNotifications: value.inAppNotifications !== false,
       chatDensity:
@@ -81,10 +84,14 @@ export const inAppGeneration = () => notificationGeneration;
 
 export function syncSharedPreferences(event: StorageEvent) {
   if (event.key !== PREFERENCES_KEY && event.key !== null) return;
-  const { sendKey, inAppNotifications } = read();
+  const { sendKey, followUp, inAppNotifications } = read();
   const current = preferences.getState();
-  if (current.sendKey !== sendKey || current.inAppNotifications !== inAppNotifications)
-    preferences.setState({ sendKey, inAppNotifications });
+  if (
+    current.sendKey !== sendKey ||
+    current.followUp !== followUp ||
+    current.inAppNotifications !== inAppNotifications
+  )
+    preferences.setState({ sendKey, followUp, inAppNotifications });
 }
 export const usePreferences = () => useStore(preferences);
 

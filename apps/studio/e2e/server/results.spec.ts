@@ -93,7 +93,6 @@ test('a completed run explains failed file steps and opens their reasons', async
   const summaryFailures = page.locator('[data-trace-failures]:visible');
   const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
   const unresolved = `${failedCalls.length} unresolved tool failure${failedCalls.length === 1 ? '' : 's'}`;
-  const failureText = `Completed · ${unresolved}`;
   await expect(
     page.locator('[data-run-snapshot-row]').getByRole('img', { name: 'Completed', exact: true }),
   ).toBeVisible();
@@ -108,7 +107,9 @@ test('a completed run explains failed file steps and opens their reasons', async
   await page.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(firstFailure).toBeFocused();
   await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
-  await expect(summaryFailures).toContainText(failureText);
+  // The head says Completed; the failure line does not say it again (presence.md).
+  await expect(summaryFailures).toContainText(unresolved);
+  await expect(summaryFailures).not.toContainText('Completed');
   await expect(page.getByTestId('trace-context')).toBeVisible();
   await firstFailure.click();
   await expect(callDetail).toHaveAttribute('data-trace-call-detail', callId);
@@ -332,11 +333,8 @@ test('an explicit result link opens its exact version through reload', async ({ 
   await expect(page.getByTestId('run-document')).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
   await expect(page.getByTestId('result-body')).toContainText('Assistant (main) turn 2');
-  const results = page.getByRole('navigation', { name: 'Results' });
-  // One agent, one Output: a single final result.
-  await expect(results.getByRole('button')).toHaveCount(1);
-  await results.getByRole('button').click();
-  await expect(page).toHaveURL(new RegExp(`result=${selectedVersion}`));
+  // One agent, one Output: a single final result needs no list beside it.
+  await expect(page.getByRole('navigation', { name: 'Results' })).toHaveCount(0);
   await page.reload();
   await expect(page).toHaveURL(new RegExp(`result=${selectedVersion}`));
   await expect(page.getByTestId('result-body')).toContainText('Assistant (main) turn 2');

@@ -22,6 +22,7 @@ import { agentConfig, Gate, runRequest } from '@corral/testkit';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import {
   type AssistantMessage,
+  type Context,
   createAssistantMessageEventStream,
   createFauxCore,
   type FauxResponseStep,
@@ -3827,6 +3828,54 @@ it.each([false, true])(
     expect(seen.includes('turn')).toBe(writer);
     expect(checkpoints.length > 0).toBe(writer);
     if (!writer) expect(outcome.error).toBe('the conversation summary could not be prepared');
+  },
+);
+
+it.each([true, false])(
+  'a chosen SDK compaction folds earlier turns, or goes on without them folded (summary=%s)',
+  async (summarized) => {
+    const seen: { purpose: string; text: string }[] = [];
+    const phases: string[] = [];
+    const run = runtime(
+      Array.from({ length: 10 }, () => (context: Context) => {
+        const purpose = (run.requests.at(-1) as { purpose: string }).purpose;
+        seen.push({ purpose, text: JSON.stringify(context.messages) });
+        if (purpose !== 'compaction') return fauxAssistantMessage('Completed.');
+        return fauxAssistantMessage(summarized ? 'CHOSEN_CHECKPOINT' : '');
+      }),
+      '',
+      {
+        reportCompaction: async (report) => {
+          phases.push(report.phase);
+        },
+      },
+      undefined,
+      200_000,
+    );
+    run.input.conversation = {
+      turns: Array.from({ length: 8 }, (_, i) => ({
+        runId: `history_${i}`,
+        request: `HISTORY_REQUEST_${i}`,
+        answer: 'Earlier verified work. '.repeat(1300),
+        status: 'succeeded',
+      })),
+      omittedTurns: 0,
+      window: {
+        scopeHash: 'c'.repeat(64),
+        hardLimit: 180_000,
+        requestHeadroom: 20_000,
+        repositoryTokens: 0,
+        ledger: { goal: [], files: [], pins: [] },
+        compact: true,
+      },
+    };
+    const outcome = await (await run.adapter.start(run.input, run.host)).waitForSettlement();
+    expect(outcome.error ?? null).toBeNull();
+    expect(phases).toEqual(['started', summarized ? 'completed' : 'failed']);
+    const turn = seen.find((request) => request.purpose === 'turn');
+    expect(turn?.text.includes('CHOSEN_CHECKPOINT')).toBe(summarized);
+    expect(turn?.text.includes('HISTORY_REQUEST_0')).toBe(!summarized);
+    expect(turn?.text).toContain('HISTORY_REQUEST_7');
   },
 );
 

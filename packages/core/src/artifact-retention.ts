@@ -1,4 +1,5 @@
 import {
+  EXTERNAL_DETAIL_PREFIX,
   type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
@@ -33,7 +34,7 @@ export function canReadArtifactBody(
   id: string,
   events?: readonly RunEvent[],
 ): boolean {
-  if (!projection) return false;
+  if (!projection || id.startsWith(EXTERNAL_DETAIL_PREFIX)) return false;
   const artifact = projection.artifacts[id];
   if (artifact?.bodyAvailable === false) return false;
   if (TERMINAL_RUN_STATUSES.has(projection.status))

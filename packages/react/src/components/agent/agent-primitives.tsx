@@ -7,6 +7,7 @@
 // Every agent component imports from here, so a status color, avatar, or
 // fold timing change lands everywhere at once.
 
+import type { MeetingBotFace } from '@corral/contracts';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   type CSSProperties,
@@ -31,6 +32,8 @@ import { SURFACE_BG } from '../../lib/surface-classes.ts';
 import { useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Badge, type BadgeColor } from '../ui/badge.tsx';
+import { BotFace } from './bot-face.tsx';
+import type { PetPose } from './pet-sprite.tsx';
 
 // ─── Status ──────────────────────────────────────────────────────────────────
 
@@ -284,6 +287,9 @@ interface AgentAvatarProps extends HTMLAttributes<HTMLSpanElement> {
   name: string;
   /** Brand mark (`"claude"`) or an icon component. Omitted, shows initials. */
   logo?: AgentMark;
+  face?: MeetingBotFace | undefined;
+  pose?: PetPose | undefined;
+  round?: boolean;
   /** Tile size in px. Omitted: 28 default, 24 compact. */
   size?: number;
   /** Status dot on the corner. */
@@ -294,12 +300,15 @@ interface AgentAvatarProps extends HTMLAttributes<HTMLSpanElement> {
 
 /** A raised square tile with the agent's mark or initials. */
 const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(
-  ({ name, logo, size, status, decorative = true, className, style, ...props }, ref) => {
+  (
+    { name, logo, face, pose, round, size, status, decorative = true, className, style, ...props },
+    ref,
+  ) => {
     const shape = useShape();
     const sizeClasses = useSize();
     const px = size ?? (sizeClasses.variant === 'compact' ? 24 : 28);
     const Mark = resolveMark(logo);
-    const radius = shape.variant === 'pill' ? px / 2 : Math.round(px / 4);
+    const radius = round || shape.variant === 'pill' ? px / 2 : Math.round(px / 4);
     return (
       // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the label is set only with role="img".
       <span
@@ -311,22 +320,26 @@ const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(
         aria-hidden={decorative || undefined}
         {...props}
       >
-        <RaisedSpan
-          offset={1}
-          className="grid size-full place-items-center overflow-hidden text-muted-foreground"
-          style={{ borderRadius: radius }}
-        >
-          {Mark ? (
-            <Mark size={Math.round(px * 0.57)} />
-          ) : (
-            <span
-              className={px >= 28 ? typeClass('caption') : typeClass('micro')}
-              style={{ fontVariationSettings: fontWeights.semibold }}
-            >
-              {initials(name)}
-            </span>
-          )}
-        </RaisedSpan>
+        {face ? (
+          <BotFace face={face} size={px} pose={pose} />
+        ) : (
+          <RaisedSpan
+            offset={1}
+            className="grid size-full place-items-center overflow-hidden text-muted-foreground"
+            style={{ borderRadius: radius }}
+          >
+            {Mark ? (
+              <Mark size={Math.round(px * 0.57)} />
+            ) : (
+              <span
+                className={px >= 28 ? typeClass('caption') : typeClass('micro')}
+                style={{ fontVariationSettings: fontWeights.semibold }}
+              >
+                {initials(name)}
+              </span>
+            )}
+          </RaisedSpan>
+        )}
         {status && (
           <span
             className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-[var(--background)]"
@@ -384,6 +397,8 @@ interface AgentIdentityProps extends HTMLAttributes<HTMLDivElement> {
   /** Model or role line under the name (`Opus 5.5`). */
   model?: ReactNode;
   logo?: AgentMark;
+  face?: MeetingBotFace | undefined;
+  pose?: PetPose | undefined;
   status?: AgentStatus;
   avatarSize?: number;
   /** Trailing content on the name line (a badge, a cost). */
@@ -392,11 +407,18 @@ interface AgentIdentityProps extends HTMLAttributes<HTMLDivElement> {
 
 /** Avatar, name, and model line: the header of most agent cards and rows. */
 const AgentIdentity = forwardRef<HTMLDivElement, AgentIdentityProps>(
-  ({ name, model, logo, status, avatarSize, trailing, className, ...props }, ref) => {
+  ({ name, model, logo, face, pose, status, avatarSize, trailing, className, ...props }, ref) => {
     const sizeClasses = useSize();
     return (
       <div ref={ref} className={cn('flex min-w-0 items-center gap-2.5', className)} {...props}>
-        <AgentAvatar name={name} logo={logo} status={status} size={avatarSize} />
+        <AgentAvatar
+          name={name}
+          logo={logo}
+          face={face}
+          pose={pose}
+          status={status}
+          size={avatarSize}
+        />
         <div className="grid min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <span

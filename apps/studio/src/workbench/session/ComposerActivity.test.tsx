@@ -343,79 +343,191 @@ const leavesBelow = (element: Element | null | undefined) => {
 const byText = (root: Element | null | undefined, text: string) =>
   [...(root?.querySelectorAll('span') ?? [])].find((span) => span.textContent === text);
 
-it('keeps only the change summary after the live plan closes', async () => {
+it('collapses the successful run even when its fixed comparison has changes', async () => {
   const view = await mount(
     model({
       chips: ['changes'],
       changeFiles: 2,
-      changeLines: 6,
+      changeAdditions: 5,
+      changeDeletions: 1,
       changesLabel: 'fixed',
       lastRun: true,
     }),
   );
-  const line = view.line();
-  const text = visibleText(line);
-  expect(text).toContain(messages.Presence.state.succeeded);
-  expect(text).not.toContain('Plan 1/7');
-  expect(text).not.toContain('Plan item 2');
-  expect(text).toContain('2 changes');
-  expect(text).not.toContain('Run #1');
-  const overview = line?.querySelector('[data-testid="session-summary-trigger"]');
-  expect(overview).toBeNull();
+  expect(view.container.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
+  expect(visibleText(view.line())).toBe('');
+  expect(view.line()?.classList.contains('h-0')).toBe(true);
   expect(view.toggle()).toBeNull();
-  // One line height, whatever it says.
-  expect(line?.classList.contains('h-8')).toBe(true);
 });
 
-it('counts one change and one line in the singular', async () => {
-  const view = await mount(
-    model({ chips: ['changes'], changeFiles: 1, changeLines: 1, changesLabel: 'fixed' }),
+const filePicker = 'button[data-testid="run-changes-chip"]';
+
+it('shows signed line counts in a quiet live readout and dismisses its list at completion', async () => {
+  const changed = model(
+    {
+      live: true,
+      chips: ['changes'],
+      changesLabel: 'provisional',
+      changeFiles: 1,
+      changeAdditions: 1,
+      changeDeletions: 12,
+      changeRows: [
+        {
+          path: 'notes.md',
+          status: 'modified',
+          binary: false,
+          additions: 1,
+          deletions: 12,
+          provenance: 'external_observed',
+          beforeBlob: 'a',
+          afterBlob: 'b',
+        },
+      ],
+    },
+    { runStatus: 'running' },
   );
-  const chip = view.line()?.querySelector('[data-testid="run-changes-chip"]');
-  expect(chip?.textContent).toContain('1 change');
-  expect(chip?.textContent).toContain('1 line');
-  expect(chip?.textContent).not.toMatch(/1 changes|1 lines/);
+  const view = await mount(changed, { ownActive: ownRun });
+  const chip = view.line()?.querySelector<HTMLButtonElement>(filePicker);
+  expect(visibleText(chip)).toBe('1 change+1−12');
+  expect(chip?.querySelectorAll('svg')).toHaveLength(1);
+  expect(chip?.classList.contains('rounded-full')).toBe(false);
+  expect(byText(chip, '+1')?.classList.contains('text-success')).toBe(true);
+  expect(byText(chip, '−12')?.classList.contains('text-destructive')).toBe(true);
+  expect(chip?.getAttribute('aria-description')).toContain('1 line added, 12 lines removed');
+  await act(async () => chip?.click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('notes.md');
+  await view.end(
+    model({
+      ...changed,
+      live: false,
+      lastRun: true,
+      changesLabel: 'fixed',
+      plan: { ...changed.plan, runStatus: 'succeeded' },
+    }),
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(view.line()?.classList.contains('h-0')).toBe(true);
 });
 
-// composer-flow.md 활동 바, rule 4: while the changes tab is on screen the change count is on no
-// line; the line reads as it does for a run without changes, with no dot left before or after.
-it.each([
-  ['the last run and the plan', { lastRun: true }, {}],
-  ['the last run alone', { lastRun: true }, { status: { state: 'hidden' } }],
-  ['the plan alone', {}, {}],
-] as const)(
-  'says no change count while the changes tab shows, and leaves no dot behind with %s',
-  async (_name, change, plan) => {
-    const changed = { chips: ['changes'], changeFiles: 2, changeLines: 6, changesLabel: 'fixed' };
-    const shown = await mount(model({ ...changed, ...change } as never, plan as never), {
-      changesShown: true,
+it('opens the live file list without inventing binary counts and closes it when the run changes', async () => {
+  const changed = model(
+    {
+      live: true,
+      chips: ['changes'],
+      changesLabel: 'provisional',
+      changeFiles: 1,
+      changeAdditions: null,
+      changeDeletions: null,
+      changeRows: [
+        {
+          path: 'assets/logo.png',
+          status: 'added',
+          binary: true,
+          additions: null,
+          deletions: null,
+          provenance: 'external_observed',
+          beforeBlob: null,
+          afterBlob: 'b',
+        },
+      ],
+    },
+    { runStatus: 'running' },
+  );
+  const view = await mount(changed);
+  const trigger = view.line()?.querySelector<HTMLButtonElement>(filePicker);
+  if (!trigger) throw new Error('missing changed files button');
+  expect(visibleText(trigger)).toBe('1 change');
+  expect(view.line()?.querySelector('a[data-testid="run-changes-chip"]')).toBeNull();
+  await act(async () => trigger.click());
+  const popup = () => document.querySelector('[role="dialog"]');
+  expect(visibleText(popup())).toContain(messages.Widgets.changesProvisional);
+  const review = popup()?.querySelector('a');
+  expect(review?.textContent).toBe(messages.Widgets.reviewAll);
+  expect(JSON.parse(review?.getAttribute('data-search') ?? '{}')).toEqual({
+    scope: 'run',
+    runId: 'run_plan',
+  });
+  expect(popup()?.textContent).toContain('assets/logo.png');
+  expect(popup()?.textContent).toContain(messages.Files.provenance.external_observed);
+  expect(visibleText(popup())).not.toContain('+0');
+
+  await view.update({ ...changed, runId: 'next_run' });
+  expect(popup()).toBeNull();
+  expect(view.line()?.querySelector(filePicker)?.getAttribute('aria-expanded')).toBe('false');
+});
+
+it.each(['provisional', 'unavailable', 'error'] as const)(
+  'links directly to run review for an empty or unreadable change set (%s)',
+  async (changesLabel) => {
+    const view = await mount(
+      model(
+        {
+          live: true,
+          chips: ['changes'],
+          changesLabel,
+          changeFiles: changesLabel === 'provisional' ? 0 : null,
+        },
+        { runStatus: 'running' },
+      ),
+    );
+    const link = view.line()?.querySelector('a[data-testid="run-changes-chip"]');
+    expect(JSON.parse(link?.getAttribute('data-search') ?? '{}')).toEqual({
+      scope: 'run',
+      runId: 'run_plan',
     });
+    expect(link?.hasAttribute('aria-haspopup')).toBe(false);
+    expect(view.container.querySelector(filePicker)).toBeNull();
+  },
+);
+
+it('keeps the bar at rest after a successful run with no changes', async () => {
+  const view = await mount(
+    model({ chips: ['changes'], changesLabel: 'fixed', changeFiles: 0, lastRun: true }),
+  );
+  expect(visibleText(view.line())).toBe('');
+  expect(view.line()?.classList.contains('h-0')).toBe(true);
+});
+
+it.each(['with the plan', 'without a plan'])(
+  'hides live changes while the changes tab shows and leaves no dot behind %s',
+  async (which) => {
+    const plan = {
+      runStatus: 'running' as const,
+      ...(which === 'without a plan' && { status: { state: 'hidden' as const } }),
+    };
+    const changed = model(
+      { live: true, chips: ['changes'], changeFiles: 2, changesLabel: 'provisional' },
+      plan,
+    );
+    const shown = await mount(changed, { changesShown: true });
     expect(shown.line()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
-    const said = visibleText(shown.line());
-    const without = await mount(model({ ...change } as never, plan as never));
-    expect(said).toBe(visibleText(without.line()));
-    // Without the tab on screen the chip is there.
-    const hidden = await mount(model({ ...changed, ...change } as never, plan as never));
+    const without = await mount(model({ live: true }, plan));
+    expect(visibleText(shown.line())).toBe(visibleText(without.line()));
+    const hidden = await mount(changed);
     expect(hidden.line()?.querySelector('[data-testid="run-changes-chip"]')).not.toBeNull();
   },
 );
 
 it('lets the current step shorten between the counts', async () => {
   const view = await mount(
-    model({
-      live: true,
-      chips: ['changes'],
-      changeFiles: 2,
-      changeLines: 6,
-      changesLabel: 'fixed',
-    }),
+    model(
+      {
+        live: true,
+        chips: ['changes'],
+        changeFiles: 2,
+        changeAdditions: 5,
+        changeDeletions: 1,
+        changesLabel: 'provisional',
+      },
+      { runStatus: 'running' },
+    ),
   );
   const line = view.line();
   const count = line?.querySelector('[data-testid="activity-plan"]');
   const step = line?.querySelector('[data-testid="activity-step"]');
   const chip = line?.querySelector('[data-testid="run-changes-chip"]');
   const changes = byText(chip, '2 changes');
-  const lines = byText(chip, '6 lines');
+  const lines = byText(chip, '+5')?.parentElement;
   if (!count || !step || !chip || !changes || !lines) throw new Error('missing part');
   for (const whole of [count, changes, lines]) {
     expect(whole.classList.contains('whitespace-nowrap')).toBe(true);
@@ -686,7 +798,7 @@ it("says a live run's tool as the work log names it, and its state only off scre
   expect(visibleText(view.panel())).toContain(messages.Turn.tool.read_file);
 });
 
-it('keeps a link and live mark but never repeats Working when the run row is visible', async () => {
+it('leaves the live mark and Working to the run row while it is visible', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
     projection: runProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
@@ -702,11 +814,12 @@ it('keeps a link and live mark but never repeats Working when the run row is vis
   );
   expect(line()).not.toContain(messages.Presence.state.working);
   expect(view.line()?.querySelector('[data-panel-link]')).toBeNull();
+  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe('none');
+  await view.setTimeline(null);
+  expect(line()).toContain(messages.Presence.state.working);
   expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
     'running',
   );
-  await view.setTimeline(null);
-  expect(line()).toContain(messages.Presence.state.working);
 });
 
 it('names a past run in its snapshot only while its own row is out of view', async () => {
@@ -893,6 +1006,9 @@ it('opens the failed steps of the exact run for a failure no card answers', asyn
       {
         action: failure as ChatWidgetModel['action'],
         failedExecutionId: 'exec_failed',
+        chips: ['changes'],
+        changesLabel: 'fixed',
+        changeFiles: 3,
         lastRun: false,
       },
       { runStatus: 'failed' },
@@ -900,6 +1016,7 @@ it('opens the failed steps of the exact run for a failure no card answers', asyn
   );
   const line = view.line();
   expect(visibleText(line)).toContain(messages.Widgets.actionFailure);
+  expect(line?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
   const link = line?.querySelector('a:not([data-testid="run-changes-chip"])');
   expect(link?.textContent).toBe(messages.Widgets.actionOpenFailure);
   expect(JSON.parse(link?.getAttribute('data-search') ?? '{}')).toMatchObject({
@@ -1192,6 +1309,49 @@ function runProjection(executions: Record<string, { node: string; status: string
 }
 
 const live = () => model({ live: true }, { runStatus: 'running' });
+
+it('offers the quiet run record after a minute and clears the hint when streaming resumes', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-21T12:20:00Z'));
+    const projection = runningProjection();
+    const onViewRun = vi.fn();
+    const event: RunEvent = {
+      schemaVersion: '0.1',
+      eventId: 'event_running',
+      runId: 'run_plan',
+      runSeq: 1,
+      actor: { kind: 'runtime', id: 'coordinator' },
+      causedByEventIds: [],
+      type: 'run.state_changed',
+      recordedAt: new Date().toISOString(),
+      payload: { from: 'validating', to: 'running', reasonCode: 'ready' },
+    };
+    const store = sessionStore({ runId: 'run_plan', projection, events: [event] });
+    fixture.store = store;
+    const view = await mount(live(), { ownActive: ownRun, onViewRun });
+    const check = () =>
+      [...view.line()!.querySelectorAll('button')].find(
+        (button) => button.textContent === 'View record',
+      );
+    await act(async () => vi.advanceTimersByTime(59_999));
+    expect(check()).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(visibleText(view.line())).toContain('Last update');
+    expect(visibleText(view.line())).toContain('12:20');
+    await act(async () => check()!.click());
+    expect(onViewRun).toHaveBeenCalledExactlyOnceWith('run_plan');
+    await act(async () => store.setState({ lastStreamAt: Date.now() }));
+    expect(check()).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(check()).toBeDefined();
+    await view.update(live(), true);
+    expect(check()).toBeUndefined();
+    expect(visibleText(view.line())).toContain(messages.Activity.connectionLost);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it('names the bar itself: one group, "Activity"', async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });

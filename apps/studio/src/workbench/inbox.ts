@@ -1,31 +1,21 @@
 import type { NeedsYouItem } from '@corral/contracts';
 
-// Needs you groups the server's inbox items (docs/specs/features/inbox.md).
+// The column of Needs you: its keys and its order (docs/specs/features/inbox.md).
 
-type Kind = NeedsYouItem['kind'];
-
-export const INBOX_GROUPS = [
-  { id: 'response', kinds: ['decision', 'uncertain_write', 'uncertain_terminal'] },
-] as const satisfies readonly { id: string; kinds: readonly Kind[] }[];
-
-export type InboxGroupId = (typeof INBOX_GROUPS)[number]['id'];
-
-/** One listed item with the project it was read from and a key that names only it. */
 export interface InboxEntry {
   key: string;
-  projectId: string;
   item: NeedsYouItem;
 }
 
 /**
- * Keys carry project, kind, session, run and terminal, so a refresh can never point a selection
- * at another run or row. Repeats are told apart by their order.
+ * Keys carry project, kind, session, run and terminal, so a refresh can never point one place at
+ * another run. Repeats are told apart by their order.
  */
-export function inboxEntries(projectId: string, items: readonly NeedsYouItem[]): InboxEntry[] {
+export function inboxEntries(items: readonly NeedsYouItem[]): InboxEntry[] {
   const seen = new Map<string, number>();
   return items.map((item) => {
     const identity = JSON.stringify([
-      projectId,
+      item.projectId,
       item.kind,
       item.sessionId,
       item.runId,
@@ -33,16 +23,48 @@ export function inboxEntries(projectId: string, items: readonly NeedsYouItem[]):
     ]);
     const repeat = seen.get(identity) ?? 0;
     seen.set(identity, repeat + 1);
-    return { key: `${identity}#${repeat}`, projectId, item };
+    return { key: `${identity}#${repeat}`, item };
   });
 }
 
-/** The groups that have items, in the spec's order; items keep their read order. */
-export function inboxGroups(
-  entries: readonly InboxEntry[],
-): { id: InboxGroupId; entries: InboxEntry[] }[] {
-  return INBOX_GROUPS.flatMap(({ id, kinds }) => {
-    const grouped = entries.filter((entry) => (kinds as readonly Kind[]).includes(entry.item.kind));
-    return grouped.length ? [{ id, entries: grouped }] : [];
+export interface InboxPlace extends InboxEntry {
+  gone: boolean;
+}
+
+const longestWaitingFirst = (a: InboxEntry, b: InboxEntry) => {
+  const [one, other] = [a.item.since, b.item.since];
+  if (one === other) return 0;
+  if (!one) return 1;
+  if (!other) return -1;
+  return one < other ? -1 : 1;
+};
+
+/** Nothing already on screen changes places: what leaves folds where it is, what comes goes last. */
+export function settlePlaces(
+  previous: readonly InboxPlace[],
+  listed: readonly InboxEntry[],
+): InboxPlace[] {
+  const now = new Map(listed.map((entry) => [entry.key, entry]));
+  const kept = previous.flatMap((place): InboxPlace[] => {
+    const entry = now.get(place.key);
+    if (!entry) return [{ ...place, gone: true }];
+    return place.gone ? [] : [{ ...entry, gone: false }];
   });
+  const placed = new Set(kept.map((place) => place.key));
+  const arrived = listed.filter((entry) => !placed.has(entry.key)).sort(longestWaitingFirst);
+  return [...kept, ...arrived.map((entry) => ({ ...entry, gone: false }))];
+}
+
+export const OPEN_AT_ONCE = 3;
+
+/** The runs answered on screen: the first few that wait, and the one the person unfolded. */
+export function openPlaces(places: readonly InboxPlace[], unfolded: string | null): Set<string> {
+  const decisions = places.filter(
+    (place) => !place.gone && place.item.kind === 'decision' && place.item.runId !== null,
+  );
+  return new Set(
+    decisions
+      .filter((place, index) => index < OPEN_AT_ONCE || place.key === unfolded)
+      .map((place) => place.key),
+  );
 }

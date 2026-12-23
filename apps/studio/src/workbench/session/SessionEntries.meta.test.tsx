@@ -12,13 +12,14 @@ import {
   type SessionEntryDismissal,
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
+import { NEW_MEETING, type NewMeetingRequest } from '../newMeetingRequest.ts';
 import { OPEN_ADVISOR } from './composer/AdvisorControl.tsx';
 import { placeEntries, type SteerRecord } from './entryMeta.ts';
 import { EntryCard } from './SessionEntries.tsx';
@@ -45,9 +46,6 @@ vi.mock('../useCorralChat.ts', () => ({
     conversationTurn: null,
     bodyMetadataCurrent: true,
   }),
-}));
-vi.mock('../../pages/Workbench.tsx', () => ({
-  useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunResult.tsx', () => ({
@@ -113,6 +111,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -228,6 +227,7 @@ async function show(
         now={new Date('2026-11-09T12:00:00Z')}
       >
         <EntryCard
+          projectId="project"
           sessionId="session_meta"
           entry={value}
           runs={options.runs ?? ended}
@@ -256,6 +256,38 @@ async function show(
   const said = () => (status()?.textContent ?? '').replace(/\s*·\s*/g, ' · ').trim();
   return { container, onPanel, meta, status, said, button };
 }
+
+it('opens a meeting with the question and its files, and nothing else of the conversation', async () => {
+  const asked: NewMeetingRequest[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent<NewMeetingRequest>).detail);
+  window.addEventListener(NEW_MEETING, hear);
+  cleanup.push(() => window.removeEventListener(NEW_MEETING, hear));
+  const attachment = createTextAttachment('log.txt', 'text/plain', 'boom');
+  const discuss = messages.Composer.discussSelection;
+  const { button } = await show(
+    entry({
+      intent: 'next',
+      state: 'started',
+      runId: 'run_next',
+      text: '/plan  Should a retry\ncharge twice?',
+      attachments: [attachment],
+    }),
+  );
+  await act(async () => button(discuss)?.click());
+  expect(asked).toEqual([
+    {
+      projectId: 'project',
+      seed: {
+        title: 'Should a retry charge twice?',
+        draft: { text: 'Should a retry\ncharge twice?', attachments: [attachment] },
+      },
+    },
+  ]);
+  const handoff = await show(
+    entry({ intent: 'next', state: 'started', meetingHandoff: {} as never }),
+  );
+  expect(handoff.button(discuss)).toBeUndefined();
+});
 
 const m = messages.Sessions.meta;
 const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
@@ -350,7 +382,12 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
   ['not delivered', () => record('not_delivered'), undefined, m.notDelivered],
   ['expired and not carried', () => record('expired'), undefined, m.notDelivered],
   ['rejected', () => record('rejected'), undefined, m.notDelivered],
-  ['delivery unknown', () => record('delivery_unknown'), undefined, m.unknown],
+  [
+    'delivery unknown',
+    () => record('delivery_unknown'),
+    undefined,
+    `${m.unknown} · ${m.inspectDelivery}`,
+  ],
 ];
 
 it.each(rows)('an instruction %s says so on its meta line', async (_name, made, carried, text) => {
@@ -370,6 +407,21 @@ it('before the record is read the line holds its place and says nothing', async 
 it('shows delivery without an execution picker', async () => {
   const f = await show(entry(), { record: record('delivered') });
   expect(f.status()?.querySelector('button,a')).toBeNull();
+});
+it('opens the original attempt for unknown delivery without resending into the current run', async () => {
+  const f = await show(entry(), {
+    record: record('delivery_unknown'),
+    runs: [summary('run_live', 'succeeded'), summary('run_next', 'running')],
+  });
+  expect(f.button(m.resend)).toBeUndefined();
+  const inspect = f.button(m.inspectDelivery);
+  expect(inspect?.textContent).toBe('View the original run record');
+  await act(async () => inspect!.click());
+  expect(f.onPanel).toHaveBeenCalledExactlyOnceWith('run', {
+    run: 'run_live',
+    execution: 'exec_writer',
+    view: 'run',
+  });
 });
 it('keeps the receipt concise even with same-name executions', async () => {
   const value = record('delivered', {}, (p) => {
@@ -397,6 +449,7 @@ it('resend goes the resend path and waits while a run is going', async () => {
     runs: [summary('run_live', 'succeeded'), summary('run_next', 'running')],
   });
   expect(busy.button(m.resend)?.disabled).toBe(true);
+  expect(busy.said()).toContain('Available when the current request ends');
 });
 
 it('every state is the same one line: one meta row holding time, actions and status, nothing beside it', async () => {
@@ -833,7 +886,7 @@ it('a drawn instruction asks for its run’s record with what is known of the ru
 
 it('an instruction whose run was read but has no directive for it is not known to be delivered', async () => {
   const f = await show(entry(), { record: null });
-  expect(f.said()).toBe(m.unknown);
+  expect(f.said()).toBe(`${m.unknown} · ${m.inspectDelivery}`);
 });
 
 it('a request with a later started request after it no longer offers to retry its run', () => {

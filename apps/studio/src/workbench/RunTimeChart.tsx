@@ -4,7 +4,12 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
-import { executionIntervals, executionToolEntries, useAgentName } from '@corral/react';
+import {
+  executionIntervals,
+  executionToolEntries,
+  useAgentName,
+  useModelDisplayName,
+} from '@corral/react';
 import {
   AgentLanes,
   type AgentLanesLabels,
@@ -114,6 +119,7 @@ function AgentTimeline({
 }: TimeChartProps & { titles: ReadonlyMap<string, string> }) {
   const t = useTranslations('RunMonitor');
   const lanesText = useTranslations('RunMonitor.lanes');
+  const modelName = useModelDisplayName();
   const status = usePresenceWord();
   const nameOf = useAgentName(snapshot);
   const format = useFormatter();
@@ -175,10 +181,11 @@ function AgentTimeline({
         const first = lane[0];
         const execution = first ? projection?.executions[first.executionId] : undefined;
         const name = nameOf(first?.purpose ?? 'main', execution?.name);
-        const profile = projection?.executions[lane[0]?.executionId ?? '']?.modelProfile;
-        const model = profile
-          ? (projection?.modelProfiles[profile]?.modelId ?? profile)
-          : undefined;
+        const profile = execution?.modelProfile;
+        const model =
+          profile && projection
+            ? modelName(profile, projection.mode, projection.modelProfiles[profile])
+            : undefined;
         return {
           id: taskId,
           name,
@@ -297,6 +304,7 @@ function AgentTimeline({
     t,
     status,
     nameOf,
+    modelName,
   ]);
 
   if (!board) return <p className="p-3 text-body text-muted-foreground">{t('noIntervals')}</p>;

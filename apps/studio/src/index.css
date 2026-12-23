@@ -124,6 +124,20 @@
   [data-settings-guard] {
     outline: 1px solid CanvasText;
   }
+
+  [data-slot="composer-card"],
+  [data-slot="composer-host"]:not([data-slot="composer-card"] *) {
+    border: 1px solid FieldText;
+
+    &:has(textarea:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+
+    &[data-dropping] {
+      border-style: dashed;
+    }
+  }
 }
 .mobile-sidebar-dialog {
   position: fixed;
@@ -198,16 +212,19 @@
 }
 /* Each message reserves its own action row, so turns need only the kit's gap between them. */
 .chat-turn {
-  margin-bottom: 16px;
+  margin-bottom: 40px;
 }
-/* A turn holding the focus itself wears the kit's ring around its content, clear of the gap
+.chat-turn[data-continued] {
+  margin-bottom: 0;
+}
+/* A linked turn, or one holding the focus itself, wears the kit's ring around its content, clear of the gap
    under it, so the ring is never cut by the header nor covered by what follows the turn. */
 [data-chat-item]:focus-visible {
   outline: none;
 }
-[data-chat-item]:focus-visible > * {
+[data-chat-item]:is(:focus-visible, [aria-current="location"]) > * {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 6px;
+  outline-offset: 8px;
 }
 @layer components {
   .chat-turn {
@@ -303,9 +320,10 @@
 }
 /*
  * The bar is fitted to its own width (workbench/topbarTier.ts). In its last tiers it wraps: the
- * menu, path and search keep the first row; the page's actions take the second.
+ * menu and search keep the first row, and the page's actions take the last.
  */
 .app-topbar[data-topbar-rows="2"] {
+  container: topbar / inline-size;
   flex-wrap: wrap;
   height: auto;
   min-height: var(--workspace-topbar-height);
@@ -323,6 +341,18 @@
 .app-topbar[data-topbar-rows="2"] > .app-topbar-actions {
   order: 2;
   margin-left: auto;
+}
+@container topbar (width < 18rem) {
+  .app-topbar > .app-sidebar-trigger {
+    margin-right: auto;
+  }
+  .app-topbar[data-topbar-rows="2"] > nav {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .app-topbar[data-topbar-rows="2"]::after {
+    display: none;
+  }
 }
 /* Past the last tier nothing more can fold: the actions wrap instead of leaving the bar. */
 .app-topbar[data-topbar-tier="two-rows"] > .app-topbar-actions {

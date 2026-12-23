@@ -4,7 +4,6 @@ import { Plus } from '@corral/react/icons';
 import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useObservedWords } from '../../workbench/externalModelOptions.ts';
-import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
 
@@ -52,7 +51,6 @@ export function AgentConfigurationDialog({
   const dirtyModels = modelText !== initialModels;
   const dirtyProtocol = protocol !== initialProtocol;
   const dirty = dirtyRows || dirtyModels || dirtyProtocol;
-  const confirmLeave = useSettingsForm({ dirty, pending: busy });
 
   const changeRow = (id: number, patch: Partial<EnvironmentRow>) =>
     setRows((all) => all.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -98,9 +96,6 @@ export function AgentConfigurationDialog({
       setBusy(false);
     }
   };
-  const close = async () => {
-    if (!busy && (!dirty || (await confirmLeave()))) onClose();
-  };
 
   return (
     <SettingsFormDialog
@@ -110,7 +105,8 @@ export function AgentConfigurationDialog({
       cancelLabel={actions('cancel')}
       submitLabel={actions('save')}
       submitDisabled={!dirty || !patch.success}
-      onClose={() => void close()}
+      dirty={dirty}
+      onClose={onClose}
       onSubmit={() => void save()}
     >
       <div className="flex min-w-0 flex-col gap-1">

@@ -1,6 +1,7 @@
 export type { LucideIcon } from 'lucide-react';
 export {
   Activity,
+  AlignJustify,
   AppWindow,
   Archive,
   ArchiveRestore,
@@ -32,6 +33,7 @@ export {
   ClipboardList,
   Clock3,
   Coins,
+  Columns2,
   Columns3,
   Command,
   Copy,
@@ -65,6 +67,7 @@ export {
   Keyboard,
   LayoutGrid,
   Link,
+  List,
   ListChecks,
   ListEnd,
   ListFilter,
@@ -118,6 +121,7 @@ export {
   TriangleAlert,
   Undo2,
   UserCheck,
+  UserPlus,
   Users,
   X,
   Zap,

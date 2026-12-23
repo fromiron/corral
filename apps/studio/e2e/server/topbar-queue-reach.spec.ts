@@ -1,7 +1,9 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   closePanel,
+  disableQueueAutoStart,
   globalSearchButton,
+  newConversation,
   openActivity,
   openPanelTab,
   panelContent,
@@ -31,10 +33,7 @@ async function shown(target: Locator) {
 /** Starts a run that holds; its request names the conversation. */
 async function holdRun(page: Page, corral: Harness, request = 'Read the notes and wait') {
   await corral.open('/');
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'New conversation', exact: true })
-    .click();
+  await newConversation(page);
   await requestBox(page).fill(request);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('running');
@@ -62,7 +61,7 @@ test.describe('a held run', () => {
     const top = page.getByRole('banner');
     await expect(top.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
     await openActivity(page);
-    // A single Stop in the status header remains available even with activity details open.
+    // A single Stop in the composer remains available even with activity details open.
     const stop = sendPlaceStop(page);
     await expect(stop).toHaveCount(1);
     if (process.env.CORRAL_SCREENSHOT_DIR)
@@ -168,26 +167,68 @@ test.describe('a held run', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test('fans the queue out for the keyboard and shows each card’s actions as they take focus', async ({
+  test('a collapsed attachment exposes its name and still opens the queue', async ({
     page,
     corral,
   }) => {
     await holdRun(page, corral);
     const box = requestBox(page);
-    const texts = ['First saved', 'Second saved', 'Third saved', 'Fourth saved'];
+    await expect(box).toHaveValue('');
+    await box.fill('Check the notes');
+    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    const file = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+    await (await file).setFiles({
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('notes'),
+    });
+    await expect(page.getByRole('button', { name: 'Remove note.txt', exact: true })).toBeVisible();
+    await box.press('Alt+Enter');
+    const queue = page.getByRole('region', { name: 'Queued requests' });
+    const tile = queue.getByRole('img', { name: 'note.txt', exact: true });
+    await tile.hover({ timeout: 5000 });
+    await expect(page.getByRole('tooltip')).toHaveText('note.txt');
+    await tile.click();
+    await expect(queue.getByRole('button', { name: /1 message queued/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(corral.errors).toEqual([]);
+  });
 
-    for (const text of texts) {
+  test('expands the queue from the keyboard and keeps every saved action reachable', async ({
+    page,
+    corral,
+  }) => {
+    await holdRun(page, corral);
+    const box = requestBox(page);
+    const texts = ['First saved', 'Second saved', 'Third saved', 'Fourth saved'] as const;
+
+    const queue = page.getByRole('region', { name: 'Queued requests' });
+    for (const [index, text] of texts.entries()) {
       await box.fill(text);
       await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
       await box.press('Alt+Enter');
-      await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(text);
+      await expect(queue).toContainText(`${index + 1} message${index ? 's' : ''} queued`);
+      await expect(queue).toContainText(texts[0]);
     }
-    const queue = page.getByRole('region', { name: 'Queued requests' });
+    const summary = queue.getByRole('button', { name: /4 messages queued/ });
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(queue.getByText('Fourth saved')).toHaveCount(0);
+    await summary.press('Enter');
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
+    const overview = page.getByRole('button', { name: 'Overview', exact: true });
+    await overview.click();
+    const popup = page.getByTestId('session-summary-popup');
+    await expect(popup).toBeVisible();
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    await expect(overview).toBeFocused();
+    await expect(summary).toHaveAttribute('aria-expanded', 'true');
     // Left on, the server would start the first one when the run ends.
-    await queue
-      .getByRole('switch', { name: 'Start the next queued request when the run ends', exact: true })
-      .click();
-    // The card around a queued text (the text itself ignores the pointer).
+    await disableQueueAutoStart(page);
     const card = (text: string) => queue.getByText(text, { exact: true }).locator('..');
     // Once the run ends, Start now is offered on every card and joins the tab order.
     release();
@@ -196,8 +237,6 @@ test.describe('a held run', () => {
     for (const start of await queue.getByRole('button', { name: 'Start now', exact: true }).all())
       await expect(start).toBeEnabled();
     await page.mouse.move(0, 0);
-    // Collapsed, the cards past the peek are hidden.
-    await expect.poll(() => shown(card('Fourth saved'))).toBe(false);
     await queue
       .getByRole('switch', { name: 'Start the next queued request when the run ends', exact: true })
       .focus();
@@ -207,7 +246,6 @@ test.describe('a held run', () => {
       await page.keyboard.press('Tab');
       const focused = page.locator(':focus');
       if (!(await queue.locator(':focus').count())) break;
-      // Focus inside fans every card out.
       for (const text of texts) await expect.poll(() => shown(card(text))).toBe(true);
       await expect.poll(() => shown(focused)).toBe(true);
       const name = (await focused.getAttribute('aria-label')) ?? (await focused.innerText());
@@ -215,14 +253,22 @@ test.describe('a held run', () => {
       seen.add(name);
     }
     for (const text of texts) {
-      expect(seen).toContain(`Edit queued request: ${text}`);
+      expect(seen).toContain(`Move queued request to draft: ${text}`);
       expect(seen).toContain(`Remove queued request: ${text}`);
     }
     expect([...seen].filter((name) => name === 'Start now')).toHaveLength(1);
     expect(starts).toBe(4);
     // Leaving the queue folds it again.
     await box.focus();
-    await expect.poll(() => shown(card('Fourth saved'))).toBe(false);
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
+    await expect(queue.getByText('Fourth saved')).toHaveCount(0);
+    await summary.press('Space');
+    await expect(queue.getByText('Fourth saved')).toBeVisible();
+    await queue
+      .getByRole('button', { name: 'Move queued request to draft: Fourth saved' })
+      .press('Escape');
+    await expect(summary).toBeFocused();
+    await expect(summary).toHaveAttribute('aria-expanded', 'false');
     expect(corral.errors).toEqual([]);
   });
 });

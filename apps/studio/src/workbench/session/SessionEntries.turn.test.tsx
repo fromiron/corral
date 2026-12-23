@@ -9,7 +9,7 @@ import {
   type StoredConversationTurn,
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -52,9 +52,6 @@ vi.mock('../useCorralChat.ts', () => ({
     conversationTurn: fixture.turn,
     bodyMetadataCurrent: true,
   }),
-}));
-vi.mock('../../pages/Workbench.tsx', () => ({
-  useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunResult.tsx', () => ({
@@ -197,6 +194,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -259,6 +257,7 @@ async function show(value: SessionEntry, props: Partial<Parameters<typeof EntryC
         >
           <BranchConversation.Provider value={{ api, title: fixture.sourceTitle }}>
             <EntryCard
+              projectId="project"
               sessionId="session_turn"
               entry={value}
               runs={runs}
@@ -769,6 +768,7 @@ it('every finished run of a conversation has its result under it, and the result
         {runs.map((run) => (
           <EntryCard
             key={run.runId}
+            projectId="project"
             sessionId="session_turn"
             entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
             runs={runs}

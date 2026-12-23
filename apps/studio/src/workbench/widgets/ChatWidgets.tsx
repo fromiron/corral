@@ -3,14 +3,23 @@ import {
   AgentSteeringPlan,
   Button,
   chipClass,
+  cn,
+  FileChangeRow,
+  focusRing,
+  focusRingInset,
   fontWeights,
   Meter,
+  Popover,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+  ScrollArea,
   usePresenceWord,
 } from '@corral/react/components';
 import { ArrowRight, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ComponentProps, type ReactNode, useState } from 'react';
-import { useLocale, useTranslations } from 'use-intl';
+import { useFormatter, useLocale, useTranslations } from 'use-intl';
 import { ProviderHandoff } from '../ProviderHandoff.tsx';
 import type { SessionSearch } from '../panels/routes.ts';
 import { AttachedReferences } from './AttachedReferences.tsx';
@@ -483,33 +492,157 @@ export function AgentsDetail({ model }: { model: ChatWidgetModel }) {
     </>
   );
 }
+
+const changesReadout = cn(
+  'inline-flex min-h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-caption text-muted-foreground transition-colors hover:bg-hover hover:text-foreground pointer-coarse:min-h-11',
+  focusRing,
+);
+
 export function ChangesChip({ model }: { model: ChatWidgetModel }) {
   const t = useTranslations('Widgets');
-  if (!model.runId) return null;
+  const format = useFormatter();
+  const {
+    sessionId,
+    runId,
+    changesLabel,
+    changeRows = [],
+    changeAdditions,
+    changeDeletions,
+  } = model;
+  if (!runId) return null;
+  const counted = changeAdditions != null && changeDeletions != null;
+  const added = counted && changeAdditions > 0;
+  const removed = counted && changeDeletions > 0;
   const text =
-    model.changesLabel === 'error'
+    changesLabel === 'error'
       ? t('changesError')
       : model.changeFiles == null
         ? t('changesUnavailable')
         : t('changes', { count: model.changeFiles });
-  return (
-    <Link
-      to="/sessions/$sessionId/review"
-      params={{ sessionId: model.sessionId }}
-      search={{ scope: 'run', runId: model.runId }}
-      data-testid="run-changes-chip"
-      // The count is never cut; the line count leaves first when the line is short.
-      className={`${chipClass} shrink-0`}
-      title={t(model.changesLabel === 'provisional' ? 'changesProvisional' : 'changesFixed')}
-    >
-      <FileDiff size={14} className="shrink-0 @max-sm/composer-surface:hidden" />
+  const summary = (
+    <>
+      <FileDiff size={14} aria-hidden className="shrink-0 @max-sm/composer-surface:hidden" />
       <span className="whitespace-nowrap">{text}</span>
-      {model.changeLines ? (
-        <span className="whitespace-nowrap text-micro @max-xl/composer-surface:hidden">
-          {t('changesLines', { count: model.changeLines })}
+      {added || removed ? (
+        <span
+          aria-hidden
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums @max-xl/composer-surface:hidden"
+        >
+          {added ? <span className="text-success">+{format.number(changeAdditions)}</span> : null}
+          {removed ? (
+            <span className="text-destructive">−{format.number(changeDeletions)}</span>
+          ) : null}
         </span>
       ) : null}
-    </Link>
+    </>
+  );
+  if (changesLabel !== 'provisional' || !changeRows.length) {
+    return (
+      <Link
+        to="/sessions/$sessionId/review"
+        params={{ sessionId }}
+        search={{ scope: 'run', runId }}
+        data-testid="run-changes-chip"
+        className={changesReadout}
+      >
+        {summary}
+      </Link>
+    );
+  }
+  return (
+    <RunFilePicker
+      key={`${sessionId}:${runId}`}
+      sessionId={sessionId}
+      runId={runId}
+      files={changeRows}
+      description={[
+        t('changesProvisional'),
+        added && t('changesAddedLines', { count: changeAdditions }),
+        removed && t('changesRemovedLines', { count: changeDeletions }),
+      ]
+        .filter(Boolean)
+        .join(', ')}
+    >
+      {summary}
+    </RunFilePicker>
+  );
+}
+
+function RunFilePicker({
+  sessionId,
+  runId,
+  files,
+  description,
+  children,
+}: {
+  sessionId: string;
+  runId: string;
+  files: NonNullable<ChatWidgetModel['changeRows']>;
+  description: string;
+  children: ReactNode;
+}) {
+  const t = useTranslations('Widgets');
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        data-testid="run-changes-chip"
+        aria-description={description}
+        className={cn(changesReadout, open && 'bg-hover text-foreground')}
+      >
+        {children}
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="start" width="lg" padding="compact">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-2 pt-1 pb-1.5">
+          <PopoverTitle className="text-caption text-muted-foreground">
+            {t('changesProvisional')}
+          </PopoverTitle>
+          <Link
+            to="/sessions/$sessionId/review"
+            params={{ sessionId }}
+            search={{ scope: 'run', runId }}
+            onClick={() => setOpen(false)}
+            className={cn(
+              'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg text-caption text-foreground hover:underline pointer-coarse:min-h-11',
+              focusRing,
+            )}
+          >
+            {t('reviewAll')}
+            <ArrowRight size={14} aria-hidden />
+          </Link>
+        </div>
+        <ScrollArea
+          scrollFade
+          scrollFadePadding={false}
+          className="-mx-1 mt-1"
+          viewportClassName={cn(
+            'max-h-72 focus-visible:mask-none! has-focus-visible:mask-none!',
+            focusRingInset,
+          )}
+        >
+          <ul className="m-0 list-none p-1">
+            {open &&
+              files.map((file) => (
+                <li key={file.path}>
+                  <FileChangeRow
+                    file={file}
+                    className="text-foreground"
+                    reserveReviewMark={false}
+                    onChoose={() => setOpen(false)}
+                    render={
+                      <Link
+                        to="/sessions/$sessionId/review"
+                        params={{ sessionId }}
+                        search={{ scope: 'run', runId, file: file.path }}
+                      />
+                    }
+                  />
+                </li>
+              ))}
+          </ul>
+        </ScrollArea>
+      </PopoverPopup>
+    </Popover>
   );
 }
 export function RunLink({

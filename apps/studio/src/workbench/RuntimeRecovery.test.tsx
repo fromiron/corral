@@ -123,6 +123,22 @@ it('writes the checkpoint time in the chosen language, not the browser’s', asy
       timeStyle: 'medium',
       timeZone: 'UTC',
     }).format(new Date(createdAt));
-    expect(container.textContent).toContain(`pi-core · ${expected} ·`);
+    expect(container.textContent).toContain(`pi-core · ${expected}`);
   }
+});
+
+it('stays out of the conversation when no checkpoint was kept', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  fixture.services = { workspaces: { runtimeCheckpoints: async () => [] } };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  cleanups.push(async () => act(async () => root.unmount()));
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={en} timeZone="UTC">
+        <RuntimeRecovery runId="run_1" sessionId="session_1" />
+      </IntlProvider>,
+    ),
+  );
+  expect(container.childElementCount).toBe(0);
 });

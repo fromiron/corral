@@ -45,6 +45,7 @@ export interface WorkStarterDeps<S extends StartSignal = StartSignal> {
   ): StartRunResult | Promise<StartRunResult>;
   previousStart?(commandId: string, requestHash: string, sessionId?: string): StartRunResult | null;
   fileTools?(request: CreateRunRequest, signal?: S): SessionFiles;
+  ciLogs?(sessionId: string): boolean;
   projectLead?(
     sessionId: string,
     agent: AgentConfig,
@@ -185,6 +186,11 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       advisor,
       requestHash: hash,
       webSearch: deps.webSearch,
+      ciLogs:
+        mode === 'live' &&
+        !choice.externalAgent &&
+        workspace?.mode === 'copy' &&
+        Boolean(sessionId && deps.ciLogs?.(sessionId)),
       harness,
     });
     if (

@@ -53,7 +53,7 @@ test('file and line references remain independent and Escape clears only an empt
     await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
     await expect(folder).toContainText('no uncommitted changes');
     await closeSettings(page);
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     const box = requestBox(page);
     await box.fill('@README');
     await page
@@ -64,11 +64,23 @@ test('file and line references remain independent and Escape clears only an empt
     // The file viewer is the panel's Files tab now.
     await openPanelTab(page, 'Files');
     await page.getByRole('treeitem', { name: 'README.md', exact: true }).click();
-    await page.getByRole('button', { name: 'More actions for README.md', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Reference lines…', exact: true }).click();
+    const more = page.getByRole('button', { name: 'More actions for README.md', exact: true });
+    const pick = page.getByRole('menuitem', { name: 'Reference lines…', exact: true });
     const reference = page.getByRole('dialog', { name: 'Reference lines', exact: true });
+    await more.click();
+    await pick.click();
+    await expect(reference.getByLabel('From line', { exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    await more.press('Enter');
+    await pick.click();
     await reference.getByLabel('To line', { exact: true }).fill('3');
     await reference.getByRole('button', { name: 'Reference lines', exact: true }).click();
+    await expect(reference).toHaveCount(0);
+    await expect(box).toBeFocused();
+    await page.keyboard.press('x');
+    await expect(box).toHaveValue('@README.md @README.md:L1-L3 x');
+    await page.keyboard.press('Backspace');
     await closePanel(page);
     await box.press('End');
     await box.press('Space');
@@ -94,7 +106,7 @@ test('file and line references remain independent and Escape clears only an empt
     await expect(box).toHaveValue(/@README\.md:L1-L3/);
     await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
     await page.reload();
-    const koreanBox = page.getByRole('combobox', { name: '요청', exact: true });
+    const koreanBox = page.getByRole('textbox', { name: '요청', exact: true });
     const koreanRange = page.getByRole('button', {
       name: 'README.md:L1-L3 참조 빼기',
       exact: true,
@@ -141,7 +153,7 @@ test.describe('command selection', () => {
     corral,
   }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     const box = requestBox(page);
     const changes: boolean[] = [];
     page.on('request', (request) => {
@@ -234,7 +246,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('Keep this request active.');
       await box.press('Enter');
@@ -275,7 +287,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('First request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -334,7 +346,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('First request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -391,7 +403,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('First request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -459,7 +471,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('Initial local request');
       await box.press('Enter');
@@ -507,7 +519,7 @@ test.describe('viewed and active execution', () => {
     holdReply();
     try {
       await corral.open('/');
-      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      await newConversation(page);
       const box = requestBox(page);
       await box.fill('Initial local request');
       await box.press('Enter');

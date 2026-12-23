@@ -48,10 +48,10 @@ async function failedRunRecovery(page: Page, corral: Harness) {
     .getByTestId('status-context')
     .getByRole('button', { name: /^Context and cost/ })
     .click();
-  const recovery = page.getByTestId('chat-timeline').getByTestId('runtime-recovery');
-  await expect(recovery).toBeVisible();
-  await expect(detail.getByTestId('runtime-recovery')).toHaveCount(0);
-  return { started, recovery };
+  await expect(
+    page.getByTestId('chat-timeline').getByTestId('run-card-' + started.runId),
+  ).toBeVisible();
+  return detail;
 }
 
 test.describe('runtime continuation', () => {
@@ -60,14 +60,12 @@ test.describe('runtime continuation', () => {
     page,
     corral,
   }) => {
-    const { recovery } = await failedRunRecovery(page, corral);
-    await expect(recovery).toContainText(
-      'No verified runtime checkpoint. Send a new request to continue from the existing results.',
+    const detail = await failedRunRecovery(page, corral);
+    await expect(page.getByTestId('runtime-recovery')).toHaveCount(0);
+    await expect(detail).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start a new Run from checkpoint' })).toHaveCount(
+      0,
     );
-    await expect(
-      recovery.getByRole('button', { name: 'Start a new Run from checkpoint' }),
-    ).toHaveCount(0);
-    await expect(recovery).not.toContainText('RuntimeRecovery.blockers');
     expect(corral.errors).toEqual([]);
   });
 });

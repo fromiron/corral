@@ -1,7 +1,6 @@
 export const reviewGuideMessages = {
   en: {
     title: 'AI review guide',
-    intro: 'See what changed, what to check and which files to read first.',
     notSaved: 'No guide has been saved for this comparison.',
     nothing: 'There are no changes to explain in this comparison.',
     full: 'All changes',
@@ -54,7 +53,6 @@ export const reviewGuideMessages = {
   },
   ko: {
     title: 'AI 리뷰 가이드',
-    intro: '무엇이 바뀌었는지 요약하고, 검토할 부분과 파일을 읽을 순서를 안내합니다.',
     notSaved: '이 범위에는 저장된 가이드가 없습니다.',
     nothing: '이 범위에 요약할 변경이 없습니다.',
     full: '전체 변경',

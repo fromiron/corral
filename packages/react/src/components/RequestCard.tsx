@@ -21,6 +21,7 @@ export function RequestCardHead({
   titleId,
   titleRef,
   owner,
+  detail,
   aside,
   action,
 }: {
@@ -29,6 +30,7 @@ export function RequestCardHead({
   /** The title takes focus when a stepped request moves to another step. */
   titleRef?: Ref<HTMLParagraphElement>;
   owner?: ReactNode;
+  detail?: ReactNode;
   aside?: ReactNode;
   /** A control of the host's frame (see `RowAction`). */
   action?: ReactNode;
@@ -64,6 +66,7 @@ export function RequestCardHead({
             ) : null}
           </span>
         ) : null}
+        {detail}
       </div>
       {aside ? <span className="-my-1 flex shrink-0">{aside}</span> : null}
     </div>

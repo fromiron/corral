@@ -33,6 +33,7 @@ import { Check, ChevronDown, Ellipsis, Pin, Undo2 } from '@corral/react/icons';
 import { type ReactNode, type RefObject, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { MeetingDiagnostics } from '../../../workbench/MeetingDiagnostics.tsx';
+import { faceIn } from '../../../workbench/meetingBots.ts';
 import { reveal } from '../../../workbench/reviewNavigation.ts';
 import { RecipientChips } from '../../../workbench/session/composer/RecipientChips.tsx';
 import { useContainerStep } from '../../../workbench/useContainerAtLeast.ts';
@@ -320,7 +321,7 @@ export function MeetingBoard({
         {several ? (
           <span data-board-supporters className="ms-1.5 flex shrink-0 gap-0.5">
             {[...new Set(refs.map((ref) => ref.participantId))].map((id) => (
-              <AgentAvatar key={id} name={nameOf(id)} size={18} />
+              <AgentAvatar key={id} name={nameOf(id)} face={faceIn(view.config, id)} size={18} />
             ))}
           </span>
         ) : null}
@@ -685,7 +686,7 @@ export function MeetingBoard({
     <div
       key="final"
       data-board-final
-      className="order-1 flex min-w-0 flex-col gap-4 @4xl:order-2 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
+      className="order-1 flex min-w-0 flex-col gap-4 @4xl:order-2 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:py-0.5 @4xl:ps-0.5 @4xl:pe-2"
     >
       {final({
         hot: link.from === 'trail' ? link.cardId : null,
@@ -851,7 +852,11 @@ export function MeetingBoard({
                           className="flex min-w-0 flex-col gap-2"
                         >
                           {speaker.participantId ? (
-                            <AgentIdentity name={nameOf(speaker.participantId)} avatarSize={20} />
+                            <AgentIdentity
+                              name={nameOf(speaker.participantId)}
+                              face={faceIn(view.config, speaker.participantId)}
+                              avatarSize={20}
+                            />
                           ) : (
                             <SectionLabel>{t('record.unattributed')}</SectionLabel>
                           )}
@@ -916,7 +921,11 @@ export function MeetingBoard({
             <RecipientChips
               auto={false}
               value={challengers}
-              people={view.config.participants.map((p) => ({ id: p.participantId, name: p.name }))}
+              people={view.config.participants.map((p) => ({
+                id: p.participantId,
+                name: p.name,
+                face: p.face,
+              }))}
               disabled={command.busy}
               onChange={(next) => setChallengers(next === 'auto' ? [] : next)}
             />

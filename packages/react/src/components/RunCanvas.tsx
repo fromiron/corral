@@ -1,4 +1,4 @@
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { type ExternalAgentDetail, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { pendingInteractions, type RunProjection } from '@corral/core';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -14,7 +14,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { ArrowRight, Repeat2, X } from '../icons.ts';
+import { ArrowDown, ArrowRight, ArrowUp, GitBranch, Repeat2, X } from '../icons.ts';
 import { useShape } from '../lib/shape-context.tsx';
 import { spring } from '../lib/springs.ts';
 import { cn } from '../lib/utils.ts';
@@ -29,7 +29,11 @@ import {
   workBranches,
 } from '../run/agent-graph-layout.ts';
 import { type AgentGraphRoute, TILE } from '../run/agent-graph-routes.ts';
-import { type ObservedAgentModel, observedAgentModels } from '../run/agent-models.ts';
+import {
+  type ObservedAgentModel,
+  observedAgentModels,
+  useModelDisplayName,
+} from '../run/agent-models.ts';
 import { type RunDisplaySnapshot, useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
 import { reportedRoutes } from '../run/reported-graph.ts';
 import type { NodeRunStatus } from '../run/selectors.ts';
@@ -47,12 +51,21 @@ import {
   type AgentMark,
   type AgentStatus,
   Button,
+  focusRingInset,
+  fontWeights,
   Popover,
   PopoverClose,
   PopoverCreateHandle,
   PopoverPopup,
   PopoverTitle,
   PopoverTrigger,
+  ScrollArea,
+  SectionLabel,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   toneColor,
 } from './index.ts';
 import { type AgentPresentation, RunAgentList } from './RunAgentList.tsx';
@@ -259,6 +272,163 @@ function useMessageFocus() {
   };
 }
 
+type ExternalPreview = {
+  runId: string;
+  nodeId: string;
+  value: ExternalAgentDetail | 'loading' | 'unavailable';
+};
+
+function ReportedRelations({
+  nodeId,
+  edges,
+  nameOf,
+}: {
+  nodeId: string;
+  edges: Edge[];
+  nameOf: (id: string) => string;
+}) {
+  const t = useTranslations('RunCanvas');
+  const shape = useShape();
+  const lineage = [];
+  const peers = new Map<string, { sent?: number; received?: number }>();
+  for (const edge of edges) {
+    const outgoing = edge.source === nodeId;
+    if (!outgoing && edge.target !== nodeId) continue;
+    const peer = outgoing ? edge.target : edge.source;
+    if (edge.reported === 'spawn') {
+      const Icon = outgoing ? ArrowRight : GitBranch;
+      lineage.push(
+        <li key={edge.id} className="flex items-center gap-1.5 wrap-anywhere text-muted-foreground">
+          <Icon aria-hidden className="size-3.5 shrink-0" />
+          {t(outgoing ? 'startedChild' : 'fork', { name: nameOf(peer) })}
+        </li>,
+      );
+    } else if (edge.reported === 'message' && edge.messageCount) {
+      const counts = peers.get(peer) ?? {};
+      counts[outgoing ? 'sent' : 'received'] = edge.messageCount;
+      peers.set(peer, counts);
+    }
+  }
+  return (
+    <>
+      {lineage.length ? <ul className="grid gap-1">{lineage}</ul> : null}
+      {peers.size ? (
+        <Table className="text-caption">
+          <caption className="pb-1">
+            <SectionLabel>{t('peerMessages')}</SectionLabel>
+          </caption>
+          <TableBody>
+            {[...peers].map(([peer, counts]) => (
+              <TableRow key={peer} className="*:border-b-0">
+                <TableHead scope="row" className="p-0 wrap-anywhere">
+                  {nameOf(peer)}
+                </TableHead>
+                {(['sent', 'received'] as const).map((direction) => {
+                  const count = counts[direction];
+                  const Icon = direction === 'sent' ? ArrowUp : ArrowDown;
+                  const label = count && t(direction, { count });
+                  return (
+                    <TableCell key={direction} className="w-px py-0.5 pr-0 pl-1 text-right">
+                      {label ? (
+                        <span title={label}>
+                          <span className="sr-only">{label}</span>
+                          <span
+                            aria-hidden
+                            className={cn(
+                              shape.chip,
+                              'inline-flex items-center gap-1 bg-muted px-1.5 py-0.5 align-middle text-foreground tabular-nums',
+                            )}
+                          >
+                            <Icon className="size-3.5 text-emphasis" />
+                            {count}
+                          </span>
+                        </span>
+                      ) : null}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+    </>
+  );
+}
+
+function ReportedDetail({ value }: { value: ExternalPreview['value'] }) {
+  const t = useTranslations('RunCanvas');
+  const summary = useTranslations('RunSummary');
+  const status = useTranslations('Status');
+  if (typeof value === 'string')
+    return (
+      <p role="status" className="text-muted-foreground">
+        {t(value)}
+      </p>
+    );
+  const { task, reply, tools } = value;
+  const occurrences = new Map<string, number>();
+  const activity = tools.items.length ? (
+    <ul className="grid gap-1">
+      {tools.items.map(({ kind, status: state }) => {
+        const occurrence = (occurrences.get(kind) ?? 0) + 1;
+        occurrences.set(kind, occurrence);
+        return (
+          <li
+            key={`${kind}:${occurrence}`}
+            className="flex items-center justify-between gap-2 text-caption"
+          >
+            <span className="text-foreground">{summary(`reportedTool.${kind}`)}</span>
+            <span className="text-muted-foreground">
+              {state === 'unknown' ? t('unknown') : status(state)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  ) : null;
+  return (
+    <div className="min-w-0 border-t border-border pt-1">
+      <ScrollArea
+        scrollFade
+        scrollFadePadding={false}
+        className="-mx-1 rounded-lg"
+        viewportClassName={cn(
+          'max-h-60 pr-3 pb-2 pl-1 focus-visible:mask-none! [&>div]:!min-w-0',
+          focusRingInset,
+        )}
+      >
+        <dl className="grid gap-3 pt-2.5 pb-1">
+          {(
+            [
+              ['childTask', task?.text, task?.truncated],
+              ['childTools', activity, tools.truncated],
+              ['childReply', reply?.text, reply?.truncated],
+            ] as const
+          ).map(([label, content, truncated]) => (
+            <div key={label} className="grid min-w-0 gap-0.5">
+              <dt
+                className="text-caption text-muted-foreground"
+                style={{ fontVariationSettings: fontWeights.semibold }}
+              >
+                {t(label)}
+              </dt>
+              <dd className="whitespace-pre-wrap wrap-anywhere text-body text-foreground">
+                {content || (
+                  <span className="text-caption text-muted-foreground">{t('notReported')}</span>
+                )}
+                {truncated && (
+                  <span className="block text-caption text-muted-foreground">{t('truncated')}</span>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </ScrollArea>
+    </div>
+  );
+}
+
 /** An observed relationship graph. Authoring nodes, ports and saved layout never enter this view. */
 export function RunCanvas({
   session,
@@ -267,6 +437,7 @@ export function RunCanvas({
   selectedNodeId,
   onSelectNode,
   renderNodePreview,
+  loadExternalAgentDetail,
   onFitWidthZoom,
 }: {
   session: RunSessionStore;
@@ -278,6 +449,11 @@ export function RunCanvas({
   onDisplayChange?: (display: 'map' | 'list') => void;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null, trigger?: HTMLElement | null) => void;
+  loadExternalAgentDetail?: (
+    runId: string,
+    executionId: string,
+    agent: number,
+  ) => Promise<ExternalAgentDetail | null>;
   renderNodePreview?: (
     nodeId: string,
     context: { close: () => void; trigger: HTMLElement | null; callerId?: string },
@@ -289,12 +465,14 @@ export function RunCanvas({
   onFitWidthZoom?: (zoom: number) => void;
 }) {
   const t = useTranslations('RunCanvas');
+  const modelName = useModelDisplayName();
   const statusText = useTranslations('Canvas.nodeStatus');
   const reduce = useReducedMotion() ?? false;
   const shape = useShape();
   const hasPreview = renderNodePreview !== undefined;
   const past = useRunDisplayPast();
-  const previewId = useId();
+  const runId = useStore(session, (state) => state.runId);
+  const [external, setExternal] = useState<ExternalPreview | null>(null);
   const [previewHandle] = useState(() =>
     PopoverCreateHandle<{ nodeId: string; callerId?: string }>(),
   );
@@ -314,7 +492,10 @@ export function RunCanvas({
       previousEvents = events;
       const graph = buildRunAgentGraph(projection);
       const models = Object.fromEntries(
-        graph.nodes.map((node) => [node.id, observedAgentModels(projection, node.executionIds)]),
+        graph.nodes.map((node) => [
+          node.id,
+          observedAgentModels(projection, node.executionIds, modelName),
+        ]),
       );
       const calls = Map.groupBy(
         Object.values(projection?.toolCalls ?? {}),
@@ -335,7 +516,7 @@ export function RunCanvas({
       });
       return serialized;
     };
-  }, []);
+  }, [modelName]);
   const signature = useRunDisplay(session, readGraph);
   const adviceText = useTranslations('Advice');
   const advisorWord = adviceText('advisor');
@@ -459,13 +640,13 @@ export function RunCanvas({
   const triggerFor = useCallback(
     (nodeId: string, button: ReactElement, callerId?: string) => (
       <PopoverTrigger
-        id={`${previewId}-${nodeId}${callerId ? `-from-${callerId}` : ''}`}
         handle={previewHandle}
+        data-preview-node={nodeId}
         payload={{ nodeId, ...(callerId ? { callerId } : {}) }}
         render={button}
       />
     ),
-    [previewId, previewHandle],
+    [previewHandle],
   );
 
   const nodeLayer = useMemo(
@@ -897,13 +1078,28 @@ export function RunCanvas({
       </ul>
       {renderNodePreview ? (
         <Popover
+          key={runId}
           handle={previewHandle}
           onOpenChange={(open, details) => {
-            if (open) {
-              previewTrigger.current =
-                details.trigger instanceof HTMLElement ? details.trigger : null;
-              setRestorePreviewFocus(true);
-            }
+            setExternal(null);
+            if (!open) return;
+            const trigger = details.trigger instanceof HTMLElement ? details.trigger : null;
+            previewTrigger.current = trigger;
+            setRestorePreviewFocus(true);
+            const node = graph.nodes.find((item) => item.id === trigger?.dataset.previewNode);
+            if (past || !node?.reported || !loadExternalAgentDetail || !runId) return;
+            const request: ExternalPreview = { runId, nodeId: node.id, value: 'loading' };
+            setExternal(request);
+            const finish = (value: ExternalPreview['value'] | null) => {
+              setExternal((current) =>
+                current === request ? (value ? { ...request, value } : null) : current,
+              );
+            };
+            void loadExternalAgentDetail(
+              runId,
+              node.reported.executionId,
+              node.reported.agent,
+            ).then(finish, () => finish('unavailable'));
           }}
         >
           {({ payload }) => {
@@ -937,21 +1133,10 @@ export function RunCanvas({
                     <span className="text-muted-foreground">
                       {t('reported')} · {present(node).statusLabel}
                     </span>
-                    <ul className="grid gap-1">
-                      {edges
-                        .filter((edge) => edge.source === node.id || edge.target === node.id)
-                        .map((edge) => (
-                          <li
-                            key={edge.id}
-                            className={cn(
-                              'wrap-anywhere',
-                              edge.reported === 'message' && 'text-emphasis',
-                            )}
-                          >
-                            {edge.label}
-                          </li>
-                        ))}
-                    </ul>
+                    <ReportedRelations nodeId={node.id} edges={edges} nameOf={nameOf} />
+                    {!past && external?.runId === runId && external?.nodeId === node.id ? (
+                      <ReportedDetail value={external.value} />
+                    ) : null}
                   </div>
                 ) : (
                   renderNodePreview(node.id, {

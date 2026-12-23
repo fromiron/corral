@@ -144,6 +144,7 @@ it('hands off only the adopted brief and preserves session execution defaults', 
   expect(receipt.brief).toContain('Rejected background');
   expect(receipt.criteria).toEqual(['Reviewable output']);
   expect(receipt.sourceTitle).toBe(f.source.title);
+  expect(receipt.targetTitle).toBe(f.target.title);
   const target = await f.repository.getSession(f.target.sessionId);
   expect(target).toMatchObject({ choice: null });
   expect(target?.entries).toHaveLength(1);
@@ -344,6 +345,47 @@ it('reads never start a round and explicit rediscussion pins the terminal result
   expect(receipt.result?.artifactVersionId).toBe('version_1');
 });
 
+it('asks only the participant who raised a criterion, with what they raised, and refuses anyone else', async () => {
+  const f = await setup();
+  const meeting = {
+    ...f.source.meeting,
+    decisions: [
+      {
+        ...decision,
+        itemMetadata: [
+          {
+            itemId: 'item_1',
+            field: 'acceptanceCriteria',
+            index: 0,
+            sourceRefs: [{ roundId: 'round_0', participantId: 'b' }],
+          },
+        ],
+      },
+    ],
+    decisionWithdrawals: [],
+  };
+  f.db
+    .prepare('UPDATE work_sessions SET meeting_json=? WHERE id=?')
+    .run(JSON.stringify(meeting), f.source.sessionId);
+  await f.service.send(f.source.sessionId, f.request);
+  const ask = (participantId: string) =>
+    f.service.rediscuss(f.source.sessionId, f.request.commandId, {
+      commandId: `ask_${participantId}`,
+      mode: 'mock',
+      ask: { participantId, question: '이 결과로 풀렸나요?' },
+    });
+  await expect(ask('a')).rejects.toMatchObject({ status: 400 });
+  expect(f.discuss).not.toHaveBeenCalled();
+  await ask('b');
+  expect(f.discuss).toHaveBeenCalledTimes(1);
+  const [, sent] = f.discuss.mock.calls[0] as unknown as [
+    string,
+    { text: string; mentions: string[] },
+  ];
+  expect(sent.mentions).toEqual(['b']);
+  expect(sent.text).toMatch(/^이 결과로 풀렸나요\?[\s\S]*- Reviewable output[\s\S]*The report\./);
+});
+
 it('discusses the last revision while preserving the handoff start identity', async () => {
   const f = await setup();
   await f.service.send(f.source.sessionId, f.request);
@@ -519,6 +561,7 @@ it('an active run appearing during preparation falls back to a draft', async () 
   expect(await f.service.send(f.source.sessionId, f.request)).toMatchObject({
     state: 'drafted',
     runId: null,
+    reason: 'RUN_ALREADY_ACTIVE',
   });
   expect((await f.repository.getSession(f.target.sessionId))?.entries[0]).toMatchObject({
     state: 'undelivered',

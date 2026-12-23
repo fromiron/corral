@@ -1,4 +1,5 @@
 import type { ExternalCollaboration } from '@corral/contracts';
+import type { childDetails } from './child-detail.ts';
 import { unknownRecord } from './client-policy.ts';
 
 type Participant = Extract<ExternalCollaboration, { kind: 'agent' }>;
@@ -126,10 +127,13 @@ function messageIndex(
       const message = id(update.messageId);
       if (!message || !known(owner)) return;
       const key = JSON.stringify([owner, message]);
+      if (update.sessionUpdate === 'session_message_chunk') return deliveries.get(key);
       const view = views.get(key) ?? {};
       for (const field of messageFields) if (field in update) view[field] = id(update[field]);
       views.set(key, view);
-      record(key, resolve(owner, view));
+      const delivery = resolve(owner, view);
+      record(key, delivery);
+      return delivery;
     },
   };
 }
@@ -267,12 +271,29 @@ export function observeCollaboration(children: ChildSessions, emit: Emit) {
     launches.set(key, agent);
     publish(agent, source, call.name === 'Skill' ? 'skill' : 'agent', state);
   };
-  return (root: string, addressed: unknown, update: Fields, flat: boolean) => {
+  return (
+    root: string,
+    addressed: unknown,
+    update: Fields,
+    flat: boolean,
+    details?: ReturnType<typeof childDetails>,
+  ) => {
     sessions.set(root, 0);
     const address = id(addressed);
     if (!address) return;
-    if (update.sessionUpdate === 'session_message') {
-      messages.update(address, update);
+    if (
+      update.sessionUpdate === 'session_message' ||
+      update.sessionUpdate === 'session_message_chunk'
+    ) {
+      const delivery = messages.update(address, update);
+      const owner = sessions.get(address);
+      if (owner !== undefined) {
+        const target =
+          delivery && agents.get(delivery.target)?.parent === delivery.source
+            ? delivery.target
+            : undefined;
+        details?.message(owner, target, update);
+      }
       return;
     }
     if (
@@ -303,17 +324,26 @@ export function observeCollaboration(children: ChildSessions, emit: Emit) {
             ? (prior?.state ?? 'unknown')
             : workState(unknownRecord(update.state) ?? {});
         publish(agent, owner, known?.origin ?? 'agent', state);
+        details?.include(agent)?.state(state, update.prompt ?? unknownRecord(update._meta)?.prompt);
         break;
       }
       case 'state_update': {
         const prior = agents.get(owner);
-        if (prior) publish(owner, prior.parent, prior.origin, workState(update));
+        if (prior) {
+          const state = workState(update);
+          publish(owner, prior.parent, prior.origin, state);
+          if (state === 'running' || state === 'waiting') details?.include(owner);
+          details?.get(owner)?.state(state);
+        }
         break;
       }
       case 'tool_call':
       case 'tool_call_update':
         tool(owner, update, flat);
+        details?.get(owner)?.update(update);
         break;
+      default:
+        details?.get(owner)?.update(update);
     }
   };
 }

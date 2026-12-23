@@ -1445,6 +1445,7 @@ export function GitPanel({
         </>
       ) : null}
       <PushDefaultDialog
+        scope="conversation"
         value={asking}
         onKeep={() => setAsking(null)}
         onConfirm={(value) => {

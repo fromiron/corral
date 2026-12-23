@@ -4,7 +4,7 @@ import type {
   ModelProfileView,
   ProviderAuthView,
 } from '@corral/client';
-import { sha256Hex } from '@corral/core';
+import { readableModelName, sha256Hex } from '@corral/core';
 import { profileReady } from '../../workbench/modelReadiness.ts';
 
 export const MODEL_FILTER_THRESHOLD = 6;
@@ -186,7 +186,7 @@ export function connectedModels(profiles: ModelProfileView[]): ConnectedModel[] 
       provider: view.provider,
       providerName: view.providerName,
       modelId: view.modelId,
-      name: view.modelName ?? view.modelId,
+      name: readableModelName(view),
       imageInput: view.imageInput === true,
     });
   }

@@ -1,4 +1,5 @@
 import type { AttemptGroupMember } from '@corral/contracts';
+import { modelNameAlone } from '@corral/core';
 import { externalAttemptModel } from '@corral/react';
 import type { ProfileInfo } from './useModels.ts';
 
@@ -7,7 +8,7 @@ export function attemptMemberModel(member: AttemptGroupMember, profiles: Profile
   if (!member.modelProfile) return null;
   const profile = profiles?.find(({ profileId }) => profileId === member.modelProfile);
   return {
-    name: profile?.modelName ?? profile?.label ?? member.modelProfile,
+    name: (profile && modelNameAlone(profile)) ?? profile?.label ?? member.modelProfile,
     key: member.modelProfile,
   };
 }

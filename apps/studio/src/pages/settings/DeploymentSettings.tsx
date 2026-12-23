@@ -3,7 +3,7 @@ import { type ProjectToolConfigRevision, RegisteredDeployment } from '@corral/co
 import { Button, Input, Textarea } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
   SettingsFormDialog,
@@ -43,11 +43,6 @@ export function DeploymentSettings({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const run = useSettingsTask(`project-deployments:${projectId}`);
-  const confirmLeave = useSettingsForm({
-    dirty: JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty),
-    pending: busy,
-    save: saveDraft,
-  });
   async function work(action: () => Promise<void>) {
     if (busy) return false;
     setBusy(true);
@@ -96,8 +91,7 @@ export function DeploymentSettings({
   async function submitDialog() {
     if (await saveDraft()) setDialogOpen(false);
   }
-  async function closeDialog() {
-    if (busy || !(await confirmLeave())) return;
+  function closeDialog() {
     setDialogOpen(false);
     setDraft(empty);
     setEditing(null);
@@ -144,9 +138,11 @@ export function DeploymentSettings({
                 setDraft(values);
                 setDialogOpen(true);
               }}
-              onRemove={() => {
-                add.current?.focus();
-                void work(() => save(deployments.filter((item) => item.id !== profile.id)));
+              onRemove={async () => {
+                const saved = await work(() =>
+                  save(deployments.filter((item) => item.id !== profile.id)),
+                );
+                if (saved) add.current?.focus();
               }}
             />
           ))}
@@ -177,7 +173,9 @@ export function DeploymentSettings({
             !draft.readbackArgv.trim()
           }
           {...(editing ? {} : { returnFocus: add })}
-          onClose={() => void closeDialog()}
+          dirty={JSON.stringify(draft) !== JSON.stringify(editing ? opened : empty)}
+          saveBeforeLeave={saveDraft}
+          onClose={closeDialog}
           onSubmit={() => void submitDialog()}
         >
           {(['id', 'name', 'environment', 'envRefs'] as const).map((key) => (
@@ -258,7 +256,13 @@ function DeploymentRow({
         <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>
           {t('edit')}
         </Button>
-        <SettingsRowRemove label={t('remove')} disabled={busy} onClick={onRemove} />
+        <SettingsRowRemove
+          label={t('remove')}
+          title={t('removeTitle', { name: profile.name })}
+          cancelLabel={t('cancel')}
+          disabled={busy}
+          onConfirm={onRemove}
+        />
       </SettingsRowActions>
     </SettingsRow>
   );

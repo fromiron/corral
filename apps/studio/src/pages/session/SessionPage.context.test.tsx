@@ -7,7 +7,7 @@ import {
   type SessionEntry,
   type WorkSession,
 } from '@corral/core';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -54,9 +54,6 @@ vi.mock('../../shortcutBindings.ts', async (original) => ({
   ...(await original<typeof import('../../shortcutBindings.ts')>()),
   useShortcutBindings() {},
 }));
-vi.mock('../Workbench.tsx', () => ({
-  useRemembered: (_key: string, initial: boolean) => useState(initial),
-}));
 vi.mock('../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/' }) }),
 }));
@@ -65,14 +62,6 @@ vi.mock('../../workbench/useModels.ts', () => ({
 }));
 vi.mock('../../workbench/useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
-}));
-// The activity bar has its own tests (ComposerActivity.test.tsx); here it only holds its place.
-vi.mock('../../workbench/session/ComposerActivity.tsx', () => ({
-  ComposerActivity: () => (
-    <div data-testid="activity-bar">
-      <div data-testid="composer-plan-fixture">Work plan</div>
-    </div>
-  ),
 }));
 vi.mock('../../workbench/ImageAttachments.tsx', () => ({
   ImageAttachmentPicker: () => null,
@@ -260,6 +249,7 @@ async function mount(
     const created = createStore<Record<string, unknown>>(() => ({
       runId,
       projection,
+      events: [],
       streamError: null,
       missingRunId: null,
       open: async () => {},
@@ -333,6 +323,53 @@ it('exposes the demo model picker as simulation without pretending a model is co
   expect(document.body.textContent).toContain(messages.Composer.modelPicker.demoEmpty);
   expect(document.querySelector('[role="option"]')).toBeNull();
   expect(document.querySelector('[role="switch"]')).toBeNull();
+});
+
+it('shows simulation for the default on a server with live models switched off', async () => {
+  fixture.profiles = [];
+  const f = await mount('simulation_default', null);
+  const picker = f.container.querySelector('[data-slot="model-picker-trigger"]');
+  expect(picker?.textContent).toContain('Simulation');
+  expect(picker?.getAttribute('aria-description') ?? '').not.toMatch(/model-a|Unavailable profile/);
+  await f.click('Model: Simulation');
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('No live model is called');
+  expect(dialog?.textContent).not.toMatch(/demo|model-a|Unavailable profile/i);
+  expect(dialog?.querySelector('[role="option"], [role="radio"]')).toBeNull();
+});
+
+it('keeps an explicitly saved missing profile even when its ID matches the simulated default', async () => {
+  fixture.profiles = [];
+  const f = await mount('missing_saved', null, [], [], 'server', false, {
+    session: { choice: { modelProfile: 'model-a' } },
+  });
+  await f.click('Model: model-a');
+  const option = document.querySelector('[role="option"]');
+  expect(option?.getAttribute('aria-disabled')).toBe('true');
+  expect(option?.textContent).toContain('model-a');
+  expect(option?.textContent).toContain(messages.Composer.modelPicker.missing);
+});
+
+it('keeps a saved ACP model and effort visible when the server has no native profiles', async () => {
+  fixture.profiles = [];
+  const f = await mount('missing_acp', null, [], [], 'server', false, {
+    session: {
+      choice: {
+        modelProfile: 'model-a',
+        externalAgent: {
+          agentId: 'writer',
+          config: {
+            model: { configId: 'model', value: 'model-b' },
+            reasoning: { configId: 'effort', value: 'high' },
+          },
+        },
+      },
+    },
+  });
+  const picker = f.container.querySelector('[data-slot="model-picker-trigger"]');
+  expect(picker?.getAttribute('aria-label')).toBe('Model: model-b high');
+  expect(picker?.getAttribute('aria-description')).toContain(messages.ExternalAgents.unavailable);
+  expect(picker?.textContent).not.toContain('Simulation');
 });
 
 it('queues a captured source with the draft images, consumes both, and starts that snapshot without consuming a later draft', async () => {
@@ -422,7 +459,7 @@ it('retries an uncertain queued snapshot with the same command identity and incl
   expect(edited.commandId).not.toBe(first.commandId);
 });
 
-it('leaves whole-run stop to the activity bar while composing a queued next request in the single input', async () => {
+it('keeps one whole-run Stop beside Send while composing a queued next request in the single input', async () => {
   const sessionId = 'stop_while_typing';
   writeComposerDraft(sessionId, {
     text: 'After this, summarize the result',
@@ -435,14 +472,13 @@ it('leaves whole-run stop to the activity bar while composing a queued next requ
   expect(f.container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(
     'After this, summarize the result',
   );
-  // The live run's Stop sits in the activity bar's panel, and in Send's place only while
-  // nothing is written: beside a draft, Send stays and no second Stop or Cancel appears.
   const stops = [...f.container.querySelectorAll('button')].filter(
     (button) =>
       button.textContent?.includes(messages.RunCommands.cancelRun) ||
       button.getAttribute('aria-label') === messages.Activity.stop,
   );
-  expect(stops).toHaveLength(0);
+  expect(stops).toHaveLength(1);
+  expect(stops[0]?.closest('[data-slot="composer-host"]')).not.toBeNull();
   expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
 });
 
@@ -534,11 +570,14 @@ it('clears a bare slash on Escape without sending it', async () => {
     input?.setSelectionRange(1, 1);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(input?.getAttribute('aria-expanded')).toBe('true');
+  const menu = document.getElementById(input?.getAttribute('aria-controls') ?? '');
+  expect(menu?.getAttribute('role')).toBe('listbox');
   await act(async () =>
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
   );
   expect(input?.value).toBe('');
+  expect(input?.hasAttribute('aria-controls')).toBe(false);
+  expect(menu?.isConnected).toBe(false);
   expect(f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled).toBe(
     true,
   );
@@ -837,10 +876,7 @@ it('still blocks a saved request when its selected live model is disconnected', 
     runId: run.runId,
   });
   await f.render(null, [queued]);
-  const start = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Start now',
-  );
-  await act(async () => start?.click());
+  await f.click('Start now');
   expect(f.transport.prepareRun).toHaveBeenCalledWith(
     expect.objectContaining({ choice: { modelProfile: 'missing' } }),
     expect.anything(),
@@ -1028,7 +1064,7 @@ it('two independent composers use one queued identity and a conflicting loser ca
 it('editing a queued request puts its text back in the composer and dismisses the entry', async () => {
   const sessionId = 'queue_edit';
   const f = await mount(sessionId, active, [queuedEntry(captured)]);
-  await f.click(`Edit queued request: ${queuedEntry(captured).text}`);
+  await f.click(`Move queued request to draft: ${queuedEntry(captured).text}`);
   expect(
     f.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]')?.value,
   ).toBe('Use the captured source');
@@ -1182,6 +1218,7 @@ it('a draft typed while idle waits behind a run of another session', async () =>
   expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
     sessionId,
     expect.objectContaining({ intent: 'queue', state: 'queued', text: 'Then check the docs' }),
+    expect.any(AbortSignal),
   );
 });
 

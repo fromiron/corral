@@ -1,6 +1,6 @@
 import type { WorkSession } from '@corral/core';
 import type { Page } from '@playwright/test';
-import { newConversation, requestBox, slash } from '../workbench.ts';
+import { disableQueueAutoStart, newConversation, requestBox, slash } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 const picker = (page: Page) =>
@@ -133,9 +133,8 @@ test.describe('queued permission ownership', () => {
     const queue = page.getByRole('region', { name: 'Queued requests' });
     await expect(queue).toContainText('Queued request');
     // Left on, the server would start it when the run ends; here the person starts it.
-    await queue
-      .getByRole('switch', { name: 'Start the next queued request when the run ends', exact: true })
-      .click();
+    await disableQueueAutoStart(page);
+    expect((await readSession(page)).autoStart).toBe(false);
     gate.resolve();
     await expect(queue.getByRole('button', { name: 'Start now' })).toBeEnabled({
       timeout: 20_000,

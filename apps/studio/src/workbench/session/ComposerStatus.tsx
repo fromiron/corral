@@ -1,6 +1,6 @@
 import type { SessionIntent, WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
-import { Square } from '@corral/react/icons';
+import { X } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { WORKSPACE_CHANGED } from '../../pages/FilesViews.tsx';
@@ -12,15 +12,19 @@ export function ComposerHeader({
   starting,
   onCancelStart,
 }: {
-  starting: boolean;
+  starting: boolean | 'cancelling';
   onCancelStart: () => void;
 }) {
   const t = useTranslations('Sessions');
   return (
     <>
-      {starting ? (
+      {starting === 'cancelling' ? (
+        <span role="status" className="px-2 text-caption text-muted-foreground">
+          {t('checkingCancellation')}
+        </span>
+      ) : starting ? (
         <Button variant="tertiary" data-slot="composer-run-header" onClick={onCancelStart}>
-          <Square className="size-3.5 fill-current" />
+          <X className="size-3.5" />
           {t('cancelStart')}
         </Button>
       ) : null}
@@ -33,14 +37,16 @@ export function ComposerStatus({
   reasoningBlocked,
   error,
   notice = null,
+  onViewRun,
 }: {
   liveUnavailable: boolean;
   reasoningBlocked: boolean;
   error: string | null;
   notice?: string | null;
+  onViewRun?: (() => void) | undefined;
 }) {
-  const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
+  const activity = useTranslations('Activity');
   return (
     <>
       {liveUnavailable || reasoningBlocked ? (
@@ -61,6 +67,11 @@ export function ComposerStatus({
       {notice && !error ? (
         <p role="status" className="px-4 pt-1 text-caption text-muted-foreground">
           {notice}
+          {onViewRun ? (
+            <Button variant="ghost" onClick={onViewRun}>
+              {activity('viewRecord')}
+            </Button>
+          ) : null}
         </p>
       ) : null}
     </>

@@ -90,9 +90,9 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { ConnectionIndicator, type ConnectionState } from './ConnectionIndicator.tsx';
 import { useLiveRunPresences } from './liveRunPresence.ts';
-import { openNewMeeting } from './NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
 import { useNeedsYouSnapshot } from './needsYouData.ts';
+import { openNewMeeting } from './newMeetingRequest.ts';
 import {
   completionBody,
   completionHref,
@@ -382,10 +382,8 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
 }
 
 /**
- * Row heights of the project list, per density. A session row holds its title and one line of
- * state and time, each at its type role's full line height, so neither line is clipped. The
- * virtual list estimates rows by these and draws session rows at exactly these heights. Every
- * project row uses one measured button height when that reading is non-zero.
+ * Row heights at a 16px root. Session links hold the title and state at full line height.
+ * The virtual list scales these estimates with the root and measures the project button.
  */
 export function sidebarRowHeights(compact: boolean) {
   return compact
@@ -456,7 +454,7 @@ const SessionRow = memo(function SessionRow({
   const { workspaces } = useServices();
   const calm = !active && !terminal && !waiting && Boolean(presence && CALM.has(presence.kind));
   const seen = !session.readState?.unread;
-  const unreadDot = !seen && presence?.kind === 'succeeded' && !working && !terminal && !waiting;
+  const unreadDot = !seen && presence?.glyph === 'done' && !working && !terminal && !waiting;
 
   return (
     <>
@@ -468,7 +466,7 @@ const SessionRow = memo(function SessionRow({
         // Two full lines: the icon sits on the title's line.
         className={cn(
           SESSION_ROW[size.variant],
-          'items-start py-1 [&>svg]:mt-0.5',
+          'items-start py-1 active:bg-active [&>svg]:mt-0.5',
           workspaces &&
             !retained &&
             'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
@@ -498,16 +496,15 @@ const SessionRow = memo(function SessionRow({
           </span>
           <span
             data-session-line="state"
-            className={cn(
-              size.type.caption,
-              'truncate text-muted-foreground',
-              origin && 'flex items-center',
-            )}
+            className={cn(size.type.caption, 'relative flex text-muted-foreground')}
           >
-            {/* The state is the kit mark and its name, never words: the
-                                    body says it (docs/specs/features/presence.md). The slot
-                                    stays without a mark, so the time never moves. */}
-            <span className="mr-1.5 inline-flex align-middle">
+            {/* The state is the kit mark and its name, never words: the body says it
+                (docs/specs/features/presence.md). It hangs under the row's icon, so the
+                time starts on the title's line and never moves. */}
+            <span
+              className="absolute inset-y-0 right-full mr-2 flex items-center justify-center"
+              style={{ width: size.icon }}
+            >
               {unreadDot ? (
                 <span
                   className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
@@ -519,16 +516,20 @@ const SessionRow = memo(function SessionRow({
                 <PresenceMark presence={presence} />
               )}
             </span>
-            {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-            {draft ? (
-              <span className="shrink-0 whitespace-pre text-foreground">{ts('localDraft')} · </span>
-            ) : null}
-            {origin ? (
-              <span className="min-w-0 truncate" title={origin}>
-                {origin}
-              </span>
-            ) : null}
-            {origin ? <span className="shrink-0 whitespace-pre">{` · ${age}`}</span> : age}
+            <span className={cn('min-w-0 truncate', origin && 'flex items-center')}>
+              {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
+              {draft ? (
+                <span className="shrink-0 whitespace-pre text-foreground">
+                  {ts('localDraft')} ·{' '}
+                </span>
+              ) : null}
+              {origin ? (
+                <span className="min-w-0 truncate" title={origin}>
+                  {origin}
+                </span>
+              ) : null}
+              {origin ? <span className="shrink-0 whitespace-pre">{` · ${age}`}</span> : age}
+            </span>
           </span>
           {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
           {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}
@@ -671,12 +672,22 @@ function ProjectsPane({
   const [contextOpen, setContextOpen] = useState(false);
   const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
   const scroll = useRef<HTMLElement>(null);
+  const primaryMenu = useRef<HTMLUListElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const size = useSize();
   const compact = size.variant === 'compact';
-  const heights = useMemo(() => sidebarRowHeights(compact), [compact]);
+  const [textScale, setTextScale] = useState(1);
   const [projectHeight, setProjectHeight] = useState<number | undefined>(undefined);
+  const heights = useMemo(() => {
+    const base = sidebarRowHeights(compact);
+    return {
+      heading: PROJECTS_HEADER_HEIGHT * textScale,
+      project: projectHeight ?? base.project * textScale,
+      session: base.session * textScale,
+      empty: base.empty * textScale,
+    };
+  }, [compact, projectHeight, textScale]);
   const currentSessions = useMemo(
     () =>
       model.sessions.map((session) => {
@@ -740,12 +751,7 @@ function ProjectsPane({
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
-    estimateSize: (index) => {
-      const row = rows[index];
-      if (row?.kind === 'heading') return PROJECTS_HEADER_HEIGHT;
-      if (row?.kind === 'project') return projectHeight ?? heights.project;
-      return heights[row?.kind ?? 'session'];
-    },
+    estimateSize: (index) => heights[rows[index]?.kind ?? 'session'],
     scrollMargin,
     overscan: 2,
     getItemKey: useCallback(
@@ -768,19 +774,23 @@ function ProjectsPane({
     if (!viewport || !menu) return;
     // The primary menu and project label share this scroller. Their measured
     // height is the virtual list's origin, not another scroll surface.
-    const measure = () =>
+    const measure = () => {
+      const rem = Number.parseFloat(getComputedStyle(menu.ownerDocument.documentElement).fontSize);
+      setTextScale(rem > 0 ? rem / 16 : 1);
       setScrollMargin(
         menu.getBoundingClientRect().top -
           viewport.getBoundingClientRect().top +
           viewport.scrollTop,
       );
+    };
     measure();
     const observer = new ResizeObserver(measure);
     const content = menu.closest('[data-sidebar="content"]');
     observer.observe(content ?? menu);
+    if (primaryMenu.current) observer.observe(primaryMenu.current);
     return () => observer.disconnect();
   }, []);
-  // A density change resizes every row: the virtual list lays them out again.
+  // estimateSize changes do not invalidate the virtualizer's cached positions.
   const laidOut = useRef(heights);
   useLayoutEffect(() => {
     if (laidOut.current === heights) return;
@@ -809,14 +819,6 @@ function ProjectsPane({
     observer.observe(button);
     return () => observer.disconnect();
   }, [renderedRows, heights]);
-  // estimateSize is not a measurement dependency, so a new project height has
-  // to drop the cached estimate explicitly.
-  const measuredProject = useRef(projectHeight);
-  useLayoutEffect(() => {
-    if (measuredProject.current === projectHeight) return;
-    measuredProject.current = projectHeight;
-    virtual.measure();
-  }, [projectHeight, virtual]);
   const measurements = virtual.measurementsCache;
   const tree = useMemo(() => {
     const groups: {
@@ -842,7 +844,7 @@ function ProjectsPane({
         });
       const group = groups.at(-1);
       if (!group || row.kind === 'heading') {
-        offset += row.kind === 'heading' ? PROJECTS_HEADER_HEIGHT : heights.session;
+        offset += heights[row.kind];
         continue;
       }
       const measured = useMeasured ? measurements[index] : undefined;
@@ -882,19 +884,18 @@ function ProjectsPane({
     virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
-  const update = async (session: ListedSession, patch: { title?: string; pinned?: boolean }) => {
+  const togglePin = async (session: ListedSession) => {
     setBusy(true);
     setError(null);
     try {
       const result = await repository.updateSession(session.sessionId, {
-        ...patch,
+        pinned: !session.pinned,
         expectedRevision: session.revision,
       });
       if (!result.ok) {
         setError(failureText(result));
         return false;
       }
-      setEditing(null);
       projectsChanged();
       await router.invalidate();
       return true;
@@ -944,7 +945,7 @@ function ProjectsPane({
     <>
       {signalActions(session, working, true)}
       <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
-      <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
+      <MenuItem disabled={busy} onClick={() => void togglePin(session)}>
         {session.pinned ? ts('unpin') : ts('pin')}
       </MenuItem>
       <MenuItem
@@ -1166,7 +1167,7 @@ function ProjectsPane({
           }}
         >
           <SidebarGroup>
-            <SidebarMenu>
+            <SidebarMenu ref={primaryMenu}>
               <SidebarMenuItem>
                 {newShortcut ? (
                   // The row already says what it does; its tooltip adds only the shortcut.
@@ -1440,13 +1441,7 @@ function ProjectsPane({
         </p>
       ) : null}
       {projectActions.confirmation}
-      <RenameSessionDialog
-        title={editing?.title ?? null}
-        busy={busy}
-        error={editing ? error : null}
-        onSave={(title) => (editing ? update(editing, { title }) : Promise.resolve(false))}
-        onClose={() => setEditing(null)}
-      />
+      <RenameSessionDialog session={editing} onClose={() => setEditing(null)} />
       {deleting ? (
         <SessionDeletionDialog
           open

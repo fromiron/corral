@@ -11,15 +11,17 @@ import type {
   SkillRef,
   TextAttachment,
 } from '@corral/contracts';
-import type {
-  CancelStartResult,
-  RunSummary,
-  SessionEntryStart,
-  SessionIntent,
-  StartRunResult,
-  WorkSession,
+import {
+  type CancelStartRequest,
+  type CancelStartResult,
+  queueSubmissionRevision,
+  type RunSummary,
+  type SessionEntryStart,
+  type SessionIntent,
+  type StartRunResult,
+  type WorkSession,
 } from '@corral/core';
-import { createPendingSessionCommands } from '../../../pendingCommands.ts';
+import type { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import type { StudioServices } from '../../../services.tsx';
 import { conversationRequest } from '../../../sessionActions.ts';
 import type { Delivery } from '../../composerIntent.ts';
@@ -30,9 +32,7 @@ import { requestCommandSeed } from '../../modelChoice.ts';
 
 export const newCommandId = () => `cmd_${globalThis.crypto.randomUUID()}`;
 
-// Keep uncertain requests across SPA navigation, never request controllers.
-export const pendingSessionCommands = createPendingSessionCommands();
-export type PendingSessionCommands = typeof pendingSessionCommands;
+export type PendingSessionCommands = ReturnType<typeof createPendingSessionCommands<ComposerSend>>;
 export type PendingCommand = NonNullable<ReturnType<PendingSessionCommands['get']>>;
 
 export type Ref<T> = { current: T };
@@ -43,6 +43,7 @@ export interface CommandSlot {
   pending: Ref<PendingCommand | null>;
   store: Pick<PendingSessionCommands, 'get' | 'set' | 'delete'>;
   newId: () => string;
+  remember?: (command: PendingCommand, withdrawal?: CancelStartRequest) => void;
   /** A send is in flight: pressing it again sends nothing more. */
   sending: Ref<boolean>;
 }
@@ -67,6 +68,23 @@ export interface PendingStart {
   commandId: string;
   started: boolean;
   cancellation?: Promise<CancelStartResult>;
+  queueEntry?: SessionEntryInput;
+  rememberWithdrawal?: (command: CancelStartRequest) => void;
+  withdrawal?: { command: CancelStartRequest; result: Promise<WithdrawalResult> };
+}
+
+type WithdrawalResult = CancelStartResult | 'rejected' | null;
+
+async function withdrawQueueEntry(
+  services: Pick<StudioServices, 'transport'>,
+  command: CancelStartRequest,
+): Promise<WithdrawalResult> {
+  try {
+    return await services.transport.cancelStart(command);
+  } catch (error) {
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) return 'rejected';
+    return null;
+  }
 }
 
 export function cancelPendingStart(
@@ -76,7 +94,19 @@ export function cancelPendingStart(
   newId: () => string,
 ) {
   if (!request || request.controller.signal.aborted) return;
-  if (request.started) {
+  if (request.queueEntry) {
+    const command = {
+      commandId: request.commandId,
+      sessionId,
+      cancelCommandId: newId(),
+      queueRevision: queueSubmissionRevision(sessionId, request.queueEntry),
+    };
+    request.rememberWithdrawal?.(command);
+    request.withdrawal = {
+      command,
+      result: withdrawQueueEntry(services, command),
+    };
+  } else if (request.started) {
     request.cancellation = services.transport.cancelStart({
       commandId: request.commandId,
       sessionId,
@@ -87,6 +117,7 @@ export function cancelPendingStart(
 }
 
 export interface StartDeps {
+  checkOnly?: () => boolean;
   invokedSkill?: SkillRef;
   services: Pick<StudioServices, 'mode' | 'live' | 'transport'>;
   session: WorkSession;
@@ -94,6 +125,7 @@ export interface StartDeps {
   tools?: import('../../sessionDraft.ts').ToolSettings | undefined;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
+  compact?: boolean;
   commands: CommandSlot;
   pendingStart: Ref<PendingStart | null>;
   onStarting: (choosing: boolean) => void;
@@ -171,10 +203,13 @@ async function prepare(
   if (command?.commandId === proposed.commandId) {
     command.request = structuredClone(proposed);
     commands.store.set(session.sessionId, command);
+    commands.remember?.(command);
     return command.request;
   }
   return proposed;
 }
+
+export class StartCancelled extends Error {}
 
 async function withStart<T>(
   deps: StartDeps,
@@ -191,7 +226,16 @@ async function withStart<T>(
   try {
     const body = await prepare(deps, request, proposed);
     request.controller.signal.throwIfAborted();
+    if (deps.checkOnly?.()) throw new StartCancelled();
     return await send(request, body);
+  } catch (failure) {
+    if (
+      request.controller.signal.aborted &&
+      failure instanceof DOMException &&
+      failure.name === 'AbortError'
+    )
+      throw new StartCancelled();
+    throw failure;
   } finally {
     if (deps.pendingStart.current === request) {
       deps.pendingStart.current = null;
@@ -228,37 +272,49 @@ export async function startNext(
         brief,
         choice: deps.choice,
         ...deps.tools,
-        ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
+        ...(deps.throughRunId
+          ? { throughRunId: deps.throughRunId, ...(deps.compact ? { compact: true } : {}) }
+          : {}),
         ...(refs.length ? { references: refs } : {}),
       });
   if (goal) proposed.goal = goal;
   if (!start && deps.invokedSkill) proposed.invokedSkill = deps.invokedSkill;
-  return withStart(deps, proposed, async (request, body) => {
-    let result: StartRunResult;
-    try {
-      request.started = true;
-      result = await services.transport.startRun(body, request.controller.signal);
-    } catch (failure) {
-      if (!request.cancellation) throw failure;
-      const cancelled = await request.cancellation;
-      if (!cancelled.start) throw new DOMException('Cancelled', 'AbortError');
-      result = cancelled.start;
-    }
-    const cancellation = request.cancellation ? await request.cancellation : null;
-    // A dropped HTTP response can hide a committed run; keep its original receipt.
-    if (cancellation?.start) result = cancellation.start;
-    return {
-      request: body,
-      runId: result.runId,
-      detail: result.receipt.error?.message ?? null,
-      code: result.receipt.error?.code,
-      error: result.receipt.error ?? undefined,
-      cancelled: cancellation !== null,
-      ...(cancellation?.cancellation?.error
-        ? { cancelError: cancellation.cancellation.error.message }
-        : {}),
-    };
-  });
+  const previous = deps.commands.pending.current?.request;
+  const prior =
+    previous?.commandId === commandId
+      ? await services.transport.getStartReceipt?.(commandId)
+      : null;
+  if (prior?.sessionId && prior.sessionId !== session.sessionId)
+    throw new Error('Start receipt belongs to another session.');
+  const { body, result, cancellation } =
+    prior && previous
+      ? { body: previous, result: prior, cancellation: null }
+      : await withStart(deps, proposed, async (request, body) => {
+          request.started = true;
+          let result: StartRunResult;
+          try {
+            result = await services.transport.startRun(body, request.controller.signal);
+          } catch (failure) {
+            if (!request.cancellation) throw failure;
+            const cancelled = await request.cancellation;
+            if (!cancelled.start) throw new DOMException('Cancelled', 'AbortError');
+            result = cancelled.start;
+          }
+          const cancellation = request.cancellation ? await request.cancellation : null;
+          return { body, result: cancellation?.start ?? result, cancellation };
+        });
+  if (!result.runId && result.receipt.status === 'cancelled') throw new StartCancelled();
+  return {
+    request: body,
+    runId: result.runId,
+    detail: result.receipt.error?.message ?? null,
+    code: result.receipt.error?.code,
+    error: result.receipt.error ?? undefined,
+    cancelled: cancellation !== null,
+    ...(cancellation?.cancellation?.error
+      ? { cancelError: cancellation.cancellation.error.message }
+      : {}),
+  };
 }
 
 export type SessionEntryInput = Parameters<StudioServices['repository']['addSessionEntry']>[1];
@@ -271,9 +327,18 @@ export interface RecordDeps {
   onTitleChange: () => void;
 }
 
-export async function recordEntry(deps: RecordDeps, entry: SessionEntryInput) {
-  const saved = await deps.services.repository.addSessionEntry(deps.session.sessionId, entry);
-  if (!saved.ok) throw new Error(deps.messages.failed(saved.message));
+export async function recordEntry(
+  deps: RecordDeps,
+  entry: SessionEntryInput,
+  signal?: AbortSignal,
+) {
+  const saved = signal
+    ? await deps.services.repository.addSessionEntry(deps.session.sessionId, entry, signal)
+    : await deps.services.repository.addSessionEntry(deps.session.sessionId, entry);
+  if (!saved.ok)
+    throw new Error(
+      saved.error === 'storage_unavailable' ? saved.message : deps.messages.failed(saved.message),
+    );
   if (saved.session.title !== deps.session.title) deps.onTitleChange();
 }
 
@@ -284,6 +349,8 @@ export interface Refusal {
   code?: string | undefined;
   owner?: CommandError['owner'];
   network?: boolean;
+  volatile?: boolean;
+  withdrawal?: boolean;
   field?: string;
   /**
    * The refused request is in the conversation with its reason: its message's meta line says
@@ -296,9 +363,11 @@ export interface SendDeps extends StartDeps, RecordDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'transport' | 'controlGoal' | 'repository'>;
   messages: {
     failed: (message: string) => string;
+    refreshFailed: string;
   };
-  ownActive: RunSummary | null;
+  ownActive: Pick<RunSummary, 'runId'> | null;
   runMode: 'mock' | 'live';
+  onStarted?: (runId: string | null) => void;
   setBusy: (busy: boolean) => void;
   setError: (message: string | null) => void;
   setRefusal: (refusal: Refusal | null) => void;
@@ -326,11 +395,52 @@ export interface SendInput {
   revision: number;
 }
 
+export interface ComposerSend {
+  input: SendInput;
+  settings: Pick<SendDeps, 'choice' | 'tools' | 'throughRunId' | 'compact' | 'ownActive'>;
+  withdrawal?: CancelStartRequest;
+  stamp?: string | null;
+}
+
+export function submissionKey({ input, settings }: ComposerSend) {
+  const { body, intent, delivery, steerTarget, attachments, images, permissionMode, invokedSkill } =
+    input;
+  if (intent === 'steer')
+    return [
+      'steer',
+      settings.ownActive?.runId,
+      steerTarget,
+      delivery,
+      body,
+      attachments.map((item) => item.sha256).join(','),
+    ].join('\u0000');
+  const refs = [...input.references, ...attachments, ...images];
+  const seed =
+    requestCommandSeed(body, refs, settings.choice, settings.tools) +
+    (permissionMode ? `\u0000permission:${permissionMode}` : '') +
+    (settings.compact ? '\u0000compact' : '') +
+    (invokedSkill ? `\u0000skill:${invokedSkill.resourceHash}:${invokedSkill.entry}` : '');
+  return intent === 'queue' ? `queue\u0000${seed}` : seed;
+}
+
 /** Whether a send went through, and whether the runtime lowered its interrupt to a join. */
 export interface SendOutcome {
   sent: boolean;
   lowered: boolean;
   startedRunId: string | null;
+  goalLookup?: 'present' | 'absent';
+  queueCancellation?: 'started' | 'withdrawn' | 'rejected';
+  unconfirmedWithdrawal?: CancelStartRequest;
+}
+
+async function refresh(deps: SendDeps, startedRunId?: string | null) {
+  try {
+    await deps.invalidate();
+  } catch {
+    if (startedRunId) deps.onStarted?.(null);
+    deps.setError(deps.messages.refreshFailed);
+  }
+  deps.onChange();
 }
 
 /** A refused request keeps its text, intent and references so it can be fixed and resent. */
@@ -342,8 +452,7 @@ async function refused(
   // A refusal is final for that command; the next attempt is a new command.
   clearPending(deps.commands);
   deps.setRefusal({ message, code, reason, owner, ...(recorded ? { recorded } : {}) });
-  await deps.invalidate();
-  deps.onChange();
+  await refresh(deps);
 }
 
 /** Sends the composer's text as its intent says. */
@@ -364,7 +473,10 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   deps.setBusy(true);
   deps.setError(null);
   deps.setRefusal(null);
-  const waiting = (commandId: string, afterSetup: boolean): SessionEntryInput => ({
+  const waiting = (
+    commandId: string,
+    afterSetup: boolean,
+  ): SessionEntryInput & { start: SessionEntryStart } => ({
     intent: 'queue',
     text: body,
     ...(input.answerLayout ? { answerLayout: input.answerLayout } : {}),
@@ -382,18 +494,12 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     },
   });
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
-  const seed =
-    requestCommandSeed(body, refs, deps.choice, deps.tools) +
-    (permissionMode ? `\u0000permission:${permissionMode}` : '') +
-    (input.invokedSkill
-      ? `\u0000skill:${input.invokedSkill.resourceHash}:${input.invokedSkill.entry}`
-      : '');
-  const arrived = async (key: string, commandId: string) =>
-    deps.commands.pending.current?.key === key
-      ? ((await services.repository.getSession(deps.session.sessionId))?.entries.find(
-          (entry) => entry.commandId === commandId,
-        ) ?? null)
-      : null;
+  const key = submissionKey({ input, settings: deps });
+  const again = deps.commands.pending.current?.key === key;
+  const keepDraft = () => {
+    clearPending(deps.commands);
+    return outcome;
+  };
   const sent = async () => {
     clearPending(deps.commands);
     // Text attachments ride every send; images a new or a next request (features/composer-flow.md).
@@ -402,8 +508,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       false,
       (intent !== 'next' && intent !== 'queue') || goal?.kind === 'show' || goal?.kind === 'clear',
     );
-    await deps.invalidate();
-    deps.onChange();
+    await refresh(deps, outcome.startedRunId);
     outcome.sent = true;
     return outcome;
   };
@@ -411,25 +516,59 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     !input.answerLayout && intent === 'next' && services.mode === 'server'
       ? parseGoalCommand(body, refs)
       : null;
+  const recoverEntry = async (commandId: string) => {
+    const session = await services.repository.getSession(deps.session.sessionId);
+    if (session?.sessionId !== deps.session.sessionId) throw new Error('Session unavailable.');
+    const entry = session.entries.find((item) => item.commandId === commandId);
+    if (!entry) return null;
+    if (entry.state === 'refused') {
+      await refused(deps, entry.refusal ?? { message: entry.detail ?? '' }, true);
+      return outcome;
+    }
+    if (entry.state === 'started') outcome.startedRunId = entry.runId;
+    return sent();
+  };
+  const finishWithdrawal = async (command: CancelStartRequest, result: WithdrawalResult) => {
+    if (result === 'rejected') {
+      outcome.queueCancellation = 'rejected';
+      clearPending(deps.commands);
+      await refresh(deps);
+      return outcome;
+    }
+    if (result?.queue === 'started' && result.start?.runId) {
+      outcome.queueCancellation = 'started';
+      outcome.startedRunId = result.start.runId;
+      return sent();
+    }
+    if (result?.queue === 'withdrawn') {
+      outcome.queueCancellation = 'withdrawn';
+      clearPending(deps.commands);
+    } else {
+      outcome.unconfirmedWithdrawal = command;
+    }
+    await refresh(deps);
+    return outcome;
+  };
   let started: string | null = null;
   try {
     if (goal?.kind === 'show' || goal?.kind === 'clear') {
-      let control =
-        deps.commands.pending.current?.key === seed
-          ? deps.commands.pending.current.goalControl
-          : undefined;
+      if (deps.checkOnly?.()) return keepDraft();
+      let control = again ? deps.commands.pending.current?.goalControl : undefined;
       if (!control) {
         const session = await services.repository.getSession(deps.session.sessionId);
+        if (deps.checkOnly?.()) return keepDraft();
+        if (goal.kind === 'show') outcome.goalLookup = session?.goal ? 'present' : 'absent';
         if (goal.kind === 'clear' && session?.goal) {
           control = {
             type: 'clear_goal',
-            commandId: commandFor(deps.commands, seed),
+            commandId: commandFor(deps.commands, key),
             goalId: session.goal.goalId,
             expectedGoalRevision: session.goalRevision ?? 0,
           };
           const pending = deps.commands.pending.current!;
           pending.goalControl = control;
           deps.commands.store.set(session.sessionId, pending);
+          deps.commands.remember?.(pending);
         }
       }
       if (control && services.controlGoal)
@@ -437,14 +576,11 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       return await sent();
     }
     if (intent === 'next') {
-      const again = deps.commands.pending.current?.key === seed;
-      const commandId = commandFor(deps.commands, seed);
+      const commandId = commandFor(deps.commands, key);
       started = commandId;
-      const landed = again ? await arrived(seed, commandId) : null;
-      if (landed) {
-        if (landed.state === 'started') outcome.startedRunId = landed.runId;
-        return await sent();
-      }
+      const recovered = again ? await recoverEntry(commandId) : null;
+      if (recovered) return recovered;
+      if (deps.checkOnly?.() && !deps.commands.pending.current?.request) return keepDraft();
       const {
         runId,
         detail,
@@ -482,8 +618,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       if (cancelled) {
         clearPending(deps.commands);
         if (cancelError) deps.setError(cancelError);
-        await deps.invalidate();
-        deps.onChange();
+        await refresh(deps);
         return outcome;
       }
       if (!runId) {
@@ -495,52 +630,73 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         return outcome;
       }
       outcome.startedRunId = runId;
+      deps.onStarted?.(runId);
     } else if (intent === 'queue') {
-      const key = `queue\u0000${seed}`;
-      const again = deps.commands.pending.current?.key === key;
       const commandId = input.queueCommandId ?? commandFor(deps.commands, key);
-      if (!(again && (await arrived(key, commandId)))) {
-        const entry = waiting(commandId, false);
-        await withStart(
-          deps,
-          {
-            ...entry.start!,
-            schemaVersion: '0.1',
-            commandId,
-            brief: body,
-            sessionId: deps.session.sessionId,
-            ...(refs.length ? { references: refs } : {}),
-          },
-          async (_request, prepared) => {
-            await recordEntry(deps, { ...entry, start: entryStart(prepared) });
-          },
-        );
-      }
-    } else if (intent === 'steer' && delivery && ownActive && steerTarget) {
-      // The delivery and the attachments are part of the instruction: changing either after a
-      // lost answer is a new command.
-      const commandId = commandFor(
-        deps.commands,
-        [
-          'steer',
-          steerTarget,
-          delivery,
-          body,
-          attachments.map((item) => item.sha256).join(','),
-        ].join('\u0000'),
-      );
-      const receipt = await services.transport.sendCommand({
-        schemaVersion: '0.1',
-        commandId,
-        runId: ownActive.runId,
-        type: 'steer',
-        payload: {
-          targetExecutionId: steerTarget,
-          text: body,
-          delivery,
-          ...(attachments.length ? { attachments } : {}),
+      const withdrawal = deps.commands.pending.current?.retry?.withdrawal;
+      if (withdrawal && withdrawal.commandId === commandId)
+        return await finishWithdrawal(withdrawal, await withdrawQueueEntry(services, withdrawal));
+      const recovered = again ? await recoverEntry(commandId) : null;
+      if (recovered) return recovered;
+      if (deps.checkOnly?.()) return keepDraft();
+      const entry = waiting(commandId, false);
+      const cancelled = await withStart(
+        deps,
+        {
+          ...entry.start,
+          schemaVersion: '0.1',
+          commandId,
+          brief: body,
+          sessionId: deps.session.sessionId,
+          ...(refs.length ? { references: refs } : {}),
         },
-      });
+        async (request, prepared) => {
+          const submission = { ...entry, start: entryStart(prepared) };
+          if (services.mode === 'server') {
+            request.queueEntry = submission;
+            const command = deps.commands.pending.current;
+            if (command?.commandId === commandId)
+              request.rememberWithdrawal = (withdrawal) =>
+                deps.commands.remember?.(command, withdrawal);
+          }
+          try {
+            await recordEntry(deps, submission, request.controller.signal);
+          } catch (error) {
+            if (!request.withdrawal) throw error;
+          }
+          if (request.withdrawal)
+            return finishWithdrawal(request.withdrawal.command, await request.withdrawal.result);
+          return null;
+        },
+      );
+      if (cancelled) return cancelled;
+    } else if (intent === 'steer' && delivery && ownActive && steerTarget) {
+      const commandId = commandFor(deps.commands, key);
+      const recovered = again ? await recoverEntry(commandId) : null;
+      if (recovered) return recovered;
+      const prior = again ? await services.transport.getReceipt(ownActive.runId, commandId) : null;
+      if (prior && (prior.runId !== ownActive.runId || prior.commandId !== commandId))
+        throw new Error('Message receipt identity mismatch.');
+      if (prior || deps.checkOnly?.()) {
+        services.transport.commandRecovery?.confirmed(ownActive.runId, commandId);
+        if (!prior) return keepDraft();
+      }
+      const command = deps.commands.pending.current;
+      if (!again && command) deps.commands.remember?.(command);
+      const receipt =
+        prior ??
+        (await services.transport.sendCommand({
+          schemaVersion: '0.1',
+          commandId,
+          runId: ownActive.runId,
+          type: 'steer',
+          payload: {
+            targetExecutionId: steerTarget,
+            text: body,
+            delivery,
+            ...(attachments.length ? { attachments } : {}),
+          },
+        }));
       // The instruction's own record (the run's directive) keeps its attachments.
       await recordEntry(deps, {
         intent,
@@ -564,7 +720,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     }
     return await sent();
   } catch (failure) {
-    if (failure instanceof DOMException && failure.name === 'AbortError') {
+    if (failure instanceof StartCancelled) {
       clearPending(deps.commands);
       return outcome;
     }
@@ -597,6 +753,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       await refused(deps, failure);
       return outcome;
     }
+    if (goal?.kind === 'show' || goal?.kind === 'clear') commandFor(deps.commands, key);
     // The answer was lost: the request may or may not have arrived. The text stays, and a
     // retry reuses the same command ID, so the runtime returns the first receipt.
     deps.setRefusal({

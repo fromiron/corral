@@ -20,6 +20,7 @@ export class SessionHistory {
   private readonly history: Message[];
   private readonly original: Message[];
   private readonly source?: SessionConversation;
+  private declined = false;
   private applied?: { covered: number; summary: ConversationSummary };
 
   private readonly recent = new Map<
@@ -122,6 +123,11 @@ export class SessionHistory {
     );
   }
 
+  declineChosen() {
+    this.declined = true;
+    this.failure = undefined;
+  }
+
   assertFits(context: Context, summarizing = false) {
     const window = this.source?.window;
     if (window?.historyUnavailable) throw this.refuse();
@@ -198,9 +204,16 @@ export class SessionHistory {
     const historyTokens =
       this.history.reduce((sum, msg) => sum + messageTokens(msg), 0) +
       (window.summary ? messageTokens(windowSummaryMessage(window.summary.text)) : 0);
-    if (historyTokens <= budget.historyHigh) return null;
-    const summaryRoom = Math.max(1, Math.floor(limit * 0.04));
-    const retained = Math.max(0, budget.historyLow - summaryRoom);
+    const chosen = historyTokens <= budget.historyHigh;
+    if (chosen && (!window.compact || this.declined)) return null;
+    const historyLow = chosen
+      ? Math.min(budget.historyLow, Math.floor(historyTokens * 0.3))
+      : budget.historyLow;
+    const summaryRoom = Math.max(
+      1,
+      Math.min(Math.floor(limit * 0.04), chosen ? Math.floor(historyTokens * 0.1) : limit),
+    );
+    const retained = Math.max(0, historyLow - summaryRoom);
     let recent = 0;
     let covered = this.turns.length;
     while (covered > 1) {
@@ -213,7 +226,7 @@ export class SessionHistory {
     }
     const low = Math.min(
       limit,
-      budget.fixed + budget.ledger + budget.repository + Math.max(budget.historyLow, summaryRoom),
+      budget.fixed + budget.ledger + budget.repository + Math.max(historyLow, summaryRoom),
     );
     const outputLimit = Math.max(
       1,
@@ -224,7 +237,7 @@ export class SessionHistory {
         recent -
         messageTokens(windowSummaryMessage('')),
     );
-    return { bounds, covered, limit, low, outputLimit };
+    return { bounds, covered, limit, low, outputLimit, chosen };
   }
 
   async compact(

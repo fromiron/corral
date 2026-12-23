@@ -965,6 +965,7 @@ function mountRail(current: MeetingView, fresh = false) {
           fresh={fresh}
           onJump={onJump}
           onOpenBoard={onOpenBoard}
+          onOutline={() => {}}
           onCollapse={() => {}}
         />
       </>,

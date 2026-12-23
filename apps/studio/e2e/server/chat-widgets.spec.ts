@@ -5,6 +5,7 @@ import {
   activityBar,
   activityLine,
   closePanel,
+  newConversation,
   openPanelTab,
   openTextSearch,
   requestBox,
@@ -55,7 +56,7 @@ function updatePlan(completed: number) {
 
 async function session(page: Page, corral: Harness) {
   await corral.open('/');
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 

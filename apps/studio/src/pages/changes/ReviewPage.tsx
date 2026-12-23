@@ -564,6 +564,7 @@ export function ReviewContent({
     return () => root.removeEventListener('keydown', onKey);
   }, [root]);
   const [commentSlot, setCommentSlot] = useState<HTMLElement | null>(null);
+  const [toolSlot, setToolSlot] = useState<HTMLElement | null>(null);
   const wide = useThreeColumns(root);
   const [decisionSlot, setDecisionSlot] = useState<HTMLElement | null>(null);
   const [sendSlot, setSendSlot] = useState<HTMLElement | null>(null);
@@ -704,18 +705,6 @@ export function ReviewContent({
                 '@min-[880px]/review:border-r @min-[880px]/review:border-b-0',
               )}
             >
-              {mode === 'server' && workspaces && own && changes?.from && changes.to ? (
-                <ComparisonSearch
-                  sessionId={session.sessionId}
-                  from={changes.from}
-                  to={changes.to}
-                  active={jump}
-                  onJump={(next) => {
-                    choose(next.path);
-                    setJump(next);
-                  }}
-                />
-              ) : null}
               <FileList
                 changes={changes}
                 groups={groups}
@@ -734,6 +723,22 @@ export function ReviewContent({
                 collapsed={listFolded}
                 onFold={(collapsed) => setFold({ file: selected, collapsed })}
                 sinceRead={scope?.kind === 'review'}
+                toolSlot={setToolSlot}
+                search={
+                  mode === 'server' && workspaces && own && changes?.from && changes.to ? (
+                    <ComparisonSearch
+                      sessionId={session.sessionId}
+                      from={changes.from}
+                      to={changes.to}
+                      active={jump}
+                      onJump={(next) => {
+                        choose(next.path);
+                        setJump(next);
+                        setFold({ file: next.path, collapsed: false });
+                      }}
+                    />
+                  ) : null
+                }
               />
               {nextGitOffset != null && changes?.from && changes.to ? (
                 <Button
@@ -790,6 +795,7 @@ export function ReviewContent({
                   }
                   mark={changeMark(reviewed, shownFile)}
                   pathMark={headMark}
+                  toolSlot={wide ? undefined : toolSlot}
                   navigation={hunkNav}
                   comments={
                     own

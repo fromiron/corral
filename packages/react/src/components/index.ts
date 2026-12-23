@@ -96,6 +96,8 @@ export {
   type AgentTreeLabels,
   type AgentTreeNode,
 } from './agent/agent-tree.tsx';
+export { BotFace, isPetFace } from './agent/bot-face.tsx';
+export { BotFaces, type BotFacesProps } from './agent/bot-faces.tsx';
 export {
   ConnectedMark,
   type Connection,
@@ -147,6 +149,7 @@ export {
   type ModelPickerReasoning,
   type ModelPickerSearch,
 } from './agent/model-picker.tsx';
+export { type PetPose, PetSprite } from './agent/pet-sprite.tsx';
 export {
   type PlanStep,
   PlanVsActual,
@@ -342,6 +345,7 @@ export {
   CommandMenuShortcut,
 } from './ui/command-menu.tsx';
 export * from './ui/dialog.tsx';
+export { FileThumbnail } from './ui/file-thumbnail.tsx';
 export * from './ui/input.tsx';
 export {
   InputCopy,

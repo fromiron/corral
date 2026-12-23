@@ -1287,6 +1287,78 @@ describe('meeting messages', () => {
     expect(f.seen).toHaveLength(3);
   });
 
+  it.each([
+    '@src/app.ts:L1-L3을 확인해 주세요',
+    '@src/app.ts:L1, @src/other.ts:L2 check',
+    'Check @src/app.ts:L1.',
+    'Check (@src/app.ts:L1) please',
+    '@"my file.ts":L2-L4에서 확인',
+    'Check @builder.ts:L1.',
+    '@src/@scope/builder.ts:L1을 확인해 주세요',
+    '(@"src/@architect file.ts":L4-L7)를 확인',
+  ])('keeps the whole team when a reference touches prose: %s', async (message) => {
+    const f = await fixture();
+    expect(await f.send('reference', message)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message,
+      kind: 'all',
+      participantIds: ['architect', 'builder', 'tester'],
+    });
+  });
+
+  it('keeps file line references in the message without addressing a participant', async () => {
+    const f = await fixture();
+    const text = '(@builder.ts:L1), @"src/a @tester.ts":L2-L4에서 @architect review this';
+    expect(await f.send('file', text)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    const view = await f.meetings.view(f.sessionId);
+    expect(view?.rounds[0]).toMatchObject({ message: text, participantIds: ['architect'] });
+    expect(await f.send('address', '@main.ts:L1 Builder, what do you think?')).toMatchObject({
+      ok: true,
+    });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[1]?.participantIds).toEqual(['builder']);
+    expect(await f.send('unknown', '@nobody please check @main.ts:L1')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+  });
+
+  it('reads no mention in a quoted record, and still sends it to the chosen participant', async () => {
+    const f = await fixture();
+    const text = 'Result: moved to @tanstack/react-router. @Tester was not asked.';
+    expect(await f.send('typed', text)).toMatchObject({ ok: false, error: 'invalid' });
+    expect(
+      await f.meetings.send(
+        f.sessionId,
+        { kind: 'message', commandId: 'quoted', mode: 'mock', text, mentions: ['architect'] },
+        { quotedText: true },
+      ),
+    ).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message: text,
+      participantIds: ['architect'],
+    });
+  });
+
+  it('checks the addressee immediately before a parenthesized file reference', async () => {
+    const f = await fixture();
+    const message = '@architect(@builder.ts:L1) 이 부분을 확인해 주세요';
+    expect(await f.send('adjacent', message)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    expect((await f.meetings.view(f.sessionId))?.rounds[0]).toMatchObject({
+      message,
+      kind: 'mention',
+      participantIds: ['architect'],
+    });
+    expect(await f.send('unknown', '@nobody(@builder.ts:L1) 확인')).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+  });
+
   it('@mentions narrow a round, and the secretary is called on its own', async () => {
     const f = await fixture();
     await f.send('c1', '@builder how long would it take?');
@@ -4192,5 +4264,53 @@ describe('the person’s decisions reach later answers', () => {
       { targetId: card!.cardId, anchored: true },
       { targetId: board.alternativeGroups[0]!.groupId, anchored: false },
     ]);
+  });
+});
+
+describe('a meeting with one participant', () => {
+  const SOLO: MeetingConfig = { ...CONFIG, participants: [CONFIG.participants[0]!] };
+
+  it('answers every message, consults no selector and offers no rebuttal', async () => {
+    const select = vi.fn(async () => ({ scores: [], needsReply: 0 }));
+    const f = await fixture({
+      config: SOLO,
+      scoreParticipants: select,
+      meetingPolicy: { needsReplyThreshold: 0.9 },
+    });
+    await f.send('first', 'Is a retry safe here?');
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(select).not.toHaveBeenCalled();
+    expect(view.rounds[0]).toMatchObject({
+      participantIds: ['architect'],
+      selection: { strategy: 'fallback', reason: 'only_participant' },
+    });
+    expect(view.rebuttal).toBeNull();
+    expect(await f.rebut('rebuttal')).toMatchObject({ ok: false, error: 'invalid' });
+    expect(f.seen[0]!.agent.prompt).not.toContain('other AI models');
+  });
+
+  it('refuses the questions that need several people and starts nothing', async () => {
+    const f = await fixture({ config: SOLO });
+    for (const extra of [{ blind: true }, { collaboration: 'synthesize' as const }])
+      expect(
+        await f.meetings.send(f.sessionId, {
+          kind: 'message',
+          commandId: `several_${Object.keys(extra)[0]}`,
+          mode: 'mock',
+          text: 'What do you all think?',
+          ...extra,
+        }),
+      ).toMatchObject({ ok: false, error: 'invalid' });
+    expect((await viewOf(f)).rounds).toEqual([]);
+    expect(f.seen).toEqual([]);
+  });
+
+  it('still leaves the secretary to the person', async () => {
+    const f = await fixture({ config: SOLO });
+    await f.send('to_secretary', 'Sum it up.', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds[0]?.participantIds).toEqual([SECRETARY_ID]);
+    expect(f.seen[0]!.agent.prompt).toContain('one participant');
   });
 });

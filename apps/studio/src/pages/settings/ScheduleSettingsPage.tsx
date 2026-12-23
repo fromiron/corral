@@ -1,12 +1,14 @@
 import { ApiError, SchedulesApi } from '@corral/client';
-import type { Schedule, ScheduleDraft, ScheduledOccurrence, ScheduleRule } from '@corral/contracts';
+import type {
+  Schedule,
+  ScheduleCondition,
+  ScheduleDraft,
+  ScheduledOccurrence,
+  ScheduleRule,
+} from '@corral/contracts';
 import {
   Button,
   cn,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
   focusRing,
   Input,
   ModelSelect,
@@ -40,6 +42,7 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const PAGE = 20;
+const CONDITIONS: ScheduleCondition[] = ['always', 'files_changed', 'pull_requests_changed'];
 
 type When = 'weekdays' | 'daily' | 'hourly' | 'weekly' | 'once' | 'interval';
 type Problem = 'conflict' | 'missing' | 'again' | 'invalid';
@@ -53,6 +56,7 @@ interface Form {
   at: string;
   minutes: string;
   where: string;
+  condition: ScheduleCondition;
   model: string;
 }
 
@@ -247,10 +251,8 @@ function ScheduleRow({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [latest, setLatest] = useState<ScheduledOccurrence | null>(null);
   const [history, rehistory] = useState(0);
-  const [confirming, setConfirming] = useState(false);
   const command = useRef<string | null>(null);
   const edit = useRef<HTMLButtonElement>(null);
-  const remove = useRef<HTMLElement | null>(null);
   const perform = async (kind: 'switch' | 'run' | 'remove', work: () => Promise<void>) => {
     if (busy) return;
     setBusy(kind);
@@ -285,6 +287,7 @@ function ScheduleRow({
     });
   const meta = [
     when(schedule),
+    schedule.condition === 'always' ? '' : t(`condition.${schedule.condition}`),
     schedule.enabled && schedule.nextAt ? t('next', { time: stamp(schedule.nextAt) }) : '',
   ]
     .filter(Boolean)
@@ -338,38 +341,21 @@ function ScheduleRow({
           {t('edit')}
         </Button>
         <SettingsRowRemove
+          key={schedule.revision}
           label={t('delete')}
+          title={t('deleteTitle', { name: schedule.title })}
+          description={t('deleteBody')}
+          cancelLabel={t('cancel')}
           disabled={busy !== null}
-          onClick={() => {
-            remove.current = document.activeElement as HTMLElement | null;
-            setConfirming(true);
-          }}
+          onConfirm={() =>
+            void perform('remove', async () => {
+              await api.remove(schedule.id, schedule.revision);
+              onRemoved({ ...schedule, deletedAt: new Date().toISOString() });
+            })
+          }
         />
       </SettingsRowActions>
       {open ? <History scheduleId={schedule.id} latest={latest} revision={history} /> : null}
-      <Dialog open={confirming} onOpenChange={(next) => !next && setConfirming(false)}>
-        <DialogContent className="p-6" showCloseButton={false} finalFocus={remove}>
-          <DialogTitle>{t('deleteTitle', { name: schedule.title })}</DialogTitle>
-          <DialogDescription className="my-4">{t('deleteBody')}</DialogDescription>
-          <div className="flex justify-end gap-2">
-            <Button variant="tertiary" onClick={() => setConfirming(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              tone="destructive"
-              onClick={() => {
-                setConfirming(false);
-                void perform('remove', async () => {
-                  await api.remove(schedule.id, schedule.revision);
-                  onRemoved({ ...schedule, deletedAt: new Date().toISOString() });
-                });
-              }}
-            >
-              {t('delete')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </SettingsRow>
   );
 }
@@ -523,6 +509,7 @@ function formOf(schedule: Schedule | undefined): Form {
     at: nextHour(),
     minutes: '15',
     where: 'worktree',
+    condition: 'always',
     model: '',
   };
   if (!schedule) return blank;
@@ -533,6 +520,7 @@ function formOf(schedule: Schedule | undefined): Form {
     title: schedule.title,
     brief: schedule.request.brief,
     model: schedule.request.choice.modelProfile,
+    condition: schedule.condition,
     where: destination.kind === 'new' ? destination.target : `session:${destination.sessionId}`,
   };
   switch (rule.kind) {
@@ -599,7 +587,8 @@ function ScheduleDialog({
   const profiles = useModelProfiles();
   const zone = useTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const runMode = sessionRunMode(mode, live);
-  const [form, setForm] = useState(() => formOf(schedule));
+  const [initial] = useState(() => formOf(schedule));
+  const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const sessions = useWorkspaceReading(['schedule-sessions', projectId], 0, () =>
@@ -627,6 +616,7 @@ function ScheduleDialog({
         : { kind: 'existing', sessionId: form.where.slice('session:'.length) },
       timezone: zone,
       rule,
+      condition: form.when === 'once' ? 'always' : form.condition,
       request: {
         ...settings,
         brief: form.brief.trim(),
@@ -654,6 +644,7 @@ function ScheduleDialog({
   return (
     <SettingsFormDialog
       title={schedule ? t('editTitle') : t('new')}
+      dirty={JSON.stringify(form) !== JSON.stringify(initial)}
       busy={busy}
       error={problem ? t(`problem.${problem}`) : ''}
       cancelLabel={t('cancel')}
@@ -769,6 +760,17 @@ function ScheduleDialog({
           onValueChange={(where) => set({ where })}
         />
       </div>
+      {form.when === 'once' ? null : (
+        <div className="flex flex-col gap-1">
+          <span aria-hidden>{t('fields.condition')}</span>
+          <Select
+            label={t('fields.condition')}
+            value={form.condition}
+            options={CONDITIONS.map((value) => ({ value, label: t(`condition.${value}`) }))}
+            onValueChange={(condition) => set({ condition })}
+          />
+        </div>
+      )}
       {fresh && runMode === 'live' ? (
         <div className="flex flex-col gap-1">
           <span aria-hidden>{t('fields.model')}</span>
