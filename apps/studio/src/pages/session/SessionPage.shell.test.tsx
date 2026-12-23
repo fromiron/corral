@@ -3042,6 +3042,30 @@ it('실행 #1 탭을 대화의 행에서 열었다가 닫았다 → 패널 밖�
   expect(document.activeElement).toBe(link);
 });
 
+it('닫히는 중인 대화상자의 조작으로 패널을 열었다 → 포커스가 패널 안에 있을 때 패널을 닫으면 포커스는 여닫기 버튼으로 간다', async () => {
+  const { world, runId } = await quietRun();
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  const leaving = document.createElement('div');
+  leaving.setAttribute('role', 'dialog');
+  const choice = leaving.appendChild(document.createElement('button'));
+  document.body.append(leaving);
+  cleanups.push(() => leaving.remove());
+  await act(async () => choice.focus());
+  await act(async () => {
+    void shell.router.navigate({
+      to: '/sessions/$sessionId',
+      params: { sessionId: world.sessionId },
+      search: { panel: 'run', run: runId } as never,
+    });
+  });
+  await settle();
+  await until(() => document.activeElement === tabNamed(W.run));
+
+  await key(document.activeElement as HTMLElement, TOGGLE_KEY);
+  await until(() => presentation() === 'closed');
+  expect(document.activeElement).toBe(toggleButton());
+});
+
 it.each([['빠른 열기로 열었고 그 목록은 닫혀 사라졌다']] as const)(
   '파일 탭의 문서 안의 링크로 실행 #1 탭을 연다(패널은 %s) → 패널 안의 링크는 패널을 연 조작을 바꾸지 않아, 포커스가 패널 안에 있을 때 패널을 닫으면 포커스는 그 조작으로, 없으면 여닫기 버튼으로 간다',
   async () => {
