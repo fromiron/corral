@@ -31,6 +31,7 @@ import {
   ImageIcon,
   ListChecks,
   MessagesSquare,
+  Pin,
   Plus,
   X,
 } from '@corral/react/icons';
@@ -40,6 +41,7 @@ import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
 import { pickedReferences } from '../../composerMenu.ts';
+import { EarlierPinsDialog, EarlierPinsOffer } from '../../EarlierPins.tsx';
 import type { FileReference } from '../../FilePanel.tsx';
 import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
@@ -309,6 +311,7 @@ export function MeetingSend({
   );
   // Evidence is chosen in a dialog the add menu opens; what is chosen stays in the composer.
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const showEvidence = (open: boolean) => {
     setEvidenceOpen(open);
     // Closing ends the picker and drops its pending read, so nothing is loading any more.
@@ -502,6 +505,9 @@ export function MeetingSend({
               >
                 {t('evidenceResults')}
               </MenuItem>
+              <MenuItem icon={Pin} disabled={held} onClick={() => setPinsOpen(true)}>
+                {t('earlierPins')}
+              </MenuItem>
             </MenuPopup>
           </Menu>
         }
@@ -568,6 +574,22 @@ export function MeetingSend({
         <p role="alert" className="px-4 pt-1 text-caption text-danger wrap-anywhere">
           {error}
         </p>
+      ) : null}
+      {untouched ? (
+        <EarlierPinsOffer
+          projectId={projectId}
+          sessionId={view.sessionId}
+          onOpen={() => setPinsOpen(true)}
+        />
+      ) : null}
+      {pinsOpen ? (
+        <EarlierPinsDialog
+          projectId={projectId}
+          sessionId={view.sessionId}
+          value={attachments}
+          onChange={setAttachments}
+          onClose={() => setPinsOpen(false)}
+        />
       ) : null}
       <Dialog open={evidenceOpen} onOpenChange={showEvidence}>
         <DialogContent>

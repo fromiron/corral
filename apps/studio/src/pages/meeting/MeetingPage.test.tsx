@@ -820,6 +820,7 @@ it('the add menu attaches images, files and a result each in one step, and image
         'attachImages',
         'attachText',
         'evidenceResults',
+        'earlierPins',
       ]);
       found = items.find((item) => (item.getAttribute('aria-label') ?? item.textContent) === label);
     });
