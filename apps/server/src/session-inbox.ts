@@ -1,4 +1,5 @@
-import type { NeedsYouItem } from '@corral/contracts';
+import type { NeedsYouItem, RunEvent } from '@corral/contracts';
+import { REQUEST_EVENT_TYPES, type RunProjection, requestWaits } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 
 const terminalWriters = `
@@ -54,11 +55,41 @@ export function readInbox(
   const rows = db
     .prepare<
       Record<string, string | null>,
-      Omit<NeedsYouItem, 'terminalId'> & { terminalId: string | null }
+      Omit<NeedsYouItem, 'terminalId' | 'since'> & { terminalId: string | null; since: string }
     >(`
-    SELECT projectId,sessionId,sessionTitle,kind,runId,detail,terminalId FROM (${inboxQuery(scope)})
+    SELECT projectId,sessionId,sessionTitle,kind,runId,detail,terminalId,at AS since FROM (${inboxQuery(scope)})
     ORDER BY projectId,sessionId,kind,position
   `)
     .all({ projectId: scope.projectId ?? null, sessionId: scope.sessionId ?? null });
-  return rows.map(({ terminalId, ...item }) => (terminalId ? { ...item, terminalId } : item));
+  return rows.map(({ terminalId, since, ...item }) => ({
+    ...item,
+    ...(terminalId ? { terminalId } : {}),
+    ...(item.kind === 'decision' ? {} : { since }),
+  }));
+}
+
+const requestTypes = REQUEST_EVENT_TYPES.map((type) => `'${type}'`).join(',');
+
+export function readInboxWaits(db: Db, scope: Parameters<typeof readInbox>[1] = {}) {
+  const projection = db.prepare<[string], { json: string }>(
+    'SELECT projection_json AS json FROM runs WHERE id=?',
+  );
+  const requests = db.prepare<[string], { json: string }>(
+    `SELECT event_json AS json FROM run_events WHERE run_id=? AND type IN (${requestTypes}) ORDER BY seq`,
+  );
+  const paused = db.prepare<[string], { at: string }>(`
+    SELECT json_extract(event_json,'$.recordedAt') AS at FROM run_events
+    WHERE run_id=? AND type='run.state_changed' AND json_extract(event_json,'$.payload.to')='paused'
+    ORDER BY seq DESC LIMIT 1`);
+  return readInbox(db, scope).map((item): NeedsYouItem => {
+    if (item.kind !== 'decision' || !item.runId) return item;
+    if (item.detail === 'paused') {
+      const since = paused.get(item.runId)?.at;
+      return since ? { ...item, since } : item;
+    }
+    const run = projection.get(item.runId);
+    const events = requests.all(item.runId).map(({ json }) => JSON.parse(json) as RunEvent);
+    const waiting = requestWaits(events, run ? (JSON.parse(run.json) as RunProjection) : null);
+    return waiting ? { ...item, ...waiting } : item;
+  });
 }

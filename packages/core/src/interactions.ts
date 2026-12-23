@@ -1,5 +1,6 @@
 import {
   type EventOf,
+  type NeedsYouWait,
   type RunEvent,
   TERMINAL_RUN_STATUSES,
   type UserAnswers,
@@ -54,6 +55,44 @@ export function pendingInteractions(
       .map((approval) => ({ kind: 'approval' as const, approval })),
     ...pending.values(),
   ];
+}
+
+const waitOf = (view: InteractionView): NeedsYouWait => {
+  if (view.kind !== 'approval') return 'question';
+  if (view.approval.tool?.purpose === 'secret') return 'secret';
+  return !view.approval.tool && view.approval.limit ? 'continue' : 'approval';
+};
+
+export const REQUEST_EVENT_TYPES = [
+  'approval.requested',
+  'user_input.requested',
+  'user_input.answered',
+  'user_input.closed',
+  'extension.ui_requested',
+  'extension.ui_answered',
+  'extension.ui_expired',
+] as const satisfies readonly RunEvent['type'][];
+
+export function requestWaits(events: readonly RunEvent[], projection: RunProjection | null) {
+  const askedAt = new Map(
+    events.flatMap((event) =>
+      event.type === 'approval.requested'
+        ? [[event.payload.approvalId, event.recordedAt] as const]
+        : [],
+    ),
+  );
+  const open = pendingInteractions(events, projection)
+    .map((view) => ({
+      wait: waitOf(view),
+      at:
+        view.kind === 'approval'
+          ? (askedAt.get(view.approval.approvalId) ?? '')
+          : view.event.recordedAt,
+    }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  if (!open.length) return null;
+  const since = open.find(({ at }) => at)?.at;
+  return { waits: [...new Set(open.map(({ wait }) => wait))], ...(since ? { since } : {}) };
 }
 
 export function questionsLeftOpen(

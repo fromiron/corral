@@ -326,6 +326,28 @@ it('shows each group as a titled list of project, session and run number, never 
   expect(services.retainRun).not.toHaveBeenCalled();
 });
 
+it('says what a run waits for and since when, once each, in both languages', async () => {
+  const waiting = {
+    ...decisionA,
+    waits: ['question', 'approval'],
+    since: new Date(Date.now() - 5 * 60_000).toISOString(),
+  } satisfies NeedsYouItem;
+  const options = {
+    runs: [runSummary('run_a', 's_a', '2026-11-10T00:00:00Z')],
+    inbox: async () => [waiting],
+  };
+  const english = await mount(options);
+  const line = (container: HTMLElement) =>
+    container.querySelector('[data-slot="card-description"]')?.textContent;
+  expect(line(english.container)).toBe('Question, Approval · Run #1');
+  expect(english.container.querySelector('time')?.textContent).toBe('5 minutes ago');
+  expect(english.rowButton('Fix login')?.getAttribute('aria-label')).toBe(
+    'Fix login · Question, Approval · Run #1 · 5 minutes ago',
+  );
+  const korean = await mount({ ...options, messages: ko });
+  expect(line(korean.container)).toBe('질문, 승인 · 실행 #1');
+});
+
 it('names a decision whose run number is not known by its session alone, never by its state', async () => {
   const { container, rowButton, detail, click } = await mount({ inbox: async () => [decisionA] });
   const row = container.querySelector('[role="listitem"]');

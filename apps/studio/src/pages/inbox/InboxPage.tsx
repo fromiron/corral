@@ -36,6 +36,7 @@ import { useNeedsYou } from '../../workbench/needsYouData.ts';
 import { type InboxDestination, inboxDestination } from '../../workbench/notifications.ts';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { runIdentity } from '../../workbench/runIdentity.ts';
+import { useSessionAge } from '../../workbench/useSessionAge.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
 // Needs you: every project's waiting items on one screen (docs/specs/features/inbox.md).
@@ -91,6 +92,7 @@ export function InboxPage() {
       select: (state) => (state.location.search as Record<string, unknown>).item,
     }),
   );
+  const ago = useSessionAge();
   const id = useId();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [projectsFailed, setProjectsFailed] = useState(false);
@@ -234,7 +236,7 @@ export function InboxPage() {
   const joined = (...parts: (string | null)[]) => parts.filter(Boolean).join(' · ');
   /**
    * What the item is, never its body: the row's line, and the only place the item is named. A
-   * decision's group already names its state, so its line is only the run, and a paused run's
+   * decision's line is the kinds of response it waits for and the run, and a paused run's
    * says it is paused. Writes with an unknown outcome say how many when the server's count can be
    * read, else their kind.
    */
@@ -242,7 +244,14 @@ export function InboxPage() {
     const number = runNumber(item.runId);
     const run = number ? tw('runNumber', { number }) : null;
     if (item.kind === 'decision')
-      return item.detail === 'paused' ? joined(tpr('state.paused'), run) : run;
+      return (
+        joined(
+          item.detail === 'paused'
+            ? tpr('state.paused')
+            : (item.waits ?? []).map((wait) => t(`wait.${wait}`)).join(', '),
+          run,
+        ) || null
+      );
     const count = item.detail && /^\d+$/.test(item.detail) ? Number(item.detail) : Number.NaN;
     const kind =
       item.kind === 'uncertain_write' && Number.isSafeInteger(count) && count > 0
@@ -353,6 +362,8 @@ export function InboxPage() {
                   {group.entries.map((entry) => {
                     const line = kindLine(entry);
                     const project = manyProjects ? projectLabel(entry.projectId) : null;
+                    const { since } = entry.item;
+                    const age = since ? ago(since) : null;
                     return (
                       <Card
                         key={entry.key}
@@ -361,7 +372,7 @@ export function InboxPage() {
                         // The kit card's selected fill is the sidebar's active row fill, the one
                         // chosen-row treatment of Library and the settings lists.
                         selected={selectedKey === entry.key}
-                        label={joined(entry.item.sessionTitle, line, project)}
+                        label={joined(entry.item.sessionTitle, line, project, age)}
                         onClick={() => choose(entry)}
                       >
                         <CardHeader className="[overflow-wrap:anywhere]">
@@ -371,11 +382,16 @@ export function InboxPage() {
                           </CardTitle>
                           {line ? <CardDescription>{line}</CardDescription> : null}
                         </CardHeader>
-                        {project ? (
-                          <CardFooter className="max-w-1/3 min-w-0">
-                            <span className="truncate text-caption text-muted-foreground">
-                              {project}
-                            </span>
+                        {project || age ? (
+                          <CardFooter className="max-w-1/3 min-w-0 gap-x-2 gap-y-0 text-caption text-muted-foreground max-sm:flex-col max-sm:items-end sm:max-w-1/2">
+                            {project ? (
+                              <span className="max-w-full truncate">{project}</span>
+                            ) : null}
+                            {age ? (
+                              <time dateTime={since} className="shrink-0 tabular-nums">
+                                {age}
+                              </time>
+                            ) : null}
                           </CardFooter>
                         ) : null}
                       </Card>

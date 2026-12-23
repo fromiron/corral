@@ -879,6 +879,12 @@
       "uncertain_write": "File writes with unknown outcome",
       "uncertain_terminal": "Terminal exit needs checking"
     },
+    "wait": {
+      "approval": "Approval",
+      "question": "Question",
+      "secret": "Secret value",
+      "continue": "Continue or stop"
+    },
     "open": {
       "run": "Open run",
       "review": "Open changes",

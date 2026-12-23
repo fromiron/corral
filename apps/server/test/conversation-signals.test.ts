@@ -625,9 +625,16 @@ it('keeps a pending user decision in needs-you while completion notifications ar
   const run = await s.run(id, 'wait for person', 'decision');
   expect(await s.ok('/projects/default/inbox')).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ kind: 'decision', sessionId: id, runId: run }),
+      expect.objectContaining({
+        kind: 'decision',
+        sessionId: id,
+        runId: run,
+        waits: ['question'],
+        since: expect.stringMatching(/^\d{4}-/),
+      }),
     ]),
   );
+  expect(JSON.stringify(await s.ok('/inbox'))).not.toContain('May I continue?');
   const mode = await s.ok('/settings/run-notifications');
   expect(mode.mode).toBe('off');
   await s.ok('/settings/run-notifications', 'PUT', { mode: 'sound', expectedRevision: 0 });
