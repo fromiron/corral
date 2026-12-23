@@ -96,6 +96,8 @@ export {
   type AgentTreeLabels,
   type AgentTreeNode,
 } from './agent/agent-tree.tsx';
+export { BotFace } from './agent/bot-face.tsx';
+export { BotFaces, type BotFacesProps } from './agent/bot-faces.tsx';
 export {
   ConnectedMark,
   type Connection,

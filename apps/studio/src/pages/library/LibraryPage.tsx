@@ -24,10 +24,11 @@ import {
 import { useServices } from '../../services.tsx';
 import { workHref } from '../../workbench/navigation.ts';
 
+import { LibraryBots } from './LibraryBots.tsx';
 import { LibraryResources } from './LibraryResources.tsx';
 import { LibrarySkills } from './LibrarySkills.tsx';
 
-export const LIBRARY_VIEWS = ['skills', 'resources'] as const;
+export const LIBRARY_VIEWS = ['skills', 'bots', 'resources'] as const;
 export type LibraryView = (typeof LIBRARY_VIEWS)[number];
 
 export interface LibrarySearch {
@@ -47,6 +48,7 @@ export function validateLibrarySearch(search: Record<string, unknown>): LibraryS
 
 const VIEW_ROUTES = {
   skills: '/library/skills',
+  bots: '/library/bots',
   resources: '/library/resources',
 } as const satisfies Record<LibraryView, string>;
 
@@ -95,6 +97,8 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
   const content =
     view === 'skills' ? (
       <LibrarySkills key={projectId} projectId={projectId} toolbar={toolbar} />
+    ) : view === 'bots' ? (
+      <LibraryBots toolbar={toolbar} />
     ) : data.state === 'failed' ? (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-destructive">
         <span>{t('loadFailed')}</span>
@@ -139,7 +143,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
                   {t('back')}
                 </Button>
               ) : null}
-              {projects.length > 1 ? (
+              {projects.length > 1 && view !== 'bots' ? (
                 <Select
                   label={t('project')}
                   variant="chip"
@@ -161,7 +165,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
                 />
               ) : null}
               {/* Each list view puts its own actions here, at the end of the one toolbar row. */}
-              {view === 'skills' ? (
+              {view !== 'resources' ? (
                 <div className="flex flex-wrap items-center gap-2 empty:hidden" ref={setToolbar} />
               ) : null}
             </div>

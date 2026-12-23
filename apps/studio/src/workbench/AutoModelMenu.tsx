@@ -65,7 +65,7 @@ export function AutoModelMenu({
   showReasoning: boolean;
   limitShortcut?: boolean;
   disabled: boolean;
-  field?: { kind: 'meeting' | 'compare'; label: string };
+  field?: { kind: 'meeting' | 'compare'; label: string; placeholder?: string | undefined };
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (value: ModelChoice) => void;
@@ -245,6 +245,7 @@ export function AutoModelMenu({
     return (
       <ModelSelect
         label={field.label}
+        placeholder={field.placeholder}
         className="min-w-0 flex-1"
         open={open}
         onOpenChange={onOpenChange}
