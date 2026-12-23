@@ -174,6 +174,12 @@ export const TextAttachmentProvenance = z.discriminatedUnion('kind', [
     })
     .refine((source) => source.end > source.start, 'selection end must follow its start'),
   z.strictObject({
+    kind: z.literal('meeting_answer'),
+    sessionId: Identifier,
+    roundId: Identifier,
+    participantId: Identifier,
+  }),
+  z.strictObject({
     kind: z.literal('thread'),
     projectId: Identifier,
     sessionId: Identifier,

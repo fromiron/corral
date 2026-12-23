@@ -15,7 +15,7 @@ import {
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../services.tsx';
-import { QuoteChip } from '../TextAttachments.tsx';
+import { isQuote, QuoteChip } from '../TextAttachments.tsx';
 import {
   AttachmentSource,
   ContextAttachments,
@@ -27,8 +27,6 @@ export const SourceNavigationContext = createContext<{
   openDocument(target: WorkspaceTarget, path: string, range?: TextRange): boolean;
   openTerminal(source: Extract<TextAttachmentProvenance, { kind: 'terminal' }>): void;
 } | null>(null);
-
-const isQuote = (item: TextAttachment) => item.provenance?.kind === 'reply';
 
 type Preview = {
   owner: StudioServices;

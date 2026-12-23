@@ -6,6 +6,7 @@ export interface NewMeetingSeed {
   secretary?: MeetingConfig['secretary'];
   title?: string;
   draft?: { text: string; attachments: TextAttachment[] };
+  addPeople?: boolean;
 }
 
 export interface NewMeetingRequest {

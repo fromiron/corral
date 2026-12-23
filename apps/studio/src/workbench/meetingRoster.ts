@@ -62,14 +62,27 @@ export function freeName(name: string, taken: ReadonlySet<string>) {
   return free;
 }
 
-const isDefault = (draft: RosterDraft) => !draft.bot && !draft.kept;
+const isOffered = (draft: RosterDraft, offered: readonly BotCard[]) =>
+  offered.some((bot) => bot.botId === draft.bot?.botId);
 
-export const seatsFor = (drafts: readonly RosterDraft[]) =>
-  TEAM_BOTS_MAX - drafts.filter((draft) => !draft.bot && draft.kept).length;
+export const pickedBots = (drafts: readonly RosterDraft[], offered: readonly BotCard[]) =>
+  drafts.flatMap((draft) => (draft.bot && isOffered(draft, offered) ? [draft.bot.botId] : []));
 
-export function seatBots(current: readonly RosterDraft[], bots: readonly BotCard[]) {
+export const seatsFor = (drafts: readonly RosterDraft[], offered: readonly BotCard[]) =>
+  TEAM_BOTS_MAX -
+  drafts.filter((draft) => (draft.bot ? !isOffered(draft, offered) : draft.kept)).length;
+
+export function seatBots(
+  current: readonly RosterDraft[],
+  bots: readonly BotCard[],
+  offered: readonly BotCard[] = bots,
+) {
   const chosen = new Set(bots.map((bot) => bot.botId));
-  const staying = current.filter((draft) => (draft.bot ? chosen.has(draft.bot.botId) : draft.kept));
+  const staying = current.filter((draft) =>
+    draft.bot
+      ? chosen.has(draft.bot.botId) || !isOffered(draft, offered)
+      : draft.kept || !bots.length,
+  );
   const seated = new Set(staying.map((draft) => draft.bot?.botId));
   const taken = callingsOf(staying);
   const named = bots
@@ -93,10 +106,7 @@ export function seatBots(current: readonly RosterDraft[], bots: readonly BotCard
     };
   });
   const roster = [...staying, ...joining];
-  const spare = bots.length ? 2 : 3;
-  const defaults = current.filter(isDefault);
-  while (roster.length < spare) roster.push(defaults.shift() ?? blankDraft());
-  return roster;
+  return roster.length ? roster : Array.from({ length: 3 }, () => blankDraft());
 }
 
 export const sameBots = (drafts: readonly RosterDraft[], botIds: readonly string[]) =>

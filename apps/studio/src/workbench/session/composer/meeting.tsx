@@ -55,7 +55,7 @@ import {
   readComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
-import { QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
+import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { RecipientChips, type Recipients } from './RecipientChips.tsx';
@@ -117,6 +117,18 @@ function recipientsOf(
       detail: model?.(config.secretary, secretary, true) ?? undefined,
     },
   ];
+}
+
+const isAlone = (config: MeetingConfig) => config.participants.length === 1;
+
+function chipsFor(config: MeetingConfig, value: Recipients, onChange: (next: Recipients) => void) {
+  if (!isAlone(config)) return { value, onChange };
+  const only = config.participants.map((participant) => participant.participantId);
+  return {
+    auto: false,
+    value: value === 'auto' ? only : value,
+    onChange: (next: Recipients) => onChange(next.includes(SECRETARY_ID) ? next : 'auto'),
+  };
 }
 
 /** A kept draft's recipients; names the meeting no longer has are dropped. */
@@ -352,12 +364,11 @@ export function MeetingSend({
       <div className="mx-1 pb-1.5 @sm/composer-surface:mx-5">
         <RecipientChips
           id={recipientsId}
-          value={broadcast ? everyone : recipients}
+          {...chipsFor(view.config, broadcast ? everyone : recipients, setRecipients)}
           people={recipientsOf(view.config, t('secretary'), model)}
           alone={SECRETARY_ID}
           disabled={sending || broadcast}
           {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
-          onChange={setRecipients}
           onPointerPress={() => input.current?.focus()}
         />
       </div>
@@ -498,32 +509,36 @@ export function MeetingSend({
         // the key hint stays right beside Send. Narrow, it is an icon with its name.
         settings={
           <>
-            <Tooltip content={tb('collaborationHint')}>
-              <Button
-                variant="ghost"
-                size={compact ? 'icon-compact' : 'compact'}
-                active={Boolean(collaboration)}
-                aria-pressed={Boolean(collaboration)}
-                {...(compact ? { 'aria-label': tb('collaborate') } : {})}
-                disabled={sending}
-                onClick={() => setMethod(collaboration ? 'chat' : 'synthesize')}
-              >
-                {compact ? <MessagesSquare aria-hidden /> : tb('collaborate')}
-              </Button>
-            </Tooltip>
-            <Tooltip content={tb('blindHint')}>
-              <Button
-                variant="ghost"
-                size={compact ? 'icon-compact' : 'compact'}
-                active={blind}
-                aria-pressed={blind}
-                {...(compact ? { 'aria-label': tb('blindRound') } : {})}
-                disabled={sending}
-                onClick={() => setMethod(blind ? 'chat' : 'blind')}
-              >
-                {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
-              </Button>
-            </Tooltip>
+            {isAlone(view.config) ? null : (
+              <>
+                <Tooltip content={tb('collaborationHint')}>
+                  <Button
+                    variant="ghost"
+                    size={compact ? 'icon-compact' : 'compact'}
+                    active={Boolean(collaboration)}
+                    aria-pressed={Boolean(collaboration)}
+                    {...(compact ? { 'aria-label': tb('collaborate') } : {})}
+                    disabled={sending}
+                    onClick={() => setMethod(collaboration ? 'chat' : 'synthesize')}
+                  >
+                    {compact ? <MessagesSquare aria-hidden /> : tb('collaborate')}
+                  </Button>
+                </Tooltip>
+                <Tooltip content={tb('blindHint')}>
+                  <Button
+                    variant="ghost"
+                    size={compact ? 'icon-compact' : 'compact'}
+                    active={blind}
+                    aria-pressed={blind}
+                    {...(compact ? { 'aria-label': tb('blindRound') } : {})}
+                    disabled={sending}
+                    onClick={() => setMethod(blind ? 'chat' : 'blind')}
+                  >
+                    {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
+                  </Button>
+                </Tooltip>
+              </>
+            )}
             {compact ? (
               <Tooltip content={t('summarise')}>
                 <Button
@@ -599,7 +614,7 @@ function EvidenceChips({
       className="flex flex-wrap gap-1"
     >
       {value.map((item) =>
-        item.provenance?.kind === 'reply' ? (
+        isQuote(item) ? (
           <QuoteChip
             key={textAttachmentKey(item)}
             item={item}
@@ -657,11 +672,12 @@ function QueuedMessageEditor({
     <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-col gap-2 rounded-lg fill-control p-2">
       {/* The same recipients as the composer's. */}
       <RecipientChips
-        value={mentions.length ? mentions : 'auto'}
+        {...chipsFor(config, mentions.length ? mentions : 'auto', (next) =>
+          setMentions(next === 'auto' ? [] : [...next]),
+        )}
         people={recipientsOf(config, t('secretary'))}
         alone={SECRETARY_ID}
         disabled={saving}
-        onChange={(next) => setMentions(next === 'auto' ? [] : [...next])}
       />
       <Textarea
         aria-label={t('queued')}

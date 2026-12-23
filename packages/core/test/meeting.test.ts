@@ -4266,3 +4266,51 @@ describe('the person’s decisions reach later answers', () => {
     ]);
   });
 });
+
+describe('a meeting with one participant', () => {
+  const SOLO: MeetingConfig = { ...CONFIG, participants: [CONFIG.participants[0]!] };
+
+  it('answers every message, consults no selector and offers no rebuttal', async () => {
+    const select = vi.fn(async () => ({ scores: [], needsReply: 0 }));
+    const f = await fixture({
+      config: SOLO,
+      scoreParticipants: select,
+      meetingPolicy: { needsReplyThreshold: 0.9 },
+    });
+    await f.send('first', 'Is a retry safe here?');
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(select).not.toHaveBeenCalled();
+    expect(view.rounds[0]).toMatchObject({
+      participantIds: ['architect'],
+      selection: { strategy: 'fallback', reason: 'only_participant' },
+    });
+    expect(view.rebuttal).toBeNull();
+    expect(await f.rebut('rebuttal')).toMatchObject({ ok: false, error: 'invalid' });
+    expect(f.seen[0]!.agent.prompt).not.toContain('other AI models');
+  });
+
+  it('refuses the questions that need several people and starts nothing', async () => {
+    const f = await fixture({ config: SOLO });
+    for (const extra of [{ blind: true }, { collaboration: 'synthesize' as const }])
+      expect(
+        await f.meetings.send(f.sessionId, {
+          kind: 'message',
+          commandId: `several_${Object.keys(extra)[0]}`,
+          mode: 'mock',
+          text: 'What do you all think?',
+          ...extra,
+        }),
+      ).toMatchObject({ ok: false, error: 'invalid' });
+    expect((await viewOf(f)).rounds).toEqual([]);
+    expect(f.seen).toEqual([]);
+  });
+
+  it('still leaves the secretary to the person', async () => {
+    const f = await fixture({ config: SOLO });
+    await f.send('to_secretary', 'Sum it up.', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds[0]?.participantIds).toEqual([SECRETARY_ID]);
+    expect(f.seen[0]!.agent.prompt).toContain('one participant');
+  });
+});

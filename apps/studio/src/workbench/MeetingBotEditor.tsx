@@ -617,8 +617,8 @@ export function TeamEditor({
     <EditorDialog
       title={t(target.revision ? 'editTeam' : team ? 'fromStarterTeam' : 'newTeam')}
       busy={busy}
-      ready={Boolean(client && name.trim() && botIds.length >= 2)}
-      why={name.trim() && botIds.length < 2 ? t('tooFew') : undefined}
+      ready={Boolean(client && name.trim() && botIds.length)}
+      why={name.trim() && !botIds.length ? t('tooFew') : undefined}
       problem={problem}
       removal={
         target.revision
