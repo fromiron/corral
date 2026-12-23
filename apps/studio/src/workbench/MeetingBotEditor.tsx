@@ -1,5 +1,6 @@
 import {
   MEETING_BOT_FACES,
+  type MeetingBot,
   type MeetingBotDraft,
   type MeetingBotFace,
   type MeetingConfig,
@@ -29,7 +30,7 @@ import {
   Textarea,
   Tooltip,
 } from '@corral/react/components';
-import { X } from '@corral/react/icons';
+import { Plus, X } from '@corral/react/icons';
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -44,6 +45,7 @@ import {
   useMeetingBots,
 } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
+import { freeName } from './meetingRoster.ts';
 import { HatchPetButton, HatchPetDialog } from './pet/HatchPet.tsx';
 import { readPetPackage } from './pet/petPackage.ts';
 import { useReading } from './reading.ts';
@@ -58,16 +60,16 @@ const problemOf = (error: unknown): Problem =>
 const removeProblem = (error: unknown): Problem =>
   problemOf(error) === 'conflict' ? 'conflict' : 'deleteFailed';
 
-function useSaving(reload: () => Promise<void>, onDone: () => void) {
+function useSaving<T = unknown>(reload: () => Promise<void>, onDone: (saved: T) => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const act = async (work: () => Promise<unknown>, failed: (error: unknown) => Problem) => {
+  const act = async (work: () => Promise<T>, failed: (error: unknown) => Problem) => {
     setBusy(true);
     setProblem(null);
     try {
-      await work();
+      const saved = await work();
       await reload();
-      onDone();
+      onDone(saved);
     } catch (error) {
       setProblem(failed(error));
       if (failed(error) === 'conflict') await reload();
@@ -125,6 +127,7 @@ export function BotPickList({
 }) {
   const t = useTranslations('MeetingBots');
   const [query, setQuery] = useState('');
+  const [making, setMaking] = useState<string | null>(null);
   const wanted = query.trim().toLocaleLowerCase();
   const shown = bots.filter((bot) =>
     [bot.name, bot.role, bot.description, ...(bot.aliases ?? [])].some((text) =>
@@ -133,17 +136,32 @@ export function BotPickList({
   );
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <Input
-        ref={searchRef}
-        type="search"
-        aria-label={t('search')}
-        placeholder={t('search')}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.preventDefault();
-        }}
-      />
+      {making === null ? null : (
+        <BotEditor
+          name={making}
+          onSaved={(botId) => {
+            setQuery('');
+            if (chosen.length < max) onChange([...chosen, botId]);
+          }}
+          onClose={() => setMaking(null)}
+        />
+      )}
+      <div className="flex min-w-0 gap-2">
+        <Input
+          ref={searchRef}
+          type="search"
+          aria-label={t('search')}
+          placeholder={t('search')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.preventDefault();
+          }}
+        />
+        <Button type="button" variant="tertiary" leadingIcon={Plus} onClick={() => setMaking('')}>
+          {t('makeBot')}
+        </Button>
+      </div>
       {shown.length ? (
         <CheckboxGroup
           aria-label={t('bots')}
@@ -177,9 +195,19 @@ export function BotPickList({
           })}
         </CheckboxGroup>
       ) : (
-        <p role="status" className="px-2.5 py-6 text-center text-muted-foreground">
-          {t('noMatch')}
-        </p>
+        <div className="flex flex-col items-center gap-3 px-2.5 py-6 text-center">
+          <p role="status" className="text-muted-foreground">
+            {t('noMatch')}
+          </p>
+          <Button
+            type="button"
+            variant="tertiary"
+            className="max-w-full"
+            onClick={() => setMaking(query.trim())}
+          >
+            <span className="truncate">{t('makeNamed', { name: query.trim() })}</span>
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -256,6 +284,7 @@ function EditorDialog({
   why,
   problem,
   removal,
+  onCopy,
   onReload,
   onSubmit,
   onClose,
@@ -268,6 +297,7 @@ function EditorDialog({
   why?: string | undefined;
   problem: Problem | null;
   removal?: { warning: string; run: () => Promise<void> } | undefined;
+  onCopy?: (() => void) | undefined;
   onReload: () => void;
   onSubmit: () => void;
   onClose: () => void;
@@ -292,6 +322,7 @@ function EditorDialog({
           className="grid max-h-[calc(88dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={(event: FormEvent) => {
             event.preventDefault();
+            event.stopPropagation();
             if (ready && !busy) onSubmit();
           }}
         >
@@ -347,17 +378,23 @@ function EditorDialog({
               </DialogFooter>
             ) : (
               <DialogFooter>
-                {removal ? (
-                  <Button
-                    variant="ghost"
-                    tone="destructive"
-                    className="mr-auto"
-                    disabled={busy}
-                    onClick={() => setAsking('remove')}
-                  >
-                    {t('delete')}
-                  </Button>
-                ) : null}
+                <span className="mr-auto flex">
+                  {removal ? (
+                    <Button
+                      variant="ghost"
+                      tone="destructive"
+                      disabled={busy}
+                      onClick={() => setAsking('remove')}
+                    >
+                      {t('delete')}
+                    </Button>
+                  ) : null}
+                  {onCopy ? (
+                    <Button variant="ghost" disabled={busy} onClick={onCopy}>
+                      {t('copy')}
+                    </Button>
+                  ) : null}
+                </span>
                 <Button variant="tertiary" disabled={busy} onClick={leave}>
                   {t('cancel')}
                 </Button>
@@ -522,7 +559,11 @@ function FaceField({
   );
 }
 
-const BLANK_BOT: MeetingBotDraft = { name: '', prompt: '', face: 'rabbit' };
+const blankBot = (bots: readonly BotCard[], name: string): MeetingBotDraft => ({
+  name: name.slice(0, 40),
+  prompt: '',
+  face: MEETING_BOT_FACES.find((face) => !bots.some((bot) => bot.face === face)) ?? 'rabbit',
+});
 
 function writtenBot(draft: MeetingBotDraft, aliases: string): MeetingBotDraft {
   const role = draft.role?.trim();
@@ -541,23 +582,48 @@ function writtenBot(draft: MeetingBotDraft, aliases: string): MeetingBotDraft {
 
 const listed = (aliases: readonly string[] | undefined) => aliases?.join(', ') ?? '';
 
-export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose: () => void }) {
+export function BotEditor({
+  bot,
+  name = '',
+  onSaved,
+  onClose,
+}: {
+  bot?: BotCard | undefined;
+  name?: string;
+  onSaved?: (botId: string) => void;
+  onClose: () => void;
+}) {
   const t = useTranslations('MeetingBots');
   const { client, reload, bots, teams } = useMeetingBots();
   const [target, setTarget] = useState(() => ({
     botId: bot?.revision ? bot.botId : newBotId(),
     revision: bot?.revision ?? 0,
   }));
-  const [draft, setDraft] = useState<MeetingBotDraft>(bot ?? BLANK_BOT);
+  const [first] = useState<MeetingBotDraft>(() => bot ?? blankBot(bots, name));
+  const [draft, setDraft] = useState(first);
+  const [copied, setCopied] = useState(false);
+  const nameField = useRef<HTMLInputElement>(null);
   const [aliases, setAliases] = useState(listed(bot?.aliases));
-  const [opened, setOpened] = useState(() => writtenBot(bot ?? BLANK_BOT, listed(bot?.aliases)));
+  const [opened, setOpened] = useState(() => writtenBot(first, listed(first.aliases)));
   const written = writtenBot(draft, aliases);
   const misnamed = aliasProblem(written.aliases ?? []);
-  const { busy, problem, setProblem, act } = useSaving(reload, onClose);
+  const { busy, problem, setProblem, act } = useSaving<MeetingBot | undefined>(reload, (saved) => {
+    if (saved) onSaved?.(saved.botId);
+    onClose();
+  });
   const models = useMeetingModels(busy);
   const change = (patch: Partial<MeetingBotDraft>) => setDraft((now) => ({ ...now, ...patch }));
   const save = () =>
     client?.saveBot(target.botId, { expectedRevision: target.revision, draft: written });
+  const copy = () => {
+    const taken = new Set(bots.map((item) => item.name.toLowerCase()));
+    setTarget({ botId: newBotId(), revision: 0 });
+    setDraft({ ...draft, name: freeName(draft.name.trim().replace(/ \(\d+\)$/, ''), taken) });
+    setAliases('');
+    setProblem(null);
+    setCopied(true);
+    requestAnimationFrame(() => nameField.current?.select());
+  };
   const removal = () => {
     const joined = teams.filter((team) => team.revision && team.botIds.includes(target.botId));
     const names = (left: typeof joined) => left.map((team) => team.name).join(', ');
@@ -582,7 +648,9 @@ export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose
   };
   return (
     <EditorDialog
-      title={t(target.revision ? 'editBot' : bot ? 'fromStarterBot' : 'newBot')}
+      title={t(
+        target.revision ? 'editBot' : copied ? 'copyBot' : bot ? 'fromStarterBot' : 'newBot',
+      )}
       busy={busy}
       dirty={canonicalJson(written) !== canonicalJson(opened)}
       ready={Boolean(client && written.name && !misnamed)}
@@ -592,14 +660,14 @@ export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose
           ? {
               warning: removal(),
               run: () =>
-                act(
-                  async () =>
-                    client?.removeBot(target.botId, { expectedRevision: target.revision }),
-                  removeProblem,
-                ),
+                act(async () => {
+                  await client?.removeBot(target.botId, { expectedRevision: target.revision });
+                  return undefined;
+                }, removeProblem),
             }
           : undefined
       }
+      onCopy={target.revision ? copy : undefined}
       onReload={takeSaved}
       onSubmit={() => void act(async () => save(), problemOf)}
       onClose={onClose}
@@ -613,6 +681,7 @@ export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose
       <div className="flex min-w-0 gap-3">
         <Labelled label={t('name')}>
           <Input
+            ref={nameField}
             value={draft.name}
             maxLength={40}
             required
