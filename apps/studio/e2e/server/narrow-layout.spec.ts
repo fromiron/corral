@@ -302,10 +302,10 @@ test('review file choices and expanded original preview remain reachable at narr
   // Following a direct Review link opens its drawer, even without room beside chat.
   await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'true');
   const files = page.getByRole('navigation', { name: 'Review changes', exact: true });
-  const readme = files.getByRole('button', { name: /^README.md/ });
-  // Below the three-column width the list folds into its head once a file is open, and the
-  // review opens on the first changed file (workbench.md), so it starts folded.
-  const fold = files.getByRole('button', { name: /^\d+ files$/ });
+  const readme = files.getByRole('button', { name: /^README.md(?!.* files$)/ });
+  // Below the three-column width the list folds into the shown file's name, and the review opens
+  // on the first changed file (workbench.md), so it starts folded.
+  const fold = files.getByRole('button', { name: / \d+ files$/ });
   const showFiles = async () => {
     if ((await fold.isVisible()) && (await fold.getAttribute('aria-expanded')) === 'false')
       await fold.click();
@@ -315,8 +315,9 @@ test('review file choices and expanded original preview remain reachable at narr
   await reachable(readme);
   await readme.click();
   await showFiles();
-  await reachable(files.getByRole('button', { name: /^other.txt/ }));
-  await files.getByRole('button', { name: /^other.txt/ }).click();
+  const other = files.getByRole('button', { name: /^other.txt(?!.* files$)/ });
+  await reachable(other);
+  await other.click();
   await showFiles();
   await readme.click();
   const parts = page.getByRole('region', { name: 'Apply or revert a part', exact: true });
