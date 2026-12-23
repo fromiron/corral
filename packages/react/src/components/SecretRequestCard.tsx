@@ -171,7 +171,7 @@ function SecretCard({
       className="text-caption"
     >
       <RequestCardHead title={title} titleId={`${id}-title`} />
-      <div className={requestCard.body}>
+      <div data-request-body className={requestCard.body}>
         {request.reason ? (
           <p className="whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
             {request.reason}

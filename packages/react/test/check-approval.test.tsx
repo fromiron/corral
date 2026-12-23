@@ -185,7 +185,7 @@ it('command approval leads with source and launch scope, keeps transport in disc
   expect(screen.getByText('Service')).toBeVisible();
   expect(screen.getByText('120 s')).toBeVisible();
   expect(screen.getByText(/TRANSPORT_ONLY_BASE64/)).not.toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Tool identity and call fingerprint' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Call details' }));
   await vi.waitFor(() => expect(screen.getByText(/TRANSPORT_ONLY_BASE64/)).toBeVisible());
   expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
 });

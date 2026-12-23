@@ -26,6 +26,8 @@ import {
   Banner,
   BannerTitle,
   Button,
+  Collapse,
+  DisclosureChevron,
   fontWeights,
   SizeScope,
 } from './index.ts';
@@ -566,7 +568,7 @@ export function ApprovalPanel({
       <>
         {policySettingsAction ? (
           // The rules of later runs are a way out of the card, apart from its decisions.
-          <span className="mr-auto flex">{policySettingsAction}</span>
+          <span className="-ml-3 mr-auto flex">{policySettingsAction}</span>
         ) : null}
         {/* The decisions wrap as one group, so a narrow card never parts them. */}
         <span className="flex flex-wrap justify-end gap-2">{answers(approval)}</span>
@@ -614,145 +616,163 @@ export function ApprovalPanel({
             {doneText(approval)}
           </p>
         ))}
-        {approvals.map((approval, index) => (
-          <AgentCard
-            key={approval.approvalId}
-            data-testid={`approval-${approval.approvalId}`}
-            data-approval={approval.approvalId}
-            hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
-            role="article"
-            // Named by its own title: several waiting cards are told apart.
-            {...(compact
-              ? { 'aria-label': headingText(approval) }
-              : { 'aria-labelledby': `${headingId}-${approval.approvalId}` })}
-            className="text-caption"
-          >
-            {compact ? (
-              <div className="flex flex-wrap items-center gap-2.5 px-3 py-2">
-                <AgentStatusIcon status="waiting" size={14} />
-                <div className="grid min-w-0 flex-1">
-                  <p
-                    className="text-body text-foreground [overflow-wrap:anywhere]"
-                    style={{ fontVariationSettings: fontWeights.semibold }}
-                  >
-                    {headingText(approval)}
-                  </p>
+        {approvals.map((approval, index) => {
+          const plan =
+            approval.tool?.purpose === 'tool' ? toolPlans[approval.tool.bodyRef] : undefined;
+          const summary = plan ? permissionSummary(plan, t) : null;
+          const title = summary?.title ?? headingText(approval);
+          const detail =
+            summary?.facts ??
+            (plan ? (
+              <p className="text-muted-foreground">
+                {plan.descriptor.name} · {plan.descriptor.source}
+              </p>
+            ) : null);
+          return (
+            <AgentCard
+              key={approval.approvalId}
+              data-testid={`approval-${approval.approvalId}`}
+              data-approval={approval.approvalId}
+              hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
+              role="article"
+              // Named by its own title: several waiting cards are told apart.
+              {...(compact
+                ? { 'aria-label': title }
+                : { 'aria-labelledby': `${headingId}-${approval.approvalId}` })}
+              className="text-caption"
+            >
+              {compact ? (
+                <div className="flex flex-wrap items-center gap-2.5 px-3 py-2">
+                  <AgentStatusIcon status="waiting" size={14} />
+                  <div className="grid min-w-0 flex-1">
+                    <p
+                      className="text-body text-foreground [overflow-wrap:anywhere]"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                    >
+                      {title}
+                    </p>
+                    {detail}
+                  </div>
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    {index === 0 ? <RowAction action={cardAction} /> : null}
+                    {decisionButtons(approval)}
+                  </div>
                 </div>
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {index === 0 ? <RowAction action={cardAction} /> : null}
+              ) : (
+                <RequestCardHead
+                  title={title}
+                  detail={detail}
+                  titleId={`${headingId}-${approval.approvalId}`}
+                  owner={owner({
+                    executionId: approval.tool?.executionId ?? null,
+                  })}
+                  action={index === 0 ? cardAction : undefined}
+                />
+              )}
+              <div
+                data-request-body
+                className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}
+              >
+                {approval.tool?.purpose === 'tool' ? (
+                  <PermissionDetails plan={plan} body={summary?.body} />
+                ) : approval.tool ? (
+                  <div className="flex min-w-0 flex-col gap-1">
+                    {checkPlans[approval.tool.bodyRef] ? (
+                      <>
+                        <p>{checkPlans[approval.tool.bodyRef]?.name}</p>
+                        {checkPlans[approval.tool.bodyRef]?.query ? (
+                          <p>
+                            {checkPlans[approval.tool.bodyRef]?.query?.operation} ·{' '}
+                            {checkPlans[approval.tool.bodyRef]?.query?.path}
+                          </p>
+                        ) : null}
+                        <code className="whitespace-pre-wrap break-all">
+                          {checkPlans[approval.tool.bodyRef]?.argv.join(' ')}
+                        </code>
+                        <p className="text-muted-foreground">
+                          {t(approval.tool.purpose === 'lsp' ? 'lspOnce' : 'checkOnce')}
+                        </p>
+                        <Accordion>
+                          <AccordionItem value="identity">
+                            <AccordionTrigger>{t('checkIdentity')}</AccordionTrigger>
+                            <AccordionContent>
+                              <p className="break-all">
+                                {t('checkScope', {
+                                  execution: approval.tool.executionId,
+                                  attempt: approval.tool.attemptNo,
+                                  revision: checkPlans[approval.tool.bodyRef]?.configRevision ?? 0,
+                                  fingerprint: approval.tool.fingerprint.slice(0, 12),
+                                  tree: approval.tool.targetTree?.slice(0, 12) ?? '—',
+                                })}
+                              </p>
+                            </AccordionContent>
+                          </AccordionItem>
+                        </Accordion>
+                      </>
+                    ) : (
+                      <p role={checkPlans[approval.tool.bodyRef] === null ? 'alert' : 'status'}>
+                        {t(
+                          checkPlans[approval.tool.bodyRef] === null
+                            ? 'checkUnavailable'
+                            : 'checkLoading',
+                        )}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+                {compact || approval.tool ? null : (
+                  <p className="text-muted-foreground">
+                    {approval.limit ? t('limit.explain') : t(`explain.${approval.kind}`)}
+                  </p>
+                )}
+                {/* A run limit is about the run, not a version: it names no subject or criteria. */}
+                {approval.tool ||
+                approval.limit ||
+                !approval.subjectVersionIds.some((id) => label(id)) ? null : (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-muted-foreground">{t('subject')}</span>
+                    {approval.subjectVersionIds.flatMap((id) => {
+                      const name = label(id);
+                      return name
+                        ? [
+                            <Button
+                              key={id}
+                              variant="tertiary"
+                              size="compact"
+                              title={id}
+                              onClick={() => onOpenArtifact(id)}
+                            >
+                              {name}
+                            </Button>,
+                          ]
+                        : [];
+                    })}
+                  </div>
+                )}
+                {criteria && !approval.limit && approval.criteriaVersionId === criteriaId ? (
+                  <div className="text-muted-foreground">
+                    {t('criteria')}
+                    <ul className="list-disc pl-5">
+                      {criteria.split('\n').map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+              {compact || readOnly ? null : (
+                <div data-request-foot className={requestCard.foot}>
                   {decisionButtons(approval)}
                 </div>
-              </div>
-            ) : (
-              <RequestCardHead
-                title={headingText(approval)}
-                titleId={`${headingId}-${approval.approvalId}`}
-                owner={owner({
-                  executionId: approval.tool?.executionId ?? null,
-                })}
-                action={index === 0 ? cardAction : undefined}
-              />
-            )}
-            <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>
-              {approval.tool?.purpose === 'tool' ? (
-                <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
-              ) : approval.tool ? (
-                <div className="flex min-w-0 flex-col gap-1">
-                  {checkPlans[approval.tool.bodyRef] ? (
-                    <>
-                      <p>{checkPlans[approval.tool.bodyRef]?.name}</p>
-                      {checkPlans[approval.tool.bodyRef]?.query ? (
-                        <p>
-                          {checkPlans[approval.tool.bodyRef]?.query?.operation} ·{' '}
-                          {checkPlans[approval.tool.bodyRef]?.query?.path}
-                        </p>
-                      ) : null}
-                      <code className="whitespace-pre-wrap break-all">
-                        {checkPlans[approval.tool.bodyRef]?.argv.join(' ')}
-                      </code>
-                      <p className="text-muted-foreground">
-                        {t(approval.tool.purpose === 'lsp' ? 'lspOnce' : 'checkOnce')}
-                      </p>
-                      <Accordion>
-                        <AccordionItem value="identity">
-                          <AccordionTrigger>{t('checkIdentity')}</AccordionTrigger>
-                          <AccordionContent>
-                            <p className="break-all">
-                              {t('checkScope', {
-                                execution: approval.tool.executionId,
-                                attempt: approval.tool.attemptNo,
-                                revision: checkPlans[approval.tool.bodyRef]?.configRevision ?? 0,
-                                fingerprint: approval.tool.fingerprint.slice(0, 12),
-                                tree: approval.tool.targetTree?.slice(0, 12) ?? '—',
-                              })}
-                            </p>
-                          </AccordionContent>
-                        </AccordionItem>
-                      </Accordion>
-                    </>
-                  ) : (
-                    <p role={checkPlans[approval.tool.bodyRef] === null ? 'alert' : 'status'}>
-                      {t(
-                        checkPlans[approval.tool.bodyRef] === null
-                          ? 'checkUnavailable'
-                          : 'checkLoading',
-                      )}
-                    </p>
-                  )}
-                </div>
-              ) : null}
-              {compact || approval.tool ? null : (
-                <p className="text-muted-foreground">
-                  {approval.limit ? t('limit.explain') : t(`explain.${approval.kind}`)}
-                </p>
               )}
-              {/* A run limit is about the run, not a version: it names no subject or criteria. */}
-              {approval.tool ||
-              approval.limit ||
-              !approval.subjectVersionIds.some((id) => label(id)) ? null : (
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-muted-foreground">{t('subject')}</span>
-                  {approval.subjectVersionIds.flatMap((id) => {
-                    const name = label(id);
-                    return name
-                      ? [
-                          <Button
-                            key={id}
-                            variant="tertiary"
-                            size="compact"
-                            title={id}
-                            onClick={() => onOpenArtifact(id)}
-                          >
-                            {name}
-                          </Button>,
-                        ]
-                      : [];
-                  })}
-                </div>
-              )}
-              {criteria && !approval.limit && approval.criteriaVersionId === criteriaId ? (
-                <div className="text-muted-foreground">
-                  {t('criteria')}
-                  <ul className="list-disc pl-5">
-                    {criteria.split('\n').map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                </div>
+              {refused?.error ? (
+                <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
+                  <BannerTitle>{refusalText(refused.error)}</BannerTitle>
+                </Banner>
               ) : null}
-            </div>
-            {compact || readOnly ? null : (
-              <div data-request-foot className={requestCard.foot}>
-                {decisionButtons(approval)}
-              </div>
-            )}
-            {refused?.error ? (
-              <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
-                <BannerTitle>{refusalText(refused.error)}</BannerTitle>
-              </Banner>
-            ) : null}
-          </AgentCard>
-        ))}
+            </AgentCard>
+          );
+        })}
         {!page && !readOnly && plain.length >= 2 ? (
           <span className="flex justify-end">
             <Button
@@ -769,48 +789,79 @@ export function ApprovalPanel({
   );
 }
 
-function PermissionDetails({ plan }: { plan: ToolPermissionPlan | null | undefined }) {
+const CODE =
+  'max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted px-3 py-2 font-mono';
+
+function PermissionDetails({
+  plan,
+  body,
+}: {
+  plan: ToolPermissionPlan | null | undefined;
+  body: ReactNode;
+}) {
   const t = useTranslations('Approvals');
+  const [open, setOpen] = useState(false);
+  const id = useId();
   if (!plan)
     return (
       <p role={plan === null ? 'alert' : 'status'}>
         {t(plan === null ? 'checkUnavailable' : 'checkLoading')}
       </p>
     );
-  const summary = permissionSummary(plan, t);
+  const raw = <pre className={CODE}>{JSON.stringify(plan.arguments, null, 2)}</pre>;
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {summary ?? (
-        <>
-          <p style={{ fontVariationSettings: fontWeights.semibold }}>
-            {plan.descriptor.name} · {plan.descriptor.source}
-          </p>
-          <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-2">
-            {JSON.stringify(plan.arguments, null, 2)}
-          </pre>
-        </>
-      )}
-      <Accordion>
-        <AccordionItem value="identity">
-          <AccordionTrigger>{t('toolIdentity')}</AccordionTrigger>
-          <AccordionContent>
-            {summary ? (
+      {body ?? raw}
+      <div>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          className="focus-ring inline-flex items-center gap-1 rounded-lg text-muted-foreground hover:text-foreground"
+          onClick={() => setOpen(!open)}
+        >
+          {t('toolIdentity')}
+          <DisclosureChevron open={open} />
+        </button>
+        <Collapse id={id} open={open} hideWhenClosed>
+          <div className="flex flex-col gap-1 pt-2 text-muted-foreground">
+            {body ? (
               <>
-                <p className="mt-2">
+                <p>
                   {plan.descriptor.name} · {plan.descriptor.source}
                 </p>
-                <pre className="my-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-2">
-                  {JSON.stringify(plan.arguments, null, 2)}
-                </pre>
+                {raw}
               </>
             ) : null}
-            <p className="break-all">{plan.descriptorHash}</p>
+            <p className="break-all font-mono">{plan.descriptorHash}</p>
             <p>{t('toolPolicyRevision', { revision: plan.policyRevision })}</p>
-            <p className="break-all">{plan.fingerprint}</p>
-          </AccordionContent>
-        </AccordionItem>
-      </Accordion>
+            <p className="break-all font-mono">{plan.fingerprint}</p>
+          </div>
+        </Collapse>
+      </div>
     </div>
+  );
+}
+
+interface Fact {
+  term: string;
+  value: ReactNode;
+  named?: boolean;
+}
+
+function PermissionFacts({ items }: { items: Fact[] }) {
+  return (
+    <dl className="flex min-w-0 flex-wrap gap-x-1.5 text-muted-foreground">
+      {items.map(({ term, value, named }) => (
+        <div
+          key={term}
+          className="flex min-w-0 gap-1 not-first:before:content-['·'] not-first:before:mr-0.5"
+        >
+          <dt className={named ? 'shrink-0' : 'sr-only'}>{term}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -828,7 +879,7 @@ export const shellNames: Record<string, string> = {
 function permissionSummary(
   plan: ToolPermissionPlan,
   t: ReturnType<typeof useTranslations<'Approvals'>>,
-) {
+): { title: string; facts: ReactNode; body: ReactNode } | null {
   if (plan.descriptor.source !== 'corral') return null;
   if (plan.descriptor.name === 'write_file' || plan.descriptor.name === 'write') {
     const args = plan.arguments;
@@ -841,47 +892,36 @@ function permissionSummary(
       plan.descriptor.name === 'write_file' ? { path: args.path, content: args.text } : args,
     );
     if (!parsed.success) return null;
-    return (
-      <div className="flex min-w-0 flex-col gap-2">
-        <p style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('toolSummary.proposedFileContent')}
-        </p>
-        <p className="break-words font-mono">{parsed.data.path}</p>
-        <pre
-          data-testid="file-approval-content"
-          className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono"
-        >
+    return {
+      title: t('toolSummary.proposedFileContent'),
+      facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
+      body: (
+        <pre data-testid="file-approval-content" className={CODE}>
           {parsed.data.content}
         </pre>
-      </div>
-    );
+      ),
+    };
   }
   if (plan.descriptor.name === 'edit') {
     const parsed = PiEditInput.safeParse(plan.arguments);
     if (!parsed.success) return null;
-    return (
-      <div className="flex min-w-0 flex-col gap-2">
-        <p style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('toolSummary.requestedReplacements')}
-        </p>
-        <p className="break-words font-mono">{parsed.data.path}</p>
+    return {
+      title: t('toolSummary.requestedReplacements'),
+      facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
+      body: (
         <ol className="max-h-80 space-y-3 overflow-auto">
           {parsed.data.edits.map((edit, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the fingerprint fixes this immutable ordered edit list.
             <li key={`${plan.fingerprint}:${index}`}>
               <p className="text-muted-foreground">{t('toolSummary.before')}</p>
-              <pre className="overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono">
-                {edit.oldText}
-              </pre>
+              <pre className={CODE}>{edit.oldText}</pre>
               <p className="text-muted-foreground">{t('toolSummary.after')}</p>
-              <pre className="overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono">
-                {edit.newText}
-              </pre>
+              <pre className={CODE}>{edit.newText}</pre>
             </li>
           ))}
         </ol>
-      </div>
-    );
+      ),
+    };
   }
   if (plan.descriptor.name === 'run_command') {
     const parsed = ResolvedCommand.safeParse(plan.arguments);
@@ -889,57 +929,67 @@ function permissionSummary(
     const command = parsed.data;
     const source = command.command ?? command.request?.command;
     if (!source) return null;
-    return (
-      <div className="flex min-w-0 flex-col gap-2" data-testid="command-approval-summary">
-        <p style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t(command.request?.gitArgs ? 'toolSummary.gitLogin' : 'toolSummary.runCommand')}
-        </p>
-        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono">
+    const folder =
+      command.workspaceKind === 'project_folder'
+        ? t('toolSummary.sourceFolder')
+        : command.cwd === '.'
+          ? t('toolSummary.workingCopyRoot')
+          : null;
+    return {
+      title: t(command.request?.gitArgs ? 'toolSummary.gitLogin' : 'toolSummary.runCommand'),
+      facts: (
+        <PermissionFacts
+          items={[
+            ...(command.shellId === 'direct'
+              ? []
+              : [{ term: t('toolSummary.shell'), value: shellNames[command.shellId] }]),
+            {
+              term: t('toolSummary.workingDirectory'),
+              value: (
+                <>
+                  {folder}
+                  {command.cwd === '.' ? null : (
+                    <>
+                      {folder ? ' · ' : null}
+                      <span className="font-mono">{command.cwd}</span>
+                    </>
+                  )}
+                </>
+              ),
+            },
+            {
+              term: t('toolSummary.mode'),
+              value: t(
+                command.mode === 'service' ? 'toolSummary.service' : 'toolSummary.foreground',
+              ),
+            },
+            {
+              term: t('toolSummary.timeout'),
+              value: t('toolSummary.seconds', { count: command.timeoutMs / 1000 }),
+              named: true,
+            },
+          ]}
+        />
+      ),
+      body: (
+        <pre data-testid="command-approval-summary" className={CODE}>
           {source}
         </pre>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          {command.shellId !== 'direct' ? (
-            <>
-              <dt className="text-muted-foreground">{t('toolSummary.shell')}</dt>
-              <dd>{shellNames[command.shellId]}</dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">{t('toolSummary.workingDirectory')}</dt>
-          <dd className="break-words">
-            {command.workspaceKind === 'project_folder'
-              ? t('toolSummary.sourceFolder')
-              : command.cwd === '.'
-                ? t('toolSummary.workingCopyRoot')
-                : null}
-            {command.cwd === '.' ? null : (
-              <>
-                {command.workspaceKind === 'project_folder' ? ' · ' : null}
-                <span className="font-mono">{command.cwd}</span>
-              </>
-            )}
-          </dd>
-          <dt className="text-muted-foreground">{t('toolSummary.mode')}</dt>
-          <dd>
-            {t(command.mode === 'service' ? 'toolSummary.service' : 'toolSummary.foreground')}
-          </dd>
-          <dt className="text-muted-foreground">{t('toolSummary.timeout')}</dt>
-          <dd>{command.timeoutMs / 1000} s</dd>
-        </dl>
-      </div>
-    );
+      ),
+    };
   }
   if (plan.descriptor.name === 'edit_hashline') {
     const parsed = HashlineEditInput.safeParse(plan.arguments);
     if (!parsed.success) return null;
-    return (
-      <div className="flex min-w-0 flex-col gap-2" data-testid="hashline-approval-summary">
-        <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('toolSummary.editFile')}</p>
-        <p className="break-words font-mono">{parsed.data.path}</p>
-        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono">
+    return {
+      title: t('toolSummary.editFile'),
+      facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
+      body: (
+        <pre data-testid="hashline-approval-summary" className={CODE}>
           {parsed.data.ops}
         </pre>
-      </div>
-    );
+      ),
+    };
   }
   return null;
 }

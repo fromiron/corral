@@ -836,9 +836,10 @@
     "approveTool": "Allow once",
     "approveToolConversation": "Allow for this conversation",
     "rejectTool": "Deny",
-    "toolIdentity": "Tool identity and call fingerprint",
+    "toolIdentity": "Call details",
     "toolPolicyRevision": "Policy revision {revision}",
     "toolSummary": {
+      "seconds": "{count} s",
       "gitLogin": "Use local Git settings and GitHub login for this command",
       "proposedFileContent": "Proposed file content",
       "requestedReplacements": "Requested replacements",

@@ -836,9 +836,10 @@
     "approveTool": "이번만 허용",
     "approveToolConversation": "이 대화 동안 허용",
     "rejectTool": "거절",
-    "toolIdentity": "도구 식별 정보와 호출 지문",
+    "toolIdentity": "호출 상세",
     "toolPolicyRevision": "정책 revision {revision}",
     "toolSummary": {
+      "seconds": "{count}초",
       "gitLogin": "이번 명령에 기존 Git 설정과 GitHub 로그인 사용",
       "proposedFileContent": "쓸 파일 내용",
       "requestedReplacements": "요청한 교체 내용",
