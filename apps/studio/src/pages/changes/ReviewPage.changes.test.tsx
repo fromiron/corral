@@ -389,8 +389,8 @@ async function mount({
   );
   await act(async () => {});
   const fileButton = (path: string) =>
-    [...container.querySelectorAll<HTMLButtonElement>('nav button')].find((button) =>
-      button.textContent?.includes(path),
+    [...container.querySelectorAll<HTMLButtonElement>('nav button[data-review-file]')].find(
+      (button) => button.textContent?.includes(path),
     );
   const scope = () =>
     container.querySelector<HTMLSelectElement>('select[aria-label="Files.scope"]');
@@ -891,14 +891,16 @@ it('marks only files not left as Corral wrote them, each source in its own words
 
 it('puts the shown file’s source mark after the path in the comparison head only while the file list is folded away', async () => {
   const headMark = (container: HTMLElement) => {
-    const path = container.querySelector('[data-testid="file-diff"] h3');
-    const next = path?.nextElementSibling;
-    return next?.textContent?.startsWith('Files.provenanceMark.') ? next : null;
+    const tools = container.querySelector('nav button[aria-expanded]')?.nextElementSibling;
+    const first = tools?.firstElementChild;
+    return first?.textContent?.startsWith('Files.provenanceMark.') ? first : null;
   };
   const marks = (container: HTMLElement) =>
-    [...container.querySelectorAll('[data-testid="file-diff"] *')].filter((node) =>
-      node.textContent?.startsWith('Files.provenanceMark.'),
-    );
+    [
+      ...container.querySelectorAll(
+        '[data-testid="file-diff"] *, nav button[aria-expanded] + div > *',
+      ),
+    ].filter((node) => node.textContent?.startsWith('Files.provenanceMark.'));
   const files = ['outside.ts', 'mixed.ts', 'corral.ts'];
   const provenance = { 'outside.ts': 'external_observed', 'mixed.ts': 'mixed' };
 
@@ -929,6 +931,29 @@ it('puts the shown file’s source mark after the path in the comparison head on
   const wide = await mount({ search: { scope: 'session', file: 'outside.ts' }, files, provenance });
   expect(wide.container.querySelector('[data-testid="file-diff"] h3')).not.toBeNull();
   expect(marks(wide.container)).toEqual([]);
+});
+
+it('puts the file, its views and its reviewed mark in one row, with the search inside the list', async () => {
+  reviewWidth(700);
+  const view = await mount({
+    search: { scope: 'session', file: 'src/a.ts' },
+    files: ['src/a.ts', 'src/b.ts'],
+  });
+  const toggle = view.container.querySelector<HTMLButtonElement>('nav button[aria-expanded]');
+  const row = toggle?.parentElement as HTMLElement;
+  expect(toggle?.textContent).toContain('src/a.ts');
+  expect(view.container.querySelector('[data-testid="file-diff"] h3')).toBeNull();
+  for (const name of ['Files.unified', 'Files.split', 'Files.raw', 'Files.markFileReviewed'])
+    expect(view.button(name, row)).toBeDefined();
+  await view.click('Files.split', row);
+  expect(view.button('Files.split', row)?.getAttribute('aria-pressed')).toBe('true');
+  await view.click('Files.markFileReviewed', row);
+  expect(view.button('Files.reviewedFile', row)?.getAttribute('aria-pressed')).toBe('true');
+  const list = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
+  expect(list?.querySelector('search')).not.toBeNull();
+  expect(list?.classList.contains('hidden')).toBe(true);
+  await act(async () => toggle?.click());
+  expect(list?.classList.contains('hidden')).toBe(false);
 });
 
 it('shows the shared empty view where there is no diff to read', async () => {

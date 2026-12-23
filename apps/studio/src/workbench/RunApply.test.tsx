@@ -118,7 +118,7 @@ const receipts = (view: HTMLElement) =>
     (receipt) => receipt.dataset.state,
   );
 
-it('shows what stands out before the consent and keeps this run’s own files to a count', async () => {
+it('lists what it will not write and folds the files it will, counting those from elsewhere', async () => {
   const view = await mount(
     server(
       wholeCopyPlan([
@@ -136,19 +136,24 @@ it('shows what stands out before the consent and keeps this run’s own files to
   );
   expect(rows).toEqual([
     'RunResult.outcome.conflictclash.tsRunResult.conflict · RunResult.reason.original_changed',
-    'earlier.tsRunResult.action.write · RunResult.origin.run{"number":1}',
-    'outside.tsRunResult.action.delete · RunResult.origin.outside_run',
   ]);
   expect(view.querySelector('[data-testid="apply-own"]')?.hasAttribute('hidden')).toBe(true);
-  expect(view.textContent).toContain('RunResult.own{"count":1}');
+  expect(view.textContent).toContain('RunResult.included{"count":3,"foreign":2}');
   expect(view.textContent).toContain('RunResult.same{"count":1}');
   expect(view.textContent?.indexOf('RunResult.wholeWorktree')).toBeGreaterThanOrEqual(0);
   expect(view.textContent?.indexOf('RunResult.wholeWorktree')).toBeLessThan(
     view.textContent?.indexOf('clash.ts') ?? 0,
   );
   expect(applyButton(view)?.textContent).toBe('RunResult.apply{"count":3}');
-  await press(named(view, 'RunResult.own'));
+  await press(named(view, 'RunResult.included'));
   expect(view.querySelector('[data-testid="apply-own"]')?.hasAttribute('hidden')).toBe(false);
+  expect(
+    [...view.querySelectorAll('[data-testid="apply-own"] li')].map((row) => row.textContent),
+  ).toEqual([
+    'earlier.tsRunResult.action.write · RunResult.origin.run{"number":1}',
+    'outside.tsRunResult.action.delete · RunResult.origin.outside_run',
+    'own.tsRunResult.action.write',
+  ]);
 });
 
 it('leaves the own count out when it would only repeat the changed files listed above it', async () => {

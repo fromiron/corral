@@ -176,6 +176,12 @@ export function ProofBrief({
   const remoteMoved = prComparisonDrift(brief) === 'prRemote';
   const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
   const labels = useProvenanceLabels();
+  const nothing =
+    brief.baseTree === brief.headTree &&
+    !brief.latestVerdict &&
+    !files?.length &&
+    !brief.reviewGuide &&
+    !brief.guideContext?.sinceRead;
   return (
     <div
       data-testid="proof-brief"
@@ -183,11 +189,13 @@ export function ProofBrief({
     >
       <header className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-background py-2">
         <p data-testid="brief-change-summary" className="m-0 text-body" style={semibold}>
-          {totalFiles !== undefined
-            ? verdict('changed', { count: totalFiles })
-            : brief.baseTree === brief.headTree
-              ? verdict('changed', { count: 0 })
-              : verdict('recorded')}
+          {nothing
+            ? t('noChanges')
+            : totalFiles !== undefined
+              ? verdict('changed', { count: totalFiles })
+              : brief.baseTree === brief.headTree
+                ? verdict('changed', { count: 0 })
+                : verdict('recorded')}
           {application ? ` · ${verdict(application)}` : null}
           {failing ? (
             <span className="text-destructive">
@@ -196,24 +204,30 @@ export function ProofBrief({
             </span>
           ) : null}
         </p>
-        <p data-testid="brief-verdict" className="m-0 text-caption">
-          {brief.latestVerdict
-            ? tc('last', { verdict: tv(brief.latestVerdict) })
-            : tc('notReviewed')}
-        </p>
-        <span className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground @max-[36rem]/brief:order-1 @max-[36rem]/brief:basis-full">
-          <span data-testid="brief-range" className="font-mono">
-            {t('range', { base: shortTree(brief.baseTree), head: shortTree(brief.headTree) })}
-          </span>
-          <CopyTextButton text={`${brief.baseTree} ${brief.headTree}`} code />
-        </span>
-        <Provenance
-          provenance={brief.overallProvenance}
-          className="ms-auto"
-          labels={
-            remoteMoved && staleEvidence ? { ...labels, staleDetail: () => staleEvidence } : labels
-          }
-        />
+        {nothing ? null : (
+          <>
+            <p data-testid="brief-verdict" className="m-0 text-caption">
+              {brief.latestVerdict
+                ? tc('last', { verdict: tv(brief.latestVerdict) })
+                : tc('notReviewed')}
+            </p>
+            <span className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground @max-[36rem]/brief:order-1 @max-[36rem]/brief:basis-full">
+              <span data-testid="brief-range" className="font-mono">
+                {t('range', { base: shortTree(brief.baseTree), head: shortTree(brief.headTree) })}
+              </span>
+              <CopyTextButton text={`${brief.baseTree} ${brief.headTree}`} code />
+            </span>
+            <Provenance
+              provenance={brief.overallProvenance}
+              className="ms-auto"
+              labels={
+                remoteMoved && staleEvidence
+                  ? { ...labels, staleDetail: () => staleEvidence }
+                  : labels
+              }
+            />
+          </>
+        )}
         {staleEvidence && !remoteMoved ? (
           <p
             aria-hidden
@@ -224,7 +238,10 @@ export function ProofBrief({
           </p>
         ) : null}
       </header>
-      {brief.reviewGuide || brief.guideContext?.sinceRead?.reviewGuide || guideActions ? (
+      {!nothing &&
+      (brief.reviewGuide ||
+        brief.guideContext?.sinceRead?.reviewGuide ||
+        (guideActions && (brief.baseTree !== brief.headTree || brief.guideContext?.sinceRead))) ? (
         <ReviewGuideSection
           key={brief.sessionId}
           brief={brief}
@@ -232,7 +249,7 @@ export function ProofBrief({
           focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
         />
       ) : null}
-      {workingHead || haveCommit ? (
+      {!nothing && (workingHead || haveCommit) ? (
         <details
           key={JSON.stringify([workingHead, commits])}
           open={Boolean(
@@ -248,7 +265,7 @@ export function ProofBrief({
           {!haveCommit && <p>{verdict('recordedTreeOnly')}</p>}
         </details>
       ) : null}
-      {absent.length ? (
+      {!nothing && absent.length ? (
         <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
           {verdict('unconfiguredGroups', { groups: absent.join(' · ') })}
           {visualEmpty ? setupAction : null}
@@ -671,13 +688,15 @@ export function ProofBriefPanel({
           </div>
         )}
       </div>
-      <DecisionBar
-        provenance={brief.overallProvenance}
-        remoteMoved={prComparisonDrift(brief) === 'prRemote'}
-        state={readOnly ? 'readOnly' : unchanged ? 'noChanges' : 'open'}
-        padded={desk}
-        slot={setBarSlot}
-      />
+      {unchanged && !readOnly ? null : (
+        <DecisionBar
+          provenance={brief.overallProvenance}
+          remoteMoved={prComparisonDrift(brief) === 'prRemote'}
+          state={readOnly ? 'readOnly' : 'open'}
+          padded={desk}
+          slot={setBarSlot}
+        />
+      )}
     </div>
   );
 }
@@ -691,7 +710,7 @@ function DecisionBar({
 }: {
   provenance: ProofBriefView['overallProvenance'];
   remoteMoved: boolean;
-  state: 'open' | 'readOnly' | 'noChanges';
+  state: 'open' | 'readOnly';
   padded: boolean;
   slot: (node: HTMLElement | null) => void;
 }) {
@@ -730,9 +749,7 @@ function DecisionBar({
             />
           </>
         ) : (
-          <p className="m-0 text-caption text-muted-foreground">
-            {t(state === 'readOnly' ? 'readOnly' : 'noChanges')}
-          </p>
+          <p className="m-0 text-caption text-muted-foreground">{t('readOnly')}</p>
         )}
       </div>
     </div>

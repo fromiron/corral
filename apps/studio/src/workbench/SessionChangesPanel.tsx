@@ -5,6 +5,8 @@ import { useFailureText } from '@corral/react';
 import {
   Button,
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuTrigger,
@@ -228,8 +230,8 @@ function ChecksView({
 }
 
 /**
- * The Changes tab. One header row: the sub-views, the review's compare range, the copy's branch
- * and a menu with "mark all read". With a worktree it opens on the Brief; Review (files, changes
+ * The Changes tab. One header row: the sub-views, the review's compare range and a menu that
+ * names the copy's branch and holds "mark all read". With a worktree it opens on the Brief; Review (files, changes
  * and the decision area), Git, Checkpoints and Checks are the other sub-views. Each stays
  * mounted once opened, so moving between them keeps drafts, selections and reads. A session
  * without a working copy shows the copy's setup once, above whichever sub-view is open.
@@ -325,6 +327,7 @@ export function SessionChangesPanel({
     else if (onViewChange) onViewChange(next);
     else if (reviewing) onReviewChange(undefined);
   };
+  const branch = copy.branch && tf('branch', { branch: copy.branch });
   const ready = copy.state === 'ready';
   const missing = copy.state === 'none';
   const failed = copy.state === 'failed';
@@ -348,30 +351,29 @@ export function SessionChangesPanel({
           className="flex min-w-0 items-center"
         />
         <div className="ml-auto flex min-w-0 items-center gap-2">
-          {copy.branch && shown !== 'git' ? (
-            <span
-              className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground"
-              title={tf('branch', { branch: copy.branch })}
-            >
-              <GitBranch size={12} aria-hidden className="shrink-0" />
-              <span className="sr-only">{tf('branch', { branch: copy.branch })}</span>
-              <span aria-hidden className="truncate font-mono">
-                {copy.branch}
-              </span>
-            </span>
-          ) : null}
           {parentLink && shown !== 'git' ? (
             <Button variant="secondary" render={parentLink}>
               {tg('mergeIntoParent')}
             </Button>
           ) : null}
           <Menu>
-            <Tooltip content={tr('more')}>
+            <Tooltip content={branch ? `${tr('more')} · ${branch}` : tr('more')}>
               <MenuTrigger render={<Button variant="ghost" size="icon" aria-label={tr('more')} />}>
                 <Ellipsis aria-hidden />
               </MenuTrigger>
             </Tooltip>
             <MenuPopup align="end" className="min-w-56">
+              {branch ? (
+                <MenuGroup>
+                  <MenuGroupLabel className="flex min-w-0 items-center gap-1">
+                    <GitBranch size={12} aria-hidden className="shrink-0" />
+                    <span className="sr-only">{branch}</span>
+                    <span aria-hidden className="truncate font-mono">
+                      {copy.branch}
+                    </span>
+                  </MenuGroupLabel>
+                </MenuGroup>
+              ) : null}
               {/* The baseline always covers the whole current copy (#78 IA-07); the item names
                   it, and the longer note is its tooltip. */}
               <MenuItem

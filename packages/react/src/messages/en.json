@@ -2164,6 +2164,7 @@
     "unconfirmed": "The apply could not be confirmed.",
     "checkAgain": "Check again",
     "own": "{count, plural, one {# file} other {# files}} changed by this run",
+    "included": "{count, plural, one {# file} other {# files}} to apply · {foreign, number} from elsewhere",
     "same": "{count, plural, one {# file is} other {# files are}} already the same in the source folder",
     "action": {
       "write": "Will write",

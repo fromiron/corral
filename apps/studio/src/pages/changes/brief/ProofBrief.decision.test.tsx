@@ -10,7 +10,9 @@ import { planFile, resultBundle, wholeCopyPlan } from '../../../workbench/runRes
 import {
   BASE,
   briefView,
+  checksBlock,
   click,
+  criteriaBlock,
   HEAD,
   messages,
   OLDER,
@@ -131,14 +133,21 @@ it('warns of stale evidence beside the decision and drops Approve from primary',
   expect(isPrimary(approve)).toBe(false);
 });
 
-it('offers no decision while base and head are the same tree', async () => {
-  const workspaces = services(briefView({ headTree: BASE }));
+it('is one line, with no decision, while base and head are the same tree', async () => {
+  const workspaces = services(
+    briefView({
+      headTree: BASE,
+      latestVerdict: null,
+      criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
+      checksCompare: checksBlock({ provenance: unavailable('not_run') }),
+      visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
+    }),
+  );
   const { container } = await render(<ProofBriefPanel session={session} />);
   await settle();
-  const decision = bar(container);
-  expect(decision?.getAttribute('data-state')).toBe('noChanges');
-  expect(textOf(decision)).toBe('No changes to judge yet.');
-  expect(decision?.querySelectorAll('button')).toHaveLength(0);
+  expect(bar(container)).toBeNull();
+  expect(textOf(container)).toBe('No changes to judge yet.');
+  expect(container.querySelectorAll('button')).toHaveLength(0);
   expect(workspaces.decide).not.toHaveBeenCalled();
 });
 
@@ -356,8 +365,9 @@ it.each([
     expect(Boolean(apply)).toBe(applies);
     if (!applies) return;
     expect(runResultBundle).toHaveBeenCalledWith('session', 'run_2');
-    expect(isPrimary(apply)).toBe(true);
-    expect(isPrimary(button(bar(container), 'Approve these changes'))).toBe(false);
+    expect(apply?.disabled).toBe(false);
+    expect(isPrimary(apply)).toBe(false);
+    expect(isPrimary(button(bar(container), 'Approve these changes'))).toBe(true);
   },
 );
 

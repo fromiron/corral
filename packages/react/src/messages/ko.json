@@ -2164,6 +2164,7 @@
     "unconfirmed": "반영 결과를 확인하지 못했습니다.",
     "checkAgain": "다시 확인",
     "own": "이 실행이 바꾼 파일 {count, number}개",
+    "included": "반영할 파일 {count, number}개 · 다른 출처 {foreign, number}개",
     "same": "원본에 이미 같은 파일 {count, number}개",
     "action": {
       "write": "쓸 예정",

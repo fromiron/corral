@@ -21,9 +21,12 @@ import {
   useSize,
 } from '@corral/react/components';
 import {
+  AlignJustify,
   Check,
   ChevronDown,
+  Columns2,
   FileDiff as FileDiffIcon,
+  FileText,
   Info,
   ListFilter,
   Plus,
@@ -70,6 +73,85 @@ export const changeMark = (
 ): ChangeMark | undefined =>
   file && { pressed: marks.changeReviewed(file), toggle: () => marks.toggleChange(file) };
 
+const VIEWS = [
+  ['unified', AlignJustify],
+  ['split', Columns2],
+  ['raw', FileText],
+] as const;
+type View = (typeof VIEWS)[number][0];
+
+function ViewModes({
+  value,
+  folds,
+  onChange,
+}: {
+  value: View;
+  folds: boolean;
+  onChange: (value: View) => void;
+}) {
+  const t = useTranslations('Files');
+  const Shown = VIEWS.find(([view]) => view === value)?.[1] ?? AlignJustify;
+  return (
+    <>
+      <fieldset
+        className={cn('shrink-0 gap-0.5', folds ? 'hidden @min-[30rem]/review:flex' : 'flex')}
+      >
+        <legend className="sr-only">{t('viewMode')}</legend>
+        {VIEWS.map(([view, Icon]) => (
+          <Tooltip key={view} content={t(view)}>
+            <Button
+              size="icon"
+              variant={value === view ? 'secondary' : 'ghost'}
+              aria-pressed={value === view}
+              onClick={() => onChange(view)}
+            >
+              <Icon aria-hidden />
+              <span className="sr-only">{t(view)}</span>
+            </Button>
+          </Tooltip>
+        ))}
+      </fieldset>
+      {folds ? (
+        <Menu>
+          <Tooltip content={t('viewMode')}>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t('viewMode')}
+                  className="@min-[30rem]/review:hidden"
+                />
+              }
+            >
+              <Shown aria-hidden />
+            </MenuTrigger>
+          </Tooltip>
+          <MenuPopup align="end">
+            <MenuRadioGroup value={value} onValueChange={(next) => onChange(next as View)}>
+              {VIEWS.map(([view]) => (
+                <MenuRadioItem key={view} value={view} closeOnClick>
+                  {t(view)}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
+      ) : null}
+    </>
+  );
+}
+
+function PathName({ path }: { path: string }) {
+  const cut = path.lastIndexOf('/') + 1;
+  return (
+    <bdi>
+      <span className="text-muted-foreground">{path.slice(0, cut)}</span>
+      {path.slice(cut)}
+    </bdi>
+  );
+}
+
 interface LinePick {
   key: string;
   range: SelectedLineRange;
@@ -89,10 +171,12 @@ export function FileDiff({
   navigation,
   fill = false,
   pathMark,
+  toolSlot,
   jump,
 }: {
   path: string;
   pathMark?: ReactNode;
+  toolSlot?: HTMLElement | null | undefined;
   loadKey: string;
   /** Where a comment not added yet is kept after the review goes (the file in this review). */
   keepAs?: string;
@@ -109,7 +193,7 @@ export function FileDiff({
   const t = useTranslations('Files');
   const tr = useTranslations('Review');
   const [sides, setSides] = useState<{ before: FileSideView; after: FileSideView } | null>(null);
-  const [layout, setLayout] = useState<'unified' | 'split' | 'raw'>('unified');
+  const [layout, setLayout] = useState<View>('unified');
   const [diff, setDiff] = useState<FileDiffMetadata | 'stopped' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<LinePick | null>(null);
@@ -270,7 +354,35 @@ export function FileDiff({
         </Button>
       )
     ) : null;
-  const cut = path.lastIndexOf('/') + 1;
+  const tools = (
+    <>
+      {pathMark}
+      {layout !== 'raw' && diff && diff !== 'stopped' ? (
+        <HunkNavigator
+          key={loadKey}
+          hunks={hunks}
+          onReveal={(index) => viewer.current?.revealHunk(index)}
+          navigation={navigation}
+        />
+      ) : null}
+      <ViewModes value={layout} folds={toolSlot !== undefined} onChange={setLayout} />
+      {mark ? (
+        <Tooltip content={t('changeReviewNote')}>
+          <Button
+            variant={mark.pressed ? 'secondary' : 'tertiary'}
+            aria-pressed={mark.pressed}
+            onClick={mark.toggle}
+            className="shrink-0"
+          >
+            <Check aria-hidden className={mark.pressed ? 'text-success' : undefined} />
+            <span className="@max-[40rem]/review:sr-only">
+              {t(mark.pressed ? 'reviewedFile' : 'markFileReviewed')}
+            </span>
+          </Button>
+        </Tooltip>
+      ) : null}
+    </>
+  );
   const note = fill ? 'm-0 px-3 py-2 text-caption' : 'm-0 text-caption';
   return (
     <div
@@ -278,64 +390,25 @@ export function FileDiff({
       className={cn('flex min-w-0 flex-col', fill ? 'min-h-0 flex-1' : 'gap-2')}
       data-testid="file-diff"
     >
-      <div
-        className={cn(
-          'flex flex-wrap items-center gap-x-2 gap-y-1',
-          fill && 'min-h-10 shrink-0 border-b border-border px-3 py-1',
-        )}
-      >
-        <h3
-          dir="rtl"
-          title={path}
-          className="m-0 min-w-24 flex-1 truncate text-left font-mono text-caption"
+      {toolSlot === undefined ? (
+        <div
+          className={cn(
+            'flex flex-wrap items-center gap-x-2 gap-y-1',
+            fill && 'min-h-10 shrink-0 border-b border-border px-3 py-1',
+          )}
         >
-          <bdi>
-            <span className="text-muted-foreground">{path.slice(0, cut)}</span>
-            {path.slice(cut)}
-          </bdi>
-        </h3>
-        {pathMark}
-        {layout !== 'raw' && diff && diff !== 'stopped' ? (
-          <HunkNavigator
-            key={loadKey}
-            hunks={hunks}
-            onReveal={(index) => viewer.current?.revealHunk(index)}
-            navigation={navigation}
-          />
-        ) : null}
-        <fieldset className="flex shrink-0 gap-0.5">
-          <legend className="sr-only">{t('viewMode')}</legend>
-          {(['unified', 'split', 'raw'] as const).map((value) => (
-            <Button
-              key={value}
-              variant={layout === value ? 'secondary' : 'ghost'}
-              aria-pressed={layout === value}
-              onClick={() => setLayout(value)}
-            >
-              {t(value)}
-            </Button>
-          ))}
-        </fieldset>
-        {mark ? (
-          <Tooltip content={t('changeReviewNote')}>
-            <Button
-              variant={mark.pressed ? 'secondary' : 'tertiary'}
-              aria-pressed={mark.pressed}
-              onClick={mark.toggle}
-              className="shrink-0"
-            >
-              {mark.pressed ? (
-                <>
-                  <Check aria-hidden className="text-success" />
-                  {t('reviewedFile')}
-                </>
-              ) : (
-                t('markFileReviewed')
-              )}
-            </Button>
-          </Tooltip>
-        ) : null}
-      </div>
+          <h3
+            dir="rtl"
+            title={path}
+            className="m-0 min-w-24 flex-1 truncate text-left font-mono text-caption"
+          >
+            <PathName path={path} />
+          </h3>
+          {tools}
+        </div>
+      ) : toolSlot ? (
+        createPortal(tools, toolSlot)
+      ) : null}
       {composer && commentSlot === undefined ? (
         <div className="flex flex-col">{composer}</div>
       ) : null}
@@ -491,6 +564,8 @@ export function FileList({
   collapsed,
   onFold,
   sinceRead = false,
+  search,
+  toolSlot,
 }: {
   changes: ChangeSetView | null;
   groups: ChangeGroup[] | null;
@@ -503,6 +578,8 @@ export function FileList({
   collapsed: boolean;
   onFold: (collapsed: boolean) => void;
   sinceRead?: boolean;
+  search?: ReactNode;
+  toolSlot?: (node: HTMLElement | null) => void;
 }) {
   const t = useTranslations('Files');
   const compact = useSize().variant === 'compact';
@@ -549,7 +626,7 @@ export function FileList({
   };
   return (
     <>
-      <div className="flex h-10 shrink-0 items-center gap-0.5 pr-2 pl-3">
+      <div className="flex min-h-10 shrink-0 items-center gap-2 pr-2 pl-3">
         <h3
           className="m-0 hidden text-caption text-muted-foreground @min-[880px]/review:block"
           style={semibold}
@@ -562,153 +639,177 @@ export function FileList({
           aria-controls={listId}
           disabled={files.length === 0}
           onClick={() => onFold(!collapsed)}
-          className={cn(compact ? '-ml-2' : '-ml-3', '@min-[880px]/review:hidden')}
+          title={selected ?? undefined}
+          className={cn(
+            compact ? '-ml-2' : '-ml-3',
+            'min-w-0 shrink justify-start @min-[880px]/review:hidden',
+          )}
         >
-          {count}
+          {selected ? (
+            <>
+              <span dir="rtl" className="min-w-0 truncate text-left font-mono">
+                <PathName path={selected} />
+              </span>
+              <span aria-hidden className="shrink-0 text-muted-foreground tabular-nums">
+                {files.length}
+              </span>
+              <span className="sr-only">{count}</span>
+            </>
+          ) : (
+            count
+          )}
           <ChevronDown
             aria-hidden
             className={cn(
-              'transition-transform motion-reduce:transition-none',
+              'shrink-0 transition-transform motion-reduce:transition-none',
               !collapsed && 'rotate-180',
             )}
           />
         </Button>
-        {files.length > 0 ? (
-          <Tooltip content={t('ignoredNote')}>
-            <Button variant="ghost" size="icon" aria-label={t('ignoredNote')}>
-              <Info aria-hidden />
-            </Button>
-          </Tooltip>
-        ) : null}
+        <div
+          ref={toolSlot}
+          className="ml-auto flex shrink-0 items-center gap-1 empty:hidden @min-[880px]/review:hidden"
+        />
       </div>
       <div
         id={listId}
         className={cn(
-          'max-h-64 min-h-0 flex-col gap-2 overflow-auto px-2 pb-2',
+          'min-h-0 flex-col',
           files.length === 0 || collapsed ? 'hidden' : 'flex',
           files.length > 0 && '@min-[880px]/review:flex',
-          '@min-[880px]/review:max-h-none @min-[880px]/review:flex-1',
+          '@min-[880px]/review:flex-1',
         )}
       >
-        <div className="flex items-center gap-1">
-          <Input
-            type="search"
-            aria-label={t('filterSearch')}
-            placeholder={t('filterSearch')}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <Menu>
-            <Tooltip content={t('filterFiles')}>
-              <MenuTrigger
-                render={
-                  <Button
-                    variant={kind !== 'all' || unreviewedOnly ? 'secondary' : 'ghost'}
-                    size="icon"
-                    aria-label={t('filterFiles')}
-                  />
-                }
-              >
-                <ListFilter aria-hidden />
-              </MenuTrigger>
-            </Tooltip>
-            <MenuPopup align="end" className="min-w-44">
-              <MenuRadioGroup value={kind} onValueChange={(value) => setKind(value as typeof kind)}>
-                <MenuRadioItem value="all" closeOnClick>
-                  {t('kindAll')}
-                </MenuRadioItem>
-                {(['added', 'modified', 'deleted', 'type_changed'] as const).map((value) => (
-                  <MenuRadioItem key={value} value={value} closeOnClick>
-                    {t(`status.${value}`)}
+        {search}
+        <div className="flex max-h-64 min-h-0 flex-col gap-2 overflow-auto px-2 pb-2 @min-[880px]/review:max-h-none @min-[880px]/review:flex-1">
+          <div className="flex items-center gap-1">
+            <Input
+              type="search"
+              aria-label={t('filterSearch')}
+              placeholder={t('filterSearch')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <Menu>
+              <Tooltip content={t('filterFiles')}>
+                <MenuTrigger
+                  render={
+                    <Button
+                      variant={kind !== 'all' || unreviewedOnly ? 'secondary' : 'ghost'}
+                      size="icon"
+                      aria-label={t('filterFiles')}
+                    />
+                  }
+                >
+                  <ListFilter aria-hidden />
+                </MenuTrigger>
+              </Tooltip>
+              <MenuPopup align="end" className="min-w-44">
+                <MenuRadioGroup
+                  value={kind}
+                  onValueChange={(value) => setKind(value as typeof kind)}
+                >
+                  <MenuRadioItem value="all" closeOnClick>
+                    {t('kindAll')}
                   </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-              <MenuSeparator />
-              <MenuCheckboxItem
-                checked={unreviewedOnly}
-                onCheckedChange={(checked) => setUnreviewedOnly(checked)}
-              >
-                {t('unreviewedOnly')}
-              </MenuCheckboxItem>
-            </MenuPopup>
-          </Menu>
+                  {(['added', 'modified', 'deleted', 'type_changed'] as const).map((value) => (
+                    <MenuRadioItem key={value} value={value} closeOnClick>
+                      {t(`status.${value}`)}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+                <MenuSeparator />
+                <MenuCheckboxItem
+                  checked={unreviewedOnly}
+                  onCheckedChange={(checked) => setUnreviewedOnly(checked)}
+                >
+                  {t('unreviewedOnly')}
+                </MenuCheckboxItem>
+              </MenuPopup>
+            </Menu>
+            <Tooltip content={t('ignoredNote')}>
+              <Button variant="ghost" size="icon" aria-label={t('ignoredNote')}>
+                <Info aria-hidden />
+              </Button>
+            </Tooltip>
+          </div>
+          {matches.length === 0 ? (
+            <p className="m-0 px-2 py-1 text-caption text-muted-foreground">{t('noMatches')}</p>
+          ) : null}
+          {groups ? (
+            groups.map((group) => {
+              const rows = group.files.filter((file) => main.includes(file));
+              if (rows.length === 0) return null;
+              const { runId } = group;
+              const headId = `${listId}-${runId ?? 'outside'}`;
+              const count = (
+                <>
+                  <span aria-hidden className="tabular-nums">
+                    {rows.length}
+                  </span>
+                  <span className="sr-only">{t('files', { count: rows.length })}</span>
+                </>
+              );
+              return (
+                <section
+                  key={runId ?? ''}
+                  data-review-group={runId ?? 'outside'}
+                  className="flex flex-col gap-0.5"
+                >
+                  <div className={cn('flex items-center justify-between gap-2 pl-2', rowHeight)}>
+                    <h4
+                      id={headId}
+                      className="m-0 flex min-w-0 items-center gap-2 text-caption text-muted-foreground"
+                      style={semibold}
+                    >
+                      <span className="truncate">{runId ? runLabel(runId) : t('outsideRuns')}</span>
+                      {count}
+                    </h4>
+                    {runId ? (
+                      <Tooltip content={compareLabel(runId)}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={compareLabel(runId)}
+                          onClick={() => onRun(runId)}
+                        >
+                          <FileDiffIcon aria-hidden />
+                        </Button>
+                      </Tooltip>
+                    ) : null}
+                  </div>
+                  <ul aria-labelledby={headId} className="m-0 flex list-none flex-col gap-0.5 p-0">
+                    {rows.map((file) => row(file, true))}
+                  </ul>
+                </section>
+              );
+            })
+          ) : (
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {main.map((file) => row(file))}
+            </ul>
+          )}
+          {pulledIn.length > 0 ? (
+            <details data-review-fold="pulled_in" className="text-caption">
+              <summary className="cursor-pointer text-muted-foreground">
+                {t('pulledIn', { count: pulledIn.length })}
+              </summary>
+              <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+                {pulledIn.map((file) => row(file, false, true))}
+              </ul>
+            </details>
+          ) : null}
+          {generated.length > 0 ? (
+            <details className="text-caption">
+              <summary className="cursor-pointer text-muted-foreground">
+                {t('generatedGroup', { count: generated.length })}
+              </summary>
+              <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+                {generated.map((file) => row(file))}
+              </ul>
+            </details>
+          ) : null}
         </div>
-        {matches.length === 0 ? (
-          <p className="m-0 px-2 py-1 text-caption text-muted-foreground">{t('noMatches')}</p>
-        ) : null}
-        {groups ? (
-          groups.map((group) => {
-            const rows = group.files.filter((file) => main.includes(file));
-            if (rows.length === 0) return null;
-            const { runId } = group;
-            const headId = `${listId}-${runId ?? 'outside'}`;
-            const count = (
-              <>
-                <span aria-hidden className="tabular-nums">
-                  {rows.length}
-                </span>
-                <span className="sr-only">{t('files', { count: rows.length })}</span>
-              </>
-            );
-            return (
-              <section
-                key={runId ?? ''}
-                data-review-group={runId ?? 'outside'}
-                className="flex flex-col gap-0.5"
-              >
-                <div className={cn('flex items-center justify-between gap-2 pl-2', rowHeight)}>
-                  <h4
-                    id={headId}
-                    className="m-0 flex min-w-0 items-center gap-2 text-caption text-muted-foreground"
-                    style={semibold}
-                  >
-                    <span className="truncate">{runId ? runLabel(runId) : t('outsideRuns')}</span>
-                    {count}
-                  </h4>
-                  {runId ? (
-                    <Tooltip content={compareLabel(runId)}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={compareLabel(runId)}
-                        onClick={() => onRun(runId)}
-                      >
-                        <FileDiffIcon aria-hidden />
-                      </Button>
-                    </Tooltip>
-                  ) : null}
-                </div>
-                <ul aria-labelledby={headId} className="m-0 flex list-none flex-col gap-0.5 p-0">
-                  {rows.map((file) => row(file, true))}
-                </ul>
-              </section>
-            );
-          })
-        ) : (
-          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-            {main.map((file) => row(file))}
-          </ul>
-        )}
-        {pulledIn.length > 0 ? (
-          <details data-review-fold="pulled_in" className="text-caption">
-            <summary className="cursor-pointer text-muted-foreground">
-              {t('pulledIn', { count: pulledIn.length })}
-            </summary>
-            <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
-              {pulledIn.map((file) => row(file, false, true))}
-            </ul>
-          </details>
-        ) : null}
-        {generated.length > 0 ? (
-          <details className="text-caption">
-            <summary className="cursor-pointer text-muted-foreground">
-              {t('generatedGroup', { count: generated.length })}
-            </summary>
-            <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
-              {generated.map((file) => row(file))}
-            </ul>
-          </details>
-        ) : null}
       </div>
     </>
   );
