@@ -1,7 +1,6 @@
 import { ApiError, type ReviewDecisionView } from '@corral/client';
 import type { ReviewDecisionRequest } from '@corral/contracts';
-import { Button, cn, Tooltip } from '@corral/react/components';
-import { Info } from '@corral/react/icons';
+import { Button, cn } from '@corral/react/components';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
@@ -10,9 +9,8 @@ import { LatestRunApply, type RunNumber, WorktreeApply } from '../../workbench/R
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
 const pinnedActions =
-  'grid grid-cols-2 gap-2 @min-[40rem]/brief:ml-auto @min-[40rem]/brief:flex @min-[40rem]/brief:flex-wrap @min-[40rem]/brief:items-center';
-const pinnedAction =
-  'h-auto min-h-9 pointer-coarse:min-h-11 w-full whitespace-normal py-2 text-center @min-[40rem]/brief:h-9 @min-[40rem]/brief:w-auto @min-[40rem]/brief:whitespace-nowrap @min-[40rem]/brief:py-0';
+  'ml-auto flex shrink-0 gap-2 @max-[27.5rem]/brief:w-full @max-[27.5rem]/brief:[&>*]:flex-1';
+const pinnedAction = 'pointer-coarse:min-h-11';
 
 export function DecisionPanel({
   sessionId,
@@ -150,7 +148,7 @@ export function DecisionPanel({
       data-testid="review-decision"
       className={
         pinned
-          ? 'flex min-w-0 flex-1 flex-col gap-2 @min-[40rem]/brief:flex-row @min-[40rem]/brief:flex-wrap @min-[40rem]/brief:items-center @min-[40rem]/brief:gap-x-3'
+          ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2'
           : 'sticky top-0 z-10 -mt-3 flex flex-col gap-2 border-b border-border bg-background pt-3 pb-3'
       }
     >
@@ -174,13 +172,17 @@ export function DecisionPanel({
       {readFailed}
       {answered && review ? (
         <p className="m-0 text-caption text-muted-foreground">{t('decisionCorralOnly')}</p>
-      ) : answered && pinned ? (
-        <p className="m-0 text-caption text-muted-foreground @min-[40rem]/brief:hidden">
-          {t('decisionScope')}
-        </p>
       ) : null}
       {answered ? (
         <div className={pinned ? pinnedActions : 'flex flex-wrap items-center gap-2'}>
+          <Button
+            variant="tertiary"
+            disabled={busy}
+            onClick={() => void act(() => decide('changes_requested'))}
+            className={pinned ? pinnedAction : undefined}
+          >
+            {t('requestChanges')}
+          </Button>
           {settled ? null : (
             <Button
               variant={primary ? 'primary' : 'tertiary'}
@@ -191,26 +193,6 @@ export function DecisionPanel({
             >
               {t('approve')}
             </Button>
-          )}
-          <Button
-            variant="tertiary"
-            disabled={busy}
-            onClick={() => void act(() => decide('changes_requested'))}
-            className={pinned ? pinnedAction : undefined}
-          >
-            {t('requestChanges')}
-          </Button>
-          {review ? null : (
-            <Tooltip content={t('decisionScope')}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t('decisionScope')}
-                className={pinned ? 'hidden @min-[40rem]/brief:inline-flex' : undefined}
-              >
-                <Info aria-hidden />
-              </Button>
-            </Tooltip>
           )}
         </div>
       ) : null}

@@ -454,7 +454,7 @@ const SessionRow = memo(function SessionRow({
   const { workspaces } = useServices();
   const calm = !active && !terminal && !waiting && Boolean(presence && CALM.has(presence.kind));
   const seen = !session.readState?.unread;
-  const unreadDot = !seen && presence?.kind === 'succeeded' && !working && !terminal && !waiting;
+  const unreadDot = !seen && presence?.glyph === 'done' && !working && !terminal && !waiting;
 
   return (
     <>

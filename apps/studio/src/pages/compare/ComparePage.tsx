@@ -11,7 +11,7 @@ import {
   type ComparedRun,
   type ComparedRunEvidence,
   type ComparisonView,
-  EmptyState,
+  EmptyView,
   focusRing,
   fontWeights,
   RunComparison,
@@ -349,9 +349,9 @@ export function ComparePage() {
         </Link>
       </div>
       {incomplete ? (
-        <EmptyState
+        <EmptyView
           title={t(groupMissing ? 'groupNotFound' : 'empty')}
-          action={<Button render={picker}>{pickerLabel}</Button>}
+          action={{ label: pickerLabel, render: picker }}
         />
       ) : read.state === 'refused' ? (
         <div className="flex flex-col items-start gap-3 text-body">

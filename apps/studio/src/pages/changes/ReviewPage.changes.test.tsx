@@ -728,7 +728,7 @@ it('heads the comments only once there are comments to head', async () => {
   expect(heads()).toHaveLength(1);
 });
 
-it('puts no heading over the two decision buttons and keeps the scope note beside them', async () => {
+it('puts no heading over the two decision buttons', async () => {
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
   const area = view.container.querySelector('aside');
   if (!area) throw new Error('Missing the decision area');
@@ -737,11 +737,8 @@ it('puts no heading over the two decision buttons and keeps the scope note besid
   expect(decision.getAttribute('aria-label')).toBe('Review.decisionHeading');
   expect(decision.querySelector('h3')).toBeNull();
   const approve = view.button('Review.approve', decision);
-  const info = decision.querySelector('[aria-label="Review.decisionScope"]');
   expect(approve).toBeDefined();
-  expect(info).not.toBeNull();
-  // The note sits in the buttons' row.
-  expect(approve?.parentElement?.contains(info)).toBe(true);
+  expect(decision.querySelectorAll('button')).toHaveLength(2);
 });
 
 it('leads the decision area with the decision, so opening a comment never moves it', async () => {

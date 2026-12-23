@@ -1023,13 +1023,13 @@ function SessionList({
     </>
   );
   return (
-    <section aria-labelledby="sessions-heading" className="flex flex-col gap-2">
+    <section aria-labelledby="sessions-heading" className="flex flex-col gap-4">
       <h2 id="sessions-heading" className="sr-only">
         {t('heading')}
       </h2>
       {!none ? (
         <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="max-w-64">
+          <InputGroup className="min-w-32 max-w-64 flex-1">
             <InputField
               index={0}
               type="search"
@@ -1257,6 +1257,9 @@ function SessionRow({
   // The latest run's own state names that run; a decision's "waiting" is not its state.
   const latest = latestSessionRun(x, runs);
   const latestKind = latest ? listedRunPresence(latest).kind : null;
+  const revises =
+    latest?.work?.phase === 'needs_revision' && latestKind === 'succeeded' && !x.triage?.settled;
+  const state = row.state ?? (revises ? 'needs_revision' : null);
   // A decision's run is the one that waits, whatever the latest run is doing.
   const decisionRun = attention.find(
     (item) => item.kind === 'decision' && item.sessionId === x.sessionId,
@@ -1337,9 +1340,9 @@ function SessionRow({
             >
               {/* A long line wraps between items, never inside one; the dot ends its line. */}
               {[
-                row.state
+                state
                   ? {
-                      text: presenceText(`state.${row.state}`),
+                      text: presenceText(`state.${state}`),
                       label: latest ? (`run:${latest.runId}` as const) : undefined,
                     }
                   : null,

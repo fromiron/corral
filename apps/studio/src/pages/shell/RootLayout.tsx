@@ -9,6 +9,7 @@ import {
   Button,
   cn,
   createCorralToastManager,
+  EmptyView,
   fontWeights,
   SidebarProvider,
   type SidebarRailProps,
@@ -629,16 +630,16 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   );
 }
 
+const LONE_VIEW = 'mx-auto grid min-h-[70dvh] w-full max-w-xl content-center p-6';
+
 export function NotFoundView() {
   const t = useTranslations('Studio');
   return (
-    <main className="flex flex-col items-start gap-3 p-6">
-      <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {t('notFound')}
-      </h2>
-      <Button variant="ghost" size="compact" render={<Link to="/" />}>
-        {t('backToProject')}
-      </Button>
+    <main className={LONE_VIEW}>
+      <EmptyView
+        title={<h2 className="m-0">{t('notFound')}</h2>}
+        action={{ label: t('backToProject'), render: <Link to="/" /> }}
+      />
     </main>
   );
 }
@@ -649,23 +650,27 @@ export function ErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   if (error instanceof ApiError && error.code === 'SESSION_INVALID') return <SessionMissingView />;
   return (
-    <main role="alert" className="flex flex-col items-start gap-3 p-6">
-      <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {error instanceof ApiError && error.status === 429
-          ? t('tooManyRequests')
-          : error instanceof ServerUnreachable
-            ? error.message
-            : failureText(error, t('pageFailed'))}
-      </h2>
-      <div className="flex gap-2">
-        <Button variant="tertiary" size="compact" onClick={() => router.invalidate()}>
-          <RefreshCw />
-          {t('retry')}
-        </Button>
-        <Button variant="ghost" size="compact" render={<Link to="/" />}>
-          {t('backToProject')}
-        </Button>
-      </div>
+    <main role="alert" className={LONE_VIEW}>
+      <EmptyView
+        title={
+          <h2 className="m-0">
+            {error instanceof ApiError && error.status === 429
+              ? t('tooManyRequests')
+              : error instanceof ServerUnreachable
+                ? error.message
+                : failureText(error, t('pageFailed'))}
+          </h2>
+        }
+        action={{
+          before: (
+            <Button variant="ghost" size="compact" render={<Link to="/" />}>
+              {t('backToProject')}
+            </Button>
+          ),
+          label: t('retry'),
+          onClick: () => void router.invalidate(),
+        }}
+      />
     </main>
   );
 }

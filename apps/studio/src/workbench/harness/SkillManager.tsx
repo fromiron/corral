@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   CardTitle,
+  cn,
   EmptyState,
   Input,
   Switch,
@@ -23,6 +24,7 @@ import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../chosenRow.ts';
 import { useSettingsNavigation } from '../navigation.ts';
 import { useSettingsTask } from '../SettingsLifecycle.tsx';
 import { settingsRowTarget } from '../settingsRowTarget.ts';
+import { STACKED_CHOSEN_ROW, STACKED_TABLE } from '../stackedTable.ts';
 import { useManagementConfirmation } from './ConfirmAction.tsx';
 import { EntryContent, entryId, entryKey } from './EntryContent.tsx';
 import { ResourceEditor } from './ResourceEditor.tsx';
@@ -312,14 +314,14 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
         />
       ) : (
         <div className={selected ? 'grid min-w-0 items-start gap-6 @3xl:grid-cols-2' : 'min-w-0'}>
-          <Table aria-label={t('skills')} className="table-fixed">
-            <TableHeader>
+          <Table aria-label={t('skills')} className={cn('table-fixed', STACKED_TABLE.table)}>
+            <TableHeader className={STACKED_TABLE.head}>
               <TableRow className={chosen === 0 ? ABOVE_CHOSEN_TABLE_ROW : undefined}>
                 <TableHead className="w-1/3">{l('resources.name')}</TableHead>
                 <TableHead>{t('whenToUse')}</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={STACKED_TABLE.body}>
               {filtered.map((entry, i) => {
                 const state = skillState(entry, catalog.disabled);
                 const pack = BUNDLED_PACKS.get(entry.resourceHash);
@@ -339,15 +341,14 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
                     key={entryId(entry)}
                     index={i}
                     data-selected={chosen === i}
-                    className={
+                    className={cn(
+                      STACKED_TABLE.row,
                       chosen === i
-                        ? CHOSEN_TABLE_ROW
-                        : chosen === i + 1
-                          ? ABOVE_CHOSEN_TABLE_ROW
-                          : undefined
-                    }
+                        ? [CHOSEN_TABLE_ROW, STACKED_CHOSEN_ROW]
+                        : chosen === i + 1 && ABOVE_CHOSEN_TABLE_ROW,
+                    )}
                   >
-                    <TableCell>
+                    <TableCell className={STACKED_TABLE.wide}>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <button
                           className="block min-w-0 break-words text-left text-foreground after:absolute after:inset-0 after:content-['']"
@@ -369,9 +370,9 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
                         ) : null}
                       </div>
                     </TableCell>
-                    <TableCell className="break-words">
+                    <TableCell className={cn('break-words', STACKED_TABLE.wide)}>
                       <span className="line-clamp-2">{entry.description}</span>
-                    </TableCell>{' '}
+                    </TableCell>
                   </TableRow>
                 );
               })}

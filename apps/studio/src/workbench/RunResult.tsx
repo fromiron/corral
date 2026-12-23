@@ -88,6 +88,7 @@ export function countsChangedFiles(result: ReturnType<typeof useRunResult>): boo
 
 export function RunResult({
   workRound,
+  checksAbove = false,
   result,
   sessionId,
   runId,
@@ -100,6 +101,7 @@ export function RunResult({
   onInspect,
 }: {
   workRound?: number | undefined;
+  checksAbove?: boolean;
   result: ReturnType<typeof useRunResult>;
   sessionId: string;
   runId: string;
@@ -170,16 +172,24 @@ export function RunResult({
             setOpen((value) => !value);
           }}
           className={cn(
-            'flex min-w-0 cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-sm text-left text-muted-foreground hover:text-foreground',
+            'flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left text-muted-foreground hover:text-foreground',
             focusRing,
           )}
         >
           {quietInterruption ? (
             identity('details')
           ) : bundle.verdict ? (
-            <RunVerdictLine verdict={bundle.verdict} bundle={bundle} workRound={workRound} />
+            <RunVerdictLine
+              verdict={bundle.verdict}
+              bundle={bundle}
+              workRound={workRound}
+              stateShown={bundle.verdict.runStatus !== 'succeeded'}
+              checksShown={checksAbove}
+            />
           ) : (
-            <Summary bundle={bundle} />
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <Summary bundle={bundle} />
+            </span>
           )}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         </button>
@@ -194,8 +204,8 @@ export function RunResult({
             checks={coverage.earlier}
             onChecks={() => onOpenPanel('checks')}
           />
-        ) : coverage.fail || coverage.inconclusive || coverage.incomplete ? (
-          <Button variant="ghost" onClick={() => onOpenPanel('checks')}>
+        ) : !checksAbove && (coverage.fail || coverage.inconclusive || coverage.incomplete) ? (
+          <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
             {verdictLabel('openChecks')}
           </Button>
         ) : null}
@@ -208,7 +218,7 @@ export function RunResult({
             {verdictLabel('review')}
           </Button>
         ) : !quietInterruption && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
-          <Button variant="ghost" onClick={onInspect}>
+          <Button variant="ghost" size="compact" onClick={onInspect}>
             {traceLabel('inspectFailure')}
           </Button>
         ) : null}

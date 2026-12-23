@@ -107,7 +107,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
         </Button>
       </div>
     ) : data.state === 'loading' ? null : (
-      <LibraryResources key={projectId} projectId={projectId} returnTo={returnTo} />
+      <LibraryResources key={projectId} projectId={projectId} />
     );
 
   return (

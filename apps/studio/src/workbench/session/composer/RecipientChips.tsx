@@ -26,6 +26,7 @@ function Chip({
   disabled: boolean;
   onPress: (event: MouseEvent) => void;
 }) {
+  const tail = / \S{1,8}$/.exec(name)?.[0] ?? '';
   return (
     <Button
       size="compact"
@@ -39,8 +40,9 @@ function Chip({
       className={cn('max-w-44 min-w-0 aria-pressed:text-foreground', avatar && 'pl-1.5')}
     >
       {avatar ? <AgentAvatar name={name} face={face} size={18} /> : null}
-      <span data-slot="recipient-name" className="min-w-0 truncate">
-        {name}
+      <span data-slot="recipient-name" className="flex min-w-0 whitespace-pre">
+        <span className="min-w-0 truncate">{name.slice(0, name.length - tail.length)}</span>
+        {tail}
       </span>
     </Button>
   );

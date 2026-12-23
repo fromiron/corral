@@ -81,7 +81,7 @@ export function ToastViewport({ labels }: { labels: ToastLabels }) {
   const icons = useIcons();
   const CloseIcon = icons.x;
   return (
-    <Toast.Portal className="fixed right-2 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] scroll-p-1 overflow-y-auto overscroll-contain">
+    <Toast.Portal className="fixed right-2 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 max-sm:top-[calc(3.5rem+env(safe-area-inset-top))] max-sm:bottom-auto max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] scroll-p-1 overflow-y-auto overscroll-contain">
       <Toast.Viewport
         aria-label={labels.region}
         render={({ ref: focusRef, ...props }, { expanded }) => (

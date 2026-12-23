@@ -31,6 +31,12 @@ export function listedRunPresence(run: Pick<RunSummary, 'status'>) {
   return runPresence(run, [], []);
 }
 
+function requestPresence(run: RunSummary, shown = listedRunPresence(run)): Presence {
+  return shown.kind === 'succeeded' && run.work?.phase === 'needs_revision'
+    ? { ...shown, tone: 'danger', glyph: 'failed', labelKey: 'state.needs_revision' }
+    : shown;
+}
+
 type FollowedRuns = ReadonlyMap<string, Presence>;
 
 function presenceOf(
@@ -42,7 +48,7 @@ function presenceOf(
 ) {
   if (session.collaborationStatus)
     return listedRunPresence({ status: session.collaborationStatus });
-  const run = latest ? (followed?.get(latest.runId) ?? listedRunPresence(latest)) : null;
+  const run = latest ? requestPresence(latest, followed?.get(latest.runId)) : null;
   return sessionPresence(run, {
     terminalAttention: terminal,
     hasContent:

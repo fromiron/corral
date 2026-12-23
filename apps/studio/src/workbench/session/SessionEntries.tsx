@@ -45,7 +45,7 @@ import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useAnswerReview } from './ReviewOnceAction.tsx';
 import { useRecordRead } from './runRecords.ts';
-import { pendingWork, type ResultActions, WorkOutcome } from './WorkResponse.tsx';
+import { pendingWork, type ResultActions, useCurrentWork, WorkOutcome } from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
@@ -190,13 +190,14 @@ export const EntryCard = memo(function EntryCard({
               ) : null}
               <Button
                 variant="secondary"
+                size="compact"
                 disabled={!canResend}
                 aria-description={canResend ? undefined : t('retryWhenIdle')}
                 onClick={resend}
               >
                 {t('retryRequest')}
               </Button>
-              <Button variant="ghost" onClick={() => editRequest(entry.text, entry)}>
+              <Button variant="ghost" size="compact" onClick={() => editRequest(entry.text, entry)}>
                 {t('restoreRequest')}
               </Button>
             </>
@@ -423,6 +424,7 @@ export const RunCard = memo(function RunCard({
     ),
     onRevise: (work, feedback) => resultRef?.current?.revise(work, feedback),
   });
+  const current = useCurrentWork(ended && run.work ? run : undefined);
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
@@ -467,6 +469,7 @@ export const RunCard = memo(function RunCard({
       {ended && run.work ? (
         <WorkOutcome
           run={run}
+          current={current}
           onRun={(id) => onPanel('run', { run: id, view: 'run' })}
           onChecks={() => onPanel('checks')}
           onRevise={
@@ -478,6 +481,7 @@ export const RunCard = memo(function RunCard({
         <RunResult
           workRound={run.work || revised ? run.round : undefined}
           result={result}
+          checksAbove={!!current.work?.checks?.length}
           sessionId={sessionId}
           runId={run.runId}
           latest={

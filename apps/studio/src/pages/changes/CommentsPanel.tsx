@@ -6,15 +6,7 @@ import {
   type SessionEntryStart,
   type WorkSession,
 } from '@corral/core';
-import {
-  Button,
-  Checkbox,
-  cn,
-  fontWeights,
-  SizeScope,
-  Tooltip,
-  useSize,
-} from '@corral/react/components';
+import { Button, Checkbox, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -379,15 +371,13 @@ export function CommentsPanel({
                 className="flex items-start gap-1 fill-group py-1.5 pr-1 pl-2.5"
               >
                 {drafts.length > 1 && !pending ? (
-                  <SizeScope size="compact">
-                    <Checkbox
-                      iconOnly
-                      label={`${c.path}:${c.startLine}`}
-                      checked={!left.has(c.commentId)}
-                      disabled={busy}
-                      onToggle={() => choose(c.commentId)}
-                    />
-                  </SizeScope>
+                  <Checkbox
+                    iconOnly
+                    label={`${c.path}:${c.startLine}`}
+                    checked={!left.has(c.commentId)}
+                    disabled={busy}
+                    onToggle={() => choose(c.commentId)}
+                  />
                 ) : null}
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 wrap-anywhere">
                   <CommentPlace comment={c} />

@@ -106,7 +106,9 @@ export function ProofBrief({
   application,
   fileLink,
   anchor,
+  staleSaidBelow = false,
 }: {
+  staleSaidBelow?: boolean;
   brief: ProofBriefView;
   files?: readonly FileChangeView[] | null | undefined;
   workingHead?: string | null | undefined;
@@ -228,9 +230,8 @@ export function ProofBrief({
             />
           </>
         )}
-        {staleEvidence && !remoteMoved ? (
+        {staleEvidence && !remoteMoved && !staleSaidBelow ? (
           <p
-            aria-hidden
             data-testid="brief-stale-detail"
             className="m-0 basis-full text-caption text-warning @max-[36rem]/brief:order-2 @min-[36rem]/brief:hidden"
           >
@@ -587,6 +588,7 @@ export function ProofBriefPanel({
         ) : null}
         <ProofBrief
           brief={displayedBrief}
+          staleSaidBelow={!readOnly && !unchanged}
           {...(loaded ? { reports: loaded.reports, scenarios: loaded.scenarios } : {})}
           files={loaded?.files}
           workingHead={loaded?.workingHead}
@@ -642,7 +644,7 @@ export function ProofBriefPanel({
           setupAction={
             desk && services.mode === 'server' ? (
               <Button
-                variant="secondary"
+                variant="ghost"
                 render={<Link {...navigation.link('workspace', session.projectId)} />}
               >
                 {tk('openProjectTools')}

@@ -276,7 +276,7 @@ for (const locale of ['ko', 'en'] as const) {
     await expect(card).not.toContainText(approved);
     await expect(card).not.toContainText(wait);
     await page.keyboard.press('Escape');
-    await bar.getByRole('button', { name: ko ? '이 변경 승인' : 'Approve these changes' }).click();
+    await bar.getByRole('button', { name: ko ? '전체 변경 승인' : 'Approve all changes' }).click();
     await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인' : 'Approved');
     await expect(await openDetails(page)).toContainText(approved);
     await page.keyboard.press('Escape');

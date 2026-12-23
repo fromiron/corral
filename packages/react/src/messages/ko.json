@@ -1443,12 +1443,9 @@
     "partial": "부분 결과",
     "earlier": "{count, plural, other {이전 버전 #개}}",
     "itemName": "{name} v{version}",
-    "bytes": "{bytes, number}바이트",
     "stateLabel": "결과 상태",
     "runState": "실행: {status}",
     "reviewState": "검토: {verdict}",
-    "noReview": "검토: 없음",
-    "submitted": "제출됨",
     "notSubmitted": "제출 안 됨",
     "format": "보기 형식",
     "formats": {
@@ -1704,7 +1701,7 @@
       "attention": "확인 필요",
       "running": "진행 중",
       "ready": "실행 전",
-      "completed": "완료",
+      "completed": "종료",
       "cancelled": "취소됨",
       "empty": "빈 대화",
       "settled": "정리됨"
@@ -2003,14 +2000,13 @@
     "deleteDraft": "지우기",
     "decisionHeading": "판단",
     "decisionsReadFailed": "검토 판단을 읽지 못했습니다: {message}",
-    "approve": "이 변경 승인",
+    "approve": "전체 변경 승인",
     "requestChanges": "수정 필요로 표시",
     "decisionState": {
       "approved": "승인",
       "changes_requested": "수정 요청"
     },
     "staleDecision": "이전 버전 기준",
-    "decisionScope": "판단과 반영은 대화 전체 변경을 기준으로 합니다.",
     "integrateHeading": "원본 폴더에 반영",
     "apply": "파일 {count, plural, other {#개}} 반영",
     "integrationState": {
@@ -3508,7 +3504,6 @@
       "policiesFailed": "실행 정책을 확인하지 못했습니다."
     },
     "resources": {
-      "openSkills": "스킬 보기",
       "group": {
         "hooks": "Hook",
         "extensions": "확장",
@@ -3926,8 +3921,6 @@
   },
   "RuntimeRecovery": {
     "title": "실행 복구",
-    "scope": "중단된 단일 에이전트 실행을 새 실행에서 이어갑니다. 네이티브 확장을 쓰거나 에이전트가 둘 이상인 실행은 지원하지 않으며 원본 실행은 보존합니다.",
-    "empty": "검증된 실행 체크포인트가 없습니다. 기존 결과를 바탕으로 새 요청을 보내세요.",
     "unavailable": "실행을 복구할 수 없습니다.",
     "tree": "파일: {tree}",
     "noFiles": "워크트리 없음",
@@ -6954,6 +6947,7 @@
       "succeeded": "완료",
       "cancelled": "취소됨",
       "ready": "실행 전",
+      "needs_revision": "보완 필요",
       "empty": "빈 대화"
     },
     "need": {
@@ -8377,9 +8371,7 @@
     "stop": "요청 중지",
     "paused": "요청 일시정지됨",
     "round": "{round}회차 · 남은 보완 {count}회",
-    "check": "{round}회차 · {name} · {result}",
     "reports": "검사 기록 보기",
-    "review": "독립 검토 · {model} · {result}",
     "reviewRound": "{round}회차 결과 보기",
     "finding": "기준 {n} · {text}",
     "different": "다른 모델",
@@ -8404,7 +8396,7 @@
     },
     "reasons": {
       "repeated_failure": "같은 결과에서 같은 문제가 반복됐습니다.",
-      "checks_failed": "필수 검사가 실패했습니다. 아래 검사 기록을 확인하세요.",
+      "checks_failed": "필수 검사가 실패했습니다.",
       "review_failed": "검토자가 보완할 점을 찾았습니다.",
       "goal_failed": "목표를 달성하지 못했습니다.",
       "not_run": "필수 검사를 실행하지 못했습니다.",
@@ -8444,7 +8436,9 @@
     "applyAdvice": "조언 반영해 다시 작업",
     "earlierReviews": "이전 검토 {count}건",
     "reviewingNow": "검토 중…",
-    "stoppingReview": "중지 중…"
+    "stoppingReview": "중지 중…",
+    "roundOnly": "{round}회차",
+    "reviewBy": "독립 검토 · {model}"
   },
   "FeedbackDraft": {
     "busyDraft": "현재 요청이 끝난 뒤 지적 사항을 보완하세요.",

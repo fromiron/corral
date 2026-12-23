@@ -777,26 +777,26 @@ describe('the exit grace on the session groups', () => {
     countsMatch(container);
   });
 
-  it('moves a row to Completed two seconds after the end, without a next run', async () => {
+  it('moves a row to Ended two seconds after the end, without a next run', async () => {
     await poll([...base(), ran('C', 'succeeded')]);
     await advance(1500);
     await poll([...base(), ran('C', 'succeeded')]);
     expect(where(container, 'C')).toBe('In progress');
     await advance(500);
-    expect(where(container, 'C')).toBe('Completed');
+    expect(where(container, 'C')).toBe('Ended');
     countsMatch(container);
   });
 
-  it('moves a row that waits for the person to Needs attention, and a failed one to Completed, at once', async () => {
+  it('moves a row that waits for the person to Needs attention, and a failed one to Ended, at once', async () => {
     await poll([...base(), ran('C', 'awaiting_user')]);
     expect(where(container, 'C')).toBe('Needs attention');
     countsMatch(container);
     await poll([...base(), later('C', 'running')]);
     expect(where(container, 'C')).toBe('In progress');
     await poll([...base(), later('C', 'failed')]);
-    expect(where(container, 'C')).toBe('Completed');
+    expect(where(container, 'C')).toBe('Ended');
     countsMatch(container);
-    // Completed does not name the failure: the row does, once.
+    // Ended does not name the failure: the row does, once.
     const row = container.querySelector(`[role="tabpanel"] [data-session-row="C"]`);
     expect(
       [...(row?.querySelectorAll('[data-presence-label]') ?? [])].map((el) => el.textContent),
@@ -814,7 +814,7 @@ it('groups the sessions by state, in order, each headed by its name and count', 
     ['Needs attention', ['A', 'B']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
-    ['Completed', ['E']],
+    ['Ended', ['E']],
     ['Cancelled', ['X']],
     ['Empty conversation', ['Y']],
   ]);
@@ -842,7 +842,7 @@ it('starts Cancelled and Empty conversation collapsed and every other group open
     ['Needs attention', true],
     ['In progress', true],
     ['No run yet', true],
-    ['Completed', true],
+    ['Ended', true],
     ['Cancelled', false],
     ['Empty conversation', false],
   ]);
@@ -894,7 +894,7 @@ it('groups by run state alone when the first inbox read fails, says so once and 
     ['Needs attention', ['A']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
-    ['Completed', ['B', 'E']],
+    ['Ended', ['B', 'E']],
     ['Cancelled', ['X']],
     ['Empty conversation', ['Y']],
   ]);
@@ -990,7 +990,7 @@ it('says on each row only what its group does not', async () => {
     rowText('Build the report', messages.Inbox.kind.uncertain_write, oneRun),
   );
   // Completed: a run that failed says so; one that succeeded says nothing.
-  expect(groups(container).find((group) => group.name === 'Completed')?.rows).toEqual(['E', 'G']);
+  expect(groups(container).find((group) => group.name === 'Ended')?.rows).toEqual(['E', 'G']);
   expect(row('G')?.textContent).toMatch(
     rowText('Grade the essays', messages.Presence.state.failed, oneRun),
   );
@@ -1210,7 +1210,7 @@ it('never moves a session to another group for its facts', async () => {
     ['Needs attention', ['A', 'B']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
-    ['Completed', ['E']],
+    ['Ended', ['E']],
     ['Cancelled', ['X']],
     ['Empty conversation', ['Y']],
   ]);

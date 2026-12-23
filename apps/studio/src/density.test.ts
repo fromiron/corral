@@ -189,6 +189,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
+  // Beside the empty view's own compact action.
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /getState\(\)\.open\(runId\)/ },
   // Both actions on the trace header follow its compact controls.
   {
     file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
@@ -302,6 +304,15 @@ const keptSmall: { file: string; near: RegExp }[] = [
   {
     file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
     near: /<SizeScope size="compact">/,
+  },
+  // A turn that did not finish offers its two actions under one caption line, not a form's footer.
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /^<Button\b(?=.*\bonClick=\{resend\})/s,
+  },
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /^<Button\b(?=.*\beditRequest\()/s,
   },
   // The annotation note beside a page's element is a small composer: its controls are the kit
   // composer's slot controls, compact (its text keeps the body size).

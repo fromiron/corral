@@ -225,16 +225,18 @@ describe('RunResults view', () => {
     expect(onSelect).toHaveBeenCalledWith('v_a');
   });
 
-  it('separates run, review and submission without inventing file-work evidence', async () => {
+  it('says the run state, and a missing submission only where there is one', async () => {
     wrap(<RunResults session={finalThree()} selectedId="v_a" onSelect={vi.fn()} />);
     const states = screen.getByRole('list', { name: 'Result state' });
-    expect(states).toHaveTextContent('Run: Completed');
-    expect(states).toHaveTextContent('Review: none');
-    expect(states).toHaveTextContent('Submitted');
-    expect(states).not.toHaveTextContent('No file changes or checks in this run');
+    expect(states).toHaveTextContent(/^Run: Completed$/);
+    cleanup();
+    wrap(<RunResults session={finalThree()} selectedId="v_b" onSelect={vi.fn()} />);
+    expect(screen.getByRole('list', { name: 'Result state' })).toHaveTextContent(
+      messages.Results.notSubmitted,
+    );
   });
 
-  it('shows the independent review of this final answer in the list and detail pane', () => {
+  it('shows the independent review of a lone final answer beside its name, with no list of one', () => {
     const one = reviewed();
     wrap(
       <RunResults
@@ -244,11 +246,7 @@ describe('RunResults view', () => {
         onSelect={vi.fn()}
       />,
     );
-    expect(
-      within(screen.getByRole('navigation', { name: 'Results' })).getByRole('button', {
-        name: /^draft v1/,
-      }),
-    ).toHaveTextContent(/^draft v1Revise$/);
+    expect(screen.queryByRole('navigation', { name: 'Results' })).toBeNull();
     expect(screen.getByRole('list', { name: 'Result state' })).toHaveTextContent(
       /Review: Revise(?! ·)/,
     );
@@ -358,12 +356,15 @@ describe('RunResults view', () => {
     expect(screen.getByTestId('result-body').querySelector('pre')?.textContent).toBe(texts.v_a);
   });
 
-  it('leaves the run state to the run page it is embedded in, keeping review and submission', () => {
+  it('leaves the run state to the run page it is embedded in', () => {
+    wrap(<RunResults session={finalThree()} selectedId="v_b" onSelect={vi.fn()} embedded />);
+    expect(screen.getByRole('list', { name: 'Result state' })).toHaveTextContent(
+      messages.Results.notSubmitted,
+    );
+    expect(screen.queryByText(/^Run: /)).toBeNull();
+    cleanup();
     wrap(<RunResults session={finalThree()} selectedId="v_a" onSelect={vi.fn()} embedded />);
-    const states = screen.getByRole('list', { name: 'Result state' });
-    expect(states).not.toHaveTextContent('Run:');
-    expect(states).toHaveTextContent('Review: none');
-    expect(states).toHaveTextContent('Submitted');
+    expect(screen.queryByRole('list', { name: 'Result state' })).toBeNull();
   });
 
   it('uses the server preview address when the runtime has one', async () => {

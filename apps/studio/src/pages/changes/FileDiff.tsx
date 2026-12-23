@@ -369,10 +369,10 @@ export function FileDiff({
       {mark ? (
         <Tooltip content={t('changeReviewNote')}>
           <Button
-            variant={mark.pressed ? 'secondary' : 'tertiary'}
+            variant={mark.pressed ? 'secondary' : 'ghost'}
             aria-pressed={mark.pressed}
             onClick={mark.toggle}
-            className="shrink-0"
+            className="shrink-0 @max-[40rem]/review:px-2.5"
           >
             <Check aria-hidden className={mark.pressed ? 'text-success' : undefined} />
             <span className="@max-[40rem]/review:sr-only">

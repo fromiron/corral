@@ -1443,12 +1443,9 @@
     "partial": "Partial results",
     "earlier": "{count, plural, one {# earlier version} other {# earlier versions}}",
     "itemName": "{name} v{version}",
-    "bytes": "{bytes, number} bytes",
     "stateLabel": "Result state",
     "runState": "Run: {status}",
     "reviewState": "Review: {verdict}",
-    "noReview": "Review: none",
-    "submitted": "Submitted",
     "notSubmitted": "Not submitted",
     "format": "Show as",
     "formats": {
@@ -1704,7 +1701,7 @@
       "attention": "Needs attention",
       "running": "In progress",
       "ready": "No run yet",
-      "completed": "Completed",
+      "completed": "Ended",
       "cancelled": "Cancelled",
       "empty": "Empty conversation",
       "settled": "Settled"
@@ -2003,14 +2000,13 @@
     "deleteDraft": "Delete",
     "decisionHeading": "Decision",
     "decisionsReadFailed": "The review decision could not be read: {message}",
-    "approve": "Approve these changes",
+    "approve": "Approve all changes",
     "requestChanges": "Mark as needing changes",
     "decisionState": {
       "approved": "Approved",
       "changes_requested": "Changes requested"
     },
     "staleDecision": "for an earlier version",
-    "decisionScope": "Decisions and applying use the whole conversation's changes.",
     "integrateHeading": "Apply to the folder",
     "apply": "Apply {count, plural, one {# file} other {# files}}",
     "integrationState": {
@@ -3508,7 +3504,6 @@
       "policiesFailed": "Could not check the execution policies."
     },
     "resources": {
-      "openSkills": "Open skills",
       "group": {
         "hooks": "Hooks",
         "extensions": "Extensions",
@@ -3926,8 +3921,6 @@
   },
   "RuntimeRecovery": {
     "title": "Runtime recovery",
-    "scope": "Continues a stopped single-agent Run in a new Run. Runs that use native extensions or more than one agent are not supported. The source Run is kept.",
-    "empty": "No verified runtime checkpoint. Send a new request to continue from the existing results.",
     "unavailable": "Runtime recovery is unavailable.",
     "tree": "Files: {tree}",
     "noFiles": "no worktree",
@@ -6954,6 +6947,7 @@
       "succeeded": "Completed",
       "cancelled": "Cancelled",
       "ready": "No run yet",
+      "needs_revision": "Needs revision",
       "empty": "Empty conversation"
     },
     "need": {
@@ -8377,9 +8371,7 @@
     "stop": "Stop request",
     "paused": "Request paused",
     "round": "Round {round} · {count} revisions left",
-    "check": "Round {round} · {name} · {result}",
     "reports": "View check records",
-    "review": "Independent review · {model} · {result}",
     "reviewRound": "View result from round {round}",
     "finding": "Criterion {n} · {text}",
     "different": "Different model",
@@ -8404,7 +8396,7 @@
     },
     "reasons": {
       "repeated_failure": "The same failure occurred on the same result.",
-      "checks_failed": "Required checks failed. Review the checks below.",
+      "checks_failed": "A required check failed.",
       "review_failed": "The reviewer found issues.",
       "goal_failed": "The goal remains unmet.",
       "not_run": "A required check did not run.",
@@ -8444,7 +8436,9 @@
     "applyAdvice": "Apply advice in a new request",
     "earlierReviews": "Earlier reviews ({count})",
     "reviewingNow": "Reviewing…",
-    "stoppingReview": "Stopping…"
+    "stoppingReview": "Stopping…",
+    "roundOnly": "Round {round}",
+    "reviewBy": "Independent review · {model}"
   },
   "FeedbackDraft": {
     "busyDraft": "Finish the current request before addressing findings.",

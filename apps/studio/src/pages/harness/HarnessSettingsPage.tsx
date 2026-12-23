@@ -594,6 +594,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                   className="flex flex-wrap items-center gap-3"
                 >
                   <Input
+                    className="min-w-0 flex-1 basis-full sm:max-w-72 sm:basis-0"
                     aria-label={r('profileSearch')}
                     placeholder={r('profileSearch')}
                     value={search}
