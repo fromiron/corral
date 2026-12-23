@@ -49,43 +49,67 @@ export function RuntimeRecovery({
     };
   }, [runId, workspaces, t]);
   const verifyFiles = items?.some((item) => item.blockers.includes('files_changed_or_uncertain'));
+  const doubtful =
+    uncertainEffects ||
+    items?.some((item) => item.blockers.some((blocker) => manualChecks.has(blocker)));
+  if (!doubtful && !items?.length && !error) return null;
   return (
-    <div data-testid="runtime-recovery" className="space-y-2 border-t border-border pt-2">
-      <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('title')}</p>
-      <p className="text-muted-foreground">{t('scope')}</p>
-      {uncertainEffects ||
-      items?.some((item) => item.blockers.some((blocker) => manualChecks.has(blocker))) ? (
-        <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-warning">
-          <span>{t('manualVerification')}</span>
-          {sessionId && verifyFiles ? (
-            <Link
-              className="underline"
-              to="/sessions/$sessionId"
-              params={{ sessionId }}
-              search={{ panel: 'changes', review: true }}
-            >
-              {t('checkFiles')}
-            </Link>
-          ) : null}
-          {onReviewEffects ? (
-            <Button size="compact" variant="tertiary" onClick={onReviewEffects}>
-              {t('checkEffects')}
-            </Button>
-          ) : null}
-        </p>
-      ) : null}
-      {items?.length === 0 ? <p>{t('empty')}</p> : null}
+    <section
+      data-testid="runtime-recovery"
+      aria-label={t('title')}
+      className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/60 px-4 py-3 text-caption"
+    >
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('title')}
+        </span>
+        {doubtful ? (
+          <span role="status" className="flex flex-wrap items-center gap-2 text-warning">
+            {t('manualVerification')}
+            {sessionId && verifyFiles ? (
+              <Button
+                size="compact"
+                variant="tertiary"
+                render={
+                  <Link
+                    to="/sessions/$sessionId"
+                    params={{ sessionId }}
+                    search={{ panel: 'changes', review: true }}
+                  />
+                }
+              >
+                {t('checkFiles')}
+              </Button>
+            ) : null}
+            {onReviewEffects ? (
+              <Button size="compact" variant="tertiary" onClick={onReviewEffects}>
+                {t('checkEffects')}
+              </Button>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
       {items?.map((item) => (
-        <div key={item.checkpointId} className="space-y-1">
-          <p>
-            {item.runtime} ·{' '}
-            {format.dateTime(new Date(item.createdAt), { dateStyle: 'short', timeStyle: 'medium' })}{' '}
-            · <code>{item.contextHash.slice(0, 12)}</code>
-          </p>
-          <p>{t('tree', { tree: item.tree?.slice(0, 12) ?? t('noFiles') })}</p>
-          {item.blockers.map((blocker) => (
-            <p key={blocker}>{t(`blockers.${blocker}`)}</p>
-          ))}
+        <div
+          key={item.checkpointId}
+          className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2"
+        >
+          <div className="grid min-w-0 gap-0.5 text-muted-foreground">
+            <p className="text-foreground">
+              {item.runtime} ·{' '}
+              {format.dateTime(new Date(item.createdAt), {
+                dateStyle: 'short',
+                timeStyle: 'medium',
+              })}
+            </p>
+            {item.blockers.map((blocker) => (
+              <p key={blocker}>{t(`blockers.${blocker}`)}</p>
+            ))}
+            <p className="font-mono text-micro">
+              {item.contextHash.slice(0, 12)} ·{' '}
+              {t('tree', { tree: item.tree?.slice(0, 12) ?? t('noFiles') })}
+            </p>
+          </div>
           <Button
             size="compact"
             variant="tertiary"
@@ -134,6 +158,6 @@ export function RuntimeRecovery({
           {error}
         </p>
       ) : null}
-    </div>
+    </section>
   );
 }

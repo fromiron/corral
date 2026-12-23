@@ -78,6 +78,10 @@ export function CriteriaMatrix({
   const cells = (row: CriterionRow) =>
     columns.map((column) => ({
       ...column,
+      empty:
+        (column.key === 'checks' && !row.linkedChecks.length) ||
+        (column.key === 'review' && !row.reviewFindings.length) ||
+        (column.key === 'counter' && !row.counterFindings.length),
       node:
         column.key === 'criterion' ? (
           <Criterion row={row} />
@@ -153,17 +157,27 @@ export function CriteriaMatrix({
                     data-criterion={row.index}
                     {...anchored(row)}
                     className={cn(
-                      'flex min-w-0 flex-col gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0',
+                      'flex min-w-0 flex-wrap items-start gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0',
                       anchor?.criterion === row.index && 'bg-selected',
                     )}
                   >
-                    <dl className="m-0 flex min-w-0 flex-col gap-2">
-                      {cells(row).map((cell) => (
-                        <div key={cell.key} className="flex min-w-0 flex-col gap-1">
-                          <dt className="text-caption text-muted-foreground">{cell.label}</dt>
-                          <dd className="m-0 min-w-0">{cell.node}</dd>
-                        </div>
-                      ))}
+                    <dl className="m-0 flex min-w-48 flex-1 flex-col gap-2">
+                      {cells(row)
+                        .filter((cell) => !cell.empty)
+                        .map((cell) => (
+                          <div key={cell.key} className="flex min-w-0 flex-col gap-1">
+                            <dt
+                              className={
+                                cell.key === 'criterion'
+                                  ? 'sr-only'
+                                  : 'text-caption text-muted-foreground'
+                              }
+                            >
+                              {cell.label}
+                            </dt>
+                            <dd className="m-0 min-w-0">{cell.node}</dd>
+                          </div>
+                        ))}
                     </dl>
                     {ended ? (
                       <div className="flex flex-wrap items-center gap-2">{end(row)}</div>

@@ -60,7 +60,7 @@ import {
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { Check, Copy, Info, Play, X } from '@corral/react/icons';
+import { ArrowLeft, Check, Copy, Info, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   Fragment,
@@ -941,11 +941,15 @@ function RunWorkspace({
                       tabIndex={-1}
                       data-testid="run-document"
                       hidden={!documentOpen}
-                      className="min-h-0 flex-1 overflow-auto p-6 outline-none"
+                      className={cn(
+                        'min-h-0 flex-1 overflow-auto outline-none',
+                        artifact ? 'p-6' : 'py-3',
+                      )}
                       aria-label={m('results')}
                     >
                       {showSummary && documentOpen && !artifact ? (
-                        <Button variant="ghost" className="mb-3 -ml-2" onClick={closeDocument}>
+                        <Button variant="ghost" className="mx-2" onClick={closeDocument}>
+                          <ArrowLeft aria-hidden />
                           {m('backToWork')}
                         </Button>
                       ) : null}

@@ -303,6 +303,15 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
     near: /<SizeScope size="compact">/,
   },
+  // A turn that did not finish offers its two actions under one caption line, not a form's footer.
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /^<Button\b(?=.*\bonClick=\{resend\})/s,
+  },
+  {
+    file: 'apps/studio/src/workbench/session/SessionEntries.tsx',
+    near: /^<Button\b(?=.*\beditRequest\()/s,
+  },
   // The annotation note beside a page's element is a small composer: its controls are the kit
   // composer's slot controls, compact (its text keeps the body size).
   { file: 'apps/studio/src/annotate/NoteCard.tsx', near: /<SizeScope size="compact">/ },

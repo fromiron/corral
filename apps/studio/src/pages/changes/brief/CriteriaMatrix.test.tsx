@@ -216,17 +216,18 @@ it('replaces the matrix with the reason and next step when no review was recorde
   expect(container.querySelector('[data-testid="criteria-table"]')).toBeNull();
 });
 
-it('stacks each criterion as a definition list for a narrow block', async () => {
+it('stacks each criterion for a narrow block and leaves out what nothing was recorded for', async () => {
   const { container } = await render(
-    <CriteriaMatrix sessionId="session" block={criteriaBlock({ rows: [row()] })} />,
+    <CriteriaMatrix
+      sessionId="session"
+      block={criteriaBlock({ rows: [row({ linkedChecks: [check('lint')] })] })}
+    />,
   );
   const list = container.querySelector('[data-testid="criteria-list"]');
   expect(list?.className).toContain('@min-[36rem]/block:hidden');
   expect(table(container).closest('.hidden')?.className).toContain('@min-[36rem]/block:block');
   expect([...(list?.querySelectorAll('dt') ?? [])].map(textOf)).toEqual([
     'Criterion',
-    'Review findings',
-    'Counter-findings',
     'Linked checks',
   ]);
 });

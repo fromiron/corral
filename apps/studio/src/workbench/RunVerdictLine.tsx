@@ -10,6 +10,7 @@ export function RunVerdictLine({
   workRound,
   compact = false,
   stateShown = false,
+  checksShown = false,
   modelObservation,
   noRequests,
 }: {
@@ -17,6 +18,7 @@ export function RunVerdictLine({
   workRound?: number | undefined;
   compact?: boolean;
   stateShown?: boolean;
+  checksShown?: boolean;
   modelObservation?: ObservationLevel | undefined;
   noRequests?: boolean;
   bundle?: RunResultBundle | null | undefined;
@@ -48,7 +50,7 @@ export function RunVerdictLine({
     );
   }
   const checks = verdict.checks;
-  if (bundle) {
+  if (bundle && !checksShown) {
     const { earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);
     if (attemptChecks(bundle, false).kind === 'no_record') {
       if (!compact) parts.push(t('noCheckRecord'));

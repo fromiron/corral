@@ -7,9 +7,20 @@ import {
 } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
 import { useAgentName } from '@corral/react';
-import { Button, fontWeights, RunReason, Tooltip } from '@corral/react/components';
+import {
+  type AgentStatus,
+  AgentStatusIcon,
+  Button,
+  Collapse,
+  cn,
+  DisclosureChevron,
+  focusRing,
+  fontWeights,
+  RunReason,
+  Tooltip,
+} from '@corral/react/components';
 import { Pause, Play, Square } from '@corral/react/icons';
-import { type RefObject, useRef, useState } from 'react';
+import { type RefObject, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useReading } from '../reading.ts';
@@ -26,7 +37,7 @@ export function pendingWork(run: RunSummary) {
   return !!run.work && !TERMINAL_WORK_PHASES.has(run.work.phase);
 }
 
-function useCurrentWork(run: RunSummary | undefined) {
+export function useCurrentWork(run: RunSummary | undefined) {
   const { transport } = useServices();
   const [attempt, retry] = useState(0);
   const read = useReading(run?.requestId ?? '', String(run?.work?.revision) + '/' + attempt, () =>
@@ -225,39 +236,55 @@ export function useWorkResponse({
   return { response, send, paused, disabled };
 }
 
+const VERDICT_STATUS: Record<string, AgentStatus> = {
+  pass: 'done',
+  fail: 'failed',
+  revise: 'failed',
+  running: 'running',
+  submitted: 'done',
+  cancelled: 'stopped',
+};
+
 export function WorkOutcome({
   run,
+  current: { work, failed, retry },
   onRun,
   onChecks,
   onRevise,
 }: {
   run: RunSummary;
+  current: ReturnType<typeof useCurrentWork>;
   onRun: (id: string) => void;
   onChecks: () => void;
   onRevise: ResultActions['revise'] | undefined;
 }) {
   const t = useTranslations('WorkResult');
-  const { work, failed, retry } = useCurrentWork(run);
   const label = useAgentName(null);
   const phase = run.work?.phase;
   if (!phase) return null;
   const reason = work?.reason;
-  const last = work?.reviews?.at(-1);
+  const checks = work?.checks ?? [];
+  const reviews = work?.reviews ?? [];
   const failure =
     phase === 'needs_revision'
       ? work?.failures?.find((item) => item.runId === run.runId)
       : undefined;
   const important = TERMINAL_WORK_PHASES.has(phase) && phase !== 'completed';
-  const review = last?.status === 'submitted' ? last.submission : undefined;
+  const several = !!work && work.runIds.length > 1;
+  const explained = reason === 'checks_failed' && checks.some((check) => check.verdict === 'fail');
+  const revisable = work && failure && onRevise;
   return (
     <section
       data-work-phase={phase}
       aria-label={t('conditions')}
-      className="grid min-w-0 gap-1 text-caption text-muted-foreground"
+      className={cn(
+        'flex min-w-0 flex-col gap-2 text-caption text-muted-foreground',
+        important && 'rounded-xl border border-border/60 px-4 py-3',
+      )}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span
-          className={important ? 'text-warning' : 'text-foreground'}
+          className={important ? 'text-body text-warning' : 'text-foreground'}
           style={{ fontVariationSettings: fontWeights.semibold }}
         >
           {t(
@@ -268,11 +295,11 @@ export function WorkOutcome({
                 : phase,
           )}
         </span>
-        {work && work.runIds.length > 1 ? (
+        {several ? (
           <span>{t('round', { round: work.round, count: work.remainingContinuations })}</span>
         ) : null}
       </div>
-      {important && reason ? (
+      {important && reason && !explained ? (
         <p className="wrap-anywhere">
           {t.has('reasons.' + reason) ? (
             t('reasons.' + reason)
@@ -281,68 +308,122 @@ export function WorkOutcome({
           )}
         </p>
       ) : null}
-      {failed ? (
-        <Button variant="tertiary" size="compact" onClick={retry}>
-          {t('reload')}
-        </Button>
-      ) : null}
-      {work?.checks?.length ? (
-        <div className="grid justify-items-start gap-0.5">
-          {work.checks.map((check) => (
-            <Button
+      {work && (checks.length || reviews.length) ? (
+        <ul className="-mx-1.5 flex min-w-0 flex-col">
+          {checks.map((check) => (
+            <li
               key={JSON.stringify([
                 check.runId,
                 check.commandId,
                 check.verificationId ?? check.executionId,
               ])}
-              size="compact"
-              variant="ghost"
-              className="h-auto max-w-full whitespace-normal break-all text-left"
-              onClick={() => onRun(check.runId)}
             >
-              {t('check', {
-                round: work.runIds.indexOf(check.runId) + 1,
-                name: check.name ?? check.commandId,
-                result: t('verdict.' + check.verdict),
-              })}
-              {check.tree ? ' · ' + check.tree.slice(0, 8) : ''}
-            </Button>
+              <button
+                type="button"
+                className={outcomeRow}
+                title={check.tree?.slice(0, 8)}
+                onClick={() => onRun(check.runId)}
+              >
+                <AgentStatusIcon status={VERDICT_STATUS[check.verdict] ?? 'waiting'} />
+                <span className="min-w-0 text-foreground wrap-anywhere">
+                  {check.name ?? check.commandId}
+                </span>
+                <span className="shrink-0">{t('verdict.' + check.verdict)}</span>
+                {several ? (
+                  <span className="ml-auto shrink-0">
+                    {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                  </span>
+                ) : null}
+              </button>
+            </li>
           ))}
-          <Button variant="tertiary" size="compact" onClick={onChecks}>
-            {t('reports')}
-          </Button>
+          {reviews.length ? (
+            <ReviewRow work={work} reviews={reviews} opened={important} onRun={onRun} />
+          ) : null}
+        </ul>
+      ) : null}
+      {revisable || failed || checks.length ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {revisable ? (
+            <Button
+              variant="secondary"
+              size="compact"
+              onClick={() => onRevise(work, failure.summary)}
+            >
+              {t('revise')}
+            </Button>
+          ) : null}
+          {checks.length ? (
+            <Button variant="tertiary" size="compact" onClick={onChecks}>
+              {t('reports')}
+            </Button>
+          ) : null}
+          {failed ? (
+            <Button variant="tertiary" size="compact" onClick={retry}>
+              {t('reload')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
-      {last ? (
-        <details className="min-w-0" open={important || undefined}>
-          <summary className="cursor-pointer break-words">
-            {t('review', {
-              model: last.modelId ?? last.modelProfile,
-              result: t('verdict.' + (review?.verdict ?? last.status)),
-            })}
-            {last.sameModel !== undefined ? ' · ' + t(last.sameModel ? 'same' : 'different') : ''}
-          </summary>
-          {work?.reviews?.map((item) => (
-            <div key={item.attemptId} className="grid justify-items-start gap-1 break-words py-1">
+    </section>
+  );
+}
+
+const outcomeRow = cn(
+  'flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1.5 text-left hover:bg-hover',
+  focusRing,
+);
+
+function ReviewRow({
+  work,
+  reviews,
+  opened,
+  onRun,
+}: {
+  work: WorkRequest;
+  reviews: readonly WorkReview[];
+  opened: boolean;
+  onRun: (id: string) => void;
+}) {
+  const t = useTranslations('WorkResult');
+  const id = useId();
+  const [chosen, choose] = useState<boolean | null>(null);
+  const open = chosen ?? opened;
+  const last = reviews.at(-1);
+  if (!last) return null;
+  const verdict = (last.status === 'submitted' && last.submission?.verdict) || last.status;
+  return (
+    <li>
+      <button
+        type="button"
+        className={outcomeRow}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => choose(!open)}
+      >
+        <AgentStatusIcon status={VERDICT_STATUS[verdict] ?? 'waiting'} />
+        <span className="min-w-0 text-foreground wrap-anywhere">
+          {t('reviewBy', { model: last.modelId ?? last.modelProfile })}
+        </span>
+        <span className="shrink-0">{t('verdict.' + verdict)}</span>
+        {last.sameModel !== undefined ? (
+          <span className="min-w-0 truncate">{t(last.sameModel ? 'same' : 'different')}</span>
+        ) : null}
+        <DisclosureChevron open={open} size={14} className="ml-auto shrink-0" />
+      </button>
+      <Collapse id={id} open={open} hideWhenClosed>
+        <div className="flex flex-col gap-3 py-1 pr-1.5 pl-7.5">
+          {reviews.map((item) => (
+            <div key={item.attemptId} className="grid justify-items-start gap-1 wrap-anywhere">
+              <ReviewFindings item={item} />
               <Button variant="tertiary" size="compact" onClick={() => onRun(item.target.runId)}>
                 {t('reviewRound', { round: work.runIds.indexOf(item.target.runId) + 1 })}
               </Button>
-              <ReviewFindings item={item} />
             </div>
           ))}
-        </details>
-      ) : null}
-      {work && failure && onRevise ? (
-        <Button
-          variant="secondary"
-          size="compact"
-          className="justify-self-start"
-          onClick={() => onRevise(work, failure.summary)}
-        >
-          {t('revise')}
-        </Button>
-      ) : null}
-    </section>
+        </div>
+      </Collapse>
+    </li>
   );
 }
 
