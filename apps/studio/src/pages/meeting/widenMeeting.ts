@@ -1,5 +1,6 @@
-import { type MeetingView, SECRETARY_ID, type TextAttachment } from '@corral/contracts';
-import { createTextAttachment, validTextAttachments } from '@corral/core';
+import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import { validTextAttachments } from '@corral/core';
+import { answerQuote } from '../../workbench/meetingQuote.ts';
 import type { NewMeetingSeed } from '../../workbench/newMeetingRequest.ts';
 
 type Round = MeetingView['rounds'][number];
@@ -10,27 +11,6 @@ export const canWiden = (view: MeetingView, answer: Answer) =>
   answer.participantId !== SECRETARY_ID &&
   answer.status === 'answered' &&
   Boolean(answer.text?.trim());
-
-export function answerQuote(
-  view: Pick<MeetingView, 'sessionId' | 'config'>,
-  source: { roundId: string; participantId: string },
-  text: string,
-): TextAttachment | null {
-  const { sessionId, config } = view;
-  const { roundId, participantId } = source;
-  const speaker = config.participants.find((person) => person.participantId === participantId);
-  const name = (speaker?.name ?? participantId).replace(/[/\\\p{Cc}]+/gu, ' ').trim();
-  try {
-    return createTextAttachment(`${name || participantId}.txt`, 'text/plain', text, {
-      kind: 'meeting_answer',
-      sessionId,
-      roundId,
-      participantId,
-    });
-  } catch {
-    return null;
-  }
-}
 
 export function widenedMeeting({
   view,

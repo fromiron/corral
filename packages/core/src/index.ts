@@ -60,6 +60,7 @@ export {
   meetingAnswer,
 } from './meeting.ts';
 export {
+  currentMeetingBoard,
   meetingAnchored,
   meetingBoardDraft,
   meetingDecisionBrief,

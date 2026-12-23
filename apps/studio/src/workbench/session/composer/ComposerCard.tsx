@@ -188,7 +188,9 @@ export function ComposerCard({
       )}
       contentSlot={
         notices ? (
-          <div className="flex min-w-0 flex-col gap-1.5 has-data-[slot=banner]:pb-1">{notices}</div>
+          <div className="flex min-w-0 flex-col gap-1.5 has-[ul]:pt-2 has-data-[slot=banner]:pb-1">
+            {notices}
+          </div>
         ) : null
       }
       renderInput={(inputProps) => (
