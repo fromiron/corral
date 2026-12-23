@@ -2,6 +2,7 @@ import { Identifier, RunStatus } from '@corral/contracts';
 import { z } from 'zod';
 import { CliError } from './input.ts';
 import { RUN_LIST_LIMIT, type RunReader } from './observe.ts';
+import type { WorkDesk } from './outside-work.ts';
 
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_WAIT_SECONDS = 50;
@@ -13,20 +14,38 @@ const Frame = z.looseObject({
   params: z.record(z.string(), z.unknown()).optional(),
 });
 type RequestId = string | number;
+interface Caller {
+  reader: RunReader;
+  work: WorkDesk;
+  client: string;
+  signal: AbortSignal;
+}
+const WaitSeconds = z.int().min(0).max(MAX_WAIT_SECONDS).optional();
+const Client = z
+  .object({ title: z.string().optional(), name: z.string().optional() })
+  .transform(({ title, name }) =>
+    (title || name || '')
+      .replace(/\p{Cc}/gu, '')
+      .trim()
+      .slice(0, 60),
+  )
+  .catch('');
 
 function tool<T extends z.ZodType>(
   description: string,
   input: T,
-  call: (reader: RunReader, input: z.infer<T>, signal: AbortSignal) => Promise<unknown>,
+  call: (caller: Caller, input: z.infer<T>) => Promise<unknown>,
+  readOnlyHint = true,
 ) {
   return {
     description,
+    annotations: { readOnlyHint },
     inputSchema: z.toJSONSchema(input, { io: 'input' }),
-    call: (reader: RunReader, args: unknown, signal: AbortSignal) => {
+    call: (caller: Caller, args: unknown) => {
       const parsed = input.safeParse(args);
       if (!parsed.success)
         throw new CliError(`Invalid arguments: ${z.prettifyError(parsed.error)}`);
-      return call(reader, parsed.data, signal);
+      return call(caller, parsed.data);
     },
   };
 }
@@ -40,21 +59,54 @@ const TOOLS = new Map(
         status: RunStatus.optional(),
         limit: z.int().min(1).max(RUN_LIST_LIMIT).optional(),
       }),
-      (reader, input) => reader.list(input),
+      ({ reader }, input) => reader.list(input),
     ),
     run_status: tool(
       `Read one Corral run: its status and the verdict of each check it ran. With waitSeconds (up to ${MAX_WAIT_SECONDS}), return as soon as the run ends or needs a person; if it is still going, call again.`,
       z.strictObject({
         runId: Identifier,
-        waitSeconds: z.int().min(0).max(MAX_WAIT_SECONDS).optional(),
+        waitSeconds: WaitSeconds,
       }),
-      (reader, { runId, waitSeconds }, signal) =>
+      ({ reader, signal }, { runId, waitSeconds }) =>
         reader.status(runId, waitSeconds ? { ms: waitSeconds * 1000, signal } : undefined),
     ),
     run_brief: tool(
       "Read a Corral run's public Proof Brief: criteria, review verdict, and checks compared between the base and the result, each with its provenance.",
       z.strictObject({ runId: Identifier }),
-      (reader, { runId }) => reader.brief(runId),
+      ({ reader }, { runId }) => reader.brief(runId),
+    ),
+    start_work: tool(
+      "Hand a coding task to Corral. It runs in Corral Studio, which must be open, with the project's model and permissions. Without sessionId it opens a new conversation in its own Git worktree, made from the last commit of the project folder: uncommitted changes are not included, and its own changes stay uncommitted there, so ask for a commit if you want them on the returned branch. With sessionId it queues a follow-up in that conversation. projectId defaults to the project of the folder this server runs in. Returns a workId; follow it with work_status. Never send the same task twice.",
+      z.strictObject({
+        request: z.string().trim().min(1).max(20_000),
+        projectId: Identifier.optional(),
+        sessionId: Identifier.optional(),
+      }),
+      ({ work, client }, { request, ...target }) => work.start(client, request, target),
+      false,
+    ),
+    work_status: tool(
+      `Read work you started with start_work: its status, checks, branch and, once done, the answer. done means the whole request ended, reviews and repairs included. needsPerson means a person must answer in Corral Studio. With waitSeconds (up to ${MAX_WAIT_SECONDS}), return as soon as either happens; if it is still going, call again.`,
+      z.strictObject({ workId: Identifier, waitSeconds: WaitSeconds }),
+      ({ work, signal }, { workId, waitSeconds }) =>
+        work.status(workId, waitSeconds ? { ms: waitSeconds * 1000, signal } : undefined),
+    ),
+    stop_work: tool(
+      'Stop work you started with start_work. Work that already ended stays as it is.',
+      z.strictObject({ workId: Identifier }),
+      ({ work }, { workId }) => work.stop(workId),
+      false,
+    ),
+    run_checks: tool(
+      `Run the checks registered for the project once in a conversation's working copy and return their verdicts, not their output. Waits up to waitSeconds (default and maximum ${MAX_WAIT_SECONDS}). If done is false, call again with the returned checkRunId to keep waiting without starting them again.`,
+      z.strictObject({
+        sessionId: Identifier,
+        checkRunId: Identifier.optional(),
+        waitSeconds: WaitSeconds,
+      }),
+      ({ work, signal }, { sessionId, checkRunId, waitSeconds = MAX_WAIT_SECONDS }) =>
+        work.check(sessionId, checkRunId, { ms: waitSeconds * 1000, signal }),
+      false,
     ),
   }),
 );
@@ -63,7 +115,9 @@ export async function serveMcp(
   lines: AsyncIterable<string>,
   write: (line: string) => void,
   reader: RunReader,
+  work: WorkDesk,
 ) {
+  let client = 'MCP';
   const pending = new Map<RequestId, AbortController>();
   const calls = new Set<Promise<void>>();
   const send = (id: RequestId | null, body: Record<string, unknown>) =>
@@ -83,7 +137,12 @@ export async function serveMcp(
     let answer: Record<string, unknown>;
     try {
       answer = say(
-        JSON.stringify(await chosen.call(reader, params.arguments ?? {}, cancel.signal)),
+        JSON.stringify(
+          await chosen.call(
+            { reader, work, client, signal: cancel.signal },
+            params.arguments ?? {},
+          ),
+        ),
       );
     } catch (error) {
       answer = say(
@@ -115,7 +174,8 @@ export async function serveMcp(
       if (method === 'notifications/cancelled') pending.get(params.requestId as RequestId)?.abort();
       continue;
     }
-    if (method === 'initialize')
+    if (method === 'initialize') {
+      client = Client.parse(params.clientInfo) || client;
       send(id, {
         result: {
           protocolVersion:
@@ -124,15 +184,15 @@ export async function serveMcp(
           capabilities: { tools: {} },
         },
       });
-    else if (method === 'ping') send(id, { result: {} });
+    } else if (method === 'ping') send(id, { result: {} });
     else if (method === 'tools/list')
       send(id, {
         result: {
-          tools: [...TOOLS].map(([name, { description, inputSchema }]) => ({
+          tools: [...TOOLS].map(([name, { description, inputSchema, annotations }]) => ({
             name,
             description,
             inputSchema,
-            annotations: { readOnlyHint: true },
+            annotations,
           })),
         },
       });

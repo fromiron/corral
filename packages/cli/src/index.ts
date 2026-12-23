@@ -30,6 +30,7 @@ import { headless, writeProof } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
 import { serveMcp } from './mcp.ts';
 import { RUN_LIST_LIMIT, type RunView, runReader } from './observe.ts';
+import { workDesk } from './outside-work.ts';
 
 const terminal = (p: Pick<RunProjection, 'status'>) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
@@ -548,7 +549,7 @@ async function observe(
   const reader = runReader(workspace);
   if (command === 'mcp') {
     if (target || !io.lines) throw new CliError('Register corral mcp as a stdio MCP server.');
-    await serveMcp(io.lines(), io.write, reader);
+    await serveMcp(io.lines(), io.write, reader, workDesk(workspace, io.cwd));
     return 0;
   }
   if (command === 'runs') {

@@ -1760,7 +1760,8 @@
       "inspectDelivery": "View the original run record",
       "openDeliveryTarget": "Open {name} where this message was sent",
       "openTarget": "Open {name}'s run record",
-      "pullRequestWake": "Sent by the PR watch"
+      "pullRequestWake": "Sent by the PR watch",
+      "sentFrom": "Sent from {client}"
     },
     "openSubSession": "Open sub-session",
     "subSessionNeedsPaddock": "Needs a worktree",

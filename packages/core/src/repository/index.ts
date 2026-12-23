@@ -136,6 +136,7 @@ export interface SessionEntry {
   afterSetup?: true;
   resend?: SessionResend;
   pullRequest?: { number: number; headSha: string };
+  sentFrom?: string;
 }
 
 export const SessionEntryStart = WorkOptions;
@@ -275,6 +276,7 @@ export interface NewSessionEntry {
   afterSetup?: true;
   resend?: SessionResend;
   pullRequest?: { number: number; headSha: string };
+  sentFrom?: string;
 }
 
 export interface SessionTitle {
@@ -609,6 +611,8 @@ export function planSessionEntry(
       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(entry.pullRequest.headSha))
   )
     return { ok: false, error: 'invalid', message: 'a PR wake requires a queued request' };
+  if (entry.sentFrom !== undefined && (!entry.sentFrom || entry.intent !== 'queue'))
+    return { ok: false, error: 'invalid', message: 'outside work requires a queued request' };
   const text = entry.text.trim();
   if (!text || text.length > ENTRY_MAX)
     return { ok: false, error: 'invalid', message: `A request has 1 to ${ENTRY_MAX} characters.` };
@@ -695,6 +699,7 @@ export function planSessionEntry(
                 },
               }
             : {}),
+          ...(entry.sentFrom ? { sentFrom: entry.sentFrom } : {}),
           ...(entry.permissionMode ? { permissionMode: entry.permissionMode } : {}),
           ...(entry.harness ? { harness: HarnessBindingRef.parse(entry.harness) } : {}),
           ...(entry.taskScope ? { taskScope: entry.taskScope } : {}),

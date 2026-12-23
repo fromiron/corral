@@ -172,12 +172,16 @@ it('serves the same reads over MCP and keeps answering while a call waits', asyn
     'list_runs',
     'run_status',
     'run_brief',
+    'start_work',
+    'work_status',
+    'stop_work',
+    'run_checks',
   ]);
   expect(
-    tools.every(
-      (tool: { annotations: { readOnlyHint: boolean } }) => tool.annotations.readOnlyHint,
-    ),
-  ).toBe(true);
+    tools
+      .filter((tool: { annotations: { readOnlyHint: boolean } }) => !tool.annotations.readOnlyHint)
+      .map((tool: { name: string }) => tool.name),
+  ).toEqual(['start_work', 'stop_work', 'run_checks']);
 
   call(3, 'run_status', { runId, waitSeconds: 50 });
   call(4, 'run_status', { runId, waitSeconds: 50 });

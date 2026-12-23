@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PublicProofBriefView, type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { pendingInteractions, type RunSummary } from '@corral/core';
-import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { type Db, openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { CliError } from './input.ts';
 
 export const RUN_LIST_LIMIT = 100;
@@ -38,7 +38,7 @@ export interface RunFilter {
 }
 export interface RunReader {
   list(filter?: RunFilter): Promise<RunView[]>;
-  status(runId: string, wait?: { ms: number; signal: AbortSignal }): Promise<RunStatusView>;
+  status(runId: string, wait?: Wait): Promise<RunStatusView>;
   brief(runId: string): Promise<PublicProof>;
 }
 
@@ -50,26 +50,72 @@ export function readProof(store: SqliteRunStore, runId: string): PublicProof {
   return PublicProofBriefView.parse(JSON.parse(raw));
 }
 
-export function runReader(workspace: string): RunReader {
+export interface Wait {
+  ms: number;
+  signal: AbortSignal;
+}
+
+export function openWorkspace(workspace: string): Db {
   const path = join(workspace, '.corral-state', 'corral.db');
-  const open = () => {
-    if (!existsSync(path))
-      throw new CliError('This folder has no Corral workspace. Use --workspace <dir>.');
-    return openReadOnlyDatabase(path);
-  };
-  const studio = async () => {
-    const { locateStudio } = await import('@corral/server');
-    return locateStudio(workspace).catch(() => null);
-  };
+  if (!existsSync(path))
+    throw new CliError('This folder has no Corral workspace. Use --workspace <dir>.');
+  return openReadOnlyDatabase(path);
+}
+
+export async function findStudio(workspace: string) {
+  const { locateStudio } = await import('@corral/server');
+  return locateStudio(workspace).catch(() => null);
+}
+
+export async function readUntil<T>(
+  db: Db,
+  read: () => T,
+  enough: (value: T) => boolean,
+  wait?: Wait,
+): Promise<T> {
+  const version = () => db.pragma('data_version', { simple: true });
+  const until = performance.now() + (wait?.ms ?? 0);
+  let seen = version();
+  let value = read();
+  while (wait && !enough(value)) {
+    const left = until - performance.now();
+    if (left <= 0) break;
+    await delay(Math.min(CHANGE_CHECK_MS, left), undefined, { signal: wait.signal });
+    const now = version();
+    if (now === seen) continue;
+    seen = now;
+    value = read();
+  }
+  return value;
+}
+
+export function needsPerson(store: SqliteRunStore, run: Pick<RunSummary, 'runId' | 'status'>) {
+  if (TERMINAL_RUN_STATUSES.has(run.status) || run.status === 'cancelling') return false;
+  const projection = store.getRun(run.runId)?.projection;
+  return Boolean(
+    projection && pendingInteractions(store.readEvents(run.runId, 0), projection).length,
+  );
+}
+
+export const runChecks = (db: Db, runId: string) =>
+  db
+    .prepare<[string], RunCheck>(
+      `SELECT json_extract(command_json,'$.name') AS name,
+        json_extract(report_json,'$.state') AS state,
+        json_extract(report_json,'$.verdict') AS verdict, tree
+      FROM verifications WHERE json_extract(report_json,'$.owner.runId')=?
+      ORDER BY started_at, id`,
+    )
+    .all(runId);
+
+export function runReader(workspace: string): RunReader {
+  const open = () => openWorkspace(workspace);
+  const studio = () => findStudio(workspace);
   const view = (store: SqliteRunStore, run: RunSummary, origin?: string): RunView => {
-    const live = !TERMINAL_RUN_STATUSES.has(run.status) && run.status !== 'cancelling';
-    const projection = live ? store.getRun(run.runId)?.projection : undefined;
     return {
       runId: run.runId,
       status: run.status,
-      needsPerson: projection
-        ? pendingInteractions(store.readEvents(run.runId, 0), projection).length > 0
-        : false,
+      needsPerson: needsPerson(store, run),
       startedAt: run.startedAt,
       sessionId: run.sessionId,
       projectId: run.projectId,
@@ -102,29 +148,8 @@ export function runReader(workspace: string): RunReader {
       const db = open();
       try {
         const store = new SqliteRunStore(db);
-        const read = () => view(store, summary(store, runId));
-        const version = () => db.pragma('data_version', { simple: true });
-        const until = performance.now() + (wait?.ms ?? 0);
-        let seen = version();
-        let run = read();
-        while (wait && !settled(run)) {
-          const left = until - performance.now();
-          if (left <= 0) break;
-          await delay(Math.min(CHANGE_CHECK_MS, left), undefined, { signal: wait.signal });
-          const now = version();
-          if (now === seen) continue;
-          seen = now;
-          run = read();
-        }
-        const checks = db
-          .prepare<[string], RunCheck>(
-            `SELECT json_extract(command_json,'$.name') AS name,
-              json_extract(report_json,'$.state') AS state,
-              json_extract(report_json,'$.verdict') AS verdict, tree
-            FROM verifications WHERE json_extract(report_json,'$.owner.runId')=?
-            ORDER BY started_at, id`,
-          )
-          .all(runId);
+        await readUntil(db, () => view(store, summary(store, runId)), settled, wait);
+        const checks = runChecks(db, runId);
         const origin = (await studio())?.origin;
         return { ...view(store, summary(store, runId), origin), checks };
       } finally {
