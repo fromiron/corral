@@ -444,8 +444,15 @@ export function describeCorralRepositoryContract(
         expect(
           await repo.createSession({
             projectId: 'default',
-            title: 'Bad',
+            title: 'One bot',
             meeting: { ...config, participants: [config.participants[0]!] },
+          }),
+        ).toMatchObject({ ok: true });
+        expect(
+          await repo.createSession({
+            projectId: 'default',
+            title: 'Bad',
+            meeting: { ...config, participants: [] },
           }),
         ).toMatchObject({ ok: false, error: 'invalid' });
       });
