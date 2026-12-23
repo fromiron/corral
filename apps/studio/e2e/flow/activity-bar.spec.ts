@@ -750,7 +750,7 @@ test('⑥ every width shows the full call in one card; the next call in its plac
                 '[data-pending-tray] [data-approval]:not([hidden])',
               );
               const id = card?.dataset.approval;
-              const text = card?.querySelector('[data-testid="command-approval-summary"] pre');
+              const text = card?.querySelector('pre[data-testid="command-approval-summary"]');
               if (
                 !card ||
                 !id ||

@@ -1,6 +1,7 @@
 import { createTextAttachment } from '@corral/core';
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
+import { READING_TOP_PAD } from '../../src/workbench/ported/readingLanding.ts';
 import { expect, type Harness, test } from '../server/harness.ts';
 import { seedWorkspace } from '../server/seed-workspace.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
@@ -600,7 +601,9 @@ test.describe('a reply’s words, and rows held in place', () => {
       await page.goto(link.href);
       await expect(row).toBeVisible();
       const at = await settle(page);
-      expect(at.offsets[String(await row.getAttribute('data-index'))]).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs((at.offsets[String(await row.getAttribute('data-index'))] ?? 0) - READING_TOP_PAD),
+      ).toBeLessThanOrEqual(1);
       return at;
     };
     let was = await lead();
@@ -661,7 +664,9 @@ test.describe('a reply’s words, and rows held in place', () => {
     const row = page.locator(`[data-chat-item="${id}"]`);
     await expect(row).toBeVisible();
     const at = await settle(page);
-    expect(at.offsets[String(await row.getAttribute('data-index'))]).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((at.offsets[String(await row.getAttribute('data-index'))] ?? 0) - READING_TOP_PAD),
+    ).toBeLessThanOrEqual(1);
     await row.getByText('Later request 20.').click({ position: { x: 10, y: 6 } });
     expect(moved(at, await settle(page)), 'a click on the words').toBe(0);
     await tabOut(page, row, 'a linked message');
