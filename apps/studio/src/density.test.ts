@@ -189,6 +189,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
+  // Beside the empty view's own compact action.
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /getState\(\)\.open\(runId\)/ },
   // Both actions on the trace header follow its compact controls.
   {
     file: 'apps/studio/src/workbench/session/SessionPanels.tsx',

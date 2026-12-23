@@ -351,17 +351,19 @@ export function ResultReader({
             >
               {label}
             </h2>
-            <ul
-              aria-label={t('stateLabel')}
-              className="flex flex-wrap items-center gap-x-1.5 text-caption text-muted-foreground"
-            >
-              {states.map((state, index) => (
-                <li key={state} className="flex gap-1.5">
-                  {index ? <span aria-hidden>·</span> : null}
-                  {state}
-                </li>
-              ))}
-            </ul>
+            {states.length ? (
+              <ul
+                aria-label={t('stateLabel')}
+                className="flex flex-wrap items-center gap-x-1.5 text-caption text-muted-foreground"
+              >
+                {states.map((state, index) => (
+                  <li key={state} className="flex gap-1.5">
+                    {index ? <span aria-hidden>·</span> : null}
+                    {state}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!item.media ? (
