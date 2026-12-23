@@ -72,14 +72,14 @@ export const canvasEasel: Easel = {
   guide(motion) {
     const { frames } = PET_MOTIONS[motion];
     const { canvas, brush } = board(frames * PET_CELL.width, PET_CELL.height);
-    brush.fillStyle = '#f7f7f7';
+    brush.fillStyle = 'white';
     brush.fillRect(0, 0, canvas.width, canvas.height);
     brush.lineWidth = 2;
     for (let slot = 0; slot < frames; slot += 1) {
       const left = slot * PET_CELL.width;
-      brush.strokeStyle = '#111111';
+      brush.strokeStyle = 'black';
       brush.strokeRect(left + 1, 1, PET_CELL.width - 2, PET_CELL.height - 2);
-      brush.strokeStyle = '#2f80ed';
+      brush.strokeStyle = 'dodgerblue';
       brush.strokeRect(
         left + GUIDE.x,
         GUIDE.y,

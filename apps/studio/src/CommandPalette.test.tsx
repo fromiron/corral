@@ -271,7 +271,7 @@ it('goes to Needs you and Library, and starts a meeting here', async () => {
     await act(async () => {
       row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
-    expect(meetings).toEqual(['alpha']);
+    expect(meetings).toEqual([{ projectId: 'alpha' }]);
   } finally {
     window.removeEventListener('corral:new-meeting', listen);
   }

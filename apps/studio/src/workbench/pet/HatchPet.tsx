@@ -46,7 +46,7 @@ function Stage({ portrait, drawing }: { portrait: string | null; drawing: boolea
   return (
     <div
       className={cn(
-        'grid h-64 place-items-center rounded-2xl bg-muted',
+        'grid h-64 place-items-center rounded-xl bg-muted',
         drawing && 'animate-pulse motion-reduce:animate-none',
       )}
     >
