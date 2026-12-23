@@ -76,11 +76,11 @@ export function callingProblem(
   };
 }
 
-export function freeName(name: string, taken: ReadonlySet<string>) {
-  let free = name.slice(0, 40);
+export function freeName(name: string, taken: ReadonlySet<string>, max = 40) {
+  let free = name.slice(0, max);
   for (let number = 2; taken.has(free.toLowerCase()); number++) {
     const suffix = ` (${number})`;
-    free = `${name.slice(0, 40 - suffix.length)}${suffix}`;
+    free = `${name.slice(0, max - suffix.length)}${suffix}`;
   }
   return free;
 }

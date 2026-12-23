@@ -6,9 +6,10 @@ import {
   fontWeights,
   SectionLabel,
 } from '@corral/react/components';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
+import { ImportTeamDialog } from '../../workbench/ImportTeam.tsx';
 import { BotEditor, BotSummary, TeamEditor } from '../../workbench/MeetingBotEditor.tsx';
 import {
   type BotCard,
@@ -16,8 +17,13 @@ import {
   type TeamCard,
   useMeetingBots,
 } from '../../workbench/meetingBots.ts';
+import { readTeamFile, type TeamFile } from '../../workbench/teamFile.ts';
 
-type Editing = { kind: 'bot'; bot?: BotCard } | { kind: 'team'; team?: TeamCard } | null;
+type Editing =
+  | { kind: 'bot'; bot?: BotCard }
+  | { kind: 'team'; team?: TeamCard }
+  | { kind: 'import'; file: TeamFile }
+  | null;
 
 function Tile({ onOpen, children }: { onOpen: () => void; children: ReactNode }) {
   return (
@@ -39,6 +45,14 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
   const t = useTranslations('MeetingBots');
   const { state, reload, bots, teams, membersOf } = useMeetingBots();
   const [editing, setEditing] = useState<Editing>(null);
+  const [unreadable, setUnreadable] = useState<string | null>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const take = async (chosen: File | undefined) => {
+    if (!chosen) return;
+    const file = await readTeamFile(chosen);
+    setUnreadable(file ? null : chosen.name);
+    if (file) setEditing({ kind: 'import', file });
+  };
   const shelves = [
     ['mine', bots.filter((bot) => bot.revision)],
     ['starters', bots.filter((bot) => !bot.revision)],
@@ -48,6 +62,25 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
       {toolbar
         ? createPortal(
             <>
+              <input
+                ref={files}
+                type="file"
+                hidden
+                accept=".json,application/json"
+                aria-label={t('importTeam')}
+                onChange={(event) => {
+                  void take(event.target.files?.[0]);
+                  event.target.value = '';
+                }}
+              />
+              <Button
+                variant="tertiary"
+                size="compact"
+                disabled={state !== 'ready'}
+                onClick={() => files.current?.click()}
+              >
+                {t('importTeam')}
+              </Button>
               <Button
                 variant="tertiary"
                 size="compact"
@@ -69,6 +102,11 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
             {t('retry')}
           </Button>
         </div>
+      ) : null}
+      {unreadable ? (
+        <p role="alert" className="break-words text-body text-destructive">
+          {t('notTeamFile', { name: unreadable })}
+        </p>
       ) : null}
       <section className="flex min-w-0 flex-col gap-3">
         <SectionLabel>{t('teams')}</SectionLabel>
@@ -114,6 +152,8 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
         <BotEditor bot={editing.bot} onClose={() => setEditing(null)} />
       ) : editing?.kind === 'team' ? (
         <TeamEditor team={editing.team} onClose={() => setEditing(null)} />
+      ) : editing?.kind === 'import' ? (
+        <ImportTeamDialog file={editing.file} onClose={() => setEditing(null)} />
       ) : null}
     </div>
   );
