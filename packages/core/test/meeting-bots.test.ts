@@ -46,11 +46,28 @@ it('takes a removed bot out of its teams and drops a team left empty', () => {
     expectedRevision: 0,
     draft: { name: 'Alone', botIds: ['bot_loop'] },
   });
-  bots.removeBot('bot_loop');
-  bots.removeBot('bot_loop');
+  bots.removeBot('bot_loop', { expectedRevision: 1 });
+  bots.removeBot('bot_loop', { expectedRevision: 1 });
   expect(bots.list()).toMatchObject({
     bots: [],
     teams: [{ teamId: 'team_mixed', botIds: ['starter:moa'], revision: 2 }],
+  });
+});
+
+it('removes nothing that was changed after it was read', () => {
+  const { bots } = fixture();
+  bots.saveBot('bot_loop', { expectedRevision: 0, draft: loop });
+  bots.saveTeam('team_1', {
+    expectedRevision: 0,
+    draft: { name: 'One', botIds: ['bot_loop', 'starter:moa'] },
+  });
+  bots.saveBot('bot_loop', { expectedRevision: 1, draft: { ...loop, name: 'Loop 2' } });
+  const conflict = expect.objectContaining({ code: 'REVISION_CONFLICT' });
+  expect(() => bots.removeBot('bot_loop', { expectedRevision: 1 })).toThrow(conflict);
+  expect(() => bots.removeTeam('team_1', { expectedRevision: 2 })).toThrow(conflict);
+  expect(bots.list()).toMatchObject({
+    bots: [{ name: 'Loop 2' }],
+    teams: [{ botIds: ['bot_loop', 'starter:moa'], revision: 1 }],
   });
 });
 

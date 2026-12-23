@@ -134,8 +134,8 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/meeting/handoffs/:commandId/start | `MeetingHandoffStartRequest` | 저장된 초안의 동일 항목·실행 구성으로 명시 시작. 대상의 미전송 입력·진행 중 작업을 다시 확인 |
 | POST /sessions/:id/meeting/handoffs/:commandId/cancel | — | 취소 의도를 저장하고 시작과 요청의 중지를 확인한다. 확인 실패는 uncertain으로 남겨 같은 인계에서 재확인 |
 | GET /meeting-bots | — | 저장한 [회의 봇과 팀](features/meeting-bots.md) `{bots, teams}`. 기본 제공은 싣지 않는다 |
-| PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
-| PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |
+| PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}`, DELETE: `{expectedRevision}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
+| PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}`, DELETE: `{expectedRevision}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |
 | POST /meeting-pets | `image/webp` 또는 `image/png` spritesheet, 16 MiB까지 | [펫 얼굴](features/meeting-bots.md#codex-펫을-얼굴로)을 저장하고 `{face}`를 돌려준다. 같은 그림은 같은 얼굴이다. 규격이 다르면 400 |
 | GET /meeting-pets/:sheet | — | 저장한 펫 그림. 없으면 404 |
 | POST /pet-drawings | `{profileId, prompt, size?, references}`. `references`는 base64 PNG 셋까지 | [펫 만들기](features/meeting-bots.md#펫-만들기)의 그림 한 장을 PNG로 돌려준다. 저장하지 않고 모델 사용 기록만 남긴다. 이미지 모델을 쓸 수 없으면 409 `IMAGE_PROFILE_UNAVAILABLE`, 공급자가 실패하면 502 `PROVIDER_FAILED`. 클라이언트가 끊으면 요청도 끊는다. 자동으로 다시 보내지 않는다 |

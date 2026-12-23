@@ -104,7 +104,7 @@ export function MeetingParticipants({
                       {person.name}
                     </span>
                     {person.role ? (
-                      <span className="shrink-0 text-caption text-muted-foreground">
+                      <span className="max-w-1/2 shrink-0 truncate text-caption text-muted-foreground">
                         {person.role}
                       </span>
                     ) : null}

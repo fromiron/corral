@@ -91,6 +91,7 @@ import type {
   ReasoningCapabilities,
   RegisterExternalAgent,
   RegressionEval,
+  RemoveMeetingItem,
   RestoreCheckpoint,
   SaveMeetingBot,
   SaveMeetingTeam,
@@ -706,9 +707,9 @@ export class MeetingHandoffsApi {
 export interface MeetingBotsClient {
   list(): Promise<MeetingBotBook>;
   saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot>;
-  removeBot(botId: string): Promise<void>;
+  removeBot(botId: string, request: RemoveMeetingItem): Promise<void>;
   saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam>;
-  removeTeam(teamId: string): Promise<void>;
+  removeTeam(teamId: string, request: RemoveMeetingItem): Promise<void>;
 }
 
 export class MeetingBotsApi implements MeetingBotsClient {
@@ -725,8 +726,8 @@ export class MeetingBotsApi implements MeetingBotsClient {
       body: JSON.stringify(request),
     });
   }
-  removeBot(botId: string) {
-    return this.remove(`/meeting-bots/${encodeURIComponent(botId)}`);
+  removeBot(botId: string, request: RemoveMeetingItem) {
+    return this.remove(`/meeting-bots/${encodeURIComponent(botId)}`, request);
   }
   saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam> {
     return this.http.json(`/meeting-teams/${encodeURIComponent(teamId)}`, {
@@ -734,11 +735,14 @@ export class MeetingBotsApi implements MeetingBotsClient {
       body: JSON.stringify(request),
     });
   }
-  removeTeam(teamId: string) {
-    return this.remove(`/meeting-teams/${encodeURIComponent(teamId)}`);
+  removeTeam(teamId: string, request: RemoveMeetingItem) {
+    return this.remove(`/meeting-teams/${encodeURIComponent(teamId)}`, request);
   }
-  private async remove(path: string) {
-    const response = await this.http.request(path, { method: 'DELETE' });
+  private async remove(path: string, request: RemoveMeetingItem) {
+    const response = await this.http.request(path, {
+      method: 'DELETE',
+      body: JSON.stringify(request),
+    });
     if (!response.ok) throw await apiError(response);
   }
 }

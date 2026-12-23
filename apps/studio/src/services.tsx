@@ -159,9 +159,9 @@ function browserMeetingBots(store: KeyValueStore): MeetingBotsClient {
   return {
     list: async () => books.list(),
     saveBot: async (id, request) => books.saveBot(id, request),
-    removeBot: async (id) => books.removeBot(id),
+    removeBot: async (id, request) => books.removeBot(id, request),
     saveTeam: async (id, request) => books.saveTeam(id, request),
-    removeTeam: async (id) => books.removeTeam(id),
+    removeTeam: async (id, request) => books.removeTeam(id, request),
   };
 }
 

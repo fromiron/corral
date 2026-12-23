@@ -5,7 +5,7 @@ import {
   SECRETARY_ID,
   TEAM_BOTS_MAX,
 } from '@corral/contracts';
-import { type BotCard, parseAliases } from './meetingBots.ts';
+import { aliasProblem, type BotCard, parseAliases } from './meetingBots.ts';
 
 export interface RosterDraft {
   key: string;
@@ -52,6 +52,29 @@ export const callingsOf = (drafts: readonly RosterDraft[]) =>
           ),
     ),
   ]);
+
+export function callingProblem(
+  item: { key: string; name: string; aliases: string },
+  drafts: readonly { key: string; name: string; aliases: string }[],
+) {
+  const aliases = parseAliases(item.aliases, item.name);
+  const others = drafts.filter((draft) => draft.key !== item.key);
+  const taken = new Set([
+    ...RESERVED,
+    ...others.flatMap((draft) =>
+      [draft.name.trim(), ...parseAliases(draft.aliases, draft.name)].map((calling) =>
+        calling.toLowerCase(),
+      ),
+    ),
+  ]);
+  const isTaken = (calling: string) => taken.has(calling.trim().toLowerCase());
+  const clash = aliases.find(isTaken);
+  return {
+    name: isTaken(item.name) ? ('nameTaken' as const) : null,
+    aliases: aliasProblem(aliases) ?? (clash ? ('aliasTaken' as const) : null),
+    clash,
+  };
+}
 
 export function freeName(name: string, taken: ReadonlySet<string>) {
   let free = name.slice(0, 40);
