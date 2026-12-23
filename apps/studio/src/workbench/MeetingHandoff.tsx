@@ -31,6 +31,7 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
 import { AutoModelMenu } from './AutoModelMenu.tsx';
+import { type HandoffAction, HandoffRow } from './HandoffRow.tsx';
 import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
 import {
   modelChoiceFor,
@@ -526,18 +527,7 @@ export function MeetingHandoffLinks({
     retryRead.current = watcher.refresh;
     return watcher.dispose;
   }, [api, sessionId, failureText]);
-  const speakersOf = (receipt: MeetingHandoffReceipt) =>
-    meeting
-      ? handoffSpeakers(receipt, meeting).flatMap(
-          ({ participantId }) =>
-            meeting.config.participants.find((p) => p.participantId === participantId) ?? [],
-        )
-      : [];
-  const actOn = async (
-    receipt: MeetingHandoffReceipt,
-    action: 'cancel' | 'rediscuss' | 'start',
-    askedId?: string,
-  ) => {
+  const actOn = async (receipt: MeetingHandoffReceipt, action: HandoffAction, askedId?: string) => {
     if (!api || busy) return;
     setBusy(true);
     setError('');
@@ -592,136 +582,22 @@ export function MeetingHandoffLinks({
       <h2 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('history')}
       </h2>
-      {receipts.map((receipt) => (
-        <article
-          key={receipt.commandId}
-          ref={bring(receipt.commandId)}
-          data-handoff={receipt.commandId}
-          tabIndex={-1}
-          className={cn('flex min-w-0 flex-col gap-2 fill-group p-3', focusRing)}
-        >
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span style={{ fontVariationSettings: fontWeights.semibold }}>
-              {t(`state.${receipt.state}`)}
-            </span>
-          </div>
-          {receipt.detail ? <p className="wrap-anywhere">{receipt.detail}</p> : null}
-          <div className="flex flex-wrap gap-3">
-            {receipt.sourceSessionId === sessionId ? (
-              receipt.targetDeleted ? (
-                <span>
-                  {t('deletedSession', { title: receipt.targetTitle || t('untitledSession') })}
-                </span>
-              ) : (
-                <Link
-                  to="/sessions/$sessionId"
-                  params={{ sessionId: receipt.targetSessionId }}
-                  className="underline"
-                >
-                  {t('targetLink')}
-                </Link>
-              )
-            ) : receipt.sourceDeleted ? (
-              <span>
-                {t('deletedSession', { title: receipt.sourceTitle || t('untitledSession') })}
-              </span>
-            ) : (
-              <Link
-                to="/sessions/$sessionId"
-                params={{ sessionId: receipt.sourceSessionId }}
-                className="underline"
-              >
-                {t('sourceLink')}
-              </Link>
-            )}
-            {receipt.runId && !receipt.targetDeleted ? (
-              <Link
-                to="/runs/$runId"
-                params={{ runId: receipt.result?.runId ?? receipt.runId }}
-                className="underline"
-              >
-                {t('runLink')}
-                {receipt.result
-                  ? ` · ${receipt.result.phase === 'working' ? status(receipt.result.status) : phase(receipt.result.phase)}`
-                  : ''}
-              </Link>
-            ) : null}
-            {receipt.runId && !receipt.targetDeleted && receipt.result?.artifactVersionId ? (
-              <Link
-                to="/runs/$runId"
-                params={{ runId: receipt.result.runId }}
-                search={{ view: 'results', result: receipt.result.artifactVersionId }}
-                className="underline"
-              >
-                {t('resultLink')}
-              </Link>
-            ) : null}
-          </div>
-          {!receipt.sourceDeleted &&
-          !receipt.targetDeleted &&
-          ['drafted', 'starting', 'uncertain'].includes(receipt.state) &&
-          (!meeting || activeMeetingDecision(meeting, receipt.decisionVersionId)) ? (
-            <div>
-              <Button
-                variant="tertiary"
-                disabled={busy}
-                onClick={() => void actOn(receipt, 'start')}
-              >
-                {t(receipt.state === 'drafted' ? 'startDraft' : 'retry')}
-              </Button>
-            </div>
-          ) : null}
-          {!receipt.sourceDeleted &&
-          !receipt.targetDeleted &&
-          receipt.sourceSessionId === sessionId &&
-          receipt.result &&
-          TERMINAL_WORK_PHASES.has(receipt.result.phase) ? (
-            <div className="flex min-w-0 flex-wrap gap-2">
-              <Button
-                variant="tertiary"
-                disabled={busy}
-                onClick={() => void actOn(receipt, 'rediscuss')}
-              >
-                {t('rediscuss')}
-              </Button>
-              {speakersOf(receipt).map((person) => (
-                <Button
-                  key={person.participantId}
-                  variant="tertiary"
-                  className="max-w-full min-w-0 gap-2 px-2.5"
-                  disabled={busy}
-                  onClick={() => void actOn(receipt, 'rediscuss', person.participantId)}
-                >
-                  <AgentAvatar name={person.name} face={person.face} size={20} />
-                  <span className="truncate">{t('askAgain', { name: person.name })}</span>
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          {!receipt.sourceDeleted &&
-          !receipt.targetDeleted &&
-          (['starting', 'uncertain'].includes(receipt.state) ||
-            (receipt.state === 'started' &&
-              (!receipt.result || !TERMINAL_WORK_PHASES.has(receipt.result.phase)))) ? (
-            <div>
-              <Button
-                variant="ghost"
-                tone="destructive"
-                disabled={busy}
-                onClick={() => void actOn(receipt, 'cancel')}
-              >
-                {t('cancel')}
-              </Button>
-            </div>
-          ) : null}
-          <MeetingDiagnostics
-            text={[
-              t('decisionVersion') + ' · ' + receipt.decisionVersionId,
-              t('execution') + ' · ' + receipt.execution.choice.modelProfile,
-            ].join('\n')}
-          />
-        </article>
-      ))}
+      {receipts.length ? (
+        <ul className="flex min-w-0 flex-col divide-y divide-border/60 rounded-xl border border-border/60">
+          {receipts.map((receipt) => (
+            <HandoffRow
+              key={receipt.commandId}
+              receipt={receipt}
+              outgoing={receipt.sourceSessionId === sessionId}
+              meeting={meeting}
+              namesDecision={new Set(receipts.map((item) => item.decisionVersionId)).size > 1}
+              busy={busy}
+              rowRef={bring(receipt.commandId)}
+              onAct={(action, askedId) => void actOn(receipt, action, askedId)}
+            />
+          ))}
+        </ul>
+      ) : null}
       {readError ? (
         <div className="flex items-center gap-2">
           <p role="alert" className="text-danger wrap-anywhere">

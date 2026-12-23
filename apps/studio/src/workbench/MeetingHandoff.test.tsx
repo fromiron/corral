@@ -10,7 +10,7 @@ import type { WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readDraft, writeDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as any }));
@@ -20,6 +20,7 @@ vi.mock('use-intl', async (original) => ({
   useTranslations: () => Object.assign((key: string) => key, { has: () => true }),
   useFormatter: () => ({ dateTime: () => 'time' }),
 }));
+vi.mock('./useSessionAge.ts', () => ({ useSessionAge: () => (iso: string) => iso }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => null }));
 vi.mock('./AutoModelMenu.tsx', () => ({
   AutoModelMenu: ({ onChange, missingName }: any) => (
@@ -84,7 +85,7 @@ const receipt = {
   state: 'drafted',
   detail: null,
   runId: null,
-  createdAt: 'now',
+  createdAt: '2026-12-23T00:00:00.000Z',
   result: null,
 } as MeetingHandoffReceipt;
 const cleanup: (() => Promise<void>)[] = [];
@@ -131,17 +132,23 @@ it('a handoff that started closes its form and keeps the way to the conversation
 });
 async function mount(
   links = false,
-  savedReceipt = receipt,
+  savedReceipts: MeetingHandoffReceipt | MeetingHandoffReceipt[] = receipt,
   source = false,
   onClose?: () => void,
   meeting?: MeetingView,
+  workspaces?: object,
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.matchMedia ??= (() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000');
   const api = {
     send: vi.fn(async (_id: string, _request: any) => ({ handoff: receipt })),
     receipt: vi.fn(async () => ({ handoff: null as MeetingHandoffReceipt | null })),
-    list: vi.fn(async () => ({ handoffs: links ? [savedReceipt] : [] })),
+    list: vi.fn(async () => ({ handoffs: links ? [savedReceipts].flat() : [] })),
     cancel: vi.fn(),
     start: vi.fn(async () => ({ handoff: receipt })),
     rediscuss: vi.fn(async () => ({ ok: true })),
@@ -150,6 +157,7 @@ async function mount(
     mode: 'server',
     live: false,
     meetingHandoffs: api,
+    workspaces,
     repository: {
       list: vi.fn(async () => []),
       listSessions: vi.fn(async () => [
@@ -201,13 +209,15 @@ async function mount(
   });
   const button = (text: string) =>
     [...container.querySelectorAll('button')].find((b) => b.textContent === text)!;
+  const named = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   const select = async (label: string, value: string) =>
     act(async () => {
       const el = container.querySelector(`select[aria-label="${label}"]`)!;
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(el, value);
       el.dispatchEvent(new Event('change', { bubbles: true }));
     });
-  return { api, container, button, select };
+  return { api, container, button, named, select };
 }
 it('handoff excludes meetings, other projects and archived targets and preserves unsent input', async () => {
   writeDraft('work', 'Keep this request');
@@ -275,6 +285,7 @@ it('lost response reads its receipt first and retries only the original command'
 it('a work session links back to its source meeting and decision', async () => {
   const f = await mount(true);
   expect(f.container.querySelector('a')?.getAttribute('href')).toContain('meeting');
+  await act(async () => f.named('details').click());
   expect(f.container.textContent).toContain('v1');
 });
 
@@ -374,7 +385,8 @@ it('links to the correction and offers cancellation while the result is awaiting
     },
     true,
   );
-  expect(f.container.querySelectorAll('a[href$=":run2"]')).toHaveLength(2);
+  await act(async () => f.named('more').click());
+  expect(document.querySelectorAll('a[href$=":run2"]')).toHaveLength(2);
   expect(f.container.textContent).toContain('awaiting_approval');
   expect(f.button('rediscuss')).toBeUndefined();
   await act(async () => f.button('cancel').click());
@@ -446,4 +458,129 @@ it('reopening an uncertain handoff shows its frozen target instead of new-reques
   const target = second.container.querySelector('select[aria-label="target"]') as HTMLSelectElement;
   expect(target.value).toBe('work');
   expect(target.disabled).toBe(true);
+});
+
+describe('what became of a handoff', () => {
+  const ended = (change: Partial<MeetingHandoffReceipt> = {}) =>
+    ({
+      ...receipt,
+      state: 'started',
+      runId: 'run1',
+      targetTitle: 'Payment fixes',
+      result: { runId: 'run1', phase: 'completed', status: 'succeeded', artifactVersionId: null },
+      ...change,
+    }) as MeetingHandoffReceipt;
+  const meeting = {
+    config: { participants: [] },
+    decisions: [{ versionId: 'v1', content: { goal: 'No double orders', scope: [] } }],
+  } as unknown as MeetingView;
+  const check = (change: object = {}) => ({
+    name: 'unit',
+    verificationId: 'verification_1',
+    commandId: 'unit',
+    state: 'completed',
+    verdict: 'pass',
+    matchesFinalTree: true,
+    ...change,
+  });
+  const evidence = ({
+    checks = [check()],
+    stale = false,
+    worktree = { missing: false, removedAt: null } as object | null,
+  } = {}) => {
+    const passed = checks.filter((item) => item.verdict === 'pass').length;
+    return {
+      runResultBundle: vi.fn(async () => ({
+        verdict: {
+          checks: checks.length
+            ? { kind: 'evaluated', passed, evaluatedTotal: checks.length, unconfiguredSiblings: 0 }
+            : { kind: 'unconfigured' },
+        },
+        checks,
+        checkQueue: [],
+      })),
+      verifications: vi.fn(async () => checks.map((item) => ({ ...item, stale }))),
+      worktree: vi.fn(async () => worktree),
+    };
+  };
+  const show = async (receipts: MeetingHandoffReceipt[], workspaces = evidence()) => {
+    const f = await mount(true, receipts, true, undefined, meeting, workspaces);
+    const said = [...f.container.querySelectorAll('[data-handoff]')].map((row) =>
+      [...row.querySelectorAll('[data-outcome]')]
+        .filter((word) => word.getAttribute('data-outcome') !== 'age')
+        .map((word) => word.textContent),
+    );
+    return { ...f, workspaces, said };
+  };
+
+  it('keeps two handoffs of one decision apart by where they went', async () => {
+    const f = await show([
+      ended(),
+      ended({ commandId: 'h2', targetSessionId: 'work2', targetTitle: 'Second try' }),
+    ]);
+    expect(f.said).toEqual([
+      ['completed', 'checksPassed'],
+      ['completed', 'checksPassed'],
+    ]);
+    expect([...f.container.querySelectorAll('a')].map((link) => link.textContent)).toEqual([
+      'Payment fixes',
+      'Second try',
+    ]);
+  });
+
+  it('names the decision only where the record mixes several', async () => {
+    const f = await show([ended(), ended({ commandId: 'h2', decisionVersionId: 'v0' })]);
+    expect(f.said).toEqual([
+      ['No double orders', 'completed', 'checksPassed'],
+      ['completed', 'checksPassed'],
+    ]);
+  });
+
+  it('gives the reason a handoff did not start in the language of the screen', async () => {
+    const stopped = ended({ state: 'refused', runId: null, result: null, detail: 'Server words' });
+    const f = await show([
+      { ...stopped, state: 'drafted', reason: 'active_run' },
+      { ...stopped, commandId: 'h2', reason: 'REPOSITORY_TRUST_REQUIRED' },
+    ]);
+    expect(f.container.textContent).toContain('reason.active_run');
+    expect(f.container.textContent).not.toContain('Server words');
+  });
+
+  it('says that files changed after checks that had passed', async () => {
+    const f = await show([ended()], evidence({ stale: true }));
+    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'filesChanged']);
+  });
+
+  it('does not call the files changed when there is no working copy to compare', async () => {
+    for (const worktree of [null, { missing: true, removedAt: null }]) {
+      const f = await show([ended()], evidence({ stale: true, worktree }));
+      expect(f.said[0]).toEqual(['completed', 'checksPassed', 'filesUnknown']);
+    }
+  });
+
+  it('counts a failing check and says when nothing was checked', async () => {
+    const failing = [check(), check({ commandId: 'e2e', name: 'e2e', verdict: 'fail' })];
+    expect((await show([ended()], evidence({ checks: failing }))).said[0]).toContain(
+      'checksFailed',
+    );
+    expect((await show([ended()], evidence({ checks: [] }))).said[0]).toContain('checksNone');
+  });
+
+  it('reads no checks for unfinished work or a deleted conversation', async () => {
+    const working = ended({
+      result: { runId: 'run1', phase: 'checking', status: 'running', artifactVersionId: null },
+    });
+    const f = await show([working, ended({ commandId: 'h2', targetDeleted: true })]);
+    expect(f.workspaces.runResultBundle).not.toHaveBeenCalled();
+    expect(f.said).toEqual([['checking'], ['completed']]);
+    expect(f.container.querySelectorAll('a')).toHaveLength(1);
+  });
+
+  it('keeps the rest of the row when the checks cannot be read', async () => {
+    const workspaces = evidence();
+    workspaces.runResultBundle.mockRejectedValue(new Error('offline'));
+    const f = await show([ended()], workspaces);
+    expect(f.said[0]).toEqual(['completed', 'checksUnread']);
+    expect(f.button('rediscuss')).toBeDefined();
+  });
 });

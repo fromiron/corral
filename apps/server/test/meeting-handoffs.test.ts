@@ -144,6 +144,7 @@ it('hands off only the adopted brief and preserves session execution defaults', 
   expect(receipt.brief).toContain('Rejected background');
   expect(receipt.criteria).toEqual(['Reviewable output']);
   expect(receipt.sourceTitle).toBe(f.source.title);
+  expect(receipt.targetTitle).toBe(f.target.title);
   const target = await f.repository.getSession(f.target.sessionId);
   expect(target).toMatchObject({ choice: null });
   expect(target?.entries).toHaveLength(1);
@@ -560,6 +561,7 @@ it('an active run appearing during preparation falls back to a draft', async () 
   expect(await f.service.send(f.source.sessionId, f.request)).toMatchObject({
     state: 'drafted',
     runId: null,
+    reason: 'RUN_ALREADY_ACTIVE',
   });
   expect((await f.repository.getSession(f.target.sessionId))?.entries[0]).toMatchObject({
     state: 'undelivered',
