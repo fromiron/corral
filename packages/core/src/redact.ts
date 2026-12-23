@@ -148,6 +148,9 @@ export function redactCredentials(raw: string, preserveLines = false): string {
   return redactCredentialsMap(raw, preserveLines).text;
 }
 
+const AFTER_DIVISION_COMMENT_OR_TAG_SLASH =
+  /[\s:<>"'|*]|$|\/(?:\s|$)|(?<=<\/)[A-Za-z][\w.:-]*\s*>|(?<=\)\/)(?:\(|\d+(?:\.\d+)?(?![\w./-]))/;
+
 /**
  * Masks credentials and replaces workspace and other absolute paths, in that order. A path inside
  * a workspace keeps its relative part (`[workspace]/src/a.ts`).
@@ -176,7 +179,10 @@ export function redactCredentialsAndPaths(
       '[path]',
     )
     .replace(
-      /(?:[A-Za-z]:\\|(?<![:/\w\]])\/(?!\/(?:\s|$)))(?:[^\s:<>"'|]+[\\/])*[^\s:<>"'|]*/g,
+      new RegExp(
+        `(?:[A-Za-z]:\\\\|(?<![:/\\w\\]])/(?!${AFTER_DIVISION_COMMENT_OR_TAG_SLASH.source}))(?:[^\\s:<>"'|]+[\\\\/])*[^\\s:<>"'|]*`,
+        'g',
+      ),
       '[path]',
     );
 }

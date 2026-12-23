@@ -322,6 +322,28 @@ describe('session conversation continuity', () => {
     expect(text).not.toMatch(/Quarterly|Reports|team plan|fixture-host/);
   });
 
+  it.each([
+    'return Math.floor((b - a) / (1000 * 60)); total / 2',
+    'const half = (a + b)/2; const rate = (a + b)/(c + d);',
+    '/** Adds two numbers. */ export const add = 1; /* note */',
+    '<ul><li>One</li></ul><br /><></>',
+    "path.split('/').join('/')",
+  ])('keeps source code without absolute paths as written: %s', (source) => {
+    expect(redactPortableText(source)).toBe(source);
+  });
+
+  it.each([
+    ['cd /home/someone && ls /etc', 'cd [path] && ls [path]'],
+    ['cat </home/someone/notes >/tmp/out', 'cat <[path] >[path]'],
+    ['at run (/home/someone/a.js:3)', 'at run ([path]:3)'],
+    ['total /home/someone/a / 2', 'total [path] / 2'],
+    ['rm -rf /*/private /**/home/someone', 'rm -rf /*[path] /**[path]'],
+    ['$(pwd)/home/someone (x)/2024/private', '$(pwd)[path] (x)[path]'],
+    ['<include>/srv/private</include>', '<include>[path]</include>'],
+  ])('still hides absolute paths beside code: %s', (source, expected) => {
+    expect(redactPortableText(source)).toBe(expected);
+  });
+
   it('continues unchanged compatible endpoints and built-in models across upgrade without a spurious handoff', async () => {
     const legacyHash = 'a'.repeat(64);
     const changedHash = 'b'.repeat(64);
