@@ -17,8 +17,25 @@ const meetingModel = {
   externalAgent: ModelChoice.shape.externalAgent,
 };
 
+export const MEETING_BOT_FACES = [
+  'rabbit',
+  'cat',
+  'bear',
+  'owl',
+  'penguin',
+  'fox',
+  'turtle',
+  'dog',
+  'frog',
+  'koala',
+] as const;
+export const MeetingBotFace = z.enum(MEETING_BOT_FACES);
+export type MeetingBotFace = z.infer<typeof MeetingBotFace>;
+
 export const MeetingParticipant = z.strictObject({
   participantId: Identifier,
+  botId: Identifier.optional(),
+  face: MeetingBotFace.optional(),
   name: z.string().trim().min(1).max(40),
   /** What the person also calls them; messages may address them by these as by the name. */
   aliases: z.array(z.string().trim().min(1).max(40)).max(8).optional(),

@@ -32,6 +32,7 @@ export * from './json-schema.ts';
 export * from './lsp.ts';
 export * from './media-artifact.ts';
 export * from './meeting.ts';
+export * from './meeting-bots.ts';
 export * from './meeting-handoff.ts';
 export * from './model-choice.ts';
 export * from './model-requests.ts';

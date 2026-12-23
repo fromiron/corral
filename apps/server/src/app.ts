@@ -128,6 +128,7 @@ import {
   type InstallationPolicy,
   isAdviceQuestion,
   locatePrBlock,
+  MeetingBots,
   type MeetingBudgetPolicy,
   MeetingBudgets,
   MeetingDecisionsService,
@@ -228,6 +229,7 @@ import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
 import { registerCanvas } from './interactive-canvas/service.ts';
 import { RunContinuations } from './interrupted-work.ts';
+import { meetingBotFile, registerMeetingBotRoutes } from './meeting-bots.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
@@ -2778,6 +2780,13 @@ async function createCorralServer(
     discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
+  registerMeetingBotRoutes(
+    app,
+    new MeetingBots(
+      meetingBotFile(join(workspace.root, '.corral-state', 'meeting-bots.json')),
+      clock,
+    ),
+  );
   resources.defer(() => {
     for (const { controller } of handoffStarts.values()) controller.abort();
   });

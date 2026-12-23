@@ -2,6 +2,8 @@ import {
   HarnessApi,
   HttpSseTransport,
   hasSession,
+  MeetingBotsApi,
+  type MeetingBotsClient,
   MeetingHandoffsApi,
   MeetingsApi,
   type MeetingsClient,
@@ -17,11 +19,12 @@ import {
   TerminalsApi,
   WorkspacesApi,
 } from '@corral/client';
-import type { Clock } from '@corral/contracts';
+import { type Clock, MeetingBotBook } from '@corral/contracts';
 import {
   type CorralRepository,
   createKeyValueCorralRepository,
   type KeyValueStore,
+  MeetingBots,
   MeetingDecisionsService,
   MeetingService,
   type RunArchive,
@@ -99,6 +102,7 @@ export interface StudioServices {
   /** meeting rounds; the in-browser runtime runs the same service locally. */
   meetings: MeetingsClient;
   meetingHandoffs?: MeetingHandoffsApi;
+  meetingBots?: MeetingBotsClient;
   /** User PTYs exist only on the authenticated host, never in the browser demo. */
   terminals?: TerminalsApi | null;
   /**
@@ -133,6 +137,28 @@ function browserStore(memoryOnly = false): { store: KeyValueStore; persistent: b
       setItem: (key, value) => void memory.set(key, value),
       removeItem: (key) => void memory.delete(key),
     },
+  };
+}
+
+const MEETING_BOTS_KEY = 'corral:meeting-bots:v1';
+
+function browserMeetingBots(store: KeyValueStore): MeetingBotsClient {
+  const books = new MeetingBots(
+    {
+      read: () => {
+        const saved = store.getItem(MEETING_BOTS_KEY);
+        return saved ? MeetingBotBook.parse(JSON.parse(saved)) : { bots: [], teams: [] };
+      },
+      write: (book) => store.setItem(MEETING_BOTS_KEY, JSON.stringify(book)),
+    },
+    systemClock,
+  );
+  return {
+    list: async () => books.list(),
+    saveBot: async (id, request) => books.saveBot(id, request),
+    removeBot: async (id) => books.removeBot(id),
+    saveTeam: async (id, request) => books.saveTeam(id, request),
+    removeTeam: async (id) => books.removeTeam(id),
   };
 }
 
@@ -220,6 +246,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       automation: new ProjectAutomationApi(http),
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
+      meetingBots: new MeetingBotsApi(http),
       terminals: new TerminalsApi(http),
       browser: window.corralDesktop?.browser ?? null,
     };
@@ -286,6 +313,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       adopt: (id, request) => meetingDecisions.adopt(id, request),
       withdraw: (id, request) => meetingDecisions.withdraw(id, request),
     },
+    meetingBots: browserMeetingBots(store),
   };
 }
 
