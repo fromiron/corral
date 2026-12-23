@@ -1,49 +1,30 @@
-import type { NeedsYouItem } from '@corral/contracts';
-import { type ProjectSummary, pendingInteractions, type RunSummary } from '@corral/core';
-import { AnswerDraftTarget, type RunSessionState } from '@corral/react';
-import {
-  Button,
-  Card,
-  CardDescription,
-  CardFooter,
-  CardGroup,
-  CardHeader,
-  CardTitle,
-  cn,
-  EmptyState,
-  fontWeights,
-  Page,
-  SectionLabel,
-} from '@corral/react/components';
-import { ArrowLeft, Play, X } from '@corral/react/icons';
+import type { ProjectSummary } from '@corral/core';
+import { AgentStatusIcon, Button, cn, EmptyState, focusRing, Page } from '@corral/react/components';
+import { ArrowLeft } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import {
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { useStore } from 'zustand';
 import { projectName } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
-import { type InboxEntry, inboxEntries, inboxGroups } from '../../workbench/inbox.ts';
+import {
+  type InboxPlace,
+  inboxEntries,
+  OPEN_AT_ONCE,
+  openPlaces,
+  settlePlaces,
+} from '../../workbench/inbox.ts';
 import { workHref } from '../../workbench/navigation.ts';
 import { useNeedsYou } from '../../workbench/needsYouData.ts';
-import { type InboxDestination, inboxDestination } from '../../workbench/notifications.ts';
-import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
-import { runIdentity } from '../../workbench/runIdentity.ts';
+import { SETTLE_MS } from '../../workbench/session/settle.ts';
 import { useSessionAge } from '../../workbench/useSessionAge.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
+import { type Outcome, WaitingItem, WaitingRow } from './WaitingItem.tsx';
 
-// Needs you: every project's waiting items on one screen (docs/specs/features/inbox.md).
+// Needs you: everything that waits for the person, answered in place (docs/specs/features/inbox.md).
 
 export interface InboxSearch {
   returnTo?: string;
-  /** The selected item's key (InboxEntry.key), so Back from its target opens it again. */
+  /** The item last worked on (InboxEntry.key), so Back from its conversation finds it again. */
   item?: string;
 }
 
@@ -56,31 +37,28 @@ export function validateInboxSearch(search: Record<string, unknown>): InboxSearc
   return { ...(returnTo ? { returnTo } : {}), ...(item ? { item } : {}) };
 }
 
-type FocusTarget = { kind: 'detail' } | { kind: 'heading' } | { kind: 'row'; key: string };
+const HEADING = 'heading';
 
-function projectEntries(
-  items: readonly NeedsYouItem[],
-  projects: readonly ProjectSummary[],
-): InboxEntry[] {
-  const order = new Map(projects.map((project, index) => [project.projectId, index]));
-  const ids = [...new Set(items.map((item) => item.projectId))].sort(
-    (a, b) => (order.get(a) ?? order.size) - (order.get(b) ?? order.size),
-  );
-  return ids.flatMap((projectId) =>
-    inboxEntries(
-      projectId,
-      items.filter((item) => item.projectId === projectId),
-    ),
-  );
+const rowsOf = (list: HTMLElement | null) => [...(list?.children ?? [])] as HTMLElement[];
+
+function slideFrom(tops: ReadonlyMap<Element, number>, list: HTMLElement | null) {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  for (const row of rowsOf(list)) {
+    const from = (tops.get(row) ?? row.offsetTop) - row.offsetTop;
+    if (from)
+      row.animate?.([{ transform: `translateY(${from}px)` }, { transform: 'none' }], {
+        duration: 240,
+        easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      });
+  }
 }
 
 export function InboxPage() {
   const t = useTranslations('Inbox');
   const tp = useTranslations('Projects');
   const ts = useTranslations('Sessions');
-  const tw = useTranslations('Workbench');
   const tpr = useTranslations('Presence');
-  const { repository, transport, workspaces } = useServices();
+  const { repository, workspaces } = useServices();
   const navigate = useNavigate();
   const returnTo = workHref(
     useRouterState({
@@ -93,7 +71,6 @@ export function InboxPage() {
     }),
   );
   const ago = useSessionAge();
-  const id = useId();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [projectsFailed, setProjectsFailed] = useState(false);
   const needs = useNeedsYou();
@@ -101,81 +78,66 @@ export function InboxPage() {
     seen: undefined as unknown,
     reads: new Map<string, number>(),
   }));
-  const [runs, setRuns] = useState<RunSummary[]>([]);
-  // The selection lives in the address (`item`); this copy answers a click at once.
-  const [selectedKey, setSelectedKey] = useState<string | null>(addressed ?? null);
-  // The selected item as last listed, so its notice can still name it once it is gone.
-  const [lastSeen, setLastSeen] = useState<InboxEntry | null>(null);
-  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
-  // What this page wrote to the address and the router has not shown yet: not new selections.
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, Outcome>>(() => new Map());
+  const [unfolded, setUnfolded] = useState<string | null>(addressed ?? null);
+  const [focusTarget, setFocusTarget] = useState<string | null>(addressed ?? null);
+  // What this page wrote to the address and the router has not shown yet.
   const written = useRef<(string | undefined)[]>([]);
-  const listGeneration = useRef(0);
-  const live = useRef(true);
+  const heldUntil = useRef(0);
   const main = useRef<HTMLElement>(null);
-  const detail = useRef<HTMLElement>(null);
-
-  const loadAll = useCallback(() => {
-    const generation = ++listGeneration.current;
-    const current = () => live.current && listGeneration.current === generation;
-    repository.listProjects().then(
-      (list) => {
-        if (!current()) return;
-        setProjects(list.filter((project) => !project.archivedAt));
-        setProjectsFailed(false);
-      },
-      () => {
-        if (current()) setProjectsFailed(true);
-      },
-    );
-    transport.listRuns().then(
-      (list) => {
-        if (current()) setRuns(list);
-      },
-      () => {},
-    );
-  }, [repository, transport]);
 
   useEffect(() => {
-    live.current = true;
-    loadAll();
-    window.addEventListener('focus', loadAll);
-    return () => {
-      live.current = false;
-      window.removeEventListener('focus', loadAll);
+    let live = true;
+    let generation = 0;
+    const load = () => {
+      const mine = ++generation;
+      repository.listProjects().then(
+        (list) => {
+          if (!live || mine !== generation) return;
+          setProjects(list.filter((project) => !project.archivedAt));
+          setProjectsFailed(false);
+        },
+        () => {
+          if (live && mine === generation) setProjectsFailed(true);
+        },
+      );
     };
-  }, [loadAll]);
+    load();
+    window.addEventListener('focus', load);
+    return () => {
+      live = false;
+      window.removeEventListener('focus', load);
+    };
+  }, [repository]);
 
-  const listed = useMemo(
-    () => projectEntries(needs.value ?? [], projects ?? []),
-    [needs.value, projects],
-  );
-  // An answered item stays hidden through the read that may have left before the answer.
+  const listed = useMemo(() => inboxEntries(needs.value ?? []), [needs.value]);
+  // An answered item stays folded through the read that may have left before the answer.
   if (answered.reads.size && answered.seen !== needs.value) {
     const reads = new Map<string, number>();
     for (const [key, count] of answered.reads)
       if (count < 1 && listed.some((entry) => entry.key === key)) reads.set(key, count + 1);
     setAnswered({ seen: needs.value, reads });
   }
-  const entries = listed.filter((entry) => !answered.reads.has(entry.key));
-  // A row names its project only when the list holds more than one.
-  const manyProjects = new Set(entries.map((entry) => entry.projectId)).size > 1;
-  const groups = inboxGroups(entries);
-  const ordered = groups.flatMap((group) => group.entries);
+  const entries = useMemo(
+    () => listed.filter((entry) => !answered.reads.has(entry.key)),
+    [listed, answered.reads],
+  );
+  const [column, setColumn] = useState(() => ({ entries, places: settlePlaces([], entries) }));
+  if (column.entries !== entries)
+    setColumn({ entries, places: settlePlaces(column.places, entries) });
+  const { places } = column;
+  const open = openPlaces(places, unfolded);
   const failed = needs.state === 'failed' || projectsFailed;
   const settled =
     (projects !== null || projectsFailed) &&
     (!workspaces || needs.state !== 'loading' || needs.value !== undefined);
-  // The detail follows the chosen key only; a refresh never turns it into another run.
-  const current = selectedKey ? entries.find((entry) => entry.key === selectedKey) : undefined;
-  if (current && lastSeen !== current) setLastSeen(current);
-  const seen = lastSeen?.key === selectedKey ? lastSeen : null;
-  // Whether a key missing from the list is really gone, not just unread.
-  const conclusive = settled && !failed;
+  const missing =
+    settled && !failed && addressed && !entries.some((entry) => entry.key === addressed);
 
-  /** Selection changes replace the address; arriving from elsewhere keeps its own entry. */
   const writeAddress = useCallback(
     (item: string | undefined) => {
-      if (item === addressed) return;
+      const last = written.current.length ? written.current.at(-1) : addressed;
+      if (item === last) return;
       written.current.push(item);
       void navigate({
         to: '/inbox',
@@ -185,7 +147,7 @@ export function InboxPage() {
     },
     [navigate, returnTo, addressed],
   );
-  // Back, forward or a link to another item moves the selection; the page's own writes do not.
+  // Back, forward or a link to another item moves the person there; the page's own writes do not.
   useEffect(() => {
     const own = written.current.indexOf(addressed);
     if (own >= 0) {
@@ -193,149 +155,102 @@ export function InboxPage() {
       return;
     }
     written.current = [];
-    setSelectedKey(addressed ?? null);
+    if (!addressed) return;
+    setUnfolded(addressed);
+    setFocusTarget(addressed);
   }, [addressed]);
-  // An unknown or handled key leaves the address quietly; the detail says it was handled.
   useEffect(() => {
-    if (conclusive && selectedKey && !current && addressed === selectedKey) writeAddress(undefined);
-  }, [conclusive, selectedKey, current, addressed, writeAddress]);
+    if (missing) writeAddress(undefined);
+  }, [missing, writeAddress]);
 
-  useEffect(() => {
+  const itemElement = (key: string) =>
+    [...(main.current?.querySelectorAll<HTMLElement>('[data-inbox-item]') ?? [])].find(
+      (element) => element.dataset.inboxItem === key,
+    );
+  useLayoutEffect(() => {
     if (!focusTarget) return;
+    const target =
+      focusTarget === HEADING
+        ? main.current?.querySelector<HTMLElement>('h1')
+        : itemElement(focusTarget);
+    if (!target) return;
     setFocusTarget(null);
-    if (focusTarget.kind === 'detail') {
-      detail.current?.focus();
-      return;
-    }
-    if (focusTarget.kind === 'row') {
-      const row = [...(main.current?.querySelectorAll<HTMLElement>('[data-inbox-row]') ?? [])].find(
-        (element) => element.dataset.inboxRow === focusTarget.key,
-      );
-      const button = row?.querySelector<HTMLElement>('button');
-      if (button) {
-        button.focus();
-        return;
-      }
-    }
-    const heading = main.current?.querySelector<HTMLElement>('h1');
-    if (heading) {
-      heading.tabIndex = -1;
-      heading.focus();
-    }
-  }, [focusTarget]);
+    target.tabIndex = -1;
+    target.focus();
+  });
+  const list = useRef<HTMLUListElement>(null);
+  const tops = useRef(new Map<Element, number>());
+  // A press aimed at what stood here before the column moved is not an answer to what came.
+  const moved = JSON.stringify([
+    places.filter((place) => place.gone).map((place) => place.key),
+    [...open].slice(OPEN_AT_ONCE),
+  ]);
+  const before = useRef(moved);
+  useLayoutEffect(() => {
+    if (before.current === moved) return;
+    before.current = moved;
+    heldUntil.current = performance.now() + SETTLE_MS;
+    slideFrom(tops.current, list.current);
+    tops.current = new Map();
+  }, [moved]);
 
-  const projectLabel = (projectId: string) =>
-    projectName(
-      projects?.find((project) => project.projectId === projectId),
-      tp('defaultName'),
-    );
-  const runNumber = (runId: string | null) => {
-    const run = runId ? runs.find((item) => item.runId === runId) : undefined;
-    return run ? runIdentity(run, runs, []).number : null;
+  const projectLabel = ({ item }: InboxPlace) => {
+    const project = projects?.find(({ projectId }) => projectId === item.projectId);
+    return project ? projectName(project, tp('defaultName')) : null;
   };
-  const joined = (...parts: (string | null)[]) => parts.filter(Boolean).join(' · ');
-  /**
-   * What the item is, never its body: the row's line, and the only place the item is named. A
-   * decision's line is the kinds of response it waits for and the run, and a paused run's
-   * says it is paused. Writes with an unknown outcome say how many when the server's count can be
-   * read, else their kind.
-   */
-  const kindLine = ({ item }: InboxEntry): string | null => {
-    const number = runNumber(item.runId);
-    const run = number ? tw('runNumber', { number }) : null;
+  const kindLine = ({ item }: InboxPlace) => {
+    if (item.detail === 'paused') return tpr('state.paused');
     if (item.kind === 'decision')
-      return (
-        joined(
-          item.detail === 'paused'
-            ? tpr('state.paused')
-            : (item.waits ?? []).map((wait) => t(`wait.${wait}`)).join(', '),
-          run,
-        ) || null
-      );
+      return (item.waits ?? []).map((wait) => t(`wait.${wait}`)).join(', ') || null;
     const count = item.detail && /^\d+$/.test(item.detail) ? Number(item.detail) : Number.NaN;
-    const kind =
-      item.kind === 'uncertain_write' && Number.isSafeInteger(count) && count > 0
-        ? t('summary.uncertain_write', { count })
-        : t(`kind.${item.kind}`);
-    return joined(kind, run) || null;
+    return item.kind === 'uncertain_write' && Number.isSafeInteger(count) && count > 0
+      ? t('summary.uncertain_write', { count })
+      : t(`kind.${item.kind}`);
   };
 
-  const choose = (entry: InboxEntry) => {
-    setSelectedKey(entry.key);
-    writeAddress(entry.key);
-    setFocusTarget({ kind: 'detail' });
+  const unfold = (key: string) => {
+    setUnfolded(key);
+    setFocusTarget(key);
+    writeAddress(key);
   };
-  // Closing is not an answer: nothing is sent, and focus returns to the row.
-  const close = () => {
-    const key = selectedKey;
-    setSelectedKey(null);
-    writeAddress(undefined);
-    setFocusTarget(
-      key && entries.some((entry) => entry.key === key)
-        ? { kind: 'row', key }
-        : { kind: 'heading' },
-    );
-  };
-  const handled = (entry: InboxEntry) => {
-    const at = ordered.findIndex((item) => item.key === entry.key);
-    const next = at >= 0 ? ordered[at + 1] : undefined;
+  const handled = (key: string, outcome: Outcome) => {
+    const at = places.findIndex((place) => place.key === key);
+    const waiting = (place: InboxPlace) => !place.gone && place.key !== key;
+    const next = places.slice(at + 1).find(waiting) ?? places.find(waiting);
+    const focused = document.activeElement;
+    tops.current = new Map(rowsOf(list.current).map((row) => [row, row.offsetTop]));
+    setOutcomes((previous) => new Map(previous).set(key, outcome));
     setAnswered((previous) => ({
       seen: needs.value,
-      reads: new Map(previous.reads).set(entry.key, 0),
+      reads: new Map(previous.reads).set(key, 0),
     }));
     readWorkspaceAgain();
-    setFocusTarget(next ? { kind: 'row', key: next.key } : { kind: 'heading' });
-  };
-  const onDetailKey = (event: KeyboardEvent<HTMLElement>) => {
-    // Popups portal outside the detail and keep their own Escape.
-    if (
-      event.key !== 'Escape' ||
-      event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      !event.currentTarget.contains(event.target as Node)
-    )
-      return;
-    event.preventDefault();
-    close();
+    if (!focused || focused === document.body || itemElement(key)?.contains(focused))
+      setFocusTarget(next?.key ?? HEADING);
   };
 
-  // The chosen item, or, once it is gone, the notice that it was handled.
-  const shown = current ?? seen;
-  const open = Boolean(selectedKey && (current || seen || conclusive));
-  const destination = current ? inboxDestination(current.item) : null;
-  // A decision is answered here; every other kind is a link to its own screen.
-  const respondsHere = current?.item.kind === 'decision' && current.item.runId !== null;
-  // Once handled, the item's run stays one step away, as its record (nothing waits there now).
-  const handledRun: InboxDestination | null =
-    !current && shown?.item.runId
-      ? {
-          to: '/sessions/$sessionId',
-          params: { sessionId: shown.item.sessionId },
-          search: { panel: 'run', view: 'run', run: shown.item.runId },
-        }
-      : null;
-  // The chosen row's line, for the narrow layout where the row is not on screen.
-  const narrowKind = current ? kindLine(current) : null;
-  const narrowProject = current && manyProjects ? projectLabel(current.projectId) : null;
-  const narrowLine = joined(narrowKind, narrowProject) || null;
+  const formOf = (place: InboxPlace) => {
+    if (place.gone) return 'done';
+    return place.item.kind === 'decision' && !open.has(place.key) ? 'row' : 'open';
+  };
 
   return (
     <main ref={main} className="flex min-h-0 flex-1 flex-col">
       <Page
         title={t('title')}
+        width="narrow"
         {...(returnTo
           ? {
               toolbar: (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    onClick={() => void navigate({ href: returnTo })}
-                  >
-                    <ArrowLeft aria-hidden />
-                    {t('back')}
-                  </Button>
-                </div>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="justify-self-start"
+                  onClick={() => void navigate({ href: returnTo })}
+                >
+                  <ArrowLeft aria-hidden />
+                  {t('back')}
+                </Button>
               ),
             }
           : {})}
@@ -345,285 +260,84 @@ export function InboxPage() {
             {ts('reviewLoadFailed')}
           </p>
         ) : null}
-        {/* One screen: the list and, beside it or (when narrow) in its place, the chosen item. */}
-        <div
-          className={cn(
-            'grid items-start gap-6',
-            (open || entries.length > 0) && 'lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]',
-          )}
-        >
-          <div className={cn('grid min-w-0 content-start gap-6', current && 'max-lg:hidden')}>
-            {groups.map((group) => (
-              <section key={group.id} className="grid gap-2">
-                <SectionLabel count={group.entries.length}>
-                  <span id={`${id}-${group.id}`}>{t(`groups.${group.id}`)}</span>
-                </SectionLabel>
-                <CardGroup orientation="inline" role="list" aria-labelledby={`${id}-${group.id}`}>
-                  {group.entries.map((entry) => {
-                    const line = kindLine(entry);
-                    const project = manyProjects ? projectLabel(entry.projectId) : null;
-                    const { since } = entry.item;
-                    const age = since ? ago(since) : null;
-                    return (
-                      <Card
-                        key={entry.key}
-                        role="listitem"
-                        data-inbox-row={entry.key}
-                        // The kit card's selected fill is the sidebar's active row fill, the one
-                        // chosen-row treatment of Library and the settings lists.
-                        selected={selectedKey === entry.key}
-                        label={joined(entry.item.sessionTitle, line, project, age)}
-                        onClick={() => choose(entry)}
-                      >
-                        <CardHeader className="[overflow-wrap:anywhere]">
-                          {/* Titles wrap here, so the kit's one-line clip would only cut glyphs. */}
-                          <CardTitle className="[&>span]:overflow-visible">
-                            {entry.item.sessionTitle}
-                          </CardTitle>
-                          {line ? <CardDescription>{line}</CardDescription> : null}
-                        </CardHeader>
-                        {project || age ? (
-                          <CardFooter className="max-w-1/3 min-w-0 gap-x-2 gap-y-0 text-caption text-muted-foreground max-sm:flex-col max-sm:items-end sm:max-w-1/2">
-                            {project ? (
-                              <span className="max-w-full truncate">{project}</span>
-                            ) : null}
-                            {age ? (
-                              <time dateTime={since} className="shrink-0 tabular-nums">
-                                {age}
-                              </time>
-                            ) : null}
-                          </CardFooter>
-                        ) : null}
-                      </Card>
-                    );
-                  })}
-                </CardGroup>
-              </section>
-            ))}
-            {settled && entries.length === 0 && !failed ? <EmptyState title={t('empty')} /> : null}
-            {!settled && !failed && entries.length === 0 ? (
-              // Until the first read settles the list says so instead of standing empty.
-              <p role="status" className="m-0 text-body text-muted-foreground">
-                {t('loading')}
-              </p>
-            ) : null}
-          </div>
-          {open ? (
-            <section
-              ref={detail}
-              data-testid="inbox-detail"
-              tabIndex={-1}
-              aria-labelledby={`${id}-detail`}
-              onKeyDown={onDetailKey}
-              className="grid min-w-0 content-start gap-4 outline-none max-lg:order-first lg:sticky lg:top-6"
-            >
-              {/* Narrow: the item stands in the list's place, so the way out leads back to it. */}
-              {current ? (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  className="justify-self-start lg:hidden"
-                  onClick={close}
+        {settled && entries.length === 0 && !failed ? <EmptyState title={t('empty')} /> : null}
+        {!settled && !failed && entries.length === 0 ? (
+          <p role="status" className="m-0 text-body text-muted-foreground">
+            {t('loading')}
+          </p>
+        ) : null}
+        {places.length ? (
+          <ul
+            ref={list}
+            aria-label={t('title')}
+            className="m-0 flex min-w-0 list-none flex-col p-0"
+            onClickCapture={(event) => {
+              if (event.detail === 0 || performance.now() >= heldUntil.current) return;
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onKeyDownCapture={(event) => {
+              if (
+                event.repeat &&
+                (event.key === 'Enter' || event.key === ' ') &&
+                event.target instanceof HTMLButtonElement
+              )
+                event.preventDefault();
+            }}
+          >
+            {places.map((place, index) => {
+              const form = formOf(place);
+              const previous = places[index - 1];
+              const { key, item } = place;
+              const shown = {
+                line: kindLine(place),
+                project: projectLabel(place),
+                waited: item.since ? ago(item.since) : null,
+              };
+              return (
+                <li
+                  key={key}
+                  className={cn(
+                    'min-w-0',
+                    previous && (form === 'open' || formOf(previous) === 'open') && 'mt-10',
+                    previous && form === 'done' && formOf(previous) === 'done' && 'mt-2',
+                  )}
                 >
-                  <ArrowLeft aria-hidden />
-                  {t('backToList')}
-                </Button>
-              ) : null}
-              <header className="flex items-start justify-between gap-3">
-                {shown ? (
-                  // The item's name heads it; its kind, run and project are on its row. Narrow,
-                  // the item stands in the list's place, so only there it carries the row's line.
-                  <div className="grid min-w-0 gap-1">
-                    <h2
-                      id={`${id}-detail`}
-                      className="m-0 min-w-0 text-title text-foreground [overflow-wrap:anywhere]"
-                      style={{ fontVariationSettings: fontWeights.semibold }}
+                  {form === 'open' ? (
+                    <WaitingItem
+                      place={place}
+                      {...shown}
+                      onFocus={() => writeAddress(key)}
+                      onHandled={(outcome) => handled(key, outcome)}
+                    />
+                  ) : form === 'row' ? (
+                    <WaitingRow place={place} {...shown} onOpen={() => unfold(key)} />
+                  ) : (
+                    <Link
+                      to="/sessions/$sessionId"
+                      params={{ sessionId: item.sessionId }}
+                      search={item.runId ? { panel: 'run', view: 'run', run: item.runId } : {}}
+                      data-inbox-done={key}
+                      className={cn(
+                        'flex w-fit max-w-full min-w-0 items-center gap-2 rounded-lg text-caption text-muted-foreground hover:text-foreground',
+                        focusRing,
+                      )}
                     >
-                      {shown.item.sessionTitle}
-                    </h2>
-                    {narrowLine ? (
-                      <p className="m-0 text-caption text-muted-foreground lg:hidden">
-                        {narrowLine}
-                      </p>
-                    ) : null}
-                  </div>
-                ) : (
-                  // An item known only by its address: the notice is all there is to say.
-                  <p
-                    id={`${id}-detail`}
-                    role="status"
-                    className="m-0 min-h-7 content-center text-body text-muted-foreground"
-                  >
-                    {t('handled')}
-                  </p>
-                )}
-                <div className="flex shrink-0 items-center gap-1">
-                  {destination && respondsHere ? (
-                    <Button variant="tertiary" size="compact" render={destinationLink(destination)}>
-                      {t(`open.${destinationKind(destination)}`)}
-                    </Button>
-                  ) : handledRun ? (
-                    <Button variant="tertiary" size="compact" render={destinationLink(handledRun)}>
-                      {t('open.run')}
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="ghost"
-                    size="icon-compact"
-                    className={current ? 'max-lg:hidden' : undefined}
-                    aria-label={t('close')}
-                    onClick={close}
-                  >
-                    <X aria-hidden />
-                  </Button>
-                </div>
-              </header>
-              {!current ? (
-                shown ? (
-                  <p role="status" className="m-0 text-body text-muted-foreground">
-                    {t('handled')}
-                  </p>
-                ) : null
-              ) : respondsHere && current.item.runId ? (
-                <DecisionResponse
-                  key={current.key}
-                  runId={current.item.runId}
-                  sessionId={current.item.sessionId}
-                  onHandled={() => handled(current)}
-                />
-              ) : destination ? (
-                // Every other kind: its row says what it is; the detail is the way to it.
-                <Button className="justify-self-start" render={destinationLink(destination)}>
-                  {t(`open.${destinationKind(destination)}`)}
-                </Button>
-              ) : null}
-            </section>
-          ) : null}
-          {/* Until an item is chosen the detail column stands empty (inbox.md). */}
-        </div>
+                      <AgentStatusIcon status="done" size={14} />
+                      <span className="truncate">
+                        {[shown.project, item.sessionTitle].filter(Boolean).join(' / ')}
+                      </span>
+                      <span className="shrink-0">
+                        {t(`outcome.${outcomes.get(key) ?? 'gone'}`)}
+                      </span>
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </Page>
     </main>
-  );
-}
-
-function destinationLink(destination: InboxDestination) {
-  return destination.to === '/sessions/$sessionId' ? (
-    <Link to="/sessions/$sessionId" params={destination.params} search={destination.search} />
-  ) : (
-    <Link to="/sessions/$sessionId/review" params={destination.params} />
-  );
-}
-
-function destinationKind(destination: InboxDestination) {
-  if (destination.to === '/sessions/$sessionId/review') return 'review';
-  return destination.search.panel ?? 'session';
-}
-
-/**
- * The selected decision's run, opened for it alone: the same response area as the Run page.
- * The item counts as handled only after a command sent here has a success receipt and nothing
- * else waits on the run.
- */
-function DecisionResponse({
-  runId,
-  sessionId,
-  onHandled,
-}: {
-  runId: string;
-  sessionId: string;
-  onHandled: () => void;
-}) {
-  const t = useTranslations('Inbox');
-  const tr = useTranslations('RunCommands');
-  const navigate = useNavigate();
-  const { runFor, retainRun } = useServices();
-  const session = runFor(runId);
-  useEffect(() => {
-    const release = retainRun(runId);
-    void session.getState().open(runId);
-    return release;
-  }, [session, runId, retainRun]);
-  const ready = useStore(session, (s) => s.runId === runId && s.projection !== null);
-  const missing = useStore(session, (s) => s.missingRunId === runId);
-  const error = useStore(session, (s) => s.streamError ?? s.snapshotError);
-  const events = useStore(session, (s) => s.events);
-  const projection = useStore(session, (s) => s.projection);
-  const receipts = useStore(session, (s) => s.receipts);
-  const paused = useStore(session, (s) => s.runId === runId && s.projection?.status === 'paused');
-  const busy = useStore(session, (s) => s.pendingCommandIds.length > 0);
-  const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
-    const track = (state: RunSessionState) =>
-      setSent((previous) => {
-        const fresh = state.pendingCommandIds.filter((commandId) => !previous.has(commandId));
-        return fresh.length ? new Set([...previous, ...fresh]) : previous;
-      });
-    track(session.getState());
-    return session.subscribe(track);
-  }, [session]);
-  const pending = ready ? pendingInteractions(events, projection).length : null;
-  const answered = Object.entries(receipts).some(
-    ([commandId, receipt]) =>
-      sent.has(commandId) && receipt.status === 'applied' && receipt.error === undefined,
-  );
-  const reported = useRef(false);
-  useEffect(() => {
-    if (reported.current || !answered || pending !== 0) return;
-    reported.current = true;
-    onHandled();
-  }, [answered, pending, onHandled]);
-
-  if (!ready)
-    return (
-      <div className="grid justify-items-start gap-2">
-        <p role={error ? 'alert' : 'status'} className="text-body text-muted-foreground">
-          {error ? t('runFailed') : missing ? t('runMissing') : t('runLoading')}
-        </p>
-        {error ? (
-          <Button
-            variant="tertiary"
-            size="compact"
-            onClick={() => void session.getState().open(runId)}
-          >
-            {t('retry')}
-          </Button>
-        ) : null}
-      </div>
-    );
-  return (
-    <div className="grid gap-3">
-      <AnswerDraftTarget.Provider value={sessionId}>
-        <RunResponseArea
-          session={session}
-          receipts
-          onOpenArtifact={(artifact) =>
-            void navigate({
-              to: '/sessions/$sessionId',
-              params: { sessionId },
-              search: { panel: 'run', view: 'run', run: runId, artifact },
-            })
-          }
-        />
-      </AnswerDraftTarget.Provider>
-      {paused ? (
-        <Button
-          className="justify-self-start"
-          disabled={busy}
-          onClick={() =>
-            void session
-              .getState()
-              .sendCommand({ type: 'resume', payload: { scope: 'run' } })
-              .catch(() => undefined)
-          }
-        >
-          <Play aria-hidden />
-          {tr('resume')}
-        </Button>
-      ) : pending === 0 && !answered ? (
-        <p role="status" className="text-body text-muted-foreground">
-          {t('nothingWaiting')}
-        </p>
-      ) : null}
-    </div>
   );
 }

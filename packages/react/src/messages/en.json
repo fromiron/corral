@@ -872,9 +872,6 @@
   "Inbox": {
     "title": "Needs you",
     "back": "Back",
-    "groups": {
-      "response": "Waiting for you"
-    },
     "kind": {
       "uncertain_write": "File writes with unknown outcome",
       "uncertain_terminal": "Terminal exit needs checking"
@@ -885,27 +882,28 @@
       "secret": "Secret value",
       "continue": "Continue or stop"
     },
-    "open": {
-      "run": "Open run",
-      "review": "Open changes",
-      "session": "Open conversation",
-      "terminal": "Open terminal"
-    },
     "summary": {
       "uncertain_write": "{count, plural, one {# file write with an unknown outcome} other {# file writes with unknown outcomes}}"
     },
-    "close": "Close",
-    "backToList": "Back to list",
-    "handled": "This item was handled.",
     "empty": "All quiet in the Corral",
     "loading": "Loading…",
-    "loadFailed": "Couldn't load {project}.",
     "retry": "Try again",
-    "projectsFailed": "Couldn't load projects.",
-    "runLoading": "Opening the run…",
     "runFailed": "Couldn't open this run.",
     "runMissing": "This run is no longer available.",
-    "nothingWaiting": "Nothing waits on this run now."
+    "nothingWaiting": "Nothing waits on this run now.",
+    "open": {
+      "uncertain_write": "Check changes",
+      "uncertain_terminal": "Check terminal"
+    },
+    "outcome": {
+      "approved": "Allowed",
+      "denied": "Declined",
+      "answered": "Answered",
+      "resumed": "Resumed",
+      "gone": "Handled"
+    },
+    "more": "Show more",
+    "less": "Show less"
   },
   "Usage": {
     "heading": "Usage",

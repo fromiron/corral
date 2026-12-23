@@ -5,7 +5,6 @@ import {
   emptyProjection,
   type ProjectSummary,
   type RunProjection,
-  type RunSummary,
   type RuntimeTransport,
 } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
@@ -17,9 +16,10 @@ import en from '../../../../../packages/react/src/messages/en.json' with { type:
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { inboxEntries } from '../../workbench/inbox.ts';
 import { notificationDestination } from '../../workbench/notifications.ts';
+import { SETTLE_MS } from '../../workbench/session/settle.ts';
 import { InboxPage, validateInboxSearch } from './InboxPage.tsx';
 
-// docs/specs/features/inbox.md: the global Needs you list and its one selected detail.
+// docs/specs/features/inbox.md: the global Needs you column, answered in place.
 
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
@@ -114,16 +114,6 @@ const decisionB = item('decision', 's_b', 'Ship it', { runId: 'run_b' });
 const terminalC = item('uncertain_terminal', 's_c', 'Write docs', { terminalId: 'pty_c' });
 const writesD = item('uncertain_write', 's_d', 'Tidy tests', { detail: '3' });
 
-const runSummary = (runId: string, sessionId: string, startedAt: string): RunSummary => ({
-  runId,
-  sessionId,
-  projectId: 'alpha',
-  requestId: runId,
-  round: 1,
-  status: 'awaiting_user',
-  startedAt,
-});
-
 const waiting = (runId: string): RunProjection => ({
   ...emptyProjection(runId),
   status: 'awaiting_user',
@@ -191,12 +181,16 @@ const flush = () =>
 async function mount({
   projects = [ALPHA],
   inbox,
-  runs = [],
+  requests = {},
+  words = {},
   messages = en,
 }: {
   projects?: ProjectSummary[];
   inbox: (projectId: string) => Promise<NeedsYouItem[]>;
-  runs?: RunSummary[];
+  /** What the person asked, by run. */
+  requests?: Record<string, string>;
+  /** What a finished model call said, by its body. */
+  words?: Record<string, string>;
   messages?: typeof en;
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -214,8 +208,13 @@ async function mount({
     ).flat(),
   );
   const services = {
-    repository: { listProjects: vi.fn(async () => projects) },
-    transport: { listRuns: vi.fn(async () => runs) },
+    repository: {
+      listProjects: vi.fn(async () => projects),
+      getSession: vi.fn(async () => ({
+        entries: Object.entries(requests).map(([runId, text]) => ({ runId, intent: 'next', text })),
+      })),
+    },
+    transport: { getArtifactText: vi.fn(async (_run: string, ref: string) => words[ref] ?? null) },
     workspaces: { inbox: perProject, allInbox },
     runFor: vi.fn((runId: string) => {
       let run = stores.get(runId);
@@ -246,10 +245,18 @@ async function mount({
   );
   await flush();
   const rowButton = (title: string) =>
-    [...container.querySelectorAll<HTMLButtonElement>('[role="listitem"] button')].find((button) =>
-      button.getAttribute('aria-label')?.startsWith(title),
-    );
-  const detail = () => container.querySelector<HTMLElement>('[data-testid="inbox-detail"]');
+    [...container.querySelectorAll<HTMLElement>('[data-inbox-row]')]
+      .map((row) => row.querySelector('button'))
+      .find((button) => button?.getAttribute('aria-label')?.includes(` · ${title} · `));
+  const openItems = () => [...container.querySelectorAll<HTMLElement>('[data-inbox-item]')];
+  const titleOf = (item: HTMLElement) => item.querySelector('h2')?.lastChild?.textContent;
+  const openItem = (title = 'Fix login') =>
+    openItems().find((item) => titleOf(item) === title) ?? null;
+  const doneLines = () =>
+    [...container.querySelectorAll<HTMLElement>('[data-inbox-done]')].map((line) => [
+      ...[...line.querySelectorAll('span')].map((part) => part.textContent).filter(Boolean),
+      line.getAttribute('href'),
+    ]);
   const click = async (element: HTMLElement | null | undefined) => {
     expect(element).toBeTruthy();
     await act(async () => element?.click());
@@ -263,8 +270,63 @@ async function mount({
     await act(async () => window.dispatchEvent(new Event('focus')));
     await flush();
   };
-  return { container, services, stores, releases, rowButton, detail, click, buttonIn, refocus };
+  return {
+    container,
+    services,
+    stores,
+    releases,
+    rowButton,
+    openItems,
+    openItem,
+    titleOf,
+    doneLines,
+    click,
+    buttonIn,
+    refocus,
+  };
 }
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+/** The waiting run after model calls whose bodies are the given ones. */
+const withCalls = (runId: string, refs: string[]): RunProjection => ({
+  ...waiting(runId),
+  modelCalls: Object.fromEntries(
+    refs.map((responseRef) => [responseRef, { modelCallId: responseRef, responseRef }]),
+  ) as unknown as RunProjection['modelCalls'],
+});
+/** The run takes the approval and its receipt comes. */
+const finish = async (run: RunFixture | undefined, runId: string) => {
+  await act(async () => {
+    run?.store.setState({ projection: answered(runId) });
+    run?.sent[0]?.resolve(applied(runId));
+  });
+  await flush();
+};
+/** Past the moment after a move in which a press is not taken. */
+const settledColumn = () =>
+  act(async () => new Promise((done) => setTimeout(done, SETTLE_MS + 20)));
+
+/** The run closes the given approval as decided. */
+const decided = (store: RunSessionStore, approvalId: string, status: 'approved' | 'rejected') => {
+  const projection = store.getState().projection as RunProjection;
+  const approvals = {
+    ...projection.approvals,
+    [approvalId]: { ...projection.approvals[approvalId], status },
+  } as RunProjection['approvals'];
+  const waits = Object.values(approvals).some((approval) => approval.status === 'pending');
+  store.setState({
+    projection: { ...projection, approvals, status: waits ? 'awaiting_user' : 'running' },
+  });
+};
+/** Clicks a control the way a keyboard does: focus on it first. */
+const press = async (button: HTMLElement | null | undefined) => {
+  expect(button).toBeTruthy();
+  await act(async () => {
+    button?.focus();
+    button?.click();
+  });
+  await flush();
+};
 
 it('keeps only an in-app return address', () => {
   expect(validateInboxSearch({ returnTo: '/sessions/session_a?panel=run#result' })).toEqual({
@@ -291,522 +353,384 @@ it('names the screen from its own messages and offers the way back it was given'
   expect(navigate).toHaveBeenCalledWith({ href: '/sessions/s_a?panel=files' });
 });
 
-it('shows each group as a titled list of project, session and run number, never a request body', async () => {
-  const { container, services } = await mount({
-    projects: [ALPHA, BETA],
-    runs: [
-      runSummary('run_old', 's_a', '2026-11-10T00:00:00Z'),
-      runSummary('run_a', 's_a', '2026-11-10T01:00:00Z'),
-    ],
-    inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [terminalC]),
+it('shows what a decision needs without a press: the request, the agent’s reason and the answers', async () => {
+  const waited = { ...decisionA, waits: ['approval'], since: minutesAgo(5) } satisfies NeedsYouItem;
+  const { stores, services, openItem, buttonIn } = await mount({
+    inbox: async () => [waited],
+    requests: { run_a: 'Find out why login fails.\nThen fix it.' },
+    words: { said_first: 'Reading the code.', said_last: 'I will run the tests **first**.' },
   });
-  const lists = [...container.querySelectorAll<HTMLElement>('[role="list"]')];
-  const name = (list: HTMLElement) =>
-    document.getElementById(list.getAttribute('aria-labelledby') ?? '')?.textContent;
-  // The first group is named by the state it holds.
-  expect(lists.map(name)).toEqual(['Waiting for you']);
-  expect(lists[0]?.textContent).toContain('Fix login');
-  // The group already says a response is waiting: a decision's row names only its run.
-  const decision = lists[0]?.querySelector('[role="listitem"]');
-  expect(decision?.querySelector('[data-slot="card-description"]')?.textContent).toBe('Run #2');
-  expect(decision?.querySelector('button')?.getAttribute('aria-label')).toBe(
-    'Fix login · Run #2 · Alpha',
+  const run = stores.get('run_a') as RunFixture;
+  await act(async () =>
+    run.store.setState({ projection: withCalls('run_a', ['said_first', 'said_last', 'silent']) }),
   );
-  expect(lists[0]?.textContent).not.toContain('Response needed');
-  expect(lists[0]?.textContent).toContain('Alpha');
-  // The one group holds every item; a terminal's row names its kind.
-  const terminal = lists[0]?.querySelectorAll('[role="listitem"]')[1];
-  expect(terminal?.textContent).toContain('Write docs');
-  expect(terminal?.querySelector('[data-slot="card-description"]')?.textContent).toBe(
-    'Terminal exit needs checking',
+  await flush();
+  const shown = openItem();
+  expect(shown?.querySelector('h2 a')?.getAttribute('href')).toBe(
+    '/sessions/s_a?panel=run&view=run&run=run_a&respond=true',
   );
-  expect(terminal?.textContent).toContain('Beta');
-  // Rows open no run stores or subscriptions.
-  expect(services.runFor).not.toHaveBeenCalled();
-  expect(services.retainRun).not.toHaveBeenCalled();
+  expect(shown?.textContent).toContain('Find out why login fails.');
+  expect(shown?.textContent).not.toContain('Then fix it.');
+  // The last call said nothing, so the one before it is what the agent last said.
+  expect(shown?.querySelector('[data-last-words]')?.textContent).toBe(
+    'I will run the tests first.',
+  );
+  expect(shown?.querySelector('[data-last-words] strong')?.textContent).toBe('first');
+  expect(shown?.querySelector('time')?.textContent).toBe('5 minutes ago');
+  expect(buttonIn(shown, 'Continue with this version')).toBeTruthy();
+  expect([...(shown?.querySelectorAll('h1, h2, h3, h4') ?? [])]).toHaveLength(1);
+  expect(services.retainRun.mock.calls).toEqual([['run_a']]);
 });
 
-it('says what a run waits for and since when, once each, in both languages', async () => {
-  const waiting = {
-    ...decisionA,
-    waits: ['question', 'approval'],
-    since: new Date(Date.now() - 5 * 60_000).toISOString(),
-  } satisfies NeedsYouItem;
-  const options = {
-    runs: [runSummary('run_a', 's_a', '2026-11-10T00:00:00Z')],
-    inbox: async () => [waiting],
-  };
-  const english = await mount(options);
-  const line = (container: HTMLElement) =>
-    container.querySelector('[data-slot="card-description"]')?.textContent;
-  expect(line(english.container)).toBe('Question, Approval · Run #1');
-  expect(english.container.querySelector('time')?.textContent).toBe('5 minutes ago');
-  expect(english.rowButton('Fix login')?.getAttribute('aria-label')).toBe(
-    'Fix login · Question, Approval · Run #1 · 5 minutes ago',
+it('does not say a request its title already says, and answers without the texts it cannot read', async () => {
+  const { services, openItem, buttonIn, container } = await mount({
+    inbox: async () => [decisionA],
+    requests: { run_a: 'Fix login' },
+  });
+  expect(container.textContent?.split('Fix login')).toHaveLength(2);
+  expect(openItem()?.querySelector('[data-last-words]')).toBeNull();
+  services.repository.getSession.mockRejectedValue(new Error('offline'));
+  services.transport.getArtifactText.mockRejectedValue(new Error('offline'));
+  expect(buttonIn(openItem(), 'Continue with this version')).toBeTruthy();
+});
+
+it('folds a long reason until the person asks for all of it', async () => {
+  const { stores, openItem, buttonIn, click } = await mount({
+    inbox: async () => [decisionA],
+    words: { long: 'One line of reasons.\n\n'.repeat(10) },
+  });
+  await act(async () =>
+    stores.get('run_a')?.store.setState({ projection: withCalls('run_a', ['long']) }),
   );
-  const korean = await mount({ ...options, messages: ko });
-  expect(line(korean.container)).toBe('질문, 승인 · 실행 #1');
+  await flush();
+  const more = buttonIn(openItem(), 'Show more');
+  expect(more?.getAttribute('aria-expanded')).toBe('false');
+  await click(more);
+  expect(buttonIn(openItem(), 'Show less')?.getAttribute('aria-expanded')).toBe('true');
 });
 
-it('names a decision whose run number is not known by its session alone, never by its state', async () => {
-  const { container, rowButton, detail, click } = await mount({ inbox: async () => [decisionA] });
-  const row = container.querySelector('[role="listitem"]');
-  expect(row?.querySelector('[data-slot="card-description"]')).toBeNull();
-  // Every item is in one project, so no row names it.
-  expect(rowButton('Fix login')?.getAttribute('aria-label')).toBe('Fix login');
-  expect(row?.textContent).not.toContain('Alpha');
-  await click(rowButton('Fix login'));
-  expect(detail()?.querySelector('header p')).toBeNull();
-  expect(container.textContent).not.toContain('Response needed');
+const five = ['a', 'b', 'c', 'd', 'e'].map((id, index) =>
+  item('decision', `s_${id}`, `Item ${id}`, {
+    runId: `run_${id}`,
+    waits: index === 3 ? ['question', 'approval'] : ['approval'],
+    since: minutesAgo(50 - index),
+  }),
+);
+
+it('opens the three that waited longest and keeps the rest as rows without a run store', async () => {
+  const { services, releases, openItems, titleOf, rowButton, click } = await mount({
+    inbox: async () => [...five].reverse(),
+  });
+  const opened = () => openItems().map(titleOf);
+  expect(opened()).toEqual(['Item a', 'Item b', 'Item c']);
+  expect(rowButton('Item d')?.getAttribute('aria-label')).toBe(
+    'Alpha · Item d · Question, Approval · 47 minutes ago',
+  );
+  expect(services.retainRun.mock.calls.flat().sort()).toEqual(['run_a', 'run_b', 'run_c']);
+  await click(rowButton('Item e'));
+  expect(opened()).toEqual(['Item a', 'Item b', 'Item c', 'Item e']);
+  expect(document.activeElement).toBe(openItems().at(-1));
+  // One row at a time is unfolded beyond the three.
+  await click(rowButton('Item d'));
+  expect(opened()).toEqual(['Item a', 'Item b', 'Item c', 'Item d']);
+  expect(releases).toEqual(['run_e']);
 });
 
-it('names the project on each row only when the list spans more than one', async () => {
+it('names a waiting row’s kinds in Korean too', async () => {
+  const { rowButton } = await mount({ inbox: async () => five, messages: ko });
+  expect(rowButton('Item d')?.getAttribute('aria-label')).toBe(
+    'Alpha · Item d · 질문, 승인 · 47분 전',
+  );
+});
+
+it('always says which project and which conversation, wherever the item stands', async () => {
   const one = await mount({ inbox: async () => [decisionA, terminalC] });
-  expect(one.container.querySelector('[role="list"]')?.textContent).not.toContain('Alpha');
-  expect(one.rowButton('Write docs')?.getAttribute('aria-label')).toBe(
-    'Write docs · Terminal exit needs checking',
-  );
+  expect(one.openItem()?.querySelector('h2')?.textContent).toBe('Alpha / Fix login');
   const two = await mount({
     projects: [ALPHA, BETA],
-    inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [terminalC]),
+    inbox: async (projectId) => (projectId === 'alpha' ? five : [terminalC]),
   });
-  const rows = [...two.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
-  expect(rows.map((row) => row.querySelector('[data-slot="card-footer"]')?.textContent)).toEqual([
-    'Alpha',
-    'Beta',
-  ]);
-  // Narrow, the chosen item stands in the list's place and names its project as its row did.
-  await two.click(two.rowButton('Write docs'));
-  expect(two.detail()?.querySelector('header p.lg\\:hidden')?.textContent).toBe(
-    'Terminal exit needs checking · Beta',
+  expect(two.openItem('Write docs')?.querySelector('h2')?.textContent).toBe('Beta / Write docs');
+  expect(two.rowButton('Item d')?.closest('[data-inbox-row]')?.textContent).toContain(
+    'Alpha / Item d',
   );
 });
 
-it('opens one run store for the selected decision only and releases it when the selection moves', async () => {
-  const { services, releases, rowButton, click } = await mount({
-    inbox: async () => [decisionA, decisionB, terminalC],
-  });
-  await click(rowButton('Fix login'));
-  expect(new Set(services.runFor.mock.calls.map(([runId]) => runId))).toEqual(new Set(['run_a']));
-  expect(services.retainRun.mock.calls).toEqual([['run_a']]);
-  await click(rowButton('Ship it'));
-  expect(releases).toEqual(['run_a']);
-  expect(services.retainRun.mock.calls).toEqual([['run_a'], ['run_b']]);
-  await click(rowButton('Write docs'));
-  expect(releases).toEqual(['run_a', 'run_b']);
-  expect(services.retainRun).toHaveBeenCalledTimes(2);
-});
-
-it('keeps an answered decision until its success receipt, then focuses the next item', async () => {
+it('keeps an answered decision until its success receipt, then folds it and focuses the next item', async () => {
   let listed = [decisionA, decisionB];
-  const { container, stores, rowButton, detail, click, buttonIn } = await mount({
+  const { stores, openItem, doneLines, buttonIn } = await mount({
     inbox: async () => listed,
   });
-  await click(rowButton('Fix login'));
-  const approve = buttonIn(detail(), 'Continue with this version');
-  await click(approve);
+  const approve = buttonIn(openItem(), 'Continue with this version');
+  await press(approve);
   const run = stores.get('run_a');
   expect(run?.sent).toHaveLength(1);
-  expect(rowButton('Fix login')).toBeDefined();
   expect(approve?.disabled).toBe(true);
   // The run moving on is not the receipt: the item still waits for it.
   await act(async () => run?.store.setState({ projection: answered('run_a') }));
   await flush();
-  expect(rowButton('Fix login')).toBeDefined();
+  expect(openItem()).not.toBeNull();
   listed = [decisionB];
   await act(async () => run?.sent[0]?.resolve(applied('run_a')));
   await flush();
-  expect(rowButton('Fix login')).toBeUndefined();
-  expect(document.activeElement).toBe(rowButton('Ship it'));
-  expect(detail()?.textContent).toContain('This item was handled.');
+  expect(openItem()).toBeNull();
+  // Nothing waits there now, so the line opens the run as its record, not its response area.
+  expect(doneLines()).toEqual([
+    ['Alpha / Fix login', 'Allowed', '/sessions/s_a?panel=run&view=run&run=run_a'],
+  ]);
+  // The item itself, never the button that answers it.
+  expect(document.activeElement).toBe(openItem('Ship it'));
 
-  // With nothing after it, focus goes to the list's heading.
-  await click(rowButton('Ship it'));
-  await click(buttonIn(detail(), 'Continue with this version'));
+  await settledColumn();
+  await press(buttonIn(openItem('Ship it'), en.Approvals.rejectAs.user_action));
   const next = stores.get('run_b');
   listed = [];
   await act(async () => {
-    next?.store.setState({ projection: answered('run_b') });
+    decided(next?.store as RunSessionStore, 'approval_run_b', 'rejected');
     next?.sent[0]?.resolve(applied('run_b'));
   });
   await flush();
-  expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(0);
+  expect(doneLines().map(([title, outcome]) => [title, outcome])).toEqual([
+    ['Alpha / Fix login', 'Allowed'],
+    ['Alpha / Ship it', 'Declined'],
+  ]);
   expect(document.activeElement?.tagName).toBe('H1');
   expect(document.activeElement?.textContent).toBe('Needs you');
 });
 
-it('keeps the way to an answered decision’s run once the item has left the list', async () => {
-  let listed = [decisionA];
-  const { stores, rowButton, detail, click, buttonIn } = await mount({
-    inbox: async () => listed,
-  });
-  await click(rowButton('Fix login'));
-  await click(buttonIn(detail(), 'Continue with this version'));
-  const run = stores.get('run_a');
-  listed = [];
-  await act(async () => {
-    run?.store.setState({ projection: answered('run_a') });
-    run?.sent[0]?.resolve(applied('run_a'));
-  });
-  await flush();
-  expect(rowButton('Fix login')).toBeUndefined();
-  expect(detail()?.textContent).toContain('This item was handled.');
-  // Nothing waits there now, so the run opens as its record, not its response area.
-  const links = [...(detail()?.querySelectorAll('a') ?? [])];
-  expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-    ['Open run', '/sessions/s_a?panel=run&view=run&run=run_a'],
-  ]);
+it('goes back to an earlier item when the last one is answered', async () => {
+  const { stores, openItem, buttonIn } = await mount({ inbox: async () => [decisionA, decisionB] });
+  await press(buttonIn(openItem('Ship it'), 'Continue with this version'));
+  await finish(stores.get('run_b'), 'run_b');
+  expect(document.activeElement).toBe(openItem());
 });
 
-it('treats Escape, close and choosing another item as neither a denial nor a cancel', async () => {
-  const { stores, rowButton, detail, click, buttonIn } = await mount({
-    inbox: async () => [decisionA, decisionB],
+it('leaves focus where the person already works when an earlier answer’s receipt comes', async () => {
+  const { stores, openItem, buttonIn, doneLines } = await mount({
+    inbox: async () => [decisionA, decisionB, terminalC],
   });
-  await click(rowButton('Fix login'));
-  const panel = detail();
-  expect(panel).not.toBeNull();
+  await press(buttonIn(openItem(), 'Continue with this version'));
+  const elsewhere = openItem('Write docs')?.querySelector('a');
+  await act(async () => elsewhere?.focus());
+  await finish(stores.get('run_a'), 'run_a');
+  expect(doneLines()).toHaveLength(1);
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+it('takes no pointer press or held key as an answer to what moved under it', async () => {
+  const { stores, openItem, buttonIn } = await mount({ inbox: async () => [decisionA, decisionB] });
+  await press(buttonIn(openItem(), 'Continue with this version'));
+  await finish(stores.get('run_a'), 'run_a');
+  const approve = () => buttonIn(openItem('Ship it'), 'Continue with this version');
+  const pointer = () =>
+    act(async () =>
+      approve()?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })),
+    );
+  await pointer();
+  const held = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  approve()?.dispatchEvent(held);
+  expect(held.defaultPrevented).toBe(true);
+  expect(stores.get('run_b')?.sendCommand).not.toHaveBeenCalled();
+  await settledColumn();
+  await pointer();
+  expect(stores.get('run_b')?.sendCommand).toHaveBeenCalledOnce();
+});
+
+it('treats Escape as neither a denial nor a cancel', async () => {
+  const { stores, openItem } = await mount({ inbox: async () => [decisionA] });
   await act(async () =>
-    panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    openItem()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
   );
   await flush();
-  expect(detail()).toBeNull();
-  expect(document.activeElement).toBe(rowButton('Fix login'));
-  await click(rowButton('Fix login'));
-  await click(buttonIn(detail(), 'Close'));
-  expect(detail()).toBeNull();
-  // The narrow layout's way back to the list is the same close.
-  await click(rowButton('Fix login'));
-  await click(buttonIn(detail(), 'Back to list'));
-  expect(detail()).toBeNull();
-  expect(document.activeElement).toBe(rowButton('Fix login'));
-  await click(rowButton('Fix login'));
-  await click(rowButton('Ship it'));
+  expect(openItem()).not.toBeNull();
   expect(stores.get('run_a')?.sendCommand).not.toHaveBeenCalled();
-  expect(stores.get('run_b')?.sendCommand).not.toHaveBeenCalled();
-  expect(rowButton('Fix login')).toBeDefined();
 });
 
-it('heads a decision’s response area with its session and a link to that run, and nothing its row says', async () => {
-  const { rowButton, detail, click } = await mount({
-    runs: [
-      runSummary('run_old', 's_a', '2026-11-10T00:00:00Z'),
-      runSummary('run_a', 's_a', '2026-11-10T01:00:00Z'),
-    ],
-    inbox: async () => [decisionA],
-  });
-  await click(rowButton('Fix login'));
-  const header = detail()?.querySelector('header');
-  expect(header?.querySelector('h2')?.textContent).toBe('Fix login');
-  // Wide, the chosen row stays beside it with the run number and the heading does not say it
-  // again. Narrow, the item stands in the list's place, so only there it carries the row's line.
-  const row = rowButton('Fix login')?.closest('[role="listitem"]');
-  expect(row?.textContent).toContain('Run #2');
-  expect(row?.closest('section')?.parentElement?.className).toContain('max-lg:hidden');
-  const narrow = header?.querySelector('p');
-  expect(narrow?.textContent).toBe('Run #2');
-  expect(narrow?.className).toContain('lg:hidden');
-  narrow?.remove();
-  expect(detail()?.textContent).not.toContain('Run #2');
-  const links = [...(detail()?.querySelectorAll('a') ?? [])];
-  expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-    ['Open run', '/sessions/s_a?panel=run&view=run&run=run_a&respond=true'],
-  ]);
-  expect(header?.contains(links[0] ?? null)).toBe(true);
-  const area = detail()?.querySelector('[data-testid="run-needs-you"]');
-  expect(area).toBeTruthy();
-  // One title above the card: the session's. The response area adds no state heading of its own.
-  expect(
-    [...(detail()?.querySelectorAll('h1, h2, h3, h4') ?? [])].map((h) => h.textContent),
-  ).toEqual(['Fix login']);
-  expect(area?.textContent).not.toContain(en.Approvals.heading);
-  expect(
-    header && area && header.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-});
-
-it('leaves the detail column empty until an item is chosen', async () => {
-  const listed = await mount({ inbox: async () => [terminalC] });
-  // Nothing stands where the detail opens: no line says that nothing is selected.
-  const list = listed.container.querySelector('[role="list"]')?.closest('section');
-  const columns = list?.parentElement?.parentElement;
-  expect(columns?.children).toHaveLength(1);
-  expect(listed.container.textContent).not.toContain('Nothing selected');
-  expect(listed.detail()).toBeNull();
-  await listed.click(listed.rowButton('Write docs'));
-  expect(listed.detail()).not.toBeNull();
-
-  const clear = await mount({ inbox: async () => [] });
-  expect(clear.container.textContent).toContain('All quiet in the Corral');
-});
-
-it('never brings back a handled item from a reply that was already on its way', async () => {
+it('never brings back a handled item from a reply that was already on its way, but takes a new wait last', async () => {
   const replies: Deferred<NeedsYouItem[]>[] = [];
-  const { stores, rowButton, detail, click, buttonIn, refocus } = await mount({
+  const { stores, openItem, openItems, titleOf, doneLines, buttonIn, refocus } = await mount({
     inbox: () => {
       const reply = deferred<NeedsYouItem[]>();
       replies.push(reply);
       return reply.promise;
     },
   });
-  await act(async () => replies[0]?.resolve([decisionA, decisionB]));
-  await flush();
-  await click(rowButton('Fix login'));
+  const reply = async (index: number, items: NeedsYouItem[]) => {
+    await act(async () => replies[index]?.resolve(items));
+    await flush();
+  };
+  await reply(0, [decisionA, decisionB]);
   // A refresh leaves before the answer and returns after it.
   await refocus();
   expect(replies).toHaveLength(2);
-  await click(buttonIn(detail(), 'Continue with this version'));
-  const run = stores.get('run_a');
-  await act(async () => {
-    run?.store.setState({ projection: answered('run_a') });
-    run?.sent[0]?.resolve(applied('run_a'));
-  });
-  await flush();
-  expect(rowButton('Fix login')).toBeUndefined();
+  await press(buttonIn(openItem(), 'Continue with this version'));
+  await finish(stores.get('run_a'), 'run_a');
+  expect(openItem()).toBeNull();
   // The read asked after the answer leaves once the earlier one is back.
   expect(replies).toHaveLength(2);
-  await act(async () => replies[1]?.resolve([decisionA, decisionB]));
-  await flush();
-  expect(rowButton('Fix login')).toBeUndefined();
-  expect(rowButton('Ship it')).toBeDefined();
+  await reply(1, [decisionA, decisionB]);
+  expect(openItem()).toBeNull();
   expect(replies).toHaveLength(3);
-  await act(async () => replies[2]?.resolve([decisionB]));
-  await flush();
-  expect(rowButton('Fix login')).toBeUndefined();
-  expect(rowButton('Ship it')).toBeDefined();
+  await reply(2, [decisionB]);
+  expect(openItem()).toBeNull();
+  expect(doneLines()).toHaveLength(1);
+  // The same run asks again: a new item at the end, and its folded line leaves.
+  await refocus();
+  await reply(3, [decisionA, decisionB]);
+  expect(openItems().map(titleOf)).toEqual(['Ship it', 'Fix login']);
+  expect(doneLines()).toEqual([]);
+});
+
+it('folds in place an item handled elsewhere', async () => {
+  let listed = [terminalC, writesD];
+  const { container, openItems, titleOf, doneLines, refocus } = await mount({
+    inbox: async () => listed,
+  });
+  listed = [writesD];
+  await refocus();
+  expect(doneLines().map(([title, outcome]) => [title, outcome])).toEqual([
+    ['Alpha / Write docs', 'Handled'],
+  ]);
+  expect(openItems().map(titleOf)).toEqual(['Tidy tests']);
+  expect(container.querySelector('li')?.textContent).toContain('Write docs');
 });
 
 it('says once that the list could not be read, keeps what it last read and clears on the next read', async () => {
   let fails = false;
-  const { container, rowButton, refocus } = await mount({
+  const { container, openItem, refocus } = await mount({
     projects: [ALPHA, BETA],
     inbox: async (projectId) => {
       if (fails) throw new Error('offline');
       return projectId === 'alpha' ? [decisionA] : [terminalC];
     },
   });
-  expect(rowButton('Write docs')).toBeDefined();
   fails = true;
   await refocus();
   const alerts = [...container.querySelectorAll<HTMLElement>('[role="alert"]')];
-  expect(alerts).toHaveLength(1);
-  expect(alerts[0]?.textContent).toBe(en.Sessions.reviewLoadFailed);
-  expect(rowButton('Fix login')).toBeDefined();
-  expect(rowButton('Write docs')).toBeDefined();
+  expect(alerts.map((alert) => alert.textContent)).toEqual([en.Sessions.reviewLoadFailed]);
+  expect(openItem()).not.toBeNull();
+  expect(openItem('Write docs')).not.toBeNull();
   fails = false;
   await refocus();
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('names a non-decision item fully on its row, and its detail is only the way to its screen', async () => {
-  const listed = [
-    item('uncertain_write', 's_w', 'Unsure writes', { detail: '3' }),
-    item('uncertain_write', 's_x', 'Garbled count', { detail: '2 files' }),
-    item('uncertain_terminal', 's_t', 'Shell owner', { terminalId: 'pty_1' }),
-  ];
-  const { container, rowButton, detail, click } = await mount({ inbox: async () => listed });
-  const shown = async (title: string) => {
-    const row = rowButton(title)?.closest('[role="listitem"]');
-    const line = row?.querySelector('[data-slot="card-description"]')?.textContent;
-    await click(rowButton(title));
-    const header = detail()?.querySelector('header');
-    const narrow = [...(header?.querySelectorAll('p') ?? [])];
-    expect(narrow.map((p) => [p.textContent, p.classList.contains('lg:hidden')])).toEqual(
-      line ? [[line, true]] : [],
-    );
-    const rest = [...(detail()?.children ?? [])]
-      .filter((element) => element !== header && element.tagName !== 'BUTTON')
-      .filter((element) => element.tagName !== 'A')
-      .map((element) => element.textContent);
-    const links = [...(detail()?.querySelectorAll('a') ?? [])].map((link) => [
-      link.textContent,
-      link.getAttribute('href'),
-    ]);
-    return { line, header: header?.querySelector('h2')?.textContent, rest, links };
-  };
-  expect(await shown('Unsure writes')).toEqual({
-    line: '3 file writes with unknown outcomes',
-    header: 'Unsure writes',
-    rest: [],
-    links: [['Open changes', '/sessions/s_w/review']],
-  });
-  // A count the screen cannot read is left out rather than shown raw; the row names the kind.
-  expect(await shown('Garbled count')).toMatchObject({
-    line: 'File writes with unknown outcome',
-    rest: [],
-  });
-  expect(container.textContent).not.toContain('2 files');
-  expect(await shown('Shell owner')).toMatchObject({
-    line: 'Terminal exit needs checking',
-    rest: [],
-    links: [['Open terminal', '/sessions/s_t?panel=terminal&terminal=pty_1']],
-  });
-});
-
-it('links a non-decision item to the exact screen a notification opens', async () => {
-  const terminal = item('uncertain_terminal', 's_t', 'Shell owner', { terminalId: 'pty_1' });
-  const { services, rowButton, detail, click } = await mount({
-    inbox: async () => [writesD, terminal],
-  });
+it('says what an uncertain write or terminal is and leads to the exact screen a notification opens', async () => {
+  const garbled = item('uncertain_write', 's_x', 'Garbled count', { detail: '2 files' });
+  const listed = [writesD, garbled, terminalC];
+  const { container, services, openItem } = await mount({ inbox: async () => listed });
   const source = {
     getSession: async () => ({ projectId: 'alpha', archivedAt: null }),
-    inbox: async () => [writesD, terminal],
+    inbox: async () => listed,
   };
-  for (const [title, listed] of [
-    ['Tidy tests', writesD],
-    ['Shell owner', terminal],
+  for (const [title, line, action, entry] of [
+    ['Tidy tests', '3 file writes with unknown outcomes', 'Check changes', writesD],
+    ['Garbled count', 'File writes with unknown outcome', 'Check changes', garbled],
+    ['Write docs', 'Terminal exit needs checking', 'Check terminal', terminalC],
   ] as const) {
-    await click(rowButton(title));
-    expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
-      await notificationDestination(listed, source),
-    );
+    const shown = openItem(title);
+    expect(shown?.textContent).toBe(`Alpha / ${title}${line}${action}`);
+    expect([...(shown?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))).toEqual([
+      await notificationDestination(entry, source),
+    ]);
   }
-  await click(rowButton('Shell owner'));
-  expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
-    '/sessions/s_t?panel=terminal&terminal=pty_1',
-  );
+  expect(container.textContent).not.toContain('2 files');
   expect(services.runFor).not.toHaveBeenCalled();
 });
 
-const pausedE = item('decision', 's_e', 'Hold the release', { runId: 'run_e', detail: 'paused' });
-
-it('names a paused run on its row and offers resuming it alone, keeping it until the receipt', async () => {
+it('offers resuming a paused run alone, keeping it until the receipt', async () => {
+  const pausedE = item('decision', 's_e', 'Hold the release', { runId: 'run_e', detail: 'paused' });
   let listed = [pausedE, terminalC];
-  const { stores, rowButton, detail, click, buttonIn } = await mount({
-    runs: [runSummary('run_e', 's_e', '2026-11-10T00:00:00Z')],
-    inbox: async () => listed,
-  });
-  const row = rowButton('Hold the release')?.closest('[role="listitem"]');
-  expect(row?.querySelector('[data-slot="card-description"]')?.textContent).toBe('Paused · Run #1');
-  await click(rowButton('Hold the release'));
-  // Its run opens without the response area: resuming is done here.
-  expect(
-    [...(detail()?.querySelectorAll('a') ?? [])]
-      .find((link) => link.textContent === 'Open run')
-      ?.getAttribute('href'),
-  ).toBe('/sessions/s_e?panel=run&view=run&run=run_e');
+  const { stores, openItem, doneLines, buttonIn } = await mount({ inbox: async () => listed });
   const run = stores.get('run_e');
   await act(async () =>
     run?.store.setState({ projection: { ...emptyProjection('run_e'), status: 'paused' } }),
   );
   await flush();
-  expect(detail()?.textContent).not.toContain('Nothing waits on this run now.');
-  const resume = buttonIn(detail(), 'Resume run');
-  await click(resume);
+  const shown = openItem('Hold the release');
+  // Its run opens without the response area: resuming is done here.
+  expect(shown?.querySelector('a')?.getAttribute('href')).toBe(
+    '/sessions/s_e?panel=run&view=run&run=run_e',
+  );
+  expect(shown?.textContent).toBe('Alpha / Hold the releasePausedResume run');
+  const resume = buttonIn(shown, 'Resume run');
+  await press(resume);
   expect(run?.sendCommand).toHaveBeenCalledOnce();
   expect(JSON.stringify(run?.sendCommand.mock.calls[0])).toContain('"type":"resume"');
   expect(resume?.disabled).toBe(true);
-  expect(rowButton('Hold the release')).toBeDefined();
+  expect(openItem('Hold the release')).not.toBeNull();
   listed = [terminalC];
   await act(async () => {
     run?.store.setState({ projection: { ...emptyProjection('run_e'), status: 'running' } });
     run?.sent[0]?.resolve(applied('run_e'));
   });
   await flush();
-  expect(rowButton('Hold the release')).toBeUndefined();
-  expect(document.activeElement).toBe(rowButton('Write docs'));
-});
-
-it('names a paused run in Korean too', async () => {
-  const { container } = await mount({
-    runs: [runSummary('run_e', 's_e', '2026-11-10T00:00:00Z')],
-    inbox: async () => [pausedE],
-    messages: ko,
-  });
-  expect(container.querySelector('[data-slot="card-description"]')?.textContent).toBe(
-    `${ko.Presence.state.paused} · ${ko.Workbench.runNumber.replace('{number}', '1')}`,
-  );
-});
-
-it('says a selected item was handled when a refresh drops it, without choosing another', async () => {
-  let listed = [terminalC, writesD];
-  const { container, rowButton, detail, click, refocus } = await mount({
-    inbox: async () => listed,
-  });
-  await click(rowButton('Write docs'));
-  listed = [writesD];
-  await refocus();
-  expect(rowButton('Write docs')).toBeUndefined();
-  expect(detail()?.textContent).toContain('This item was handled.');
-  expect(container.querySelector('[role="listitem"] button[aria-pressed="true"]')).toBeNull();
+  expect(doneLines()[0]?.slice(0, 2)).toEqual(['Alpha / Hold the release', 'Resumed']);
+  expect(document.activeElement).toBe(openItem('Write docs'));
 });
 
 /** The address key of one listed item, as the page writes it. */
-const keyOf = (projectId: string, items: NeedsYouItem[], index = 0) =>
-  inboxEntries(projectId, items)[index]?.key ?? '';
+const keyOf = (listed: NeedsYouItem) => inboxEntries([listed])[0]?.key ?? '';
 /** A navigate that moves the address the page reads on its next render, as the router does. */
 const addressNavigate = () =>
   vi.fn((options: { search?: Record<string, unknown> }) => {
     fixture.search = options.search ?? {};
   });
 
-it('keeps the selected item in the address, replacing it as the selection changes', async () => {
+it('keeps the item last worked on in the address, replacing it as focus moves on', async () => {
   const navigate = addressNavigate();
   fixture.navigate = navigate as (...args: unknown[]) => void;
   fixture.search = { returnTo: '/sessions/s_a?panel=files' };
-  const listed = [decisionA, terminalC];
-  const { rowButton, detail, click, buttonIn } = await mount({ inbox: async () => listed });
-  await click(rowButton('Write docs'));
-  expect(navigate).toHaveBeenLastCalledWith({
-    to: '/inbox',
-    search: { returnTo: '/sessions/s_a?panel=files', item: keyOf('alpha', listed, 1) },
-    replace: true,
-  });
-  await click(rowButton('Fix login'));
-  expect(navigate).toHaveBeenLastCalledWith({
-    to: '/inbox',
-    search: { returnTo: '/sessions/s_a?panel=files', item: keyOf('alpha', listed, 0) },
-    replace: true,
-  });
-  await click(buttonIn(detail(), 'Close'));
-  expect(navigate).toHaveBeenLastCalledWith({
-    to: '/inbox',
-    search: { returnTo: '/sessions/s_a?panel=files' },
-    replace: true,
-  });
-  // The key is a plain string in the address; anything else is dropped.
-  const key = keyOf('alpha', listed, 1);
+  const { openItem } = await mount({ inbox: async () => [decisionA, terminalC] });
+  expect(navigate).not.toHaveBeenCalled();
+  for (const [title, listed] of [
+    ['Write docs', terminalC],
+    ['Fix login', decisionA],
+  ] as const) {
+    await act(async () => openItem(title)?.querySelector('a')?.focus());
+    await flush();
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/inbox',
+      search: { returnTo: '/sessions/s_a?panel=files', item: keyOf(listed) },
+      replace: true,
+    });
+  }
+  expect(navigate).toHaveBeenCalledTimes(2);
+  const key = keyOf(terminalC);
   expect(validateInboxSearch({ item: key })).toEqual({ item: key });
   expect(validateInboxSearch({ item: ['x'] })).toEqual({});
   expect(validateInboxSearch({ item: '' })).toEqual({});
 });
 
-it('opens the item the address names, as when coming Back from its target screen', async () => {
-  const listed = [decisionA, terminalC];
-  fixture.search = { item: keyOf('alpha', listed, 1) };
+it('opens and focuses the item the address names, as when coming Back from its conversation', async () => {
+  const last = five[4] as NeedsYouItem;
+  fixture.search = { item: keyOf(last) };
   const navigate = vi.fn();
   fixture.navigate = navigate;
-  const { container, detail } = await mount({ inbox: async () => listed });
-  expect(detail()?.querySelector('h2')?.textContent).toBe('Write docs');
-  expect(
-    container
-      .querySelector('[role="listitem"] [aria-pressed="true"]')
-      ?.getAttribute('aria-label')
-      ?.startsWith('Write docs'),
-  ).toBe(true);
-  // Opening it from the address writes nothing back.
+  const { openItem } = await mount({ inbox: async () => five });
+  expect(openItem('Item e')).not.toBeNull();
+  expect(document.activeElement).toBe(openItem('Item e'));
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it('clears an unknown or handled item from the address quietly and says it was handled', async () => {
+it('clears an unknown or handled item from the address quietly', async () => {
   const navigate = addressNavigate();
   fixture.navigate = navigate as (...args: unknown[]) => void;
-  fixture.search = { item: keyOf('alpha', [item('uncertain_write', 's_gone', 'Gone')]) };
-  const replies: Deferred<NeedsYouItem[]>[] = [];
-  const { container, detail } = await mount({
-    inbox: () => {
-      const reply = deferred<NeedsYouItem[]>();
-      replies.push(reply);
-      return reply.promise;
-    },
-  });
+  fixture.search = { item: keyOf(item('uncertain_write', 's_gone', 'Gone')) };
+  const reply = deferred<NeedsYouItem[]>();
+  const { container, openItems, titleOf } = await mount({ inbox: () => reply.promise });
   // Nothing is decided before the list is read.
   expect(navigate).not.toHaveBeenCalled();
-  await act(async () => replies[0]?.resolve([writesD]));
+  await act(async () => reply.resolve([writesD]));
   await flush();
   expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/inbox', search: {}, replace: true });
-  expect(detail()?.textContent).toContain('This item was handled.');
+  expect(openItems().map(titleOf)).toEqual(['Tidy tests']);
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  expect(container.querySelector('[role="listitem"] [aria-pressed="true"]')).toBeNull();
 });
 
 it('says the list is loading until the first read settles, and not on later reads', async () => {
@@ -848,18 +772,18 @@ it('reads the list again every five seconds, as the Needs you badge does', async
   expect(services.workspaces.allInbox).toHaveBeenCalledTimes(2);
 });
 
-// A decision's detail is the run's one response area, as the conversation's needed-now tray draws
+// An open decision is the run's one response area, as the conversation's needed-now tray draws
 // it, continue-or-stop decisions included.
 
 it('answers a decision in the same response area the conversation’s tray draws', () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
   const area = /import \{ RunResponseArea \} from '([^']+)';/;
   // Both resolve to apps/studio/src/workbench/RunResponseArea.tsx.
-  expect(source('./InboxPage.tsx').match(area)?.[1]).toBe('../../workbench/RunResponseArea.tsx');
+  expect(source('./WaitingItem.tsx').match(area)?.[1]).toBe('../../workbench/RunResponseArea.tsx');
   expect(source('../../workbench/session/PendingTray.tsx').match(area)?.[1]).toBe(
     '../RunResponseArea.tsx',
   );
-  expect(source('./InboxPage.tsx')).toMatch(/<RunResponseArea\b/);
+  expect(source('./WaitingItem.tsx')).toMatch(/<RunResponseArea\b/);
   expect(source('../../workbench/session/PendingTray.tsx')).toMatch(/<RunResponseArea\b/);
 });
 
@@ -885,18 +809,6 @@ const waitingOn = (runId: string, ...approvals: ('limit' | 'approval')[]): RunPr
     }),
   ) as RunProjection['approvals'],
 });
-/** The run closes the given approval as decided. */
-const decided = (store: RunSessionStore, approvalId: string, status: 'approved' | 'rejected') => {
-  const projection = store.getState().projection as RunProjection;
-  const approvals = {
-    ...projection.approvals,
-    [approvalId]: { ...projection.approvals[approvalId], status },
-  } as RunProjection['approvals'];
-  const waits = Object.values(approvals).some((approval) => approval.status === 'pending');
-  store.setState({
-    projection: { ...projection, approvals, status: waits ? 'awaiting_user' : 'running' },
-  });
-};
 const receiptFor = (runId: string, approvalId: string, error?: string): Receipt => {
   const receipt: Receipt = {
     commandId: `cmd_${runId}`,
@@ -910,15 +822,6 @@ const receiptFor = (runId: string, approvalId: string, error?: string): Receipt 
   if (error) receipt.error = { code: 'STALE_CONTROL_REVISION', message: error };
   return receipt;
 };
-/** Clicks a control the way a keyboard does: focus on it first. */
-const press = async (button: HTMLElement | null | undefined) => {
-  expect(button).toBeTruthy();
-  await act(async () => {
-    button?.focus();
-    button?.click();
-  });
-  await flush();
-};
 const frames = () => act(async () => new Promise((done) => setTimeout(done, 40)));
 
 for (const [choice, label, command] of [
@@ -927,24 +830,23 @@ for (const [choice, label, command] of [
 ] as const)
   it(`answers a continue-or-stop decision with ${choice}, keeping it until its receipt, then focuses the next item`, async () => {
     let listed = [decisionA, decisionB];
-    const { container, stores, rowButton, detail, click } = await mount({
+    const { stores, openItem, doneLines } = await mount({
       inbox: async () => listed,
     });
-    await click(rowButton('Fix login'));
     const run = stores.get('run_a') as RunFixture;
     await act(async () => run.store.setState({ projection: waitingOn('run_a', 'limit') }));
     await flush();
     // The same card as in the conversation; something waits, so no line says nothing does.
-    const card = detail()?.querySelector('[data-continue-decisions]');
+    const card = openItem()?.querySelector('[data-continue-decisions]');
     expect(card?.textContent).toContain(
       en.Approvals.limit.title.no_progress.replace('{used}', '3'),
     );
-    expect(detail()?.textContent).not.toContain(en.Inbox.nothingWaiting);
+    expect(openItem()?.textContent).not.toContain(en.Inbox.nothingWaiting);
     // One title above the card, the session's; no state title again.
     expect(
-      [...(detail()?.querySelectorAll('h1, h2, h3, h4') ?? [])].map((h) => h.textContent),
-    ).toEqual(['Fix login']);
-    expect(detail()?.textContent).not.toContain(en.Presence.state.awaiting_user);
+      [...(openItem()?.querySelectorAll('h1, h2, h3, h4') ?? [])].map((h) => h.textContent),
+    ).toEqual(['Alpha / Fix login']);
+    expect(openItem()?.textContent).not.toContain(en.Presence.state.awaiting_user);
     const buttonsOf = () => [...(card?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
     await press(buttonsOf().find((button) => button.textContent === label));
     // One command, sent at once; both answers wait for its receipt and the item stays.
@@ -953,7 +855,7 @@ for (const [choice, label, command] of [
     expect(buttonsOf().every((button) => button.disabled)).toBe(true);
     await press(buttonsOf()[0]);
     expect(run.sendCommand).toHaveBeenCalledTimes(1);
-    expect(rowButton('Fix login')).toBeDefined();
+    expect(openItem()).not.toBeNull();
     listed = [decisionB];
     await act(async () => {
       decided(run.store, 'limit_run_a_0', command === 'approve' ? 'approved' : 'rejected');
@@ -961,28 +863,22 @@ for (const [choice, label, command] of [
     });
     await flush();
     await frames();
-    expect(rowButton('Fix login')).toBeUndefined();
+    expect(openItem()).toBeNull();
     // Focus goes to the next item, never to a request box (there is none here) or the page.
-    expect(document.activeElement).toBe(rowButton('Ship it'));
-    // The answered item keeps the way to its run and no other item is chosen.
-    expect(detail()?.textContent).toContain('This item was handled.');
-    expect([...(detail()?.querySelectorAll('a') ?? [])].map((link) => link.textContent)).toEqual([
-      'Open run',
-    ]);
-    expect(container.querySelector('[role="listitem"] [aria-current], [data-selected]')).toBeNull();
-    expect(stores.get('run_b')).toBeUndefined();
+    expect(document.activeElement).toBe(openItem('Ship it'));
+    expect(doneLines()[0]?.slice(0, 2)).toEqual(['Alpha / Fix login', 'Answered']);
   });
 
 it('focuses the list’s heading once the last continue-or-stop decision is answered', async () => {
   let listed = [decisionA];
-  const { stores, rowButton, detail, click } = await mount({ inbox: async () => listed });
-  await click(rowButton('Fix login'));
+  const { stores, openItem } = await mount({ inbox: async () => listed });
   const run = stores.get('run_a') as RunFixture;
   await act(async () => run.store.setState({ projection: waitingOn('run_a', 'limit') }));
   await flush();
   await press(
     [
-      ...(detail()?.querySelectorAll<HTMLButtonElement>('[data-continue-decisions] button') ?? []),
+      ...(openItem()?.querySelectorAll<HTMLButtonElement>('[data-continue-decisions] button') ??
+        []),
     ].find((button) => button.textContent === en.Approvals.limit.approve),
   );
   listed = [];
@@ -996,11 +892,10 @@ it('focuses the list’s heading once the last continue-or-stop decision is answ
 });
 
 it('moves focus to the main action of what still waits on the same run', async () => {
-  const { stores, rowButton, detail, click } = await mount({ inbox: async () => [decisionA] });
-  await click(rowButton('Fix login'));
+  const { stores, openItem } = await mount({ inbox: async () => [decisionA] });
   const run = stores.get('run_a') as RunFixture;
   const primaryOf = (approvalId: string) =>
-    detail()?.querySelector<HTMLButtonElement>(
+    openItem()?.querySelector<HTMLButtonElement>(
       `[data-approval="${approvalId}"] [data-approval-action="primary"]`,
     );
   // Two approvals: answering one hands focus to the other's main action.
@@ -1016,7 +911,7 @@ it('moves focus to the main action of what still waits on the same run', async (
   await flush();
   await frames();
   expect(document.activeElement).toBe(primaryOf('approval_run_a_1'));
-  expect(rowButton('Fix login')).toBeDefined();
+  expect(openItem()).not.toBeNull();
 
   // A continue-or-stop decision beside an approval: answering it hands focus to the approval.
   await act(async () =>
@@ -1025,7 +920,8 @@ it('moves focus to the main action of what still waits on the same run', async (
   await flush();
   await press(
     [
-      ...(detail()?.querySelectorAll<HTMLButtonElement>('[data-continue-decisions] button') ?? []),
+      ...(openItem()?.querySelectorAll<HTMLButtonElement>('[data-continue-decisions] button') ??
+        []),
     ].find((button) => button.textContent === en.Approvals.limit.approve),
   );
   await act(async () => {
@@ -1049,19 +945,18 @@ it('moves focus to the main action of what still waits on the same run', async (
   await flush();
   await frames();
   expect(document.activeElement).toBe(
-    detail()?.querySelector<HTMLButtonElement>('[data-continue-decisions] button:not(:disabled)'),
+    openItem()?.querySelector<HTMLButtonElement>('[data-continue-decisions] button:not(:disabled)'),
   );
   expect(document.activeElement?.textContent).toBe(en.Approvals.limit.approve);
 });
 
 it('frees a refused continue-or-stop decision and says why in its place', async () => {
-  const { stores, rowButton, detail, click } = await mount({ inbox: async () => [decisionA] });
-  await click(rowButton('Fix login'));
+  const { stores, openItem } = await mount({ inbox: async () => [decisionA] });
   const run = stores.get('run_a') as RunFixture;
   await act(async () => run.store.setState({ projection: waitingOn('run_a', 'limit') }));
   await flush();
   const buttonsOf = () => [
-    ...(detail()?.querySelectorAll<HTMLButtonElement>('[data-continue-decisions] button') ?? []),
+    ...(openItem()?.querySelectorAll<HTMLButtonElement>('[data-continue-decisions] button') ?? []),
   ];
   await press(buttonsOf().find((button) => button.textContent === en.Approvals.limit.approve));
   expect(buttonsOf().every((button) => button.disabled)).toBe(true);
@@ -1071,9 +966,9 @@ it('frees a refused continue-or-stop decision and says why in its place', async 
   await flush();
   expect(buttonsOf().length).toBeGreaterThan(0);
   expect(buttonsOf().every((button) => !button.disabled)).toBe(true);
-  const reason = detail()?.querySelector('[data-continue-decisions] [role="alert"]');
+  const reason = openItem()?.querySelector('[data-continue-decisions] [role="alert"]');
   expect(reason?.textContent).toContain('The run moved on.');
-  expect(rowButton('Fix login')).toBeDefined();
+  expect(openItem()).not.toBeNull();
 });
 
 /** A run waiting on one approval and one written request: a question or an extension's input. */
@@ -1188,25 +1083,24 @@ const sendFrom = async (button: HTMLElement | null | undefined) => {
 };
 
 it('moves focus between a question and an approval waiting on the same run', async () => {
-  const { stores, rowButton, detail, click, buttonIn } = await mount({
+  const { stores, openItem, buttonIn } = await mount({
     inbox: async () => [decisionA],
   });
-  await click(rowButton('Fix login'));
   const run = stores.get('run_a') as RunFixture;
   const first = questionBeside(run.store, 'run_a');
   await flush();
   const primary = () =>
-    detail()?.querySelector<HTMLButtonElement>(
+    openItem()?.querySelector<HTMLButtonElement>(
       '[data-approval="approval_run_a_0"] [data-approval-action="primary"]',
     );
   const inputOf = (requestId: string) =>
-    detail()?.querySelector<HTMLInputElement>(`[data-question="${requestId}"] form input`);
+    openItem()?.querySelector<HTMLInputElement>(`[data-question="${requestId}"] form input`);
   expect(inputOf(first.requestId)).toBeTruthy();
   expect(primary()).toBeTruthy();
 
   // The question answered: focus goes to the approval's main action.
   await typeInto(inputOf(first.requestId) as HTMLInputElement, 'Wide');
-  await sendFrom(buttonIn(detail(), en.Harness.sendAnswer));
+  await sendFrom(buttonIn(openItem(), en.Harness.sendAnswer));
   expect(run.sendCommand).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(document.body);
   await act(async () =>
@@ -1235,17 +1129,16 @@ it('moves focus between a question and an approval waiting on the same run', asy
 });
 
 it('moves focus between an extension’s request and an approval waiting on the same run', async () => {
-  const { stores, rowButton, detail, click } = await mount({ inbox: async () => [decisionA] });
-  await click(rowButton('Fix login'));
+  const { stores, openItem } = await mount({ inbox: async () => [decisionA] });
   const run = stores.get('run_a') as RunFixture;
   const first = questionBeside(run.store, 'run_a', 1, 'extension');
   await flush();
   const primary = () =>
-    detail()?.querySelector<HTMLButtonElement>(
+    openItem()?.querySelector<HTMLButtonElement>(
       '[data-approval="approval_run_a_0"] [data-approval-action="primary"]',
     );
   const cardOf = (requestId: string) =>
-    detail()?.querySelector<HTMLElement>(`[data-extension="${requestId}"]`);
+    openItem()?.querySelector<HTMLElement>(`[data-extension="${requestId}"]`);
   const inputOf = (requestId: string) =>
     cardOf(requestId)?.querySelector<HTMLInputElement>('input');
   expect(inputOf(first.requestId)).toBeTruthy();

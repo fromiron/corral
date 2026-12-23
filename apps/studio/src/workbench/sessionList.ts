@@ -2,7 +2,6 @@ import type { SessionEvidenceView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import type { ListedSession, RunSummary, WorkSession } from '@corral/core';
 import { type Presence, runPresence, sessionGroupOf, sessionPresence } from '@corral/react';
-import { INBOX_GROUPS } from './inbox.ts';
 import { type SessionNode, sessionTree } from './sessionOrder.ts';
 
 /** Each session's newest run, by start time. */
@@ -171,7 +170,6 @@ export const SESSION_GROUPS = [
 export type SessionGroupId = (typeof SESSION_GROUPS)[number];
 
 type InboxKind = NeedsYouItem['kind'];
-const RESPONSE_KINDS: readonly InboxKind[] = INBOX_GROUPS[0].kinds;
 
 /**
  * Why a session needs attention: a terminal to check, the latest run's state that waits on the
@@ -229,7 +227,7 @@ export function sessionGroups(
     const id: SessionGroupId =
       !session.archivedAt && session.triage?.settled
         ? 'settled'
-        : state === 'attention' || RESPONSE_KINDS.some((kind) => has.has(kind))
+        : state === 'attention' || has.size > 0
           ? 'attention'
           : state;
     return {
