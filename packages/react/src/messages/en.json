@@ -229,7 +229,7 @@
     "loading": "Reading from GitHub…",
     "demo": "Connect to a local server to use GitHub.",
     "noRepositories": "No projects linked to GitHub.",
-    "projects": "All projects",
+    "connect": "Connect a repository",
     "noMatches": "No matching items.",
     "noIssues": "No open issues.",
     "noPulls": "No open pull requests.",
@@ -338,7 +338,6 @@
   },
   "FirstRequest": {
     "label": "First request",
-    "heading": "What would you like to work on?",
     "placeholder": "Describe a task for this project.",
     "open": "Open in conversation",
     "openHint": "Open the composer to attach files or edit your request.",

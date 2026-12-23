@@ -34,11 +34,16 @@ export async function openLibrary(page: Page, view: 'Resources' | 'Skills') {
 }
 
 /**
- * On a project page: starts an empty conversation from the page header (the sidebar's New
- * conversation link does the same for the project opened last).
+ * On a project page: starts an empty conversation from the page header, or by the shortcut while
+ * the project is empty and its header has no such button.
  */
 export async function newConversation(page: Page) {
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  const start = page
+    .getByRole('main')
+    .getByRole('button', { name: /^(New conversation|새 대화)$/ });
+  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  else await page.keyboard.press('Control+Alt+n');
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 

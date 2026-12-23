@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { openLibrary, openProject, openSessionSearch } from '../workbench.ts';
+import { newConversation, openLibrary, openProject, openSessionSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Measure rendered affordances, including alpha-composited borders and kit focus rings.
@@ -109,12 +109,7 @@ test.describe('model identification', () => {
         });
       });
       await corral.open('/projects/default');
-      await page
-        .getByRole('button', {
-          name: locale === 'en' ? 'New conversation' : '새 대화',
-          exact: true,
-        })
-        .click();
+      await newConversation(page);
       await expect(page).toHaveURL(/\/sessions\/session_/);
       // Ultra and the request options are gone; the model chip carries the choice.
       const box = page.getByRole('textbox', {
@@ -275,7 +270,7 @@ test('keyboard users can skip to the project or conversation without changing th
   const skip = page.getByRole('link', { name: 'Skip to main content' });
   await expect(main).toHaveCount(1);
   await expect(
-    main.getByRole('heading', { name: 'What would you like to work on?', level: 3 }),
+    main.getByRole('heading', { name: 'What should we work on?', level: 3 }),
   ).toBeVisible();
   const goToMain = async () => {
     const address = page.url();
@@ -295,7 +290,7 @@ test('keyboard users can skip to the project or conversation without changing th
     await expect(main.locator(':focus')).toHaveCount(1);
   };
   await goToMain();
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await newConversation(page);
   const input = main.getByRole('textbox', { name: 'Request', exact: true });
   await expect(input).toBeFocused();
   await expect(main).toHaveCount(1);
@@ -324,9 +319,7 @@ for (const locale of ['en', 'ko'] as const) {
   }) => {
     await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
     await corral.open('/projects/default');
-    await page
-      .getByRole('button', { name: locale === 'ko' ? '새 대화' : 'New conversation', exact: true })
-      .click();
+    await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const bar = page.getByRole('banner');
     const mark = bar.getByTestId('sidebar-connection');

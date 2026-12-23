@@ -3,6 +3,7 @@ import {
   closePanel,
   disableQueueAutoStart,
   globalSearchButton,
+  newConversation,
   openActivity,
   openPanelTab,
   panelContent,
@@ -32,10 +33,7 @@ async function shown(target: Locator) {
 /** Starts a run that holds; its request names the conversation. */
 async function holdRun(page: Page, corral: Harness, request = 'Read the notes and wait') {
   await corral.open('/');
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'New conversation', exact: true })
-    .click();
+  await newConversation(page);
   await requestBox(page).fill(request);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('running');

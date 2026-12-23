@@ -1,5 +1,5 @@
 import { Gate } from '@corral/testkit';
-import { requestBox, stopRun } from '../workbench.ts';
+import { newConversation, requestBox, stopRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -11,7 +11,7 @@ test('renders safe code, copies exact text, and edits a collapsed request as a n
 }) => {
   await corral.open('/');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await newConversation(page);
   const source = 'const message: string = "<script>safe</script>";\n';
   corral.fake?.answerWith(
     `**Readable answer**\n\n\`\`\`ts\n${source}\`\`\`\n\n[unsafe](javascript:alert(1))`,
@@ -56,7 +56,7 @@ test.describe('incomplete response', () => {
     corral,
   }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     const answer = Array.from({ length: 600 }, (_, i) => `word${i}`).join(' ');
     corral.fake?.answerWith(answer);
     await requestBox(page).fill('Count the words in order.');
@@ -111,7 +111,7 @@ test.describe('incomplete response', () => {
         { tab: other, label: 'violet' },
       ];
       for (const { tab, label } of conversations) {
-        await tab.getByRole('button', { name: 'New conversation', exact: true }).click();
+        await newConversation(tab);
         corral.fake!.holdNextWorkerText((index) =>
           index === 24 ? first.wait() : index === 60 ? second.wait() : undefined,
         );
@@ -172,7 +172,7 @@ test.describe('incomplete response', () => {
     corral,
   }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     corral.fake?.answerWith(
       `**Saved partial reply**\n\n${'Still writing a long response. '.repeat(1000)}`,
     );

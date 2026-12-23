@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { runResults } from '../../../../packages/react/src/run/results.ts';
-import { openTextSearch } from '../workbench.ts';
+import { newConversation, openTextSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 async function api(page: Page, path: string, body?: unknown, method = body ? 'POST' : 'GET') {
@@ -46,12 +46,12 @@ for (const locale of ['en', 'ko'] as const) {
       await corral.open('/');
       const simulation = m.Composer.modelPicker.demo;
       await expect(
-        page.getByRole('heading', { name: m.FirstRequest.heading, level: 3 }),
+        page.getByRole('heading', { name: m.Desktop.homeTitle, level: 3 }),
       ).toBeVisible();
       await expect(
         page.getByTestId('project-request').getByText(simulation, { exact: true }),
       ).toBeVisible();
-      await page.getByRole('button', { name: m.Workspace.newConversation, exact: true }).click();
+      await newConversation(page);
       const picker = page.getByRole('button', {
         name: m.Sessions.autoModelNamed.replace('{name}', simulation),
         exact: true,
