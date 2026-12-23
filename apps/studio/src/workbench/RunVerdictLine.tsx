@@ -2,7 +2,7 @@ import type { ObservationLevel, RunResultBundle, RunVerdictSummary } from '@corr
 import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
-import { checkCoverage } from './runResult.ts';
+import { checkCoverage, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
   verdict,
@@ -34,8 +34,17 @@ export function RunVerdictLine({
   if (verdict.unresolvedToolFailures)
     parts.push(t('unresolved', { count: verdict.unresolvedToolFailures }));
   if (verdict.retriedBeforeSuccess) parts.push(t('recovered'));
-  if (verdict.changedFilesCount !== null)
-    parts.push(t('changed', { count: verdict.changedFilesCount }));
+  if (verdict.changedFilesCount !== null) {
+    const files = bundle && !compact ? resultSummary(bundle).files : null;
+    parts.push(
+      [
+        t('changed', { count: verdict.changedFilesCount }),
+        files?.counted && files.count ? `+${files.additions} −${files.deletions}` : null,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }
   const checks = verdict.checks;
   if (bundle) {
     const { earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);

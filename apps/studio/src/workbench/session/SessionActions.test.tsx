@@ -33,7 +33,7 @@ Element.prototype.getAnimations ??= () => [];
 const cleanup: (() => Promise<void>)[] = [];
 beforeEach(() => {
   services.models.profiles.mockResolvedValue([
-    { profileId: 'writer', available: true, method: 'key' },
+    { profileId: 'writer', modelId: 'writer', available: true, method: 'key' },
   ]);
   services.navigate.mockClear();
   services.repository.updateSession = vi.fn();

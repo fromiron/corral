@@ -1787,7 +1787,6 @@ function SessionComposer({
       }
       afterTarget={
         <>
-          <OverviewAccess toolbar />
           {/* A session setting for the next requests: it stays in view while a run goes. */}
           <AdvisorControl
             value={advisor}
@@ -1803,6 +1802,7 @@ function SessionComposer({
                 setRefusal((current) => (current?.field === 'advisor' ? null : current));
             }}
           />
+          <OverviewAccess toolbar />
         </>
       }
       settings={

@@ -731,7 +731,7 @@ it('leaves a waiting approval out of the row: the needed-now tray draws and answ
   expect(parts?.parentElement?.children).toHaveLength(1);
 });
 
-it('waits for the reply with the kit mark alone, and names the step in progress', async () => {
+it('waits for the reply with the kit mark, and says what goes on', async () => {
   const f = await show(running());
   const pending = () => f.container.querySelector<HTMLElement>('[data-testid="reply-pending"]');
   // No step yet: the mark, no words (the head already says the run is running).
@@ -742,7 +742,6 @@ it('waits for the reply with the kit mark alone, and names the step in progress'
       .map((node) => node.textContent)
       .join('');
   expect(visibleWords()).toBe('');
-  // A model request in progress has no name worth reading: still the mark alone.
   const request = {
     type: 'model.request_prepared',
     runSeq: 1,
@@ -753,9 +752,8 @@ it('waits for the reply with the kit mark alone, and names the step in progress'
   expect(f.container.querySelector('[data-testid="turn-process"]')?.textContent).toContain(
     messages.Turn.request.replace('{no}', '1'),
   );
-  expect(pending()).not.toBeNull();
-  expect(visibleWords()).toBe('');
-  // A tool in progress names itself as the log does, and the log's rows do not end the wait.
+  expect(visibleWords()).toContain(messages.Turn.now.thinking);
+  // A tool in progress says what it works on, and the log's rows do not end the wait.
   await act(async () =>
     fixture.store?.setState({
       events: [
@@ -774,7 +772,7 @@ it('waits for the reply with the kit mark alone, and names the step in progress'
     }),
   );
   expect(pending()).not.toBeNull();
-  expect(visibleWords()).toContain(messages.Turn.tool.read_file);
+  expect(visibleWords()).toContain(messages.Turn.now.read.replace('{target}', 'README.md'));
   expect(pending()?.textContent).not.toContain(messages.Presence.state.working);
   // The first words take its place.
   await act(async () =>

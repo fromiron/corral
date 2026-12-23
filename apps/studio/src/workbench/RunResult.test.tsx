@@ -297,6 +297,22 @@ const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
 ];
 
+it('counts the changed lines beside the files and offers one way to them', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: evaluated,
+        sessionReview: { check: null, integration: null, pullRequest: null, guideFiles: 2 },
+      }),
+    ),
+    vi.fn(),
+    { latest: true },
+  );
+  expect(line(container)?.textContent).toContain('+42 −7');
+  const beside = [...(line(container)?.parentElement?.querySelectorAll('button') ?? [])];
+  expect(beside.map((button) => button.textContent).slice(1)).toEqual(['RunVerdict.review']);
+});
+
 it('says a finished run’s result in one line and reads no plan until the person opens it', async () => {
   const workspaces = server(async () =>
     resultBundle({
@@ -864,7 +880,7 @@ it('marks private comparison images in the completed run result', async () => {
 });
 
 it.each(['worktree', 'pr_review'] as const)(
-  'offers the full guide on the latest collapsed %s result even after a no-change check',
+  'leaves the full guide to the opened latest %s result, also after a no-change check',
   async (source) => {
     const bundle = resultBundle({
       source,
@@ -878,13 +894,12 @@ it.each(['worktree', 'pr_review'] as const)(
     );
     const guide = () =>
       container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
-    expect(guide()).not.toBeNull();
+    expect(guide()).toBeNull();
+    await open(container);
+    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
     expect(guide()?.textContent).toContain('3');
     await act(async () => guide()?.click());
     expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith('guide');
-    expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
-    await open(container);
-    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
     const older = await mount(server(async () => bundle));
     expect(older.container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
     await open(older.container);

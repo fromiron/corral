@@ -21,15 +21,11 @@ export function MetaLine({ values }: { values: { key: string; node: ReactNode }[
  * composer's region announces the run, so the line says nothing on its own.
  */
 export function RunHead({ children, trailing }: { children?: ReactNode; trailing?: ReactNode }) {
-  const size = useSize();
   return (
     <div
       data-chat-part="head"
       aria-live="off"
-      className={cn(
-        size.control,
-        'flex min-w-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground',
-      )}
+      className="flex h-7 min-w-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground"
     >
       <div className="flex h-full min-w-0 flex-1 items-center">{children}</div>
       {trailing ? <div className="flex shrink-0 items-center">{trailing}</div> : null}

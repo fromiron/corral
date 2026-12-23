@@ -134,7 +134,12 @@ export function AutoModelMenu({
           chosen.config?.model.value,
           chosen.config?.reasoning?.value,
         ]
-      : [tc('nextRequest'), name, visibleEffort]
+      : [
+          tc('nextRequest'),
+          name,
+          profile?.modelId && !name?.includes(profile.modelId) ? profile.modelId : null,
+          visibleEffort,
+        ]
   )
     .filter(Boolean)
     .join(' · ');

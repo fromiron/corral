@@ -277,7 +277,7 @@ export function ComposerActivity({
         if (!run.live && run.presence.kind === 'succeeded' && !attention) return null;
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
         return {
-          glyph: run.presence.glyph,
+          glyph: state || attention || run.presence.tone !== 'active' ? run.presence.glyph : null,
           tone: run.presence.tone,
           ...(state ? { state } : {}),
           ...(attention && model ? { text: actionLabel(model, tw), warning: true } : {}),

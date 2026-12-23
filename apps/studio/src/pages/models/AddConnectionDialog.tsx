@@ -7,7 +7,7 @@ import {
   type ModelProfileView,
   type ProviderAuthView,
 } from '@corral/client';
-
+import { readableModelName } from '@corral/core';
 import {
   Button,
   ConnectedMark,
@@ -638,7 +638,7 @@ function FoundFace({
   const refresh = useModelSettingsRefresh();
   const found = profiles
     .filter((view) => view.provider === providerId && modelReady(view))
-    .map((view) => ({ id: view.modelId, name: view.modelName ?? view.modelId }));
+    .map((view) => ({ id: view.modelId, name: readableModelName(view) }));
   const unique = [...new Map(found.map((item) => [item.id, item])).values()];
   const reading = unique.length === 0;
   const [reads, setReads] = useState(0);

@@ -136,7 +136,7 @@ it('shows a participant that kept its default name once, and a numbered one with
     config: {
       participants: [
         { participantId: 'p1', name: 'GPT-6 Luna', modelProfile: 'luna' },
-        { participantId: 'p2', name: 'flash', modelProfile: 'flash' },
+        { participantId: 'p2', name: 'Flash', modelProfile: 'flash' },
         { participantId: 'p3', name: 'GPT-6 Luna (2)', modelProfile: 'luna' },
       ],
       secretary: { modelProfile: 'luna' },
@@ -145,7 +145,7 @@ it('shows a participant that kept its default name once, and a numbered one with
   act(() => root?.render(<MeetingParticipants view={named} projectId="project_1" />));
   expect([...host.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
     'GPT-6 Luna',
-    'flash',
+    'Flash',
     'GPT-6 Luna (2)OpenAI · GPT-6 Luna',
     'secretaryOpenAI · GPT-6 Luna',
   ]);

@@ -1,5 +1,5 @@
 import { ApiError, type ModelsApi } from '@corral/client';
-import type { RunSummary } from '@corral/core';
+import { type RunSummary, readableModelName } from '@corral/core';
 import { Gauge, Minimize2, Pause, Play, Sparkles, Square } from '@corral/react/icons';
 import type { AppCommand } from '../../../commandRegistry.ts';
 import type { StudioServices } from '../../../services.tsx';
@@ -135,7 +135,7 @@ export async function autoCompaction(
   try {
     const chosen = await find();
     if (!chosen) return refuse(tc('autocompaction.noModel'));
-    const model = chosen.modelName ?? chosen.modelId;
+    const model = readableModelName(chosen);
     const unknown = tc('autocompaction.unknown', { model });
     if (wanted === undefined) {
       const policy = chosen.contextPolicy;

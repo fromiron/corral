@@ -324,6 +324,35 @@ export function useStepName(simulated = false) {
           : row.name;
 }
 
+const NOW: Record<string, string> = {
+  ...Object.fromEntries([...FILE_READS, 'read_document'].map((name) => [name, 'read'])),
+  ...Object.fromEntries([...EDITS].map((name) => [name, 'edit'])),
+  delete_file: 'delete',
+  move_file: 'move',
+  list_files: 'list',
+  search: 'search',
+  grep: 'search',
+  find: 'search',
+  run_command: 'command',
+};
+const NOW_MAX = 56;
+const shorten = (target: string) => {
+  const line = target.split('\n')[0]?.trim() ?? '';
+  return line.length > NOW_MAX ? `${line.slice(0, NOW_MAX)}…` : line;
+};
+
+export function useNowDoing(simulated = false) {
+  const t = useTranslations('Turn');
+  const stepName = useStepName(simulated);
+  return (row: ProcessRow | undefined) => {
+    if (!row || row.kind === 'agent') return null;
+    if (row.kind === 'model') return t('now.thinking');
+    const target = row.artifact?.name ?? row.target;
+    const key = NOW[row.name];
+    return key && target ? t(`now.${key as 'read'}`, { target: shorten(target) }) : stepName(row);
+  };
+}
+
 /**
  * The run row's head and the work log it opens: the source kit's progressive work log, composed
  * from observed requests and tools. The head is the log's toggle; the log opens right under it.

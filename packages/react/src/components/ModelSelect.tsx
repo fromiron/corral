@@ -1,3 +1,4 @@
+import { readableModelName } from '@corral/core';
 import { useTranslations } from 'use-intl';
 import {
   type AgentMark,
@@ -63,9 +64,9 @@ export function profileChoices(
             },
           }
         : {}),
-      name:
-        profile.modelName ??
-        (profile.modelId && profile.providerName ? profile.modelId : profile.label),
+      name: profile.modelId
+        ? readableModelName({ modelId: profile.modelId, modelName: profile.modelName })
+        : (profile.modelName ?? profile.label),
       description: [own, profile.available ? '' : labels.unavailable].filter(Boolean).join(' · '),
       group,
       keywords: [profile.profileId, profile.modelId, profile.providerName, profile.provider]

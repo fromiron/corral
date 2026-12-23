@@ -6400,6 +6400,16 @@
     "commands": "명령 {count, number}개 실행",
     "requests": "모델 요청 {count, number}건",
     "request": "모델 요청 {no}",
+    "now": {
+      "thinking": "생각하는 중",
+      "read": "{target} 읽는 중",
+      "edit": "{target} 편집하는 중",
+      "delete": "{target} 삭제하는 중",
+      "move": "{target} 옮기는 중",
+      "list": "{target} 목록 보는 중",
+      "search": "{target} 찾는 중",
+      "command": "{target} 실행하는 중"
+    },
     "requestPreparing": "응답 준비 중",
     "requestGenerating": "응답 생성 중",
     "requestFinished": "응답 완료",

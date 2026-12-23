@@ -70,7 +70,7 @@ import { ReplyBody } from './ReplySelection.tsx';
 import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { useRunEvidence } from './runEvidence.ts';
-import { TurnProcess, useStepName } from './TurnProcess.tsx';
+import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
 import { useCorralRun } from './useCorralChat.ts';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
 
@@ -332,7 +332,7 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
-  const stepName = useStepName(projection?.mode === 'mock');
+  const nowDoing = useNowDoing(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
     () => buildTurnProcess(state.events, projection, {}, label),
@@ -535,13 +535,8 @@ export function RunMessage({
     !streams.some(([, stream]) => stream.text) &&
     stopped.length === 0 &&
     visible.length === 0;
-  // The wait names the tool or role in progress, as the log names it; the head already says the
-  // state. A model request's name says nothing to the person, so it waits with the mark alone.
-  const activeStep = process.rows.filter((row) => row.active).at(-1);
-  const pendingStep =
-    activeStep && activeStep.kind !== 'model' && activeStep.kind !== 'agent'
-      ? stepName(activeStep)
-      : null;
+  // The wait says what goes on as the record has it; the head already says the state.
+  const pendingStep = nowDoing(process.rows.filter((row) => row.active).at(-1));
   const pendingWord = tw(presence.kind === 'working' ? 'activityWorking' : 'activityStarting');
 
   const unfinished = Boolean(sessionId) && !working && presence.kind !== 'succeeded';
@@ -942,7 +937,6 @@ export function RunMessage({
             data-testid="reply-pending"
             aria-live="off"
             className="h-(--lh-title) p-0"
-            // No words until a step is in progress: the mark alone.
             labels={{ status: pendingStep ?? pendingWord, words: [pendingStep ?? ''] }}
           />
         ) : null}

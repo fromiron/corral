@@ -17,6 +17,7 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
+  SizeScope,
   Skeleton,
   Tooltip,
 } from '@corral/react/components';
@@ -198,13 +199,17 @@ export const EntryCard = memo(function EntryCard({
     ) : null;
   if (runOnly)
     return runRow ? (
-      <article data-testid={`entry-${entry.entryId}`} className="chat-turn flex flex-col gap-2">
+      <article data-testid={`entry-${entry.entryId}`} className="chat-turn flex flex-col">
         {runRow}
       </article>
     ) : null;
   return (
-    <article data-testid={`entry-${entry.entryId}`} className="chat-turn flex flex-col gap-2">
-      <div className="flex flex-col items-end gap-1">
+    <article
+      data-testid={`entry-${entry.entryId}`}
+      data-continued={carriedHere || undefined}
+      className="chat-turn flex flex-col"
+    >
+      <div className="flex flex-col items-end">
         {/* The kit's sent message: a plain bubble, then its one meta line. It keeps the kit's
             entrance but not its position animation: the conversation holds every row in place
             itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
@@ -214,14 +219,14 @@ export const EntryCard = memo(function EntryCard({
           layout={false}
           // The line may take the column's width, not only the message's 80%: a reason fits
           // whole at a desktop width. It stays right-aligned and runs out to the left.
-          metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
+          metaProps={{ 'data-chat-part': 'meta', className: 'w-max min-h-7 max-w-[125%]' }}
           time={
             <time dateTime={entry.createdAt} title={full}>
               {when}
             </time>
           }
           actions={
-            <>
+            <SizeScope size="compact">
               <CopyTextButton text={entry.text} />
               {request.intent !== 'steer' && request.runId && request.state === 'started' ? (
                 requestRun && TERMINAL_RUN_STATUSES.has(requestRun.status) ? (
@@ -266,7 +271,7 @@ export const EntryCard = memo(function EntryCard({
                   </PopoverPopup>
                 </Popover>
               ) : null}
-            </>
+            </SizeScope>
           }
           status={
             <EntryStatus

@@ -212,7 +212,10 @@
 }
 /* Each message reserves its own action row, so turns need only the kit's gap between them. */
 .chat-turn {
-  margin-bottom: 16px;
+  margin-bottom: 40px;
+}
+.chat-turn[data-continued] {
+  margin-bottom: 0;
 }
 /* A turn holding the focus itself wears the kit's ring around its content, clear of the gap
    under it, so the ring is never cut by the header nor covered by what follows the turn. */
