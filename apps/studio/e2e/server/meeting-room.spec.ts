@@ -742,7 +742,9 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await page.goto(`${corral.server.url}/sessions/${targetId}`);
   await expect(requestBox(page)).toHaveValue('Keep my unsent request');
   await expect(
-    page.getByRole('link', { name: 'Open source meeting', exact: true }),
+    page
+      .getByRole('region', { name: 'Work handoffs', exact: true })
+      .getByTitle('Open source meeting'),
   ).toHaveAttribute('href', `/sessions/${id}`);
 
   await page.goto(`${corral.server.url}/sessions/${id}`);
@@ -775,7 +777,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
     expect.objectContaining({ runId: started.runId, state: 'started' }),
   );
   await expect(
-    page.getByRole('link', { name: 'Open run · Request completed', exact: true }),
+    page.locator('[data-outcome="state"]').filter({ hasText: 'Request completed' }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);

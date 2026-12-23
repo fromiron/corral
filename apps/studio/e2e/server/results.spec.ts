@@ -333,11 +333,8 @@ test('an explicit result link opens its exact version through reload', async ({ 
   await expect(page.getByTestId('run-document')).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
   await expect(page.getByTestId('result-body')).toContainText('Assistant (main) turn 2');
-  const results = page.getByRole('navigation', { name: 'Results' });
-  // One agent, one Output: a single final result.
-  await expect(results.getByRole('button')).toHaveCount(1);
-  await results.getByRole('button').click();
-  await expect(page).toHaveURL(new RegExp(`result=${selectedVersion}`));
+  // One agent, one Output: a single final result needs no list beside it.
+  await expect(page.getByRole('navigation', { name: 'Results' })).toHaveCount(0);
   await page.reload();
   await expect(page).toHaveURL(new RegExp(`result=${selectedVersion}`));
   await expect(page.getByTestId('result-body')).toContainText('Assistant (main) turn 2');

@@ -114,10 +114,10 @@ test('the isolated demo starts from one message and sends no provider request', 
   );
   const outcome = page.locator('[data-work-phase="completed"]');
   await expect(
-    outcome.getByRole('button', { name: /Round 1 · Demo · Sign in after logout · Failed/ }),
+    outcome.getByRole('button', { name: /Demo · Sign in after logout Failed Round 1/ }),
   ).toBeVisible();
   await expect(
-    outcome.getByRole('button', { name: /Round 2 · Demo · Sign in after logout · Passed/ }),
+    outcome.getByRole('button', { name: /Demo · Sign in after logout Passed Round 2/ }),
   ).toBeVisible();
   await expect(page.getByTestId('chat-timeline')).not.toContainText('Checks not configured');
   await expect(page.getByTestId('chat-timeline')).toContainText('Cleared the previous session');

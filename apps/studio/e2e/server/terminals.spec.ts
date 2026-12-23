@@ -208,18 +208,9 @@ test('terminal guidance follows observed active, uncertain and ended ownership w
   await expect(sessionRow).toContainText('Terminal needs attention');
   await expect(sessionRow).toHaveAttribute('href', terminalPath);
   await summary.click();
-  // Only this project has an item, so the row does not name it (inbox.md: "프로젝트 이름은
-  // 목록에 프로젝트가 둘 이상일 때만 보인다").
-  await page
-    .getByRole('list', { name: 'Waiting for you', exact: true })
-    .getByRole('button', {
-      name: 'Observed terminal owner · Terminal exit needs checking',
-      exact: true,
-    })
-    .click();
   const open = page
-    .getByRole('region', { name: 'Observed terminal owner', exact: true })
-    .getByRole('link', { name: 'Open terminal', exact: true });
+    .getByRole('region', { name: / \/ Observed terminal owner$/ })
+    .getByRole('link', { name: 'Check terminal', exact: true });
   await expect(open).toHaveAttribute('href', terminalPath);
   await open.click();
   await expect(panel).toBeVisible();
