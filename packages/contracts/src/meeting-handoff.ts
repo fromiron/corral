@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { WorkOptions } from './commands.ts';
+import { ErrorCode } from './errors.ts';
 import { PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { MeetingAnswerReference } from './meeting.ts';
@@ -83,6 +84,18 @@ export const MeetingHandoffRequest = z.strictObject({
 });
 export type MeetingHandoffRequest = z.infer<typeof MeetingHandoffRequest>;
 
+export const MeetingHandoffReason = z.enum([
+  'draft_open',
+  'active_run',
+  'pending_requests',
+  'target_busy',
+  'unconfirmed',
+  'cancelling',
+  'cancelled',
+  'criteria_limit',
+]);
+export type MeetingHandoffReason = z.infer<typeof MeetingHandoffReason>;
+
 export const MeetingHandoffReceipt = z.strictObject({
   ...Lineage,
   commandId: Identifier,
@@ -101,6 +114,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   criteria: z.array(z.string()).max(100).optional(),
   state: z.enum(['drafted', 'starting', 'started', 'refused', 'cancelled', 'uncertain']),
   detail: z.string().nullable(),
+  reason: z.union([MeetingHandoffReason, ErrorCode]).optional(),
   runId: Identifier.nullable(),
   createdAt: z.string(),
   /** Set when that side of the handoff has been deleted; the other session keeps this receipt. */

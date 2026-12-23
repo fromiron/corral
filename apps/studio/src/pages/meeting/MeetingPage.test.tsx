@@ -19,6 +19,7 @@ vi.mock('use-intl', () => ({
   useFormatter: () => ({ dateTime: () => 'local-date' }),
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => services.current }));
+vi.mock('../../workbench/useSessionAge.ts', () => ({ useSessionAge: () => () => 'now' }));
 vi.mock('../../workbench/useModels.ts', () => ({ useModelProfiles: () => null }));
 vi.mock('../../workbench/useCorralChat.ts', () => ({
   useCorralRun: () => ({ state: { projection: null, streams: {}, ...liveAnswer.current } }),

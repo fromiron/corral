@@ -10,7 +10,7 @@
 | 4 | `feat/bot-reuse` | 봇 복제, 참가자를 고르다가 새 봇 만들기 | 끝남 |
 | 5 | `feat/team-files` | 팀을 파일로 내보내고 가져오기 | 끝남 |
 | 6 | `feat/meeting-pins` | 지난 회의에서 고정한 구절을 다음 회의로 | 끝남 |
-| 7 | `feat/meeting-outcomes` | 회의에서 넘긴 일의 결과 보기 | 진행 중 |
+| 7 | `feat/meeting-outcomes` | 회의에서 넘긴 일의 결과 보기 | 끝남 |
 | 8 | `feat/design-language` | 디자인 킷과 디자인 샘플의 언어가 덜 적용된 화면 다듬기 | |
 
 막히거나 애매한 설계는 조언자(Astra 6.3) 세션에 묻는다.

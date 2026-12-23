@@ -6184,7 +6184,28 @@
     "resultLink": "결과 열기",
     "draftChanged": "대상 대화에 보내지 않은 입력이 생겼습니다. 입력을 정리한 뒤 미확인 시작을 다시 시도하세요. 기존 인계 명령은 보존됩니다.",
     "askAgain": "{name}에게 다시 묻기",
-    "askQuestion": "회의에서 처음 짚으신 아래 내용이 이 작업 결과로 풀렸는지 봐 주세요. 항목마다 풀림, 남음, 알 수 없음 가운데 하나로 답하고, 결과의 어느 부분을 보고 그렇게 판단했는지 알려 주세요."
+    "askQuestion": "회의에서 처음 짚으신 아래 내용이 이 작업 결과로 풀렸는지 봐 주세요. 항목마다 풀림, 남음, 알 수 없음 가운데 하나로 답하고, 결과의 어느 부분을 보고 그렇게 판단했는지 알려 주세요.",
+    "more": "더 보기",
+    "criteria": "완료 기준",
+    "leftOut": "넘기지 않은 기준",
+    "checks": "검사",
+    "checksPassed": "검사 {count, number}개 통과",
+    "checksFailed": "검사 {count, number}개 중 {failed, number}개 실패",
+    "checksRunning": "검사 중",
+    "checksNone": "검사 기록 없음",
+    "checksUnread": "검사 기록을 읽지 못함",
+    "filesChanged": "그 뒤 파일이 바뀜",
+    "filesUnknown": "지금 파일은 확인할 수 없음",
+    "reason": {
+      "draft_open": "대화에 쓰던 글이 있어 초안으로 남겼습니다.",
+      "active_run": "대화가 작업 중이어서 초안으로 남겼습니다.",
+      "pending_requests": "대화에 기다리는 요청이 있어 초안으로 남겼습니다.",
+      "target_busy": "대화가 닫혔거나 작업 중이어서 초안으로 남겼습니다.",
+      "unconfirmed": "시작됐는지 아직 확인하지 못했습니다.",
+      "cancelling": "취소하는 중입니다. 실행이 아직 확인해 주지 않았습니다.",
+      "cancelled": "취소했습니다.",
+      "criteria_limit": "완료 기준이 너무 많아 계획 하나에 담을 수 없습니다."
+    }
   },
   "MeetingBoard": {
     "title": "화이트보드",

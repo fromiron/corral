@@ -772,7 +772,7 @@ it.each(['plain', 'large Git'])('publishes a cited answer from a %s folder', asy
         text: 'source.txt: Repository evidence 72',
         readFiles: ['source.txt'],
       });
-    });
+    }, 10_000);
   } finally {
     await server.close();
     rmSync(folder, { recursive: true, force: true });

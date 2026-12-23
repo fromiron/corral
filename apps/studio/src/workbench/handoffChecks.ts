@@ -1,0 +1,66 @@
+import type { VerificationResultView, WorkspacesApi, WorktreeView } from '@corral/client';
+import type { RunResultBundle } from '@corral/contracts';
+import { useServices } from '../services.tsx';
+import { useWorkspaceReading } from './workspaceReading.ts';
+
+type BundleCheck = RunResultBundle['checks'][number];
+
+export type HandoffChecks =
+  | { kind: 'none' | 'running' }
+  | {
+      kind: 'evaluated';
+      passed: number;
+      total: number;
+      files: 'same' | 'changed' | 'unknown';
+      rows: Pick<BundleCheck, 'verificationId' | 'name' | 'verdict'>[];
+    };
+
+const isEvaluated = (check: BundleCheck) =>
+  check.matchesFinalTree && check.state === 'completed' && check.verdict !== 'not_evaluated';
+
+function filesSince(
+  checks: readonly BundleCheck[],
+  now: readonly Pick<VerificationResultView, 'verificationId' | 'stale'>[],
+  worktree: Pick<WorktreeView, 'missing' | 'removedAt'> | null,
+) {
+  if (!worktree || worktree.missing || worktree.removedAt) return 'unknown';
+  const seen = now.filter((item) =>
+    checks.some((check) => check.verificationId === item.verificationId),
+  );
+  if (!seen.length) return 'unknown';
+  return seen.every((item) => item.stale) ? 'changed' : 'same';
+}
+
+export async function readHandoffChecks(
+  workspaces: Pick<WorkspacesApi, 'runResultBundle' | 'verifications' | 'worktree'>,
+  sessionId: string,
+  runId: string,
+): Promise<HandoffChecks | null> {
+  const bundle = await workspaces.runResultBundle?.(sessionId, runId);
+  const rollup = bundle?.verdict?.checks;
+  if (!bundle || !rollup) return null;
+  if (rollup.kind === 'running') return { kind: 'running' };
+  if (rollup.kind !== 'evaluated') return { kind: 'none' };
+  const [now, worktree] = await Promise.all([
+    workspaces.verifications(sessionId).catch(() => []),
+    workspaces.worktree(sessionId).catch(() => null),
+  ]);
+  const checks = bundle.checks.filter(isEvaluated);
+  return {
+    kind: 'evaluated',
+    passed: rollup.passed,
+    total: rollup.evaluatedTotal,
+    files: filesSince(checks, now, worktree),
+    rows: [...new Map(checks.map((check) => [check.commandId, check])).values()],
+  };
+}
+
+export function useHandoffChecks(sessionId: string, runId: string | null, phase: string) {
+  const { workspaces } = useServices();
+  return useWorkspaceReading(
+    ['handoff-checks', sessionId, runId ?? ''],
+    phase,
+    async () => (workspaces && runId ? readHandoffChecks(workspaces, sessionId, runId) : null),
+    (checks) => checks?.kind === 'running',
+  );
+}

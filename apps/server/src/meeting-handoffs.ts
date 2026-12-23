@@ -144,6 +144,22 @@ export function meetingCriteriaSource(
   };
 }
 
+const HELD = {
+  draft_open: 'The target has an unsent draft.',
+  active_run: 'The target has an active run.',
+  pending_requests: 'The target has pending requests.',
+};
+
+function explain(
+  { receipt }: Stored,
+  detail: string | null,
+  reason?: MeetingHandoffReceipt['reason'],
+) {
+  receipt.detail = detail;
+  if (reason) receipt.reason = reason;
+  else delete receipt.reason;
+}
+
 export class MeetingHandoffError extends Error {
   readonly status: number;
   readonly conflict?: Extract<ReturnType<typeof selectMeetingCriteria>, { ok: false }>;
@@ -249,7 +265,7 @@ export class MeetingHandoffService {
       );
     stored.launch = parsed.data;
     stored.receipt.state = 'starting';
-    stored.receipt.detail = null;
+    explain(stored, null);
     this.save(stored);
     const work = this.dispatch(stored);
     this.pending.set(key, work);
@@ -265,7 +281,7 @@ export class MeetingHandoffService {
     const limit = planCriteriaLimit(stored.start.criteria);
     if (limit) {
       stored.receipt.state = 'refused';
-      stored.receipt.detail = limit.code;
+      explain(stored, limit.code, 'criteria_limit');
       this.save(stored);
       throw new MeetingHandoffError(limit.code, 400, limit);
     }
@@ -290,8 +306,11 @@ export class MeetingHandoffService {
       )
     ) {
       stored.receipt.state = 'drafted';
-      stored.receipt.detail =
-        'The target is unavailable or has other pending work; saved as a draft.';
+      explain(
+        stored,
+        'The target is unavailable or has other pending work; saved as a draft.',
+        'target_busy',
+      );
       this.save(stored);
       return this.view(stored);
     }
@@ -305,8 +324,11 @@ export class MeetingHandoffService {
     if (result) this.settle(stored, result);
     else if (!stored.cancelRequested) {
       stored.receipt.state = 'uncertain';
-      stored.receipt.detail =
-        'The start response is unknown. Check this receipt before retrying the same command.';
+      explain(
+        stored,
+        'The start response is unknown. Check this receipt before retrying the same command.',
+        'unconfirmed',
+      );
       this.save(stored);
     }
     if (stored.cancelRequested) {
@@ -431,7 +453,14 @@ export class MeetingHandoffService {
         const pending = target.entries.some((entry) =>
           ['queued', 'undelivered'].includes(entry.state),
         );
-        const draft = request.action === 'draft' || request.targetHasDraft || active || pending;
+        const held = request.targetHasDraft
+          ? 'draft_open'
+          : active
+            ? 'active_run'
+            : pending
+              ? 'pending_requests'
+              : null;
+        const draft = request.action === 'draft' || held;
         const startCommandId = `meeting_start_${key}`;
         const entryId = `entry_handoff_${key}`;
         const permissions = request.permissionMode
@@ -471,13 +500,8 @@ export class MeetingHandoffService {
           runId: null,
           createdAt: now,
           result: null,
-          detail: request.targetHasDraft
-            ? 'The target has an unsent draft.'
-            : active
-              ? 'The target has an active run.'
-              : pending
-                ? 'The target has pending requests.'
-                : null,
+          detail: held ? HELD[held] : null,
+          ...(held ? { reason: held } : {}),
         };
         const stored: Stored = {
           receipt,
@@ -535,7 +559,11 @@ export class MeetingHandoffService {
       return this.view(stored);
     stored.cancelRequested = true;
     stored.receipt.state = 'uncertain';
-    stored.receipt.detail = 'Cancellation was requested; the runtime has not confirmed it yet.';
+    explain(
+      stored,
+      'Cancellation was requested; the runtime has not confirmed it yet.',
+      'cancelling',
+    );
     this.save(stored);
     try {
       if (state !== 'drafted')
@@ -560,7 +588,8 @@ export class MeetingHandoffService {
     const cancelled = !runId || result?.phase === 'cancelled';
     if (runId) delete stored.cancelRequested;
     stored.receipt.state = cancelled ? 'cancelled' : 'started';
-    stored.receipt.detail = cancelled ? 'The person cancelled this handoff.' : null;
+    if (cancelled) explain(stored, 'The person cancelled this handoff.', 'cancelled');
+    else explain(stored, null);
     this.db
       .transaction(() => {
         this.save(stored);
@@ -640,7 +669,8 @@ export class MeetingHandoffService {
                 : result.receipt.error?.code === 'RUN_ALREADY_ACTIVE'
                   ? 'drafted'
                   : 'refused';
-          stored.receipt.detail = result.receipt.error?.message ?? null;
+          const refused = result.receipt.error;
+          explain(stored, refused?.message ?? null, refused?.code);
         }
         if (stored.cancelRequested && result.runId) stored.receipt.state = 'uncertain';
         this.save(stored);
@@ -674,13 +704,14 @@ export class MeetingHandoffService {
 
   private view(stored: Stored): MeetingHandoffReceipt {
     const result = stored.receipt.runId ? this.deps.runResult(stored.receipt.runId) : null;
-    const source =
-      stored.receipt.sourceTitle === undefined
-        ? this.repository.session(stored.receipt.sourceSessionId)?.title
-        : undefined;
+    const titleOf = (kept: string | undefined, sessionId: string) =>
+      (kept ?? this.repository.session(sessionId)?.title)?.slice(0, 200) || undefined;
+    const sourceTitle = titleOf(stored.receipt.sourceTitle, stored.receipt.sourceSessionId);
+    const targetTitle = titleOf(stored.receipt.targetTitle, stored.receipt.targetSessionId);
     return {
       ...stored.receipt,
-      ...(source ? { sourceTitle: source.slice(0, 200) } : {}),
+      ...(sourceTitle ? { sourceTitle } : {}),
+      ...(targetTitle ? { targetTitle } : {}),
       criteria: stored.start.criteria,
       result: result
         ? {
