@@ -18,6 +18,7 @@
     "@corral/local-intelligence": "workspace:*",
     "@corral/server": "workspace:*",
     "@corral/storage-sqlite": "workspace:*",
-    "@corral/testkit": "workspace:*"
+    "@corral/testkit": "workspace:*",
+    "zod": "4.6.7"
   }
 }

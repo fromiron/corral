@@ -58,7 +58,7 @@ async function desktopAbout(updates: boolean, bridge = {}) {
       overlay: true,
       status: 'ready',
       gitAvailable: true,
-      workspace: '/data/workspaces/default',
+      workspace: '/data/my work/default',
       node: '26.13.1',
       updates,
       cliPath: null,
@@ -122,7 +122,15 @@ it('shows where the CLI was linked, the PATH edit and the undo action', async ()
   await act(async () => button('Add to PATH')?.click());
   for (const path of [receipt.command, receipt.target, receipt.pathChange])
     expect(container.textContent).toContain(path);
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  await act(async () => button('Copy command')?.click());
+  expect(writeText).toHaveBeenCalledWith(
+    "/home/person/.local/bin/corral mcp --workspace '/data/my work/default'",
+  );
+  expect(button('Copied')).toBeDefined();
   await act(async () => button('Remove from PATH')?.click());
   expect(setCliPath.mock.calls).toEqual([['install'], ['remove']]);
   expect(button('Add to PATH')).toBeDefined();
+  expect(container.textContent).not.toContain('mcp --workspace');
 });

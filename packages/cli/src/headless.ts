@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { PublicProofBriefView } from '@corral/contracts';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { listEvals } from '../../../apps/server/src/harness-diff/evals.ts';
 import { inspectConfig } from '../../../apps/server/src/repo-config/inspect.ts';
 import type { CliIO } from './index.ts';
 import { CliError } from './input.ts';
+import { type PublicProof, readProof } from './observe.ts';
 
 interface Options {
   json?: boolean;
@@ -14,6 +14,14 @@ interface Options {
   list?: boolean;
   'trust-hash'?: string;
 }
+export function writeProof(proof: PublicProof, json: boolean | undefined, io: CliIO) {
+  if (json) return io.write(JSON.stringify(proof));
+  io.write(
+    `Verdict: ${proof.latestVerdict ?? 'not recorded'}\nCriteria: ${proof.criteriaMatrix.rows.length}\nProvenance: ${proof.overallProvenance.kind}`,
+  );
+  for (const row of proof.checksCompare.rows)
+    io.write(`${row.name}: ${row.base.verdict} → ${row.head.verdict}`);
+}
 export async function headless(args: string[], options: Options, io: CliIO) {
   const [command, target, dir] = args;
   if (command === 'proof') {
@@ -21,17 +29,7 @@ export async function headless(args: string[], options: Options, io: CliIO) {
       throw new CliError('Use corral proof <runId> --db <path>.');
     const db = openReadOnlyDatabase(resolve(io.cwd, options.db));
     try {
-      const raw = new SqliteRunStore(db).getPublicProof(target);
-      if (!raw) throw new CliError('This run has no recorded public proof.');
-      const proof = PublicProofBriefView.parse(JSON.parse(raw));
-      if (options.json) io.write(JSON.stringify(proof));
-      else {
-        io.write(
-          `Verdict: ${proof.latestVerdict ?? 'not recorded'}\nCriteria: ${proof.criteriaMatrix.rows.length}\nProvenance: ${proof.overallProvenance.kind}`,
-        );
-        for (const row of proof.checksCompare.rows)
-          io.write(`${row.name}: ${row.base.verdict} → ${row.head.verdict}`);
-      }
+      writeProof(readProof(new SqliteRunStore(db), target), options.json, io);
     } finally {
       db.close();
     }

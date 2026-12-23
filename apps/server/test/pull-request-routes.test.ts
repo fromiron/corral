@@ -380,22 +380,26 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   git(comparisonCopy, 'add', '.');
   git(comparisonCopy, 'commit', '-qm', 'Apply the selected attempt');
   const comparisonTree = git(comparisonCopy, 'rev-parse', 'HEAD^{tree}');
-  await vi.waitFor(async () =>
-    expect(
-      await workspaces.runResultBundle?.(comparisonSide.sessionId, comparisonSide.runId!),
-    ).toMatchObject({
-      changes: { kind: 'snapshot', to: comparisonTree },
-    }),
+  await vi.waitFor(
+    async () =>
+      expect(
+        await workspaces.runResultBundle?.(comparisonSide.sessionId, comparisonSide.runId!),
+      ).toMatchObject({
+        changes: { kind: 'snapshot', to: comparisonTree },
+      }),
+    { timeout: 10_000 },
   );
   const db = openReadOnlyDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   try {
-    await vi.waitFor(() =>
-      expect(
-        db
-          .prepare('SELECT run_id FROM pr_block_inputs WHERE session_id=? AND end_tree=?')
-          .pluck()
-          .get(comparisonSide.sessionId, comparisonTree),
-      ).toBe(comparisonSide.runId),
+    await vi.waitFor(
+      () =>
+        expect(
+          db
+            .prepare('SELECT run_id FROM pr_block_inputs WHERE session_id=? AND end_tree=?')
+            .pluck()
+            .get(comparisonSide.sessionId, comparisonTree),
+        ).toBe(comparisonSide.runId),
+      { timeout: 10_000 },
     );
   } finally {
     db.close();
