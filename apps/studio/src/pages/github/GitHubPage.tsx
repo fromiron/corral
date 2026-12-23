@@ -3,7 +3,7 @@ import {
   Badge,
   Button,
   cn,
-  EmptyState,
+  EmptyView,
   fontWeights,
   Page,
   SectionLabel,
@@ -216,17 +216,12 @@ function Results({
   };
   if (!sources.length)
     return (
-      <EmptyState
+      <EmptyView
         title={t('noRepositories')}
-        action={
-          <Button
-            size="compact"
-            variant="tertiary"
-            render={<Link {...navigation.link('workspace', project)} />}
-          >
-            {t('connect')}
-          </Button>
-        }
+        action={{
+          label: t('connect'),
+          render: <Link {...navigation.link('workspace', project)} />,
+        }}
       />
     );
   return (
@@ -263,7 +258,7 @@ function Results({
         );
       })}
       {!filtered.length && (!visible.length || readable.length > 0) ? (
-        <EmptyState
+        <EmptyView
           title={t(
             filters.state === 'open' && !sources.some((s) => s.items.length || s.failure)
               ? data.kind === 'issues'
@@ -271,11 +266,7 @@ function Results({
                 : 'noPulls'
               : 'noMatches',
           )}
-          action={
-            <Button size="compact" variant="ghost" onClick={() => update(initial)}>
-              {t('clear')}
-            </Button>
-          }
+          action={{ label: t('clear'), onClick: () => update(initial) }}
         />
       ) : null}
       {failure ? (
@@ -370,7 +361,7 @@ function WorkList({ kind }: { kind: Kind }) {
             {t('read_failed')}
           </p>
         ) : !data || !entries.value ? (
-          <EmptyState title={t('demo')} />
+          <EmptyView title={t('demo')} />
         ) : (
           <Results
             key={key}

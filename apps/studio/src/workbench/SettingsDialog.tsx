@@ -138,8 +138,8 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
                 <X />
               </Button>
             </Tooltip>
-            <div className="flex shrink-0 flex-col gap-3 px-6 pt-5 pb-3 pr-12 sm:hidden">
-              <h2 className="text-title">{t('title')}</h2>
+            <div className="flex shrink-0 flex-col gap-3 px-6 pt-5 sm:hidden">
+              <h2 className="pr-6 text-title">{t('title')}</h2>
               <Select
                 label={t('title')}
                 value={section}

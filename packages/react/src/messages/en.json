@@ -1701,7 +1701,7 @@
       "attention": "Needs attention",
       "running": "In progress",
       "ready": "No run yet",
-      "completed": "Completed",
+      "completed": "Ended",
       "cancelled": "Cancelled",
       "empty": "Empty conversation",
       "settled": "Settled"
@@ -3504,7 +3504,6 @@
       "policiesFailed": "Could not check the execution policies."
     },
     "resources": {
-      "openSkills": "Open skills",
       "group": {
         "hooks": "Hooks",
         "extensions": "Extensions",
@@ -6948,6 +6947,7 @@
       "succeeded": "Completed",
       "cancelled": "Cancelled",
       "ready": "No run yet",
+      "needs_revision": "Needs revision",
       "empty": "Empty conversation"
     },
     "need": {

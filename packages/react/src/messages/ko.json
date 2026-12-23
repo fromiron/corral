@@ -1701,7 +1701,7 @@
       "attention": "확인 필요",
       "running": "진행 중",
       "ready": "실행 전",
-      "completed": "완료",
+      "completed": "종료",
       "cancelled": "취소됨",
       "empty": "빈 대화",
       "settled": "정리됨"
@@ -3504,7 +3504,6 @@
       "policiesFailed": "실행 정책을 확인하지 못했습니다."
     },
     "resources": {
-      "openSkills": "스킬 보기",
       "group": {
         "hooks": "Hook",
         "extensions": "확장",
@@ -6948,6 +6947,7 @@
       "succeeded": "완료",
       "cancelled": "취소됨",
       "ready": "실행 전",
+      "needs_revision": "보완 필요",
       "empty": "빈 대화"
     },
     "need": {

@@ -1,5 +1,5 @@
 import type { WorkSession } from '@corral/core';
-import { Button, EmptyState, Page } from '@corral/react/components';
+import { Button, EmptyView, Page } from '@corral/react/components';
 import { Link, notFound, useLoaderData } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import type { StudioServices } from '../../services.tsx';
@@ -44,9 +44,9 @@ export function BriefReview({ session, worktree }: { session: WorkSession; workt
       {worktree ? (
         <ProofBriefPanel session={session} frame="page" />
       ) : (
-        <EmptyState
+        <EmptyView
           title={t('noWorktree')}
-          action={<Button render={conversationLink}>{t('openConversation')}</Button>}
+          action={{ label: t('openConversation'), render: conversationLink }}
         />
       )}
     </Page>

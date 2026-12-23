@@ -445,7 +445,7 @@
     "apps/studio/src/pages/harness/ResourceSettingsPage.tsx": 11,
     "apps/studio/src/pages/inbox/InboxPage.tsx": 6,
     "apps/studio/src/pages/library/LibraryPage.tsx": 2,
-    "apps/studio/src/pages/library/LibraryResources.tsx": 13,
+    "apps/studio/src/pages/library/LibraryResources.tsx": 12,
     "apps/studio/src/pages/models/AddConnectionDialog.tsx": 47,
     "apps/studio/src/pages/models/ApiKeyInput.tsx": 6,
     "apps/studio/src/pages/models/ImageProfileSettings.tsx": 4,
