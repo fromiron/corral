@@ -25,6 +25,7 @@ import {
 } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { faceIn } from '../../../workbench/meetingBots.ts';
 import { carryAnswerToDraft } from '../../../workbench/sessionDraft.ts';
 import { type BoardCommand, chooseAlternative, reopenCards } from './boardActions.ts';
 import {
@@ -280,7 +281,8 @@ function DecisionCard({
       </div>
       <CardGroup border="outlined">
         {point.cards.map((card) => {
-          const names = [...new Set(card.sourceRefs.map((ref) => nameOf(ref.participantId)))];
+          const speakers = [...new Set(card.sourceRefs.map((ref) => ref.participantId))];
+          const names = speakers.map(nameOf);
           return (
             <Card
               key={card.cardId}
@@ -326,8 +328,13 @@ function DecisionCard({
                       aria-label={t('decide.by', { names: names.join(', ') })}
                       className="flex gap-0.5"
                     >
-                      {names.map((name) => (
-                        <AgentAvatar key={name} name={name} size={18} />
+                      {speakers.map((id) => (
+                        <AgentAvatar
+                          key={id}
+                          name={nameOf(id)}
+                          face={faceIn(view.config, id)}
+                          size={18}
+                        />
                       ))}
                     </span>
                   </CardAction>

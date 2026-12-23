@@ -2,6 +2,7 @@ import {
   MEETING_BOT_FACES,
   type MeetingBotDraft,
   type MeetingBotFace,
+  type MeetingConfig,
   type ModelChoice,
   TEAM_BOTS_MAX,
 } from '@corral/contracts';
@@ -24,7 +25,7 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { X } from '@corral/react/icons';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, type Ref, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
   type BotCard,
@@ -95,11 +96,15 @@ export function BotPickList({
   chosen,
   onChange,
   max = TEAM_BOTS_MAX,
+  modelOf,
+  searchRef,
 }: {
   bots: readonly BotCard[];
   chosen: readonly string[];
   onChange: (chosen: string[]) => void;
   max?: number;
+  modelOf?: (bot: BotCard) => string | undefined;
+  searchRef?: Ref<HTMLInputElement>;
 }) {
   const t = useTranslations('MeetingBots');
   const [query, setQuery] = useState('');
@@ -112,6 +117,7 @@ export function BotPickList({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <Input
+        ref={searchRef}
         type="search"
         aria-label={t('search')}
         placeholder={t('search')}
@@ -146,6 +152,9 @@ export function BotPickList({
                 className="gap-3 py-2.5"
               >
                 <BotSummary bot={bot} />
+                <span className="max-w-32 shrink-0 truncate text-caption text-muted-foreground empty:hidden">
+                  {modelOf?.(bot)}
+                </span>
               </CheckboxItem>
             );
           })}
@@ -529,6 +538,75 @@ export function TeamEditor({
         models={models}
         onChange={setSecretary}
       />
+    </EditorDialog>
+  );
+}
+
+export function SaveTeamDialog({
+  config,
+  onClose,
+}: {
+  config: MeetingConfig;
+  onClose: () => void;
+}) {
+  const t = useTranslations('MeetingBots');
+  const { client, reload, bots, state } = useMeetingBots();
+  const [teamId] = useState(newTeamId);
+  const [newIds] = useState(() => config.participants.map(newBotId));
+  const [name, setName] = useState('');
+  const { busy, problem, act } = useSaving(reload, onClose);
+  const spareFaces = MEETING_BOT_FACES.filter(
+    (face) => !config.participants.some((person) => person.face === face),
+  );
+  const people = config.participants.map((person, index) => {
+    const { participantId: _id, botId, face, name, aliases, role, prompt, ...model } = person;
+    const known = bots.some((bot) => bot.botId === botId);
+    return {
+      known,
+      botId: known && botId ? botId : (newIds[index] ?? newBotId()),
+      draft: {
+        name,
+        prompt,
+        face: face ?? spareFaces.shift() ?? 'rabbit',
+        ...(aliases ? { aliases } : {}),
+        ...(role ? { role } : {}),
+        model,
+      },
+    };
+  });
+  const { prompt: _prompt, ...secretary } = config.secretary;
+  const save = async () =>
+    client?.saveTeam(teamId, {
+      expectedRevision: 0,
+      draft: { name: name.trim(), botIds: people.map((person) => person.botId), secretary },
+      newBots: people.flatMap(({ known, botId, draft }) => (known ? [] : [{ botId, draft }])),
+    });
+  return (
+    <EditorDialog
+      title={t('saveTeam')}
+      busy={busy}
+      ready={Boolean(client && state === 'ready' && name.trim())}
+      why={state === 'failed' ? t('loadFailed') : undefined}
+      problem={problem}
+      onReload={() => void reload()}
+      onSubmit={() => void act(save, problemOf)}
+      onClose={onClose}
+    >
+      <Labelled label={t('teamName')}>
+        <Input
+          value={name}
+          maxLength={60}
+          required
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Labelled>
+      <ul aria-label={t('bots')} className="flex flex-col gap-2 px-2.5">
+        {people.map(({ botId, draft }) => (
+          <li key={botId} className="flex">
+            <BotSummary bot={draft} size={28} />
+          </li>
+        ))}
+      </ul>
     </EditorDialog>
   );
 }

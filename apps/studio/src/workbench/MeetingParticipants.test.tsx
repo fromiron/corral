@@ -38,6 +38,7 @@ vi.mock('@corral/react/components', () => ({
 vi.mock('@corral/react/icons', () => ({ Users: () => null }));
 
 import { MeetingParticipants } from './MeetingParticipants.tsx';
+import { NEW_MEETING } from './NewMeeting.tsx';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReturnType<typeof createRoot> | undefined;
@@ -63,7 +64,7 @@ it('distinguishes simulated participants and secretary from matching configured 
   services.live = false;
   const container = document.body.appendChild(document.createElement('div'));
   root = createRoot(container);
-  act(() => root?.render(<MeetingParticipants view={view} />));
+  act(() => root?.render(<MeetingParticipants view={view} projectId="project_1" />));
   const reviewer = container.querySelector('[data-participant="p2"]');
   expect(reviewer?.textContent).toContain('simulationVariantB');
   expect(reviewer?.textContent).not.toContain('OpenAI');
@@ -98,11 +99,10 @@ it('lists each participant with a short role behind one button, and says nothing
       },
     ],
   } as unknown as MeetingView;
-  act(() => root?.render(<MeetingParticipants view={withRole} />));
+  act(() => root?.render(<MeetingParticipants view={withRole} projectId="project_1" />));
   // One button named for what it lists; nobody in the list is a button.
-  expect([...host.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual([
-    'participants',
-  ]);
+  expect(host.querySelectorAll('button[aria-label="participants"]')).toHaveLength(1);
+  expect(host.querySelectorAll('ul button')).toHaveLength(0);
   expect(host.querySelector('[data-popup] ul')?.getAttribute('aria-label')).toBe('participants');
   const [first, second] = [...host.querySelectorAll('li')].map((item) => item.textContent);
   expect(first).toContain('설계');
@@ -121,7 +121,7 @@ it('lists each participant with a short role behind one button, and says nothing
 it('shows a participant named after its model once, and a renamed one with its model', () => {
   const host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
-  act(() => root?.render(<MeetingParticipants view={view} />));
+  act(() => root?.render(<MeetingParticipants view={view} projectId="project_1" />));
   const [first, second] = [...host.querySelectorAll('li')].map((item) => item.textContent);
   expect(first?.match(/OpenAI · Test A/g)).toHaveLength(1);
   expect(second).toContain('Reviewer');
@@ -142,11 +142,30 @@ it('shows a participant that kept its default name once, and a numbered one with
       secretary: { modelProfile: 'luna' },
     },
   } as unknown as MeetingView;
-  act(() => root?.render(<MeetingParticipants view={named} />));
+  act(() => root?.render(<MeetingParticipants view={named} projectId="project_1" />));
   expect([...host.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
     'GPT-6 Luna',
     'flash',
     'GPT-6 Luna (2)OpenAI · GPT-6 Luna',
     'secretaryOpenAI · GPT-6 Luna',
+  ]);
+});
+
+it('asks for a new meeting with the same people, secretary and project, and nothing of the talk', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  act(() => root?.render(<MeetingParticipants view={view} projectId="project_1" />));
+  const asked: unknown[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent).detail);
+  window.addEventListener(NEW_MEETING, hear);
+  act(() =>
+    [...host.querySelectorAll('button')].find((b) => b.textContent === 'sameTeam')?.click(),
+  );
+  window.removeEventListener(NEW_MEETING, hear);
+  expect(asked).toEqual([
+    {
+      projectId: 'project_1',
+      seed: { participants: view.config.participants, secretary: view.config.secretary },
+    },
   ]);
 });

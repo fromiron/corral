@@ -5979,7 +5979,12 @@
     "starters": "기본 봇",
     "mine": "내 봇",
     "fromStarterBot": "기본 봇으로 새 봇 만들기",
-    "fromStarterTeam": "기본 팀으로 새 팀 만들기"
+    "fromStarterTeam": "기본 팀으로 새 팀 만들기",
+    "pick": "봇 고르기",
+    "chosen": "{count}명 선택",
+    "seat": "회의에 부르기",
+    "saveTeam": "팀으로 저장",
+    "sameTeam": "이 구성으로 새 회의"
   },
   "MeetingsDecisions": {
     "gate": "최종 결정",

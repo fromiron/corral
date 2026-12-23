@@ -3,6 +3,7 @@ import {
   type MeetingBotBook,
   type MeetingBotDraft,
   type MeetingBotFace,
+  type MeetingConfig,
   type MeetingTeamDraft,
   STARTER_BOT_PREFIX,
 } from '@corral/contracts';
@@ -114,6 +115,9 @@ export function useMeetingBots() {
       team.botIds.flatMap((id) => bots.find((bot) => bot.botId === id) ?? []),
   };
 }
+
+export const faceIn = (config: MeetingConfig, participantId: string) =>
+  config.participants.find((person) => person.participantId === participantId)?.face;
 
 export const facesOf = (bots: readonly BotCard[]) =>
   bots.map((bot) => ({ id: bot.botId, name: bot.name, face: bot.face }));

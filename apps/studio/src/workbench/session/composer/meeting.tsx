@@ -102,6 +102,7 @@ function recipientsOf(config: MeetingConfig, secretary: string) {
     ...config.participants.map((participant) => ({
       id: participant.participantId,
       name: participant.name,
+      face: participant.face,
     })),
     { id: SECRETARY_ID, name: secretary },
   ];
@@ -342,7 +343,7 @@ export function MeetingSend({
           {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
           onChange={setRecipients}
           onPointerPress={() => input.current?.focus()}
-          trailing={<MeetingParticipants view={view} />}
+          trailing={<MeetingParticipants view={view} projectId={projectId} />}
         />
       </div>
       <MeetingActivity
