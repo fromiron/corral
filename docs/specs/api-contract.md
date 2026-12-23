@@ -138,6 +138,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |
 | POST /meeting-pets | `image/webp` 또는 `image/png` spritesheet, 16 MiB까지 | [펫 얼굴](features/meeting-bots.md#codex-펫을-얼굴로)을 저장하고 `{face}`를 돌려준다. 같은 그림은 같은 얼굴이다. 규격이 다르면 400 |
 | GET /meeting-pets/:sheet | — | 저장한 펫 그림. 없으면 404 |
+| POST /pet-drawings | `{profileId, prompt, size?, references}`. `references`는 base64 PNG 셋까지 | [펫 만들기](features/meeting-bots.md#펫-만들기)의 그림 한 장을 PNG로 돌려준다. 저장하지 않고 모델 사용 기록만 남긴다. 이미지 모델을 쓸 수 없으면 409 `IMAGE_PROFILE_UNAVAILABLE`, 공급자가 실패하면 502 `PROVIDER_FAILED`. 클라이언트가 끊으면 요청도 끊는다. 자동으로 다시 보내지 않는다 |
 | GET /codex-pets | — | 이 컴퓨터의 Codex에 설치한 펫 `{pets:[{name, face}]}`. 읽을 수 없는 펫은 뺀다 |
 | POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode,ask?:{participantId,question}}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 결과 본문의 `@이름`은 멘션이 아니다. `ask`가 있으면 [그 참가자에게만 다시 묻는다](features/meeting-whiteboard-plan.md#원래-발언자에게-다시-묻기). 이 인계의 기준이나 반론을 낸 참가자가 아니면 400. 자동 토론 없음 |
 | POST /runs/explain | `{commandId, sessionId, question, modelProfile, mode, startFrom?, aside?}` | 결과 질문 Run(에이전트 하나). 세션의 프로젝트에 기록. 도구 없이 답한다. `aside: true`는 [곁질문](features/transparent-context.md#곁질문-1)이다: `startFrom` 없이 끝난 마지막 실행까지의 차례를 읽고, 실행 목록과 대화가 이어받는 차례에서 빠지며 파일 접근을 잡지 않는다 |

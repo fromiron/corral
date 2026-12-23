@@ -778,6 +778,12 @@ html.transitioning *, html.transitioning *::before, html.transitioning *::after 
   58.54% { background-position: calc(var(--pet-size) * -4) calc(var(--pet-cell) * -7); }
   73.17%, 100% { background-position: calc(var(--pet-size) * -5) calc(var(--pet-cell) * -7); }
 }
+@keyframes pet-loop {
+  to { background-position-x: calc(var(--pet-size) * -1 * var(--pet-frames)); }
+}
+.pet-sprite[data-loop] {
+  background-position: 0 calc(var(--pet-cell) * -1 * var(--pet-row));
+}
 .pet-sprite[data-pose="failed"] {
   background-position: calc(var(--pet-size) * -7) calc(var(--pet-cell) * -5);
 }
@@ -793,6 +799,9 @@ html.transitioning *, html.transitioning *::before, html.transitioning *::after 
   }
   .pet-sprite[data-pose="failed"] {
     animation: pet-failed 1220ms step-end 1;
+  }
+  .pet-sprite[data-loop] {
+    animation: pet-loop calc(var(--pet-frames) * 140ms) steps(var(--pet-frames)) infinite;
   }
   .pet-greets:is(:hover, :focus-visible) .pet-sprite {
     animation: pet-waving 700ms step-end infinite;

@@ -41,7 +41,8 @@ import {
   useMeetingBots,
 } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
-import { readPetPackage } from './petPackage.ts';
+import { HatchPetButton, HatchPetDialog } from './pet/HatchPet.tsx';
+import { readPetPackage } from './pet/petPackage.ts';
 import { useReading } from './reading.ts';
 
 type Problem = 'conflict' | 'saveFailed' | 'deleteFailed';
@@ -330,6 +331,7 @@ function FaceField({
   const [problem, setProblem] = useState<'petUnreadable' | 'petFailed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
+  const [hatching, setHatching] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const group = useId();
   const known = new Map<MeetingBotFace, string | undefined>();
@@ -363,88 +365,103 @@ function FaceField({
     }
   };
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: dropping is a shortcut for the import button.
-    <div
-      className={cn(
-        'flex min-w-0 items-center gap-4 rounded-xl',
-        over && 'outline-2 outline-dashed outline-focus-ring',
-      )}
-      onDragOver={(event) => {
-        if (!pets || !event.dataTransfer.types.includes('Files')) return;
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(event) => {
-        if (!pets) return;
-        event.preventDefault();
-        setOver(false);
-        void take([...event.dataTransfer.files]);
-      }}
-    >
-      <span className="pet-greets grid size-28 shrink-0 place-items-center">
-        {isPetFace(value) ? (
-          <PetSprite src={petSheetPath(value)} size={100} pose="idle" />
-        ) : (
-          <BotFace face={value} size={80} />
+    <>
+      {pets && hatching ? (
+        <HatchPetDialog
+          pets={pets}
+          onMade={(face) => {
+            setImported((held) => [{ face }, ...held]);
+            onChange(face);
+          }}
+          onClose={() => setHatching(false)}
+        />
+      ) : null}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping is a shortcut for the import button. */}
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-4 rounded-xl',
+          over && 'outline-2 outline-dashed outline-focus-ring',
         )}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
-        <fieldset className="flex min-w-0 flex-wrap gap-1">
-          <legend className="sr-only">{t('face')}</legend>
-          {faces.map(({ face, name, label }) => (
-            <label
-              key={face}
-              title={label}
-              className={cn(
-                'pet-greets relative size-10 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
-                'has-focus-visible:outline-2 has-focus-visible:outline-focus-ring',
-                face === value ? 'ring-2 ring-foreground' : 'opacity-70 hover:opacity-100',
-              )}
-            >
+        onDragOver={(event) => {
+          if (!pets || !event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          if (!pets) return;
+          event.preventDefault();
+          setOver(false);
+          void take([...event.dataTransfer.files]);
+        }}
+      >
+        <span className="pet-greets grid size-28 shrink-0 place-items-center">
+          {isPetFace(value) ? (
+            <PetSprite src={petSheetPath(value)} size={100} pose="idle" />
+          ) : (
+            <BotFace face={value} size={80} />
+          )}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+          <fieldset className="flex min-w-0 flex-wrap gap-1">
+            <legend className="sr-only">{t('face')}</legend>
+            {faces.map(({ face, name, label }) => (
+              <label
+                key={face}
+                title={label}
+                className={cn(
+                  'pet-greets relative size-10 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
+                  'has-focus-visible:outline-2 has-focus-visible:outline-focus-ring',
+                  face === value ? 'ring-2 ring-foreground' : 'opacity-70 hover:opacity-100',
+                )}
+              >
+                <input
+                  type="radio"
+                  className="sr-only"
+                  name={group}
+                  aria-label={label}
+                  checked={face === value}
+                  onChange={() => onChange(face, name)}
+                />
+                <BotFace face={face} size={36} />
+              </label>
+            ))}
+          </fieldset>
+          {pets ? (
+            <>
               <input
-                type="radio"
-                className="sr-only"
-                name={group}
-                aria-label={label}
-                checked={face === value}
-                onChange={() => onChange(face, name)}
+                ref={files}
+                type="file"
+                hidden
+                multiple
+                accept=".zip,.json,.webp,.png"
+                aria-label={t('importPet')}
+                onChange={(event) => {
+                  void take([...(event.target.files ?? [])]);
+                  event.target.value = '';
+                }}
               />
-              <BotFace face={face} size={36} />
-            </label>
-          ))}
-        </fieldset>
-        {pets ? (
-          <>
-            <input
-              ref={files}
-              type="file"
-              hidden
-              multiple
-              accept=".zip,.json,.webp,.png"
-              aria-label={t('importPet')}
-              onChange={(event) => {
-                void take([...(event.target.files ?? [])]);
-                event.target.value = '';
-              }}
-            />
-            <Button
-              variant="tertiary"
-              size="compact"
-              disabled={busy}
-              onClick={() => files.current?.click()}
-            >
-              {t('importPet')}
-            </Button>
-          </>
-        ) : null}
-        {problem ? (
-          <p role="alert" className="text-danger">
-            {t(problem)}
-          </p>
-        ) : null}
+              <span className="flex flex-wrap gap-2">
+                <HatchPetButton pets={pets} onOpen={() => setHatching(true)} />
+                <Button
+                  variant="tertiary"
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => files.current?.click()}
+                >
+                  {t('importPet')}
+                </Button>
+              </span>
+            </>
+          ) : null}
+          {problem ? (
+            <p role="alert" className="text-danger">
+              {t(problem)}
+            </p>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

@@ -5992,6 +5992,55 @@
     "petUnreadable": "Codex 펫으로 읽을 수 없습니다. 내려받은 zip이나 pet.json과 spritesheet 파일을 고르세요.",
     "petFailed": "펫을 저장하지 못했습니다. 다시 시도하세요."
   },
+  "HatchPet": {
+    "open": "새 펫 만들기",
+    "resume": "만들던 펫 이어 보기",
+    "title": "펫 만들기",
+    "look": "펫의 모습",
+    "lookPlaceholder": "예: 동그란 안경을 쓴 차분한 보라색 문어",
+    "reference": "참고 그림 고르기",
+    "dropReference": "참고 그림 빼기",
+    "style": "그림체",
+    "model": "이미지 모델",
+    "noModel": "이미지 모델이 없습니다. 설정의 모델에서 이미지 모델을 먼저 추가하세요.",
+    "sketch": "모습 그리기",
+    "sketching": "그리는 중…",
+    "discard": "버리기",
+    "again": "다시 그리기",
+    "animate": "동작 {count}가지 그리기",
+    "progress": "{drawn}/{count} 그리는 중",
+    "use": "이 펫 쓰기",
+    "redraw": "{motion} 다시 그리기",
+    "unreadable": "그림에서 동작을 하나씩 나누지 못했습니다. 그 동작만 다시 그리세요.",
+    "failed": "그리지 못했습니다. {reason}",
+    "unsaved": "펫을 저장하지 못했습니다. 다시 시도하세요.",
+    "styles": {
+      "auto": "설명에 맞게",
+      "pixel": "픽셀",
+      "plush": "봉제 인형",
+      "clay": "점토",
+      "sticker": "스티커",
+      "flat-vector": "평면 일러스트",
+      "3d-toy": "3D 장난감",
+      "painterly": "회화"
+    },
+    "motions": {
+      "idle": "쉬기",
+      "running-right": "이동",
+      "waving": "인사",
+      "jumping": "기뻐하기",
+      "failed": "풀 죽기",
+      "waiting": "기다리기",
+      "running": "일하기",
+      "review": "살펴보기"
+    },
+    "states": {
+      "waiting": "차례 기다리는 중",
+      "drawing": "그리는 중",
+      "done": "완료",
+      "failed": "실패"
+    }
+  },
   "MeetingsDecisions": {
     "gate": "최종 결정",
     "waiting": "비서에게 정리를 요청한 뒤 결정 후보를 검토하고 채택하세요.",

@@ -152,7 +152,11 @@ it('gives a new bot the look and name of an imported pet, and offers the install
   const { toolbar, saved } = await open(
     { bots: [], teams: [] },
     {},
-    { save: async () => drawn, installed: async () => [{ name: 'Rocky', face: installed }] },
+    {
+      save: async () => drawn,
+      installed: async () => [{ name: 'Rocky', face: installed }],
+      draw: async () => new Blob(),
+    },
   );
   await press('New bot', toolbar);
   const within = dialog() as HTMLElement;

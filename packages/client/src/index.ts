@@ -70,6 +70,7 @@ import type {
   MeetingWithdrawDecisionRequest,
   NeedsYouItem,
   OpenPullRequest,
+  PetDrawingRequest,
   PetFace,
   PrBodySettings,
   PrBodySettingsView,
@@ -745,6 +746,7 @@ export class MeetingBotsApi implements MeetingBotsClient {
 export interface PetsClient {
   save(sheet: Blob): Promise<PetFace>;
   installed(): Promise<InstalledPet[]>;
+  draw(request: PetDrawingRequest, signal: AbortSignal): Promise<Blob>;
 }
 
 export class PetsApi implements PetsClient {
@@ -759,6 +761,16 @@ export class PetsApi implements PetsClient {
       body: sheet,
     });
     return face;
+  }
+  async draw(request: PetDrawingRequest, signal: AbortSignal): Promise<Blob> {
+    const response = await this.http.request('/pet-drawings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+    });
+    if (!response.ok) throw await apiError(response);
+    return response.blob();
   }
   async installed(): Promise<InstalledPet[]> {
     return (await this.http.json<{ pets: InstalledPet[] }>('/codex-pets')).pets;
