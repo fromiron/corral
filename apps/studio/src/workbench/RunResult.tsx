@@ -158,7 +158,7 @@ export function RunResult({
     !bundle.proposals.length &&
     !Object.values(resultSummary(bundle).review).some(Boolean);
   return (
-    <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
+    <div data-testid="run-result" className="flex min-w-0 flex-col pb-2 text-caption">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <button
           type="button"

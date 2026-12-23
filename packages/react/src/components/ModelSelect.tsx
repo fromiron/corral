@@ -64,9 +64,10 @@ export function profileChoices(
             },
           }
         : {}),
-      name: profile.modelId
-        ? readableModelName({ modelId: profile.modelId, modelName: profile.modelName })
-        : (profile.modelName ?? profile.label),
+      name:
+        profile.modelId && (profile.modelName || profile.providerName)
+          ? readableModelName({ modelId: profile.modelId, modelName: profile.modelName })
+          : (profile.modelName ?? profile.label),
       description: [own, profile.available ? '' : labels.unavailable].filter(Boolean).join(' · '),
       group,
       keywords: [profile.profileId, profile.modelId, profile.providerName, profile.provider]
