@@ -219,7 +219,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET·POST /sessions/:id/verifications | POST `{commandId, operationId?}` | 검증 명령 실행(202)과 결과 목록. `stale`은 실행 tree가 현재 사본과 다름, `configChanged`는 그 검사의 등록 명령 정의가 지금과 다르거나 삭제됨(다른 검사 변경은 제외) |
 | GET /sessions/:id/file-operations | — | broker가 한 파일 쓰기 기록(planned·applied·failed·uncertain) |
 | GET·POST /sessions/:id/comments, PATCH …/comments/:commentId | `{from, to, path, side, startLine, endLine, quote, body}` / `{state}` | 두 tree에 묶인 검토 의견. 초안만 지울 수 있음 |
-| POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds}` / 보낸 결과 | 의견 묶음의 본문과, 지시·새 Run으로 보낸 기록 |
+| POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds, withChange?}` / 보낸 결과 | 의견 묶음의 본문(`withChange`이면 수정 지시 대신 논의용 머리말과 의견이 달린 파일의 변경 내용)과, 지시·새 Run으로 보낸 기록 |
 | GET·POST /sessions/:id/decisions | `{from, to, decision, note}` | 승인·수정 요청. 워크트리가 바뀌면 `stale`. Studio는 정확한 from/to가 같은 판단만 현재 비교의 판단으로 표시 |
 | GET /sessions/:id/integration-plan?decisionId= | — | 파일별 apply·skip·conflict |
 | GET /sessions/:id/runs/:runId/result-bundle | — | [끝난 요청의 결과 묶음](features/proof-brief.md#끝난-요청의-결과-묶음) |

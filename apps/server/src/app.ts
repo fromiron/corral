@@ -4400,12 +4400,20 @@ async function createCorralServer(
     '/api/v1/sessions/:sessionId/feedback/text',
     guarded(async (request, reply) => {
       const body = parse(
-        z.strictObject({ commentIds: z.array(Identifier).min(1).max(100) }),
+        z.strictObject({
+          commentIds: z.array(Identifier).min(1).max(100),
+          withChange: z.boolean().optional(),
+        }),
         request,
         reply,
       );
       if (!body) return reply;
-      return { text: review.batchText(request.params.sessionId, body.commentIds) };
+      const { sessionId } = request.params;
+      return {
+        text: body.withChange
+          ? await review.discussionText(sessionId, body.commentIds)
+          : review.batchText(sessionId, body.commentIds),
+      };
     }),
   );
   app.post<SessionParams>(

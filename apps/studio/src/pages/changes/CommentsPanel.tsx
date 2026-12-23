@@ -308,6 +308,7 @@ export function CommentsPanel({
       const text = await workspaces.feedbackText(
         session.sessionId,
         drafts.map((c) => c.commentId),
+        { withChange: true },
       );
       openNewMeeting(session.projectId, {
         title: session.title,
