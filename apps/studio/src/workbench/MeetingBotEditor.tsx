@@ -1,0 +1,734 @@
+import {
+  MEETING_BOT_FACES,
+  type MeetingBotDraft,
+  type MeetingBotFace,
+  type MeetingConfig,
+  type ModelChoice,
+  type PetFace,
+  petSheetPath,
+  TEAM_BOTS_MAX,
+} from '@corral/contracts';
+import {
+  AgentAvatar,
+  BotFace,
+  Button,
+  CheckboxGroup,
+  CheckboxItem,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  fontWeights,
+  Input,
+  isPetFace,
+  PetSprite,
+  ScrollArea,
+  Textarea,
+  Tooltip,
+} from '@corral/react/components';
+import { X } from '@corral/react/icons';
+import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { useServices } from '../services.tsx';
+import {
+  type BotCard,
+  newBotId,
+  newTeamId,
+  parseAliases,
+  type TeamCard,
+  useMeetingBots,
+} from './meetingBots.ts';
+import { useMeetingModels } from './meetingModels.tsx';
+import { HatchPetButton, HatchPetDialog } from './pet/HatchPet.tsx';
+import { readPetPackage } from './pet/petPackage.ts';
+import { useReading } from './reading.ts';
+
+type Problem = 'conflict' | 'saveFailed' | 'deleteFailed';
+
+const problemOf = (error: unknown): Problem =>
+  error instanceof Error && 'code' in error && error.code === 'REVISION_CONFLICT'
+    ? 'conflict'
+    : 'saveFailed';
+
+function useSaving(reload: () => Promise<void>, onDone: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const act = async (work: () => Promise<unknown>, failed: (error: unknown) => Problem) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await work();
+      await reload();
+      onDone();
+    } catch (error) {
+      setProblem(failed(error));
+      if (failed(error) === 'conflict') await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, problem, setProblem, act };
+}
+
+export function BotSummary({
+  bot,
+  size = 36,
+}: {
+  bot: Pick<BotCard, 'name' | 'role' | 'description'> & { face?: MeetingBotFace | undefined };
+  size?: number;
+}) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-3">
+      <AgentAvatar name={bot.name} face={bot.face} size={size} round />
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-2 text-body">
+          <span className="truncate" style={{ fontVariationSettings: fontWeights.semibold }}>
+            {bot.name}
+          </span>
+          {bot.role ? (
+            <span className="shrink-0 text-caption text-muted-foreground">{bot.role}</span>
+          ) : null}
+        </span>
+        {bot.description ? (
+          <span className="truncate text-caption text-muted-foreground">{bot.description}</span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+export function BotPickList({
+  bots,
+  chosen,
+  onChange,
+  max = TEAM_BOTS_MAX,
+  modelOf,
+  searchRef,
+}: {
+  bots: readonly BotCard[];
+  chosen: readonly string[];
+  onChange: (chosen: string[]) => void;
+  max?: number;
+  modelOf?: (bot: BotCard) => string | undefined;
+  searchRef?: Ref<HTMLInputElement>;
+}) {
+  const t = useTranslations('MeetingBots');
+  const [query, setQuery] = useState('');
+  const wanted = query.trim().toLocaleLowerCase();
+  const shown = bots.filter((bot) =>
+    [bot.name, bot.role, bot.description, ...(bot.aliases ?? [])].some((text) =>
+      text?.toLocaleLowerCase().includes(wanted),
+    ),
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Input
+        ref={searchRef}
+        type="search"
+        aria-label={t('search')}
+        placeholder={t('search')}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.preventDefault();
+        }}
+      />
+      {shown.length ? (
+        <CheckboxGroup
+          aria-label={t('bots')}
+          className="w-full"
+          checkedIndices={
+            new Set(shown.flatMap((bot, index) => (chosen.includes(bot.botId) ? [index] : [])))
+          }
+        >
+          {shown.map((bot, index) => {
+            const checked = chosen.includes(bot.botId);
+            return (
+              <CheckboxItem
+                key={bot.botId}
+                index={index}
+                checked={checked}
+                disabled={!checked && chosen.length >= max}
+                label={[bot.name, bot.role, bot.description].filter(Boolean).join(', ')}
+                onToggle={() =>
+                  onChange(
+                    checked ? chosen.filter((id) => id !== bot.botId) : [...chosen, bot.botId],
+                  )
+                }
+                className="gap-3 py-2.5"
+              >
+                <BotSummary bot={bot} />
+                <span className="max-w-32 shrink-0 truncate text-caption text-muted-foreground empty:hidden">
+                  {modelOf?.(bot)}
+                </span>
+              </CheckboxItem>
+            );
+          })}
+        </CheckboxGroup>
+      ) : (
+        <p role="status" className="px-2.5 py-6 text-center text-muted-foreground">
+          {t('noMatch')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Labelled({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the field is the child.
+    <label className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="pl-2.5 text-muted-foreground">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function OptionalModel({
+  label,
+  value,
+  models,
+  onChange,
+}: {
+  label: string;
+  value: ModelChoice | undefined;
+  models: ReturnType<typeof useMeetingModels>;
+  onChange: (value: ModelChoice | undefined) => void;
+}) {
+  const t = useTranslations('MeetingBots');
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span aria-hidden className="pl-2.5 text-muted-foreground">
+        {label}
+      </span>
+      <div className="flex min-w-0 items-center gap-2">
+        {models.field(label, value ?? { modelProfile: '' }, onChange, t('modelLater'))}
+        {value ? (
+          <Tooltip content={t('clearModel')}>
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={t('clearModel')}
+              onClick={() => onChange(undefined)}
+            >
+              <X aria-hidden />
+            </Button>
+          </Tooltip>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function EditorDialog({
+  title,
+  busy,
+  ready,
+  why,
+  problem,
+  removal,
+  onReload,
+  onSubmit,
+  onClose,
+  children,
+}: {
+  title: string;
+  busy: boolean;
+  ready: boolean;
+  why?: string | undefined;
+  problem: Problem | null;
+  removal?: { warning: string; run: () => void } | undefined;
+  onReload: () => void;
+  onSubmit: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const t = useTranslations('MeetingBots');
+  const [removing, setRemoving] = useState(false);
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent size="lg" position="top" className="origin-top overflow-hidden">
+        <form
+          className="grid max-h-[calc(88dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (ready && !busy) onSubmit();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <ScrollArea scrollFade className="-mx-4 -my-1 h-auto min-h-0 w-[calc(100%+2rem)]">
+            <div className="flex flex-col gap-4 px-4 py-1">{children}</div>
+          </ScrollArea>
+          <div>
+            <div className="mt-4 flex flex-col gap-2 empty:hidden">
+              {problem ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+                  <span>{t(problem)}</span>
+                  {problem === 'conflict' ? (
+                    <Button variant="tertiary" size="compact" onClick={onReload}>
+                      {t('reload')}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : why ? (
+                <p className="text-muted-foreground">{why}</p>
+              ) : null}
+              {removing && removal ? <p role="alert">{removal.warning}</p> : null}
+            </div>
+            {removing && removal ? (
+              <DialogFooter>
+                <Button variant="tertiary" disabled={busy} onClick={() => setRemoving(false)}>
+                  {t('cancel')}
+                </Button>
+                <Button tone="destructive" disabled={busy} onClick={removal.run}>
+                  {t('delete')}
+                </Button>
+              </DialogFooter>
+            ) : (
+              <DialogFooter>
+                {removal ? (
+                  <Button
+                    variant="ghost"
+                    tone="destructive"
+                    className="mr-auto"
+                    disabled={busy}
+                    onClick={() => setRemoving(true)}
+                  >
+                    {t('delete')}
+                  </Button>
+                ) : null}
+                <Button variant="tertiary" disabled={busy} onClick={onClose}>
+                  {t('cancel')}
+                </Button>
+                <Button type="submit" disabled={busy || !ready}>
+                  {busy ? t('saving') : t('save')}
+                </Button>
+              </DialogFooter>
+            )}
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function FaceField({
+  value,
+  onChange,
+}: {
+  value: MeetingBotFace;
+  onChange: (face: MeetingBotFace, name?: string) => void;
+}) {
+  const t = useTranslations('MeetingBots');
+  const { pets } = useServices();
+  const { bots } = useMeetingBots();
+  const installed = useReading('codex-pets', '', () => pets?.installed() ?? Promise.resolve([]));
+  const [imported, setImported] = useState<{ face: PetFace; name?: string | undefined }[]>([]);
+  const [problem, setProblem] = useState<'petUnreadable' | 'petFailed' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const [hatching, setHatching] = useState(false);
+  const files = useRef<HTMLInputElement>(null);
+  const group = useId();
+  const known = new Map<MeetingBotFace, string | undefined>();
+  for (const pet of [...imported, ...(installed.state === 'ready' ? installed.value : [])])
+    if (!known.get(pet.face)) known.set(pet.face, pet.name);
+  for (const bot of bots)
+    if (isPetFace(bot.face) && !known.get(bot.face)) known.set(bot.face, bot.name);
+  if (isPetFace(value) && !known.has(value)) known.set(value, undefined);
+  const faces = [
+    ...[...known].map(([face, name]) => ({ face, name, label: name ?? t('pet') })),
+    ...MEETING_BOT_FACES.map((face) => ({ face, name: undefined, label: t(`faces.${face}`) })),
+  ];
+  const take = async (chosen: File[]) => {
+    if (!pets || !chosen.length) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const pet = await readPetPackage(chosen).catch(() => null);
+      if (!pet) return setProblem('petUnreadable');
+      const face = await pets.save(pet.sheet);
+      setImported((held) => [{ face, name: pet.name }, ...held]);
+      onChange(face, pet.name);
+    } catch (error) {
+      setProblem(
+        error instanceof Error && 'code' in error && error.code === 'SCHEMA_INVALID'
+          ? 'petUnreadable'
+          : 'petFailed',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {pets && hatching ? (
+        <HatchPetDialog
+          pets={pets}
+          onMade={(face) => {
+            setImported((held) => [{ face }, ...held]);
+            onChange(face);
+          }}
+          onClose={() => setHatching(false)}
+        />
+      ) : null}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping is a shortcut for the import button. */}
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-4 rounded-xl',
+          over && 'outline-2 outline-dashed outline-focus-ring',
+        )}
+        onDragOver={(event) => {
+          if (!pets || !event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          if (!pets) return;
+          event.preventDefault();
+          setOver(false);
+          void take([...event.dataTransfer.files]);
+        }}
+      >
+        <span className="pet-greets grid size-28 shrink-0 place-items-center">
+          {isPetFace(value) ? (
+            <PetSprite src={petSheetPath(value)} size={100} pose="idle" />
+          ) : (
+            <BotFace face={value} size={80} />
+          )}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+          <fieldset className="flex min-w-0 flex-wrap gap-1">
+            <legend className="sr-only">{t('face')}</legend>
+            {faces.map(({ face, name, label }) => (
+              <label
+                key={face}
+                title={label}
+                className={cn(
+                  'pet-greets relative size-10 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
+                  'has-focus-visible:outline-2 has-focus-visible:outline-focus-ring',
+                  face === value ? 'ring-2 ring-foreground' : 'opacity-70 hover:opacity-100',
+                )}
+              >
+                <input
+                  type="radio"
+                  className="sr-only"
+                  name={group}
+                  aria-label={label}
+                  checked={face === value}
+                  onChange={() => onChange(face, name)}
+                />
+                <BotFace face={face} size={36} />
+              </label>
+            ))}
+          </fieldset>
+          {pets ? (
+            <>
+              <input
+                ref={files}
+                type="file"
+                hidden
+                multiple
+                accept=".zip,.json,.webp,.png"
+                aria-label={t('importPet')}
+                onChange={(event) => {
+                  void take([...(event.target.files ?? [])]);
+                  event.target.value = '';
+                }}
+              />
+              <span className="flex flex-wrap gap-2">
+                <HatchPetButton pets={pets} onOpen={() => setHatching(true)} />
+                <Button
+                  variant="tertiary"
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => files.current?.click()}
+                >
+                  {t('importPet')}
+                </Button>
+              </span>
+            </>
+          ) : null}
+          {problem ? (
+            <p role="alert" className="text-danger">
+              {t(problem)}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+}
+
+const BLANK_BOT: MeetingBotDraft = { name: '', prompt: '', face: 'rabbit' };
+
+export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose: () => void }) {
+  const t = useTranslations('MeetingBots');
+  const { client, reload, bots } = useMeetingBots();
+  const [target, setTarget] = useState(() => ({
+    botId: bot?.revision ? bot.botId : newBotId(),
+    revision: bot?.revision ?? 0,
+  }));
+  const [draft, setDraft] = useState<MeetingBotDraft>(bot ?? BLANK_BOT);
+  const [aliases, setAliases] = useState(bot?.aliases?.join(', ') ?? '');
+  const { busy, problem, setProblem, act } = useSaving(reload, onClose);
+  const models = useMeetingModels(busy);
+  const change = (patch: Partial<MeetingBotDraft>) => setDraft((now) => ({ ...now, ...patch }));
+  const save = () => {
+    const role = draft.role?.trim();
+    const description = draft.description?.trim();
+    const callings = parseAliases(aliases, draft.name);
+    return client?.saveBot(target.botId, {
+      expectedRevision: target.revision,
+      draft: {
+        name: draft.name.trim(),
+        prompt: draft.prompt.trim(),
+        face: draft.face,
+        ...(callings.length ? { aliases: callings } : {}),
+        ...(role ? { role } : {}),
+        ...(description ? { description } : {}),
+        ...(draft.model ? { model: draft.model } : {}),
+      },
+    });
+  };
+  const takeSaved = () => {
+    const current = bots.find((item) => item.botId === target.botId);
+    setProblem(null);
+    if (!current?.revision) return setTarget({ ...target, revision: 0 });
+    setTarget({ botId: current.botId, revision: current.revision });
+    setDraft(current);
+    setAliases(current.aliases?.join(', ') ?? '');
+  };
+  return (
+    <EditorDialog
+      title={t(target.revision ? 'editBot' : bot ? 'fromStarterBot' : 'newBot')}
+      busy={busy}
+      ready={Boolean(client && draft.name.trim())}
+      problem={problem}
+      removal={
+        target.revision
+          ? {
+              warning: t('deleteBot', { name: draft.name }),
+              run: () =>
+                void act(
+                  async () => client?.removeBot(target.botId),
+                  () => 'deleteFailed',
+                ),
+            }
+          : undefined
+      }
+      onReload={takeSaved}
+      onSubmit={() => void act(async () => save(), problemOf)}
+      onClose={onClose}
+    >
+      <FaceField
+        value={draft.face}
+        onChange={(face, name) =>
+          change({ face, ...(name && !draft.name.trim() ? { name: name.slice(0, 40) } : {}) })
+        }
+      />
+      <div className="flex min-w-0 gap-3">
+        <Labelled label={t('name')}>
+          <Input
+            value={draft.name}
+            maxLength={40}
+            required
+            onChange={(event) => change({ name: event.target.value })}
+          />
+        </Labelled>
+        <Labelled label={t('role')}>
+          <Input
+            value={draft.role ?? ''}
+            maxLength={40}
+            placeholder={t('rolePlaceholder')}
+            onChange={(event) => change({ role: event.target.value })}
+          />
+        </Labelled>
+      </div>
+      <Labelled label={t('description')}>
+        <Input
+          value={draft.description ?? ''}
+          maxLength={200}
+          placeholder={t('descriptionPlaceholder')}
+          onChange={(event) => change({ description: event.target.value })}
+        />
+      </Labelled>
+      <Labelled label={t('prompt')}>
+        <Textarea
+          value={draft.prompt}
+          maxLength={4000}
+          rows={5}
+          placeholder={t('promptPlaceholder')}
+          onChange={(event) => change({ prompt: event.target.value })}
+        />
+      </Labelled>
+      <Labelled label={t('aliases')}>
+        <Input
+          value={aliases}
+          placeholder={t('aliasesPlaceholder')}
+          onChange={(event) => setAliases(event.target.value)}
+        />
+      </Labelled>
+      <OptionalModel
+        label={t('model')}
+        value={draft.model}
+        models={models}
+        onChange={(model) =>
+          setDraft(({ model: _model, ...rest }) => (model ? { ...rest, model } : rest))
+        }
+      />
+    </EditorDialog>
+  );
+}
+
+export function TeamEditor({
+  team,
+  onClose,
+}: {
+  team?: TeamCard | undefined;
+  onClose: () => void;
+}) {
+  const t = useTranslations('MeetingBots');
+  const { client, reload, bots, teams } = useMeetingBots();
+  const [target, setTarget] = useState(() => ({
+    teamId: team?.revision ? team.teamId : newTeamId(),
+    revision: team?.revision ?? 0,
+  }));
+  const [name, setName] = useState(team?.name ?? '');
+  const [botIds, setBotIds] = useState<string[]>(team?.botIds ?? []);
+  const [secretary, setSecretary] = useState(team?.secretary);
+  const { busy, problem, setProblem, act } = useSaving(reload, onClose);
+  const models = useMeetingModels(busy);
+  const takeSaved = () => {
+    const current = teams.find((item) => item.teamId === target.teamId);
+    setProblem(null);
+    if (!current?.revision) return setTarget({ ...target, revision: 0 });
+    setTarget({ teamId: current.teamId, revision: current.revision });
+    setName(current.name);
+    setBotIds(current.botIds);
+    setSecretary(current.secretary);
+  };
+  return (
+    <EditorDialog
+      title={t(target.revision ? 'editTeam' : team ? 'fromStarterTeam' : 'newTeam')}
+      busy={busy}
+      ready={Boolean(client && name.trim() && botIds.length >= 2)}
+      why={name.trim() && botIds.length < 2 ? t('tooFew') : undefined}
+      problem={problem}
+      removal={
+        target.revision
+          ? {
+              warning: t('deleteTeam', { name }),
+              run: () =>
+                void act(
+                  async () => client?.removeTeam(target.teamId),
+                  () => 'deleteFailed',
+                ),
+            }
+          : undefined
+      }
+      onReload={takeSaved}
+      onSubmit={() =>
+        void act(
+          async () =>
+            client?.saveTeam(target.teamId, {
+              expectedRevision: target.revision,
+              draft: { name: name.trim(), botIds, ...(secretary ? { secretary } : {}) },
+            }),
+          problemOf,
+        )
+      }
+      onClose={onClose}
+    >
+      <Labelled label={t('teamName')}>
+        <Input
+          value={name}
+          maxLength={60}
+          required
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Labelled>
+      <BotPickList bots={bots} chosen={botIds} onChange={setBotIds} />
+      <OptionalModel
+        label={t('secretary')}
+        value={secretary}
+        models={models}
+        onChange={setSecretary}
+      />
+    </EditorDialog>
+  );
+}
+
+export function SaveTeamDialog({
+  config,
+  onClose,
+}: {
+  config: MeetingConfig;
+  onClose: () => void;
+}) {
+  const t = useTranslations('MeetingBots');
+  const { client, reload, bots, state } = useMeetingBots();
+  const [teamId] = useState(newTeamId);
+  const [newIds] = useState(() => config.participants.map(newBotId));
+  const [name, setName] = useState('');
+  const { busy, problem, act } = useSaving(reload, onClose);
+  const spareFaces = MEETING_BOT_FACES.filter(
+    (face) => !config.participants.some((person) => person.face === face),
+  );
+  const people = config.participants.map((person, index) => {
+    const { participantId: _id, botId, face, name, aliases, role, prompt, ...model } = person;
+    const known = bots.some((bot) => bot.botId === botId);
+    return {
+      known,
+      botId: known && botId ? botId : (newIds[index] ?? newBotId()),
+      draft: {
+        name,
+        prompt,
+        face: face ?? spareFaces.shift() ?? 'rabbit',
+        ...(aliases ? { aliases } : {}),
+        ...(role ? { role } : {}),
+        model,
+      },
+    };
+  });
+  const { prompt: _prompt, ...secretary } = config.secretary;
+  const save = async () =>
+    client?.saveTeam(teamId, {
+      expectedRevision: 0,
+      draft: { name: name.trim(), botIds: people.map((person) => person.botId), secretary },
+      newBots: people.flatMap(({ known, botId, draft }) => (known ? [] : [{ botId, draft }])),
+    });
+  return (
+    <EditorDialog
+      title={t('saveTeam')}
+      busy={busy}
+      ready={Boolean(client && state === 'ready' && name.trim())}
+      why={state === 'failed' ? t('loadFailed') : undefined}
+      problem={problem}
+      onReload={() => void reload()}
+      onSubmit={() => void act(save, problemOf)}
+      onClose={onClose}
+    >
+      <Labelled label={t('teamName')}>
+        <Input
+          value={name}
+          maxLength={60}
+          required
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Labelled>
+      <ul aria-label={t('bots')} className="flex flex-col gap-2 px-2.5">
+        {people.map(({ botId, draft }) => (
+          <li key={botId} className="flex">
+            <BotSummary bot={draft} size={28} />
+          </li>
+        ))}
+      </ul>
+    </EditorDialog>
+  );
+}

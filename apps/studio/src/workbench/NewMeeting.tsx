@@ -1,17 +1,21 @@
-import type { MeetingConfig, ModelChoice } from '@corral/contracts';
-import { modelNameAlone } from '@corral/core';
-import { useModelDisplayName } from '@corral/react';
-
+import type {
+  MeetingConfig,
+  MeetingParticipant,
+  ModelChoice,
+  TextAttachment,
+} from '@corral/contracts';
 import {
+  AgentAvatar,
+  BotFaces,
   Button,
   Collapse,
+  cn,
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
-  ModelSelect,
   ScrollArea,
   Textarea,
   Tooltip,
@@ -22,12 +26,22 @@ import { type FormEvent, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
-import { AutoModelMenu } from './AutoModelMenu.tsx';
-import { useExternalAgents } from './automation.ts';
-import { externalModelOptionId, useExternalModelOptions } from './externalModelOptions.ts';
-import { sessionRunMode } from './modelChoice.ts';
+import { BotPickList } from './MeetingBotEditor.tsx';
+import { facesOf, parseAliases, type TeamCard, useMeetingBots } from './meetingBots.ts';
+import { useMeetingModels } from './meetingModels.tsx';
+import {
+  blankDraft,
+  callingsOf,
+  draftsFrom,
+  freeName,
+  NO_MODEL,
+  type RosterDraft,
+  sameBots,
+  seatBots,
+  seatsFor,
+} from './meetingRoster.ts';
 import { useSettingsNavigation } from './navigation.ts';
-import { useModelProfiles } from './useModels.ts';
+import { writeComposerDraft } from './sessionDraft.ts';
 
 const TEMPLATE = ['architect', 'builder', 'tester'] as const;
 
@@ -38,35 +52,19 @@ const FIELD_LABEL = 'pl-2.5 text-muted-foreground';
 const COLUMNS =
   'grid-cols-[1.75rem_minmax(0,1fr)_1.75rem] @sm:grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)_1.75rem]';
 
-interface Draft {
-  key: string;
-  name: string | null;
-  aliases: string;
-  role: string;
-  prompt: string;
-  choice: ModelChoice;
-  open: boolean;
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
+/** What a new meeting opens with instead of the defaults. */
+export interface NewMeetingSeed {
+  participants?: MeetingParticipant[];
+  secretary?: MeetingConfig['secretary'];
+  title?: string;
+  draft?: { text: string; attachments: TextAttachment[] };
 }
 
-const blank = (key: string, choice: ModelChoice): Draft => ({
-  key,
-  name: null,
-  aliases: '',
-  role: '',
-  prompt: '',
-  choice,
-  open: false,
-});
-
-/** Comma-separated callings, without repeats or the participant's own name. */
-function parseAliases(text: string, name: string) {
-  const unique = new Map<string, string>();
-  for (const alias of text.split(/[,，、]/)) {
-    const value = alias.trim();
-    const key = value.toLowerCase();
-    if (value && key !== name.trim().toLowerCase() && !unique.has(key)) unique.set(key, value);
-  }
-  return [...unique.values()];
+export interface NewMeetingRequest {
+  projectId: string;
+  seed?: NewMeetingSeed | undefined;
 }
 
 /** opens a group chat; nothing runs until the person sends a message. */
@@ -87,125 +85,97 @@ export function StartMeeting({ projectId }: { projectId: string }) {
 export const NEW_MEETING = 'corral:new-meeting';
 
 /** Opens the same new-meeting dialog as the project page, from the sidebar or the palette. */
-export function openNewMeeting(projectId: string) {
-  window.dispatchEvent(new CustomEvent<string>(NEW_MEETING, { detail: projectId }));
+export function openNewMeeting(projectId: string, seed?: NewMeetingSeed) {
+  window.dispatchEvent(
+    new CustomEvent<NewMeetingRequest>(NEW_MEETING, { detail: { projectId, seed } }),
+  );
 }
 
 /** Hosts the dialog `openNewMeeting` asks for, once for the whole frame. */
 export function NewMeetingHost() {
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const [request, setRequest] = useState<NewMeetingRequest | null>(null);
   useEffect(() => {
     const open = (event: Event) => {
-      const target = (event as CustomEvent<string>).detail;
-      if (typeof target === 'string' && target) setProjectId(target);
+      const asked = (event as CustomEvent<NewMeetingRequest>).detail;
+      if (asked?.projectId) setRequest(asked);
     };
     window.addEventListener(NEW_MEETING, open);
     return () => window.removeEventListener(NEW_MEETING, open);
   }, []);
-  return projectId ? (
-    <NewMeetingDialog key={projectId} projectId={projectId} onClose={() => setProjectId(null)} />
+  return request ? (
+    <NewMeetingDialog
+      key={request.projectId}
+      projectId={request.projectId}
+      seed={request.seed}
+      onClose={() => setRequest(null)}
+    />
   ) : null;
 }
 
-export function NewMeetingDialog({ projectId, onClose }: { projectId: string; onClose(): void }) {
+export function NewMeetingDialog({
+  projectId,
+  seed,
+  onClose,
+}: {
+  projectId: string;
+  seed?: NewMeetingSeed | undefined;
+  onClose(): void;
+}) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBots');
   const ts = useTranslations('Sessions');
   const settings = useSettingsNavigation();
-  const { repository, mode, live } = useServices();
+  const { repository } = useServices();
   const navigate = useNavigate();
-  const profiles = useModelProfiles();
-  const modelName = useModelDisplayName();
   const formId = useId();
-  const liveModels = sessionRunMode(mode, live) === 'live';
-  const agents = useExternalAgents().value?.agents ?? [];
-  const { options: externalOptions } = useExternalModelOptions(liveModels ? agents : [], true);
-  const available = liveModels
-    ? (profiles ?? []).filter((profile) => profile.available).map((p) => p.profileId)
-    : ['model-a', 'model-b'];
-  const pick = (index: number): ModelChoice => ({
-    modelProfile: available[index % available.length] ?? '',
-  });
-  const [openField, setOpenField] = useState<string | null>(null);
-  const field = (label: string, choice: ModelChoice, onChange: (choice: ModelChoice) => void) =>
-    liveModels ? (
-      <AutoModelMenu
-        value={choice}
-        profiles={profiles ?? []}
-        agents={agents}
-        disabled={saving}
-        field={{ kind: 'meeting', label }}
-        open={openField === label}
-        onOpenChange={(open) =>
-          setOpenField((current) => (open ? label : current === label ? null : current))
-        }
-        showReasoning={!!choice.modelProfile}
-        onChange={onChange}
-      />
-    ) : (
-      <ModelSelect
-        label={label}
-        value={choice.modelProfile}
-        options={available.map((id) => ({ id, name: modelName(id, 'mock'), description: '' }))}
-        onValueChange={(modelProfile) => onChange({ modelProfile })}
-      />
-    );
-  const externalOption = ({ externalAgent: agent }: ModelChoice) =>
-    agent
-      ? externalOptions.find(
-          (o) => o.option.id === externalModelOptionId(agent.agentId, agent.config?.model.value),
-        )?.option
-      : undefined;
-  const [title, setTitle] = useState(t('defaultTitle'));
-  const [draftParticipants, setParticipants] = useState<Draft[]>(() =>
-    TEMPLATE.map((id, index) => blank(id, pick(index))),
+  const [saving, setSaving] = useState(false);
+  const models = useMeetingModels(saving);
+  const library = useMeetingBots();
+  const [picking, setPicking] = useState<string[] | null>(null);
+  const [picked, setPicked] = useState(false);
+  const [title, setTitle] = useState(seed?.title || t('defaultTitle'));
+  const [draftParticipants, setParticipants] = useState<RosterDraft[]>(() =>
+    seed?.participants ? draftsFrom(seed.participants) : TEMPLATE.map((id) => blankDraft(id)),
   );
-  const usedNames = new Set([
-    'secretary',
-    '비서',
-    ...draftParticipants.map((_, index) => `p${index + 1}`),
-    ...draftParticipants.flatMap((item) =>
-      item.name === null ? [] : [item.name.trim().toLowerCase()],
-    ),
-  ]);
+  const settled = (choice: ModelChoice, wanted: ModelChoice | undefined, index: number) =>
+    choice.modelProfile
+      ? choice
+      : wanted && models.isAvailable(wanted)
+        ? wanted
+        : models.pick(index);
+  const usedNames = callingsOf(draftParticipants);
   const participants = draftParticipants.map((item, index) => {
-    const choice = item.choice.modelProfile ? item.choice : pick(index);
-    const profile = liveModels
-      ? profiles?.find((entry) => entry.profileId === choice.modelProfile)
-      : undefined;
-    const model =
-      externalOption(choice)?.name ??
-      (profile && modelNameAlone(profile)) ??
-      (profile && profile.label !== choice.modelProfile ? profile.label : undefined);
-    const base = (model || t('participantDefault', { number: index + 1 })).trim();
-    let name = item.name ?? base.slice(0, 40);
-    if (item.name === null) {
-      for (let duplicate = 2; usedNames.has(name.toLowerCase()); duplicate++) {
-        const suffix = ` (${duplicate})`;
-        name = `${base.slice(0, 40 - suffix.length)}${suffix}`;
-      }
-      usedNames.add(name.toLowerCase());
-    }
+    const choice = settled(item.choice, item.wanted, index);
+    if (item.name !== null) return { ...item, name: item.name, choice };
+    const model = models.nameOf(choice) || t('participantDefault', { number: index + 1 });
+    const name = freeName(model.trim(), usedNames);
+    usedNames.add(name.toLowerCase());
     return { ...item, name, choice };
   });
-  const [secretaryChoice, setSecretary] = useState(() => pick(0));
-  const secretary = secretaryChoice.modelProfile ? secretaryChoice : pick(0);
+  const withFaces = participants.some((item) => item.bot);
+  const [secretaryChoice, setSecretary] = useState<ModelChoice>(NO_MODEL);
+  const [secretaryWanted, setSecretaryWanted] = useState(seed?.secretary);
+  const secretary = settled(secretaryChoice, secretaryWanted, 0);
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const isAvailable = (model: ModelChoice) =>
-    model.externalAgent
-      ? externalOption(model)?.disabled === false
-      : available.includes(model.modelProfile);
+  const { isAvailable, field } = models;
   const unavailable = participants.filter((item) => !isAvailable(item.choice));
   const ready = unavailable.length === 0 && isAvailable(secretary);
-  const noModel =
-    liveModels &&
-    profiles !== null &&
-    !available.length &&
-    !externalOptions.some((o) => !o.option.disabled);
-  const change = (key: string, patch: Partial<Draft>) =>
+  const change = (key: string, patch: Partial<RosterDraft>) =>
     setParticipants((current) =>
       current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
     );
+  const write = (key: string, patch: Partial<RosterDraft>) => change(key, { ...patch, kept: true });
+  const callTeam = (team: TeamCard) => {
+    setParticipants(seatBots([], library.membersOf(team)));
+    if (team.secretary) {
+      setSecretary(NO_MODEL);
+      setSecretaryWanted(team.secretary);
+    }
+  };
+  const closePicker = () => {
+    setPicking(null);
+    setPicked(true);
+  };
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (saving || !ready) return;
@@ -216,6 +186,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         const role = item.role.trim();
         return {
           participantId: `p${index + 1}`,
+          ...item.bot,
           name: item.name.trim(),
           ...(aliases.length ? { aliases } : {}),
           ...(role ? { role } : {}),
@@ -234,6 +205,8 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
         meeting,
       });
       if (!result.ok) return setError(result.message);
+      if (seed?.draft)
+        writeComposerDraft(result.session.sessionId, { ...seed.draft, references: [] });
       projectsChanged();
       onClose();
       await navigate({
@@ -246,6 +219,59 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
       setSaving(false);
     }
   };
+  if (picking) {
+    const chosen = library.bots.filter((bot) => picking.includes(bot.botId));
+    return (
+      <Dialog open onOpenChange={(next) => !next && closePicker()}>
+        <DialogContent size="lg" position="top" className="origin-top overflow-hidden">
+          <div className="grid max-h-[calc(88dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body">
+            <DialogHeader className="min-h-7 flex-row items-center justify-between pe-8">
+              <DialogTitle>{tb('pick')}</DialogTitle>
+              {chosen.length ? (
+                <span role="status" className="flex items-center gap-2 text-muted-foreground">
+                  <BotFaces people={facesOf(chosen)} size={24} />
+                  {tb('chosen', { count: chosen.length })}
+                </span>
+              ) : null}
+            </DialogHeader>
+            <ScrollArea scrollFade className="-mx-4 -my-1 h-auto min-h-0 w-[calc(100%+2rem)]">
+              <div className="flex flex-col gap-3 px-4 py-1">
+                {library.state === 'failed' ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+                    <span>{tb('loadFailed')}</span>
+                    <Button size="compact" variant="tertiary" onClick={() => void library.reload()}>
+                      {tb('retry')}
+                    </Button>
+                  </div>
+                ) : null}
+                <BotPickList
+                  bots={library.bots}
+                  chosen={picking}
+                  onChange={setPicking}
+                  max={seatsFor(draftParticipants)}
+                  modelOf={(bot) => (bot.model ? models.nameOf(bot.model) : undefined)}
+                  searchRef={focusOnMount}
+                />
+              </div>
+            </ScrollArea>
+            <DialogFooter>
+              <Button variant="tertiary" onClick={closePicker}>
+                {t('cancel')}
+              </Button>
+              <Button
+                onClick={() => {
+                  setParticipants((current) => seatBots(current, chosen));
+                  closePicker();
+                }}
+              >
+                {tb('seat')}
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open
@@ -276,6 +302,35 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </label>
+              <div className="flex min-w-0 flex-col gap-1">
+                <span id={`${formId}-teams`} className={FIELD_LABEL}>
+                  {tb('teams')}
+                </span>
+                {/* biome-ignore lint/a11y/useSemanticElements: these buttons are not form fields. */}
+                <div
+                  role="group"
+                  aria-labelledby={`${formId}-teams`}
+                  className="flex min-w-0 flex-wrap gap-2"
+                >
+                  {library.teams.map((team) => {
+                    const members = library.membersOf(team);
+                    const here = sameBots(draftParticipants, team.botIds);
+                    return (
+                      <Button
+                        key={team.teamId}
+                        type="button"
+                        variant={here ? 'secondary' : 'tertiary'}
+                        aria-pressed={here}
+                        className="max-w-full min-w-0 gap-2 px-2.5"
+                        onClick={() => callTeam(team)}
+                      >
+                        <BotFaces people={facesOf(members)} size={20} />
+                        <span className="truncate">{team.name}</span>
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
               <fieldset className="@container flex min-w-0 flex-col gap-1">
                 <legend className="sr-only">{t('participants')}</legend>
                 <div
@@ -311,16 +366,26 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                             />
                           </Button>
                         </Tooltip>
-                        <Input
-                          aria-label={t('participantName', { number })}
-                          value={item.name}
-                          maxLength={40}
-                          required
-                          onChange={(event) => change(item.key, { name: event.target.value })}
-                        />
+                        <div className="flex min-w-0 items-center gap-2">
+                          {withFaces ? (
+                            <AgentAvatar name={item.name} face={item.bot?.face} size={28} round />
+                          ) : null}
+                          <Input
+                            aria-label={t('participantName', { number })}
+                            value={item.name}
+                            maxLength={40}
+                            required
+                            onChange={(event) => write(item.key, { name: event.target.value })}
+                          />
+                          {item.role && !item.open ? (
+                            <span className="max-w-24 shrink-0 truncate text-caption text-muted-foreground">
+                              {item.role}
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="col-start-2 row-start-2 min-w-0 @sm:col-start-3 @sm:row-start-1">
                           {field(t('participantModel', { number }), item.choice, (choice) =>
-                            change(item.key, { choice }),
+                            write(item.key, { choice }),
                           )}
                         </div>
                         {participants.length > 2 ? (
@@ -353,9 +418,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                               placeholder={t('aliasesPlaceholder')}
                               value={item.aliases}
                               maxLength={340}
-                              onChange={(event) =>
-                                change(item.key, { aliases: event.target.value })
-                              }
+                              onChange={(event) => write(item.key, { aliases: event.target.value })}
                             />
                           </label>
                           <label className="flex min-w-0 flex-col gap-1">
@@ -366,7 +429,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                               aria-label={t('participantRoleTag', { number })}
                               value={item.role}
                               maxLength={40}
-                              onChange={(event) => change(item.key, { role: event.target.value })}
+                              onChange={(event) => write(item.key, { role: event.target.value })}
                             />
                           </label>
                           <label className="flex min-w-0 flex-col gap-1 @sm:col-span-2">
@@ -380,7 +443,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                               value={item.prompt}
                               maxLength={4000}
                               rows={2}
-                              onChange={(event) => change(item.key, { prompt: event.target.value })}
+                              onChange={(event) => write(item.key, { prompt: event.target.value })}
                             />
                           </label>
                         </div>
@@ -389,16 +452,24 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                   );
                 })}
                 <div className="flex flex-wrap gap-2 pt-1 pl-[2.625rem]">
+                  <Button
+                    ref={picked ? focusOnMount : undefined}
+                    type="button"
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() =>
+                      setPicking(draftParticipants.flatMap((item) => item.bot?.botId ?? []))
+                    }
+                  >
+                    {tb('pick')}
+                  </Button>
                   {participants.length < 6 ? (
                     <Button
                       type="button"
                       size="compact"
                       variant="tertiary"
                       onClick={() =>
-                        setParticipants((current) => [
-                          ...current,
-                          blank(`extra_${globalThis.crypto.randomUUID()}`, pick(current.length)),
-                        ])
+                        setParticipants((current) => [...current, blankDraft(undefined, true)])
                       }
                     >
                       {t('addParticipant')}
@@ -417,6 +488,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                                 ...item,
                                 name: t(`template.${role}.name`),
                                 prompt: t(`template.${role}.role`),
+                                kept: true,
                                 open: true,
                               }
                             : item;
@@ -443,12 +515,12 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
           </ScrollArea>
           <div>
             <div className="mt-4 flex flex-col gap-2 empty:hidden">
-              {liveModels && profiles === null ? (
+              {models.loading ? (
                 <p role="status" className="text-muted-foreground">
                   {t('modelsLoading')}
                 </p>
               ) : null}
-              {noModel ? (
+              {models.none ? (
                 <div role="alert" className="flex flex-wrap items-center gap-2">
                   <p className="text-danger">{t('noConnectedModels')}</p>
                   <Button
@@ -464,7 +536,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                   </Button>
                 </div>
               ) : null}
-              {liveModels && profiles !== null && !noModel && unavailable.length ? (
+              {!models.loading && !models.none && unavailable.length ? (
                 <div role="alert" className="flex flex-col gap-2">
                   <p className="text-danger">
                     {t('unavailableParticipants', {
@@ -479,7 +551,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                         variant="tertiary"
                         onClick={() =>
                           setParticipants((current) =>
-                            current.filter((item) => isAvailable(item.choice)),
+                            current.filter((item) => !unavailable.some((x) => x.key === item.key)),
                           )
                         }
                       >
@@ -489,7 +561,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                   ) : null}
                 </div>
               ) : null}
-              {liveModels && profiles !== null && !noModel && !isAvailable(secretary) ? (
+              {!models.loading && !models.none && !isAvailable(secretary) ? (
                 <p role="alert" className="text-danger">
                   {t('secretaryUnavailable')}
                 </p>

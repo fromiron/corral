@@ -33,6 +33,7 @@ import {
   collaborationRounds,
   stageTimes,
 } from '../../workbench/meetingActivity.ts';
+import { faceIn } from '../../workbench/meetingBots.ts';
 import {
   answerOrder,
   limitLines,
@@ -349,6 +350,7 @@ export function MeetingPage({
       })}
       reading={round.kind === 'synthesis' ? readButton(round) : null}
       stopped={round.stoppedAt !== null}
+      face={faceIn(view.config, answer.participantId)}
       name={
         round.kind === 'synthesis'
           ? tb('jointAnswer')
@@ -468,6 +470,7 @@ export function MeetingPage({
                         answers={hidden ? round.answers : started.map((item) => item.answer)}
                         sealed={hidden}
                         nameOf={(id) => nameOf(view.config, id, t('secretary'))}
+                        faceOf={(id) => faceIn(view.config, id)}
                       >
                         {(answer) => answerCard(round, answer, true)}
                       </BlindDeck>

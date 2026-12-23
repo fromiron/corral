@@ -134,6 +134,48 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       }
     },
   );
+  it('draws a picture outside a run, stores nothing but the usage record, and keeps a failure as unknown', async () => {
+    const db = database(),
+      attempts = new SqliteModelAttemptStore(db);
+    let status = 200;
+    const received: string[] = [];
+    const http = await endpoint(async (request, response) => {
+      const parts: Buffer[] = [];
+      for await (const part of request) parts.push(part as Buffer);
+      received.push(`${request.url} ${Buffer.concat(parts).toString('latin1')}`);
+      response.statusCode = status;
+      response.end(JSON.stringify({ data: [{ b64_json: png().toString('base64') }] }));
+    });
+    try {
+      const service = new ImageGenerationService(
+        db,
+        async () => ({ profile, baseUrl: http.baseUrl, apiKey: async () => 'fixture' }),
+        now,
+        fetch,
+        attempts,
+      );
+      const reference = { name: 'reference-1.png', mime: 'image/png', bytes: Buffer.from('canon') };
+      const { signal } = new AbortController();
+      expect(await service.draw('pet_one', args, [reference], signal)).toEqual(png());
+      expect(received[0]).toMatch(/^\/v1\/images\/edits/);
+      expect(received[0]).toContain('canon');
+      status = 500;
+      await expect(service.draw('pet_two', args, [], signal)).rejects.toMatchObject({
+        outcome: 'unknown',
+      });
+      expect(received).toHaveLength(2);
+      expect(
+        attempts
+          .list()
+          .map(({ status: state }) => state)
+          .sort(),
+      ).toEqual(['completed', 'unknown']);
+      expect(db.prepare('SELECT count(*) AS n FROM generated_media').get()).toEqual({ n: 0 });
+    } finally {
+      await http.close();
+      db.close();
+    }
+  });
   it('received image usage survives cancellation before artifact adoption', async () => {
     const db = database(),
       attempts = new SqliteModelAttemptStore(db);

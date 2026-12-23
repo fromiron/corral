@@ -516,7 +516,7 @@ it('starts a meeting in a project from its row menu', async () => {
     );
     if (!item) throw new Error('Missing New meeting');
     await act(async () => item.click());
-    expect(requests).toEqual(['alpha']);
+    expect(requests).toEqual([{ projectId: 'alpha' }]);
   } finally {
     window.removeEventListener('corral:new-meeting', listen);
   }

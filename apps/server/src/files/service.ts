@@ -5424,12 +5424,7 @@ export class WorkspaceService implements FileTools {
     return left;
   }
 
-  async fileVersions(
-    sessionId: string,
-    from: string,
-    to: string,
-    path: string,
-  ): Promise<FileVersions> {
+  private comparisonStores(sessionId: string): string[] {
     const row = this.worktree(sessionId);
     const folder =
       !row && this.sessionFiles(sessionId).mode === 'direct'
@@ -5442,6 +5437,25 @@ export class WorkspaceService implements FileTools {
     ];
     if (!stores.length)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
+    return stores;
+  }
+
+  async filePatch(sessionId: string, from: string, to: string, path: string) {
+    const rel = safeRelative(path);
+    for (const store of this.comparisonStores(sessionId)) {
+      const found = await comparisonPatch(store, from, to, rel, false).catch(() => null);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async fileVersions(
+    sessionId: string,
+    from: string,
+    to: string,
+    path: string,
+  ): Promise<FileVersions> {
+    const stores = this.comparisonStores(sessionId);
     const rel = safeRelative(path);
     // One git process per side, both at once (diff display p95 ≤ 500 ms).
     const side = async (tree: string): Promise<FileSide> => {

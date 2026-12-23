@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
-import type { MeetingConfig } from '@corral/contracts';
+import type { MeetingBotBook, MeetingConfig } from '@corral/contracts';
+import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createTranslator } from 'use-intl/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { readComposerDraft } from './sessionDraft.ts';
 import type { ProfileInfo } from './useModels.ts';
 
 const picker = createTranslator({ locale: 'ko', messages: ko.Composer.modelPicker });
@@ -25,9 +27,8 @@ vi.mock('./useModels.ts', () => ({ useModelProfiles: () => state.profiles }));
 vi.mock('../projects.ts', () => ({ projectsChanged: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => state.navigate }));
 vi.mock('@corral/react/components', async (importOriginal) => ({
-  fontWeights: (await importOriginal<typeof import('@corral/react/components')>()).fontWeights,
-  profileChoices: (await importOriginal<typeof import('@corral/react/components')>())
-    .profileChoices,
+  ...(await importOriginal<typeof import('@corral/react/components')>()),
+  AgentAvatar: () => null,
   Input: (props: any) => <input {...props} />,
   Textarea: (props: any) => <textarea {...props} />,
   Button: ({ children, variant: _v, size: _s, ...props }: any) => (
@@ -76,20 +77,34 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
   ),
 }));
 // The searchable model field, as a native select over the same rows.
-const { StartMeeting } = await import('./NewMeeting.tsx');
+const { NewMeetingHost, openNewMeeting, StartMeeting } = await import('./NewMeeting.tsx');
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
 });
-async function mount(profiles: ProfileInfo[] | null, live = true) {
+async function mount(
+  profiles: ProfileInfo[] | null,
+  live = true,
+  book: MeetingBotBook | Error = { bots: [], teams: [] },
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const createSession = vi.fn(async (_input: { meeting: MeetingConfig }) => ({
     ok: true,
     session: { sessionId: 'meeting_1' },
   }));
   state.profiles = profiles;
-  state.services = { mode: live ? 'server' : 'browser', live, repository: { createSession } };
+  state.services = {
+    mode: live ? 'server' : 'browser',
+    live,
+    repository: { createSession },
+    meetingBots: {
+      list: async () => {
+        if (book instanceof Error) throw book;
+        return book;
+      },
+    },
+  };
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -558,4 +573,123 @@ it('does not use an internal profile ID as a participant display name', async ()
     'participantDefault2',
     'participantDefault3',
   ]);
+});
+
+const savedAt = '2026-12-23T00:00:00.000Z';
+const bot = (botId: string, extra: object = {}) => ({
+  botId,
+  name: botId,
+  prompt: `${botId} speaks.`,
+  face: 'fox' as const,
+  revision: 1,
+  updatedAt: savedAt,
+  ...extra,
+});
+const press = (f: Awaited<ReturnType<typeof mount>>, label: string) =>
+  act(async () => {
+    const found = f.button(label);
+    if (!found) throw new Error(`no button ${label}`);
+    found.click();
+  });
+const check = (f: { container: Element }, name: string) =>
+  act(async () => {
+    const box = [...f.container.querySelectorAll<HTMLElement>('[role="checkbox"]')].find((item) =>
+      item.getAttribute('aria-label')?.startsWith(name),
+    );
+    if (!box) throw new Error(`no bot ${name}`);
+    box.click();
+  });
+
+it('calls a saved team with its secretary, and a bot whose model is gone gets a connected one', async () => {
+  const f = await mount([profile('ready'), profile('spare'), profile('offline', false)], true, {
+    bots: [
+      bot('Mina', { role: 'Security', model: { modelProfile: 'spare' } }),
+      bot('Taro', { model: { modelProfile: 'offline' } }),
+    ],
+    teams: [
+      {
+        teamId: 'team_1',
+        name: 'Safety',
+        botIds: ['Mina', 'Taro'],
+        secretary: { modelProfile: 'spare' },
+        revision: 1,
+        updatedAt: savedAt,
+      },
+    ],
+  });
+  await press(f, 'Safety');
+  expect(f.button('Safety')?.getAttribute('aria-pressed')).toBe('true');
+  const meeting = await submit(f);
+  expect(meeting?.participants).toEqual([
+    {
+      participantId: 'p1',
+      botId: 'Mina',
+      face: 'fox',
+      name: 'Mina',
+      role: 'Security',
+      prompt: 'Mina speaks.',
+      modelProfile: 'spare',
+    },
+    {
+      participantId: 'p2',
+      botId: 'Taro',
+      face: 'fox',
+      name: 'Taro',
+      prompt: 'Taro speaks.',
+      modelProfile: 'spare',
+    },
+  ]);
+  expect(meeting?.secretary).toEqual({ modelProfile: 'spare' });
+});
+
+it('seats the chosen bots in place of the untouched defaults and leaves the roster alone on cancel', async () => {
+  const f = await mount([profile('ready')], true, { bots: [bot('Mina'), bot('Taro')], teams: [] });
+  await press(f, 'pick');
+  await check(f, 'Mina');
+  await press(f, 'cancel');
+  expect(f.container.querySelectorAll('input[required]')).toHaveLength(3);
+  await press(f, 'pick');
+  await check(f, 'Mina');
+  await check(f, 'Taro');
+  await press(f, 'seat');
+  expect((await submit(f))?.participants.map((item) => item.name)).toEqual(['Mina', 'Taro']);
+});
+
+it('creates a meeting as before when the saved bots cannot be read', async () => {
+  const f = await mount([profile('ready')], true, new Error('down'));
+  await press(f, 'pick');
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toContain('loadFailed');
+  await press(f, 'cancel');
+  expect((await submit(f))?.participants).toHaveLength(3);
+});
+
+it('has the opening question and its attachment in the new meeting before going there', async () => {
+  const f = await mount([profile('ready')]);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.clear();
+  });
+  await act(async () => root.render(<NewMeetingHost />));
+  const attachment = createTextAttachment('review.txt', 'text/plain', 'README.md:1');
+  await act(async () =>
+    openNewMeeting('project_1', {
+      title: 'Session',
+      draft: { text: 'Which of these?', attachments: [attachment] },
+    }),
+  );
+  let held: unknown;
+  state.navigate.mockImplementationOnce(async () => {
+    held = readComposerDraft('meeting_1');
+  });
+  expect(host.querySelector('input')?.value).toBe('Session');
+  await act(async () =>
+    host
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+  );
+  expect(f.createSession).toHaveBeenCalledTimes(1);
+  expect(held).toMatchObject({ text: 'Which of these?', attachments: [attachment] });
 });

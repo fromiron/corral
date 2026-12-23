@@ -65,6 +65,7 @@ export {
   meetingDecisionBrief,
   meetingNoteLine,
 } from './meeting-board.ts';
+export { MeetingBotError, type MeetingBotStore, MeetingBots } from './meeting-bots.ts';
 export { decisionBrief, decisionSections } from './meeting-brief.ts';
 export {
   type MeetingBudgetPolicy,
@@ -96,6 +97,7 @@ export {
   type SpeakerChoice,
   selectSpeakers,
 } from './meeting-policy.ts';
+export { type HandoffSpeaker, handoffSpeakers } from './meeting-speakers.ts';
 export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
 export * from './pr-block.ts';

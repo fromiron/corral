@@ -1,4 +1,9 @@
-import { type MeetingAnswerSource, type MeetingAnswerView, SECRETARY_ID } from '@corral/contracts';
+import {
+  type MeetingAnswerSource,
+  type MeetingAnswerView,
+  type MeetingBotFace,
+  SECRETARY_ID,
+} from '@corral/contracts';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -22,6 +27,7 @@ import { preferences } from '../../workbench/preferences.ts';
 import { TurnActions } from '../../workbench/RunMessage.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useCorralRun } from '../../workbench/useCorralChat.ts';
+import { usePetPose } from '../../workbench/usePetPose.ts';
 
 const ANSWER_GLYPH: Record<string, AgentStatus> = {
   running: 'running',
@@ -37,6 +43,7 @@ function quotePreview(quote: string) {
 export function AnswerCard({
   answer,
   name,
+  face,
   stopped,
   minutes,
   anchor,
@@ -50,6 +57,7 @@ export function AnswerCard({
   reading?: React.ReactNode;
   sourceLink?: (source: MeetingAnswerSource) => { name: string; stage: string; open: () => void };
   name: string;
+  face?: MeetingBotFace | undefined;
   stopped: boolean;
   minutes?: { summary: string; onOpen(): void } | undefined;
   anchor?: string;
@@ -73,6 +81,7 @@ export function AnswerCard({
     setPinNote('');
     if (await onPin(text)) selection?.removeAllRanges();
   };
+  const pose = usePetPose(answer.status);
   const read = answer.readFiles ?? [];
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
@@ -142,7 +151,9 @@ export function AnswerCard({
       <header>
         <AgentIdentity
           name={name}
-          avatarSize={20}
+          face={face}
+          pose={pose}
+          avatarSize={face ? 28 : 20}
           trailing={
             <>
               {answer.status !== 'answered' ? (

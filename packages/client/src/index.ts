@@ -54,17 +54,24 @@ import type {
   GitWriteCommand,
   HarnessProposal,
   InstallAcpRegistryAgent,
+  InstalledPet,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
+  MeetingBot,
+  MeetingBotBook,
   MeetingDecisionVersion,
   MeetingDecisionWithdrawal,
   MeetingHandoffReceipt,
   MeetingHandoffRequest,
+  MeetingRediscussRequest,
   MeetingRoundRequest,
+  MeetingTeam,
   MeetingView,
   MeetingWithdrawDecisionRequest,
   NeedsYouItem,
   OpenPullRequest,
+  PetDrawingRequest,
+  PetFace,
   PrBodySettings,
   PrBodySettingsView,
   ProfileContextOverrides,
@@ -85,6 +92,8 @@ import type {
   RegisterExternalAgent,
   RegressionEval,
   RestoreCheckpoint,
+  SaveMeetingBot,
+  SaveMeetingTeam,
   SecretResponseSubmission,
   SharedConfigStatus,
   SkillAdoption,
@@ -678,11 +687,7 @@ export class MeetingHandoffsApi {
       request,
     );
   }
-  rediscuss(
-    sessionId: string,
-    commandId: string,
-    request: { commandId: string; mode: 'mock' | 'live' },
-  ) {
+  rediscuss(sessionId: string, commandId: string, request: MeetingRediscussRequest) {
     return this.request<MeetingResult>(`${this.path(sessionId, commandId)}/rediscuss`, request);
   }
   private path(sessionId: string, commandId?: string) {
@@ -695,6 +700,80 @@ export class MeetingHandoffsApi {
     );
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as T;
+  }
+}
+
+export interface MeetingBotsClient {
+  list(): Promise<MeetingBotBook>;
+  saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot>;
+  removeBot(botId: string): Promise<void>;
+  saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam>;
+  removeTeam(teamId: string): Promise<void>;
+}
+
+export class MeetingBotsApi implements MeetingBotsClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  list(): Promise<MeetingBotBook> {
+    return this.http.json('/meeting-bots');
+  }
+  saveBot(botId: string, request: SaveMeetingBot): Promise<MeetingBot> {
+    return this.http.json(`/meeting-bots/${encodeURIComponent(botId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  }
+  removeBot(botId: string) {
+    return this.remove(`/meeting-bots/${encodeURIComponent(botId)}`);
+  }
+  saveTeam(teamId: string, request: SaveMeetingTeam): Promise<MeetingTeam> {
+    return this.http.json(`/meeting-teams/${encodeURIComponent(teamId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(request),
+    });
+  }
+  removeTeam(teamId: string) {
+    return this.remove(`/meeting-teams/${encodeURIComponent(teamId)}`);
+  }
+  private async remove(path: string) {
+    const response = await this.http.request(path, { method: 'DELETE' });
+    if (!response.ok) throw await apiError(response);
+  }
+}
+
+export interface PetsClient {
+  save(sheet: Blob): Promise<PetFace>;
+  installed(): Promise<InstalledPet[]>;
+  draw(request: PetDrawingRequest, signal: AbortSignal): Promise<Blob>;
+}
+
+export class PetsApi implements PetsClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async save(sheet: Blob): Promise<PetFace> {
+    const { face } = await this.http.json<{ face: PetFace }>('/meeting-pets', {
+      method: 'POST',
+      headers: { 'content-type': sheet.type },
+      body: sheet,
+    });
+    return face;
+  }
+  async draw(request: PetDrawingRequest, signal: AbortSignal): Promise<Blob> {
+    const response = await this.http.request('/pet-drawings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+    });
+    if (!response.ok) throw await apiError(response);
+    return response.blob();
+  }
+  async installed(): Promise<InstalledPet[]> {
+    return (await this.http.json<{ pets: InstalledPet[] }>('/codex-pets')).pets;
   }
 }
 
@@ -4119,10 +4198,15 @@ export class WorkspacesApi {
       state,
     });
   }
-  async feedbackText(sessionId: string, commentIds: string[]): Promise<string> {
+  async feedbackText(
+    sessionId: string,
+    commentIds: string[],
+    options: { withChange?: boolean } = {},
+  ): Promise<string> {
     return (
       await this.send<{ text: string }>(`${this.s(sessionId)}/feedback/text`, 'POST', {
         commentIds,
+        ...options,
       })
     ).text;
   }

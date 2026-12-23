@@ -128,6 +128,7 @@ import {
   type InstallationPolicy,
   isAdviceQuestion,
   locatePrBlock,
+  MeetingBots,
   type MeetingBudgetPolicy,
   MeetingBudgets,
   MeetingDecisionsService,
@@ -228,7 +229,9 @@ import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
 import { registerCanvas } from './interactive-canvas/service.ts';
 import { RunContinuations } from './interrupted-work.ts';
+import { meetingBotFile, registerMeetingBotRoutes } from './meeting-bots.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
+import { installedPets, petSheets, registerMeetingPetRoutes } from './meeting-pets.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
 import { registerModelImportRoutes } from './models/import-routes.ts';
@@ -2775,9 +2778,23 @@ async function createCorralServer(
           null,
       };
     },
-    discuss: (sessionId, request) => meetings.send(sessionId, request),
+    discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
+  registerMeetingBotRoutes(
+    app,
+    new MeetingBots(
+      meetingBotFile(join(workspace.root, '.corral-state', 'meeting-bots.json')),
+      clock,
+    ),
+  );
+  const sheets = petSheets(join(workspace.root, '.corral-state', 'meeting-pets'));
+  registerMeetingPetRoutes(
+    app,
+    sheets,
+    installedPets(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'pets'), sheets),
+    imageGeneration,
+  );
   resources.defer(() => {
     for (const { controller } of handoffStarts.values()) controller.abort();
   });
@@ -4384,12 +4401,20 @@ async function createCorralServer(
     '/api/v1/sessions/:sessionId/feedback/text',
     guarded(async (request, reply) => {
       const body = parse(
-        z.strictObject({ commentIds: z.array(Identifier).min(1).max(100) }),
+        z.strictObject({
+          commentIds: z.array(Identifier).min(1).max(100),
+          withChange: z.boolean().optional(),
+        }),
         request,
         reply,
       );
       if (!body) return reply;
-      return { text: review.batchText(request.params.sessionId, body.commentIds) };
+      const { sessionId } = request.params;
+      return {
+        text: body.withChange
+          ? await review.discussionText(sessionId, body.commentIds)
+          : review.batchText(sessionId, body.commentIds),
+      };
     }),
   );
   app.post<SessionParams>(

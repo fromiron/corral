@@ -3330,6 +3330,12 @@ describe('review, applying and reverting', () => {
       body: 'Say three instead.',
     });
     expect(review.batchText('session_1', [comment.commentId])).toContain('a.txt lines 1–1');
+    const discussed = await review.discussionText('session_1', [comment.commentId]);
+    expect(discussed).toContain('Say three instead.');
+    expect(discussed).toMatch(/^-one$/m);
+    expect(discussed).toMatch(/^\+two$/m);
+    expect(discussed).not.toContain('b.txt');
+    expect(discussed).not.toContain('Change the files');
     review.recordBatch('session_1', {
       commentIds: [comment.commentId],
       intent: 'next',

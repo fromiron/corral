@@ -97,6 +97,12 @@ const librarySkillsRoute = createRoute({
   validateSearch: validateLibrarySearch,
   component: () => <LibraryPage view="skills" />,
 });
+const libraryBotsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/library/bots',
+  validateSearch: validateLibrarySearch,
+  component: () => <LibraryPage view="bots" />,
+});
 export const libraryResourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/library/resources',
@@ -421,6 +427,7 @@ export function createStudioRouter(
       pullsRoute,
       libraryRoute,
       librarySkillsRoute,
+      libraryBotsRoute,
       libraryResourcesRoute,
       projectsRoute,
       workspaceRoute,
