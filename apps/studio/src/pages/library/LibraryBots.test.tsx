@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { SaveTeamDialog } from '../../workbench/MeetingBotEditor.tsx';
 import { LibraryBots } from './LibraryBots.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -133,17 +134,148 @@ it('still offers the built-in bots when the saved ones cannot be read, and reads
   expect(button('Mina', host)).toBeTruthy();
 });
 
-it('asks once more before deleting', async () => {
-  const removed: string[] = [];
+it('names the teams a deletion changes, asks once more, and sends the revision that was read', async () => {
+  const removed: unknown[] = [];
+  const team = (teamId: string, name: string, botIds: string[]) => ({
+    teamId,
+    name,
+    botIds,
+    revision: 1,
+    updatedAt: at,
+  });
+  const { host } = await open(
+    {
+      bots: [mina],
+      teams: [
+        team('team_a', 'Launch', ['bot_mina', 'starter:loop']),
+        team('team_b', 'Solo', ['bot_mina']),
+        team('team_c', 'Other', ['starter:loop']),
+      ],
+    },
+    { removeBot: async (...sent) => void removed.push(sent) },
+  );
+  await press('Security', host);
+  await press('Delete', dialog() as HTMLElement);
+  const warning = dialog()?.querySelector('[role="alert"]')?.textContent;
+  expect(warning).toContain('leaves these teams: Launch.');
+  expect(warning).toContain('go with it: Solo.');
+  expect(warning).not.toContain('Other');
+  expect(removed).toEqual([]);
+  await press('Delete', dialog() as HTMLElement);
+  expect(removed).toEqual([['bot_mina', { expectedRevision: 3 }]]);
+  expect(dialog()).toBeNull();
+});
+
+it('deletes nothing that was changed elsewhere, and offers the saved one', async () => {
   const { host } = await open(
     { bots: [mina], teams: [] },
-    { removeBot: async (id) => void removed.push(id) },
+    {
+      removeBot: async () => {
+        throw Object.assign(new Error('changed'), { code: 'REVISION_CONFLICT' });
+      },
+    },
   );
   await press('Mina', host);
   await press('Delete', dialog() as HTMLElement);
-  expect(removed).toEqual([]);
   await press('Delete', dialog() as HTMLElement);
-  expect(removed).toEqual(['bot_mina']);
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
+    'changed in another window',
+  );
+  expect(button('Load the saved version', dialog() as HTMLElement)).toBeTruthy();
+});
+
+const type = (field: HTMLInputElement | HTMLTextAreaElement | null | undefined, value: string) =>
+  act(async () => {
+    if (!field) throw new Error('no field');
+    const prototype =
+      field instanceof HTMLInputElement
+        ? HTMLInputElement.prototype
+        : HTMLTextAreaElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const pressEscape = () =>
+  act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+
+it('closes at once when nothing was written, and otherwise keeps it until the person says so', async () => {
+  const { host, saved } = await open({ bots: [mina], teams: [] });
+  await press('Mina', host);
+  await press('Cancel', dialog() as HTMLElement);
+  expect(dialog()).toBeNull();
+
+  await press('Mina', host);
+  const prompt = () => dialog()?.querySelector('textarea');
+  await type(prompt(), 'Look for lost orders.');
+  await pressEscape();
+  expect(prompt()?.value).toBe('Look for lost orders.');
+  expect(dialog()?.textContent).toContain('changes you have not saved');
+  await press('Keep editing', dialog() as HTMLElement);
+  expect(dialog()?.textContent).not.toContain('changes you have not saved');
+  await press('Cancel', dialog() as HTMLElement);
+  await press('Discard changes', dialog() as HTMLElement);
+  expect(dialog()).toBeNull();
+  expect(saved).toEqual([]);
+});
+
+it('shows a calling it cannot save under its field', async () => {
+  const { host, saved } = await open({ bots: [mina], teams: [] });
+  await press('Mina', host);
+  const field = dialog()?.querySelector<HTMLInputElement>('input[placeholder*="commas"]');
+  await type(field, '1,2,3,4,5,6,7,8,9');
+  expect(field?.getAttribute('aria-invalid')).toBe('true');
+  expect(dialog()?.textContent).toContain('Up to eight names');
+  expect(button('Save', dialog() as HTMLElement).disabled).toBe(true);
+  await type(field, '1,2');
+  await press('Save', dialog() as HTMLElement);
+  expect(saved[0]?.[1].draft.aliases).toEqual(['1', '2']);
+});
+
+it('saves a team as the meeting has it: a changed bot as a new one, the bot itself untouched', async () => {
+  const teams: unknown[] = [];
+  await open(
+    { bots: [mina], teams: [] },
+    {
+      saveTeam: async (_id, input) => {
+        teams.push(input);
+        return { ...input.draft, teamId: 'team_1', revision: 1, updatedAt: at };
+      },
+    },
+  );
+  const { revision: _revision, updatedAt: _at, ...person } = mina;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  disposals.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+  const config = {
+    version: 1 as const,
+    participants: [
+      { ...person, participantId: 'p1', modelProfile: 'one' },
+      { ...person, participantId: 'p2', name: 'Mina for payments', modelProfile: 'one' },
+    ],
+    secretary: { modelProfile: 'one' },
+  };
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <SaveTeamDialog config={config} onClose={() => {}} />
+      </IntlProvider>,
+    ),
+  );
+  expect(dialog()?.textContent?.split('New bot')).toHaveLength(2);
+  await type(dialog()?.querySelector('input'), 'Payments');
+  await press('Save', dialog() as HTMLElement);
+  expect(teams).toMatchObject([
+    {
+      draft: { name: 'Payments', botIds: ['bot_mina', expect.stringMatching(/^bot_/)] },
+      newBots: [{ draft: { name: 'Mina for payments', prompt: 'Look for leaks.' } }],
+    },
+  ]);
 });
 
 it('gives a new bot the look and name of an imported pet, and offers the installed ones', async () => {

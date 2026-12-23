@@ -44,6 +44,8 @@ export const MeetingBotBook = z.strictObject({
 export type MeetingBotBook = z.infer<typeof MeetingBotBook>;
 
 const expectedRevision = z.int().min(0);
+export const RemoveMeetingItem = z.strictObject({ expectedRevision });
+export type RemoveMeetingItem = z.infer<typeof RemoveMeetingItem>;
 export const SaveMeetingBot = z.strictObject({ expectedRevision, draft: MeetingBotDraft });
 export type SaveMeetingBot = z.infer<typeof SaveMeetingBot>;
 export const SaveMeetingTeam = z.strictObject({

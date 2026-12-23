@@ -45,6 +45,11 @@ it('keeps bots across a restart and answers a stale save with a conflict', async
   });
   expect(stale.statusCode).toBe(409);
   expect(stale.json().error.code).toBe('REVISION_CONFLICT');
+  const remove = (payload: object) => app.inject({ method: 'DELETE', url, payload });
+  expect((await remove({})).statusCode).toBe(400);
+  expect((await remove({ expectedRevision: 2 })).statusCode).toBe(409);
+  expect((await remove({ expectedRevision: 1 })).statusCode).toBe(204);
+  expect((await app.inject('/api/v1/meeting-bots')).json()).toEqual({ bots: [], teams: [] });
 });
 
 it('reports an unreadable file and leaves it as it is', async () => {

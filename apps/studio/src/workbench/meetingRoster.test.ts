@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { type BotCard, parseAliases } from './meetingBots.ts';
 import {
   blankDraft,
+  callingProblem,
   draftsFrom,
   pickedBots,
   type RosterDraft,
@@ -115,4 +116,16 @@ it('opens another meeting with the same people, whatever happened to their bots'
     wanted: { modelProfile: 'one', reasoning: { mode: 'fixed', level: 'high' } },
   });
   expect(model).toMatchObject({ name: 'Two', bot: undefined, wanted: { modelProfile: 'two' } });
+});
+
+it('says which calling the meeting would refuse before it is sent', () => {
+  const moa = { key: 'a', name: 'Moa', aliases: 'Rabbit' };
+  const problem = (name: string, aliases = '') =>
+    callingProblem({ key: 'b', name, aliases }, [moa, { key: 'b', name, aliases }]);
+  expect(problem('Loop', 'Cat')).toMatchObject({ name: null, aliases: null });
+  expect(problem('rabbit').name).toBe('nameTaken');
+  expect(problem('비서').name).toBe('nameTaken');
+  expect(problem('Loop', 'Cat, moa')).toMatchObject({ aliases: 'aliasTaken', clash: 'moa' });
+  expect(problem('Loop', 'a,b,c,d,e,f,g,h,i').aliases).toBe('tooManyAliases');
+  expect(problem('Loop', 'x'.repeat(41)).aliases).toBe('longAlias');
 });

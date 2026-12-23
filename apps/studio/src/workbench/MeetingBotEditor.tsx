@@ -8,6 +8,7 @@ import {
   petSheetPath,
   TEAM_BOTS_MAX,
 } from '@corral/contracts';
+import { canonicalJson } from '@corral/core';
 import {
   AgentAvatar,
   BotFace,
@@ -33,7 +34,9 @@ import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } fro
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import {
+  aliasProblem,
   type BotCard,
+  differsFrom,
   newBotId,
   newTeamId,
   parseAliases,
@@ -51,6 +54,9 @@ const problemOf = (error: unknown): Problem =>
   error instanceof Error && 'code' in error && error.code === 'REVISION_CONFLICT'
     ? 'conflict'
     : 'saveFailed';
+
+const removeProblem = (error: unknown): Problem =>
+  problemOf(error) === 'conflict' ? 'conflict' : 'deleteFailed';
 
 function useSaving(reload: () => Promise<void>, onDone: () => void) {
   const [busy, setBusy] = useState(false);
@@ -84,11 +90,14 @@ export function BotSummary({
       <AgentAvatar name={bot.name} face={bot.face} size={size} round />
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="flex min-w-0 items-baseline gap-2 text-body">
-          <span className="truncate" style={{ fontVariationSettings: fontWeights.semibold }}>
+          <span
+            className="max-w-full shrink-0 truncate"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
             {bot.name}
           </span>
           {bot.role ? (
-            <span className="shrink-0 text-caption text-muted-foreground">{bot.role}</span>
+            <span className="min-w-0 truncate text-caption text-muted-foreground">{bot.role}</span>
           ) : null}
         </span>
         {bot.description ? (
@@ -176,13 +185,28 @@ export function BotPickList({
   );
 }
 
-function Labelled({ label, children }: { label: string; children: ReactNode }) {
+function Labelled({
+  label,
+  problem,
+  children,
+}: {
+  label: string;
+  problem?: string | undefined;
+  children: ReactNode;
+}) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the field is the child.
-    <label className="flex min-w-0 flex-1 flex-col gap-1">
-      <span className="pl-2.5 text-muted-foreground">{label}</span>
-      {children}
-    </label>
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      {/* biome-ignore lint/a11y/noLabelWithoutControl: the field is the child. */}
+      <label className="flex min-w-0 flex-col gap-1">
+        <span className="pl-2.5 text-muted-foreground">{label}</span>
+        {children}
+      </label>
+      {problem ? (
+        <p role="alert" className="pl-2.5 text-caption text-danger">
+          {problem}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -222,9 +246,12 @@ function OptionalModel({
   );
 }
 
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
 function EditorDialog({
   title,
   busy,
+  dirty,
   ready,
   why,
   problem,
@@ -236,19 +263,30 @@ function EditorDialog({
 }: {
   title: string;
   busy: boolean;
+  dirty: boolean;
   ready: boolean;
   why?: string | undefined;
   problem: Problem | null;
-  removal?: { warning: string; run: () => void } | undefined;
+  removal?: { warning: string; run: () => Promise<void> } | undefined;
   onReload: () => void;
   onSubmit: () => void;
   onClose: () => void;
   children: ReactNode;
 }) {
   const t = useTranslations('MeetingBots');
-  const [removing, setRemoving] = useState(false);
+  const [asking, setAsking] = useState<'remove' | 'leave' | null>(null);
+  const leave = () => {
+    if (busy) return;
+    if (dirty) setAsking('leave');
+    else onClose();
+  };
+  const keep = (
+    <Button ref={focusOnMount} variant="tertiary" disabled={busy} onClick={() => setAsking(null)}>
+      {t(asking === 'leave' ? 'keepEditing' : 'cancel')}
+    </Button>
+  );
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && leave()}>
       <DialogContent size="lg" position="top" className="origin-top overflow-hidden">
         <form
           className="grid max-h-[calc(88dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
@@ -277,15 +315,34 @@ function EditorDialog({
               ) : why ? (
                 <p className="text-muted-foreground">{why}</p>
               ) : null}
-              {removing && removal ? <p role="alert">{removal.warning}</p> : null}
+              {asking === 'remove' && removal ? <p role="alert">{removal.warning}</p> : null}
+              {asking === 'leave' ? <p role="alert">{t('unsaved')}</p> : null}
             </div>
-            {removing && removal ? (
+            {asking === 'remove' && removal ? (
               <DialogFooter>
-                <Button variant="tertiary" disabled={busy} onClick={() => setRemoving(false)}>
-                  {t('cancel')}
-                </Button>
-                <Button tone="destructive" disabled={busy} onClick={removal.run}>
+                {keep}
+                <Button
+                  tone="destructive"
+                  disabled={busy}
+                  onClick={() => void removal.run().then(() => setAsking(null))}
+                >
                   {t('delete')}
+                </Button>
+              </DialogFooter>
+            ) : asking === 'leave' ? (
+              <DialogFooter>
+                <Button
+                  variant="ghost"
+                  tone="destructive"
+                  className="mr-auto"
+                  disabled={busy}
+                  onClick={onClose}
+                >
+                  {t('discard')}
+                </Button>
+                {keep}
+                <Button type="submit" disabled={busy || !ready}>
+                  {busy ? t('saving') : t('save')}
                 </Button>
               </DialogFooter>
             ) : (
@@ -296,12 +353,12 @@ function EditorDialog({
                     tone="destructive"
                     className="mr-auto"
                     disabled={busy}
-                    onClick={() => setRemoving(true)}
+                    onClick={() => setAsking('remove')}
                   >
                     {t('delete')}
                   </Button>
                 ) : null}
-                <Button variant="tertiary" disabled={busy} onClick={onClose}>
+                <Button variant="tertiary" disabled={busy} onClick={leave}>
                   {t('cancel')}
                 </Button>
                 <Button type="submit" disabled={busy || !ready}>
@@ -467,34 +524,52 @@ function FaceField({
 
 const BLANK_BOT: MeetingBotDraft = { name: '', prompt: '', face: 'rabbit' };
 
+function writtenBot(draft: MeetingBotDraft, aliases: string): MeetingBotDraft {
+  const role = draft.role?.trim();
+  const description = draft.description?.trim();
+  const callings = parseAliases(aliases, draft.name);
+  return {
+    name: draft.name.trim(),
+    prompt: draft.prompt.trim(),
+    face: draft.face,
+    ...(callings.length ? { aliases: callings } : {}),
+    ...(role ? { role } : {}),
+    ...(description ? { description } : {}),
+    ...(draft.model ? { model: draft.model } : {}),
+  };
+}
+
+const listed = (aliases: readonly string[] | undefined) => aliases?.join(', ') ?? '';
+
 export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose: () => void }) {
   const t = useTranslations('MeetingBots');
-  const { client, reload, bots } = useMeetingBots();
+  const { client, reload, bots, teams } = useMeetingBots();
   const [target, setTarget] = useState(() => ({
     botId: bot?.revision ? bot.botId : newBotId(),
     revision: bot?.revision ?? 0,
   }));
   const [draft, setDraft] = useState<MeetingBotDraft>(bot ?? BLANK_BOT);
-  const [aliases, setAliases] = useState(bot?.aliases?.join(', ') ?? '');
+  const [aliases, setAliases] = useState(listed(bot?.aliases));
+  const [opened, setOpened] = useState(() => writtenBot(bot ?? BLANK_BOT, listed(bot?.aliases)));
+  const written = writtenBot(draft, aliases);
+  const misnamed = aliasProblem(written.aliases ?? []);
   const { busy, problem, setProblem, act } = useSaving(reload, onClose);
   const models = useMeetingModels(busy);
   const change = (patch: Partial<MeetingBotDraft>) => setDraft((now) => ({ ...now, ...patch }));
-  const save = () => {
-    const role = draft.role?.trim();
-    const description = draft.description?.trim();
-    const callings = parseAliases(aliases, draft.name);
-    return client?.saveBot(target.botId, {
-      expectedRevision: target.revision,
-      draft: {
-        name: draft.name.trim(),
-        prompt: draft.prompt.trim(),
-        face: draft.face,
-        ...(callings.length ? { aliases: callings } : {}),
-        ...(role ? { role } : {}),
-        ...(description ? { description } : {}),
-        ...(draft.model ? { model: draft.model } : {}),
-      },
-    });
+  const save = () =>
+    client?.saveBot(target.botId, { expectedRevision: target.revision, draft: written });
+  const removal = () => {
+    const joined = teams.filter((team) => team.revision && team.botIds.includes(target.botId));
+    const names = (left: typeof joined) => left.map((team) => team.name).join(', ');
+    const alone = joined.filter((team) => team.botIds.length === 1);
+    const kept = joined.filter((team) => team.botIds.length > 1);
+    return [
+      t('deleteBot', { name: draft.name }),
+      kept.length ? t('leavesTeams', { teams: names(kept) }) : null,
+      alone.length ? t('emptiesTeams', { teams: names(alone) }) : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
   };
   const takeSaved = () => {
     const current = bots.find((item) => item.botId === target.botId);
@@ -502,22 +577,25 @@ export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose
     if (!current?.revision) return setTarget({ ...target, revision: 0 });
     setTarget({ botId: current.botId, revision: current.revision });
     setDraft(current);
-    setAliases(current.aliases?.join(', ') ?? '');
+    setAliases(listed(current.aliases));
+    setOpened(writtenBot(current, listed(current.aliases)));
   };
   return (
     <EditorDialog
       title={t(target.revision ? 'editBot' : bot ? 'fromStarterBot' : 'newBot')}
       busy={busy}
-      ready={Boolean(client && draft.name.trim())}
+      dirty={canonicalJson(written) !== canonicalJson(opened)}
+      ready={Boolean(client && written.name && !misnamed)}
       problem={problem}
       removal={
         target.revision
           ? {
-              warning: t('deleteBot', { name: draft.name }),
+              warning: removal(),
               run: () =>
-                void act(
-                  async () => client?.removeBot(target.botId),
-                  () => 'deleteFailed',
+                act(
+                  async () =>
+                    client?.removeBot(target.botId, { expectedRevision: target.revision }),
+                  removeProblem,
                 ),
             }
           : undefined
@@ -567,9 +645,10 @@ export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose
           onChange={(event) => change({ prompt: event.target.value })}
         />
       </Labelled>
-      <Labelled label={t('aliases')}>
+      <Labelled label={t('aliases')} problem={misnamed ? t(misnamed) : undefined}>
         <Input
           value={aliases}
+          aria-invalid={Boolean(misnamed)}
           placeholder={t('aliasesPlaceholder')}
           onChange={(event) => setAliases(event.target.value)}
         />
@@ -602,6 +681,8 @@ export function TeamEditor({
   const [name, setName] = useState(team?.name ?? '');
   const [botIds, setBotIds] = useState<string[]>(team?.botIds ?? []);
   const [secretary, setSecretary] = useState(team?.secretary);
+  const written = { name: name.trim(), botIds, ...(secretary ? { secretary } : {}) };
+  const [opened, setOpened] = useState(written);
   const { busy, problem, setProblem, act } = useSaving(reload, onClose);
   const models = useMeetingModels(busy);
   const takeSaved = () => {
@@ -612,12 +693,18 @@ export function TeamEditor({
     setName(current.name);
     setBotIds(current.botIds);
     setSecretary(current.secretary);
+    setOpened({
+      name: current.name,
+      botIds: current.botIds,
+      ...(current.secretary ? { secretary: current.secretary } : {}),
+    });
   };
   return (
     <EditorDialog
       title={t(target.revision ? 'editTeam' : team ? 'fromStarterTeam' : 'newTeam')}
       busy={busy}
-      ready={Boolean(client && name.trim() && botIds.length)}
+      dirty={canonicalJson(written) !== canonicalJson(opened)}
+      ready={Boolean(client && written.name && botIds.length)}
       why={name.trim() && !botIds.length ? t('tooFew') : undefined}
       problem={problem}
       removal={
@@ -625,9 +712,10 @@ export function TeamEditor({
           ? {
               warning: t('deleteTeam', { name }),
               run: () =>
-                void act(
-                  async () => client?.removeTeam(target.teamId),
-                  () => 'deleteFailed',
+                act(
+                  async () =>
+                    client?.removeTeam(target.teamId, { expectedRevision: target.revision }),
+                  removeProblem,
                 ),
             }
           : undefined
@@ -638,7 +726,7 @@ export function TeamEditor({
           async () =>
             client?.saveTeam(target.teamId, {
               expectedRevision: target.revision,
-              draft: { name: name.trim(), botIds, ...(secretary ? { secretary } : {}) },
+              draft: written,
             }),
           problemOf,
         )
@@ -682,10 +770,11 @@ export function SaveTeamDialog({
   );
   const people = config.participants.map((person, index) => {
     const { participantId: _id, botId, face, name, aliases, role, prompt, ...model } = person;
-    const known = bots.some((bot) => bot.botId === botId);
+    const saved = bots.find((bot) => bot.botId === botId);
+    const known = saved && !differsFrom(saved, person);
     return {
       known,
-      botId: known && botId ? botId : (newIds[index] ?? newBotId()),
+      botId: known ? saved.botId : (newIds[index] ?? newBotId()),
       draft: {
         name,
         prompt,
@@ -707,6 +796,7 @@ export function SaveTeamDialog({
     <EditorDialog
       title={t('saveTeam')}
       busy={busy}
+      dirty={Boolean(name.trim())}
       ready={Boolean(client && state === 'ready' && name.trim())}
       why={state === 'failed' ? t('loadFailed') : undefined}
       problem={problem}
@@ -723,9 +813,12 @@ export function SaveTeamDialog({
         />
       </Labelled>
       <ul aria-label={t('bots')} className="flex flex-col gap-2 px-2.5">
-        {people.map(({ botId, draft }) => (
-          <li key={botId} className="flex">
+        {people.map(({ known, botId, draft }) => (
+          <li key={botId} className="flex items-center gap-3">
             <BotSummary bot={draft} size={28} />
+            {known ? null : (
+              <span className="shrink-0 text-caption text-muted-foreground">{t('savedAsNew')}</span>
+            )}
           </li>
         ))}
       </ul>

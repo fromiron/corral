@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { Identifier, MeetingBotBook, SaveMeetingBot, SaveMeetingTeam } from '@corral/contracts';
+import {
+  Identifier,
+  MeetingBotBook,
+  RemoveMeetingItem,
+  SaveMeetingBot,
+  SaveMeetingTeam,
+} from '@corral/contracts';
 import { MeetingBotError, type MeetingBotStore, type MeetingBots } from '@corral/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
@@ -49,8 +55,10 @@ export function registerMeetingBotRoutes(app: FastifyInstance, books: MeetingBot
       const request = SaveMeetingBot.safeParse(body);
       return id.success && request.success ? books.saveBot(id.data, request.data) : invalid(reply);
     });
-    routes.delete<Target>('/api/v1/meeting-bots/:id', async ({ params }, reply) => {
-      books.removeBot(params.id);
+    routes.delete<Target>('/api/v1/meeting-bots/:id', async ({ params, body }, reply) => {
+      const request = RemoveMeetingItem.safeParse(body);
+      if (!request.success) return invalid(reply);
+      books.removeBot(params.id, request.data);
       return reply.code(204).send();
     });
     routes.put<Target>('/api/v1/meeting-teams/:id', async ({ params, body }, reply) => {
@@ -58,8 +66,10 @@ export function registerMeetingBotRoutes(app: FastifyInstance, books: MeetingBot
       const request = SaveMeetingTeam.safeParse(body);
       return id.success && request.success ? books.saveTeam(id.data, request.data) : invalid(reply);
     });
-    routes.delete<Target>('/api/v1/meeting-teams/:id', async ({ params }, reply) => {
-      books.removeTeam(params.id);
+    routes.delete<Target>('/api/v1/meeting-teams/:id', async ({ params, body }, reply) => {
+      const request = RemoveMeetingItem.safeParse(body);
+      if (!request.success) return invalid(reply);
+      books.removeTeam(params.id, request.data);
       return reply.code(204).send();
     });
   });

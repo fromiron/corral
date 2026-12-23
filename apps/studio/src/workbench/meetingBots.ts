@@ -12,6 +12,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 
 export type BotCard = MeetingBotDraft & { botId: string; revision?: number };
+type SpokenBot = Pick<MeetingBotDraft, 'name' | 'prompt' | 'role' | 'aliases'>;
 export type TeamCard = MeetingTeamDraft & { teamId: string; revision?: number };
 
 type Shelf = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; book: MeetingBotBook };
@@ -32,6 +33,9 @@ const STARTER_TEAMS = [
   ['launch', ['danbi', 'yeoul', 'loop']],
   ['trim', ['orae', 'moa', 'ieum']],
 ] as const;
+
+const ALIASES_MAX = 8;
+const CALLING_MAX = 40;
 
 const starterId = (id: string) => `${STARTER_BOT_PREFIX}${id}`;
 
@@ -121,6 +125,21 @@ export const faceIn = (config: MeetingConfig, participantId: string) =>
 
 export const facesOf = (bots: readonly BotCard[]) =>
   bots.map((bot) => ({ id: bot.botId, name: bot.name, face: bot.face }));
+
+export type AliasProblem = 'tooManyAliases' | 'longAlias';
+
+export const aliasProblem = (aliases: readonly string[]): AliasProblem | null =>
+  aliases.length > ALIASES_MAX
+    ? 'tooManyAliases'
+    : aliases.some((alias) => alias.length > CALLING_MAX)
+      ? 'longAlias'
+      : null;
+
+export const differsFrom = (bot: BotCard, said: SpokenBot) =>
+  bot.name !== said.name ||
+  bot.prompt !== said.prompt ||
+  (bot.role ?? '') !== (said.role ?? '') ||
+  (bot.aliases ?? []).join('\n') !== (said.aliases ?? []).join('\n');
 
 export function parseAliases(text: string, name: string) {
   const unique = new Map<string, string>();

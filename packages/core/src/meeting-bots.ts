@@ -6,6 +6,7 @@ import {
   MeetingBotDraft,
   type MeetingTeam,
   MeetingTeamDraft,
+  type RemoveMeetingItem,
   type SaveMeetingBot,
   type SaveMeetingTeam,
   STARTER_BOT_PREFIX,
@@ -41,6 +42,11 @@ function put<T extends { revision: number; updatedAt: string }>(
   return { item, items: [item, ...items.filter((other) => !sameId(other))] };
 }
 
+function readBefore(current: { revision: number }, { expectedRevision }: RemoveMeetingItem) {
+  if (current.revision !== expectedRevision)
+    throw new MeetingBotError('REVISION_CONFLICT', 'This was changed elsewhere. Reload it first.');
+}
+
 const same = (first: unknown, second: unknown) => canonicalJson(first) === canonicalJson(second);
 
 export class MeetingBots {
@@ -62,9 +68,11 @@ export class MeetingBots {
     return item;
   }
 
-  removeBot(botId: string) {
+  removeBot(botId: string, request: RemoveMeetingItem) {
     const { bots, teams } = this.store.read();
-    if (!bots.some((bot) => bot.botId === botId)) return;
+    const current = bots.find((bot) => bot.botId === botId);
+    if (!current) return;
+    readBefore(current, request);
     this.store.write({
       bots: bots.filter((bot) => bot.botId !== botId),
       teams: teams.flatMap((team) => {
@@ -99,10 +107,12 @@ export class MeetingBots {
     return item;
   }
 
-  removeTeam(teamId: string): void {
+  removeTeam(teamId: string, request: RemoveMeetingItem): void {
     const book = this.store.read();
-    const teams = book.teams.filter((team) => team.teamId !== teamId);
-    if (teams.length !== book.teams.length) this.store.write({ ...book, teams });
+    const current = book.teams.find((team) => team.teamId === teamId);
+    if (!current) return;
+    readBefore(current, request);
+    this.store.write({ ...book, teams: book.teams.filter((team) => team !== current) });
   }
 
   private putBot(bots: MeetingBot[], botId: string, request: SaveMeetingBot) {

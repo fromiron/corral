@@ -26,6 +26,7 @@ import { facesOf, parseAliases, type TeamCard, useMeetingBots } from './meetingB
 import { useMeetingModels } from './meetingModels.tsx';
 import {
   blankDraft,
+  callingProblem,
   callingsOf,
   draftsFrom,
   freeName,
@@ -134,7 +135,11 @@ export function NewMeetingDialog({
   const [error, setError] = useState('');
   const { isAvailable, field } = models;
   const unavailable = participants.filter((item) => !isAvailable(item.choice));
-  const ready = unavailable.length === 0 && isAvailable(secretary);
+  const problems = new Map(
+    participants.map((item) => [item.key, callingProblem(item, participants)] as const),
+  );
+  const misnamed = [...problems.values()].some((problem) => problem.name || problem.aliases);
+  const ready = unavailable.length === 0 && isAvailable(secretary) && !misnamed;
   const change = (key: string, patch: Partial<RosterDraft>) =>
     setParticipants((current) =>
       current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
@@ -318,11 +323,13 @@ export function NewMeetingDialog({
                 {participants.map((item, index) => {
                   const number = index + 1;
                   const details = `${formId}-details-${item.key}`;
+                  const problem = problems.get(item.key);
+                  const open = item.open || Boolean(problem?.aliases);
                   return (
                     <fieldset
                       key={item.key}
                       aria-label={t('participantDefault', { number })}
-                      className={`min-w-0 p-1.5 transition-colors motion-reduce:transition-none ${item.open ? 'fill-group' : ''}`}
+                      className={`min-w-0 p-1.5 transition-colors motion-reduce:transition-none ${open ? 'fill-group' : ''}`}
                     >
                       <div className={`grid items-center gap-2 ${COLUMNS}`}>
                         <Tooltip content={t('participantDetails', { number })}>
@@ -331,13 +338,13 @@ export function NewMeetingDialog({
                             size="icon-compact"
                             variant="ghost"
                             aria-label={t('participantDetails', { number })}
-                            aria-expanded={item.open}
+                            aria-expanded={open}
                             aria-controls={details}
                             onClick={() => change(item.key, { open: !item.open })}
                           >
                             <ChevronRight
                               aria-hidden
-                              className={`transition-transform duration-(--duration-fast) motion-reduce:transition-none ${item.open ? 'rotate-90' : ''}`}
+                              className={`transition-transform duration-(--duration-fast) motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
                             />
                           </Button>
                         </Tooltip>
@@ -350,9 +357,10 @@ export function NewMeetingDialog({
                             value={item.name}
                             maxLength={40}
                             required
+                            aria-invalid={Boolean(problem?.name)}
                             onChange={(event) => write(item.key, { name: event.target.value })}
                           />
-                          {item.role && !item.open ? (
+                          {item.role && !open ? (
                             <span className="max-w-24 shrink-0 truncate text-caption text-muted-foreground">
                               {item.role}
                             </span>
@@ -382,7 +390,12 @@ export function NewMeetingDialog({
                           </Tooltip>
                         ) : null}
                       </div>
-                      <Collapse id={details} open={item.open}>
+                      {problem?.name ? (
+                        <p role="alert" className="ps-11 pt-1 text-caption text-danger">
+                          {t(problem.name)}
+                        </p>
+                      ) : null}
+                      <Collapse id={details} open={open}>
                         <div className="grid gap-2 ps-9 pt-2 pb-1.5 @sm:pe-9 @sm:grid-cols-[minmax(0,1fr)_7.5rem]">
                           <label className="flex min-w-0 flex-col gap-1">
                             <span aria-hidden className={FIELD_LABEL}>
@@ -392,9 +405,14 @@ export function NewMeetingDialog({
                               aria-label={t('participantAliases', { number })}
                               placeholder={t('aliasesPlaceholder')}
                               value={item.aliases}
-                              maxLength={340}
+                              aria-invalid={Boolean(problem?.aliases)}
                               onChange={(event) => write(item.key, { aliases: event.target.value })}
                             />
+                            {problem?.aliases ? (
+                              <span role="alert" className="pl-2.5 text-caption text-danger">
+                                {t(problem.aliases, { calling: problem.clash ?? '' })}
+                              </span>
+                            ) : null}
                           </label>
                           <label className="flex min-w-0 flex-col gap-1">
                             <span aria-hidden className={FIELD_LABEL}>
