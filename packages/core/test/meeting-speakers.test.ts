@@ -64,3 +64,26 @@ it('names nobody without a recorded source, a present participant or a card that
     ),
   ).toEqual([]);
 });
+
+it('finds who raised an adopted scope item of the handed-off decision, and nobody for a rejected one', () => {
+  const content = {
+    scope: ['Written by the secretary', 'Show it before it hides'],
+    rejectedAlternatives: ['Fold instead'],
+  };
+  const itemMetadata = [
+    { itemId: 's1', field: 'scope' as const, index: 0 },
+    { itemId: 's2', field: 'scope' as const, index: 1, sourceRefs: [said('p2')] },
+    { itemId: 'r1', field: 'rejectedAlternatives' as const, index: 0, sourceRefs: [said('p1')] },
+  ];
+  const decisions = [
+    { versionId: 'decision_1', content, itemMetadata },
+    {
+      versionId: 'decision_2',
+      content: { ...content, scope: ['Later'] },
+      itemMetadata: [{ itemId: 's3', field: 'scope' as const, index: 0, sourceRefs: [said('p3')] }],
+    },
+  ];
+  expect(handoffSpeakers({ decisionVersionId: 'decision_1' }, { ...meeting, decisions })).toEqual([
+    { participantId: 'p2', raised: ['Show it before it hides'], objected: [] },
+  ]);
+});

@@ -1,5 +1,6 @@
 import type {
   MeetingAnswerReference,
+  MeetingDecisionVersion,
   MeetingHandoffReceipt,
   MeetingParticipant,
 } from '@corral/contracts';
@@ -16,11 +17,17 @@ interface SourcedCard {
   sourceRefs: readonly MeetingAnswerReference[];
 }
 
+type HandedDecision = Pick<MeetingDecisionVersion, 'versionId' | 'itemMetadata'> & {
+  content: Pick<MeetingDecisionVersion['content'], 'scope'>;
+};
+
 export function handoffSpeakers(
-  handoff: Pick<MeetingHandoffReceipt, 'criteria' | 'criteriaItemMap'>,
+  handoff: Pick<MeetingHandoffReceipt, 'criteria' | 'criteriaItemMap'> &
+    Partial<Pick<MeetingHandoffReceipt, 'decisionVersionId'>>,
   meeting: {
     config: { participants: readonly Pick<MeetingParticipant, 'participantId'>[] };
     board?: { cards: readonly SourcedCard[] } | undefined;
+    decisions?: readonly HandedDecision[] | undefined;
   },
 ): HandoffSpeaker[] {
   const items = handoff.criteriaItemMap ?? [];
@@ -29,10 +36,19 @@ export function handoffSpeakers(
   const objections = (meeting.board?.cards ?? []).filter((card) =>
     items.some((item) => item.dissentCardIds?.includes(card.cardId)),
   );
+  const decision = meeting.decisions?.find(
+    ({ versionId }) => versionId === handoff.decisionVersionId,
+  );
+  const scope = (decision?.itemMetadata ?? []).filter(({ field }) => field === 'scope');
   return meeting.config.participants.flatMap(({ participantId }) => {
-    const raised = items
-      .filter((item) => by(participantId, item.sourceRefs))
-      .flatMap((item) => handoff.criteria?.[item.position - 1] ?? []);
+    const raised = [
+      ...scope
+        .filter((item) => by(participantId, item.sourceRefs))
+        .flatMap((item) => decision?.content.scope[item.index] ?? []),
+      ...items
+        .filter((item) => by(participantId, item.sourceRefs))
+        .flatMap((item) => handoff.criteria?.[item.position - 1] ?? []),
+    ];
     const objected = objections
       .filter((card) => by(participantId, card.sourceRefs))
       .map((card) => card.text);
