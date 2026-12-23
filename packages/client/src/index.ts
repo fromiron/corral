@@ -805,6 +805,12 @@ export class HttpSseTransport implements RuntimeTransport {
     return result;
   }
 
+  returnCompaction(
+    sessionId: string,
+  ): Promise<{ offer: import('@corral/contracts').ReturnCompactionOffer | null }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/return-compaction`);
+  }
+
   async getStartReceipt(commandId: string, signal?: AbortSignal): Promise<StartRunResult | null> {
     const response = await this.http.request(`/start-commands/${encodeURIComponent(commandId)}`, {
       signal: this.http.receiptSignal(signal),

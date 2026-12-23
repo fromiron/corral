@@ -134,6 +134,7 @@ import { useNoteSender } from './composer/noteSend.ts';
 import { PromptStash } from './composer/PromptStash.tsx';
 import { useQueuedRequests } from './composer/queue.ts';
 import { useRequestTools } from './composer/RequestTools.tsx';
+import { useReturnCompaction } from './composer/ReturnCompaction.tsx';
 import {
   type CommandSlot,
   type ComposerSend,
@@ -539,6 +540,12 @@ function SessionComposer({
     ...(going && worktreeChosen && text.trim() ? (['worktree'] as const) : []),
   ];
 
+  const returnCompaction = useReturnCompaction(
+    session.sessionId,
+    throughRunId,
+    runMode === 'live' && !going && !holder && intent === 'next' && !choice.externalAgent,
+  );
+
   const refusalText = useTranslations('Refusal');
   const startDeps = {
     services,
@@ -716,6 +723,7 @@ function SessionComposer({
         choice,
         tools: draft.tools,
         throughRunId,
+        ...(how.intent === 'next' && returnCompaction.chosen ? { compact: true } : {}),
       },
       input: {
         body,
@@ -1483,7 +1491,9 @@ function SessionComposer({
             <ListEnd />
           </Button>
         </Tooltip>
-      ) : null,
+      ) : recovering ? null : (
+        returnCompaction.chip
+      ),
     sendDisabled:
       busy ||
       (needsPermission(keyIntent) && permissionBlocked && !valueCommand(text, slashCommands)) ||

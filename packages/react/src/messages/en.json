@@ -2784,7 +2784,11 @@
     },
     "activeMessage": "Message the agent working on this request",
     "nextBadge": "Next request",
-    "writeRequest": "Write your request after the command."
+    "writeRequest": "Write your request after the command.",
+    "returnCompaction": {
+      "label": "Compact",
+      "hint": "Summarize earlier turns, then send"
+    }
   },
   "Commands": {
     "changeTheme": "Change theme",
@@ -3789,6 +3793,7 @@
       "request": "Request",
       "when": "When",
       "where": "Where",
+      "condition": "Condition",
       "model": "Model",
       "time": "Time",
       "days": "Days",
@@ -3806,6 +3811,11 @@
     "destination": {
       "worktree": "New conversation · Worktree",
       "direct": "New conversation · Source folder"
+    },
+    "condition": {
+      "always": "Always",
+      "files_changed": "Only if files changed",
+      "pull_requests_changed": "Only if open PRs changed"
     },
     "create": "Create",
     "save": "Save",
@@ -3836,6 +3846,7 @@
       "missed_window": "Corral was not running then.",
       "previous_running": "The previous run was still going.",
       "conversation_busy": "The conversation was busy with another run.",
+      "unchanged": "Nothing had changed since the last run.",
       "schedule_paused": "The schedule was paused.",
       "schedule_edited": "The schedule changed before it started.",
       "schedule_deleted": "The schedule was deleted before it started.",
@@ -3843,6 +3854,7 @@
       "session_missing": "The conversation is gone. Choose another in Edit.",
       "session_unavailable": "The conversation could not take it. Choose another in Edit.",
       "folder_unavailable": "The folder could not be reached.",
+      "condition_unreadable": "Couldn’t check for changes. Check the folder or the GitHub connection.",
       "content_review_required": "The run’s content needs a review first.",
       "setup_failed": "Preparing the folder failed.",
       "model_unavailable": "The model was not available.",

@@ -68,39 +68,38 @@ export function liveRuntime(
     },
   });
   const clock = new FakeClock();
-  const transport = new InProcessTransport(
-    new Coordinator({
-      clock,
-      ...(options.maxArtifactBytes
-        ? { policy: { ...SPEC_HARD_CAPS, maxArtifactBytes: options.maxArtifactBytes } }
-        : {}),
-      // A provider wait passes only when the test advances the clock.
-      ...(options.retryAfterMs ? { timers: clock } : {}),
-      ids: new SequentialIdFactory(),
-      agents: adapter,
-      files: options.files,
-      models: {
-        ...(options.contextPolicy
-          ? {
-              resolve: (profile, mode) => {
-                const resolved = liveModels.resolve(profile, mode);
-                if (!resolved.ok || !options.contextPolicy) return resolved;
-                return {
-                  ok: true,
-                  snapshot: {
-                    ...resolved.snapshot,
-                    contextWindow: options.contextPolicy.contextWindow,
-                    contextPolicy: options.contextPolicy,
-                  },
-                };
-              },
-            }
-          : liveModels),
-        ...(options.retryAfterMs ? { retryAfterMs: options.retryAfterMs } : {}),
-      },
-    }),
-  );
-  return { transport, faux, credentialCalls, clock };
+  const coordinator = new Coordinator({
+    clock,
+    ...(options.maxArtifactBytes
+      ? { policy: { ...SPEC_HARD_CAPS, maxArtifactBytes: options.maxArtifactBytes } }
+      : {}),
+    // A provider wait passes only when the test advances the clock.
+    ...(options.retryAfterMs ? { timers: clock } : {}),
+    ids: new SequentialIdFactory(),
+    agents: adapter,
+    files: options.files,
+    models: {
+      ...(options.contextPolicy
+        ? {
+            resolve: (profile, mode) => {
+              const resolved = liveModels.resolve(profile, mode);
+              if (!resolved.ok || !options.contextPolicy) return resolved;
+              return {
+                ok: true,
+                snapshot: {
+                  ...resolved.snapshot,
+                  contextWindow: options.contextPolicy.contextWindow,
+                  contextPolicy: options.contextPolicy,
+                },
+              };
+            },
+          }
+        : liveModels),
+      ...(options.retryAfterMs ? { retryAfterMs: options.retryAfterMs } : {}),
+    },
+  });
+  const transport = new InProcessTransport(coordinator);
+  return { transport, coordinator, faux, credentialCalls, clock };
 }
 
 /** A host that records calls, for adapter tests without a Coordinator. */

@@ -1260,6 +1260,41 @@ describe('a run its record says ended, before the run list does', () => {
     expect(readComposerDraft('session').steering?.runId).toBe('run_live');
   });
 
+  it('offers compaction after a long rest, off until pressed, for that one request', async () => {
+    const f = await mount({ active: null });
+    const chip = () => f.container.querySelector<HTMLElement>('[data-testid="return-compaction"]');
+    const offer = (availableAt: string) => {
+      fixture.services.transport = {
+        ...(fixture.services.transport as object),
+        returnCompaction: async () => ({ offer: { throughRunId: 'run_live', availableAt } }),
+      };
+    };
+    offer(new Date(Date.now() + 60_000).toISOString());
+    await f.render(ended);
+    expect(chip()).toBeNull();
+    await disposals.pop()?.();
+
+    const rested = await mount({ active: null });
+    offer('2026-11-13T01:00:00Z');
+    await rested.render(ended);
+    const pressed = () =>
+      rested.container
+        .querySelector('[data-testid="return-compaction"]')
+        ?.getAttribute('aria-pressed');
+    expect(pressed()).toBe('false');
+    await act(async () =>
+      rested.container.querySelector<HTMLElement>('[data-testid="return-compaction"]')?.click(),
+    );
+    expect(pressed()).toBe('true');
+    await rested.type('Continue');
+    await rested.press();
+    expect(rested.startRun.mock.calls[0]?.[0]).toMatchObject({
+      conversation: { throughRunId: 'run_live', compact: true },
+    });
+    await rested.render({ ...ended, runId: 'run_next' });
+    expect(pressed()).toBeUndefined();
+  });
+
   it('keeps a steering draft until its author explicitly sends it through the ended run as a new request', async () => {
     const f = await mount();
     await f.type('Next part');

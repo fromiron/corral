@@ -89,6 +89,7 @@ function restore(
     settings: {
       choice: 'request' in send ? send.request.choice : send.choice,
       throughRunId: request?.conversation?.throughRunId ?? null,
+      compact: request?.conversation?.compact === true,
       ownActive: steer ? { runId: steer.runId } : null,
       tools: requestTools(request),
     },

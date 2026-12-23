@@ -2784,7 +2784,11 @@
     },
     "activeMessage": "진행 중인 작업에 메시지 보내기",
     "nextBadge": "다음 요청",
-    "writeRequest": "명령 뒤에 요청을 입력하세요."
+    "writeRequest": "명령 뒤에 요청을 입력하세요.",
+    "returnCompaction": {
+      "label": "압축",
+      "hint": "이전 대화를 요약한 뒤 보내기"
+    }
   },
   "Commands": {
     "changeTheme": "테마 바꾸기",
@@ -3789,6 +3793,7 @@
       "request": "요청",
       "when": "언제",
       "where": "어디서",
+      "condition": "조건",
       "model": "모델",
       "time": "시각",
       "days": "요일",
@@ -3806,6 +3811,11 @@
     "destination": {
       "worktree": "새 대화 · 워크트리",
       "direct": "새 대화 · 원본 폴더"
+    },
+    "condition": {
+      "always": "항상",
+      "files_changed": "파일이 바뀌었을 때만",
+      "pull_requests_changed": "열린 PR이 바뀌었을 때만"
     },
     "create": "만들기",
     "save": "저장",
@@ -3836,6 +3846,7 @@
       "missed_window": "그때 Corral이 꺼져 있었습니다.",
       "previous_running": "앞선 실행이 아직 돌고 있었습니다.",
       "conversation_busy": "대화에서 다른 실행이 돌고 있었습니다.",
+      "unchanged": "지난 실행 뒤로 바뀐 것이 없었습니다.",
       "schedule_paused": "예약이 일시정지돼 있었습니다.",
       "schedule_edited": "시작하기 전에 예약이 바뀌었습니다.",
       "schedule_deleted": "시작하기 전에 예약을 지웠습니다.",
@@ -3843,6 +3854,7 @@
       "session_missing": "대화가 없어졌습니다. 고치기에서 다른 대화를 고르세요.",
       "session_unavailable": "대화가 받을 수 없었습니다. 고치기에서 다른 대화를 고르세요.",
       "folder_unavailable": "폴더에 닿을 수 없었습니다.",
+      "condition_unreadable": "바뀌었는지 확인하지 못했습니다. 폴더나 GitHub 연결을 확인하세요.",
       "content_review_required": "실행 내용을 먼저 검토해야 합니다.",
       "setup_failed": "폴더를 준비하지 못했습니다.",
       "model_unavailable": "모델을 쓸 수 없었습니다.",

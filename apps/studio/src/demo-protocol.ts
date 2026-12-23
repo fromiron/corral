@@ -2,7 +2,10 @@ import type { ApiError } from '@corral/client';
 import type { CreateRunRequest, RunEvent, StartRunRequest, StreamFrame } from '@corral/contracts';
 import type { RuntimeTransport, WorkStartContext } from '@corral/core';
 
-export type DemoMethod = Exclude<keyof RuntimeTransport, 'subscribe' | 'sendSecretResponse'>;
+export type DemoMethod = Exclude<
+  keyof RuntimeTransport,
+  'subscribe' | 'sendSecretResponse' | 'returnCompaction'
+>;
 type PublicCall<M extends DemoMethod> = Parameters<NonNullable<RuntimeTransport[M]>>;
 export type DemoArgs<M extends DemoMethod> = M extends 'startRun'
   ? [CreateRunRequest | StartRunRequest, WorkStartContext?]

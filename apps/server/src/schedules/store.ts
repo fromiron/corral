@@ -143,11 +143,20 @@ export class ScheduleStore {
   }
 
   lastStarted(id: string) {
-    return this.db
-      .prepare<[string], { runId: string }>(
-        "SELECT json_extract(occurrence_json,'$.runId') AS runId FROM scheduled_run_occurrences WHERE schedule_id=? AND json_extract(occurrence_json,'$.outcome')='started' ORDER BY rowid DESC LIMIT 1",
+    const row = this.db
+      .prepare<[string], JsonRow>(
+        "SELECT occurrence_json AS value FROM scheduled_run_occurrences WHERE schedule_id=? AND json_extract(occurrence_json,'$.outcome')='started' ORDER BY rowid DESC LIMIT 1",
       )
-      .get(id)?.runId;
+      .get(id);
+    return row ? occurrence(row) : null;
+  }
+
+  setBasis(id: string, basis: string) {
+    this.db
+      .prepare(
+        "UPDATE scheduled_run_occurrences SET occurrence_json=json_set(occurrence_json,'$.basis',?) WHERE id=?",
+      )
+      .run(basis, id);
   }
 
   pendingConflict(o: ScheduledOccurrence, sessionId: string | null) {
@@ -206,6 +215,7 @@ export class ScheduleStore {
         permissionMode: null,
         permissionModeSource: null,
         target: null,
+        basis: null,
       };
       const inserted = this.db
         .prepare(`INSERT INTO scheduled_run_occurrences(id,schedule_id,occurrence_key,command_id,manual_id,definition_json,occurrence_json)

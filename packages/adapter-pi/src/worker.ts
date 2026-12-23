@@ -539,6 +539,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             if (currentState.type !== 'protected_context')
               throw new Error('protected context refused');
             if (currentState.value?.hash !== state.value?.hash) {
+              if (historyPlan?.chosen) sessionHistory.declineChosen();
               await call({
                 type: 'compaction_report',
                 report: {
@@ -590,8 +591,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                 modelCallIds: summaryCalls,
               },
             });
-          // Only a manual compaction's failure leaves the request to go on uncompacted.
-          if (owner.trigger === 'automatic')
+          // Only a compaction a person asked for leaves the request to go on uncompacted.
+          if (historyPlan?.chosen && !cancelled) sessionHistory.declineChosen();
+          else if (owner.trigger === 'automatic')
             throw historyPlan && !cancelled ? sessionHistory.refuse() : error;
         }
         // Directives that arrived during preparation (a summary call, say) still go in now.

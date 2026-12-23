@@ -189,6 +189,7 @@ import {
   boundedConversationCopy,
   captureConversationFiles,
   prepareSessionWindow,
+  returnCompactionOffer,
   saveWindowSummary,
 } from './context-window-plan.ts';
 import {
@@ -3060,7 +3061,14 @@ export class Coordinator {
             },
           }
         : {}),
-      ...(conversation ? { conversation: conversation.provenance } : {}),
+      ...(conversation
+        ? {
+            conversation: {
+              ...conversation.provenance,
+              ...(throughRunId && request.conversation?.compact ? { compact: true } : {}),
+            },
+          }
+        : {}),
       ...(request.sessionId && typeof authoredRequest === 'string' ? { authoredRequest } : {}),
       ...(original?.snapshot.requestReferences?.length
         ? { requestReferences: original.snapshot.requestReferences }
@@ -4806,6 +4814,13 @@ export class Coordinator {
 
   listRuns(scope?: RunListScope): RunSummary[] {
     return this.store.listRuns(scope).filter((run) => !isAsideRun(run));
+  }
+
+  returnCompaction(sessionId: string) {
+    const latest = this.listRuns({ sessionId })[0];
+    const run = latest ? this.endedSessionRuns(sessionId, latest.runId).at(-1) : undefined;
+    if (!run || run.runId !== latest?.runId) return null;
+    return returnCompactionOffer(this.store, run, () => this.sessionTurns(sessionId, run.runId));
   }
 
   findRunSummary(runId: string) {

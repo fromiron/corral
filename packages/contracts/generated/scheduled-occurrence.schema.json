@@ -68,6 +68,7 @@
             "missed_window",
             "previous_running",
             "conversation_busy",
+            "unchanged",
             "schedule_paused",
             "schedule_edited",
             "schedule_deleted",
@@ -75,6 +76,7 @@
             "session_missing",
             "session_unavailable",
             "folder_unavailable",
+            "condition_unreadable",
             "content_review_required",
             "setup_failed",
             "model_unavailable",
@@ -201,6 +203,13 @@
         {
           "type": "null"
         }
+      ]
+    },
+    "basis": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
       ]
     }
   },

@@ -20,17 +20,20 @@ export function conversationRequest(
     brief: string;
     choice: ModelChoice;
     throughRunId?: string;
+    compact?: boolean;
     permissionMode?: PermissionMode;
     references?: RunReference[];
   },
 ): CreateRunRequest {
-  const { throughRunId, ...request } = input;
+  const { throughRunId, compact, ...request } = input;
   return {
     schemaVersion: '0.1',
     ...request,
     sessionId: session.sessionId,
     mode: sessionRunMode(services.mode, services.live),
-    ...(throughRunId ? { conversation: { throughRunId } } : {}),
+    ...(throughRunId
+      ? { conversation: { throughRunId, ...(compact ? { compact: true } : {}) } }
+      : {}),
   };
 }
 

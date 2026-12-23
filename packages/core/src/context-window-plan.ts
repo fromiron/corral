@@ -1,5 +1,6 @@
 import {
   type AgentStartInput,
+  type CommandError,
   type ContinuedConversation,
   ConversationLedger,
   type ConversationSummary,
@@ -7,6 +8,7 @@ import {
   canonicalJson,
   type ModelProfileSnapshot,
   ResourcePath,
+  type ReturnCompactionOffer,
   type RunReference,
   type SessionConversation,
 } from '@corral/contracts';
@@ -24,6 +26,8 @@ import type {
   StoredConversationTurn,
   StoredRun,
 } from './store/run-store.ts';
+
+export const RETURN_COMPACTION = { restMs: 60 * 60_000, historyTokens: 100_000 };
 
 type FileRef = ConversationLedger['files'][number];
 type Source = { turns: StoredConversationTurn[]; omitted: number };
@@ -48,7 +52,9 @@ export function boundedConversationCopy({
   model?: ModelProfileSnapshot;
   maxBytes: number;
   handoffBytes?: number;
-}) {
+}):
+  | { error: CommandError }
+  | { conversation: SessionConversation; provenance: ContinuedConversation } {
   if (handoff && (handoffBytes === undefined || handoffBytes > maxBytes))
     return {
       error: {
@@ -144,6 +150,55 @@ function latest<T>(values: T[], key: (item: T) => string): T[] {
   return [...seen.values()];
 }
 
+const windowScope = (
+  sessionId: string,
+  model: ModelProfileSnapshot,
+  harnessHash: string | null | undefined,
+) => digest([sessionId, 'main', model, harnessHash ?? null]);
+
+function latestSummary(store: RunStore, turns: readonly { runId: string }[], scopeHash: string) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const stored = store.getConversationSummary(turns[i]!.runId, scopeHash);
+    if (!stored) continue;
+    const covered = turns.findIndex((turn) => turn.runId === stored.summary.throughRunId);
+    if (covered >= 0 && covered < i) return { ...stored, first: covered + 1 };
+  }
+  return null;
+}
+
+const historyTokens = (turns: readonly ConversationTurn[], summary?: ConversationSummary) =>
+  turns.reduce(
+    (sum, turn) => sum + contextTextTokens(turn.request) + contextTextTokens(turn.answer ?? ''),
+    contextTextTokens(summary?.text ?? ''),
+  );
+
+export function returnCompactionOffer(
+  store: RunStore,
+  run: StoredRun,
+  read: () => Source,
+): ReturnCompactionOffer | null {
+  const { snapshot, projection } = run;
+  const model = snapshot.models[snapshot.main.modelProfile];
+  if (
+    !run.sessionId ||
+    !projection.endedAt ||
+    snapshot.mode !== 'live' ||
+    snapshot.meeting ||
+    snapshot.main.externalAgentId ||
+    !model
+  )
+    return null;
+  const { turns } = read();
+  const scope = windowScope(run.sessionId, model, snapshot.harnesses?.main?.snapshotHash);
+  const saved = latestSummary(store, turns, scope);
+  const tokens = historyTokens(turns.slice(saved?.first ?? 0), saved?.summary);
+  if (tokens < RETURN_COMPACTION.historyTokens) return null;
+  return {
+    throughRunId: run.runId,
+    availableAt: new Date(Date.parse(projection.endedAt) + RETURN_COMPACTION.restMs).toISOString(),
+  };
+}
+
 export function prepareSessionWindow(
   store: RunStore,
   input: AgentStartInput,
@@ -186,34 +241,14 @@ export function prepareSessionWindow(
       };
     else missingSource = true;
   }
-  const scopeHash = bytesToHex(
-    sha256(
-      utf8ToBytes(
-        canonicalJson([
-          input.sessionId,
-          input.purpose,
-          input.model,
-          input.harness?.snapshotHash ?? null,
-        ]),
-      ),
-    ),
-  );
+  const scopeHash = windowScope(input.sessionId, input.model, input.harness?.snapshotHash);
   const limits = planContextWindow(input.model);
-  let summary: ConversationSummary | undefined;
-  let ledger: ConversationLedger = { goal: [], pins: [], files: [] };
-  let first = 0;
-  for (let i = conversation.turns.length - 1; i >= 0; i--) {
-    const stored = store.getConversationSummary(conversation.turns[i]!.runId, scopeHash);
-    if (!stored) continue;
-    const covered = conversation.turns.findIndex(
-      (turn) => turn.runId === stored.summary.throughRunId,
-    );
-    if (covered < 0 || covered >= i) continue;
-    first = covered + 1;
-    summary = stored.summary;
-    ledger = ConversationLedger.parse(stored.ledger);
-    break;
-  }
+  const saved = latestSummary(store, conversation.turns, scopeHash);
+  const summary = saved?.summary;
+  const ledger: ConversationLedger = saved
+    ? ConversationLedger.parse(saved.ledger)
+    : { goal: [], pins: [], files: [] };
+  const first = saved?.first ?? 0;
   const turns = conversation.turns.slice(first);
   for (const turn of turns) {
     const source = store.getRun(turn.runId);
@@ -280,6 +315,9 @@ export function prepareSessionWindow(
       ledger: requiredTooLarge || historyUnavailable ? { goal: [], pins: [], files: [] } : ledger,
       ...(historyUnavailable ? { historyUnavailable: true } : {}),
       ...(requiredTooLarge ? { requiredTooLarge: true } : {}),
+      ...(origin?.compact && historyTokens(turns, summary) >= RETURN_COMPACTION.historyTokens
+        ? { compact: true }
+        : {}),
       ...(summary ? { summary } : {}),
     },
   };
