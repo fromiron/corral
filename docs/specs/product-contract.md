@@ -193,7 +193,7 @@ localhost만 bind하더라도 임의 웹페이지의 요청을 신뢰하지 않�
 
 ## 12. CLI와 개발자 경험
 
-CLI의 현재 명령·옵션은 [구현](../../packages/cli/src/index.ts)과 [exec/eval 안내](../guides/evaluation.md)를 따른다. CLI 실행도 같은 Coordinator의 승인·취소·조회 경로를 사용하며 headless라는 이유로 사람 승인을 자동 허용하지 않는다. 실행을 읽는 명령과 MCP 서버는 [밖에서 읽기](features/external-read.md)를 따른다.
+CLI의 현재 명령·옵션은 [구현](../../packages/cli/src/index.ts)과 [exec/eval 안내](../guides/evaluation.md)를 따른다. CLI 실행도 같은 Coordinator의 승인·취소·조회 경로를 사용하며 headless라는 이유로 사람 승인을 자동 허용하지 않는다. 실행을 읽는 명령과 MCP 서버는 [밖에서 읽기](features/external-read.md)를, 다른 에이전트가 맡기는 작업은 [밖에서 맡기기](features/external-work.md)를 따른다.
 
 ## 13. 확장 범위의 위치
 

@@ -112,4 +112,6 @@ it('a started PR wake says the PR watch sent it', async () => {
   expect(container.textContent).toContain(messages.Sessions.meta.pullRequestWake);
   await render({ ...wake('started'), pullRequest: undefined } as unknown as SessionEntry);
   expect(container.textContent).not.toContain(messages.Sessions.meta.pullRequestWake);
+  await render({ ...wake('started'), pullRequest: undefined, sentFrom: 'claude-code' });
+  expect(container.textContent).toContain('Sent from claude-code');
 });

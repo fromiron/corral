@@ -245,6 +245,7 @@ import {
 } from './models/index.ts';
 import { ProviderQuota, type ProviderQuotaReaders } from './models/provider-quota.ts';
 import { usageSummary } from './models/usage-summary.ts';
+import { acceptOutsideWork, OutsideWork } from './outside-work.ts';
 import { PermissionSettings, registerPermissionSettings } from './permission-settings.ts';
 import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
@@ -2323,6 +2324,28 @@ async function createCorralServer(
     return reply
       .code(result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201)
       .send(result);
+  });
+  app.post('/api/v1/outside-work', async (request, reply) => {
+    const body = parse(OutsideWork, request, reply);
+    if (!body) return reply;
+    try {
+      const result = await acceptOutsideWork(
+        {
+          db,
+          sessions: corrals,
+          files,
+          worktreeRoot,
+          mode: options.live ? 'live' : 'mock',
+          entryQueued: async (sessionId) => sessionQueue?.onEntryQueued(sessionId),
+        },
+        body,
+      );
+      return result.ok
+        ? reply.code(result.created ? 201 : 200).send({ sessionId: result.sessionId })
+        : fail(reply, result.error.code, result.error.message);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
   });
   // A question about a result: its own one-agent run, in the asking session.
   app.post('/api/v1/runs/explain', async (request, reply) => {

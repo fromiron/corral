@@ -1760,7 +1760,8 @@
       "inspectDelivery": "원래 실행 기록 보기",
       "openDeliveryTarget": "이 메시지를 보낸 {name} 기록 열기",
       "openTarget": "{name}의 실행 기록 열기",
-      "pullRequestWake": "PR 감시가 보냄"
+      "pullRequestWake": "PR 감시가 보냄",
+      "sentFrom": "{client}에서 보냄"
     },
     "openSubSession": "서브세션 열기",
     "subSessionNeedsPaddock": "워크트리 필요",

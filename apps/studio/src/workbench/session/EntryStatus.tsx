@@ -111,6 +111,8 @@ export function EntryStatus({
     parts.push(<Text key="resent">{t('meta.resentStarted')}</Text>);
   else if (entry.pullRequest && entry.state === 'started')
     parts.push(<Text key="pull-request">{t('meta.pullRequestWake')}</Text>);
+  else if (entry.sentFrom && entry.state === 'started')
+    parts.push(<Text key="sent-from">{t('meta.sentFrom', { client: entry.sentFrom })}</Text>);
   else if (entry.carriedFrom && entry.state === 'started' && !sourceShown)
     // Carried over from an instruction sent from the run record: no source message here.
     parts.push(<Text key="carried">{t('meta.carriedStarted')}</Text>);
