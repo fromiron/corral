@@ -337,7 +337,7 @@ export function SessionChangesPanel({
       onValueChange={(value) => choose(value as ChangesView)}
       className="flex h-full min-h-0 min-w-0 flex-col"
     >
-      <div className="@container flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-3 py-2">
+      <div className="@container flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border px-2 py-2 sm:gap-x-2 sm:px-3">
         <TabsList aria-label={tr('changesViews')} className={tabStripList}>
           <TabItem value="brief" label={tb('tab')} className={tabStripItem} />
           <TabItem value="review" label={tr('tabReview')} className={tabStripItem} />

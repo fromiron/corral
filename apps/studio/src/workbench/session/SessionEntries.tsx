@@ -221,7 +221,7 @@ export const EntryCard = memo(function EntryCard({
           // whole at a desktop width. It stays right-aligned and runs out to the left.
           metaProps={{ 'data-chat-part': 'meta', className: 'w-max min-h-7 max-w-[125%]' }}
           time={
-            <time dateTime={entry.createdAt} title={full}>
+            <time dateTime={entry.createdAt} title={full} className="whitespace-nowrap">
               {when}
             </time>
           }

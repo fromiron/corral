@@ -94,7 +94,7 @@ function ViewModes({
   return (
     <>
       <fieldset
-        className={cn('shrink-0 gap-0.5', folds ? 'hidden @min-[30rem]/review:flex' : 'flex')}
+        className={cn('shrink-0 gap-0.5', folds ? 'hidden @min-[40rem]/review:flex' : 'flex')}
       >
         <legend className="sr-only">{t('viewMode')}</legend>
         {VIEWS.map(([view, Icon]) => (
@@ -120,7 +120,7 @@ function ViewModes({
                   size="icon"
                   variant="ghost"
                   aria-label={t('viewMode')}
-                  className="@min-[30rem]/review:hidden"
+                  className="@min-[40rem]/review:hidden"
                 />
               }
             >
@@ -626,7 +626,7 @@ export function FileList({
   };
   return (
     <>
-      <div className="flex min-h-10 shrink-0 items-center gap-2 pr-2 pl-3">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 py-0.5 pr-2 pl-3 @min-[30rem]/review:flex-nowrap">
         <h3
           className="m-0 hidden text-caption text-muted-foreground @min-[880px]/review:block"
           style={semibold}
@@ -642,7 +642,7 @@ export function FileList({
           title={selected ?? undefined}
           className={cn(
             compact ? '-ml-2' : '-ml-3',
-            'min-w-0 shrink justify-start @min-[880px]/review:hidden',
+            'min-w-0 max-w-full shrink justify-start @min-[880px]/review:hidden',
           )}
         >
           {selected ? (

@@ -349,7 +349,10 @@ export function useNowDoing(simulated = false) {
     if (row.kind === 'model') return t('now.thinking');
     const target = row.artifact?.name ?? row.target;
     const key = NOW[row.name];
-    return key && target ? t(`now.${key as 'read'}`, { target: shorten(target) }) : stepName(row);
+    if (!key) return stepName(row);
+    return t(`now.${key as 'read'}`, {
+      target: target ? shorten(target) : t(`nowTarget.${key as 'read'}`),
+    });
   };
 }
 

@@ -2164,7 +2164,7 @@
     "unconfirmed": "The apply could not be confirmed.",
     "checkAgain": "Check again",
     "own": "{count, plural, one {# file} other {# files}} changed by this run",
-    "included": "{count, plural, one {# file} other {# files}} to apply · {foreign, number} from elsewhere",
+    "included": "Files · {foreign, number} from elsewhere",
     "same": "{count, plural, one {# file is} other {# files are}} already the same in the source folder",
     "action": {
       "write": "Will write",
@@ -6410,6 +6410,15 @@
       "list": "Listing {target}",
       "search": "Searching for {target}",
       "command": "Running {target}"
+    },
+    "nowTarget": {
+      "read": "a file",
+      "edit": "a file",
+      "delete": "a file",
+      "move": "a file",
+      "list": "a folder",
+      "search": "matches",
+      "command": "a command"
     },
     "requestPreparing": "Preparing response",
     "requestGenerating": "Generating response",

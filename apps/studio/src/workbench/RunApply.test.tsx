@@ -138,7 +138,7 @@ it('lists what it will not write and folds the files it will, counting those fro
     'RunResult.outcome.conflictclash.tsRunResult.conflict · RunResult.reason.original_changed',
   ]);
   expect(view.querySelector('[data-testid="apply-own"]')?.hasAttribute('hidden')).toBe(true);
-  expect(view.textContent).toContain('RunResult.included{"count":3,"foreign":2}');
+  expect(view.textContent).toContain('RunResult.included{"foreign":2}');
   expect(view.textContent).toContain('RunResult.same{"count":1}');
   expect(view.textContent?.indexOf('RunResult.wholeWorktree')).toBeGreaterThanOrEqual(0);
   expect(view.textContent?.indexOf('RunResult.wholeWorktree')).toBeLessThan(

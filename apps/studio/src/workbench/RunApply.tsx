@@ -366,7 +366,7 @@ function Plan({
             )}
           >
             {view.foreign.length
-              ? t('included', { count: plain.length, foreign: view.foreign.length })
+              ? t('included', { foreign: view.foreign.length })
               : t('own', { count: plain.length })}
             <DisclosureChevron open={ownOpen} size={12} className="shrink-0 text-current" />
           </button>

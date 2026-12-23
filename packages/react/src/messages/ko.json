@@ -2164,7 +2164,7 @@
     "unconfirmed": "반영 결과를 확인하지 못했습니다.",
     "checkAgain": "다시 확인",
     "own": "이 실행이 바꾼 파일 {count, number}개",
-    "included": "반영할 파일 {count, number}개 · 다른 출처 {foreign, number}개",
+    "included": "파일 목록 · 다른 출처 {foreign, number}개",
     "same": "원본에 이미 같은 파일 {count, number}개",
     "action": {
       "write": "쓸 예정",
@@ -6410,6 +6410,15 @@
       "list": "{target} 목록 보는 중",
       "search": "{target} 찾는 중",
       "command": "{target} 실행하는 중"
+    },
+    "nowTarget": {
+      "read": "파일",
+      "edit": "파일",
+      "delete": "파일",
+      "move": "파일",
+      "list": "폴더",
+      "search": "내용",
+      "command": "명령"
     },
     "requestPreparing": "응답 준비 중",
     "requestGenerating": "응답 생성 중",

@@ -773,6 +773,27 @@ it('waits for the reply with the kit mark, and says what goes on', async () => {
   );
   expect(pending()).not.toBeNull();
   expect(visibleWords()).toContain(messages.Turn.now.read.replace('{target}', 'README.md'));
+  // A public event carries only a hash of the arguments: the kind of work is still said.
+  await act(async () =>
+    fixture.store?.setState({
+      events: [
+        request,
+        {
+          type: 'tool.requested',
+          actor: { kind: 'agent', id: 'lead' },
+          payload: {
+            executionId: 'lead',
+            toolCallId: 'call_run',
+            name: 'run_command',
+            validatedArgs: { hash: 'a'.repeat(64), bytes: 24 },
+          },
+        },
+      ] as unknown as RunEvent[],
+    }),
+  );
+  expect(visibleWords()).toContain(
+    messages.Turn.now.command.replace('{target}', messages.Turn.nowTarget.command),
+  );
   expect(pending()?.textContent).not.toContain(messages.Presence.state.working);
   // The first words take its place.
   await act(async () =>
