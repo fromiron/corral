@@ -5986,7 +5986,11 @@
     "chosen": "{count}명 선택",
     "seat": "회의에 부르기",
     "saveTeam": "팀으로 저장",
-    "sameTeam": "이 구성으로 새 회의"
+    "sameTeam": "이 구성으로 새 회의",
+    "pet": "펫",
+    "importPet": "Codex 펫 가져오기",
+    "petUnreadable": "Codex 펫으로 읽을 수 없습니다. 내려받은 zip이나 pet.json과 spritesheet 파일을 고르세요.",
+    "petFailed": "펫을 저장하지 못했습니다. 다시 시도하세요."
   },
   "MeetingsDecisions": {
     "gate": "최종 결정",

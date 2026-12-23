@@ -33,6 +33,7 @@ import { useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Badge, type BadgeColor } from '../ui/badge.tsx';
 import { BotFace } from './bot-face.tsx';
+import type { PetPose } from './pet-sprite.tsx';
 
 // ─── Status ──────────────────────────────────────────────────────────────────
 
@@ -287,6 +288,7 @@ interface AgentAvatarProps extends HTMLAttributes<HTMLSpanElement> {
   /** Brand mark (`"claude"`) or an icon component. Omitted, shows initials. */
   logo?: AgentMark;
   face?: MeetingBotFace | undefined;
+  pose?: PetPose | undefined;
   round?: boolean;
   /** Tile size in px. Omitted: 28 default, 24 compact. */
   size?: number;
@@ -299,7 +301,7 @@ interface AgentAvatarProps extends HTMLAttributes<HTMLSpanElement> {
 /** A raised square tile with the agent's mark or initials. */
 const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(
   (
-    { name, logo, face, round, size, status, decorative = true, className, style, ...props },
+    { name, logo, face, pose, round, size, status, decorative = true, className, style, ...props },
     ref,
   ) => {
     const shape = useShape();
@@ -319,7 +321,7 @@ const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(
         {...props}
       >
         {face ? (
-          <BotFace face={face} size={px} />
+          <BotFace face={face} size={px} pose={pose} />
         ) : (
           <RaisedSpan
             offset={1}
@@ -396,6 +398,7 @@ interface AgentIdentityProps extends HTMLAttributes<HTMLDivElement> {
   model?: ReactNode;
   logo?: AgentMark;
   face?: MeetingBotFace | undefined;
+  pose?: PetPose | undefined;
   status?: AgentStatus;
   avatarSize?: number;
   /** Trailing content on the name line (a badge, a cost). */
@@ -404,11 +407,18 @@ interface AgentIdentityProps extends HTMLAttributes<HTMLDivElement> {
 
 /** Avatar, name, and model line: the header of most agent cards and rows. */
 const AgentIdentity = forwardRef<HTMLDivElement, AgentIdentityProps>(
-  ({ name, model, logo, face, status, avatarSize, trailing, className, ...props }, ref) => {
+  ({ name, model, logo, face, pose, status, avatarSize, trailing, className, ...props }, ref) => {
     const sizeClasses = useSize();
     return (
       <div ref={ref} className={cn('flex min-w-0 items-center gap-2.5', className)} {...props}>
-        <AgentAvatar name={name} logo={logo} face={face} status={status} size={avatarSize} />
+        <AgentAvatar
+          name={name}
+          logo={logo}
+          face={face}
+          pose={pose}
+          status={status}
+          size={avatarSize}
+        />
         <div className="grid min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <span

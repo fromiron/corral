@@ -54,6 +54,7 @@ import type {
   GitWriteCommand,
   HarnessProposal,
   InstallAcpRegistryAgent,
+  InstalledPet,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
   MeetingBot,
@@ -69,6 +70,7 @@ import type {
   MeetingWithdrawDecisionRequest,
   NeedsYouItem,
   OpenPullRequest,
+  PetFace,
   PrBodySettings,
   PrBodySettingsView,
   ProfileContextOverrides,
@@ -737,6 +739,29 @@ export class MeetingBotsApi implements MeetingBotsClient {
   private async remove(path: string) {
     const response = await this.http.request(path, { method: 'DELETE' });
     if (!response.ok) throw await apiError(response);
+  }
+}
+
+export interface PetsClient {
+  save(sheet: Blob): Promise<PetFace>;
+  installed(): Promise<InstalledPet[]>;
+}
+
+export class PetsApi implements PetsClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async save(sheet: Blob): Promise<PetFace> {
+    const { face } = await this.http.json<{ face: PetFace }>('/meeting-pets', {
+      method: 'POST',
+      headers: { 'content-type': sheet.type },
+      body: sheet,
+    });
+    return face;
+  }
+  async installed(): Promise<InstalledPet[]> {
+    return (await this.http.json<{ pets: InstalledPet[] }>('/codex-pets')).pets;
   }
 }
 

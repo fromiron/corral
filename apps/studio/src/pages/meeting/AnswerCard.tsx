@@ -27,6 +27,7 @@ import { preferences } from '../../workbench/preferences.ts';
 import { TurnActions } from '../../workbench/RunMessage.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useCorralRun } from '../../workbench/useCorralChat.ts';
+import { usePetPose } from '../../workbench/usePetPose.ts';
 
 const ANSWER_GLYPH: Record<string, AgentStatus> = {
   running: 'running',
@@ -80,6 +81,7 @@ export function AnswerCard({
     setPinNote('');
     if (await onPin(text)) selection?.removeAllRanges();
   };
+  const pose = usePetPose(answer.status);
   const read = answer.readFiles ?? [];
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
@@ -150,7 +152,8 @@ export function AnswerCard({
         <AgentIdentity
           name={name}
           face={face}
-          avatarSize={20}
+          pose={pose}
+          avatarSize={face ? 28 : 20}
           trailing={
             <>
               {answer.status !== 'answered' ? (

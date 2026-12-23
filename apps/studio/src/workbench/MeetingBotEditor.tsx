@@ -4,6 +4,8 @@ import {
   type MeetingBotFace,
   type MeetingConfig,
   type ModelChoice,
+  type PetFace,
+  petSheetPath,
   TEAM_BOTS_MAX,
 } from '@corral/contracts';
 import {
@@ -20,13 +22,16 @@ import {
   DialogTitle,
   fontWeights,
   Input,
+  isPetFace,
+  PetSprite,
   ScrollArea,
   Textarea,
   Tooltip,
 } from '@corral/react/components';
 import { X } from '@corral/react/icons';
-import { type FormEvent, type ReactNode, type Ref, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useServices } from '../services.tsx';
 import {
   type BotCard,
   newBotId,
@@ -36,6 +41,8 @@ import {
   useMeetingBots,
 } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
+import { readPetPackage } from './petPackage.ts';
+import { useReading } from './reading.ts';
 
 type Problem = 'conflict' | 'saveFailed' | 'deleteFailed';
 
@@ -308,40 +315,136 @@ function EditorDialog({
   );
 }
 
-function FacePicker({
+function FaceField({
   value,
   onChange,
 }: {
   value: MeetingBotFace;
-  onChange: (face: MeetingBotFace) => void;
+  onChange: (face: MeetingBotFace, name?: string) => void;
 }) {
   const t = useTranslations('MeetingBots');
-  const name = useId();
+  const { pets } = useServices();
+  const { bots } = useMeetingBots();
+  const installed = useReading('codex-pets', '', () => pets?.installed() ?? Promise.resolve([]));
+  const [imported, setImported] = useState<{ face: PetFace; name?: string | undefined }[]>([]);
+  const [problem, setProblem] = useState<'petUnreadable' | 'petFailed' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const files = useRef<HTMLInputElement>(null);
+  const group = useId();
+  const known = new Map<MeetingBotFace, string | undefined>();
+  for (const pet of [...imported, ...(installed.state === 'ready' ? installed.value : [])])
+    if (!known.get(pet.face)) known.set(pet.face, pet.name);
+  for (const bot of bots)
+    if (isPetFace(bot.face) && !known.get(bot.face)) known.set(bot.face, bot.name);
+  if (isPetFace(value) && !known.has(value)) known.set(value, undefined);
+  const faces = [
+    ...[...known].map(([face, name]) => ({ face, name, label: name ?? t('pet') })),
+    ...MEETING_BOT_FACES.map((face) => ({ face, name: undefined, label: t(`faces.${face}`) })),
+  ];
+  const take = async (chosen: File[]) => {
+    if (!pets || !chosen.length) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const pet = await readPetPackage(chosen).catch(() => null);
+      if (!pet) return setProblem('petUnreadable');
+      const face = await pets.save(pet.sheet);
+      setImported((held) => [{ face, name: pet.name }, ...held]);
+      onChange(face, pet.name);
+    } catch (error) {
+      setProblem(
+        error instanceof Error && 'code' in error && error.code === 'SCHEMA_INVALID'
+          ? 'petUnreadable'
+          : 'petFailed',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <fieldset className="grid min-w-0 grid-cols-5 gap-x-2 gap-y-1">
-      <legend className="sr-only">{t('face')}</legend>
-      {MEETING_BOT_FACES.map((face) => (
-        <label
-          key={face}
-          title={t(`faces.${face}`)}
-          className={cn(
-            'relative size-9 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
-            'has-focus-visible:outline-2 has-focus-visible:outline-focus-ring',
-            face === value ? 'ring-2 ring-foreground' : 'opacity-60 hover:opacity-100',
-          )}
-        >
-          <input
-            type="radio"
-            className="sr-only"
-            name={name}
-            aria-label={t(`faces.${face}`)}
-            checked={face === value}
-            onChange={() => onChange(face)}
-          />
-          <BotFace face={face} size={32} />
-        </label>
-      ))}
-    </fieldset>
+    // biome-ignore lint/a11y/noStaticElementInteractions: dropping is a shortcut for the import button.
+    <div
+      className={cn(
+        'flex min-w-0 items-center gap-4 rounded-xl',
+        over && 'outline-2 outline-dashed outline-focus-ring',
+      )}
+      onDragOver={(event) => {
+        if (!pets || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        if (!pets) return;
+        event.preventDefault();
+        setOver(false);
+        void take([...event.dataTransfer.files]);
+      }}
+    >
+      <span className="pet-greets grid size-28 shrink-0 place-items-center">
+        {isPetFace(value) ? (
+          <PetSprite src={petSheetPath(value)} size={100} pose="idle" />
+        ) : (
+          <BotFace face={value} size={80} />
+        )}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+        <fieldset className="flex min-w-0 flex-wrap gap-1">
+          <legend className="sr-only">{t('face')}</legend>
+          {faces.map(({ face, name, label }) => (
+            <label
+              key={face}
+              title={label}
+              className={cn(
+                'pet-greets relative size-10 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
+                'has-focus-visible:outline-2 has-focus-visible:outline-focus-ring',
+                face === value ? 'ring-2 ring-foreground' : 'opacity-70 hover:opacity-100',
+              )}
+            >
+              <input
+                type="radio"
+                className="sr-only"
+                name={group}
+                aria-label={label}
+                checked={face === value}
+                onChange={() => onChange(face, name)}
+              />
+              <BotFace face={face} size={36} />
+            </label>
+          ))}
+        </fieldset>
+        {pets ? (
+          <>
+            <input
+              ref={files}
+              type="file"
+              hidden
+              multiple
+              accept=".zip,.json,.webp,.png"
+              aria-label={t('importPet')}
+              onChange={(event) => {
+                void take([...(event.target.files ?? [])]);
+                event.target.value = '';
+              }}
+            />
+            <Button
+              variant="tertiary"
+              size="compact"
+              disabled={busy}
+              onClick={() => files.current?.click()}
+            >
+              {t('importPet')}
+            </Button>
+          </>
+        ) : null}
+        {problem ? (
+          <p role="alert" className="text-danger">
+            {t(problem)}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -406,10 +509,12 @@ export function BotEditor({ bot, onClose }: { bot?: BotCard | undefined; onClose
       onSubmit={() => void act(async () => save(), problemOf)}
       onClose={onClose}
     >
-      <div className="flex min-w-0 items-center gap-4">
-        <BotFace face={draft.face} size={72} />
-        <FacePicker value={draft.face} onChange={(face) => change({ face })} />
-      </div>
+      <FaceField
+        value={draft.face}
+        onChange={(face, name) =>
+          change({ face, ...(name && !draft.name.trim() ? { name: name.slice(0, 40) } : {}) })
+        }
+      />
       <div className="flex min-w-0 gap-3">
         <Labelled label={t('name')}>
           <Input

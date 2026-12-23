@@ -10,6 +10,8 @@ import {
   ModelsApi,
   openSession,
   type PathEngineStatus,
+  PetsApi,
+  type PetsClient,
   ProjectAutomationApi,
   probeServer,
   RestCorralRepository,
@@ -103,6 +105,7 @@ export interface StudioServices {
   meetings: MeetingsClient;
   meetingHandoffs?: MeetingHandoffsApi;
   meetingBots?: MeetingBotsClient;
+  pets?: PetsClient;
   /** User PTYs exist only on the authenticated host, never in the browser demo. */
   terminals?: TerminalsApi | null;
   /**
@@ -247,6 +250,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
       meetingBots: new MeetingBotsApi(http),
+      pets: new PetsApi(http),
       terminals: new TerminalsApi(http),
       browser: window.corralDesktop?.browser ?? null,
     };

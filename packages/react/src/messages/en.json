@@ -5986,7 +5986,11 @@
     "chosen": "{count} chosen",
     "seat": "Bring to the meeting",
     "saveTeam": "Save as a team",
-    "sameTeam": "New meeting with these people"
+    "sameTeam": "New meeting with these people",
+    "pet": "Pet",
+    "importPet": "Import a Codex pet",
+    "petUnreadable": "This is not a readable Codex pet. Choose the downloaded zip, or its pet.json and spritesheet files.",
+    "petFailed": "The pet could not be saved. Try again."
   },
   "MeetingsDecisions": {
     "gate": "Final decision",
