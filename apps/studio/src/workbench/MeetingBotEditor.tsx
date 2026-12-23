@@ -34,6 +34,7 @@ import { Plus, X } from '@corral/react/icons';
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { downloadJson, jsonFileName } from './jsonFile.ts';
 import {
   aliasProblem,
   type BotCard,
@@ -49,10 +50,11 @@ import { freeName } from './meetingRoster.ts';
 import { HatchPetButton, HatchPetDialog } from './pet/HatchPet.tsx';
 import { readPetPackage } from './pet/petPackage.ts';
 import { useReading } from './reading.ts';
+import { writeTeamFile } from './teamFile.ts';
 
 type Problem = 'conflict' | 'saveFailed' | 'deleteFailed';
 
-const problemOf = (error: unknown): Problem =>
+export const problemOf = (error: unknown): Problem =>
   error instanceof Error && 'code' in error && error.code === 'REVISION_CONFLICT'
     ? 'conflict'
     : 'saveFailed';
@@ -60,7 +62,7 @@ const problemOf = (error: unknown): Problem =>
 const removeProblem = (error: unknown): Problem =>
   problemOf(error) === 'conflict' ? 'conflict' : 'deleteFailed';
 
-function useSaving<T = unknown>(reload: () => Promise<void>, onDone: (saved: T) => void) {
+export function useSaving<T = unknown>(reload: () => Promise<void>, onDone: (saved: T) => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const act = async (work: () => Promise<T>, failed: (error: unknown) => Problem) => {
@@ -213,7 +215,7 @@ export function BotPickList({
   );
 }
 
-function Labelled({
+export function Labelled({
   label,
   problem,
   children,
@@ -276,7 +278,7 @@ function OptionalModel({
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus();
 
-function EditorDialog({
+export function EditorDialog({
   title,
   busy,
   dirty,
@@ -285,6 +287,7 @@ function EditorDialog({
   problem,
   removal,
   onCopy,
+  onExport,
   onReload,
   onSubmit,
   onClose,
@@ -298,6 +301,7 @@ function EditorDialog({
   problem: Problem | null;
   removal?: { warning: string; run: () => Promise<void> } | undefined;
   onCopy?: (() => void) | undefined;
+  onExport?: (() => void) | undefined;
   onReload: () => void;
   onSubmit: () => void;
   onClose: () => void;
@@ -392,6 +396,11 @@ function EditorDialog({
                   {onCopy ? (
                     <Button variant="ghost" disabled={busy} onClick={onCopy}>
                       {t('copy')}
+                    </Button>
+                  ) : null}
+                  {onExport ? (
+                    <Button variant="ghost" disabled={busy} onClick={onExport}>
+                      {t('export')}
                     </Button>
                   ) : null}
                 </span>
@@ -742,7 +751,7 @@ export function TeamEditor({
   onClose: () => void;
 }) {
   const t = useTranslations('MeetingBots');
-  const { client, reload, bots, teams } = useMeetingBots();
+  const { client, reload, bots, teams, membersOf } = useMeetingBots();
   const [target, setTarget] = useState(() => ({
     teamId: team?.revision ? team.teamId : newTeamId(),
     revision: team?.revision ?? 0,
@@ -752,8 +761,14 @@ export function TeamEditor({
   const [secretary, setSecretary] = useState(team?.secretary);
   const written = { name: name.trim(), botIds, ...(secretary ? { secretary } : {}) };
   const [opened, setOpened] = useState(written);
+  const [masked, setMasked] = useState(false);
   const { busy, problem, setProblem, act } = useSaving(reload, onClose);
   const models = useMeetingModels(busy);
+  const exportTeam = () => {
+    const file = writeTeamFile(written.name, membersOf(written));
+    downloadJson(jsonFileName(written.name, 'team'), file.text);
+    setMasked(file.masked);
+  };
   const takeSaved = () => {
     const current = teams.find((item) => item.teamId === target.teamId);
     setProblem(null);
@@ -774,8 +789,9 @@ export function TeamEditor({
       busy={busy}
       dirty={canonicalJson(written) !== canonicalJson(opened)}
       ready={Boolean(client && written.name && botIds.length)}
-      why={name.trim() && !botIds.length ? t('tooFew') : undefined}
+      why={name.trim() && !botIds.length ? t('tooFew') : masked ? t('masked') : undefined}
       problem={problem}
+      onExport={written.name && botIds.length ? exportTeam : undefined}
       removal={
         target.revision
           ? {

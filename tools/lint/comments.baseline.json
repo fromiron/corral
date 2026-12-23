@@ -708,7 +708,7 @@
     "apps/studio/src/workbench/themes/code.ts": 19,
     "apps/studio/src/workbench/themes/color.ts": 4,
     "apps/studio/src/workbench/themes/default.ts": 12,
-    "apps/studio/src/workbench/themes/json.ts": 11,
+    "apps/studio/src/workbench/themes/json.ts": 10,
     "apps/studio/src/workbench/themes/palette.ts": 10,
     "apps/studio/src/workbench/themes/storage.ts": 10,
     "apps/studio/src/workbench/themes/tokens.ts": 24,

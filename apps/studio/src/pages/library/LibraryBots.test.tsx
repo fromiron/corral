@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import type { MeetingBotsClient, PetsClient } from '@corral/client';
-import type { MeetingBotBook, PetFace, SaveMeetingBot } from '@corral/contracts';
+import type { MeetingBotBook, PetFace, SaveMeetingBot, SaveMeetingTeam } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { SaveTeamDialog } from '../../workbench/MeetingBotEditor.tsx';
 import { LibraryBots } from './LibraryBots.tsx';
@@ -40,6 +40,14 @@ async function open(
     addEventListener() {},
     removeEventListener() {},
   }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.getAnimations = () => [];
   const saved: [string, SaveMeetingBot][] = [];
   const client = {
     list: async () => structuredClone(book),
@@ -365,4 +373,115 @@ it('gives a new bot the look and name of an imported pet, and offers the install
   expect(within.querySelector('[role="alert"]')).toBeNull();
   await press('Save', within);
   expect(saved[0]?.[1].draft).toMatchObject({ name: 'Tilly', face: drawn });
+});
+
+describe('a team file', () => {
+  const pet: PetFace = `pet:${'c'.repeat(64)}`;
+  const tilly = {
+    ...mina,
+    botId: 'bot_tilly',
+    name: 'Tilly',
+    prompt: 'Read /home/gildong/Toys/shop. Compare /library/bots. password=hunter2',
+    face: pet,
+    model: { modelProfile: 'profile_private' },
+  };
+  const review = {
+    teamId: 'team_review',
+    name: 'Review',
+    botIds: ['bot_mina', 'bot_tilly', 'starter:moa'],
+    secretary: { modelProfile: 'profile_private' },
+    revision: 1,
+    updatedAt: at,
+  };
+  const book = { bots: [mina, tilly], teams: [review] };
+
+  async function exported() {
+    const written: Blob[] = [];
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: (blob: Blob) => {
+          written.push(blob);
+          return 'blob:team';
+        },
+        revokeObjectURL() {},
+      }),
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const { host } = await open(book);
+    await press('Review', host);
+    await press('Export', dialog() as HTMLElement);
+    click.mockRestore();
+    const text = await (written[0] as Blob).text();
+    const notice = dialog()?.textContent;
+    await disposals.pop()?.();
+    return { text, notice };
+  }
+
+  async function bring(into: MeetingBotBook, text: string) {
+    const teams: [string, SaveMeetingTeam][] = [];
+    const saveTeam = async (teamId: string, input: SaveMeetingTeam) => {
+      teams.push([teamId, input]);
+      if (teams.length === 1) throw new Error('lost');
+      return { ...input.draft, teamId, revision: 1, updatedAt: at };
+    };
+    const view = await open(into, { saveTeam });
+    const input = view.toolbar.querySelector<HTMLInputElement>('input[type="file"]');
+    Object.defineProperty(input, 'files', { value: [new File([text], 'team.json')] });
+    await act(async () => {
+      input?.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    return { ...view, teams };
+  }
+
+  it('leaves models, pets, ids, passwords and the home folder out', async () => {
+    const { text, notice } = await exported();
+    for (const secret of [
+      'profile_private',
+      pet,
+      'bot_',
+      'team_',
+      'starter:',
+      'hunter2',
+      'gildong',
+    ])
+      expect(text).not.toContain(secret);
+    const file = JSON.parse(text);
+    expect(file.bots.map((bot: { name: string }) => bot.name)).toEqual(['Mina', 'Tilly', 'Moa']);
+    expect(file.bots[1].prompt).toContain('Read ~/Toys/shop. Compare /library/bots.');
+    expect(new Set(file.bots.map((bot: { face: string }) => bot.face)).size).toBe(3);
+    expect(notice).toContain('left out of the file');
+  });
+
+  it('uses the bots that are already here, numbers the rest and keeps their ids on a retry', async () => {
+    const { text } = await exported();
+    const { teams } = await bring(book, text);
+    const within = dialog() as HTMLElement;
+    expect(within.querySelector('input')?.value).toBe('Review (2)');
+    await press('Mina', within);
+    expect(within.textContent).toContain('Look for leaks.');
+    await press('Save', within);
+    expect(within.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+    await press('Save', within);
+    expect(teams).toHaveLength(2);
+    expect(teams[1]).toEqual(teams[0]);
+    expect(teams[1]?.[0]).not.toBe('team_review');
+    expect(teams[1]?.[1]).toMatchObject({
+      expectedRevision: 0,
+      draft: { name: 'Review (2)', botIds: ['bot_mina', expect.any(String), 'starter:moa'] },
+      newBots: [{ draft: { name: 'Tilly (2)' } }],
+    });
+    expect(dialog()).toBeNull();
+  });
+
+  it('opens nothing when one bot in the file is not valid', async () => {
+    const { text } = await exported();
+    const file = JSON.parse(text);
+    file.bots[2].name = ' ';
+    const { host, teams } = await bring(book, JSON.stringify(file));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('team.json');
+    expect(dialog()).toBeNull();
+    expect(teams).toEqual([]);
+  });
 });

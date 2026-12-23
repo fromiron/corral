@@ -21,6 +21,7 @@ import {
 import { Ellipsis, Plus } from '@corral/react/icons';
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { downloadJson } from '../../workbench/jsonFile.ts';
 import { usePreferences } from '../../workbench/preferences.ts';
 import {
   type Appearance,
@@ -58,16 +59,8 @@ type ImportError = ThemeSaveError | 'unreadable';
 
 const DEFAULTS = ['system', 'light', 'dark'] as const;
 
-function download(palette: Palette) {
-  const url = URL.createObjectURL(
-    new Blob([serializeTheme(palette)], { type: 'application/json' }),
-  );
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = themeFileName(palette.name);
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const download = (palette: Palette) =>
+  downloadJson(themeFileName(palette.name), serializeTheme(palette));
 
 /** A group's name inside the gallery (the kit's section label, one level under Appearance). */
 function GroupLabel({ id, children }: { id: string; children: ReactNode }) {
