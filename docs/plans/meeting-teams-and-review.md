@@ -35,4 +35,5 @@
 - [x] PR 1–8
 - [x] 스택 맨 위에서 검증(전체 단위 테스트, 회의·변경 화면 서버 E2E, DeepSeek 회의, 라이트·다크, 한국어·영어, 390px)
 - [ ] 실제 이미지 모델로 펫 만들기
-- [ ] 스택을 `feat/meeting-teams`에 합치고 develop으로 보내기
+- [x] 스택을 `feat/meeting-teams`에 합치기
+- [ ] develop으로 보내기
