@@ -17,7 +17,12 @@ import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { ConversationOutline } from './ConversationOutline.tsx';
 import { CenteredEmptyContext } from './centeredEmpty.ts';
-import { type OutlineItem, outlineCurrent } from './conversationOutline.ts';
+import {
+  type OutlineExtra,
+  type OutlineItem,
+  outlineCurrent,
+  outlineRow,
+} from './conversationOutline.ts';
 import { FileDropContext, useFileDropArea } from './fileDrop.ts';
 import { READING_TOP_PAD, readingLanding } from './ported/readingLanding.ts';
 import { changePreferences, preferences } from './preferences.ts';
@@ -225,10 +230,12 @@ export function ChatView({
   tray,
   landOn,
   outline,
+  outlineExtra,
 }: {
   sessionId: string;
   landOn?: string | null | undefined;
   outline?: readonly OutlineItem[] | undefined;
+  outlineExtra?: OutlineExtra | undefined;
   messageId?: string | undefined;
   messagePart?: string | undefined;
   messageOffset?: number | undefined;
@@ -499,8 +506,10 @@ export function ChatView({
       const row = target && restoreAnchor.current?.id === target ? mounted(target) : undefined;
       if (row) {
         focusOnPlace.current = null;
-        row.tabIndex = -1;
-        row.focus({ preventScroll: true });
+        const part = restoreAnchor.current?.part;
+        const landing = (part && chatPart(row, part)) || row;
+        landing.tabIndex = -1;
+        landing.focus({ preventScroll: true });
       }
     };
     const remember = () => {
@@ -641,9 +650,11 @@ export function ChatView({
   };
   const jump = (id: string) => {
     const box = timeline.current;
-    if (!box) return;
+    const item = outline?.find((item) => item.id === id);
+    const row = item && outlineRow(item);
+    if (!box || !row) return;
     const from = departure ?? (follow.current ? 'end' : readPlace(box));
-    if (!place.current(id, READING_TOP_PAD, undefined, true)) return;
+    if (!place.current(row, READING_TOP_PAD, item.part, true)) return;
     setDeparture(from === null || from === 'end' ? from : { id: from.id, offset: from.offset });
   };
   const back =
@@ -803,7 +814,7 @@ export function ChatView({
       data-chat-view
       data-empty-centered={centered || undefined}
       {...fileDrop.handlers}
-      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col ${centered ? 'overflow-y-auto' : 'overflow-clip'}`}
+      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col transition-none ${centered ? 'overflow-y-auto' : 'overflow-clip'}`}
     >
       {/* Expanded records read in their own area, and an empty session keeps its notices at
           the top. With messages, notices are part of the conversation flow (below). */}
@@ -826,7 +837,7 @@ export function ChatView({
         tabIndex={0}
         aria-label={t('conversation')}
         // A focused row scrolls into view above the composer, not behind it.
-        className={`chat-timeline min-h-0 overscroll-contain scroll-pb-(--composer-h) ${focusRingInset} ${centered ? 'mt-auto flex-none' : 'flex-1 overflow-y-auto'}`}
+        className={`chat-timeline min-h-0 overscroll-contain transition-none scroll-pb-(--composer-h) ${focusRingInset} ${centered ? 'mt-auto flex-none' : 'flex-1 overflow-y-auto'}`}
         onWheel={(event) => {
           const box = timeline.current;
           if (!box || scrollingNested(event.target, box)) return;
@@ -1003,6 +1014,7 @@ export function ChatView({
           overflows={rows.getTotalSize() > (rows.scrollRect?.height ?? 0)}
           view={view}
           onJump={jump}
+          {...outlineExtra}
         />
       ) : null}
       {aside}

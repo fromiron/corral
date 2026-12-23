@@ -17,6 +17,8 @@ import { failureSentence, useFailureText } from '@corral/react';
 import {
   AgentAvatar,
   Button,
+  cn,
+  focusRing,
   fontWeights,
   Input,
   Select,
@@ -44,6 +46,7 @@ import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 import { type ProfileInfo, useModelProfiles } from './useModels.ts';
 
 const changed = 'corral:meeting-handoffs-changed';
+export const refreshHandoffs = () => window.dispatchEvent(new Event(changed));
 const pendingKey = (sessionId: string, versionId: string) =>
   `corral:meeting-handoff:${sessionId}:${versionId}`;
 function loadPending(key: string) {
@@ -469,9 +472,13 @@ export function MeetingHandoffLinks({
   sessionId,
   onRediscuss,
   meeting,
+  focus,
+  onRead,
 }: {
   sessionId: string;
   meeting?: MeetingView;
+  focus?: { key: string; commandId: string } | undefined;
+  onRead?: ((handoffs: MeetingHandoffReceipt[] | null) => void) | undefined;
   onRediscuss?(): Promise<void>;
 }) {
   const services = useServices();
@@ -484,6 +491,15 @@ export function MeetingHandoffLinks({
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
   const retryRead = useRef(() => {});
+  const focused = useRef<string | null>(null);
+  const bring = (commandId: string) => (node: HTMLElement | null) => {
+    if (!node || focus?.commandId !== commandId || focused.current === focus.key) return;
+    focused.current = focus.key;
+    reveal(node);
+    node.focus({ preventScroll: true });
+  };
+  const told = useRef(onRead);
+  told.current = onRead;
   const [busy, setBusy] = useState(false);
   const [actionCommands, setActionCommands] = useState<
     Record<string, { commandId: string; targetHasDraft: boolean }>
@@ -497,9 +513,11 @@ export function MeetingHandoffLinks({
           if (!current()) return;
           setReceipts(result.handoffs);
           setReadError('');
+          told.current?.(result.handoffs);
         } catch (failure) {
-          if (current())
-            setReadError(failureSentence(failure) === 'session' ? '' : failureText(failure));
+          if (!current()) return;
+          setReadError(failureSentence(failure) === 'session' ? '' : failureText(failure));
+          told.current?.(null);
         }
       },
       3000,
@@ -575,7 +593,13 @@ export function MeetingHandoffLinks({
         {t('history')}
       </h2>
       {receipts.map((receipt) => (
-        <article key={receipt.commandId} className="flex min-w-0 flex-col gap-2 fill-group p-3">
+        <article
+          key={receipt.commandId}
+          ref={bring(receipt.commandId)}
+          data-handoff={receipt.commandId}
+          tabIndex={-1}
+          className={cn('flex min-w-0 flex-col gap-2 fill-group p-3', focusRing)}
+        >
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span style={{ fontVariationSettings: fontWeights.semibold }}>
               {t(`state.${receipt.state}`)}

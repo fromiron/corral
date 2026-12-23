@@ -628,9 +628,8 @@ it('shows a pending command in the conversation only, and removes it on settleme
   expect(receipts(main())).toHaveLength(1);
   expect(buttons(W.pause, runHeader())).toEqual([]);
   expect(buttons(W.cancelRun, runHeader())).toEqual([]);
-  const stops = operableStops();
-  expect(stops).toHaveLength(1);
-  expect(composer()?.contains(stops[0] as HTMLElement)).toBe(true);
+  await until(() => operableStops().length === 1);
+  expect(composer()?.contains(operableStops()[0] as HTMLElement)).toBe(true);
 
   // Applied: nothing is left to confirm.
   await world.releaseReplies();

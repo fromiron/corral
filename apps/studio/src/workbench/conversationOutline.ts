@@ -2,10 +2,25 @@ import type { BranchDraftTurn } from '@corral/contracts';
 import type { SessionEntry } from '@corral/core';
 import { inConversation } from './session/entryMeta.ts';
 
+export type OutlineKind = 'question' | 'dissent' | 'decision' | 'handoff';
+
 export interface OutlineItem {
   id: string;
   text: string;
+  kind?: OutlineKind;
+  row?: string | null;
+  part?: string;
+  note?: string;
 }
+
+export interface OutlineExtra {
+  rail?: boolean;
+  onOpen?(): void;
+  onElsewhere(id: string): void;
+  onRetryHandoffs?: (() => void) | undefined;
+}
+
+export const outlineRow = (item: OutlineItem) => (item.row === undefined ? item.id : item.row);
 
 const MAX_TICKS = 24;
 export const RAIL_FROM = 5;
@@ -18,7 +33,7 @@ export function outlineTicks(count: number) {
   }));
 }
 
-const firstLine = (text: string) =>
+export const firstLine = (text: string) =>
   text.trimStart().split('\n', 1)[0]?.replace(/\s+/g, ' ').trim().slice(0, 300) ?? '';
 
 export const branchRow = (runId: string) => `branch:${runId}`;
@@ -47,6 +62,7 @@ export function outlineCurrent(
 ): string | null {
   const at = row === null ? -1 : rows.indexOf(row);
   if (at < 0) return null;
-  const messages = new Set(items.map((item) => item.id));
-  return rows.slice(0, at + 1).findLast((id) => messages.has(id)) ?? null;
+  const listed = new Set(items.map(outlineRow));
+  const here = rows.slice(0, at + 1).findLast((id) => listed.has(id));
+  return items.find((item) => here !== undefined && outlineRow(item) === here)?.id ?? null;
 }

@@ -10,7 +10,7 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { registeredCommands } from '../commandRegistry.ts';
 import { ChatView, followChatEnd, type PlacedRow, placeChatRow } from './ChatView.tsx';
 import { CenteredEmptyContext } from './centeredEmpty.ts';
-import type { OutlineItem } from './conversationOutline.ts';
+import type { OutlineExtra, OutlineItem } from './conversationOutline.ts';
 import { READING_TOP_PAD } from './ported/readingLanding.ts';
 import { SessionConnectionContext } from './session/SessionConnection.tsx';
 
@@ -597,6 +597,7 @@ async function mountConversation(initial: {
   messageId?: string;
   onMessagePlaced?: () => void;
   outline?: OutlineItem[];
+  outlineExtra?: OutlineExtra;
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
@@ -645,6 +646,7 @@ async function mountConversation(initial: {
           messageId={messageId}
           onMessagePlaced={initial.onMessagePlaced}
           outline={initial.outline}
+          outlineExtra={initial.outlineExtra}
           composer={<textarea aria-label="request" />}
         />
       </IntlProvider>,
@@ -1198,6 +1200,7 @@ async function mountLong(
     client?: number;
     onMessagePlaced?: () => void;
     outline?: OutlineItem[];
+    outlineExtra?: OutlineExtra;
   } = {},
 ) {
   const chat = await mountConversation({
@@ -1209,6 +1212,7 @@ async function mountLong(
     messageId: place.messageId,
     onMessagePlaced: place.onMessagePlaced,
     outline: place.outline,
+    outlineExtra: place.outlineExtra,
   });
   if (place.client) chat.metrics.client = place.client;
   chat.metrics.height = 24 + count * 260 + 8;
@@ -2393,6 +2397,34 @@ describe('conversation outline', () => {
     await mountLong(60, undefined, { outline: outline.slice(0, 4) });
     expect(document.querySelector('[data-testid="outline-rail"]')).toBeNull();
     expect(registeredCommands().some((command) => command.id === 'search:outline')).toBe(true);
+  });
+
+  it('goes to a part of a row, marks what the row holds, and leaves out of the marks what has no row', async () => {
+    sessionStorage.clear();
+    const elsewhere = vi.fn();
+    const chat = await mountLong(60, undefined, {
+      outline: [
+        ...outline.slice(0, 10),
+        { id: 'dissent:a', text: 'Too soon', kind: 'dissent', row: 'turn-12' },
+        { id: 'dissent:b', text: 'No one on call', kind: 'dissent', row: null },
+      ],
+      outlineExtra: { onElsewhere: elsewhere },
+    });
+    expect(document.querySelectorAll('[data-outline-tick]')).toHaveLength(11);
+    await open();
+    await act(async () =>
+      listed()?.querySelector<HTMLElement>('[data-outline-item="dissent:a"]')?.click(),
+    );
+    await settle(chat);
+    expect(chat.top).toBe(24 + 12 * 260 - READING_TOP_PAD);
+    expect(document.activeElement?.getAttribute('data-chat-item')).toBe('turn-12');
+    await open();
+    expect(listed()?.querySelector('[aria-current]')?.textContent).toContain('Too soon');
+    await act(async () =>
+      listed()?.querySelector<HTMLElement>('[data-outline-item="dissent:b"]')?.click(),
+    );
+    expect(elsewhere).toHaveBeenCalledExactlyOnceWith('dissent:b');
+    expect(chat.top).toBe(24 + 12 * 260 - READING_TOP_PAD);
   });
 
   it('has no entry without messages', async () => {

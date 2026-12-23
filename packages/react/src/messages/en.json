@@ -2300,7 +2300,18 @@
     "title": "Conversation outline",
     "range": "Messages {from}–{to}",
     "attachment": "Attached files",
-    "back": "Back to where I was"
+    "back": "Back to where I was",
+    "filter": "Kind",
+    "board": "Whiteboard",
+    "handoffsFailed": "Couldn’t load work handoffs",
+    "retry": "Try again",
+    "kind": {
+      "all": "All",
+      "question": "Questions",
+      "dissent": "Dissent",
+      "decision": "Decisions",
+      "handoff": "Handoffs"
+    }
   },
   "Desktop": {
     "quitHold": "Hold <key>{shortcut}</key> or press it twice to quit",

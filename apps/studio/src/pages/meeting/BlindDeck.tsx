@@ -11,6 +11,7 @@ import {
 import { Columns3, EyeOff, Lock, Rows3 } from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { Elapsed } from '../../workbench/Elapsed.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useRemembered } from '../Workbench.tsx';
 
@@ -92,14 +93,17 @@ export function BlindDeck({
                         {t('deck.sealedAnswer')}
                       </span>
                     ) : (
-                      <AgentStatusLabel
-                        status={
-                          FAILED_ANSWER.has(answer.status)
-                            ? 'failed'
-                            : (SEALED_GLYPH[answer.status] ?? 'stopped')
-                        }
-                        label={tm(`status.${answer.status}`)}
-                      />
+                      <>
+                        <AgentStatusLabel
+                          status={
+                            FAILED_ANSWER.has(answer.status)
+                              ? 'failed'
+                              : (SEALED_GLYPH[answer.status] ?? 'stopped')
+                          }
+                          label={tm(`status.${answer.status}`)}
+                        />
+                        {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
+                      </>
                     )
                   }
                 />

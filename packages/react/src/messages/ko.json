@@ -2300,7 +2300,18 @@
     "title": "대화 목차",
     "range": "질문 {from}–{to}",
     "attachment": "첨부한 파일",
-    "back": "읽던 곳으로"
+    "back": "읽던 곳으로",
+    "filter": "종류",
+    "board": "화이트보드",
+    "handoffsFailed": "작업 인계를 불러오지 못했습니다",
+    "retry": "다시 시도",
+    "kind": {
+      "all": "전체",
+      "question": "질문",
+      "dissent": "이견",
+      "decision": "결정",
+      "handoff": "작업 인계"
+    }
   },
   "Desktop": {
     "quitHold": "종료하려면 <key>{shortcut}</key>를 누르고 있거나 두 번 누르세요",

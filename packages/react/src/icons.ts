@@ -67,6 +67,7 @@ export {
   Keyboard,
   LayoutGrid,
   Link,
+  List,
   ListChecks,
   ListEnd,
   ListFilter,

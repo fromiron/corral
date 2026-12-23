@@ -686,7 +686,7 @@ export function MeetingBoard({
     <div
       key="final"
       data-board-final
-      className="order-1 flex min-w-0 flex-col gap-4 @4xl:order-2 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:pe-2"
+      className="order-1 flex min-w-0 flex-col gap-4 @4xl:order-2 @4xl:min-h-0 @4xl:overflow-y-auto @4xl:overscroll-contain @4xl:py-0.5 @4xl:ps-0.5 @4xl:pe-2"
     >
       {final({
         hot: link.from === 'trail' ? link.cardId : null,
