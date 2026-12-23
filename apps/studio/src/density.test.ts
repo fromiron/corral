@@ -243,7 +243,11 @@ const keptSmall: { file: string; near: RegExp }[] = [
     file: 'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
     near: /data-recipient=\{recipient\}/,
   },
-  // The blind round toggle beside it is the same slot control, an icon when narrow.
+  // The collaborate and blind round toggles are the same slot controls, icons when narrow.
+  {
+    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
+    near: /aria-pressed=\{Boolean\(collaboration\)\}/,
+  },
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
     near: /aria-pressed=\{blind\}/,

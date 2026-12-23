@@ -497,7 +497,7 @@ export function MeetingSend({
             <Tooltip content={tb('collaborationHint')}>
               <Button
                 variant="ghost"
-                size={compact ? 'icon' : 'default'}
+                size={compact ? 'icon-compact' : 'compact'}
                 active={Boolean(collaboration)}
                 aria-pressed={Boolean(collaboration)}
                 {...(compact ? { 'aria-label': tb('collaborate') } : {})}
