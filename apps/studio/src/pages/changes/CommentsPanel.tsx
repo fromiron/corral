@@ -1,6 +1,11 @@
 import type { ChangeSetView, ReviewCommentView } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
+import {
+  createTextAttachment,
+  type RunSummary,
+  type SessionEntryStart,
+  type WorkSession,
+} from '@corral/core';
 import { Button, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -16,6 +21,7 @@ import {
   reasoningUnsupported,
   sessionRunMode,
 } from '../../workbench/modelChoice.ts';
+import { openNewMeeting } from '../../workbench/NewMeeting.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
 import { useReading } from '../../workbench/reading.ts';
@@ -294,16 +300,45 @@ export function CommentsPanel({
     }
   };
 
-  const sendButton = (
-    <Button
-      variant={stepBack ? 'tertiary' : 'primary'}
-      type="button"
-      disabled={busy || startBlocked || (!pending && Boolean(active) && !steerTo)}
-      onClick={() => void send()}
-      className={sendSlot === undefined ? 'self-start' : undefined}
-    >
-      {t(pending ? 'retrySend' : 'sendReview')}
-    </Button>
+  const discuss = async () => {
+    if (!workspaces || busy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const text = await workspaces.feedbackText(
+        session.sessionId,
+        drafts.map((c) => c.commentId),
+      );
+      openNewMeeting(session.projectId, {
+        title: session.title,
+        draft: {
+          text: t('discussQuestion'),
+          attachments: [createTextAttachment('review-comments.txt', 'text/plain', text)],
+        },
+      });
+    } catch (failure) {
+      setNote(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendButtons = (
+    <div className={cn('flex flex-wrap gap-2', sendSlot === undefined && 'self-start')}>
+      {pending ? null : (
+        <Button variant="tertiary" type="button" disabled={busy} onClick={() => void discuss()}>
+          {t('discuss')}
+        </Button>
+      )}
+      <Button
+        variant={stepBack ? 'tertiary' : 'primary'}
+        type="button"
+        disabled={busy || startBlocked || (!pending && Boolean(active) && !steerTo)}
+        onClick={() => void send()}
+      >
+        {t(pending ? 'retrySend' : 'sendReview')}
+      </Button>
+    </div>
   );
 
   const headed = drafts.length > 0 || sentComments.length > 0 || Boolean(pending);
@@ -375,9 +410,9 @@ export function CommentsPanel({
             </div>
           ) : null}
           {sendSlot === undefined
-            ? sendButton
+            ? sendButtons
             : sendSlot
-              ? createPortal(sendButton, sendSlot)
+              ? createPortal(sendButtons, sendSlot)
               : null}
         </>
       ) : null}

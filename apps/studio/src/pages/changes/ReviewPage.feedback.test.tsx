@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/NewMeeting.tsx';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
@@ -585,4 +586,44 @@ it('does not start another request while the finished run is waiting for result 
   await act(async () => send?.click());
   expect(view.startRun).not.toHaveBeenCalled();
   expect(view.recordFeedback).not.toHaveBeenCalled();
+});
+
+it('takes the draft comments to a new meeting without sending or changing them', async () => {
+  const view = await mount();
+  const asked: NewMeetingRequest[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent<NewMeetingRequest>).detail);
+  window.addEventListener(NEW_MEETING, hear);
+  const button = [...view.container.querySelectorAll('button')].find(
+    (item) => item.textContent === 'Review.discuss',
+  );
+  await act(async () => button?.click());
+  window.removeEventListener(NEW_MEETING, hear);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toMatchObject({
+    projectId: 'project',
+    seed: {
+      title: 'Session',
+      draft: {
+        text: 'Review.discussQuestion',
+        attachments: [{ text: await view.feedbackText(), mime: 'text/plain' }],
+      },
+    },
+  });
+  expect(view.comments()[0]?.state).toBe('draft');
+  expect(view.recordFeedback).not.toHaveBeenCalled();
+  expect(view.startRun).not.toHaveBeenCalled();
+});
+
+it('says so instead of opening a meeting when the comments cannot be read', async () => {
+  const view = await mount();
+  view.feedbackText.mockRejectedValueOnce(new Error('No connection'));
+  const asked = vi.fn();
+  window.addEventListener(NEW_MEETING, asked);
+  const button = [...view.container.querySelectorAll('button')].find(
+    (item) => item.textContent === 'Review.discuss',
+  );
+  await act(async () => button?.click());
+  window.removeEventListener(NEW_MEETING, asked);
+  expect(asked).not.toHaveBeenCalled();
+  expect(view.container.textContent).toContain('No connection');
 });
