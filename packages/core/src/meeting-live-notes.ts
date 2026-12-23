@@ -23,6 +23,9 @@ Use the actual roundId and participantId shown with the replies, in those fields
 A title is at most eight words and a topic at most three; text is one or two sentences. Write in the language of the conversation.
 Notes are proposals for the person to review. Never say something was decided or adopted, and never tell anyone to start work.`;
 
+const LIVE_NOTES_ONE_VIEW =
+  'This meeting has one participant. One person’s view is not an agreement: return an empty agreements array. A single recommendation is not a decision point; record one only when that participant set out two or more alternatives for the person to choose between, citing them as the source of each.';
+
 export interface MeetingNotesRequest {
   sessionId: string;
   roundId: string;
@@ -154,7 +157,7 @@ export function liveNotesRequest(input: {
     modelProfile: config.secretary.modelProfile,
     ...(config.secretary.externalAgent ? { externalAgent: config.secretary.externalAgent } : {}),
     ...(config.secretary.reasoning ? { reasoning: config.secretary.reasoning } : {}),
-    systemPrompt: `${SECRETARY_LIVE_NOTES_INSTRUCTIONS}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}`,
+    systemPrompt: `${SECRETARY_LIVE_NOTES_INSTRUCTIONS}${config.participants.length === 1 ? `\n${LIVE_NOTES_ONE_VIEW}` : ''}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}`,
     content,
     answers,
     board,

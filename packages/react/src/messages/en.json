@@ -5025,6 +5025,7 @@
     "hunkSource": "File changes",
     "checkSource": "Check result",
     "replySource": "Reply",
+    "meetingAnswerSource": "Meeting answer",
     "nextOrQueue": "Captured text is sent with a next request.",
     "sourcePreview": "Source snapshot",
     "replacementPreview": "Review replacement",
@@ -5870,7 +5871,8 @@
         "recent_speaker": "The meeting could not score this message, so the most recent speaker answers.",
         "rotation": "The meeting could not score this message, so the next participant in turn answers.",
         "nobody_available": "The meeting could not score this message, and no participant was free to answer.",
-        "analysis_off": "Meeting analysis is off, so every participant allowed to answer does."
+        "analysis_off": "Meeting analysis is off, so every participant allowed to answer does.",
+        "only_participant": "This meeting has one participant, who answers."
       }
     },
     "callLimit": "This message reached its limit of {count, plural, one {# model call} other {# model calls}}.",
@@ -5940,7 +5942,7 @@
     "saveFailed": "Could not save. Try again.",
     "deleteFailed": "Could not delete. Try again.",
     "teamName": "Team name",
-    "tooFew": "Choose two or more bots.",
+    "tooFew": "Choose at least one bot.",
     "search": "Find a bot",
     "noMatch": "No bot matches.",
     "starterBot": {
@@ -6267,6 +6269,8 @@
     "readFiles": "Read {count, plural, one {# file} other {# files}}",
     "reading": "Reading {path}",
     "pinFromAnswer": "Select the words to pin in this answer first.",
+    "widen": "New meeting with more people",
+    "widenTooLarge": "The question and the answer are over the attachment limit. Select only the part you need.",
     "deck": {
       "sealed": "Blind · revealed together once everyone answers",
       "revealed": "Blind · {count, plural, one {# independent answer} other {# independent answers}}",

@@ -16,7 +16,7 @@ import {
   SafeMarkdown,
   Tooltip,
 } from '@corral/react/components';
-import { FileText, Pin, Presentation } from '@corral/react/icons';
+import { FileText, Pin, Presentation, UserPlus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -51,6 +51,7 @@ export function AnswerCard({
   embedded = false,
   onOpenFile,
   onPin,
+  onWiden,
   sourceLink,
   reading,
 }: {
@@ -65,22 +66,23 @@ export function AnswerCard({
   embedded?: boolean;
   onOpenFile?: ((path: string) => void) | undefined;
   onPin?: ((text: string) => Promise<boolean>) | undefined;
+  onWiden?: ((passage: string | null) => boolean) | undefined;
 }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
   const tp = useTranslations('Presence');
   const body = useRef<HTMLDivElement>(null);
-  const [pinNote, setPinNote] = useState('');
-  const pin = async () => {
+  const [note, setNote] = useState('');
+  const selected = () => {
     const selection = window.getSelection();
-    const text = selection?.toString().trim() ?? '';
     const inside = selection?.anchorNode && body.current?.contains(selection.anchorNode);
-    if (!text || !inside || !onPin) {
-      setPinNote(tb('pinFromAnswer'));
-      return;
-    }
-    setPinNote('');
-    if (await onPin(text)) selection?.removeAllRanges();
+    return (inside && selection.toString().trim()) || null;
+  };
+  const pin = async () => {
+    const text = selected();
+    if (!text || !onPin) return setNote(tb('pinFromAnswer'));
+    setNote('');
+    if (await onPin(text)) window.getSelection()?.removeAllRanges();
   };
   const pose = usePetPose(answer.status);
   const read = answer.readFiles ?? [];
@@ -349,11 +351,24 @@ export function AnswerCard({
               </Button>
             </Tooltip>
           ) : null}
+          {onWiden ? (
+            <Tooltip content={tb('widen')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={tb('widen')}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setNote(onWiden(selected()) ? '' : tb('widenTooLarge'))}
+              >
+                <UserPlus />
+              </Button>
+            </Tooltip>
+          ) : null}
         </TurnActions>
       ) : null}
-      {pinNote ? (
+      {note ? (
         <p role="status" className="text-caption text-muted-foreground">
-          {pinNote}
+          {note}
         </p>
       ) : null}
     </article>

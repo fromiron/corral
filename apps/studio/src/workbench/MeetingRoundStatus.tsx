@@ -38,7 +38,7 @@ export function MeetingRoundStatus({ round, config }: { round: RoundView; config
         </span>
       </SizeScope>
     );
-  if (!meta) return null;
+  if (!meta || round.selection?.reason === 'only_participant') return null;
   return (
     <SizeScope size="compact">
       <span data-testid="round-status" className="flex min-w-0 flex-nowrap items-center">

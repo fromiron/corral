@@ -13,6 +13,7 @@ const KIND_LABEL = {
   hunk: 'hunkSource',
   check: 'checkSource',
   reply: 'replySource',
+  meeting_answer: 'meetingAnswerSource',
   preview: 'previewSource',
 } as const satisfies Record<Exclude<TextAttachmentProvenance['kind'], 'page'>, string>;
 

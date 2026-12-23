@@ -20,7 +20,7 @@ import {
   type ComposerTarget,
 } from './context/bridge.ts';
 import { openNewMeeting } from './newMeetingRequest.ts';
-import { quoteOpening } from './TextAttachments.tsx';
+import { isQuote, quoteOpening, quoteWords } from './TextAttachments.tsx';
 
 // Quoting part of a reply (docs/specs/features/reply-citation.md): a passage chosen in one
 // reply's body becomes a chip in the request box, and a sent chip leads back to its passage.
@@ -355,6 +355,13 @@ function highlight(range: Range) {
   setTimeout(() => {
     if (registry.get(HIGHLIGHT) === mark) registry.delete(HIGHLIGHT);
   }, HIGHLIGHT_MS);
+}
+
+export function markPassage(body: HTMLElement, text: string) {
+  const nowhere = { kind: 'reply', runId: '', modelCallId: '', start: 0, end: 0 } as const;
+  const at = findPassage(bodyText(body), { ...nowhere, prefix: '', suffix: '' }, text);
+  const range = at && rangeIn(body, at.start, at.end);
+  if (range) highlight(range);
 }
 
 /** The row an element stands in and where it is on screen: a place to come back to. */
@@ -728,7 +735,7 @@ export function SentQuotes({
   onReveal?: ((item: TextAttachment, from: Element) => Promise<RevealResult>) | undefined;
 }) {
   const t = useTranslations('Composer');
-  const quotes = attachments.filter((item) => item.provenance?.kind === 'reply');
+  const quotes = attachments.filter(isQuote);
   if (!quotes.length) return null;
   return (
     <ul aria-label={t('quotes')} className="mt-2 flex flex-wrap gap-1">
@@ -767,7 +774,7 @@ function SentQuote({
   const said = useId();
   const caption = useId();
   const area = useArea(open ? chip.current : null);
-  const { opening, text } = quoteOpening(item.text);
+  const { opening, text } = quoteWords(item);
   const Mark = missing ? CircleAlert : Quote;
   return (
     <li className="flex max-w-full">

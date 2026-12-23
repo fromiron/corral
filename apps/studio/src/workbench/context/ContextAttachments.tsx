@@ -94,6 +94,9 @@ export function AttachmentSource({ source }: { source: TextAttachmentProvenance 
     case 'reply':
       label = `${t('replySource')} · ${source.runId} · ${source.start}–${source.end}`;
       break;
+    case 'meeting_answer':
+      label = `${t('meetingAnswerSource')} · ${source.sessionId} · ${source.roundId}`;
+      break;
     case 'page':
       label = `${tb('noteSource')} · ${source.origin}${source.path} · #${source.generation} · ${source.pickedAt}`;
       break;

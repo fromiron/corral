@@ -86,7 +86,14 @@ export const MEETING_SELECTION_REASONS = {
   mention: ['mention', 'participant_mention'],
   address: ['addressed'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
-  fallback: ['reply_target', 'recent_speaker', 'rotation', 'nobody_available', 'analysis_off'],
+  fallback: [
+    'reply_target',
+    'recent_speaker',
+    'rotation',
+    'nobody_available',
+    'analysis_off',
+    'only_participant',
+  ],
 } as const;
 type SelectionStrategy = keyof typeof MEETING_SELECTION_REASONS;
 export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrategy> =
@@ -117,7 +124,7 @@ export type MeetingSelection = z.infer<typeof MeetingSelection>;
 export const MeetingConfig = z
   .strictObject({
     version: z.literal(1),
-    participants: z.array(MeetingParticipant).min(2).max(6),
+    participants: z.array(MeetingParticipant).min(1).max(6),
     secretary: z.strictObject({
       ...meetingModel,
       prompt: z.string().trim().min(1).max(4000).optional(),

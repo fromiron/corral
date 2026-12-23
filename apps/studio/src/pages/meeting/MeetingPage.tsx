@@ -46,6 +46,9 @@ import {
   stopLines,
 } from '../../workbench/meetingTimeline.ts';
 import { sessionRunMode } from '../../workbench/modelChoice.ts';
+import { openNewMeeting } from '../../workbench/newMeetingRequest.ts';
+import { takeMeetingArrival } from '../../workbench/quoteHome.ts';
+import { markPassage } from '../../workbench/ReplySelection.tsx';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
 import { nameOf } from '../../workbench/session/composer/meeting.tsx';
@@ -72,6 +75,7 @@ import { MeetingActions } from './MeetingActions.tsx';
 import { MeetingMessage } from './MeetingMessage.tsx';
 import { meetingOutline, sealed } from './meetingOutline.ts';
 import { WaitingStage } from './WaitingStage.tsx';
+import { canWiden, widenedMeeting } from './widenMeeting.ts';
 
 type Round = MeetingView['rounds'][number];
 type Answer = Round['answers'][number];
@@ -213,7 +217,7 @@ export function MeetingPage({
   const [reference, setReference] = useState<FileReference | null>(null);
   const inStage = <T extends HTMLElement>(selector: string) =>
     stage.current?.querySelector<T>(selector) ?? null;
-  const bringChat = (rowId: string, selector: string) => {
+  const bringChat = (rowId: string, selector: string, passage?: string) => {
     if (board) showView('chat');
     nextFrame(() => {
       placeChatRow(sessionId, rowId, 96);
@@ -221,6 +225,7 @@ export function MeetingPage({
         const target = inStage<HTMLElement>(selector);
         reveal(target);
         target?.focus({ preventScroll: true });
+        if (target && passage) markPassage(target, passage);
       });
     });
   };
@@ -238,7 +243,7 @@ export function MeetingPage({
     setReading(null);
     bringChat(`${roundId}:result`, `[data-team-result="${CSS.escape(roundId)}"]`);
   };
-  const showAnswer = (ref: MeetingAnswerReference) => {
+  const showAnswer = (ref: MeetingAnswerReference, passage?: string) => {
     const round = view?.rounds.find((item) => item.roundId === ref.roundId);
     if (round?.collaboration) {
       if (round.kind === 'synthesis') showConclusion(round.roundId);
@@ -248,7 +253,12 @@ export function MeetingPage({
     bringChat(
       `${ref.roundId}:${round?.blind ? 'blind' : ref.participantId}`,
       `[data-meeting-answer="${CSS.escape(`${ref.roundId}:${ref.participantId}`)}"]`,
+      passage,
     );
+  };
+  const arrive = () => {
+    const arrived = view?.sessionId === sessionId ? takeMeetingArrival(sessionId) : null;
+    if (arrived) showAnswer(arrived.source, arrived.text);
   };
   const jump = ({ roundId, pointId, cardId }: DecisionJump) => {
     if (!roundId) return openBoard({ card: cardId, lane: null });
@@ -363,6 +373,11 @@ export function MeetingPage({
   ]
     .flatMap(([name, count]) => (count ? [`${name} ${count}`] : []))
     .join(' · ');
+  const widen = (round: Round, answer: Answer) => (passage: string | null) => {
+    const seed = widenedMeeting({ view, round, answer, passage, title: session.title });
+    if (seed) openNewMeeting(session.projectId, seed);
+    return seed !== null;
+  };
   const answerCard = (round: Round, answer: Answer, embedded: boolean) => (
     <AnswerCard
       answer={answer}
@@ -392,6 +407,7 @@ export function MeetingPage({
               pinPassage({ roundId: round.roundId, participantId: answer.participantId }, text)
           : undefined
       }
+      onWiden={canWiden(view, answer) ? widen(round, answer) : undefined}
       minutes={
         answer.participantId === SECRETARY_ID &&
         view.minutes?.some((minutes) => minutes.roundId === round.roundId && minutes.document)
@@ -713,6 +729,9 @@ export function MeetingPage({
           </div>
         ) : null}
         <div
+          ref={(node) => {
+            if (node) arrive();
+          }}
           data-meeting-chat={!board ? 'stage' : beside ? 'beside' : 'kept'}
           className={cn(
             'flex min-h-0 min-w-0 flex-col transition-none',

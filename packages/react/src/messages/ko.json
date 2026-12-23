@@ -5025,6 +5025,7 @@
     "hunkSource": "파일 변경",
     "checkSource": "검사 결과",
     "replySource": "답변",
+    "meetingAnswerSource": "회의 답변",
     "nextOrQueue": "캡처한 텍스트는 다음 요청에 포함됩니다.",
     "sourcePreview": "원본 스냅샷",
     "replacementPreview": "교체 내용 확인",
@@ -5870,7 +5871,8 @@
         "recent_speaker": "회의가 이 메시지의 점수를 내지 못해, 가장 최근에 말한 참가자가 답합니다.",
         "rotation": "회의가 이 메시지의 점수를 내지 못해, 차례가 된 참가자가 답합니다.",
         "nobody_available": "회의가 이 메시지의 점수를 내지 못했고, 답할 수 있는 참가자가 없었습니다.",
-        "analysis_off": "회의 분석이 꺼져 있어 허용된 참가자 모두가 답합니다."
+        "analysis_off": "회의 분석이 꺼져 있어 허용된 참가자 모두가 답합니다.",
+        "only_participant": "참가자가 한 명이라 그 참가자가 답합니다."
       }
     },
     "callLimit": "이 메시지의 모델 호출 한도({count}회)에 도달해 멈췄습니다.",
@@ -5940,7 +5942,7 @@
     "saveFailed": "저장하지 못했습니다. 다시 시도하세요.",
     "deleteFailed": "삭제하지 못했습니다. 다시 시도하세요.",
     "teamName": "팀 이름",
-    "tooFew": "봇을 둘 이상 고르세요.",
+    "tooFew": "봇을 하나 이상 고르세요.",
     "search": "봇 찾기",
     "noMatch": "맞는 봇이 없습니다.",
     "starterBot": {
@@ -6267,6 +6269,8 @@
     "readFiles": "파일 {count}개 읽음",
     "reading": "{path} 읽는 중",
     "pinFromAnswer": "먼저 이 답변에서 고정할 부분을 선택하세요.",
+    "widen": "참가자를 더해 새 회의",
+    "widenTooLarge": "질문과 답변이 첨부 한도를 넘습니다. 답변에서 필요한 부분만 고르세요.",
     "deck": {
       "sealed": "블라인드 · 모두 답하면 함께 공개",
       "revealed": "블라인드 · 독립 답변 {count}개",

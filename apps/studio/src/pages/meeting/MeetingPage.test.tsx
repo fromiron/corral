@@ -4,6 +4,7 @@ import { createTextAttachment, type WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 
 const translate = vi.hoisted(
   () => (key: string, values?: { variant?: string }) => `${key}${values?.variant ?? ''}`,
@@ -111,11 +112,15 @@ const config = {
   ],
   secretary: { modelProfile: 'model-a' },
 };
-const answer = (participantId: string, status: 'running' | 'answered' | 'failed') => ({
+const answer = (
+  participantId: string,
+  status: 'running' | 'answered' | 'failed',
+  said = `${participantId} says yes`,
+) => ({
   participantId,
   runId: `run_${participantId}`,
   status,
-  text: status === 'answered' ? `${participantId} says yes` : null,
+  text: status === 'answered' ? said : null,
   detail: status === 'failed' ? 'provider unavailable' : null,
   usage: { modelCalls: 1, outputTokens: 12, unknown: status === 'failed' },
 });
@@ -2795,6 +2800,87 @@ it('while a blind round runs, the bar counts the answers and the live region spe
   expect(bar.textContent).toContain('blindProgress');
   expect(bar.querySelector('[role="status"].sr-only')?.textContent).toBe('blindStarted');
   expect(f.button('summarise')?.hasAttribute('disabled')).toBe(true);
+});
+
+describe('a meeting with one participant', () => {
+  const solo = (round: Partial<ReturnType<typeof firstRound>> = {}) => {
+    const { config } = view();
+    return view({
+      config: { ...config, participants: config.participants.slice(0, 1) },
+      rounds: [
+        {
+          ...firstRound(),
+          message: 'Is a retry safe here?',
+          participantIds: ['p1'],
+          answers: [answer('p1', 'answered', 'Yes, retry once.')],
+          ...round,
+        },
+      ],
+    });
+  };
+  const widen = () =>
+    act(async () => document.querySelector<HTMLElement>('button[aria-label="widen"]')?.click());
+  async function asked() {
+    const requests: NewMeetingRequest[] = [];
+    const hear = (event: Event) =>
+      void requests.push((event as CustomEvent<NewMeetingRequest>).detail);
+    window.addEventListener(NEW_MEETING, hear);
+    cleanups.push(async () => window.removeEventListener(NEW_MEETING, hear));
+    await widen();
+    return requests;
+  }
+
+  it('shows whom it goes to without Auto, and offers nothing that needs several people', async () => {
+    const f = await mount(solo());
+    const name = solo().config.participants[0]?.name;
+    expect(f.recipientItem('recipients.auto')).toBeUndefined();
+    expect(f.chosen()).toBe(name);
+    expect(f.button('collaborate')).toBeUndefined();
+    expect(f.button('blindRound')).toBeUndefined();
+    await f.type('And twice?');
+    await f.press({});
+    expect(f.meetings.send.mock.calls[0]?.[1]).not.toHaveProperty('mentions');
+    await f.type('Sum it up');
+    await f.chooseRecipient('secretary');
+    expect(f.chosen()).toBe('secretary');
+    await f.press({});
+    expect(f.meetings.send.mock.calls[1]?.[1]).toMatchObject({ mentions: ['secretary'] });
+  });
+
+  it('carries the question, its files and the answer to a new meeting with the same person', async () => {
+    const file = createTextAttachment('notes.txt', 'text/plain', 'Orders');
+    await mount(solo({ attachments: [file] }), { projectId: 'project_1' });
+    const [request] = await asked();
+    expect(request).toMatchObject({
+      projectId: 'project_1',
+      seed: {
+        participants: solo().config.participants,
+        secretary: solo().config.secretary,
+        draft: { text: 'Is a retry safe here?' },
+      },
+    });
+    expect(request?.seed?.draft?.attachments).toMatchObject([
+      file,
+      {
+        text: 'Yes, retry once.',
+        provenance: { kind: 'meeting_answer', roundId: 'round_1', participantId: 'p1' },
+      },
+    ]);
+  });
+
+  it('says why and opens nothing when the files leave no room for the answer', async () => {
+    const files = [1, 2, 3, 4, 5].map((n) =>
+      createTextAttachment(`${n}.txt`, 'text/plain', `file ${n}`),
+    );
+    await mount(solo({ attachments: files }));
+    expect(await asked()).toEqual([]);
+    expect(document.querySelector('[data-meeting-answer]')?.textContent).toContain('widenTooLarge');
+  });
+
+  it('is not offered once several people are in the meeting', async () => {
+    await mount(view());
+    expect(document.querySelector('button[aria-label="widen"]')).toBeNull();
+  });
 });
 
 describe('the outline of a meeting', () => {

@@ -30,6 +30,7 @@ import {
   draftsFrom,
   freeName,
   NO_MODEL,
+  pickedBots,
   type RosterDraft,
   sameBots,
   seatBots,
@@ -106,7 +107,7 @@ export function NewMeetingDialog({
   const models = useMeetingModels(saving);
   const library = useMeetingBots();
   const [picking, setPicking] = useState<string[] | null>(null);
-  const [picked, setPicked] = useState(false);
+  const [picked, setPicked] = useState(seed?.addPeople ?? false);
   const [title, setTitle] = useState(seed?.title || t('defaultTitle'));
   const [draftParticipants, setParticipants] = useState<RosterDraft[]>(() =>
     seed?.participants ? draftsFrom(seed.participants) : TEMPLATE.map((id) => blankDraft(id)),
@@ -222,7 +223,7 @@ export function NewMeetingDialog({
                   bots={library.bots}
                   chosen={picking}
                   onChange={setPicking}
-                  max={seatsFor(draftParticipants)}
+                  max={seatsFor(draftParticipants, library.bots)}
                   modelOf={(bot) => (bot.model ? models.nameOf(bot.model) : undefined)}
                   searchRef={focusOnMount}
                 />
@@ -234,7 +235,7 @@ export function NewMeetingDialog({
               </Button>
               <Button
                 onClick={() => {
-                  setParticipants((current) => seatBots(current, chosen));
+                  setParticipants((current) => seatBots(current, chosen, library.bots));
                   closePicker();
                 }}
               >
@@ -362,7 +363,7 @@ export function NewMeetingDialog({
                             write(item.key, { choice }),
                           )}
                         </div>
-                        {participants.length > 2 ? (
+                        {participants.length > 1 ? (
                           <Tooltip content={t('removeParticipant', { number })}>
                             <Button
                               type="button"
@@ -431,9 +432,7 @@ export function NewMeetingDialog({
                     type="button"
                     size="compact"
                     variant="tertiary"
-                    onClick={() =>
-                      setPicking(draftParticipants.flatMap((item) => item.bot?.botId ?? []))
-                    }
+                    onClick={() => setPicking(pickedBots(draftParticipants, library.bots))}
                   >
                     {tb('pick')}
                   </Button>
@@ -517,7 +516,7 @@ export function NewMeetingDialog({
                       names: unavailable.map((item) => item.name).join(', '),
                     })}
                   </p>
-                  {participants.length - unavailable.length >= 2 ? (
+                  {participants.length > unavailable.length ? (
                     <div>
                       <Button
                         type="button"

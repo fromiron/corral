@@ -39,7 +39,7 @@ import { RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
-import { quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
+import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
@@ -166,7 +166,7 @@ export const EntryCard = memo(function EntryCard({
   const attachments = entry.intent === 'steer' ? record?.directive.attachments : entry.attachments;
   // A page note shows what it carried, with its screenshot; the rest are listed as before.
   const otherAttachments = (attachments ?? []).filter(
-    (item) => item.provenance?.kind !== 'reply' && !isPageNote(item),
+    (item) => !isQuote(item) && !isPageNote(item),
   );
   const noteShots = new Set(
     (attachments ?? []).filter(isPageNote).flatMap((item) => noteScreenshotHash(item) ?? []),

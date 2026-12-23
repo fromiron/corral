@@ -121,6 +121,7 @@ export {
   TriangleAlert,
   Undo2,
   UserCheck,
+  UserPlus,
   Users,
   X,
   Zap,

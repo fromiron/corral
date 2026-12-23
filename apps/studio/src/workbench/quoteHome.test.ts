@@ -30,3 +30,19 @@ it('has nowhere to go once the run or its conversation is gone', async () => {
   expect(await quoteHome(services([], session), quote)).toBeNull();
   expect(await quoteHome(services([{ runId: 'run_a', sessionId: 's1' }], null), quote)).toBeNull();
 });
+
+it('leads a meeting answer’s quote to its meeting only while that answer is there', async () => {
+  const said = createTextAttachment('Moa.txt', 'text/plain', 'Retry once.', {
+    kind: 'meeting_answer',
+    sessionId: 'm1',
+    roundId: 'round_1',
+    participantId: 'p1',
+  });
+  const meeting = (answers: unknown[]) => ({
+    sessionId: 'm1',
+    meeting: { rounds: [{ roundId: 'round_1', answers }] },
+  });
+  expect(await quoteHome(services([], meeting([{ participantId: 'p1' }])), said)).toBe('m1');
+  expect(await quoteHome(services([], meeting([])), said)).toBeNull();
+  expect(await quoteHome(services([], null), said)).toBeNull();
+});

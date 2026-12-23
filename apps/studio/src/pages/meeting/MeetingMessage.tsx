@@ -5,7 +5,7 @@ import { ImageAttachmentList } from '../../workbench/ImageAttachments.tsx';
 import { MeetingRoundStatus } from '../../workbench/MeetingRoundStatus.tsx';
 import { useQuoteHome } from '../../workbench/quoteHome.ts';
 import { SentQuotes } from '../../workbench/ReplySelection.tsx';
-import { TextAttachmentList } from '../../workbench/TextAttachments.tsx';
+import { isQuote, TextAttachmentList } from '../../workbench/TextAttachments.tsx';
 
 type RoundView = MeetingView['rounds'][number];
 
@@ -34,7 +34,7 @@ export function MeetingMessage({
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
   const format = useFormatter();
-  const files = round.attachments?.filter((item) => item.provenance?.kind !== 'reply') ?? [];
+  const files = round.attachments?.filter((item) => !isQuote(item)) ?? [];
   const created = new Date(round.createdAt);
   const dated = !Number.isNaN(created.getTime());
   const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
