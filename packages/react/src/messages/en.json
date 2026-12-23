@@ -842,8 +842,6 @@
       "gitLogin": "Use local Git settings and GitHub login for this command",
       "proposedFileContent": "Proposed file content",
       "requestedReplacements": "Requested replacements",
-      "before": "Before",
-      "after": "After",
       "runCommand": "Run command",
       "shell": "Shell",
       "workingDirectory": "Working directory",

@@ -4,9 +4,8 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
-import { type ReactElement, type ReactNode, useId, useMemo, useState } from 'react';
+import { type ReactElement, type ReactNode, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { diffLines } from '../artifacts/diff.ts';
 import { GitBranch } from '../icons.ts';
 import { fontWeights } from '../lib/font-weight.ts';
 import {
@@ -43,6 +42,7 @@ import {
   TableHeader,
   TableRow,
 } from './index.ts';
+import { LineDiff } from './LineDiff.tsx';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
@@ -80,31 +80,6 @@ const VERDICT_COLOR = {
 const GRID = 'grid grid-cols-1 gap-x-6 md:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_minmax(0,1fr)]';
 const ROW = 'col-span-full grid grid-cols-subgrid gap-y-1.5 border-t border-border py-3';
 const LABEL = 'text-caption text-muted-foreground';
-
-function DiffBlock({ before, after }: { before: string; after: string }) {
-  const lines = useMemo(() => diffLines(before, after), [before, after]);
-  return (
-    <pre className="whitespace-pre-wrap break-words font-mono text-caption">
-      {lines.map((line, i) => (
-        <div
-          // biome-ignore lint/suspicious/noArrayIndexKey: positional diff rows
-          key={i}
-          data-diff={line.kind}
-          className={
-            line.kind === 'added'
-              ? 'bg-success/15'
-              : line.kind === 'removed'
-                ? 'bg-danger/15 line-through'
-                : undefined
-          }
-        >
-          {line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}
-          {line.text}
-        </div>
-      ))}
-    </pre>
-  );
-}
 
 interface Slots {
   continuationAs?: ((id: string) => ReactNode) | undefined;
@@ -484,7 +459,7 @@ function RunPair({
                         <AccordionItem value={field} highlight="trigger">
                           <AccordionTrigger>{label}</AccordionTrigger>
                           <AccordionContent>
-                            <DiffBlock
+                            <LineDiff
                               before={typeof before === 'string' ? before : before.join('\n')}
                               after={typeof after === 'string' ? after : after.join('\n')}
                             />
@@ -677,7 +652,7 @@ function RunPair({
         {showDiff && left.output !== null && right.output !== null ? (
           <Card>
             <CardContent>
-              <DiffBlock before={left.output} after={right.output} />
+              <LineDiff before={left.output} after={right.output} />
             </CardContent>
           </Card>
         ) : (

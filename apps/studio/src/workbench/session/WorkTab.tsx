@@ -375,6 +375,7 @@ export function WorkTab({
                 content: (
                   <EntryCard
                     resultRef={resultRef}
+                    projectId={session.projectId}
                     sessionId={session.sessionId}
                     entry={entry}
                     runs={runs}

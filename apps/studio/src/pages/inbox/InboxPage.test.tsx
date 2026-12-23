@@ -6,6 +6,7 @@ import {
   type ProjectSummary,
   type RunProjection,
   type RuntimeTransport,
+  toolPermissionPlan,
 } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
 import { act } from 'react';
@@ -441,6 +442,38 @@ it('names a waiting row’s kinds in Korean too', async () => {
   expect(rowButton('Item d')?.getAttribute('aria-label')).toBe(
     'Alpha · Item d · 질문, 승인 · 47분 전',
   );
+});
+
+it('names the call a folded row waits on, once its body is the one the approval pinned', async () => {
+  const plan = toolPermissionPlan(
+    { snapshotHash: 'c'.repeat(64), policyRevision: 1 },
+    {
+      name: 'edit',
+      source: 'corral',
+      schemaHash: 'd'.repeat(64),
+      exposure: 'direct',
+      sideEffect: 'workspace',
+    },
+    { path: 'src/retry.ts', edits: [{ oldText: 'one', newText: 'two' }] },
+  );
+  const call = (fingerprint: string) => ({
+    waits: ['approval' as const],
+    call: { bodyRef: 'plan', fingerprint },
+  });
+  const { rowButton, services } = await mount({
+    inbox: async () =>
+      five.map((place, index) =>
+        index < 3 ? place : { ...place, ...call(index === 3 ? plan.fingerprint : 'e'.repeat(64)) },
+      ),
+    words: { plan: JSON.stringify(plan) },
+  });
+  expect(rowButton('Item d')?.getAttribute('aria-label')).toBe(
+    `Alpha · Item d · Approval · ${en.Turn.tool.edit} · src/retry.ts · 47 minutes ago`,
+  );
+  expect(rowButton('Item e')?.getAttribute('aria-label')).toBe(
+    'Alpha · Item e · Approval · 46 minutes ago',
+  );
+  expect(services.retainRun).toHaveBeenCalledTimes(3);
 });
 
 it('always says which project and which conversation, wherever the item stands', async () => {

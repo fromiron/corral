@@ -19,6 +19,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
+import { NEW_MEETING, type NewMeetingRequest } from '../newMeetingRequest.ts';
 import { OPEN_ADVISOR } from './composer/AdvisorControl.tsx';
 import { placeEntries, type SteerRecord } from './entryMeta.ts';
 import { EntryCard } from './SessionEntries.tsx';
@@ -226,6 +227,7 @@ async function show(
         now={new Date('2026-11-09T12:00:00Z')}
       >
         <EntryCard
+          projectId="project"
           sessionId="session_meta"
           entry={value}
           runs={options.runs ?? ended}
@@ -254,6 +256,38 @@ async function show(
   const said = () => (status()?.textContent ?? '').replace(/\s*·\s*/g, ' · ').trim();
   return { container, onPanel, meta, status, said, button };
 }
+
+it('opens a meeting with the question and its files, and nothing else of the conversation', async () => {
+  const asked: NewMeetingRequest[] = [];
+  const hear = (event: Event) => asked.push((event as CustomEvent<NewMeetingRequest>).detail);
+  window.addEventListener(NEW_MEETING, hear);
+  cleanup.push(() => window.removeEventListener(NEW_MEETING, hear));
+  const attachment = createTextAttachment('log.txt', 'text/plain', 'boom');
+  const discuss = messages.Composer.discussSelection;
+  const { button } = await show(
+    entry({
+      intent: 'next',
+      state: 'started',
+      runId: 'run_next',
+      text: '/plan  Should a retry\ncharge twice?',
+      attachments: [attachment],
+    }),
+  );
+  await act(async () => button(discuss)?.click());
+  expect(asked).toEqual([
+    {
+      projectId: 'project',
+      seed: {
+        title: 'Should a retry charge twice?',
+        draft: { text: 'Should a retry\ncharge twice?', attachments: [attachment] },
+      },
+    },
+  ]);
+  const handoff = await show(
+    entry({ intent: 'next', state: 'started', meetingHandoff: {} as never }),
+  );
+  expect(handoff.button(discuss)).toBeUndefined();
+});
 
 const m = messages.Sessions.meta;
 const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [

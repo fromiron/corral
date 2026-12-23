@@ -27,6 +27,7 @@ export interface NeedsYouItem {
   terminalId?: string;
   waits?: NeedsYouWait[];
   since?: string;
+  call?: { bodyRef: string; fingerprint: string };
 }
 
 export type SessionSettleReason = 'manual' | 'pr_merged' | 'proof_approved' | 'parent_merged';
