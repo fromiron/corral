@@ -10,6 +10,7 @@ import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { BranchDraftOrigin, BranchHistoryTurn } from '../BranchDraftHistory.tsx';
 import { ChatView } from '../ChatView.tsx';
+import { branchRow, outlineItems } from '../conversationOutline.ts';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
 import type { FileReference } from '../FilePanel.tsx';
@@ -302,6 +303,15 @@ export function WorkTab({
               : undefined
           }
           landOn={landing ?? null}
+          outline={
+            conversationInoperable
+              ? undefined
+              : outlineItems({
+                  turns: branch?.turns ?? [],
+                  entries: session.entries,
+                  runOnly: placement.runOnly,
+                })
+          }
           sent={sent}
           header={
             <>
@@ -336,7 +346,7 @@ export function WorkTab({
           }
           items={[
             ...(branch?.turns.map((turn) => ({
-              id: `branch:${turn.runId}`,
+              id: branchRow(turn.runId),
               content: <BranchHistoryTurn sessionId={session.sessionId} turn={turn} />,
             })) ?? []),
             ...(session.imported

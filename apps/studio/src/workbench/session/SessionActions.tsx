@@ -13,7 +13,11 @@ import { Copy, Ellipsis, FileDiff, PanelBottom, PanelRight, ScanEye } from '@cor
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { type AppCommand, useRegisterCommands } from '../../commandRegistry.ts';
+import {
+  type AppCommand,
+  useRegisterCommands,
+  useRegisteredCommands,
+} from '../../commandRegistry.ts';
 import { WORKSPACE_CHANGED } from '../../pages/FilesViews.tsx';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
@@ -21,7 +25,9 @@ import { newCommandId } from '../../sessionActions.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
+import { OUTLINE_COMMAND } from '../ConversationOutline.tsx';
 import { useRegenerateTitle } from '../conversationToolsData.ts';
+import { focusOrigin } from '../focusOrigin.ts';
 import { type LivePreviews, shownCandidates, useCandidateOwner } from '../livePreviews.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
 import { OpenInEditorControl } from '../OpenInEditorControl.tsx';
@@ -36,22 +42,6 @@ import { type CriteriaSave, SessionCriteriaDialog } from './SessionCriteriaDialo
 
 const sameLines = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((line, index) => line === b[index]);
-
-/**
- * The control a dialog was opened from: for a menu item (this menu's or another's),
- * the trigger of its menu, which stays when the item is gone; else whatever had focus.
- */
-function focusOrigin(): HTMLElement | null {
-  const active = document.activeElement;
-  const focused = active instanceof HTMLElement && active !== document.body ? active : null;
-  const menu = focused ? focused.closest('[role="menu"]') : document.querySelector('[role="menu"]');
-  if (!menu?.id) return focused;
-  return (
-    [...document.querySelectorAll<HTMLElement>('[aria-controls]')].find(
-      (control) => control.getAttribute('aria-controls') === menu.id,
-    ) ?? focused
-  );
-}
 
 /**
  * The session's own actions, in the top bar: changes, the bottom dock's button, the panel's
@@ -462,6 +452,7 @@ export function SessionActions({
         ]
       : []),
   ]);
+  const outline = useRegisteredCommands().find((command) => command.id === OUTLINE_COMMAND);
   const changeCount = changes?.length ?? 0;
   return (
     <TopbarActions>
@@ -572,6 +563,7 @@ export function SessionActions({
         <MenuPopup align="end" className="min-w-52">
           {/* The page's display choice leads its menu. */}
           {chatDensityRow()}
+          {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
           <MenuSeparator />
           <MenuItem onClick={() => setRenaming(session)}>{td('rename')}</MenuItem>
           <MenuItem

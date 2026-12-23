@@ -15,6 +15,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 작업 사본 회수·자동 정리 설정 | [작업 사본 정리](features/worktree-cleanup.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |
+| 대화 목차·눈금·읽던 곳으로 돌아오기 | [features/conversation-outline.md](features/conversation-outline.md) |
 | 진행 중인 작업에 메시지 전달·중지, 조사 위임 | [실행 제어](features/steering.md), [위임 표시](features/delegation-view.md) |
 | 대화의 트레이스와 요청별 입력·실행 기록 | [요청에 실린 것](features/request-inputs.md), [실행 기록 관찰](features/execution-monitor.md) |
 | 요청에서 갈라 나온 대화·다시 실행·모델별 시도 비교 | [요청 분기](features/request-fork.md), [실행 비교](features/compare.md) |

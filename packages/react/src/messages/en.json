@@ -2297,6 +2297,12 @@
     "succeeded": "Run finished",
     "failed": "Run failed"
   },
+  "Outline": {
+    "title": "Conversation outline",
+    "range": "Messages {from}–{to}",
+    "attachment": "Attached files",
+    "back": "Back to where I was"
+  },
   "Desktop": {
     "quitHold": "Hold <key>{shortcut}</key> or press it twice to quit",
     "cliSource": "App package: {path}",

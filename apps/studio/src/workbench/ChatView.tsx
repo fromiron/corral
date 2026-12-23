@@ -10,12 +10,14 @@ import {
   MenuSubTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowDown } from '@corral/react/icons';
+import { ArrowDown, Undo2 } from '@corral/react/icons';
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { ConversationOutline } from './ConversationOutline.tsx';
 import { CenteredEmptyContext } from './centeredEmpty.ts';
+import { type OutlineItem, outlineCurrent } from './conversationOutline.ts';
 import { FileDropContext, useFileDropArea } from './fileDrop.ts';
 import { READING_TOP_PAD, readingLanding } from './ported/readingLanding.ts';
 import { changePreferences, preferences } from './preferences.ts';
@@ -133,16 +135,20 @@ export function holdPointer(held: { current: boolean }) {
  * scroll position it was read at: a reader's place. Read before the list has mounted the rows
  * for a new position, no row is in view and there is no place to hold yet.
  */
-function readPlace(box: HTMLElement) {
+function readPlace(box: HTMLElement, below = 0) {
   const top = box.getBoundingClientRect().top;
   const row = [...box.querySelectorAll<HTMLElement>('[data-chat-item]')].find(
-    (item) => item.getBoundingClientRect().bottom > top,
+    (item) => item.getBoundingClientRect().bottom > top + below,
   );
   if (!row?.dataset.chatItem || row.getBoundingClientRect().top >= top + box.clientHeight)
     return null;
   const offset = row.getBoundingClientRect().top - top;
   return { id: row.dataset.chatItem, offset, top: box.scrollTop, start: offset + box.scrollTop };
 }
+
+const READ_PAST = 56;
+
+type Departure = 'end' | { id: string; offset: number };
 
 /** A row's height until it is measured. */
 const ESTIMATED_ROW = 260;
@@ -218,9 +224,11 @@ export function ChatView({
   sent,
   tray,
   landOn,
+  outline,
 }: {
   sessionId: string;
   landOn?: string | null | undefined;
+  outline?: readonly OutlineItem[] | undefined;
   messageId?: string | undefined;
   messagePart?: string | undefined;
   messageOffset?: number | undefined;
@@ -243,6 +251,7 @@ export function ChatView({
   centerEmpty?: boolean;
 }) {
   const t = useTranslations('Desktop');
+  const outlineText = useTranslations('Outline');
   const centered = centerEmpty && items.length === 0 && !expandedHeader;
   const headerInFlow = !expandedHeader && !centered;
   // With a timeline in view, the composer lies over its bottom edge instead of below it.
@@ -347,8 +356,21 @@ export function ChatView({
     after: last ? Math.max(0, rows.getTotalSize() - last.end) : 0,
   };
   const position = useRef<() => void>(() => {});
-  const current = useRef({ items, rows, landOn });
-  current.current = { items, rows, landOn };
+  const outlined = Boolean(outline?.length);
+  const current = useRef({ items, rows, landOn, outlined });
+  current.current = { items, rows, landOn, outlined };
+  const [readingRow, setReadingRow] = useState<string | null>(null);
+  const [left, setLeft] = useState<{ sessionId: string; from: Departure } | null>(null);
+  const departure = left?.sessionId === sessionId ? left.from : null;
+  const setDeparture = (from: Departure | null) => setLeft(from && { sessionId, from });
+  const focusOnPlace = useRef<string | null>(null);
+  const readRow = useRef((_box: HTMLElement, _end: boolean) => {});
+  readRow.current = (box, end) => {
+    const { items, outlined } = current.current;
+    if (!outlined) return;
+    const last = end ? items.at(-1)?.id : undefined;
+    setReadingRow(restoreAnchor.current?.id ?? last ?? readPlace(box, READ_PAST)?.id ?? null);
+  };
   const landPending = useRef(false);
   useLayoutEffect(() => {
     const box = timeline.current;
@@ -472,6 +494,14 @@ export function ChatView({
       const end = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
       if (end) endRow.current = current.current.items.at(-1)?.id ?? null;
       setAtEnd(end);
+      readRow.current(box, end);
+      const target = focusOnPlace.current;
+      const row = target && restoreAnchor.current?.id === target ? mounted(target) : undefined;
+      if (row) {
+        focusOnPlace.current = null;
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+      }
     };
     const remember = () => {
       if (box.hidden) return;
@@ -573,6 +603,7 @@ export function ChatView({
     scrollbarPointer.current = false;
     follow.current = true;
     followedTop.current = Number.POSITIVE_INFINITY;
+    setLeft(null);
     position.current();
   };
   // followEnd only writes refs. Listing it would rerun this on every render.
@@ -590,9 +621,13 @@ export function ChatView({
     followEnd();
   }, [sent]);
   /** A linked row held at `offset` from the top of the view until the person moves. */
-  const place = useRef<(id: string, offset: number, part?: string) => PlacedRow | null>(() => null);
-  place.current = (id, offset, part) => {
+  const place = useRef<
+    (id: string, offset: number, part?: string, focus?: boolean) => PlacedRow | null
+  >(() => null);
+  place.current = (id, offset, part, focus = false) => {
     if (!items.some((item) => item.id === id)) return null;
+    setLeft(null);
+    focusOnPlace.current = focus ? id : null;
     const following = follow.current;
     landPending.current = false;
     // Held rather than followed: focus coming to the row is not the person leaving the end.
@@ -604,6 +639,17 @@ export function ChatView({
     position.current();
     return { following, held: () => restoreAnchor.current === anchor };
   };
+  const jump = (id: string) => {
+    const box = timeline.current;
+    if (!box) return;
+    const from = departure ?? (follow.current ? 'end' : readPlace(box));
+    if (!place.current(id, READING_TOP_PAD, undefined, true)) return;
+    setDeparture(from === null || from === 'end' ? from : { id: from.id, offset: from.offset });
+  };
+  const back =
+    departure && departure !== 'end' && items.some((item) => item.id === departure.id)
+      ? departure
+      : null;
   // While a linked row waits to join, a key or a pointer the person presses means they went on
   // elsewhere: the row then does not take the focus. Focus the app moves by itself does not count
   // (features/session-panel.md 접근성).
@@ -708,8 +754,12 @@ export function ChatView({
   };
   const rememberPlace = (box: HTMLElement) => {
     readingAnchor.current = follow.current ? null : readPlace(box);
-    if (follow.current) endRow.current = current.current.items.at(-1)?.id ?? null;
+    if (follow.current) {
+      endRow.current = current.current.items.at(-1)?.id ?? null;
+      setLeft(null);
+    }
     setAtEnd(follow.current);
+    readRow.current(box, follow.current);
   };
   const readPosition = () => {
     const box = timeline.current;
@@ -942,6 +992,19 @@ export function ChatView({
           {tray}
         </div>
       </section>
+      {outline?.length && !expandedHeader ? (
+        <ConversationOutline
+          items={outline}
+          current={outlineCurrent(
+            outline,
+            items.map((item) => item.id),
+            readingRow,
+          )}
+          overflows={rows.getTotalSize() > (rows.scrollRect?.height ?? 0)}
+          view={view}
+          onJump={jump}
+        />
+      ) : null}
       {aside}
       <div
         ref={surface}
@@ -965,21 +1028,36 @@ export function ChatView({
             className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-linear-to-b from-transparent to-(--chat-floor)"
           />
         ) : null}
-        {!expandedHeader && !atEnd ? (
+        {!expandedHeader && (!atEnd || back) ? (
           // Centered over the composer, where the conversation continues.
-          <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center pb-3">
-            <Tooltip content={t(newBelow ? 'toLatestNew' : 'toLatest')}>
+          <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex items-center justify-center gap-2 pb-3">
+            {back ? (
               <Button
-                aria-label={t(newBelow ? 'toLatestNew' : 'toLatest')}
-                size="icon"
                 variant="tertiary"
-                className="pointer-events-auto relative rounded-full"
-                onClick={followEnd}
+                leadingIcon={Undo2}
+                className="pointer-events-auto rounded-full bg-(--chat-floor) shadow-sm"
+                onClick={() => {
+                  place.current(back.id, back.offset);
+                  timeline.current?.focus({ preventScroll: true });
+                }}
               >
-                <ArrowDown />
-                {newBelow ? <LiveDot live={false} className="absolute top-1 right-1" /> : null}
+                {outlineText('back')}
               </Button>
-            </Tooltip>
+            ) : null}
+            {atEnd ? null : (
+              <Tooltip content={t(newBelow ? 'toLatestNew' : 'toLatest')}>
+                <Button
+                  aria-label={t(newBelow ? 'toLatestNew' : 'toLatest')}
+                  size="icon"
+                  variant="tertiary"
+                  className="pointer-events-auto relative rounded-full bg-(--chat-floor) shadow-sm"
+                  onClick={followEnd}
+                >
+                  <ArrowDown />
+                  {newBelow ? <LiveDot live={false} className="absolute top-1 right-1" /> : null}
+                </Button>
+              </Tooltip>
+            )}
           </div>
         ) : null}
         <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">

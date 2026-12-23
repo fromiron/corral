@@ -2297,6 +2297,12 @@
     "succeeded": "실행 완료",
     "failed": "실행 실패"
   },
+  "Outline": {
+    "title": "대화 목차",
+    "range": "질문 {from}–{to}",
+    "attachment": "첨부한 파일",
+    "back": "읽던 곳으로"
+  },
   "Desktop": {
     "quitHold": "종료하려면 <key>{shortcut}</key>를 누르고 있거나 두 번 누르세요",
     "cliSource": "앱 패키지: {path}",
