@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -587,10 +588,11 @@ it('loads editing tools only for the working turn and reviews the same copy with
     await client.send('/projects/default/workspace', { path: source }, 'PUT');
     const { session } = await client.send('/sessions', { projectId: 'default', title: 'Edit' });
     await client.send(`/sessions/${session.sessionId}/worktree`, {});
-    const run = async (taskScope: 'work' | 'review_only') => {
+    const run = async (taskScope: 'work' | 'review_only', throughRunId?: string) => {
       const result = await client.send('/runs', {
         schemaVersion: '0.1',
         commandId: taskScope,
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
         sessionId: session.sessionId,
         brief: taskScope === 'work' ? 'Change goal.txt.' : 'Review goal.txt.',
         choice: { modelProfile: 'model-a' },
@@ -615,18 +617,30 @@ it('loads editing tools only for the working turn and reviews the same copy with
     fake.setResponses([
       (ctx) => {
         observe(ctx);
-        return fauxAssistantMessage([fauxToolCall('load_tools', { names: ['read', 'edit'] })], {
-          stopReason: 'toolUse',
-        });
-      },
-      (ctx) => {
-        observe(ctx);
-        return fauxAssistantMessage([fauxToolCall('read', { path })], { stopReason: 'toolUse' });
+        return fauxAssistantMessage(
+          [fauxToolCall('load_tools', { names: ['read', 'edit', 'write'] })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (ctx) => {
         observe(ctx);
         return fauxAssistantMessage(
-          [fauxToolCall('edit', { path, edits: [{ oldText: before, newText: after }] })],
+          [
+            fauxToolCall('read', { path }),
+            fauxToolCall('read', { path: 'unrelated-0.txt', offset: 1, limit: 1 }),
+          ],
+          { stopReason: 'toolUse' },
+        );
+      },
+      (ctx) => {
+        observe(ctx);
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('edit', { path, edits: [{ oldText: before, newText: after }] }),
+            fauxToolCall('write', { path: 'new.txt', content: 'New file.' }),
+          ],
           { stopReason: 'toolUse' },
         );
       },
@@ -634,7 +648,7 @@ it('loads editing tools only for the working turn and reviews the same copy with
     ]);
     const work = await run('work');
     expect(work.status).toBe('succeeded');
-    const editing = ['edit', 'load_tools', 'read', 'run_command', 'update_plan'];
+    const editing = ['edit', 'load_tools', 'read', 'run_command', 'update_plan', 'write'];
     expect(views).toEqual([['load_tools', 'run_command', 'update_plan'], editing, editing]);
     const copies = join(root, 'copies');
     const [workspaceId] = readdirSync(copies);
@@ -642,11 +656,17 @@ it('loads editing tools only for the working turn and reviews the same copy with
     const target = join(copies, workspaceId, session.sessionId, path);
     expect(readFileSync(target, 'utf8')).toBe(after);
     expect(readFileSync(join(source, path), 'utf8')).toBe(before);
+    let ledger = '';
     let reviewTools = '';
     let reviewBody = '';
     fake.setResponses([
       (ctx) => {
         reviewTools = observe(ctx);
+        const message = ctx.messages.find(
+          (m) =>
+            typeof m.content === 'string' && m.content.startsWith('[Corral conversation ledger]'),
+        );
+        ledger = String(message?.content ?? '');
         return fauxAssistantMessage(
           [fauxToolCall('load_tools', { names: ['edit', 'list_files'] })],
           { stopReason: 'toolUse' },
@@ -663,8 +683,17 @@ it('loads editing tools only for the working turn and reviews the same copy with
         return fauxAssistantMessage('Read the copy.');
       },
     ]);
-    const review = await run('review_only');
+    const review = await run('review_only', work.runId);
     expect(review.status).toBe('succeeded');
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const files = JSON.parse(ledger.split('\n').slice(1).join('\n') || '{}').files;
+    expect(files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path, revision: digest(after) }),
+        expect.objectContaining({ path: 'new.txt', revision: digest('New file.') }),
+        expect.objectContaining({ path: 'unrelated-0.txt', lines: { start: 1, end: 1 } }),
+      ]),
+    );
     expect(views.slice(3)).toEqual([
       ['load_tools', 'read_file', 'update_plan'],
       ['load_tools', 'read_file', 'update_plan'],
