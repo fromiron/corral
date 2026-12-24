@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { closeSettings, editModels, modelSettingsTab, openSettings } from '../workbench.ts';
+import { closeSettings, editModels, openProjectSettings } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Settings layout regressions from the workbench audit (#75 onwards) that need the server.
@@ -31,7 +31,7 @@ test.describe('model profiles', () => {
 });
 
 test('#75 the archived resources filter is named by its visible text', async ({ page, corral }) => {
-  // An empty library shows one empty state; the filter appears once a Skill exists.
+  // The filter appears once there is something archived to show.
   const source = mkdtempSync(join(tmpdir(), 'corral-archived-filter-'));
   try {
     mkdirSync(join(source, 'skills', 'writing'), { recursive: true });
@@ -48,7 +48,7 @@ test('#75 the archived resources filter is named by its visible text', async ({ 
       join(source, 'skills', 'writing', 'SKILL.md'),
       '---\nname: writing\ndescription: Write with sources.\n---\nAlways cite the source.',
     );
-    await corral.open('/settings/skills');
+    await corral.open('/library/skills');
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await page.getByRole('combobox', { name: 'Add method', exact: true }).click();
     await page.getByRole('option', { name: 'Import folder', exact: true }).click();
@@ -56,6 +56,14 @@ test('#75 the archived resources filter is named by its visible text', async ({ 
     await page.getByRole('button', { name: 'Review source', exact: true }).click();
     await page.getByRole('button', { name: 'Save to library', exact: true }).click();
     const filter = page.getByRole('switch', { name: 'Show archived items', exact: true });
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    await expect(filter).toHaveCount(0);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: 'Confirm change', exact: true })
+      .getByRole('button', { name: 'Confirm', exact: true })
+      .click();
     await expect(filter).toBeVisible();
     await page.getByText('Show archived items', { exact: true }).click();
     await expect(filter).toBeChecked();
@@ -69,7 +77,7 @@ test('#79 without a default, adoption points to the chosen scope defaults screen
   page,
   corral,
 }) => {
-  await corral.open('/settings/skills');
+  await corral.open('/library/skills');
   await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown, method = 'POST') => {
@@ -90,37 +98,30 @@ test('#79 without a default, adoption points to the chosen scope defaults screen
     await call(`/resources/${saved.hash}/trust`, { trusted: true }, 'PUT');
   });
   await page.reload();
-  await page
-    .getByRole('row')
-    .filter({ has: page.getByRole('cell', { name: 'Layout fixture writer', exact: true }) })
-    .getByRole('button', { name: 'Writing', exact: true })
-    .click();
-  // No profile uses this version. The settings navigation still leads to the policy editor once;
-  // adoption guidance below links to the chosen scope's defaults rather than to that editor.
-  const policies = page.getByRole('region', { name: 'Execution policies', exact: true });
-  await expect(policies).toContainText('No execution policies use this version.');
+  await page.getByRole('button', { name: /^Writing Layout fixture writer/i }).click();
+  // No harness uses this version, and the policy list says so without a link of its own.
+  const policies = page.getByRole('region', { name: 'Used by Harnesses', exact: true });
+  await expect(policies).toContainText('No Harness references this item.');
   await expect(policies.getByRole('link')).toHaveCount(0);
-  const harnesses = page.getByRole('link', { name: 'Harnesses', exact: true });
-  await expect(harnesses).toHaveCount(1);
-  await expect(harnesses).toHaveAttribute('href', /settings=harness/);
-  await expect(page.getByRole('link', { name: 'Manage Harnesses', exact: true })).toHaveCount(0);
   const panel = page.getByTestId('skill-quality');
   await panel.getByText('Evaluate, adopt and roll back', { exact: true }).click();
   const defaults = panel.getByRole('link', { name: /default Harness/ });
-  await expect(defaults).toHaveAttribute('href', /settings\/defaults|settings=defaults/);
+  await expect(defaults).toHaveAttribute('href', /settings=project&settingsProject=default/);
   await panel.getByRole('combobox', { name: 'Apply to', exact: true }).click();
-  await page.getByRole('option').nth(1).click();
-  await expect(defaults).toHaveAttribute('href', /project-defaults/);
+  await page.getByRole('option', { name: 'Personal default', exact: true }).click();
+  await expect(defaults).toHaveAttribute('href', /\/library\/harness/);
   expect(corral.errors).toEqual([]);
 });
 
-test('#80 settings say which project they target, that work styles are shared, and three selection states', async ({
+test('#80 a harness part says how it is chosen: from the parent, none, or some of them', async ({
   page,
   corral,
 }) => {
-  await corral.open('/settings/harness');
-  await expect(page.getByTestId('shared-scope')).toContainText('Shared Harness');
+  await corral.open('/library/harness');
   await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+  const part = page.getByRole('button', { name: /^Registered checks/ });
+  await expect(part).toContainText('Follow the parent setting');
+  await part.click();
   const checks = page.getByRole('combobox', {
     name: 'Select registered checks for this Harness',
     exact: true,
@@ -129,20 +130,7 @@ test('#80 settings say which project they target, that work styles are shared, a
   await checks.click();
   await page.getByRole('option', { name: 'Use none', exact: true }).click();
   await expect(checks).toHaveText(/Use none/);
-  expect(corral.errors).toEqual([]);
-});
-
-test('#80 a project settings page shows its target project as a visible scope', async ({
-  page,
-  corral,
-}) => {
-  // From a work URL the target is the current project (a bare /settings URL opens over the
-  // project list, where the project is chosen explicitly). The one project choice heads the
-  // navigation's project group (workbench.md 문맥형 설정).
-  await corral.open('/projects/default?settings=mcp');
-  await expect(page.getByRole('combobox', { name: 'Settings for', exact: true })).toContainText(
-    'My project',
-  );
+  await expect(part).toContainText('Use none');
   expect(corral.errors).toEqual([]);
 });
 
@@ -172,30 +160,26 @@ async function openSkillEvaluation(page: Page) {
     }
   });
   await page.reload();
-  const table = page.getByRole('table', { name: 'Skills', exact: true });
-  const first = table.getByRole('button', { name: 'first', exact: true });
+  const first = page.getByRole('button', { name: /^first First draft writer/ });
+  const second = page.getByRole('button', { name: /^second Second draft writer/ });
   await first.click();
   const panel = page.getByTestId('skill-quality');
   await panel.getByText('Evaluate, adopt and roll back', { exact: true }).click();
   const request = panel.getByRole('textbox', { name: 'Test request', exact: true }).first();
-  return { table, first, panel, request };
+  return { first, second, panel, request };
 }
 
-test('saves only settings over a library draft and restores the unsaved skill', async ({
-  page,
-  corral,
-}) => {
+test('leaving settings over a library draft keeps the unsaved skill', async ({ page, corral }) => {
   await corral.open('/library/skills');
   const { request: input } = await openSkillEvaluation(page);
   await input.fill('Still editing the skill');
-  const settings = await openSettings(page, 'Harnesses');
-  await settings.getByRole('button', { name: 'New Harness', exact: true }).click();
-  await settings.getByLabel('Harness name', { exact: true }).fill('Overlay only');
-  await settings.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
-  const guard = page.getByRole('dialog', { name: 'Unsaved settings' });
-  await guard.getByRole('button', { name: 'Save and continue' }).click();
-  await expect(page).toHaveURL(/settings=defaults/);
-  await expect(page.getByRole('combobox', { name: 'Personal default', exact: true })).toBeVisible();
+  const settings = await openProjectSettings(page);
+  await settings.getByRole('button', { name: 'New schedule', exact: true }).click();
+  const schedule = page.getByRole('dialog', { name: 'New schedule' });
+  await schedule.getByLabel('Name', { exact: true }).fill('Overlay only');
+  await schedule.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Only what settings hold is asked about; the skill behind them is not left.
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await closeSettings(page);
   await expect(input).toHaveValue('Still editing the skill');
   const reload = page.waitForEvent('dialog').then(async (prompt) => {
@@ -211,50 +195,39 @@ test('#81 typed evaluation requests survive switching Skills and leaving asks fi
   page,
   corral,
 }) => {
-  await corral.open('/settings/skills');
-  const { table, first, panel, request } = await openSkillEvaluation(page);
+  await corral.open('/library/skills');
+  const { first, second, panel, request } = await openSkillEvaluation(page);
   await request.fill('Keep this unsent request');
-  await table.getByRole('button', { name: 'second', exact: true }).click();
+  await second.click();
   await first.click();
   await panel.getByText('Evaluate, adopt and roll back', { exact: true }).click();
   await expect(request).toHaveValue('Keep this unsent request');
   await expect(panel.getByText('Your unsent test requests were kept from before.')).toBeVisible();
-  await page.getByRole('link', { name: 'Models', exact: true }).click();
+  await page.getByRole('tab', { name: 'Harnesses', exact: true }).click();
   const guard = page.getByRole('dialog', { name: 'Unsaved settings', exact: true });
   await expect(guard).toBeVisible();
   await guard.getByRole('button', { name: 'Keep editing', exact: true }).click();
-  await expect(page).toHaveURL(/settings=skills/);
+  await expect(page).toHaveURL(/\/library\/skills/);
   await expect(request).toHaveValue('Keep this unsent request');
   expect(corral.errors).toEqual([]);
 });
 
 test.describe('long settings pages', () => {
   test.use({ live: true });
-  test('#82 Models and Hooks list what they manage at the top', async ({ page, corral }) => {
+  test('#82 Models and Hooks name each group they manage once', async ({ page, corral }) => {
     await corral.open('/settings/models');
-    // Models lists what it manages as its tabs (each keeps a hidden copy of its label for width).
-    const tabs = page
-      .getByRole('tablist', { name: 'Model settings', exact: true })
-      .getByRole('tab');
-    const names = ['Connections', 'Profiles', 'Local AI', 'Images', 'Usage'];
-    await expect(tabs).toHaveCount(names.length);
-    for (const [index, name] of names.entries())
-      await expect(tabs.nth(index)).toHaveAccessibleName(name);
-    const images = await modelSettingsTab(page, 'Images');
-    await expect(
-      images.getByRole('region', { name: 'Image generation', exact: true }),
-    ).toBeVisible();
-    await page.getByRole('link', { name: 'Hooks & extensions', exact: true }).click();
-    // With no hooks, Packages sits right under the empty library, named by its own heading; no
-    // row of links above the page repeats it (workbench.md: a name shows once per screen).
-    const packages = page
-      .getByRole('region', { name: 'Packages', exact: true })
-      .getByRole('heading', { name: 'Packages', exact: true });
-    await expect(packages).toBeVisible();
-    const index = page.getByRole('navigation', { name: 'On this page', exact: true });
-    await expect(index).toHaveCount(0);
-    // With hooks listed, Packages sits below the library, so the top of the page says it is there
-    // and a keyboard user can jump to it.
+    const groups = page.locator('.settings-content').getByRole('heading', { level: 2 });
+    await expect(groups).toHaveText([
+      'Where each model is used',
+      /^Connections/,
+      'Profiles',
+      'Image generation',
+      'Local AI',
+    ]);
+    // With no hooks, Packages sits right under the empty library, named by its own heading.
+    await page.goto(`${corral.server.url}/library/hooks`);
+    await expect(page.getByText('No hooks yet', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Packages\b/ })).toHaveCount(1);
     await page.evaluate(async () => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown, method = 'POST') => {
@@ -275,67 +248,29 @@ test.describe('long settings pages', () => {
     });
     await page.reload();
     await expect(page.getByRole('button', { name: /format-on-save/ })).toBeVisible();
-    await expect(index.getByRole('button')).toHaveText(['Library', 'Packages']);
-    await index.getByRole('button', { name: 'Packages', exact: true }).click();
-    await expect(page.locator('#resources-packages')).toBeFocused();
-    await expect(packages).toBeInViewport();
+    await expect(page.getByRole('heading', { name: /^Packages\b/ })).toHaveCount(1);
     expect(corral.errors).toEqual([]);
   });
 });
 
-test('#88 both default screens show the same three-step ladder and mark which step is edited', async ({
+test('#88 a settings address opens the settings screen over work, and closing it leaves no settings address', async ({
   page,
   corral,
 }) => {
-  await corral.open('/settings/defaults');
-  for (const [path, here] of [
-    ['/settings/defaults', 'Personal default'],
-    ['/settings/project-defaults?projectId=default', 'Project default'],
-  ] as const) {
-    // Later pages reuse the session cookie.
-    await page.goto(`${corral.server.url}${path}`);
-    const ladder = page.getByRole('list', { name: 'Which Harness a run uses', exact: true });
-    await expect(ladder.getByRole('listitem')).toHaveCount(3);
-    await expect(ladder.getByRole('listitem').locator('h4')).toHaveText([
-      'Personal default',
-      'Project default',
-      'This run',
-    ]);
-    await expect(ladder.locator('[aria-current="step"] h4')).toHaveText(here);
-  }
-  // The other default is one link away instead of in another settings group.
-  await page
-    .getByRole('list', { name: 'Which Harness a run uses', exact: true })
-    .getByRole('link', { name: 'Personal default', exact: true })
-    .click();
+  await corral.open('/settings/shortcuts');
+  await expect(page).toHaveURL(/\/projects\?(?:.*&)?settings=shortcuts/);
+  const screen = page.locator('[data-settings-screen]');
   await expect(
-    page
-      .locator('[data-settings-header]')
-      .getByRole('heading', { name: 'Personal default Harness', exact: true }),
+    screen.getByRole('heading', { level: 1, name: 'Shortcuts', exact: true }),
   ).toBeVisible();
-  expect(corral.errors).toEqual([]);
-});
-
-test('#88 a settings address opens the same settings dialog over work, and closing it leaves no settings page', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/settings/skills');
-  // Entering by address shows the dialog form, not a separate page with its own back rules.
-  await expect(page).toHaveURL(/\/projects\?(?:.*&)?settings=skills/);
-  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await expect(dialog.getByRole('button', { name: 'Create skill', exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await closeSettings(page);
   await expect(page).not.toHaveURL(/settings/);
-  // A project section keeps its project.
-  await page.goto(`${corral.server.url}/settings/project-defaults?projectId=default`);
-  await expect(page).toHaveURL(/\/projects\?(?:.*&)?settings=project-defaults/);
+  // A project's page keeps its project.
+  await page.goto(`${corral.server.url}/settings/project?projectId=default`);
+  await expect(page).toHaveURL(/\/projects\?(?:.*&)?settings=project/);
   await expect(page).toHaveURL(/settingsProject=default/);
   await expect(
-    page
-      .getByRole('dialog', { name: 'Settings', exact: true })
-      .getByRole('list', { name: 'Which Harness a run uses', exact: true }),
+    screen.getByRole('heading', { level: 1, name: 'My project', exact: true }),
   ).toBeVisible();
   expect(corral.errors).toEqual([]);
 });

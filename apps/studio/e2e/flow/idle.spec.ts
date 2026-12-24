@@ -156,19 +156,28 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
     expect(status(1)).toBe('running');
 
     // (3) The last response is released and the run ends.
-    await measure(page, SCENE, 'run-end', async () => {
-      finish.open();
-      await expect.poll(() => status(1), { timeout: 30_000 }).toBe('succeeded');
-      await expect(page.getByTestId('live-text')).toHaveCount(0);
-      await expect(runGoing(page)).toHaveCount(0);
-    });
+    await measure(
+      page,
+      SCENE,
+      'run-end',
+      async () => {
+        finish.open();
+        await expect.poll(() => status(1), { timeout: 30_000 }).toBe('succeeded');
+        await expect(page.getByTestId('live-text')).toHaveCount(0);
+        await expect(runGoing(page)).toHaveCount(0);
+      },
+      // The words before the last answer fold into the work log: the short conversation is
+      // then all in view, with no end to follow.
+      earlier ? {} : { tailExempt: 'the short conversation ends with no end to follow' },
+    );
     const ended = await barHeights(page);
     await checkLabels(page, SCENE, 'ended');
     note(SCENE, 'bar heights', { empty, idle, running, ended });
     for (const scheme of ['light', 'dark'] as const) {
       expect.soft(empty[scheme], `empty ${scheme}`).toBe(0);
       expect.soft(idle[scheme], `idle ${scheme}`).toBe(0);
-      expect.soft(running[scheme], `working ${scheme}`).toBeGreaterThan(0);
+      // The run's row in the conversation says it goes on.
+      expect.soft(running[scheme], `working ${scheme}`).toBe(0);
       expect.soft(ended[scheme], `ended ${scheme}`).toBe(0);
     }
     expect(running.light).toEqual(running.dark);

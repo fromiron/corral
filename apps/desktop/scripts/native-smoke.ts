@@ -19,8 +19,8 @@ import {
   closeSettings,
   lastRunSucceeded,
   newConversation,
-  openFolderSettings,
   openPanelTab,
+  openProjectSettings,
   requestBox,
   selectPanelTab,
 } from '../../studio/e2e/workbench.ts';
@@ -195,7 +195,7 @@ try {
     'NotAllowedError',
   );
   console.log('Native permission boundary: microphone and camera denied.');
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   await application.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
   }, original);
@@ -352,7 +352,7 @@ try {
   // Settings owns keyboard focus; native and web shortcuts cannot open background UI.
   await page.keyboard.press('Control+k');
   await page.keyboard.press('Control+Shift+k');
-  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.locator('[data-settings-screen]')).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   await expect

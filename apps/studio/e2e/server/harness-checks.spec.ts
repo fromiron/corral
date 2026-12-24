@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { lastRunSucceeded } from '../workbench.ts';
+import { lastRunSucceeded, openHarnessPart, saveHarness } from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -23,7 +23,7 @@ test('selects a registered check, runs its SDK call under the content review and
     writeFileSync(join(source, 'check.mjs'), "console.log('Types passed');");
     git('add', '.');
     git('commit', '-qm', 'fixture');
-    await corral.open('/settings/harness?projectId=default');
+    await corral.open('/library/harness?project=default');
     await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown, method: string) => {
@@ -58,13 +58,13 @@ test('selects a registered check, runs its SDK call under the content review and
     await page.reload();
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('Checked writer');
+    await openHarnessPart(page, 'Registered checks');
     await page
       .getByRole('combobox', { name: 'Select registered checks for this Harness', exact: true })
       .click();
     await page.getByRole('option', { name: 'Choose below', exact: true }).click();
     await page.getByLabel('Use check Types', { exact: true }).check();
-    await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('Saved revision 1');
+    await saveHarness(page, 1);
     await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
     await expect(page.getByTestId('harness-preview')).toContainText('types');
     const runCheck = () =>
@@ -127,7 +127,7 @@ test('selects a registered check, runs its SDK call under the content review and
         owner: { kind: 'execution', runId: ids.runId },
       },
     });
-    await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
+    await page.goto(`${corral.server.url}/settings/project?projectId=default`);
     // Opening the check's row reads its command and launch fingerprint.
     await page.getByRole('button', { name: 'Types types', exact: true }).click();
     await expect(page.getByText(/^SHA-256 [0-9a-f]{64}$/)).toBeVisible({ timeout: 10_000 });

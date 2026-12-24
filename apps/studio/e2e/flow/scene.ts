@@ -36,11 +36,12 @@ export const MARKS = {
   inputPx: 0,
   /** Top bar + idle composer (with the session totals line). */
   chromePx: 200,
-  /** The same in a meeting, whose composer carries the recipients row. */
-  meetingChromePx: 220,
   columnMinPx: 720,
   columnMaxPx: 760,
 } as const;
+
+/** In a meeting the participants look over the composer, and the decision panel stands beside. */
+export const MEETING_CHROME = { chromePx: 220, columnMinPx: 640 } as const;
 
 /** A message from the English catalog by its dotted key, `{name}` placeholders filled in. */
 export function msg(key: string, values: Record<string, string | number> = {}): string {
@@ -209,9 +210,7 @@ export const probeOptions = {
   itemSelector: '[data-chat-item]',
   rowSelector: '[data-session-row]',
   partSelector: '[data-chat-part]',
-  // Only a tray inside the timeline may end it. A docked panel belongs to the composer.
-  tailSelector:
-    '[data-chat-item], [data-testid="chat-timeline"] [data-pending-tray], [data-decision-strip]',
+  tailSelector: '[data-chat-item], [data-testid="chat-timeline"] [data-pending-tray]',
   containerSelector: '[data-testid="chat-timeline"], [data-slot="scroll-area-viewport"]',
 };
 
@@ -294,6 +293,33 @@ export interface MeasureOptions {
    * (composer-flow.md "튐 없는 본문" 8).
    */
   resultLine?: boolean;
+  /**
+   * A run works on during the step: its body grows downward (composer-flow.md "튐 없는 본문" 3),
+   * and a message sent during the work, which stands below it, goes down by that growth.
+   */
+  bodyGrows?: boolean;
+}
+
+/** The height of each conversation item, in the order they stand. */
+export const itemHeights = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="chat-timeline"] [data-chat-item]')].map(
+      (node) => ({
+        id: node.getAttribute('data-chat-item') ?? '',
+        height: node.getBoundingClientRect().height,
+      }),
+    ),
+  );
+
+type Heights = Awaited<ReturnType<typeof itemHeights>>;
+
+/** How much the items above the probed item `id` grew from `before` to `after`. */
+export function growthAbove(before: Heights, after: Heights, id: string) {
+  const at = after.findIndex((item) => `data-chat-item=${item.id}` === id);
+  return after.slice(0, Math.max(0, at)).reduce((sum, item) => {
+    const was = before.find((other) => other.id === item.id);
+    return was ? sum + Math.max(0, item.height - was.height) : sum;
+  }, 0);
 }
 
 export interface Measured {
@@ -355,11 +381,13 @@ export async function measure(
   });
   const tailExempt =
     options.tailExempt ?? (overflowing ? undefined : 'the conversation fits its view');
+  const heights = options.bodyGrows ? await itemHeights(page) : [];
   const probe = createProbe(page, probeOptions);
   await probe.start(name);
   await happen();
   await waitForStill(page);
   const result = await probe.stop();
+  const grown = options.bodyGrows ? await itemHeights(page) : [];
   const labels = await countVisibleLabels(page);
   const twice = await duplicateLabels(page);
   if (!options.noShots) await shot(page, scene, `${name}-after`);
@@ -370,7 +398,13 @@ export async function measure(
   const viewport = kept.length
     ? Math.max(...kept.flatMap((item) => [item.maxViewportShiftYPx, item.maxViewportShiftXPx]))
     : null;
-  const movedInContainer = moved(result, MARKS.shiftPx, 'container', options.resultLine);
+  const movedInContainer = moved(result, MARKS.shiftPx, 'container', options.resultLine).filter(
+    (item) => {
+      const shifted = result.items.find((other) => `${other.kind} ${other.id}` === item.element);
+      const growth = shifted ? growthAbove(heights, grown, shifted.id) : 0;
+      return growth === 0 || item.px > growth + MARKS.shiftPx;
+    },
+  );
   const movedOnScreen =
     at === 'above' ? moved(result, MARKS.followPx, 'viewport', options.resultLine) : [];
   const parts = result.items
@@ -460,7 +494,7 @@ export async function checkChrome(
   page: Page,
   scene: string,
   where: string,
-  markPx: number = MARKS.chromePx,
+  marks: { chromePx: number; columnMinPx: number } = MARKS,
 ): Promise<ChromeMeasure> {
   await waitForStill(page);
   const chrome = await measureChrome(page);
@@ -472,10 +506,10 @@ export async function checkChrome(
     };
   });
   const label = `${scene} ${where}`;
-  expect.soft(fixed, `${label}: top bar + idle composer`).toBeLessThanOrEqual(markPx);
+  expect.soft(fixed, `${label}: top bar + idle composer`).toBeLessThanOrEqual(marks.chromePx);
   expect
     .soft(chrome.columnWidthPx ?? 0, `${label}: column width`)
-    .toBeGreaterThanOrEqual(MARKS.columnMinPx);
+    .toBeGreaterThanOrEqual(marks.columnMinPx);
   expect
     .soft(chrome.columnWidthPx ?? Number.POSITIVE_INFINITY, `${label}: column width`)
     .toBeLessThanOrEqual(MARKS.columnMaxPx);

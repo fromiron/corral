@@ -1,4 +1,4 @@
-import { modelSettingsTab, newConversation, requestBox } from '../workbench.ts';
+import { modelSettingsGroup, newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, reasoningApi: true });
@@ -19,7 +19,7 @@ test('saves an image profile, selects it for one request and removes it after a 
   });
   await page.reload();
   // Image profiles are the Images tab of the models settings; a reload opens on Sign-in.
-  await modelSettingsTab(page, 'Images');
+  await modelSettingsGroup(page, 'Image generation');
   const section = page.getByRole('region', { name: 'Image generation', exact: true });
   await section.getByRole('button', { name: 'Add image profile' }).click();
   await section.getByRole('combobox', { name: 'Provider model profile', exact: true }).click();
@@ -39,7 +39,7 @@ test('saves an image profile, selects it for one request and removes it after a 
   await section.getByRole('button', { name: 'Save image profile' }).click();
   await expect(section.getByRole('status')).toHaveText('Image profile saved.');
   await page.reload();
-  await modelSettingsTab(page, 'Images');
+  await modelSettingsGroup(page, 'Image generation');
   await expect(section.getByText(profileId, { exact: true })).toBeVisible();
   await section.screenshot({ path: test.info().outputPath('image-profiles.png') });
   const stored = await page.evaluate(async () => (await fetch('/api/v1/image-profiles')).json());
@@ -79,7 +79,7 @@ test('saves an image profile, selects it for one request and removes it after a 
   await page.goto('about:blank');
   await corral.restart();
   await corral.open('/settings/models');
-  await modelSettingsTab(page, 'Images');
+  await modelSettingsGroup(page, 'Image generation');
   await expect(section.getByText(profileId, { exact: true })).toBeVisible();
   await section.getByRole('button', { name: 'Delete', exact: true }).click();
   await section.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -88,7 +88,7 @@ test('saves an image profile, selects it for one request and removes it after a 
   await section.getByRole('button', { name: 'Confirm delete', exact: true }).click();
   await expect(section.getByText('No image profiles configured.')).toBeVisible();
   await page.reload();
-  await modelSettingsTab(page, 'Images');
+  await modelSettingsGroup(page, 'Image generation');
   await expect(section.getByText('No image profiles configured.')).toBeVisible();
   expect(corral.errors).toEqual([]);
 });

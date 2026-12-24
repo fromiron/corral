@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
+import { decisionPanel, decisionStrip, meetingStage } from '../meetings.ts';
 import { expect, type Harness, test } from './harness.ts';
 
-/** A meeting whose minutes hold 40 long points, open on its whiteboard at the given size. */
+/** A meeting whose minutes hold 40 long points, open at the given size. */
 async function openLongRecords(
   page: Page,
   corral: Harness,
@@ -43,12 +44,15 @@ async function openLongRecords(
         // The server files each line of the minutes as a card of the board; so does this view.
         board: {
           ...view.board,
-          cards: issues.map((text, index) => ({
-            cardId: `reading_card_${index + 1}`,
-            kind: 'issue',
-            text,
-            sourceRefs: [],
-          })),
+          cards: [
+            ...issues.map((text, index) => ({
+              cardId: `reading_card_${index + 1}`,
+              kind: 'issue',
+              text,
+              sourceRefs: [],
+            })),
+            { cardId: 'reading_agreed', kind: 'agreement', text: 'Ship it.', sourceRefs: [] },
+          ],
         },
         rounds: [
           {
@@ -93,57 +97,60 @@ async function openLongRecords(
   });
   await page.setViewportSize(size);
   await page.goto(`${corral.server.url}/sessions/${id}`);
-  await viewSwitch(page, 'Whiteboard').click();
 }
 
-const viewSwitch = (page: Page, name: 'Conversation' | 'Whiteboard') =>
-  page.locator('[data-meeting-views]').getByRole('button', { name, exact: true });
 const lastPoint = 'Discussion point 40: a longer explanation that needs space to read.';
 
-// The whiteboard takes the conversation's place; on a wide screen the conversation can stand
-// beside it (meeting-whiteboard-plan.md, 화이트보드).
-test('the whiteboard scrolls to its last card, and the conversation beside it keeps the composer reachable', async ({
+test('the full minutes scroll to their last line, and the conversation beside them keeps the composer reachable', async ({
   page,
   corral,
 }) => {
   await openLongRecords(page, corral, { width: 1280, height: 720 });
-  const board = page.locator('[data-meeting-whiteboard]');
-  await expect(board).toBeVisible();
-  await expect(page.getByTestId('chat-timeline')).toBeHidden();
-  const last = board.getByText(lastPoint, { exact: true });
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeInViewport();
-  await page.getByRole('button', { name: 'Conversation alongside', exact: true }).click();
+  const panel = decisionPanel(page);
   const composer = page.getByTestId('chat-composer');
-  await expect(page.getByTestId('chat-timeline')).toBeVisible();
-  await expect(composer).toBeInViewport({ ratio: 0.9 });
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeInViewport();
-  await expect(composer).toBeInViewport({ ratio: 0.9 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
-  await page.screenshot({ path: test.info().outputPath('meeting-whiteboard-beside.png') });
-  await viewSwitch(page, 'Conversation').click();
-  await expect(board).toBeHidden();
+  const last = panel.getByText(lastPoint, { exact: true });
+  await panel.getByText(/^Full minutes/).click();
+  for (const layout of ['beside', 'wide']) {
+    await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', layout);
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await expect(page.getByTestId('chat-timeline')).toBeVisible();
+    await expect(composer).toBeInViewport({ ratio: 0.9 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1280,
+    );
+    await page.screenshot({ path: test.info().outputPath(`meeting-minutes-${layout}.png`) });
+    if (layout === 'beside')
+      await panel.getByRole('button', { name: 'Widen', exact: true }).click();
+  }
+  await panel.getByRole('button', { name: 'Beside the conversation', exact: true }).click();
+  await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'beside');
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(panel).toBeHidden();
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
   expect(corral.errors).toEqual([]);
 });
 
-// On a narrow screen the whiteboard is the same view of the page, not a drawer over it.
-test('the whiteboard is a view on a narrow screen and leaves the send button reachable on return', async ({
+test('the decisions cover a narrow screen and leave the send button reachable once closed', async ({
   page,
   corral,
 }) => {
   await openLongRecords(page, corral, { width: 390, height: 844 });
-  const board = page.locator('[data-meeting-whiteboard]');
-  await expect(board).toBeVisible();
+  const panel = decisionPanel(page);
+  await expect(panel).toBeHidden();
+  await decisionStrip(page).click();
+  await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'over');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  const last = board.getByText(lastPoint, { exact: true });
+  await panel.getByText(/^Full minutes/).click();
+  const last = panel.getByText(lastPoint, { exact: true });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(viewSwitch(page, 'Conversation')).toBeInViewport();
-  await viewSwitch(page, 'Conversation').click();
-  await expect(board).toBeHidden();
+  const close = panel.getByRole('button', { name: 'Close', exact: true });
+  await expect(close).toBeInViewport();
+  await close.click();
+  await expect(panel).toBeHidden();
+  await expect(decisionStrip(page)).toBeFocused();
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
   await page
     .getByTestId('chat-composer')
@@ -155,6 +162,6 @@ test('the whiteboard is a view on a narrow screen and leaves the send button rea
   await expect(page.getByTestId('chat-composer')).toBeInViewport({ ratio: 1 });
   await expect(send).toBeInViewport({ ratio: 1 });
   await send.click({ trial: true });
-  await page.screenshot({ path: test.info().outputPath('meeting-whiteboard-narrow.png') });
+  await page.screenshot({ path: test.info().outputPath('meeting-decisions-narrow.png') });
   expect(corral.errors).toEqual([]);
 });

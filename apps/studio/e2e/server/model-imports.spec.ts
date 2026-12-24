@@ -1,14 +1,14 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import { modelSettingsTab } from '../workbench.ts';
+import { modelSettingsGroup } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, reasoningApi: true });
 
 /** Settings › Models › Connections › Add provider → Import from another tool's settings. */
 async function openImport(page: Page) {
-  await modelSettingsTab(page, 'Connections');
+  await modelSettingsGroup(page, 'Connections');
   await page.getByRole('button', { name: 'Add provider', exact: true }).click();
   const dialog = page
     .getByRole('dialog')
@@ -48,18 +48,18 @@ test('Settings imports selected models and keeps reasoning capability', async ({
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const imported = (await modelSettingsTab(page, 'Profiles')).getByRole('button', {
+  const imported = (await modelSettingsGroup(page, 'Profiles')).getByRole('button', {
     name: /^Model of import-[0-9a-f]+: /,
   });
   await expect(imported).toHaveAccessibleName(/: Test A · Not connected$/);
   await page.reload();
   await expect(
-    (await modelSettingsTab(page, 'Profiles')).getByRole('button', {
+    (await modelSettingsGroup(page, 'Profiles')).getByRole('button', {
       name: /^Model of import-[0-9a-f]+: /,
     }),
   ).toHaveAccessibleName(/: Test A · Not connected$/);
   // The models.dev catalog is under the Connections menu.
-  await modelSettingsTab(page, 'Connections');
+  await modelSettingsGroup(page, 'Connections');
   await page.getByRole('button', { name: 'More connection actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'models.dev catalog', exact: true }).click();
   const catalog = page.getByRole('dialog', { name: 'models.dev catalog', exact: true });

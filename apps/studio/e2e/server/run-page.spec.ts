@@ -13,7 +13,6 @@ import {
   panelToggle,
   requestBox,
   restorePanel,
-  runGoing,
   sendPlaceStop,
   sessionPanel,
   showResults,
@@ -954,6 +953,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await maximizePanel(page);
   await showGraph(page);
   const graph = page.getByRole('group', { name: 'Run graph', exact: true });
+  await graph.getByRole('button', { name: 'List', exact: true }).click();
   await expect(
     graph.getByRole('table').getByRole('button', { name: 'Sources for part 1', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');

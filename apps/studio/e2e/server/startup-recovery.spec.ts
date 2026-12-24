@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { startCorralServer } from '@corral/server';
 import { ScriptedAgentAdapter } from '@corral/testkit';
-import { expect, test } from './harness.ts';
+import { expect, meetAssistant, test } from './harness.ts';
 
 test('new tabs keep their session after another local server authenticates', async ({
   page,
@@ -14,6 +14,7 @@ test('new tabs keep their session after another local server authenticates', asy
   const newTab = await page.context().newPage();
   const otherTab = await page.context().newPage();
   const otherWorkspace = join(corral.workspace, 'other-server');
+  meetAssistant(otherWorkspace);
   const otherServer = await startCorralServer({
     workspace: otherWorkspace,
     worktreeRoot: join(otherWorkspace, 'worktrees'),

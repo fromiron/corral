@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fauxAssistantMessage } from '@corral/server/testing';
 import {
   closePanel,
   closeSettings,
   newConversation,
   openChangesView,
-  openFolderSettings,
   openPanelTab,
+  openProjectSettings,
   openReviewFile,
   panelToggle,
   requestBox,
@@ -39,7 +40,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
   const original = gitRepo();
   try {
     await corral.open('/');
-    const folder = await openFolderSettings(page);
+    const folder = await openProjectSettings(page);
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
     await expect(folder).toContainText('no uncommitted changes');
@@ -261,7 +262,17 @@ test.describe('single conversation results', () => {
   }) => {
     const original = gitRepo();
     try {
-      corral.fake?.replyText('No changes required.');
+      // The file changes while the run goes on: its result is what has the changes.
+      let write = () => {};
+      const written = new Promise<void>((resolve) => {
+        write = resolve;
+      });
+      corral.fake?.setResponses(
+        Array.from({ length: 4 }, () => async () => {
+          await written;
+          return fauxAssistantMessage('No changes required.');
+        }),
+      );
       await corral.open('/');
       const { sessionId, bindingId } = await page.evaluate(async (path) => {
         const { csrfToken } = await (await fetch('/api/v1/session')).json();
@@ -291,6 +302,7 @@ test.describe('single conversation results', () => {
         join(`${corral.workspace}-worktrees`, bindingId, sessionId, 'README.md'),
         'Review these notes.\n',
       );
+      write();
       await page.goto(`${corral.server.url}/sessions/${sessionId}`);
       const result = page.getByTestId('chat-timeline').getByTestId('run-result');
       const brief = result.getByRole('button', {
@@ -343,7 +355,7 @@ test('the composer can include uncommitted changes and keeps the request on an u
     writeFileSync(join(original, 'new.txt'), 'unstaged\n');
     git('add', '-N', 'new.txt');
     await corral.open('/projects/default');
-    const folder = await openFolderSettings(page);
+    const folder = await openProjectSettings(page);
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
     await expect(folder.getByRole('button', { name: 'Save checks' })).toBeVisible();

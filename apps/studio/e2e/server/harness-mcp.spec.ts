@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { oauthFixture } from '../../../server/test/fixtures/mcp-oauth.ts';
-import { lastRunSucceeded, maximizePanel, requestBox } from '../workbench.ts';
+import {
+  lastRunSucceeded,
+  maximizePanel,
+  openHarnessPart,
+  requestBox,
+  saveHarness,
+} from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 function readDocs(corral: Harness, name: string) {
@@ -49,11 +55,9 @@ test('adds an MCP server from one field, completes local OAuth and pins the sele
         await new Promise((resolve) => setTimeout(resolve, 500));
       await route.fallback();
     });
-    await corral.open('/settings/mcp?projectId=missing');
-    await expect(page.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
-    await page.getByRole('combobox', { name: 'Settings for', exact: true }).click();
-    await page.getByRole('option', { name: 'My project', exact: true }).click();
-    await expect(page).toHaveURL(/settings=mcp&settingsProject=default/);
+    await corral.open('/library/mcp?project=missing');
+    // A project that is gone falls back to one that is there.
+    await expect(page.getByText('No MCP servers yet', { exact: true })).toBeVisible();
     await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       for (const [method, body] of [['PUT', { path: source }]] as const) {
@@ -66,27 +70,29 @@ test('adds an MCP server from one field, completes local OAuth and pins the sele
       }
     }, source);
     await page.reload();
-    // One field adds the server (plan §4, 1-7); its name and sign-in are set by editing it.
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    const adding = page.locator('[role="dialog"]:not([data-settings-dialog])');
+    // One field adds the server; its name and sign-in are set by editing it.
+    await page.getByRole('button', { name: 'Add MCP server', exact: true }).click();
+    const adding = page.locator('[role="dialog"]');
     await adding.getByLabel('Server URL or command', { exact: true }).fill(fixture.url);
     await adding.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(adding).toHaveCount(0);
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const more = page.getByRole('button', { name: 'More actions', exact: true });
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Server name', { exact: true }).fill('Local docs');
     await page.getByRole('combobox', { name: 'MCP authentication', exact: true }).click();
     await page.getByRole('option', { name: 'OAuth', exact: true }).click();
     await page.getByLabel('OAuth scopes', { exact: true }).fill('docs:read');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.locator('[role="dialog"]:not([data-settings-dialog])')).toHaveCount(0);
-    // Adding the server is the consent (plan §4, 1-7): no launch review comes before sign-in.
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    // Adding the server is the consent: no launch review comes before sign-in.
     await expect(page.getByLabel('Enabled for this project', { exact: true })).toBeChecked();
     await page.getByRole('button', { name: 'Sign in to Local docs', exact: true }).click();
     const popup = page.waitForEvent('popup');
     await page.getByRole('link', { name: 'Continue sign-in', exact: true }).click();
     const callback = await popup;
     // The saved add's one state line says the server is ready once its credentials are saved.
-    const details = page.getByRole('region', { name: 'Item details', exact: true });
+    const details = page.getByRole('complementary', { name: 'Local docs', exact: true });
     await expect(details.getByRole('status')).toHaveText('Ready for the next run');
     await expect(
       details.getByRole('button', { name: 'Sign out of Local docs', exact: true }),
@@ -97,17 +103,13 @@ test('adds an MCP server from one field, completes local OAuth and pins the sele
       .click();
     await expect(page.getByText(/Connection checked at/)).toBeVisible();
     expect(fixture.mcpCalls).toBe(0);
-    await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
+    await page.goto(`${corral.server.url}/library/harness?project=default`);
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('MCP writer');
     await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
     await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
-    await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
-    // An added server carries its own receipt, so its details no longer link to the Harness
-    // list; the Harness that pins it is chosen there.
-    await page.getByRole('button', { name: 'MCP writer · r1', exact: true }).click();
-    await page.getByRole('tab', { name: 'MCP servers', exact: true }).click();
+    await saveHarness(page, 1);
+    await openHarnessPart(page, 'MCP servers');
     await page
       .getByRole('combobox', { name: 'Select MCP servers for this Harness', exact: true })
       .click();
@@ -122,8 +124,7 @@ test('adds an MCP server from one field, completes local OAuth and pins the sele
         async () => (await (await fetch('/api/v1/harness/profiles')).json())[0].revision,
       ),
     ).toBe(1);
-    await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
+    await saveHarness(page, 2);
     const toolName = await page.evaluate(async () => {
       const config = await (await fetch('/api/v1/harness/projects/default/tools')).json();
       return `mcp__${config.mcpServers[0].id}__echo`;
@@ -160,7 +161,7 @@ test('adds an MCP server from one field, completes local OAuth and pins the sele
     // Beside the conversation the record does not say the run's state; the conversation does.
     await expect(lastRunSucceeded(page)).toBeVisible();
     expect(fixture.mcpCalls).toBe(1);
-    await page.goto(`${corral.server.url}/settings/mcp?projectId=default`);
+    await page.goto(`${corral.server.url}/library/mcp?project=default`);
     await page.getByRole('button', { name: /^Local docs/ }).click();
     await details.getByRole('button', { name: 'Sign out of Local docs', exact: true }).click();
     await expect(
@@ -171,10 +172,16 @@ test('adds an MCP server from one field, completes local OAuth and pins the sele
     await expect(
       details.getByRole('button', { name: 'Sign in to Local docs', exact: true }),
     ).toBeEnabled();
-    await details.getByRole('button', { name: 'Revoke launch trust', exact: true }).click();
-    await expect(
-      details.getByRole('button', { name: 'Revoke launch trust', exact: true }),
-    ).toHaveCount(0);
+    // The rarer actions wait in the server's menu.
+    const menu = details.getByRole('button', { name: 'More actions', exact: true });
+    const revoke = page.getByRole('menuitem', { name: 'Revoke launch trust', exact: true });
+    await menu.click();
+    await revoke.click();
+    await expect(revoke).toHaveCount(0);
+    await menu.click();
+    await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(revoke).toHaveCount(0);
+    await page.keyboard.press('Escape');
     expect(corral.errors).toEqual([]);
   } finally {
     await fixture.close();
@@ -370,7 +377,7 @@ test('the source folder follows the selected agent policy and disabled MCP serve
     await page.getByRole('button', { name: 'Add to request', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Request tools' }).click();
     const dialog = page.getByRole('dialog', { name: 'Request tools' });
-    await expect(dialog).toContainText('Enable a connection in Settings → MCP servers.');
+    await expect(dialog).toContainText('Enable a connection in Library → MCP servers.');
     await expect(dialog.getByRole('group')).toHaveCount(0);
     expect(fixture.mcpCalls).toBe(0);
   } finally {

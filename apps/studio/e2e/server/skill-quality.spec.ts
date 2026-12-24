@@ -6,7 +6,7 @@ test('evaluate, review, retry a lost adoption response and roll back after reloa
   page,
   corral,
 }) => {
-  await corral.open('/settings/skills');
+  await corral.open('/library/skills');
   const seeded = await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown, method = 'POST') => {
@@ -52,11 +52,7 @@ test('evaluate, review, retry a lost adoption response and roll back after reloa
     return { baseline, candidate };
   });
   await page.reload();
-  const updatedWriter = page
-    .getByRole('table', { name: 'Skills', exact: true })
-    .getByRole('row')
-    .filter({ has: page.getByRole('cell', { name: 'Updated fixture writer', exact: true }) })
-    .getByRole('button', { name: /^Writing\b/ });
+  const updatedWriter = page.getByRole('button', { name: /^Writing .*Updated fixture writer$/ });
   await updatedWriter.click();
   const panel = page.getByTestId('skill-quality');
   await panel.getByText('Evaluate, adopt and roll back', { exact: true }).click();

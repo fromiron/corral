@@ -107,6 +107,8 @@ test.describe('a held run', () => {
     const toggle = panelToggle(page);
     const tier = async () => tiers.indexOf((await bar.getAttribute('data-topbar-tier')) ?? '');
     await expect(bar).toHaveAttribute('data-topbar-tier', 'full');
+    // The conversation takes its name from the request it was given.
+    await expect(name).toContainText('Read the release notes');
     const title = (await name.innerText()).trim();
     // The bar is fitted to its own width: beside the sidebar from 1024, full width below.
     const seen: { bar: number; tier: number }[] = [];

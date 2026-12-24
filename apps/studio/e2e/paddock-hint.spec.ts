@@ -5,7 +5,7 @@ import {
   openChangesView,
   openPane,
   openProject,
-  openSettings,
+  openProjectSettings,
   projectTab,
 } from './workbench.ts';
 
@@ -74,7 +74,7 @@ test('the Changes pane explains the worktree after its title, with and without o
   expect(await icons(page)).toEqual({ paddock: 1 });
 
   // A linked example folder, then a worktree made from the pane.
-  const dialog = await openSettings(page, 'Folders & tools');
+  const dialog = await openProjectSettings(page);
   await dialog.getByRole('button', { name: en.Files.linkExample, exact: true }).click();
   await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
   await page.getByRole('button', { name: /^Make a worktree from / }).click();

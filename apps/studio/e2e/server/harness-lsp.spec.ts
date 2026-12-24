@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { lastRunSucceeded } from '../workbench.ts';
+import { lastRunSucceeded, openHarnessPart, saveHarness } from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -38,7 +38,7 @@ test('registers and selects a language server and runs an SDK query under the co
     writeFileSync(join(source, 'main.ts'), 'const n = 1;\n');
     git('add', '.');
     git('commit', '-qm', 'fixture');
-    await corral.open('/settings/harness?projectId=default');
+    await corral.open('/library/harness?project=default');
     await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown, method: string) => {
@@ -52,7 +52,7 @@ test('registers and selects a language server and runs an SDK query under the co
       };
       await call('/projects/default/workspace', { path: source }, 'PUT');
     }, source);
-    await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
+    await page.goto(`${corral.server.url}/settings/project?projectId=default`);
     await page.getByRole('button', { name: 'Add language server', exact: true }).click();
     await page.getByLabel('Language server ID', { exact: true }).fill('typescript');
     await page.getByLabel('Language server name', { exact: true }).fill('Fixture server');
@@ -76,16 +76,16 @@ test('registers and selects a language server and runs an SDK query under the co
       });
       if (!r.ok) throw new Error(`setup trust: ${r.status}`);
     });
-    await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
+    await page.goto(`${corral.server.url}/library/harness?project=default`);
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('LSP writer');
+    await openHarnessPart(page, 'Language servers');
     await page
       .getByRole('combobox', { name: 'Select language servers for this Harness', exact: true })
       .click();
     await page.getByRole('option', { name: 'Choose below', exact: true }).click();
     await page.getByLabel('Use language server Fixture server', { exact: true }).check();
-    await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+    await saveHarness(page, 1);
     await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
     await expect(page.getByTestId('harness-preview')).toContainText('typescript');
     corral.fake!.setResponses([
@@ -134,7 +134,7 @@ test('registers and selects a language server and runs an SDK query under the co
     // The content review covers the language server's registered launch, so the query asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.
     await expect(lastRunSucceeded(page)).toBeVisible();
-    await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
+    await page.goto(`${corral.server.url}/settings/project?projectId=default`);
     await page.getByRole('button', { name: 'Fixture server typescript', exact: true }).click();
     await expect(page.getByText(/^SHA-256 [0-9a-f]{64}$/)).toBeVisible({ timeout: 10_000 });
     expect(corral.errors).toEqual([]);

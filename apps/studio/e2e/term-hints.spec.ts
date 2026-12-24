@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import en from '../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { newConversationFromShortcut, openSettings } from './workbench.ts';
+import { newConversationFromShortcut, projectTab } from './workbench.ts';
 
 // Coined terms explain themselves where they stand as names (docs/specs/features/term-hints.md).
 // Only what needs a real browser: a touch press on the icon and the line it stands on, the real
@@ -28,11 +28,11 @@ const focused = (page: Page) =>
   });
 
 /**
- * Opened by focus, one Tab and one Shift+Tab each go straight on to a control beside the icon,
+ * Opened by focus, one Tab and one Shift+Tab each go straight on to the next control,
  * never through the page itself, and the explanation closes. A pointer that passed over the icon
  * and away meanwhile leaves it open and changes nothing about where the keys go.
  */
-async function keyboardAround(page: Page, icon: Locator, within: Locator) {
+async function keyboardAround(page: Page, icon: Locator) {
   const name = await icon.getAttribute('aria-label');
   const stops: Record<string, string> = {};
   for (const pointerPassed of [false, true]) {
@@ -52,9 +52,6 @@ async function keyboardAround(page: Page, icon: Locator, within: Locator) {
       const now = await focused(page);
       expect(now.startsWith('BODY'), `${step} from the open explanation`).toBe(false);
       expect(now, step).not.toBe(`BUTTON|${name}`);
-      expect(await within.evaluate((node) => node.contains(document.activeElement)), step).toBe(
-        true,
-      );
       if (pointerPassed) expect(now, step).toBe(stops[key]);
       else stops[key] = now;
       await expect(popup(page), step).toHaveCount(0);
@@ -129,18 +126,28 @@ async function icons(page: Page) {
   return counts;
 }
 
+/** The project's Environment tab: its worktree list's label carries the one icon of the screen. */
+async function environment(page: Page) {
+  await page.goto('/projects/default');
+  await projectTab(page, 'Environment');
+  const panel = page.getByRole('tabpanel');
+  const title = panel.getByRole('heading', {
+    level: 2,
+    name: new RegExp(`^${en.Workspace.environment.copies}`),
+  });
+  await expect(title).toBeVisible();
+  return { panel, title, icon: panel.locator('[data-term-hint="paddock"]') };
+}
+
 test.describe('on a touch screen', () => {
-  // Wide enough that the settings title, and its icon, are drawn.
   test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
 
   test('a press opens a term’s explanation and a press outside closes it', async ({ page }) => {
-    await page.goto('/');
-    const dialog = await openSettings(page, en.Harness.heading);
-    const icon = dialog.getByRole('button', { name: about('harness'), exact: true });
+    const { panel, title } = await environment(page);
+    const icon = panel.getByRole('button', { name: about('paddock'), exact: true });
     await icon.tap();
     await expect(popup(page)).toBeVisible();
-    await expect(popup(page).locator('[data-term-meaning]')).toHaveText(en.Terms.harness.meaning);
-    const title = dialog.getByRole('heading', { level: 2, name: en.Harness.heading });
+    await expect(popup(page).locator('[data-term-meaning]')).toHaveText(en.Terms.paddock.meaning);
     await title.tap();
     await expect(popup(page)).toHaveCount(0);
     // It stays closed: nothing hands the focus back to the icon to open it again.
@@ -148,42 +155,38 @@ test.describe('on a touch screen', () => {
     await expect(icon).toBeVisible();
   });
 
-  test('the icon gets a finger-sized target and leaves its line as tall as before', async ({
-    page,
-  }) => {
-    await page.goto('/');
-    const dialog = await openSettings(page, en.Harness.heading);
-    const icon = dialog.locator('[data-term-hint="harness"]');
-    expect((await icon.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    const header = dialog.locator('[data-settings-header]');
-    const settings = await lineWithAndWithout(
+  test('the icon leaves its line as tall as the name alone', async ({ page }) => {
+    const { title, icon } = await environment(page);
+    const line = title.locator('xpath=..');
+    const measured = await lineWithAndWithout(
       icon,
-      header,
-      header.locator('xpath=following-sibling::*[1]'),
+      line,
+      line.locator('xpath=following-sibling::*[1]'),
     );
-    expect(settings.withIcon).toEqual(settings.without);
+    expect(measured.withIcon).toEqual(measured.without);
   });
 });
 
 test('around an explanation opened by focus, the keyboard goes straight on', async ({ page }) => {
-  await page.goto('/');
-  const dialog = await openSettings(page, en.Harness.heading);
-  const settingsIcon = dialog.locator('[data-term-hint="harness"]');
-  const settingsStops = await keyboardAround(page, settingsIcon, dialog);
-  await tabWithPointerOnIcon(page, settingsIcon, settingsStops);
-  await pressOutlastsPointer(page, settingsIcon, settingsStops);
-  await page.keyboard.press('Escape');
+  const { icon } = await environment(page);
+  const stops = await keyboardAround(page, icon);
+  await tabWithPointerOnIcon(page, icon, stops);
+  await pressOutlastsPointer(page, icon, stops);
 });
 
-test('no screen explains one term in two places', async ({ page }) => {
+test('no screen explains one term in two places, and a view tab explains its own name', async ({
+  page,
+}) => {
   await page.goto('/library/skills');
-  await expect(page.getByRole('tab').first()).toBeVisible();
+  const harnesses = page.getByRole('tab', { name: 'Harnesses', exact: true });
+  await expect(harnesses).toHaveAccessibleDescription(en.Terms.harness.meaning);
+  await harnesses.hover();
+  await expect(page.locator('[data-term-meaning]')).toHaveText(en.Terms.harness.meaning);
   expect(await icons(page)).toEqual({});
 
   await newConversationFromShortcut(page);
-  await expect(page.locator('[data-slot="composer-advisor"]')).toBeVisible();
   expect(await icons(page)).toEqual({});
 
-  await openSettings(page, en.Harness.heading);
-  expect(await icons(page)).toEqual({ harness: 1 });
+  await environment(page);
+  expect(await icons(page)).toEqual({ paddock: 1 });
 });

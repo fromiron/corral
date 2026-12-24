@@ -36,7 +36,7 @@ test('settles a conversation with an attached paste and opens an editable invest
     await page.request.get(`${corral.server.url}/api/v1/sessions/${sessionId}`)
   ).json();
   expect(saved).toMatchObject({ archivedAt: null, triage: { settled: true, reason: 'manual' } });
-  const diagnostics = await openSettings(page, 'Diagnostics');
+  const diagnostics = await openSettings(page, 'About');
   await diagnostics.getByRole('button', { name: 'Start investigation draft' }).click();
   await expect(requestBox(page)).toHaveValue(/^Corral diagnostics\n/);
   expect(page.url()).not.toBe(sessionUrl);

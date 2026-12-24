@@ -13,16 +13,16 @@ test.describe('settings guidance', () => {
     await expect(menu.locator('[aria-current="page"]')).toHaveAccessibleName('Models');
     await expect(menu.locator('[data-active="true"]')).toHaveCount(1);
     await expect(menu.getByRole('link', { name: 'Models', exact: true })).toBeFocused();
-    await page.screenshot({ path: '/tmp/corral-guidance-settings.png' });
-    await menu.getByRole('link', { name: 'Folders & tools', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Settings for', exact: true })).toContainText(
-      'My project',
-    );
+    await page.screenshot({ path: test.info().outputPath('settings.png') });
+    await menu.getByRole('link', { name: 'My project', exact: true }).click();
+    await expect(page).toHaveURL(/settings=project&settingsProject=default/);
+    // Below 1,024 px the list becomes one choice at the top, which says the page it is on.
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(
-      page.getByRole('combobox', { name: 'Settings for', exact: true }),
-    ).toBeInViewport();
-    await page.screenshot({ path: '/tmp/corral-guidance-settings-narrow.png' });
+    await expect(menu).toHaveCount(0);
+    const pages = page.getByRole('combobox', { name: 'Settings', exact: true });
+    await expect(pages).toBeInViewport();
+    await expect(pages).toContainText('My project');
+    await page.screenshot({ path: test.info().outputPath('settings-narrow.png') });
     expect(corral.errors).toEqual([]);
   });
 });
@@ -77,13 +77,13 @@ test('file setup remains reachable after a request without a working copy', asyn
   await requestBox(page).fill('Add a comment to example.js.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByTestId('chat-timeline')).toContainText('Add a comment to example.js.');
-  // One icon button in the composer row says it, by its name and tooltip, and nothing above the
-  // conversation repeats it.
+  // One button in the composer row shows the next step and says why in its name and tooltip;
+  // nothing above the conversation repeats it.
   const setup = page.getByRole('button', {
     name: 'The agent cannot read or change files. Set up a worktree.',
     exact: true,
   });
-  await expect(setup).toHaveText('');
+  await expect(setup).toHaveText('Set up a worktree');
   await setup.hover();
   await expect(page.getByRole('tooltip')).toHaveText(
     'The agent cannot read or change files. Set up a worktree.',
@@ -94,7 +94,9 @@ test('file setup remains reachable after a request without a working copy', asyn
   await page.reload();
   await expect(setup).toBeVisible();
   await setup.click();
-  await expect(page.getByRole('link', { name: 'Open Folders & tools', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Open project settings', exact: true }),
+  ).toBeVisible();
 });
 
 test.describe('no connected models', () => {
@@ -206,10 +208,10 @@ test.describe('no connected models', () => {
     await expect(page.getByTestId('models-not-ready')).toBeVisible();
     await expect(word).toHaveText('모델 없음');
     await expect(word).toHaveAccessibleName('모델 없음: 모델 설정 열기');
-    await corral.open('/projects/default?settings=project-defaults');
+    await corral.open('/projects/default?settings=project&settingsProject=default');
     await expect(
-      page.getByRole('combobox', { name: '프로젝트 기본값', exact: true }),
-    ).toContainText('없음');
-    await page.screenshot({ path: '/tmp/corral-followup-select-ko.png' });
+      page.getByRole('combobox', { name: '새 대화에서 쓸 하네스', exact: true }),
+    ).toContainText('개인 기본값');
+    await page.screenshot({ path: test.info().outputPath('select-ko.png') });
   });
 });

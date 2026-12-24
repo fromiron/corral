@@ -156,14 +156,21 @@ for (const variant of VARIANTS)
     await waitForStill(page);
     await page.keyboard.type('Look at session.ts instead');
     await waitForStill(page);
-    await measure(page, SCENE, 'interrupt', async () => {
-      await page.keyboard.press('Enter');
-      await third.reached;
-      await expect.poll(() => directive('Look at session.ts instead')?.status).toBe('delivered');
-      await expect(status('Look at session.ts instead')).toHaveText(
-        starts(msg('Sessions.meta.interrupted')),
-      );
-    });
+    // The words have ended: the run's next step takes its line under them.
+    await measure(
+      page,
+      SCENE,
+      'interrupt',
+      async () => {
+        await page.keyboard.press('Enter');
+        await third.reached;
+        await expect.poll(() => directive('Look at session.ts instead')?.status).toBe('delivered');
+        await expect(status('Look at session.ts instead')).toHaveText(
+          starts(msg('Sessions.meta.interrupted')),
+        );
+      },
+      { bodyGrows: true },
+    );
     expect(requests[2]).toContain('Look at session.ts instead');
     expect(
       Object.values(projection(0)?.modelCalls ?? {}).some((call) => call.interrupted === true),
