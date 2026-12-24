@@ -71,6 +71,7 @@ import type {
   MeetingTeam,
   MeetingView,
   MeetingWithdrawDecisionRequest,
+  ModelChoice,
   NeedsYouItem,
   OpenPullRequest,
   PetDrawingRequest,
@@ -1997,6 +1998,18 @@ export class ModelsApi {
     return this.http.json('/local-ai/device', {
       method: 'PUT',
       body: JSON.stringify({ device }),
+    });
+  }
+  newConversationModel(): Promise<{ choice: ModelChoice | null; revision: string }> {
+    return this.http.json('/settings/new-conversation-model');
+  }
+  setNewConversationModel(
+    choice: ModelChoice | null,
+    expectedRevision: string,
+  ): Promise<{ choice: ModelChoice | null; revision: string }> {
+    return this.http.json('/settings/new-conversation-model', {
+      method: 'PUT',
+      body: JSON.stringify({ choice, expectedRevision }),
     });
   }
   profiles(): Promise<ModelProfileView[]> {
