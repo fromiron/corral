@@ -274,6 +274,7 @@ export function ChatView({
   const followedTop = useRef(Number.POSITIVE_INFINITY);
   /** The position the last scroll or pointer event saw, to tell moving down from moving up. */
   const seenTop = useRef(0);
+  const leftHeight = useRef<number | null>(null);
   const restoreTop = useRef<number | null>(null);
   const restoreAnchor = useRef<{ id: string; offset: number; part?: string | undefined } | null>(
     null,
@@ -757,6 +758,10 @@ export function ChatView({
     follow.current = false;
   };
   const stopRestoring = () => {
+    if (follow.current && timeline.current) {
+      seenTop.current = timeline.current.scrollTop;
+      leftHeight.current = timeline.current.scrollHeight;
+    }
     landPending.current = false;
     restoreTop.current = null;
     restoreAnchor.current = null;
@@ -785,8 +790,11 @@ export function ChatView({
         return;
       }
       stopRestoring();
-      seenTop.current = box.scrollTop;
     } else {
+      const lateFollowEvent =
+        box.scrollTop === seenTop.current && box.scrollHeight === leftHeight.current;
+      if (lateFollowEvent) return;
+      leftHeight.current = null;
       // Moving down to within 48px of the end follows again; staying put only follows at
       // the end itself (the content shrank).
       follow.current = gap < 1 || (box.scrollTop > seenTop.current && gap < 48);
