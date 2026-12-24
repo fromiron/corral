@@ -713,6 +713,25 @@ it('refuses GitHub token prompts for gh and unsupported uses of the login before
   expect(s.grants(run)).toHaveLength(0);
 });
 
+it('identifies the original project folder on a secret request before launch', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const run = await s.start();
+  const { card, result } = await s.begin(run, {
+    command: line,
+    requiredSecretEnvVars: ['TEST_SLOT'],
+    reason: 'Fixture',
+  });
+  const request = card!.secretRequest!;
+  await s.json('/runs/' + run + '/secret-responses', 'POST', {
+    commandId: 'decline_direct',
+    requestId: request.requestId,
+    expectedRevision: request.revision,
+    decision: 'decline',
+  });
+  expect(await result).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+  expect(request.workspaceKind).toBe('project_folder');
+});
+
 it('M2 keeps a secret request one-use even with a conversation grant for its command', async () => {
   const s = await fixture();
   const source = await s.start();
@@ -725,6 +744,7 @@ it('M2 keeps a secret request one-use even with a conversation grant for its com
     reason: 'Fixture',
   });
   expect(card?.tool).toMatchObject({ purpose: 'secret', allowScopes: ['once'] });
+  expect(card?.secretRequest?.workspaceKind).toBe('worktree');
   expect((await s.resolve(next, card!, 'conversation')).error.code).toBe('CAPABILITY_DENIED');
   const request = card!.secretRequest!;
   await s.json('/runs/' + next + '/secret-responses', 'POST', {

@@ -11907,6 +11907,7 @@ export class Coordinator {
             plan.shellId === 'direct' ||
             !plan.command ||
             !plan.workspaceRef ||
+            !plan.workspaceKind ||
             plan.copyGeneration === undefined ||
             canonicalJson(plan.requiredSecretEnvVars ?? []) !== canonicalJson(secretSlots)
           )
@@ -11927,6 +11928,7 @@ export class Coordinator {
               effectId: tool.effectId,
               operationId: plan.operationId,
               workspaceRef: plan.workspaceRef,
+              workspaceKind: plan.workspaceKind,
               copyGeneration: plan.copyGeneration,
               planFingerprint: plan.fingerprint,
               commandPreview: plan.command,
