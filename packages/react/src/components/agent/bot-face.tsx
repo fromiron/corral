@@ -1,11 +1,23 @@
 import { type DrawnFace, type MeetingBotFace, type PetFace, petSheetPath } from '@corral/contracts';
 import { type PetPose, PetSprite } from './pet-sprite.tsx';
 
-const FACES: Record<DrawnFace, { background: string; head: string; figure: string }> = {
+interface Motion {
+  sheet: string;
+  head: { left: number; top: number; side: number };
+}
+
+const FACES: Record<
+  DrawnFace,
+  { background: string; head: string; figure: string; motion?: Motion }
+> = {
   horse: {
     background: '#cfe0f7',
     head: new URL('./faces/horse.webp', import.meta.url).href,
     figure: new URL('./figures/horse.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/horse.webp', import.meta.url).href,
+      head: { left: 40.9, top: 22.7, side: 110.2 },
+    },
   },
   rabbit: {
     background: '#f6cfa3',
@@ -61,6 +73,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; figure: strin
 
 const PET_FILL = 0.9;
 const HEAD_FILL = 0.88;
+const CELL_WIDTH = 192;
 const TINTS = Object.values(FACES).map(({ background }) => background);
 const tintOf = (face: PetFace) => TINTS[Number.parseInt(face.slice(4, 6), 16) % TINTS.length];
 
@@ -74,11 +87,12 @@ interface BotFaceProps {
 
 export function BotFace({ face, size, pose }: BotFaceProps) {
   const pet = isPetFace(face);
+  const motion = !pet && pose ? FACES[face].motion : undefined;
   return (
     <span
       aria-hidden
       data-bot-face={pet ? 'pet' : face}
-      className={`grid shrink-0 justify-items-center overflow-hidden rounded-full ${pet ? 'items-center' : 'items-end'}`}
+      className={`relative grid shrink-0 justify-items-center overflow-hidden rounded-full ${pet ? 'items-center' : 'items-end'}`}
       style={{
         width: size,
         height: size,
@@ -87,6 +101,8 @@ export function BotFace({ face, size, pose }: BotFaceProps) {
     >
       {pet ? (
         <PetSprite src={petSheetPath(face)} size={size * PET_FILL} pose={pose} />
+      ) : motion ? (
+        <MovingHead motion={motion} size={size} pose={pose} />
       ) : (
         <img
           src={FACES[face].head}
@@ -101,16 +117,40 @@ export function BotFace({ face, size, pose }: BotFaceProps) {
   );
 }
 
+function MovingHead({
+  motion: { sheet, head },
+  size,
+  pose,
+}: {
+  motion: Motion;
+  size: number;
+  pose: PetPose | undefined;
+}) {
+  const scale = (size * HEAD_FILL) / head.side;
+  return (
+    <span
+      className="absolute"
+      style={{
+        left: (size * (1 - HEAD_FILL)) / 2 - head.left * scale,
+        top: size * (1 - HEAD_FILL) - head.top * scale,
+      }}
+    >
+      <PetSprite src={sheet} size={CELL_WIDTH * scale} pose={pose} />
+    </span>
+  );
+}
+
 export function BotFigure({ face, size, pose = 'idle' }: BotFaceProps) {
+  const sheet = isPetFace(face) ? petSheetPath(face) : FACES[face].motion?.sheet;
   return (
     <span
       aria-hidden
       className="pet-greets grid shrink-0 place-items-center"
       style={{ width: size, height: size }}
     >
-      {isPetFace(face) ? (
-        <PetSprite src={petSheetPath(face)} size={size} pose={pose} />
-      ) : (
+      {sheet ? (
+        <PetSprite src={sheet} size={size} pose={pose} />
+      ) : isPetFace(face) ? null : (
         <img
           src={FACES[face].figure}
           alt=""
