@@ -686,7 +686,10 @@ it('auto-settles an approved conversation while its failed check stays in the re
     clock.advance(1000);
     db.prepare(`INSERT INTO review_decisions
       (id,session_id,from_tree,to_tree,decision,note,created_at)
-      VALUES ('approval',?,'from','to','approved','',?)`).run(copy.sessionId, clock.nowIso());
+      SELECT 'approval',session_id,base_tree,base_tree,'approved','',? FROM session_worktrees WHERE session_id=?`).run(
+      clock.nowIso(),
+      copy.sessionId,
+    );
     expect(await s.workspaces.inbox('default')).toEqual([]);
     expect((await s.repository.getSession(copy.sessionId))?.triage).toMatchObject({
       settled: true,

@@ -581,7 +581,7 @@ it('counts current guide files separately from a finished no-change run', async 
   expect((await (await s.bundle(first)).json()).sessionReview).toBeNull();
 });
 
-it('keeps finished review evidence in the result while the approved conversation settles with no items', async () => {
+it('keeps a partial apply active and its finished review evidence out of the Inbox', async () => {
   const s = await setup();
   const previous = await s.finishRun();
   const runId = await s.finishRun({ 'review.txt': 'changed' });
@@ -629,9 +629,7 @@ it('keeps finished review evidence in the result while the approved conversation
       stamp,
     );
   expect.soft((await s.ws.inbox('default')).map((i) => i.kind).sort()).toEqual([]);
-  expect
-    .soft((await s.repo.getSession(id))?.triage)
-    .toMatchObject({ settled: true, reason: 'proof_approved' });
+  expect.soft((await s.repo.getSession(id))?.triage).toBeUndefined();
   const result = await (await s.bundle(runId)).json();
   expect.soft(result).toMatchObject({
     changes: { files: [{ path: 'review.txt' }] },
@@ -712,8 +710,8 @@ it('feeds both badges the union of project rows, including uncertain outcomes af
   }
   s.db
     .prepare(`INSERT INTO review_decisions
-    (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'before','after','approved','',?)`)
-    .run(id, at);
+    (id,session_id,from_tree,to_tree,decision,note,created_at) SELECT 'approval',session_id,base_tree,base_tree,'approved','',? FROM session_worktrees WHERE session_id=?`)
+    .run(at, id);
   expect((await s.repo.getSession(id))?.triage).toBeUndefined();
   const original = await s.ws.inbox('default');
   const other = await s.ws.inbox(project.project.projectId);
@@ -1020,6 +1018,24 @@ it('retains consent and a failed result when the approved original write fails',
   expect(existsSync(join(s.original, 'result.txt'))).toBe(false);
 });
 
+it('does not settle newer changes when approving a prior empty Run', async () => {
+  const s = await setup();
+  const runId = await s.finishRun();
+  const { from, to } = await s.ws.changes(s.sessionId, { kind: 'run', runId });
+  expect(from).toBe(to);
+  await s.finishRun({ 'unapplied.txt': 'new' });
+  const approval = await s.post(`${s.base}/decisions`, {
+    runId,
+    from,
+    to,
+    expectedCopyGeneration: (await s.ws.worktree(s.sessionId))?.copyGeneration,
+    decision: 'approved',
+    note: '',
+  });
+  expect(approval.status).toBe(201);
+  expect((await s.repo.getSession(s.sessionId))?.triage).toBeUndefined();
+});
+
 it('preserves approve-only and refuses to widen a Run decision into a legacy whole-copy apply', async () => {
   const s = await setup();
   writeFileSync(join(s.copy, 'unrelated.txt'), 'earlier');
@@ -1035,6 +1051,7 @@ it('preserves approve-only and refuses to widen a Run decision into a legacy who
   });
   expect(approval.status).toBe(201);
   const { decisionId } = await approval.json();
+  expect((await s.repo.getSession(s.sessionId))?.triage).toBeUndefined();
   expect(s.count('integrations')).toBe(0);
   const legacy = await s.apply({ decisionId });
   expect(legacy.status).toBe(409);
@@ -1043,6 +1060,11 @@ it('preserves approve-only and refuses to widen a Run decision into a legacy who
   });
   expect(existsSync(join(s.original, 'unrelated.txt'))).toBe(false);
   expect(existsSync(join(s.original, 'result.txt'))).toBe(false);
+  expect((await s.apply(command)).status).toBe(201);
+  expect((await s.repo.getSession(s.sessionId))?.triage).toMatchObject({
+    settled: true,
+    reason: 'proof_approved',
+  });
 });
 
 it('refuses an apply racing an admitted Run without creating a decision', async () => {
