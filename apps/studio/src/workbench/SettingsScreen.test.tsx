@@ -117,6 +117,29 @@ it('leaves on Escape, but not on the Escape that clears its search or closes a p
   }
 });
 
+it('closes open search results first, wherever the focus is', async () => {
+  const { shell } = await openOverWork();
+  try {
+    const search = screen()?.querySelector<HTMLInputElement>('input[type="search"]');
+    assert(search);
+    for (const from of [screen(), document.body]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          search,
+          'density',
+        );
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => (document.activeElement as HTMLElement).blur());
+      await pressEscape(from);
+      expect(search.value).toBe('');
+      expect(screen()).not.toBeNull();
+    }
+  } finally {
+    await shell.unmount();
+  }
+});
+
 it('leaves on Escape after focus fell to the page, as from a button that turned off', async () => {
   const { shell } = await openOverWork();
   try {

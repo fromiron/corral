@@ -1,6 +1,6 @@
 import { Button, SidebarSearchField } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { type KeyboardEvent, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { desktop } from '../desktop.tsx';
 import { useLocale } from '../locale.tsx';
@@ -11,7 +11,15 @@ import { useSettingsSectionLabel } from './SettingsNavigation.tsx';
 import { findSettings } from './settingsIndex.ts';
 import { focusSettingsRow } from './settingsRowTarget.ts';
 
-export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
+export function SettingsFind({
+  query,
+  setQuery,
+  reopenGeneral,
+}: {
+  query: string;
+  setQuery: (query: string) => void;
+  reopenGeneral: () => void;
+}) {
   const confirmLeave = useConfirmSettingsLeave();
   const t = useTranslations('SettingsDialog');
   const { locale } = useLocale();
@@ -19,7 +27,6 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
   const navigate = useNavigate();
   const services = useServices();
   const label = useSettingsSectionLabel();
-  const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const results = findSettings(query, {

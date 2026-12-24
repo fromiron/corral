@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import {
   type HostProcessReservation,
+  linuxBootId,
   restoreHostProcessGroupReservation,
 } from '@corral/adapter-pi/processes';
 import type { RegisteredExecutionRecord } from '@corral/contracts';
@@ -16,9 +17,10 @@ import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { confirmOwnedProcessCleanup } from '../processes/owned-process.ts';
 import {
-  capturePtySession,
   cleanupPtySession,
+  observePtyLaunch,
   type PtySessionIdentity,
+  waitForPtySession,
 } from '../processes/pty-session.ts';
 import type { CommandRuntime, OwnedCommandReport, UserTaskOwner } from '../processes/runtime.ts';
 import { resolveShellCommand } from '../processes/shells.ts';
@@ -450,14 +452,21 @@ export class PaddockSetups {
           }
         : {}),
     };
+    this.operations.updateRunning(operationId, running);
     try {
-      if (this.options.identity) running.processIdentity = this.options.identity(pid, operationId);
-      else if (process.platform === 'linux')
-        running.processIdentity = capturePtySession(pid, operationId);
+      const processIdentity = this.options.identity
+        ? this.options.identity(pid, operationId)
+        : process.platform === 'linux'
+          ? await waitForPtySession(observePtyLaunch(pid, operationId, linuxBootId() ?? ''))
+          : undefined;
+      if (processIdentity)
+        this.operations.updateRunning(operationId, {
+          ...this.stored(operationId),
+          processIdentity,
+        });
     } catch {
       // Without an identity a later host process cannot prove the end; it settles the setup.
     }
-    this.operations.updateRunning(operationId, running);
   }
 
   private stored(operationId: string): Stored {

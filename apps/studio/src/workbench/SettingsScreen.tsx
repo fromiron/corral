@@ -77,6 +77,7 @@ function holdScreen(screen: HTMLElement | null) {
   }
   const leaveWithoutFocus = (event: globalThis.KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.target !== document.body) return;
+    if (event.isComposing || event.keyCode === 229 || document.querySelector(LAYER)) return;
     screen.focus({ preventScroll: true });
     screen.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
@@ -109,15 +110,23 @@ export function SettingsScreen({
   const label = useSettingsSectionLabel();
   const shape = useShape();
   const [generalVisit, setGeneralVisit] = useState(0);
+  const [query, setQuery] = useState('');
   const leave = () => navigation.close?.();
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.target instanceof Element && event.target.closest(LAYER)) return;
     event.preventDefault();
-    leave();
+    if (query) setQuery('');
+    else leave();
   };
-  const find = <SettingsFind reopenGeneral={() => setGeneralVisit((visit) => visit + 1)} />;
+  const find = (
+    <SettingsFind
+      query={query}
+      setQuery={setQuery}
+      reopenGeneral={() => setGeneralVisit((visit) => visit + 1)}
+    />
+  );
   const project = navigation.projects.find((item) => item.projectId === navigation.projectId);
   const here = section !== 'project' ? section : project ? `project:${project.projectId}` : '';
   return (

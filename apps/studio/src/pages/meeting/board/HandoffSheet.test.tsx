@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readDraft, writeDraft } from '../../../workbench/sessionDraft.ts';
 import { meetingLanes } from './boardModel.ts';
+import { handoffBases } from './handoffDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -467,6 +468,27 @@ it('shows a criterion settled elsewhere, and takes one away that was undone ther
   await sheet.write('criteria', 'My criterion\nSurvives a restart\nAnother');
   await sheet.show(meeting());
   expect(sheet.field('criteria').value).toBe('My criterion\nAnother');
+});
+
+it('a criterion undone after a handoff does not come back in the next, and words written there stay', async () => {
+  const ruled = meeting({ board: { ...board, ...criterion } });
+  const sheet = await mount(ruled);
+  await sheet.write('criteria', 'My criterion\nSurvives a restart');
+  await sheet.press('start');
+  const adopted = sheet.adopt.mock.calls[0]![1];
+  const decisions = [
+    {
+      ...adopted,
+      versionId: 'v7',
+      supersedesVersionId: null,
+      createdAt: '2026-12-23T01:00:00.000Z',
+      withdrawn: null,
+    },
+  ];
+  const [base] = handoffBases(meeting({ decisions }), 'Title');
+  expect(base.criteria).toEqual(['My criterion']);
+  const [kept] = handoffBases({ ...ruled, decisions }, 'Title');
+  expect(kept.criteria).toEqual(['My criterion', 'Survives a restart']);
 });
 
 it('shows the handoff that is still being checked, not the defaults', async () => {

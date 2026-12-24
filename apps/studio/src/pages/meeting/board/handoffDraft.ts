@@ -78,6 +78,12 @@ const withRuled = (view: MeetingView, lines: readonly string[]) => [
 
 export function handoffBases(view: MeetingView, title: string): [HandoffBase, ...HandoffBase[]] {
   const active = activeDecision(view);
+  const linked = new Set(
+    (active?.itemMetadata ?? [])
+      .filter((item) => item.boardCardId)
+      .map((item) => `${item.field}:${item.index}`),
+  );
+  const ruled = ruledCriteria(view);
   const drafts = (view.minutes ?? []).toReversed().flatMap((minutes) =>
     (minutes.document?.candidates ?? []).map(({ candidateId, content }) => ({
       createdAt: minutes.createdAt,
@@ -96,16 +102,13 @@ export function handoffBases(view: MeetingView, title: string): [HandoffBase, ..
         {
           key: active.versionId,
           goal: active.content.goal,
-          criteria: withRuled(view, active.content.acceptanceCriteria),
-          rest: restOf(
+          criteria: withRuled(
             view,
-            active.content,
-            new Set(
-              (active.itemMetadata ?? [])
-                .filter((item) => item.boardCardId)
-                .map((item) => `${item.field}:${item.index}`),
+            active.content.acceptanceCriteria.filter(
+              (line, index) => !linked.has(`acceptanceCriteria:${index}`) || ruled.includes(line),
             ),
           ),
+          rest: restOf(view, active.content, linked),
           ...(active.minutesId && active.candidateId
             ? { minutesId: active.minutesId, candidateId: active.candidateId }
             : {}),

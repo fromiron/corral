@@ -52,6 +52,7 @@ async function fixture() {
           { name: 'ask_user', args: { key: 'k', questions: [] } },
           { name: 'spawn_subagents', args: { items: [] } },
           { name: 'recall', args: { query: 'anything' } },
+          { name: 'report_claims', args: { claims: [] } },
         ] as const;
         const results = [];
         for (const call of calls) results.push(await host.invokeTool(call as never));
@@ -224,6 +225,21 @@ it('hides the assistant’s project and refuses every change to it by ID', async
   ).toBe(403);
 });
 
+it('starts no other conversation from the assistant’s', async () => {
+  const s = await fixture();
+  const talk = await s.session('assistant', '상황');
+  const run = await s.ask(talk, 'answer');
+  await s.until(run, 'succeeded');
+  const { runId } = run.body as { runId: string };
+  expect(
+    await s.call(`/sessions/${talk}/branch-drafts`, 'POST', {
+      commandId: 'cmd_branch',
+      anchor: { kind: 'request', runId },
+    }),
+  ).toMatchObject({ status: 403, body: { error: { code: 'CAPABILITY_DENIED' } } });
+  expect((await s.call('/sessions?projectId=assistant')).body).toHaveLength(1);
+});
+
 it('gives the assistant the state of work and nothing else', async () => {
   const s = await fixture();
   await s.call('/assistant', 'PUT', {
@@ -240,7 +256,16 @@ it('gives the assistant the state of work and nothing else', async () => {
   const [{ prompt, results }] = s.tried as [{ prompt: string; results: { ok: boolean }[] }];
   expect(prompt).toContain('코리');
   expect(prompt).toContain('반말로 짧게.');
-  expect(results.map(({ ok }) => ok)).toEqual([true, true, false, false, false, false, false]);
+  expect(results.map(({ ok }) => ok)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
   expect(results[0]).toMatchObject({
     result: {
       trust: 'untrusted_reference',
@@ -403,7 +428,7 @@ it('opens one meeting with the bot a card made and asks its first question once,
     meeting: {
       projectId: 'default',
       title: '복구 방식',
-      question: '먼저 물어볼까?',
+      question: '먼저 @scope/package를 올릴까?',
       participants: [{ botId }, { name: '단비', role: '개발', instructions: '구현을 따지세요.' }],
     },
   });
@@ -438,7 +463,7 @@ it('opens one meeting with the bot a card made and asks its first question once,
     rounds: { message: string | null; answers: { participantId: string }[] }[];
   };
   const asked = rounds.filter((round) => round.message);
-  expect(asked.map((round) => round.message)).toEqual(['먼저 물어볼까?']);
+  expect(asked.map((round) => round.message)).toEqual(['먼저 @scope/package를 올릴까?']);
   expect(asked[0]?.answers).toHaveLength(2);
   expect((await card.view()).target).toMatchObject({ kind: 'conversation', sessionId });
 });
@@ -475,6 +500,10 @@ it('starts proposed work once and follows it to its end', async () => {
       }),
     { timeout: 10_000 },
   );
+  const own = (await quick.view()).target;
+  if (own?.kind !== 'conversation') throw new Error('no conversation');
+  await s.until(await s.ask(own.sessionId, 'another request'), 'succeeded');
+  expect((await quick.view()).target).toEqual(own);
   s.clock.advance(8 * 86_400_000);
   expect((await quick.view()).target).toMatchObject({ status: 'succeeded' });
   const { target } = await quick.view();
@@ -487,4 +516,24 @@ it('starts proposed work once and follows it to its end', async () => {
   expect(archived.status).toBe(200);
   expect((await quick.view()).target).toEqual(target);
   expect(JSON.stringify(await status())).not.toContain(target.sessionId);
+});
+
+it('says a proposed work that could not start needs a look, not that it is starting', async () => {
+  const s = await fixture();
+  const card = await s.propose({
+    work: { projectId: 'default', title: '없는 모델', request: 'answer' },
+  });
+  await card.accept((proposal) =>
+    proposal.kind === 'work'
+      ? {
+          ...proposal,
+          choice: { modelProfile: 'model-a', externalAgent: { agentId: 'agent-gone' } },
+        }
+      : proposal,
+  );
+  await vi.waitFor(
+    async () =>
+      expect((await card.view()).target).toMatchObject({ status: 'attention', runId: null }),
+    { timeout: 10_000 },
+  );
 });

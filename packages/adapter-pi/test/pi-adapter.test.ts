@@ -584,7 +584,7 @@ describe('worker lifecycle and protocol checks', () => {
   });
 
   it.each(['recall', 'ci_logs', 'workspace_status'] as const)(
-    'offers %s only to an opted-in session agent',
+    'offers %s only to an opted-in session agent; the assistant’s may be external',
     async (tool) => {
       for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
         const { adapter, worker, received } = scriptedWorker();
@@ -601,7 +601,7 @@ describe('worker lifecycle and protocol checks', () => {
             StartFrame.parse(received.find((message) => message.type === 'start')).tools.includes(
               tool,
             ),
-          ).toBe(option === 'enabled');
+          ).toBe(option === 'enabled' || (tool === 'workspace_status' && option === 'external'));
         } finally {
           worker.kill();
           await handle.waitForSettlement();

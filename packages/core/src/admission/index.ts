@@ -9,6 +9,7 @@ import {
   FILE_TOOLS,
   GenerateImageArgs,
   HashlineEditInput,
+  isAssistant,
   LspQuery,
   MCP_SEARCH_SOURCE,
   PiEditInput,
@@ -308,6 +309,7 @@ const agentAllowlist: Gate<ToolGateView> = {
     if (proposal.name === 'report_claims') {
       if (
         input.meeting ||
+        isAssistant(input.agent) ||
         (input.agent.externalAgentId && !view.externalClaims) ||
         (view.descriptor && view.descriptor.source !== 'corral')
       )

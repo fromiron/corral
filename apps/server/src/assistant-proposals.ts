@@ -15,8 +15,10 @@ import {
   type ModelChoice,
   type ProposeRequest,
   ProposeResult,
+  type RunStatus,
   SECRETARY_ID,
   type WorkRow,
+  WorkState,
 } from '@corral/contracts';
 import {
   type MeetingBots,
@@ -24,6 +26,8 @@ import {
   meetingLanes,
   type RunProjection,
   type RunSnapshot,
+  type SessionEntryState,
+  type WorkSession,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance } from 'fastify';
@@ -39,6 +43,8 @@ const Accepted = z.strictObject({
   done: z.boolean(),
 });
 type Accepted = z.infer<typeof Accepted>;
+
+type Conversation = Extract<AssistantProposalView['target'], { kind: 'conversation' }>;
 
 class ProposalRefusal extends Error {
   readonly code: CommandError['code'];
@@ -75,6 +81,11 @@ interface ProposalDeps {
 }
 
 const SAID_MAX = 2000;
+const UNSTARTED: Partial<Record<SessionEntryState, WorkState>> = {
+  refused: 'attention',
+  undelivered: 'attention',
+  dismissed: 'cancelled',
+};
 const ENDED = new Set<WorkRow['state']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
 
 const lower = (text: string) => text.toLowerCase();
@@ -229,6 +240,7 @@ export class AssistantProposals {
 
   private async target({
     proposal,
+    operationId,
     targetId,
     done,
   }: Accepted): Promise<AssistantProposalView['target']> {
@@ -242,20 +254,43 @@ export class AssistantProposals {
     const session = this.deps.sessions.session(targetId);
     if (!session) return { kind: 'gone' };
     const row = this.deps.row(proposal.projectId, targetId);
+    const { status, runId } =
+      proposal.kind === 'work'
+        ? this.workOf(session, operationId, row)
+        : { status: row?.state ?? null, runId: row?.runId ?? null };
     const meeting = proposal.kind === 'meeting' ? await this.deps.meetings.view(targetId) : null;
     return {
       kind: 'conversation',
       sessionId: targetId,
       title: session.title,
-      status: row?.state ?? null,
-      runId: row?.runId ?? null,
+      status,
+      runId,
       answers: meeting ? answersIn(meeting) : 0,
       decisions: meeting ? meetingLanes(meeting).decided : 0,
       said:
-        proposal.kind === 'work' && row?.runId && ENDED.has(row.state)
-          ? (this.deps.lastSaid(row.runId)?.slice(0, SAID_MAX) ?? null)
+        proposal.kind === 'work' && runId && status && ENDED.has(status)
+          ? (this.deps.lastSaid(runId)?.slice(0, SAID_MAX) ?? null)
           : null,
     };
+  }
+
+  private workOf(
+    { entries }: Pick<WorkSession, 'entries'>,
+    operationId: string,
+    row: WorkRow | undefined,
+  ): Pick<Conversation, 'status' | 'runId'> {
+    const entry = entries.find(({ commandId }) => commandId === operationId);
+    if (!entry?.runId) return { status: (entry && UNSTARTED[entry.state]) ?? null, runId: null };
+    const { runId, state } = this.deps.db
+      .prepare<[string], { runId: string; state: RunStatus }>(
+        `SELECT now.id AS runId, now.status AS state FROM runs first
+          LEFT JOIN work_requests w ON w.request_id=first.request_id
+          JOIN runs now ON now.id=coalesce(w.current_run_id,first.id) WHERE first.id=?`,
+      )
+      .get(entry.runId)!;
+    if (row?.runId === runId) return { status: row.state, runId };
+    const ended = WorkState.safeParse(state);
+    return { status: ended.success ? ended.data : 'running', runId };
   }
 
   async accept(
@@ -338,13 +373,17 @@ export class AssistantProposals {
     }
     const { sessionId } = made.session;
     this.write(key, { ...record, targetId: sessionId });
-    const asked = await this.deps.meetings.send(sessionId, {
-      kind: 'message',
-      commandId: operationId,
-      mode,
-      text: question,
-      mentions: meeting.participants.map(({ participantId }) => participantId),
-    });
+    const asked = await this.deps.meetings.send(
+      sessionId,
+      {
+        kind: 'message',
+        commandId: operationId,
+        mode,
+        text: question,
+        mentions: meeting.participants.map(({ participantId }) => participantId),
+      },
+      { quotedText: true },
+    );
     if (!asked.ok) throw new ProposalRefusal('REVISION_CONFLICT', asked.message);
     this.write(key, { ...record, targetId: sessionId, done: true });
   }
