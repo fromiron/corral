@@ -183,9 +183,7 @@ export function buildRunRequest(
     request;
   const main = mainAgent(request, context);
   const { advisor, requestHash } = context;
-  const criteria = context.criteria?.length
-    ? [...context.criteria]
-    : (request.goal?.criteria ?? ['Do what the request asks.']);
+  const criteria = context.criteria?.length ? [...context.criteria] : request.goal?.criteria;
   return {
     schemaVersion,
     commandId,
@@ -194,7 +192,8 @@ export function buildRunRequest(
     options,
     input: {
       brief,
-      criteria,
+      criteria: criteria ?? ['Do what the request asks.'],
+      ...(!criteria ? { defaultCriteria: true as const } : {}),
       ...(options.taskScope ? { taskScope: options.taskScope } : {}),
       ...(options.verificationScope ? { verificationScope: options.verificationScope } : {}),
     },

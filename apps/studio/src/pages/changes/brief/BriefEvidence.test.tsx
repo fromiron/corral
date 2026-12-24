@@ -88,13 +88,16 @@ it.each([
   ['newly_failing', 'pass', 'unit failed · newly failing'],
   ['unchanged', 'fail', 'unit failed · failed before the change too'],
   ['only_on_head', 'not_run', 'unit failed'],
-] as const)('says whether a failure is new when the base was checked: %s', async (change, base, said) => {
-  const rows = [
-    { ...check('unit', 'fail'), base: { verdict: base, provenance: observed(BASE) }, change },
-  ];
-  const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
-  expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
-});
+] as const)(
+  'says whether a failure is new when the base was checked: %s',
+  async (change, base, said) => {
+    const rows = [
+      { ...check('unit', 'fail'), base: { verdict: base, provenance: observed(BASE) }, change },
+    ];
+    const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
+    expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
+  },
+);
 
 it('never counts a check of an earlier version as this one passing', async () => {
   const rows = [check('unit', 'pass', true)];

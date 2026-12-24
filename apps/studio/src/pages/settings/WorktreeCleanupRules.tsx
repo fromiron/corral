@@ -155,9 +155,7 @@ export function WorktreeCleanupRules() {
   const current = reading.value;
   const isOn = (name: (typeof rules)[number][0]) => {
     const value = current?.rules[name];
-    return isAge(name)
-      ? value !== null && value !== undefined
-      : value === true;
+    return isAge(name) ? value !== null && value !== undefined : value === true;
   };
   const [choosing, setChoosing] = useState<readonly Age[]>([]);
   const periods = (['worktreeAfterDays', 'worktreeSettledAfterDays'] as const).filter(

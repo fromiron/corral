@@ -71,10 +71,7 @@ export function UsageReport({
     },
     {
       id: 'tokens',
-      text:
-        total.tokens === null
-          ? t('noTokens')
-          : `${format.number(total.tokens)} ${t('tokens')}`,
+      text: total.tokens === null ? t('noTokens') : `${format.number(total.tokens)} ${t('tokens')}`,
       note: t('counts', { sessions: total.sessions, requests: total.requests }),
     },
   ] as const;

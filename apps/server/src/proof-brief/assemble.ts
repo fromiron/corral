@@ -136,6 +136,7 @@ export function criteriaMatrix(
   headTree: string,
   views: Report[],
   itemMap: MeetingHandoffOrigin['criteriaItemMap'] = [],
+  defaultCriteria = false,
 ): CriteriaMatrixBlock {
   const checks = settled(views).map(({ source, ...r }) => ({
     ...r,
@@ -171,6 +172,7 @@ export function criteriaMatrix(
         : {}),
       index: i + 1,
       text,
+      ...(defaultCriteria ? { isDefault: true as const } : {}),
       reviewFindings,
       counterFindings,
       linkedChecks,
@@ -269,5 +271,13 @@ export function reviewInputs(
       }
     }
   }
-  return { version, lines, findings, verdict, itemMap, review };
+  return {
+    version,
+    lines,
+    findings,
+    verdict,
+    itemMap,
+    review,
+    defaultCriteria: input.defaultCriteria === true && version === startVersion,
+  };
 }

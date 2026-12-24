@@ -89,6 +89,7 @@ export const ExternalAgent = z.strictObject({
     'handshake_failed',
     'unsupported_version',
   ]),
+  imageInput: z.boolean().nullish(),
   detectedVersion: z.string().nullable(),
   detectedProtocolVersion: AcpProtocolVersion.nullable().optional(),
   authMethods: z.enum(['none', 'advertised']).nullable().default(null),

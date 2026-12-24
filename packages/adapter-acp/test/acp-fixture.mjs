@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -8,6 +9,13 @@ const log = (entry) => {
   if (process.env.ACP_FIXTURE_LOG)
     appendFileSync(process.env.ACP_FIXTURE_LOG, `${JSON.stringify(entry)}\n`);
 };
+const imageFacts = (prompt) =>
+  prompt
+    .filter((block) => block.type === 'image')
+    .map(({ mimeType, data }) => ({
+      mimeType,
+      sha256: createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex'),
+    }));
 const send = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const waiting = new Map();
@@ -439,7 +447,7 @@ function inspectChild(root, long) {
 async function v2Prompt(message) {
   const { sessionId, prompt } = message.params;
   const text = prompt.map((block) => block.text).join('');
-  log({ event: 'prompt', sessionId, text });
+  log({ event: 'prompt', sessionId, text, images: imageFacts(prompt) });
   const delayedAcknowledgement = text.includes('@v2-ack-late');
   const acknowledge = () => send({ id: message.id, result: { messageId: 'user-message' } });
   if (!delayedAcknowledgement) acknowledge();
@@ -616,7 +624,12 @@ const handlers = {
       return {
         protocolVersion: 2,
         info: { name: 'fixture', version: '2.0.0' },
-        capabilities: { session: { mcp: { stdio: {} } } },
+        capabilities: {
+          session: {
+            mcp: { stdio: {} },
+            ...(caps.includes('images') ? { prompt: { image: {} } } : {}),
+          },
+        },
       };
     }
     log({ event: 'initialize', clientCapabilities: params.clientCapabilities });
@@ -629,6 +642,7 @@ const handlers = {
       agentInfo: { name: 'fixture', version: '1.0.0' },
       agentCapabilities: {
         loadSession: caps.includes('load'),
+        promptCapabilities: { image: caps.includes('images') },
         sessionCapabilities: caps.includes('resume') ? { resume: {} } : {},
       },
       authMethods: caps.includes('auth') ? [{ id: 'browser', name: 'Browser' }] : [],
@@ -720,7 +734,7 @@ const handlers = {
   },
   'session/prompt': async (params) => {
     const text = params.prompt.map((block) => block.text).join('');
-    log({ event: 'prompt', sessionId: params.sessionId, text });
+    log({ event: 'prompt', sessionId: params.sessionId, text, images: imageFacts(params.prompt) });
     const stopReason = await prompt(params.sessionId, text);
     log({ event: 'prompt_done', stopReason });
     return { stopReason, usage: { inputTokens: 3, outputTokens: 5, totalTokens: 8 } };

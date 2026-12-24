@@ -224,8 +224,8 @@ function BriefRows({
               : standing.state === 'partial'
                 ? t('checksPartial', { count, total: standing.total ?? count })
                 : count === 1
-                ? t('checkPassed', { name })
-                : t('checksPassed', { count });
+                  ? t('checkPassed', { name })
+                  : t('checksPassed', { count });
   const checksEmpty = !checksCompare.rows.length && !checksCompare.structural;
 
   const criteriaEmpty = noCriteria(brief);

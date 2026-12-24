@@ -98,17 +98,6 @@ export function externalRuleDecision(
   return ask ? 'ask' : null;
 }
 
-export function externalOption(
-  options: readonly ExternalPermissionOption[],
-  ...kinds: ExternalPermissionOption['kind'][]
-): ExternalPermissionOption | undefined {
-  for (const kind of kinds) {
-    const found = options.find((option) => option.kind === kind);
-    if (found) return found;
-  }
-  return undefined;
-}
-
 export function externalApprovalSubject(request: ExternalPermissionRequest): {
   name: string;
   sideEffect: ToolDescriptor['sideEffect'];
@@ -222,7 +211,9 @@ export interface ExternalHostPort {
   approve(
     toolCallId: string,
     subject: ReturnType<typeof externalApprovalSubject>,
-    always: boolean,
+    allowScopes: NonNullable<
+      NonNullable<EventPayload<'approval.requested'>['tool']>['allowScopes']
+    >,
     cancellation?: DecisionCancellation,
   ): Promise<
     { scope: 'once' | 'conversation'; grant: ToolApprovalGrant } | { unanswered: ToolBlockedReason }
@@ -434,11 +425,11 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
         port.toolArgs(call.toolCallId, externalToolEvidence(request.kind, request.rawInput));
       const settle = (
         basis: ExternalPermissionBasis,
-        outcome: Exclude<ExternalPermissionOutcome, 'cancelled'>,
-        option: ExternalPermissionOption | undefined,
+        outcome: ExternalPermissionOutcome,
+        option?: ExternalPermissionOption,
       ): ExternalPermissionAnswer => {
-        const rejected = outcome === 'rejected' && call.phase === 'requested';
-        if (rejected) call.phase = 'closed';
+        const blocked = (!option || outcome === 'rejected') && call.phase === 'requested';
+        if (blocked) call.phase = 'closed';
         if (port.owned())
           port.commit([
             {
@@ -453,7 +444,7 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
                 mode,
               },
             },
-            ...(rejected
+            ...(blocked
               ? [
                   {
                     type: 'tool.blocked' as const,
@@ -462,29 +453,31 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
                       executionId,
                       toolCallId: call.toolCallId,
                       reason:
-                        basis === 'rule'
-                          ? ('policy_denied' as const)
-                          : ('approval_declined' as const),
+                        outcome !== 'rejected'
+                          ? ('tool_refused' as const)
+                          : basis === 'rule'
+                            ? ('policy_denied' as const)
+                            : ('approval_declined' as const),
                       errorCode: 'CAPABILITY_DENIED' as const,
                     },
                   },
                 ]
               : []),
           ]);
-        return option
+        return option && outcome !== 'cancelled'
           ? { outcome, optionId: option.optionId, basis, mode }
           : { outcome: 'cancelled' };
       };
+      const option = (kind: ExternalPermissionOption['kind']) =>
+        request.options.find((choice) => choice.kind === kind);
       const reject = (basis: ExternalPermissionBasis) =>
-        settle(basis, 'rejected', externalOption(request.options, 'reject_once'));
+        settle(basis, 'rejected', option('reject_once'));
       const rule = externalRuleDecision(port.rules, request);
       if (rule === 'deny') return reject('rule');
-      if (rule !== 'ask' && policy(externalPolicyMode(mode)) === 'allow')
-        return settle(
-          'mode',
-          'allowed',
-          externalOption(request.options, 'allow_once', 'allow_always'),
-        );
+      const once = option('allow_once');
+      const always = option('allow_always');
+      if (once && rule !== 'ask' && policy(externalPolicyMode(mode)) === 'allow')
+        return settle('mode', 'allowed', once);
       const key =
         request.kind === 'execute' && request.terminal && prompt && cancellation
           ? terminalKey(prompt, request.terminal)
@@ -509,9 +502,17 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
           decisions.set(key, decision);
         }
       };
-      const always = externalOption(request.options, 'allow_always');
+      if (!once && !always) {
+        recordTerminalDecision({ kind: 'denied' });
+        return settle(rule === 'ask' ? 'rule' : 'mode', 'cancelled');
+      }
       const decision = await port
-        .approve(call.toolCallId, externalApprovalSubject(request), Boolean(always), cancellation)
+        .approve(
+          call.toolCallId,
+          externalApprovalSubject(request),
+          once ? (always ? ['once', 'conversation'] : ['once']) : ['conversation'],
+          cancellation,
+        )
         .catch((error: unknown) => {
           recordTerminalDecision({ kind: 'denied' });
           throw error;
@@ -553,13 +554,9 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
         return { outcome: 'cancelled' };
       }
       const answer =
-        decision.scope === 'conversation' && always
+        decision.scope === 'conversation'
           ? settle('person', 'allowed_always', always)
-          : settle(
-              'person',
-              'allowed',
-              externalOption(request.options, 'allow_once', 'allow_always'),
-            );
+          : settle('person', 'allowed', once);
       recordTerminalDecision(
         answer.outcome === 'cancelled'
           ? { kind: 'denied' }

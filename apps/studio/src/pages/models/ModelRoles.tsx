@@ -6,7 +6,8 @@ import { useTranslations } from 'use-intl';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
 import { useAssistant } from '../../workbench/assistant.ts';
 import { useExternalAgents } from '../../workbench/automation.ts';
-import { modelChoiceFor, newConversationModel } from '../../workbench/modelChoice.ts';
+import { modelChoiceFor } from '../../workbench/modelChoice.ts';
+import { useNewConversationDefault } from '../../workbench/newConversationDefault.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -16,11 +17,14 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
   const t = useTranslations('Models.roles');
   const profiles = useModelProfiles();
   const agents = useExternalAgents().value?.agents ?? [];
-  const { newModel, newAdvisor } = usePreferences();
+  const { newAdvisor } = usePreferences();
   const { client, profile: assistant, reload } = useAssistant();
   const run = useSettingsTask('assistant-model');
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const standing = useNewConversationDefault();
+  const saveStanding = useSettingsTask('new-conversation-model');
+  const [standingState, setStandingState] = useState<'idle' | 'saving' | 'failed'>('idle');
   if (!profiles || (!listed.length && !agents.length)) return null;
   const assistantModel = async (model: ModelChoice) => {
     if (!client || !assistant) return;
@@ -35,16 +39,26 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
     await reload();
     setSaving(false);
   };
-  const started = modelChoiceFor(newConversationModel(newModel, profiles, agents), profiles);
+  const standingModel = async (model: ModelChoice) => {
+    setStandingState('saving');
+    try {
+      await saveStanding(() => standing.save(model));
+      setStandingState('idle');
+    } catch {
+      setStandingState('failed');
+    }
+  };
   return (
     <SettingsGroup title={t('title')}>
-      <Role name={t('new')}>
+      <Role name={t('new')} problem={standingState === 'failed' ? t('failed') : null}>
         <RoleModel
           label={t('new')}
-          value={started}
+          value={modelChoiceFor(standing.choice, profiles)}
           profiles={profiles}
           agents={agents}
-          onChange={(model) => changePreferences({ newModel: model })}
+          readOnly
+          disabled={!standing.ready || standingState === 'saving'}
+          onChange={(model) => void standingModel(model)}
         />
       </Role>
       {assistant ? (

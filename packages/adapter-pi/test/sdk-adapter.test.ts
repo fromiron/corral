@@ -11,6 +11,7 @@ import {
   canonicalJson,
   type EffectiveHarnessSnapshot,
   ROLE_SKILLS_MINIMAL_BINDING,
+  type ToolProposal,
   WorkTool,
 } from '@corral/contracts';
 import {
@@ -3678,6 +3679,70 @@ it('SDK compacts an oversized first user message before its first task request',
   expect(seen.filter((r) => r.purpose === 'turn').every((r) => !r.original && r.summary)).toBe(
     true,
   );
+});
+
+it('declares and separates intent on SDK tool selection and on the selected Corral tool', async () => {
+  const requests: ToolProposal[] = [];
+  const executed: string[] = [];
+  const declarations: Record<string, unknown> = {};
+  const run = runtime(
+    [
+      (ctx) => {
+        for (const tool of getCurrentTools(ctx.messages)) declarations[tool.name] = tool.parameters;
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('load_tools', {
+              names: ['read_file', 'read'],
+              i: 'Select readers',
+            } as never),
+          ],
+          { stopReason: 'toolUse' },
+        );
+      },
+      (ctx) => {
+        for (const tool of getCurrentTools(ctx.messages)) declarations[tool.name] = tool.parameters;
+        return fauxAssistantMessage(
+          [fauxToolCall('read_file', { path: 'manifest', i: 'Inspect the manifest' } as never)],
+          { stopReason: 'toolUse' },
+        );
+      },
+      fauxAssistantMessage('Done.'),
+    ],
+    '',
+    {
+      authorizeTool: async (request) => {
+        requests.push(request);
+        return { ok: true, toolCallId: request.name };
+      },
+      executeTool: async (toolCallId) => {
+        executed.push(toolCallId);
+        return {
+          ok: true,
+          toolCallId,
+          result: toolCallId === 'load_tools' ? { loaded: ['read_file', 'read'] } : { text: '{}' },
+        };
+      },
+    },
+    undefined,
+    64000,
+  );
+  run.input.agent.allowedWorkTools = ['read', 'read_file', 'run_command'];
+  run.input.harness!.allowedTools = ['read', 'read_file', 'run_command'];
+  const result = await (await run.adapter.start(run.input, run.host)).waitForSettlement();
+  expect(result.outcome).toBe('succeeded');
+  for (const name of ['load_tools', 'read_file', 'run_command'])
+    expect(declarations[name]).toMatchObject({ properties: { i: { type: 'string' } } });
+  expect(declarations.read).toBeDefined();
+  expect(declarations.read).not.toHaveProperty('properties.i');
+  expect(requests).toMatchObject([
+    { name: 'load_tools', intent: 'Select readers' },
+    { name: 'read_file', intent: 'Inspect the manifest' },
+  ]);
+  expect(requests.map((request) => request.args)).toEqual([
+    { names: ['read_file', 'read'] },
+    { path: 'manifest' },
+  ]);
+  expect(executed).toEqual(['load_tools', 'read_file']);
 });
 
 it('keeps a selected file reader after an SDK overflow and does not activate unrelated tools', async () => {

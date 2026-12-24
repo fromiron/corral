@@ -815,6 +815,7 @@ describe('allow for this conversation on a command', () => {
           ? {
               requiredSecretEnvVars: request.requiredSecretEnvVars,
               workspaceRef: { kind: 'session_paddock' as const, sessionId: 'session_one' },
+              workspaceKind: 'worktree' as const,
               copyGeneration: 1,
             }
           : {}),

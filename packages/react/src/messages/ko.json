@@ -2898,7 +2898,9 @@
     "chooseAdvisor": "바꾸거나 끄기",
     "chooseImageModel": "이미지 지원 모델 선택",
     "sameNotStarted": "같은 요청 {count, number}번은 시작하지 못함",
-    "checksNeedCopy": "필수 검사를 실행할 워크트리가 없습니다. 워크트리를 준비한 뒤 다시 보내세요."
+    "checksNeedCopy": "필수 검사를 실행할 워크트리가 없습니다. 워크트리를 준비한 뒤 다시 보내세요.",
+    "agentImage": "이 에이전트가 이미지를 받는지 아직 확인하지 않았습니다. 설정에서 에이전트를 점검하거나 이미지를 빼고 보내세요.",
+    "checkAgent": "에이전트 점검"
   },
   "Harness": {
     "heading": "하네스",

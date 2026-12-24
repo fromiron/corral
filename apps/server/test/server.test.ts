@@ -446,7 +446,12 @@ describe('local security boundary', () => {
       );
       expect(new Set(statuses)).toEqual(new Set([401]));
     }
-    expect((await fetch(index)).status).toBe(429);
+    const limited = await fetch(index);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('60');
+    expect(await limited.json()).toMatchObject({
+      error: { code: 'LIMIT_REACHED', reason: 'local_rate_limit' },
+    });
     expect((await call(index)).status).toBe(200);
     expect((await call(server.url + '/api/v1/health')).status).toBe(429);
   }, 10000);

@@ -199,11 +199,24 @@ export function externalAgentBinder(
     agents: readonly AgentConfig[],
     _sessionId: string | undefined,
     mode: 'mock' | 'live',
+    requiresImages = false,
   ): { writer: boolean } | { error: CommandError } {
     let writer = false;
     try {
       for (const agent of agents) {
-        if (!registry.admit(agent)) continue;
+        const registered = registry.admit(agent);
+        if (!registered) continue;
+        if (requiresImages && registered.imageInput !== true)
+          return {
+            error: {
+              code: 'CAPABILITY_DENIED',
+              reason: 'images_not_supported',
+              message:
+                registered.imageInput === false
+                  ? 'The selected external agent does not support images. Remove the images or choose another agent.'
+                  : 'Check the external agent in Settings to confirm image support before sending images.',
+            },
+          };
         if (mode === 'mock') throw denied('External ACP processes require live mode');
         if (agent.harness || agent.skills !== undefined)
           throw denied('External ACP agents cannot load a Pi harness');
@@ -340,6 +353,7 @@ export function externalAgentBinder(
           conversation: acpConversation({
             agent: { id: agent.agentId, command: executable, args },
             preset: agent.preset,
+            onImageSupport: (supported) => registry.recordImageSupport(agent, supported),
             environment: agent.environment,
             mcp: input.meeting ? undefined : mcp,
             cwd: cwd ?? scratch!,

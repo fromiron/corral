@@ -79,6 +79,8 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /session | — | 세션 cookie가 유효하면 `{ok:true,csrfToken}`. 모든 변경 요청은 `x-corral-csrf` 헤더로 이 값을 보낸다 |
 | GET /runs | — | 최신 실행부터 runId, status, requestId, round, startedAt, projectId(시작할 때의 프로젝트), sessionId. 완료 조건이나 대화 목표가 있는 마지막 회차에는 요청의 단계, 일시정지 여부, revision을 `work`로 보낸다. 해당 실행을 대상으로 끝난 일회 검토가 있으면 `manualReviewCount`를 포함한다. 결과와 검토 본문은 포함하지 않는다. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
 | GET /model-catalog | — | 내장 provider·엔드포인트와 모델 목록, provider별 연결 방법(`oauth`·`apiKey`). 엔드포인트의 모델은 `limits`(contextWindow·maxOutput·reasoning·imageInput 각각 `{value, source}`; source는 `config`·`known`·`response`·`catalog`·`default`)를 가진다. 자격 증명·상태 없음 |
+| GET /settings/new-conversation-model | — | [새 대화의 기본 모델](features/model-connections.md) `{ choice: ModelChoice \| null, revision }`. revision은 작업 공간 설정 파일의 내용 해시다. |
+| PUT /settings/new-conversation-model | choice, expectedRevision | 새 대화의 기본 모델만 저장하고 갱신한 값을 돌려준다. null은 설정 해제, 오래된 revision은 `REVISION_CONFLICT`다. |
 | GET /model-config | — | `modelProfiles`, `modelProviders`, `modelContextWindows`, `usingDefaults`, `revision`(설정 파일 내용 해시) |
 | PUT /model-config | revision, modelProfiles, modelProviders | 두 키만 교체해 저장·즉시 반영. 검사 실패 `SCHEMA_INVALID`(필드 이름만), 다른 revision `REVISION_CONFLICT` |
 | PUT /model-context-window | revision, provider, model, contextWindow(정수 또는 지울 때 `null`) | [모델 단위 컨텍스트 창](features/model-connections.md#모델-단위-컨텍스트-창) 한 쌍을 적거나 지우고 즉시 반영. `modelContextWindows`와 새 `revision`을 준다. 다른 키는 그대로. 모르는 공급자·모델 `TARGET_NOT_FOUND`, 관계를 어기는 값 `SCHEMA_INVALID`, 다른 revision `REVISION_CONFLICT` |
@@ -250,7 +252,7 @@ P8 입력·기록 주소. 문서 도구에는 이 주소에서 받은 ID만 전�
 | POST /runs/:id/export | `{privateTranscript?:boolean}` | 기본은 원문 없는 공개 요약. 명시적 `true`는 현재 최종 결과 본문·일반 대화 차례·관계 메타데이터를 포함한 비공개 bundle(format 3). 해제된 본문·내부 컨텍스트는 `unavailableBodyRefs`에 명시 |
 | POST /history/import | archive | 검증한 읽기 전용 기록. 실행·effect 재전송·현재 workspace 기록 삽입 없음 |
 
-`POST /session`은 기존 204 응답과 함께 `x-corral-csrf` 헤더도 반환한다. 그 외 API 변경 요청은 세션 cookie, 허용 Origin, 세션 CSRF token을 모두 요구한다. API query string의 credential 키 이름은 거절하며 값은 오류에 반영하지 않는다. 요청 본문은 2 MiB(초과 413), 요청 머리글은 Node HTTP 서버의 한도(초과 431)이며 431의 본문도 다른 오류와 같은 `{error:{code:"SCHEMA_INVALID",message}}`다. 등록 문서는 건당 UTF-8 1 MiB, 직접 가져온 텍스트 문서는 작업공간 합계 32 MiB·1,000개로 제한한다. 공개 웹 주소와 웹에서 수집한 불변 문서·원문은 이 합계에서 제외한다. 로컬 서버 전체에서 일반 읽기는 분당 1,200회, 변경은 bootstrap을 포함해 분당 120회, 동시 SSE는 16개까지 허용한다. 유효한 세션 쿠키로 보내는 프로젝트·실행·대화 목록, 대화 상세와 분류, 프로젝트 인박스, 종료 확인이 필요한 터미널 목록 GET은 별도의 탐색 한도인 분당 3,000회를 함께 쓴다. 같은 경로의 미인증 읽기와 HEAD는 일반 읽기 한도를 쓴다. 한도를 넘으면 429다.
+`POST /session`은 기존 204 응답과 함께 `x-corral-csrf` 헤더도 반환한다. 그 외 API 변경 요청은 세션 cookie, 허용 Origin, 세션 CSRF token을 모두 요구한다. API query string의 credential 키 이름은 거절하며 값은 오류에 반영하지 않는다. 요청 본문은 2 MiB(초과 413), 요청 머리글은 Node HTTP 서버의 한도(초과 431)이며 431의 본문도 다른 오류와 같은 `{error:{code:"SCHEMA_INVALID",message}}`다. 등록 문서는 건당 UTF-8 1 MiB, 직접 가져온 텍스트 문서는 작업공간 합계 32 MiB·1,000개로 제한한다. 공개 웹 주소와 웹에서 수집한 불변 문서·원문은 이 합계에서 제외한다. 로컬 서버 전체에서 일반 읽기는 분당 1,200회, 변경은 bootstrap을 포함해 분당 120회, 동시 SSE는 16개까지 허용한다. 유효한 세션 쿠키로 보내는 프로젝트·실행·대화 목록, 대화 상세와 분류, 프로젝트 인박스, 종료 확인이 필요한 터미널 목록 GET은 별도의 탐색 한도인 분당 3,000회를 함께 쓴다. 같은 경로의 미인증 읽기와 HEAD는 일반 읽기 한도를 쓴다. 일반 읽기·변경·탐색의 분당 한도를 넘으면 HTTP 429와 `Retry-After` 헤더, 오류 코드 `LIMIT_REACHED`와 사유 `local_rate_limit`을 돌려준다. 동시 SSE 한도를 넘겨도 429이며 분당 한도 사유를 쓰지 않는다.
 
 Studio 클라이언트가 프로젝트·대화·워크트리 등의 목록과 상세를 GET으로 탐색할 때, 연결 설정 객체와 전송 함수, 주소(쿼리 포함), 요청 헤더가 모두 같으면 동시에 요청한 유한한 JSON 응답을 한 번만 읽는다. 각 호출은 자기 결과나 오류를 받는다. 마지막 호출이 취소되면 전송을 중단하고, 응답이 끝난 뒤 다시 읽으면 새로 요청한다. 변경 요청과 이벤트·바이너리 스트림은 개별 전송한다.
 
@@ -521,8 +523,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 ### 도구 승인의 범위
 
-- 새 `approval.requested.tool`과 대기 승인 조회의 `tool`은 `allowScopes: ['once'] | ['once','conversation']`을 싣는다. 비밀 값은 전용 응답으로만 결정한다. 과거 이벤트에서 이 표시가 없으면 대화 허용을 제공하지 않는다.
-- `resolve_approval.payload.scope?: 'once' | 'conversation'`. 생략은 `once`다. 현재 주체 버전의 도구 승인을 승인할 때 제공된 범위만 고른다. 거절이나 다른 종류의 승인에 대화 범위를 보내거나 `run`을 보내면 `SCHEMA_INVALID`다. 비밀 요청에 일반 승인 명령을 보내면 기존 `CAPABILITY_DENIED`다. 사람의 응답은 `approval.resolved.scope`에 남긴다. 현재 시도가 끝났거나 이미 닫힌 승인의 재결정은 `APPROVAL_STALE`이고 같은 명령의 재전송은 원래 영수증을 받는다.
+- 새 `approval.requested.tool`과 대기 승인 조회의 `tool`은 `allowScopes: ['once'] | ['conversation'] | ['once','conversation']`을 싣는다. 비밀 값은 전용 응답으로만 결정한다. 과거 이벤트에서 이 표시가 없으면 대화 허용을 제공하지 않는다.
+- `resolve_approval.payload.scope?: 'once' | 'conversation'`. 생략은 `once`다. 현재 주체 버전의 도구 승인을 승인할 때 제공된 범위만 고른다. [외부 에이전트](features/acp-adapter.md)가 대화 허용만 제시했을 때 범위를 생략하거나 `once`를 보내면 `SCHEMA_INVALID`이며 카드는 열어 둔다. 거절이나 다른 종류의 승인에 대화 범위를 보내거나 `run`을 보내면 `SCHEMA_INVALID`다. 비밀 요청에 일반 승인 명령을 보내면 기존 `CAPABILITY_DENIED`다. 사람의 응답은 `approval.resolved.scope`에 남긴다. 현재 시도가 끝났거나 이미 닫힌 승인의 재결정은 `APPROVAL_STALE`이고 같은 명령의 재전송은 원래 영수증을 받는다.
 - `tool.authorized`의 공통 필드는 `executionId, attemptNo, toolCallId, fingerprint, target: ToolGrantTarget`이다. 처음 허용한 호출은 `approvalId, basis: {kind:'approval'}`, 재사용한 호출은 `approvalId, basis: {kind:'conversation_grant', originRunId: Identifier}`를 더한다. 두 ID는 사람이 실제 승인한 원본을 가리키고 이벤트 자체의 Run·호출·시도는 이번 실행을 가리킨다. 소유 Run에서도 재사용은 같은 형식이다. 재사용으로 이미 기다리던 승인 카드를 닫으면 `approval.resolved`에 runtime actor와 reason `allowed_for_conversation`을 남긴다. 원본 근거가 커밋되기 전에는 다른 카드를 닫지 않는다.
 - 등록된 실행의 내용 근거는 권한 근거와 별도인 `contentEvidence?: {source: 'repository' | 'personal', digest: ContentHash, reviewRef: Identifier}`다. digest는 64자리 SHA-256이고 reviewRef는 내용을 드러내지 않는 검토 참조다. 내용 검토와 현재 도구 권한을 각각 확인한다.
 - 규칙으로 허용된 호출의 `basis.matches[]`는 `policyIndex, ruleIndex`와 해당 규칙의 `displayText`를 싣는다. 이 글이 없는 기록도 두 인덱스로 식별한다. 표시는 도구 이름과 조건이 붙은 인자 이름으로 규칙을 식별하며 인자 값·경로·지문은 담지 않는다.

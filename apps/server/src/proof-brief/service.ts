@@ -115,7 +115,7 @@ export class ProofBriefService {
           (id) => store.getArtifactText(run.runId, id),
           store.getWorkRequest(run.snapshot.requestId),
         )
-      : { lines: [], findings: [], verdict: null, itemMap: [] };
+      : { lines: [], findings: [], verdict: null, itemMap: [], defaultCriteria: false };
     return { run, inputs };
   }
   generateReviewGuide(sessionId: string, input?: ReviewGuideRequest) {
@@ -175,6 +175,7 @@ export class ProofBriefService {
       headTree,
       reports,
       inputs.itemMap,
+      inputs.defaultCriteria,
     );
     const structural = trees.copy
       ? db

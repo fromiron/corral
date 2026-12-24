@@ -202,10 +202,7 @@ it('names each side by its model when two sibling runs share a conversation name
   const container = await renderPage();
   await settle();
   const heads = [...container.querySelectorAll('[data-part="run"] h4')].map((h) => h.textContent);
-  expect(heads).toEqual([
-    'A · gpt-test-a · #1',
-    'B · gpt-test-b · #2',
-  ]);
+  expect(heads).toEqual(['A · gpt-test-a · #1', 'B · gpt-test-b · #2']);
   const columns = [...figures(container).querySelectorAll('th[scope="col"]')].map(
     (cell) => cell.firstElementChild?.textContent,
   );

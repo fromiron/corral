@@ -42,11 +42,11 @@ import { useFirstExternalChoice } from './meetingModels.tsx';
 import {
   modelChoiceFor,
   modelNotReady,
-  newConversationModel,
   reasoningUnsupported,
   sessionRunMode,
 } from './modelChoice.ts';
 import { useSettingsNavigation } from './navigation.ts';
+import { useNewConversationDefault } from './newConversationDefault.ts';
 import { usePreferences } from './preferences.ts';
 import { ComposerCard } from './session/composer/ComposerCard.tsx';
 import { parseComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -84,7 +84,8 @@ export function FirstRequest({
   const tc = useTranslations('Composer');
   const ts = useTranslations('Sessions');
   const policy = useTranslations('Composer.permissionMode');
-  const { sendKey, newModel, newAdvisor } = usePreferences();
+  const { sendKey, newAdvisor } = usePreferences();
+  const standing = useNewConversationDefault();
   const { repository, mode, live } = services;
   const [raw, remember] = useRemembered<string | null>(firstDraftKey(services, projectId), null);
   const draft = useMemo(() => parseComposerDraft(typeof raw === 'string' ? raw : null), [raw]);
@@ -115,10 +116,7 @@ export function FirstRequest({
   const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
   const managed = !profiles || profiles.some((entry) => entry.available);
   const spare = useFirstExternalChoice(assistant && !managed ? agents : []);
-  const chosen =
-    selected ??
-    (assistant ? assistant.model : newConversationModel(newModel, profiles, agents)) ??
-    spare;
+  const chosen = selected ?? (assistant ? assistant.model : standing.choice) ?? spare;
   const advisor =
     !assistant && profiles?.some((p) => p.profileId === newAdvisor && p.available)
       ? newAdvisor
@@ -133,7 +131,13 @@ export function FirstRequest({
   const tooLong = text.length > REQUEST_TEXT_MAX;
   const disabled = busy || reading;
   const canSend =
-    !disabled && text.trim().length > 0 && !tooLong && !blocked && binding !== undefined && !!level;
+    !disabled &&
+    text.trim().length > 0 &&
+    !tooLong &&
+    !blocked &&
+    standing.ready &&
+    binding !== undefined &&
+    !!level;
   const [focusOnArrival] = useState(focus);
   const attached = useCallback(
     (node: HTMLDivElement | null) => {

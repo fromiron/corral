@@ -1858,6 +1858,34 @@ it('moves a claim from pending to backed when its same-command background check 
   });
 });
 
+it('distinguishes the default criterion from identical text supplied by a person', async () => {
+  const s = await setup();
+  const text = 'Do what the request asks.';
+  const first = await s.finishRun();
+  const result = await (await s.bundle(first)).json();
+  expect(result.criteria.rows).toMatchObject([{ text, isDefault: true }]);
+  expect((await s.ws.proofBrief(s.sessionId)).criteriaMatrix.rows).toMatchObject([
+    { text, isDefault: true },
+  ]);
+  const current = await s.repo.getSession(s.sessionId);
+  assert(current);
+  expect(
+    (
+      await s.repo.updateSession(s.sessionId, {
+        expectedRevision: current.revision,
+        criteria: [text],
+      })
+    ).ok,
+  ).toBe(true);
+  const second = await s.finishRun();
+  const authored = await (await s.bundle(second)).json();
+  expect(authored.criteria.rows[0].text).toBe(text);
+  expect(authored.criteria.rows[0]).not.toHaveProperty('isDefault');
+  expect((await s.ws.proofBrief(s.sessionId)).criteriaMatrix.rows[0]).not.toHaveProperty(
+    'isDefault',
+  );
+});
+
 it('does not expose private relative paths, criteria or filesystem errors in the real public export', async () => {
   const s = await setup();
   const current = await s.repo.getSession(s.sessionId);

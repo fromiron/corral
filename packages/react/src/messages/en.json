@@ -2898,7 +2898,9 @@
     "chooseAdvisor": "Change or turn off",
     "chooseImageModel": "Choose an image model",
     "sameNotStarted": "{count, plural, one {The same request did not start} other {The same request did not start # times}}",
-    "checksNeedCopy": "There is no worktree to run the required checks in. Set one up, then send it again."
+    "checksNeedCopy": "There is no worktree to run the required checks in. Set one up, then send it again.",
+    "agentImage": "This agent has not been checked for image support. Check it in Settings, or send without the images.",
+    "checkAgent": "Check the agent"
   },
   "Harness": {
     "heading": "Harnesses",

@@ -246,7 +246,6 @@ import { EndpointModelCache } from './models/endpoint-models.ts';
 import { registerModelImportRoutes } from './models/import-routes.ts';
 import {
   assertOutsideWorkspace,
-  DEFAULT_PROFILES,
   endpointClashes,
   endpointsFrom,
   ModelRegistry,
@@ -330,6 +329,7 @@ import {
   openWorkspaceDatabase,
   prepareWorkspace,
   readWorkspaceConfig,
+  writeConfigFields,
   writeModelConfig,
   writeModelContextWindow,
 } from './workspace.ts';
@@ -709,9 +709,7 @@ async function createCorralServer(
     registerEndpoints(options.live.models, endpoints);
     registry = new ModelRegistry(
       options.live.models,
-      workspace.config.modelProfiles ??
-        (await options.live.defaultProfiles?.()) ??
-        DEFAULT_PROFILES,
+      workspace.config.modelProfiles ?? (await options.live.defaultProfiles?.()) ?? [],
       {
         credentials: options.live.credentials,
         getDeviceId: options.live.getDeviceId,
@@ -1198,7 +1196,11 @@ async function createCorralServer(
           .header('retry-after', '60')
           .code(429)
           .send({
-            error: { code: 'LIMIT_REACHED', message: 'local request rate exceeded' },
+            error: {
+              code: 'LIMIT_REACHED',
+              reason: 'local_rate_limit',
+              message: 'local request rate exceeded',
+            },
           });
       }
     }
@@ -1629,6 +1631,44 @@ async function createCorralServer(
   // ── model settings ────────────────────────────────────────────────
   // Providers and models to choose from; never credentials or sign-in status.
   app.get('/api/v1/model-catalog', async () => registry?.catalog() ?? []);
+  const newConversationModel = '/api/v1/settings/new-conversation-model';
+  app.get(newConversationModel, async (_request, reply) => {
+    try {
+      const { config, revision } = readWorkspaceConfig(workspace.root);
+      return reply.header('Cache-Control', 'private, no-store').send({
+        choice: config.newConversationModel ?? null,
+        revision,
+      });
+    } catch {
+      return fail(reply, 'SCHEMA_INVALID', 'workspace configuration is invalid');
+    }
+  });
+  app.put(newConversationModel, async (request, reply) => {
+    const body = parse(
+      z.strictObject({
+        choice: ModelChoice.nullable(),
+        expectedRevision: z.string().min(1).max(100),
+      }),
+      request,
+      reply,
+    );
+    if (!body) return reply;
+    const written = writeConfigFields(
+      workspace.root,
+      { newConversationModel: body.choice },
+      body.expectedRevision,
+    );
+    if (!written.ok)
+      return fail(
+        reply,
+        written.conflict ? 'REVISION_CONFLICT' : 'SCHEMA_INVALID',
+        written.errors.join('; '),
+      );
+    workspace.config = written.config;
+    workspace.configRevision = written.revision;
+    registry?.setModelContextWindows(written.config.modelContextWindows ?? [], written.revision);
+    return { choice: body.choice, revision: written.revision };
+  });
   app.get('/api/v1/model-config', async (_request, reply) => {
     if (!registry) return noLive(reply);
     let snapshot: ReturnType<typeof readWorkspaceConfig>;
@@ -1639,9 +1679,7 @@ async function createCorralServer(
     }
     return {
       modelProfiles:
-        snapshot.config.modelProfiles ??
-        (await options.live?.defaultProfiles?.()) ??
-        DEFAULT_PROFILES,
+        snapshot.config.modelProfiles ?? (await options.live?.defaultProfiles?.()) ?? [],
       modelProviders: snapshot.config.modelProviders ?? [],
       modelContextWindows: snapshot.config.modelContextWindows ?? [],
       usingDefaults: snapshot.config.modelProfiles === undefined,
@@ -1714,7 +1752,7 @@ async function createCorralServer(
     const endpoints = current.endpointsFor(written.config.modelProviders);
     registerEndpoints(live.models, endpoints);
     await current.reconfigure(
-      written.config.modelProfiles ?? DEFAULT_PROFILES,
+      written.config.modelProfiles ?? [],
       endpoints,
       written.revision,
       written.config.modelContextWindows ?? [],
@@ -2507,7 +2545,12 @@ async function createCorralServer(
           },
         };
       if (request.choice.externalAgent) {
-        const result = external.admit([mainAgent(request)], request.sessionId, request.mode);
+        const result = external.admit(
+          [mainAgent(request)],
+          request.sessionId,
+          request.mode,
+          request.references?.some((reference) => reference.kind === 'image_attachment'),
+        );
         return 'error' in result ? { field: 'model', error: result.error } : null;
       }
       const error = coordinator.startRefusal(

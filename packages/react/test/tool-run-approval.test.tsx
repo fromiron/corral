@@ -123,7 +123,10 @@ describe('a tool permission card', () => {
   it('offers only the conversation when the agent cannot allow one call', async () => {
     const pending = approval('approval_tool', 'pending', 'tool_body');
     show({
-      approval_tool: { ...pending, tool: { ...pending.tool, allowScopes: ['conversation'] } } as never,
+      approval_tool: {
+        ...pending,
+        tool: { ...pending.tool, allowScopes: ['conversation'] },
+      } as never,
     });
     await vi.waitFor(() =>
       expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeEnabled(),

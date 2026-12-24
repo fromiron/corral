@@ -4,7 +4,12 @@ import {
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { modelNameAlone, type RunSnapshot, type RunSummary, type RuntimeSnapshot } from '@corral/core';
+import {
+  modelNameAlone,
+  type RunSnapshot,
+  type RunSummary,
+  type RuntimeSnapshot,
+} from '@corral/core';
 import { checkLinesOf, comparisonSlots, externalAttemptModel } from '@corral/react';
 import {
   Button,

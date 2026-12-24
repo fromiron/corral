@@ -507,44 +507,44 @@ export function ApprovalPanel({
         </Button>
       ) : null}
       {offersOnce(approval) ? (
-      <Button
-        data-approval-action="primary"
-        disabled={
-          busy ||
-          !!(
-            approval.tool &&
-            !(approval.tool.purpose === 'tool'
-              ? toolPlans[approval.tool.bodyRef]
-              : checkPlans[approval.tool.bodyRef])
-          )
-        }
-        title={
-          approval.tool
+        <Button
+          data-approval-action="primary"
+          disabled={
+            busy ||
+            !!(
+              approval.tool &&
+              !(approval.tool.purpose === 'tool'
+                ? toolPlans[approval.tool.bodyRef]
+                : checkPlans[approval.tool.bodyRef])
+            )
+          }
+          title={
+            approval.tool
+              ? t(
+                  approval.tool.purpose === 'tool'
+                    ? 'toolOnce'
+                    : approval.tool.purpose === 'lsp'
+                      ? 'lspOnce'
+                      : 'checkOnce',
+                )
+              : approval.limit
+                ? t('limit.then')
+                : t(`then.${approval.kind}`)
+          }
+          onClick={() => void decide(approval.approvalId, 'approve')}
+        >
+          {approval.tool
             ? t(
                 approval.tool.purpose === 'tool'
-                  ? 'toolOnce'
+                  ? 'approveTool'
                   : approval.tool.purpose === 'lsp'
-                    ? 'lspOnce'
-                    : 'checkOnce',
+                    ? 'approveLsp'
+                    : 'approveCheck',
               )
             : approval.limit
-              ? t('limit.then')
-              : t(`then.${approval.kind}`)
-        }
-        onClick={() => void decide(approval.approvalId, 'approve')}
-      >
-        {approval.tool
-          ? t(
-              approval.tool.purpose === 'tool'
-                ? 'approveTool'
-                : approval.tool.purpose === 'lsp'
-                  ? 'approveLsp'
-                  : 'approveCheck',
-            )
-          : approval.limit
-            ? t('limit.approve')
-            : t(`approveAs.${approval.kind}`)}
-      </Button>
+              ? t('limit.approve')
+              : t(`approveAs.${approval.kind}`)}
+        </Button>
       ) : null}
     </>
   );
