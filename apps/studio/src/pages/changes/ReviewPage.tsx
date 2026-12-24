@@ -402,7 +402,10 @@ export function ReviewContent({
   const groups = changeGroups(changes, foldedFile);
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
   const selected =
-    basis && search.file && !listed.some((file) => file.path === search.file)
+    (basis || scope?.kind === 'session') &&
+    listed.length &&
+    search.file &&
+    !listed.some((file) => file.path === search.file)
       ? (first?.path ?? null)
       : (search.file ?? first?.path ?? null);
   const [hunkSaid, setHunkSaid] = useState<{
@@ -733,12 +736,20 @@ export function ReviewContent({
               {tv('passed')}
             </span>
           </>
+        ) : standing?.state === 'partial' ? (
+          <>
+            {dot}
+            <span className="text-caption text-warning">
+              {tv('evaluated', { passed: standing.names.length, total: standing.total ?? 0 })}
+            </span>
+          </>
         ) : standing?.state === 'fail' ? (
           <>
             {dot}
             <span className="flex items-center gap-1 text-caption text-destructive">
               <CircleAlert aria-hidden className="size-3.5" />
               {tn('fail', { count: standing.names.length })}
+              {standing.before ? ` · ${te(`failed.${standing.before}`)}` : null}
             </span>
           </>
         ) : null}
@@ -1064,6 +1075,18 @@ export function ReviewContent({
                   onConflict={() => setVersion((value) => value + 1)}
                   onCommentsChange={commentsChanged}
                   onOpenGit={onOpenView ? () => onOpenView('git') : undefined}
+                  onOpenWhole={
+                    scope?.kind === 'run' && copyKnown?.copy
+                      ? () =>
+                          onSearch({
+                            scope: 'session',
+                            runId: undefined,
+                            toolCallId: undefined,
+                            otherRunId: undefined,
+                            file: selected ?? undefined,
+                          })
+                      : undefined
+                  }
                   renderPart={
                     mode === 'server' && workspaces && selected && changes.from && changes.to
                       ? (close) => (

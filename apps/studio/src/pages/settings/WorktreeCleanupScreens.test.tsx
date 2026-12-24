@@ -157,7 +157,7 @@ async function click(el: HTMLElement | undefined | null) {
 const list = () => mount(<WorktreeReclaimSettings projectId="p" />);
 const modal = () => document.querySelector<HTMLElement>('[role="alertdialog"],[role="dialog"]');
 
-it('saves independent cleanup cards in General, starting off and enabling seven days without touching other rules', async () => {
+it('saves independent cleanup cards in General, and writes a period only once one is chosen', async () => {
   const view = await mount(<SettingsPage section="general" />);
   const scope = view.querySelector('[role="group"][aria-label="Automatic worktree cleanup"]');
   if (!scope) throw new Error('No cleanup cards');
@@ -165,9 +165,19 @@ it('saves independent cleanup cards in General, starting off and enabling seven 
   expect(deleted?.getAttribute('aria-checked')).toBe('false');
   await click(deleted);
   await click(card('After inactivity', scope));
+  await click(card('After inactivity', scope));
+  expect(button('After inactivity duration', view)).toBeUndefined();
+  await click(card('After inactivity', scope));
+  expect(writes).toHaveLength(1);
+  await click(button('After inactivity duration', view));
+  await click(
+    [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+      (row) => row.textContent === '90 days' || row.getAttribute('aria-label') === '90 days',
+    ),
+  );
   expect(writes).toEqual([
     { ...DEFAULT_WORKTREE_CLEANUP, worktreeOnDelete: true },
-    { ...DEFAULT_WORKTREE_CLEANUP, worktreeOnDelete: true, worktreeAfterDays: 7 },
+    { ...DEFAULT_WORKTREE_CLEANUP, worktreeOnDelete: true, worktreeAfterDays: 90 },
   ]);
   expect(card('When a conversation is deleted', view)?.getAttribute('aria-checked')).toBe('true');
   await click(card('After inactivity', view));
@@ -224,7 +234,8 @@ it.each([
     const label = `${name} duration`;
     expect(button(label, view)).toBeUndefined();
     await click(card(name, view));
-    expect(rules[rule]).toBe(7);
+    expect(rules[rule]).toBeNull();
+    expect(writes).toHaveLength(0);
     const choose = async (option: string) => {
       await click(button(label, view));
       await click(
@@ -251,7 +262,7 @@ it.each([
     await enter(min - 1);
     expect(button('Apply', view)?.disabled).toBe(true);
     await enter(days);
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(1);
     await click(button('Apply', view));
     expect(rules[rule]).toBe(days);
     await click(card(name, view));

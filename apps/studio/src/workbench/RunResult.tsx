@@ -283,7 +283,18 @@ export function RunResult({
             <Button
               variant="secondary"
               size="compact"
-              onClick={() => onOpenChanges({ scope: 'run', runId })}
+              onClick={() =>
+                onOpenChanges(
+                  bundle.source === 'worktree'
+                    ? {
+                        scope: 'session',
+                        ...(bundle.changes.kind === 'snapshot' && bundle.changes.files[0]
+                          ? { file: bundle.changes.files[0].path }
+                          : {}),
+                      }
+                    : { scope: 'run', runId },
+                )
+              }
             >
               {verdictLabel('review')}
             </Button>

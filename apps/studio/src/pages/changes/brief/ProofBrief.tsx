@@ -417,10 +417,7 @@ export function ProofBriefPanel({
         />
         {readOnly ? null : (
           <div
-            className={cn(
-              'mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden',
-              !desk && 'hidden',
-            )}
+            className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden"
           >
             <DecisionPanel
               key={`decision:${session.sessionId}`}

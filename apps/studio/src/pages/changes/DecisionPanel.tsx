@@ -187,8 +187,15 @@ export function DecisionPanel({
     folderFailed,
   });
   const { latest, earlier, settled, answered, busy, error, readFailed, focusState } = decision;
-  const tone = { quiet: judged && !settled, silent: !judged };
   const pinned = barSlot !== undefined;
+  const [applySlot, setApplySlot] = useState<HTMLElement | null>(null);
+  const [applyAction, setApplyAction] = useState<HTMLElement | null>(null);
+  const tone = {
+    quiet: judged && !settled && !primary,
+    silent: !judged,
+    actionRef: setApplyAction,
+    ...(pinned && judged ? { actionSlot: applySlot } : {}),
+  };
 
   const bar = (
     <section
@@ -233,7 +240,7 @@ export function DecisionPanel({
           </Button>
           {settled ? null : (
             <Button
-              variant={primary ? 'primary' : 'tertiary'}
+              variant={primary && !applyAction ? 'primary' : 'tertiary'}
               type="button"
               disabled={busy}
               onClick={() => void decision.decide('approved')}
@@ -242,6 +249,7 @@ export function DecisionPanel({
               {t('approve')}
             </Button>
           )}
+          {pinned ? <div ref={setApplySlot} className="flex empty:hidden" /> : null}
         </div>
       ) : null}
     </section>

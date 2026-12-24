@@ -256,10 +256,18 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
       );
       target().dispatchEvent(new Event('change', { bubbles: true }));
     });
+  const candidate = (goal: string) =>
+    act(async () => {
+      const select = document.querySelector<HTMLSelectElement>('select[aria-label="candidate"]')!;
+      const key = goal === 'First goal' ? 'm/c1' : 'mm/c1';
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, key);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
   const lines = (id: string) =>
     [...document.querySelectorAll(`[data-handoff-lines="${id}"] li`)].map((li) => li.textContent);
   const alert = () => document.querySelector('[role="alert"]')?.textContent ?? null;
   return {
+    candidate,
     api,
     adopt,
     onOpen,
@@ -315,6 +323,26 @@ it('a draft that arrives fills only the fields the person left alone', async () 
   expect(sheet.field('criteria').value).toBe('Drafted criterion');
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[0]?.[1]).toMatchObject({ minutesId: 'm', candidateId: 'c1' });
+});
+
+it('keeps what the person wrote on each draft while they look at another', async () => {
+  const sheet = await mount(
+    meeting({
+      minutes: [minutes('m', 'First goal', ['One']), minutes('mm', 'Second goal', ['Two'])],
+    }),
+  );
+  expect(sheet.field('goal').value).toBe('Second goal');
+  await sheet.write('goal', 'My second');
+  await sheet.write('criteria', '');
+  await sheet.candidate('First goal');
+  expect(sheet.field('goal').value).toBe('First goal');
+  await sheet.write('goal', 'My first');
+  await sheet.candidate('Second goal');
+  expect(sheet.field('goal').value).toBe('My second');
+  expect(sheet.field('criteria').value).toBe('');
+  await sheet.candidate('First goal');
+  expect(sheet.field('goal').value).toBe('My first');
+  expect(sheet.field('criteria').value).toBe('One');
 });
 
 it('the rest of a draft goes along unless the person leaves it out', async () => {

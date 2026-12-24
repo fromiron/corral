@@ -75,11 +75,24 @@ it.each([
   ],
   ['the only one, by name', ['unit'], ['pass'], 'unit passed'],
   ['how many passed', ['unit', 'lint'], ['pass', 'pass'], '2 passed'],
+  ['how many of the registered ones ran', ['unit', 'lint'], ['pass', 'not_run'], '1 of 2 passed'],
   ['that none ran', [], [], 'Not run'],
 ] as const)('says on the closed checks row %s', async (_what, names, verdicts, said) => {
   const rows = names.map((name, index) => check(name, verdicts[index] as 'pass'));
   const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
   expect(head(container, 'checks')?.getAttribute('aria-expanded')).toBe('false');
+  expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
+});
+
+it.each([
+  ['newly_failing', 'pass', 'unit failed · newly failing'],
+  ['unchanged', 'fail', 'unit failed · failed before the change too'],
+  ['only_on_head', 'not_run', 'unit failed'],
+] as const)('says whether a failure is new when the base was checked: %s', async (change, base, said) => {
+  const rows = [
+    { ...check('unit', 'fail'), base: { verdict: base, provenance: observed(BASE) }, change },
+  ];
+  const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
   expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
 });
 

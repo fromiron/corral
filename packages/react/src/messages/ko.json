@@ -7849,6 +7849,7 @@
     },
     "duration": "{rule} 기간",
     "days": "{count, number}일",
+    "choosePeriod": "기간 선택",
     "custom": "직접 입력",
     "customDays": "{rule} 일수 직접 입력",
     "apply": "적용",
@@ -8555,6 +8556,11 @@
     "checksPassed": "{count, number}개 통과",
     "checksFailed": "{count, number}개 실패",
     "checksOpen": "{count, number}개 판정 못 함",
+    "checksPartial": "{total, number}개 중 {count, number}개 통과",
+    "failed": {
+      "new": "새로 실패",
+      "old": "변경 전에도 실패"
+    },
     "checksStale": "이전 버전만 확인함",
     "checksNone": "실행 안 됨",
     "openChecks": "검사 기록 열기",
@@ -8576,6 +8582,8 @@
   "ReviewBar": {
     "area": "판단",
     "approve": "승인",
+    "approveOnly": "승인만 기록",
+    "openWhole": "대화 전체 변경 보기",
     "approved": "승인함",
     "changesRequested": "수정 요청함",
     "requestChanges": "수정 요청",

@@ -53,8 +53,10 @@ const noVisual = ({ visualCompare }: ProofBriefView) =>
   !visualCompare.pairs.length && missing(visualCompare.provenance, 'scenario_not_configured');
 
 export interface CheckStanding {
-  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'pass';
+  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'partial' | 'pass';
   names: string[];
+  total?: number;
+  before?: 'new' | 'old' | undefined;
 }
 
 export function checkStanding(brief: ProofBriefView): CheckStanding {
@@ -68,13 +70,27 @@ export function checkStanding(brief: ProofBriefView): CheckStanding {
   const named = (verdict: string) =>
     current.filter((check) => check.verdict === verdict).map((check) => check.name);
   const failed = named('fail');
-  if (failed.length) return { state: 'fail', names: failed };
+  if (failed.length) {
+    const failing = rows.filter((row) => failed.includes(row.name) && row.head.verdict === 'fail');
+    return {
+      state: 'fail',
+      names: failed,
+      before: failing.some((row) => row.change === 'newly_failing')
+        ? 'new'
+        : failing.every((row) => row.base.verdict === 'fail')
+          ? 'old'
+          : undefined,
+    };
+  }
   if (structural?.changes?.added.length)
     return { state: 'added', names: structural.changes.added.map(() => '') };
   const open = named('inconclusive');
   if (open.length) return { state: 'open', names: open };
   const passed = named('pass');
-  if (passed.length) return { state: 'pass', names: passed };
+  if (passed.length)
+    return passed.length < heads.length
+      ? { state: 'partial', names: passed, total: heads.length }
+      : { state: 'pass', names: passed };
   return { state: heads.some((check) => check.stale) ? 'stale' : 'none', names: [] };
 }
 
@@ -84,6 +100,7 @@ const CHECK_TONES: Record<CheckStanding['state'], EvidenceTone> = {
   fail: 'fail',
   added: 'warn',
   open: 'warn',
+  partial: 'warn',
   pass: 'pass',
 };
 
@@ -189,14 +206,19 @@ function BriefRows({
       : standing.state === 'stale'
         ? t('checksStale')
         : standing.state === 'fail'
-          ? count === 1
-            ? t('checkFailed', { name })
-            : t('checksFailed', { count })
+          ? [
+              count === 1 ? t('checkFailed', { name }) : t('checksFailed', { count }),
+              standing.before ? t(`failed.${standing.before}`) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
           : standing.state === 'added'
             ? `${tb('checks.added')} ${count}`
             : standing.state === 'open'
               ? t('checksOpen', { count })
-              : count === 1
+              : standing.state === 'partial'
+                ? t('checksPartial', { count, total: standing.total ?? count })
+                : count === 1
                 ? t('checkPassed', { name })
                 : t('checksPassed', { count });
   const checksEmpty = !checksCompare.rows.length && !checksCompare.structural;

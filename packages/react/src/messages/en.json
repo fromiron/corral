@@ -7849,6 +7849,7 @@
     },
     "duration": "{rule} duration",
     "days": "{count, plural, one {# day} other {# days}}",
+    "choosePeriod": "Choose a period",
     "custom": "Custom",
     "customDays": "Custom days for {rule}",
     "apply": "Apply",
@@ -8555,6 +8556,11 @@
     "checksPassed": "{count, number} passed",
     "checksFailed": "{count, number} failed",
     "checksOpen": "{count, number} without a verdict",
+    "checksPartial": "{count, number} of {total, number} passed",
+    "failed": {
+      "new": "newly failing",
+      "old": "failed before the change too"
+    },
     "checksStale": "Earlier version only",
     "checksNone": "Not run",
     "openChecks": "Open check records",
@@ -8576,6 +8582,8 @@
   "ReviewBar": {
     "area": "Decision",
     "approve": "Approve",
+    "approveOnly": "Record approval only",
+    "openWhole": "View all changes",
     "approved": "Approved",
     "changesRequested": "Changes requested",
     "requestChanges": "Request changes",
