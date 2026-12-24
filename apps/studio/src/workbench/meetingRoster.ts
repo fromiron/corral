@@ -16,6 +16,7 @@ export interface RosterDraft {
   choice: ModelChoice;
   wanted?: ModelChoice | undefined;
   bot?: { botId: string; face: MeetingBotFace } | undefined;
+  face?: MeetingBotFace | undefined;
   kept?: boolean;
   open: boolean;
 }
@@ -150,6 +151,7 @@ export const draftsFrom = (participants: readonly MeetingParticipant[]) =>
       prompt,
       wanted,
       bot: botId && face ? { botId, face } : undefined,
+      face,
       kept: true,
     }),
   );

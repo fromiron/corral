@@ -5921,7 +5921,9 @@
       "chat": "Conversation",
       "board": "Whiteboard"
     },
-    "chatBeside": "Conversation alongside"
+    "chatBeside": "Conversation alongside",
+    "firstQuestion": "First question",
+    "startOffered": "Start meeting"
   },
   "Assistant": {
     "title": "Assistant",
@@ -5969,6 +5971,32 @@
       "failed": "Failed",
       "interrupted": "Stopped",
       "cancelled": "Cancelled"
+    },
+    "offer": {
+      "edit": "Edit",
+      "bot": "Create bot",
+      "meeting": "Start meeting",
+      "work": "Start work",
+      "resume": "Continue",
+      "busy": "Creating…",
+      "botGone": "The bot made from this was deleted.",
+      "conversationGone": "The conversation made from this was deleted.",
+      "nameUsed": "Another bot already uses this name or alias. Change the name to create it.",
+      "unreadable": "The proposal could not be read.",
+      "unsent": "The meeting is open, but its first question was not sent.",
+      "question": "First question",
+      "people": "Participants",
+      "answers": "{count, plural, one {# answer} other {# answers}}",
+      "decisions": "{count, plural, one {# decision} other {# decisions}}",
+      "files": "{count, plural, one {# file changed} other {# files changed}}",
+      "passed": "{count, plural, one {# check passed} other {# checks passed}}",
+      "failed": "{count, plural, one {# check failed} other {# checks failed}}",
+      "result": "See result",
+      "starting": "Starting",
+      "permission": "Permissions: {mode}",
+      "editWork": "Edit work",
+      "title": "Name",
+      "request": "Request"
     }
   },
   "MeetingBots": {
@@ -6105,7 +6133,8 @@
     "pet": "Pet",
     "importPet": "Import a Codex pet",
     "petUnreadable": "This is not a readable Codex pet. Choose the downloaded zip, or its pet.json and spritesheet files.",
-    "petFailed": "The pet could not be saved. Try again."
+    "petFailed": "The pet could not be saved. Try again.",
+    "nameUsed": "Another bot already uses this name or alias."
   },
   "HatchPet": {
     "open": "Make a new pet",
@@ -6519,7 +6548,8 @@
       "ask": "Ask",
       "reply": "Reply",
       "ask_advisor": "Consult the advisor",
-      "workspace_status": "Read work status"
+      "workspace_status": "Read work status",
+      "propose": "Propose a next step"
     },
     "statRuns": "{count, plural, one {# run} other {# runs}}",
     "statSteps": "{count, plural, one {# tool or agent step} other {# tool and agent steps}}",

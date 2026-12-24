@@ -52,7 +52,7 @@ import { readPetPackage } from './pet/petPackage.ts';
 import { useReading } from './reading.ts';
 import { writeTeamFile } from './teamFile.ts';
 
-type Problem = 'conflict' | 'saveFailed' | 'deleteFailed';
+type Problem = 'conflict' | 'saveFailed' | 'deleteFailed' | 'nameUsed';
 
 export const problemOf = (error: unknown): Problem =>
   error instanceof Error && 'code' in error && error.code === 'REVISION_CONFLICT'
@@ -602,11 +602,13 @@ const listed = (aliases: readonly string[] | undefined) => aliases?.join(', ') ?
 export function BotEditor({
   bot,
   name = '',
+  offered,
   onSaved,
   onClose,
 }: {
   bot?: BotCard | undefined;
   name?: string;
+  offered?: { draft: MeetingBotDraft; make(draft: MeetingBotDraft): Promise<unknown> };
   onSaved?: (botId: string) => void;
   onClose: () => void;
 }) {
@@ -617,11 +619,13 @@ export function BotEditor({
     revision: bot?.revision ?? 0,
   }));
   const assistant = useAssistant();
-  const [first] = useState<MeetingBotDraft>(() => bot ?? blankBot([assistant, ...bots], name));
+  const [first] = useState<MeetingBotDraft>(
+    () => offered?.draft ?? bot ?? blankBot([assistant, ...bots], name),
+  );
   const [draft, setDraft] = useState(first);
   const [copied, setCopied] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
-  const [aliases, setAliases] = useState(listed(bot?.aliases));
+  const [aliases, setAliases] = useState(listed(first.aliases));
   const [opened, setOpened] = useState(() => writtenBot(first, listed(first.aliases)));
   const written = writtenBot(draft, aliases);
   const isAssistant = (calling: string) =>
@@ -636,8 +640,12 @@ export function BotEditor({
   });
   const models = useMeetingModels(busy);
   const change = (patch: Partial<MeetingBotDraft>) => setDraft((now) => ({ ...now, ...patch }));
-  const save = () =>
-    client?.saveBot(target.botId, { expectedRevision: target.revision, draft: written });
+  const save = async () => {
+    if (!offered)
+      return client?.saveBot(target.botId, { expectedRevision: target.revision, draft: written });
+    await offered.make(written);
+    return undefined;
+  };
   const copy = () => {
     const taken = new Set(bots.map((item) => item.name.toLowerCase()));
     setTarget({ botId: newBotId(), revision: 0 });
@@ -692,7 +700,12 @@ export function BotEditor({
       }
       onCopy={target.revision ? copy : undefined}
       onReload={takeSaved}
-      onSubmit={() => void act(async () => save(), problemOf)}
+      onSubmit={() =>
+        void act(save, (error) => {
+          const failed = problemOf(error);
+          return offered && failed === 'conflict' ? 'nameUsed' : failed;
+        })
+      }
       onClose={onClose}
     >
       <FaceField

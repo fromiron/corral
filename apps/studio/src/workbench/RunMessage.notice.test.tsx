@@ -29,6 +29,7 @@ vi.mock('../services.tsx', () => ({
 }));
 vi.mock('../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
+  remembered: (_key: string, initial: unknown) => initial,
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({

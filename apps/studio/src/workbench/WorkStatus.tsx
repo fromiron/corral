@@ -19,7 +19,7 @@ import { useSessionAge } from './useSessionAge.ts';
 const SHOWN = 3;
 
 type Look = [icon: ComponentProps<typeof AgentStatusIcon>['status'], tone: PresenceTone];
-const LOOK: Record<WorkState, Look> = {
+export const WORK_LOOK: Record<WorkState, Look> = {
   approval: ['waiting', 'warning'],
   question: ['waiting', 'warning'],
   secret: ['waiting', 'warning'],
@@ -35,7 +35,7 @@ const LOOK: Record<WorkState, Look> = {
   cancelled: ['stopped', 'neutral'],
 };
 
-const OPENS_CONVERSATION = new Set<WorkState>([
+export const OPENS_CONVERSATION = new Set<WorkState>([
   'running',
   'succeeded',
   'failed',
@@ -43,7 +43,12 @@ const OPENS_CONVERSATION = new Set<WorkState>([
   'cancelled',
 ]);
 
-function placeOf({ state, sessionId, runId, terminalId }: WorkRow) {
+export function placeOf({
+  state,
+  sessionId,
+  runId,
+  terminalId,
+}: Pick<WorkRow, 'state' | 'sessionId' | 'runId' | 'terminalId'>) {
   const conversation = { to: '/sessions/$sessionId', params: { sessionId }, search: {} } as const;
   if (OPENS_CONVERSATION.has(state)) return conversation;
   const kind =
@@ -60,7 +65,7 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
     <div className="min-w-0 overflow-hidden rounded-xl bg-card shadow-surface-2">
       <ul className="m-0 list-none divide-y divide-border p-0">
         {rows.map((row) => {
-          const [icon, tone] = LOOK[row.state];
+          const [icon, tone] = WORK_LOOK[row.state];
           return (
             <li key={row.sessionId}>
               <Link

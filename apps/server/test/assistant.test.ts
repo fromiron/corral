@@ -417,7 +417,7 @@ it('opens one meeting with the bot a card made and asks its first question once,
     meeting: {
       participants: [
         { botId, name: '루미', prompt: lumi.instructions, modelProfile: 'model-a' },
-        { name: '단비', role: '개발', modelProfile: 'model-a' },
+        { name: '단비', role: '개발', modelProfile: 'model-a', face: expect.any(String) },
       ],
       secretary: { name: '코리', modelProfile: 'model-a' },
     },
@@ -467,4 +467,19 @@ it('starts proposed work once and follows it to its end', async () => {
     state: 'done',
     target: { kind: 'conversation', sessionId, title: '임시 글 복구', status: 'question' },
   });
+  expect((await card.view()).target).toMatchObject({ said: null });
+  const quick = await s.propose({
+    work: { projectId: 'default', title: '문구 고치기', request: 'answer' },
+  });
+  await quick.accept();
+  await vi.waitFor(
+    async () =>
+      expect((await quick.view()).target).toMatchObject({
+        status: 'succeeded',
+        said: expect.stringMatching(/\S/),
+      }),
+    { timeout: 10_000 },
+  );
+  s.clock.advance(8 * 86_400_000);
+  expect((await quick.view()).target).toMatchObject({ status: 'succeeded' });
 });

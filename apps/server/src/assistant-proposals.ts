@@ -65,6 +65,7 @@ interface ProposalDeps {
   lastChoice(projectId: string, mode: 'mock' | 'live'): ModelChoice | null;
   run(runId: string): { projection: RunProjection; mode: 'mock' | 'live' } | null;
   artifact(runId: string, ref: string): string | null;
+  lastSaid(runId: string): string | null;
   row(projectId: string, sessionId: string): WorkRow | undefined;
   startWork(
     work: Extract<OutsideWork, { projectId: string }>,
@@ -72,6 +73,9 @@ interface ProposalDeps {
     mode: 'mock' | 'live',
   ): Promise<Outcome>;
 }
+
+const SAID_MAX = 2000;
+const ENDED = new Set<WorkRow['state']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
 
 const lower = (text: string) => text.toLowerCase();
 const callings = ({ name, aliases = [] }: Pick<MeetingBot, 'name' | 'aliases'>) =>
@@ -102,11 +106,11 @@ export class AssistantProposals {
   ): AssistantProposal | { problem: string } {
     const profile = this.deps.profile();
     const { bots } = this.deps.bots.list();
+    const worn = new Set([profile?.face, ...bots.map(({ face }) => face)]);
+    const free = MEETING_BOT_FACES.filter((one) => !worn.has(one));
     if (bot) {
       const { instructions: prompt, ...named } = bot;
-      const worn = new Set([profile?.face, ...bots.map(({ face }) => face)]);
-      const face = MEETING_BOT_FACES.find((one) => !worn.has(one)) ?? 'rabbit';
-      return { kind: 'bot', draft: { ...named, prompt, face } };
+      return { kind: 'bot', draft: { ...named, prompt, face: free[0] ?? 'rabbit' } };
     }
     const { projectId } = (meeting ?? work)!;
     if (!this.open(projectId))
@@ -132,6 +136,7 @@ export class AssistantProposals {
           return {
             participantId,
             name,
+            face: free.shift() ?? MEETING_BOT_FACES[index],
             prompt: instructions,
             ...(role ? { role } : {}),
             ...choice,
@@ -238,6 +243,10 @@ export class AssistantProposals {
         ? (meeting.decisions ?? []).filter((one) => activeMeetingDecision(meeting, one.versionId))
             .length
         : 0,
+      said:
+        proposal.kind === 'work' && row?.runId && ENDED.has(row.state)
+          ? (this.deps.lastSaid(row.runId)?.slice(0, SAID_MAX) ?? null)
+          : null,
     };
   }
 

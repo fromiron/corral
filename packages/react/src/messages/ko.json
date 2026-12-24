@@ -5921,7 +5921,9 @@
       "chat": "대화",
       "board": "화이트보드"
     },
-    "chatBeside": "대화 함께 보기"
+    "chatBeside": "대화 함께 보기",
+    "firstQuestion": "첫 질문",
+    "startOffered": "회의 시작"
   },
   "Assistant": {
     "title": "비서",
@@ -5969,6 +5971,32 @@
       "failed": "실패",
       "interrupted": "중단됨",
       "cancelled": "취소됨"
+    },
+    "offer": {
+      "edit": "수정",
+      "bot": "봇 만들기",
+      "meeting": "회의 시작",
+      "work": "작업 시작",
+      "resume": "이어서 하기",
+      "busy": "만드는 중…",
+      "botGone": "만든 봇을 삭제했습니다.",
+      "conversationGone": "만든 대화를 삭제했습니다.",
+      "nameUsed": "같은 이름이나 호칭을 쓰는 봇이 있습니다. 이름을 고쳐 만드세요.",
+      "unreadable": "제안을 읽지 못했습니다.",
+      "unsent": "회의는 만들었지만 첫 질문을 보내지 못했습니다.",
+      "question": "첫 질문",
+      "people": "참가자",
+      "answers": "답변 {count, number}개",
+      "decisions": "결정 {count, number}개",
+      "files": "파일 {count, number}개 변경",
+      "passed": "검사 {count, number}개 통과",
+      "failed": "검사 {count, number}개 실패",
+      "result": "결과 보기",
+      "starting": "시작하는 중",
+      "permission": "권한 {mode}",
+      "editWork": "작업 수정",
+      "title": "이름",
+      "request": "요청문"
     }
   },
   "MeetingBots": {
@@ -6105,7 +6133,8 @@
     "pet": "펫",
     "importPet": "Codex 펫 가져오기",
     "petUnreadable": "Codex 펫으로 읽을 수 없습니다. 내려받은 zip이나 pet.json과 그림 파일을 고르세요.",
-    "petFailed": "펫을 저장하지 못했습니다. 다시 시도하세요."
+    "petFailed": "펫을 저장하지 못했습니다. 다시 시도하세요.",
+    "nameUsed": "같은 이름이나 호칭을 쓰는 봇이 있습니다."
   },
   "HatchPet": {
     "open": "새 펫 만들기",
@@ -6519,7 +6548,8 @@
       "ask": "질문",
       "reply": "답변",
       "ask_advisor": "어드바이저에게 질문",
-      "workspace_status": "작업 현황 읽기"
+      "workspace_status": "작업 현황 읽기",
+      "propose": "다음 할 일 제안"
     },
     "statRuns": "실행 {count}개",
     "statSteps": "도구·에이전트 {count}단계",

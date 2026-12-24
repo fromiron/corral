@@ -112,6 +112,8 @@ export function NewMeetingDialog({
   const [picking, setPicking] = useState<string[] | null>(null);
   const [picked, setPicked] = useState(seed?.addPeople ?? false);
   const [title, setTitle] = useState(seed?.title || t('defaultTitle'));
+  const offer = seed?.offer;
+  const [question, setQuestion] = useState(offer?.question ?? '');
   const [draftParticipants, setParticipants] = useState<RosterDraft[]>(() =>
     seed?.participants ? draftsFrom(seed.participants) : TEMPLATE.map((id) => blankDraft(id)),
   );
@@ -130,7 +132,7 @@ export function NewMeetingDialog({
     usedNames.add(name.toLowerCase());
     return { ...item, name, choice };
   });
-  const withFaces = participants.some((item) => item.bot);
+  const withFaces = participants.some((item) => item.bot || item.face);
   const [secretaryChoice, setSecretary] = useState<ModelChoice>(NO_MODEL);
   const [secretaryWanted, setSecretaryWanted] = useState(seed?.secretary);
   const secretary = settled(secretaryChoice, secretaryWanted ?? profile?.model, 0);
@@ -143,7 +145,11 @@ export function NewMeetingDialog({
     ),
   );
   const misnamed = [...problems.values()].some((problem) => problem.name || problem.aliases);
-  const ready = unavailable.length === 0 && isAvailable(secretary) && !misnamed;
+  const ready =
+    unavailable.length === 0 &&
+    isAvailable(secretary) &&
+    !misnamed &&
+    (!offer || Boolean(question.trim()));
   const change = (key: string, patch: Partial<RosterDraft>) =>
     setParticipants((current) =>
       current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
@@ -170,6 +176,7 @@ export function NewMeetingDialog({
         const role = item.role.trim();
         return {
           participantId: `p${index + 1}`,
+          ...(item.face ? { face: item.face } : {}),
           ...item.bot,
           name: item.name.trim(),
           ...(aliases.length ? { aliases } : {}),
@@ -183,6 +190,14 @@ export function NewMeetingDialog({
     setSaving(true);
     setError('');
     try {
+      if (offer) {
+        await offer.start({
+          title: title.trim() || t('defaultTitle'),
+          question: question.trim(),
+          meeting,
+        });
+        return onClose();
+      }
       const result = await repository.createSession({
         projectId,
         title: title.trim() || t('defaultTitle'),
@@ -288,6 +303,18 @@ export function NewMeetingDialog({
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </label>
+              {offer ? (
+                <label className="flex flex-col gap-1">
+                  <span className={FIELD_LABEL}>{t('firstQuestion')}</span>
+                  <Textarea
+                    value={question}
+                    maxLength={20_000}
+                    rows={3}
+                    required
+                    onChange={(event) => setQuestion(event.target.value)}
+                  />
+                </label>
+              ) : null}
               <div className="flex min-w-0 flex-col gap-1">
                 <span id={`${formId}-teams`} className={FIELD_LABEL}>
                   {tb('teams')}
@@ -356,7 +383,12 @@ export function NewMeetingDialog({
                         </Tooltip>
                         <div className="flex min-w-0 items-center gap-2">
                           {withFaces ? (
-                            <AgentAvatar name={item.name} face={item.bot?.face} size={28} round />
+                            <AgentAvatar
+                              name={item.name}
+                              face={item.bot?.face ?? item.face}
+                              size={28}
+                              round
+                            />
                           ) : null}
                           <Input
                             aria-label={t('participantName', { number })}
@@ -574,7 +606,7 @@ export function NewMeetingDialog({
                 {t('cancel')}
               </Button>
               <Button type="submit" disabled={saving || !ready}>
-                {saving ? t('creating') : t('create')}
+                {saving ? t('creating') : offer ? t('startOffered') : t('create')}
               </Button>
             </DialogFooter>
           </div>

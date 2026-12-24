@@ -1,6 +1,8 @@
 import type {
   AcpRegistryCatalog,
   AssistantProfile,
+  AssistantProposal,
+  AssistantProposalView,
   CallChangeEvidence,
   CheckpointRestore,
   CheckpointRestorePlan,
@@ -711,6 +713,12 @@ export interface AssistantClient {
   profile(): Promise<AssistantProfile | null>;
   save(request: SaveAssistant): Promise<AssistantProfile>;
   status(): Promise<WorkspaceStatus>;
+  proposal(runId: string, callId: string): Promise<AssistantProposalView>;
+  accept(
+    runId: string,
+    callId: string,
+    proposal: AssistantProposal,
+  ): Promise<AssistantProposalView>;
 }
 
 export class AssistantApi implements AssistantClient {
@@ -727,6 +735,22 @@ export class AssistantApi implements AssistantClient {
   }
   status(): Promise<WorkspaceStatus> {
     return this.http.json('/assistant/status');
+  }
+  proposal(runId: string, callId: string): Promise<AssistantProposalView> {
+    return this.http.json(this.card(runId, callId));
+  }
+  accept(
+    runId: string,
+    callId: string,
+    proposal: AssistantProposal,
+  ): Promise<AssistantProposalView> {
+    return this.http.json(this.card(runId, callId), {
+      method: 'POST',
+      body: JSON.stringify({ proposal }),
+    });
+  }
+  private card(runId: string, callId: string) {
+    return `/assistant/proposals/${encodeURIComponent(runId)}/${encodeURIComponent(callId)}`;
   }
 }
 

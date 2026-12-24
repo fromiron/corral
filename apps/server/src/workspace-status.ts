@@ -31,7 +31,11 @@ const listed = `WITH listed AS (
 export function readWorkspaceStatus(
   db: Db,
   now: string,
-  { shares = false, projectId = null }: { shares?: boolean; projectId?: string | null } = {},
+  {
+    shares = false,
+    projectId = null,
+    days = FINISHED_DAYS,
+  }: { shares?: boolean; projectId?: string | null; days?: number | null } = {},
 ): WorkspaceStatus {
   const names = new Map(
     db
@@ -67,7 +71,7 @@ export function readWorkspaceStatus(
       ORDER BY r.started_at DESC, r.rowid DESC`)
       .all({ projectId }),
   );
-  const since = new Date(Date.parse(now) - FINISHED_DAYS * 86_400_000).toISOString();
+  const since = days === null ? '' : new Date(Date.parse(now) - days * 86_400_000).toISOString();
   const finished = firstOf(
     db
       .prepare<{ projectId: string | null; since: string }, WorkRow>(`

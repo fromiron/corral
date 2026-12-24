@@ -175,6 +175,7 @@ export const AssistantProposalView = z.strictObject({
         runId: Identifier.nullable(),
         answers: z.int().min(0),
         decisions: z.int().min(0),
+        said: z.string().nullable(),
       }),
     ])
     .nullable(),
