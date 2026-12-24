@@ -841,9 +841,7 @@ it('places a delivered instruction inside the run that read it, not after its an
   expect(read.emptyFor.get(steer.entryId)).toBe(asked.entryId);
   expect(placeEntries([asked, steer], () => undefined).readWithin.size).toBe(1);
   for (const status of ['queued', 'not_delivered', 'expired'] as const)
-    expect(
-      placeEntries([asked, steer], () => ({ ...directive, status })).readWithin.size,
-    ).toBe(0);
+    expect(placeEntries([asked, steer], () => ({ ...directive, status })).readWithin.size).toBe(0);
   expect(placeEntries([steer], () => directive).readWithin.size).toBe(0);
 });
 

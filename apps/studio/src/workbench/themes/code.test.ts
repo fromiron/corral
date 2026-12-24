@@ -156,7 +156,8 @@ describe('diff and source view theme', () => {
       ['dark', ['#26562e', '#602c2e']],
     ] as const)
       for (const color of Object.values(READABLE_ON_CHANGE[type]))
-        for (const ground of grounds) expect(contrastRatio(color, ground)).toBeGreaterThanOrEqual(4.5);
+        for (const ground of grounds)
+          expect(contrastRatio(color, ground)).toBeGreaterThanOrEqual(4.5);
     expect(diffThemes(null)).toBe(DEFAULT_DIFF_THEMES);
     expect(diffThemes(monokai)).toBe(NAMED_DIFF_THEMES);
   });

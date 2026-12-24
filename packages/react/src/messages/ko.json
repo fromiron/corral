@@ -3924,7 +3924,6 @@
     }
   },
   "RuntimeRecovery": {
-    "title": "실행 복구",
     "unavailable": "실행을 복구할 수 없습니다.",
     "tree": "파일: {tree}",
     "noFiles": "워크트리 없음",
@@ -3951,7 +3950,9 @@
     "checkEffects": "실행 이벤트 확인",
     "checkFiles": "파일 작업 확인",
     "reconnect": "재접속",
-    "reconnectHint": "이 실행과의 연결이 끊겼습니다."
+    "reconnectHint": "이 실행과의 연결이 끊겼습니다.",
+    "resume": "멈춘 곳에서 이어 하기",
+    "points": "복구 지점 {count}개"
   },
   "Diagnostics": {
     "title": "진단",

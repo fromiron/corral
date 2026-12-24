@@ -84,7 +84,8 @@ function collect(timeline: HTMLElement, rows: readonly FindRow[], query: string)
     };
     const addSent = (part: string, source: string, sent: HTMLElement | null | undefined) => {
       const body =
-        sent?.querySelector<HTMLElement>(':scope > div:first-child p.whitespace-pre-wrap') ?? undefined;
+        sent?.querySelector<HTMLElement>(':scope > div:first-child p.whitespace-pre-wrap') ??
+        undefined;
       const fold = body?.parentElement?.parentElement?.querySelector<HTMLButtonElement>(
         'button[aria-expanded="false"][aria-controls]',
       );

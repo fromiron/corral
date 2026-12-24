@@ -92,7 +92,8 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
       <ul className="m-0 list-none divide-y divide-border p-0">
         {rows.map((row) => {
           const facts = factsOf(row);
-          const lead = row.state === 'succeeded' ? facts.find((fact) => FACT_TONE[fact]) : undefined;
+          const lead =
+            row.state === 'succeeded' ? facts.find((fact) => FACT_TONE[fact]) : undefined;
           const [icon, tone] = (lead && FACT_TONE[lead]) ?? WORK_LOOK[row.state];
           const files = row.state === 'running' ? null : row.result?.changedFiles;
           return (

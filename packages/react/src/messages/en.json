@@ -3924,7 +3924,6 @@
     }
   },
   "RuntimeRecovery": {
-    "title": "Runtime recovery",
     "unavailable": "Runtime recovery is unavailable.",
     "tree": "Files: {tree}",
     "noFiles": "no worktree",
@@ -3951,7 +3950,9 @@
     "checkEffects": "Review Run events",
     "checkFiles": "Review file operations",
     "reconnect": "Reconnect",
-    "reconnectHint": "The connection to this Run was interrupted."
+    "reconnectHint": "The connection to this Run was interrupted.",
+    "resume": "Continue from where it stopped",
+    "points": "{count, plural, one {# recovery point} other {# recovery points}}"
   },
   "Diagnostics": {
     "title": "Diagnostics",

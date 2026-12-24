@@ -415,7 +415,9 @@ function Plan({
       data-testid="apply-original"
       disabled={disabled || held}
       onClick={onApply}
-      className={pinned ? 'pointer-coarse:min-h-11' : 'h-auto min-h-8 whitespace-normal py-1.5 text-left'}
+      className={
+        pinned ? 'pointer-coarse:min-h-11' : 'h-auto min-h-8 whitespace-normal py-1.5 text-left'
+      }
     >
       {(pinned ? tb : t)('apply', { count: view.applying })}
     </Button>

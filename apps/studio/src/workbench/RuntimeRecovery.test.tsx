@@ -127,6 +127,49 @@ it('writes the checkpoint time in the chosen language, not the browser’s', asy
   }
 });
 
+it('offers the nearest usable checkpoint first and hands the other actions a quieter place', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const at = (id: string, ready: boolean) =>
+    ({
+      checkpointId: id,
+      contextHash: id.repeat(64).slice(0, 64),
+      tree: null,
+      runtime: 'pi-core',
+      createdAt: '2026-11-10T00:00:00Z',
+      ready,
+      blockers: ready ? [] : ['newer_instruction'],
+      manifestHash: 'm',
+      sourceSeq: 3,
+    }) as unknown as RuntimeCheckpointView;
+  const resumeRuntime = vi.fn(async (_request: { checkpointId: string }) => ({ runId: 'run_2' }));
+  fixture.services = {
+    workspaces: {
+      runtimeCheckpoints: async () => [at('a', false), at('b', true), at('c', true)],
+      resumeRuntime,
+    },
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  cleanups.push(async () => act(async () => root.unmount()));
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={en} timeZone="UTC">
+        <RuntimeRecovery
+          runId="run_1"
+          sessionId="session_1"
+          actions={(continuable) => <button type="button">{continuable ? 'quiet' : 'main'}</button>}
+        />
+      </IntlProvider>,
+    ),
+  );
+  expect(container.querySelector('details')?.open).toBe(false);
+  const [first, second] = container.querySelectorAll('button');
+  expect(first?.textContent).toBe(en.RuntimeRecovery.resume);
+  expect(second?.textContent).toBe('quiet');
+  await act(async () => first?.click());
+  expect(resumeRuntime.mock.calls[0]?.[0].checkpointId).toBe('b');
+});
+
 it('stays out of the conversation when no checkpoint was kept', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   fixture.services = { workspaces: { runtimeCheckpoints: async () => [] } };
