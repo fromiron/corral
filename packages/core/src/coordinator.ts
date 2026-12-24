@@ -641,6 +641,7 @@ export interface CoordinatorDeps {
     agents: readonly AgentConfig[],
     sessionId: string | undefined,
     mode: 'mock' | 'live',
+    requiresImages?: boolean,
   ): { writer: boolean } | { error: CommandError };
   previewTools?: {
     closeRun(runId: string): Promise<void>;
@@ -2581,7 +2582,12 @@ export class Coordinator {
         code: 'CAPABILITY_DENIED',
         message: 'External agent admission is unavailable',
       });
-    const externalAccess = this.admitExternalAgents?.(agents, request.sessionId, request.mode);
+    const externalAccess = this.admitExternalAgents?.(
+      agents,
+      request.sessionId,
+      request.mode,
+      Boolean(input.images?.length),
+    );
     if (externalAccess && 'error' in externalAccess) return refuse(externalAccess.error);
     const overCaps = limitViolations(limits, this.policy);
     if (overCaps.length) return refuse({ code: 'LIMIT_REACHED', message: overCaps.join('; ') });

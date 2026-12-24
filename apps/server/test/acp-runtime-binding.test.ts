@@ -20,6 +20,7 @@ import {
 import { externalTurnViews, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
 import { ScriptedAgentAdapter } from '@corral/testkit';
+import { PNG } from 'pngjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { acpSessionStore } from '../src/acp-registry/binder.ts';
 import { startCorralServer } from '../src/app.ts';
@@ -97,7 +98,8 @@ async function fixture() {
       headers.set('origin', url);
       headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
       headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
-      if (init?.body) headers.set('content-type', 'application/json');
+      if (init?.body && !headers.has('content-type'))
+        headers.set('content-type', 'application/json');
       return fetch(input, { ...init, headers });
     }) as typeof fetch;
   };
@@ -592,6 +594,71 @@ it('compares one ACP and two Pi attempts at the same pinned starting tree', asyn
   expect((await send({ ...command, commandId: 'compare_missing_acp' })).status).toBe(403);
   expect(f.server.coordinator.listRuns()).toHaveLength(3);
   expect(await (await f.request(`/sessions/${f.sessionId}/attempt-groups`)).json()).toHaveLength(1);
+});
+
+async function imageRequest(agentId: string): Promise<CreateRunRequest> {
+  const pixel = new PNG({ width: 1, height: 1 });
+  pixel.data = Buffer.from([255, 0, 0, 255]);
+  const image = await f
+    .files()
+    .uploadImage(
+      f.sessionId,
+      'red.png',
+      new Blob([Uint8Array.from(PNG.sync.write(pixel))], { type: 'image/png' }),
+    );
+  return {
+    schemaVersion: '0.1',
+    commandId: 'image_turn',
+    mode: 'live',
+    sessionId: f.sessionId,
+    references: [image],
+    ...f.external(agentId, '@say Received'),
+  };
+}
+
+it.each(['images', 'v2,images'])(
+  'sends a verified ACP image block when advertised (%s)',
+  async (caps) => {
+    vi.stubEnv('ACP_FIXTURE_CAPS', caps);
+    const { agentId } = await f.registerFixture();
+    const request = await imageRequest(agentId);
+    expect((await f.api().checkExternalAgent(agentId)).probeState).toBe('ready');
+    expect(await f.transport().prepareRun(request)).toEqual({ ready: true, problems: [] });
+    expect((await f.finish(f.transport().startRun(request))).status).toBe('succeeded');
+    const image = request.references![0]!;
+    if (image.kind !== 'image_attachment') throw new Error('Expected image');
+    expect(f.log().filter((entry) => entry.event === 'prompt')).toMatchObject([
+      { images: [{ mimeType: 'image/png', sha256: image.sha256 }] },
+    ]);
+  },
+);
+
+it('rechecks image support on the actual ACP connection after a catalog discovery', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'images');
+  const { agentId } = await f.registerFixture();
+  const request = await imageRequest(agentId);
+  expect((await f.api().discoverExternalAgentCatalog(agentId)).imageInput).toBe(true);
+  vi.stubEnv('ACP_FIXTURE_CAPS', '');
+  expect((await f.finish(f.transport().startRun(request))).status).toBe('failed');
+  expect(f.log().some((e) => e.event === 'prompt')).toBe(false);
+  expect(await f.transport().prepareRun(request)).toMatchObject({
+    ready: false,
+    problems: [{ reason: 'images_not_supported' }],
+  });
+});
+
+it('refuses unconfirmed and unsupported ACP image input before creating a run', async () => {
+  const { agentId } = await f.registerFixture();
+  const request = await imageRequest(agentId);
+  const error = { code: 'CAPABILITY_DENIED', reason: 'images_not_supported' };
+  expect(await f.transport().prepareRun(request)).toMatchObject({
+    ready: false,
+    problems: [error],
+  });
+  expect((await f.api().checkExternalAgent(agentId)).probeState).toBe('ready');
+  expect(await f.transport().startRun(request)).toMatchObject({ runId: null, receipt: { error } });
+  expect(f.server.coordinator.listRuns()).toHaveLength(0);
+  expect(f.log().some((e) => e.event === 'prompt')).toBe(false);
 });
 
 it('checks external drivers and reviewer capability before spawning any agent', async () => {

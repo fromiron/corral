@@ -14,7 +14,9 @@
 
 Registry에서 npm 패키지로 설치한 에이전트(`npx`)는 설치된 스크립트와 인자를 그대로 두고 현재 Corral 서버의 Node로 실행한다. AppImage의 임시 위치가 바뀌어도 진단·로그인·목록 조회·대화에 이 규칙을 적용한다. PATH 프리셋, 직접 입력한 명령과 다른 배포 방식의 실행 파일은 바꾸지 않는다.
 
-`probeAcpAgent`는 실행 파일을 확인하고 ACP `initialize`만 호출한다. 인증, 세션 생성, 프롬프트 전송은 하지 않는다. 실행 파일을 찾을 수 없으면 `not_found`, 잘못된 응답·시간 초과·비정상 종료·정리 미확인은 `handshake_failed`, 선택한 프로토콜에 맞지 않는 응답은 `unsupported_version`이다. 정상 초기화 이후 종료가 확인되면 `ready`를 반환한다. 이때 호스트가 프로세스를 강제로 정리했어도 초기화 관측은 유효하다. `initialize` 응답의 `authMethods`가 비어 있지 않으면 로그인 방법을 알린 것(`advertised`), 비어 있거나 없으면 `none`으로 기록한다. 진단은 인증하지 않으므로 로그인됐는지는 알지 못한다. 진단 결과는 표시이고, 진단하지 않았거나 실패한 에이전트의 실행을 접수에서 막지 않는다.
+`probeAcpAgent`는 실행 파일을 확인하고 ACP `initialize`만 호출한다. 인증, 세션 생성, 프롬프트 전송은 하지 않는다. 실행 파일을 찾을 수 없으면 `not_found`, 잘못된 응답·시간 초과·비정상 종료·정리 미확인은 `handshake_failed`, 선택한 프로토콜에 맞지 않는 응답은 `unsupported_version`이다. 정상 초기화 이후 종료가 확인되면 `ready`를 반환한다. 이때 호스트가 프로세스를 강제로 정리했어도 초기화 관측은 유효하다. `initialize` 응답의 `authMethods`가 비어 있지 않으면 로그인 방법을 알린 것(`advertised`), 비어 있거나 없으면 `none`으로 기록한다. 진단은 인증하지 않으므로 로그인됐는지는 알지 못한다. 텍스트 요청은 진단 결과로 접수를 막지 않는다.
+
+이미지를 첨부한 요청은 등록 명령의 진단, 모델 탐색 또는 대화 초기화에서 [v1 `agentCapabilities.promptCapabilities.image: true`](https://agentclientprotocol.com/protocol/v1/initialization) 또는 [v2 `capabilities.session.prompt.image` 객체](https://agentclientprotocol.com/protocol/v2/initialization)를 확인한 경우에만 받는다. 명령·환경·프로토콜 설정이 달라지면 이 기록을 지운다. 미확인 또는 미지원이면 준비와 접수 모두 `CAPABILITY_DENIED`와 사유 `images_not_supported`를 돌려준다. 실제 연결에서도 지원을 다시 확인하고 달라졌으면 프롬프트 없이 실패한다. 해당 실행의 첫 `session/prompt`에서 텍스트 뒤에 호스트가 검증한 이미지마다 `{type: "image", mimeType: "image/png", data}` 블록을 붙인다. data는 원래 PNG 바이트의 base64이며 뒤따르는 지시에는 다시 보내지 않는다.
 
 ### 프로토콜 버전
 

@@ -2545,7 +2545,12 @@ async function createCorralServer(
           },
         };
       if (request.choice.externalAgent) {
-        const result = external.admit([mainAgent(request)], request.sessionId, request.mode);
+        const result = external.admit(
+          [mainAgent(request)],
+          request.sessionId,
+          request.mode,
+          request.references?.some((reference) => reference.kind === 'image_attachment'),
+        );
         return 'error' in result ? { field: 'model', error: result.error } : null;
       }
       const error = coordinator.startRefusal(
