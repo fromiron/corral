@@ -65,7 +65,7 @@ it('keeps a role’s unconfirmed result in view beside a failed advisor', () => 
   request(projection, 'exec_writer', 'unknown');
   const action = conversationAction({ projection, approvals: 0, questions: 0 });
   expect(action.visible).toBe(true);
-  expect(action.unclearCauses).toEqual(['model', 'usage']);
+  expect(action.unclearCauses).toEqual(['model']);
 });
 
 it('raises nothing for an advisor that failed alone', () => {

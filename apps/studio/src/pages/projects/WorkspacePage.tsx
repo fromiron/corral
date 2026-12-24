@@ -742,7 +742,7 @@ function useWorkingCopies(sessions: WorkSession[]) {
 
 const SETUP_COLOR = { setupRunning: 'blue', setupFailed: 'red', setupUncertain: 'amber' } as const;
 
-/** The source folder, and each session's working copy (path, branch, uncommitted, session). */
+/** The source folder, and each session's working copy (branch, uncommitted, session). */
 function EnvironmentPanel({
   projectId,
   folder,
@@ -816,7 +816,6 @@ function EnvironmentPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>{t('session')}</TableHead>
-                <TableHead>{t('path')}</TableHead>
                 <TableHead>{t('branch')}</TableHead>
                 <TableHead>{t('changes')}</TableHead>
               </TableRow>
@@ -858,8 +857,6 @@ function EnvironmentPanel({
                       </Badge>
                     ) : null}
                   </TableCell>
-                  {/* No API reports a copy's location; it is not guessed. */}
-                  <TableCell>{noInfo}</TableCell>
                   <TableCell>
                     {copy.state === 'copy' && copy.git?.branch
                       ? copy.git.branch

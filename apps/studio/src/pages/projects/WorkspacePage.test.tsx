@@ -553,8 +553,8 @@ it('shows the source folder and each working copy, saying where nothing is known
     tr.textContent?.includes('Fix the build'),
   );
   expect(row).toBeTruthy();
-  // Path, branch and changes are not reported for this copy: none of them reads as "none".
-  expect(row?.textContent?.match(/No information/g)?.length).toBe(3);
+  // Branch and changes are not reported for this copy: neither reads as "none".
+  expect(row?.textContent?.match(/No information/g)?.length).toBe(2);
   expect(panel.textContent).not.toContain('Plan the release');
   // The folder's state is said once, in the header above the tabs.
   expect(
@@ -584,7 +584,7 @@ it.each([
     const row = [...container.querySelectorAll('[role="tabpanel"] tr')].find((tr) =>
       tr.textContent?.includes('Fix the build'),
     );
-    expect(row?.querySelectorAll('td')[2]?.textContent).toBe(branch);
+    expect(row?.querySelectorAll('td')[1]?.textContent).toBe(branch);
   },
 );
 

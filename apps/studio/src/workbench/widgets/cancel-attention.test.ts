@@ -72,14 +72,13 @@ it('confirmed user cancellation is not an unresolved external effect', async () 
   ).toMatchObject({ visible: false, count: 0, hasFailure: false });
 });
 
-it('cancellation does not hide unreported usage, real failure or unconfirmed termination', () => {
+it('cancellation hides no real failure or unconfirmed termination, and unreported usage asks nothing', () => {
   const projection = emptyProjection('run_cancelled');
   projection.status = 'cancelled';
   projection.usage.image = imageWithoutCost;
-  expect(effectAttention(projection).unclearEffects).toBe(1);
-  delete projection.usage.image;
   projection.modelCalls.call = callWithoutUsage;
-  expect(effectAttention(projection).unclearEffects).toBe(1);
+  expect(effectAttention(projection).unclearEffects).toBe(0);
+  delete projection.usage.image;
   delete projection.modelCalls.call;
   projection.statusReason = 'service_termination_unconfirmed';
   expect(effectAttention(projection).unclearEffects).toBe(1);
@@ -109,9 +108,6 @@ it('the attention banner names why an outcome is unclear', () => {
         ...effectAttention(projection),
       }),
     );
-  projection.usage.image = imageWithoutCost;
-  expect(copy()).toEqual(['actionUsageUnknown']);
-  delete projection.usage.image;
   projection.statusReason = 'service_termination_unconfirmed';
   expect(copy()).toEqual(['actionStopUnconfirmed']);
   projection.statusReason = null;
@@ -127,10 +123,10 @@ it('the attention banner names why an outcome is unclear', () => {
   };
   expect(copy()).toEqual(['actionUnclear']);
   // Several causes are each named; nothing unclear shows nothing.
-  projection.usage.image = imageWithoutCost;
-  expect(copy()).toEqual(['actionUnclear', 'actionUsageUnknown']);
+  projection.statusReason = 'service_termination_unconfirmed';
+  expect(copy()).toEqual(['actionUnclear', 'actionStopUnconfirmed']);
   delete projection.effects.write;
-  delete projection.usage.image;
+  projection.statusReason = null;
   expect(copy()).toEqual([]);
 });
 

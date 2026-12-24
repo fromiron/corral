@@ -1535,7 +1535,7 @@
     "column": {
       "name": "Name",
       "contents": "Runs",
-      "saved": "Saved",
+      "active": "Last active",
       "actions": "Actions"
     },
     "createdWithoutFolder": "Project created · Folder not linked",
@@ -4248,7 +4248,6 @@
     "actionUnclear": "An operation has an unconfirmed outcome",
     "actionModelUnknown": "A model request has an unconfirmed outcome",
     "runStatusAnnouncement": "Run status: {status}",
-    "actionUsageUnknown": "Some usage was not reported",
     "actionStopUnconfirmed": "The stop could not be confirmed",
     "actionMixed": "{count} items need attention",
     "actionOpen": "Respond",

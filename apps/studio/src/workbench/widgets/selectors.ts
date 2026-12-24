@@ -325,8 +325,8 @@ export function presentContext(input: {
   };
 }
 
-/** Why an outcome is unclear: an effect, unreported usage, or a stop. */
-export type UnclearCause = 'effect' | 'model' | 'usage' | 'termination';
+/** Why an outcome is unclear: an effect, a model request, or a stop. */
+export type UnclearCause = 'effect' | 'model' | 'termination';
 
 export function actionRequired(input: {
   pendingApprovals: number;
@@ -366,7 +366,6 @@ export function actionRequired(input: {
 const unclearCopy = {
   effect: 'actionUnclear',
   model: 'actionModelUnknown',
-  usage: 'actionUsageUnknown',
   termination: 'actionStopUnconfirmed',
 } as const;
 
@@ -393,8 +392,6 @@ export function actionCopy(action: ReturnType<typeof actionRequired>) {
 
 export function effectAttention(projection: RunProjection | null) {
   const effects = Object.values(projection?.effects ?? {});
-  const totals = projection ? usageTotals(projection) : null;
-  const usageUnknown = (totals?.unknown ?? 0) > 0 || (totals?.imageCostUnknown ?? 0) > 0;
   const terminationUnknown =
     projection?.statusReason?.endsWith('termination_unconfirmed') === true ||
     Object.values(projection?.executions ?? {}).some(
@@ -405,14 +402,13 @@ export function effectAttention(projection: RunProjection | null) {
   const unclearCauses: UnclearCause[] = [
     ...(unknown.some((effect) => effect.kind !== 'model_request') ? (['effect'] as const) : []),
     ...(unknown.some((effect) => effect.kind === 'model_request') ? (['model'] as const) : []),
-    ...(usageUnknown ? (['usage'] as const) : []),
     ...(terminationUnknown ? (['termination'] as const) : []),
   ];
   return {
     failedEffects: effects.filter((effect) => effect.outcome === 'failed').length,
-    // A confirmed cancellation is a settled outcome. Unknown effects, unconfirmed cleanup
-    // and unreported usage stay visible even when the run was intentionally stopped.
-    unclearEffects: Math.max(unknownEffects, usageUnknown || terminationUnknown ? 1 : 0),
+    // A confirmed cancellation is a settled outcome. Unknown effects and unconfirmed cleanup
+    // stay visible even when the run was intentionally stopped.
+    unclearEffects: Math.max(unknownEffects, terminationUnknown ? 1 : 0),
     unclearCauses,
   };
 }

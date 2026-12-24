@@ -9,9 +9,12 @@ import {
   EDITOR_COLOR_TOKENS,
   editorThemeData,
   NAMED_DIFF_THEMES,
+  READABLE_ON_CHANGE,
+  readableOnChange,
   TERMINAL_COLOR_TOKENS,
   terminalTheme,
 } from './code.ts';
+import { contrastRatio } from './color.ts';
 import type { Palette } from './palette.ts';
 
 const declared = new Set(
@@ -142,8 +145,18 @@ describe('terminal (xterm) theme', () => {
 });
 
 describe('diff and source view theme', () => {
-  it('keeps GitHub light and dark without a named theme', () => {
-    expect(DEFAULT_DIFF_THEMES).toEqual({ dark: 'github-dark', light: 'github-light' });
+  it('keeps GitHub light and dark without a named theme, in colors that read on a changed line', () => {
+    const theme = { name: 'github-light', tokenColors: [{ settings: { foreground: '#D73A49' } }] };
+    expect(readableOnChange(theme, 'light')).toEqual({
+      name: DEFAULT_DIFF_THEMES.light,
+      tokenColors: [{ settings: { foreground: '#a62d38' } }],
+    });
+    for (const [type, grounds] of [
+      ['light', ['#c8e5cb', '#f5cacc']],
+      ['dark', ['#26562e', '#602c2e']],
+    ] as const)
+      for (const color of Object.values(READABLE_ON_CHANGE[type]))
+        for (const ground of grounds) expect(contrastRatio(color, ground)).toBeGreaterThanOrEqual(4.5);
     expect(diffThemes(null)).toBe(DEFAULT_DIFF_THEMES);
     expect(diffThemes(monokai)).toBe(NAMED_DIFF_THEMES);
   });

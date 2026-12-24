@@ -297,7 +297,7 @@
     "priceEstimate": "API 환산 추정액",
     "subscription": "구독 환산액",
     "reported": "공급자 보고액",
-    "unknownPrice": "가격 미상 {count, number}건",
+    "unknownPrice": "가격을 모르는 요청 {count, number}건 제외",
     "missing": "토큰 일부 또는 전체 미보고 {count, number}건",
     "estimatedTokens": "토큰 추정 {count, number}건",
     "noPrice": "가격 미상",
@@ -1535,7 +1535,7 @@
     "column": {
       "name": "이름",
       "contents": "실행",
-      "saved": "저장",
+      "active": "최근 활동",
       "actions": "작업"
     },
     "createdWithoutFolder": "프로젝트 생성 완료 · 폴더 연결 실패",
@@ -4248,7 +4248,6 @@
     "actionUnclear": "결과를 확인하지 못한 작업이 있습니다",
     "actionModelUnknown": "결과를 확인하지 못한 모델 요청이 있습니다",
     "runStatusAnnouncement": "실행 상태: {status}",
-    "actionUsageUnknown": "보고되지 않은 사용량이 있습니다",
     "actionStopUnconfirmed": "실행 종료가 확인되지 않았습니다",
     "actionMixed": "확인할 항목 {count}개",
     "actionOpen": "응답하기",
