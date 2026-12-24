@@ -5,24 +5,26 @@ import {
   cn,
   Popover,
   PopoverPopup,
-  PopoverTrigger,
   Provenance,
   SectionLabel,
   Tooltip,
 } from '@corral/react/components';
-import { ClipboardList, Folder, ScanEye } from '@corral/react/icons';
+import { Folder, ScanEye } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useContext, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
+import { useRegisterCommands } from '../../commandRegistry.ts';
 import { useServices } from '../../services.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
 import { sessionPresences } from '../sessionList.ts';
-import { TopbarActions } from '../TopbarSlot.tsx';
 import { SessionListUpdates } from '../useConversationSignals.ts';
 import { useChecksVersion } from '../workspaceEvents.ts';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 import { resolveSessionDetailsCardLayout } from './sessionDetailsCardLayout.ts';
 import { type BriefAction, type DetailsTarget, SessionWork } from './WorkEntry.tsx';
+
+export const DETAILS_COMMAND = 'session:details';
+const titleMenu = () => document.querySelector<HTMLElement>('[data-title-menu]');
 
 type DetailsProps = {
   sessionId: string;
@@ -268,6 +270,7 @@ export function SessionDetailsCard({
   origin,
 }: DetailsProps) {
   const t = useTranslations('SessionDetails');
+  const commands = useTranslations('Commands');
   const settings = useSettingsNavigation();
   const id = useId();
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -297,27 +300,15 @@ export function SessionDetailsCard({
   const shown = inline ? !collapsed : popup;
   const [activated, setActivated] = useState(false);
   if (shown && !activated) setActivated(true);
-  const trigger = useRef<HTMLButtonElement>(null);
   const transferring = useRef(false);
   const restore = useCallback(
     (node: HTMLElement | null) => () => {
       if (node?.contains(document.activeElement))
         queueMicrotask(() => {
-          if (document.activeElement === document.body) trigger.current?.focus();
+          if (document.activeElement === document.body) titleMenu()?.focus();
         });
     },
     [],
-  );
-  const attachTrigger = useCallback(
-    (node: HTMLButtonElement | null) => {
-      trigger.current = node;
-      const detach = restore(node);
-      return () => {
-        trigger.current = null;
-        detach();
-      };
-    },
-    [restore],
   );
   const close = () => setPopup(false);
   const open = (target: DetailsTarget) => {
@@ -327,21 +318,18 @@ export function SessionDetailsCard({
   };
   const label = t('title');
   const essential = layout.density === 'essential';
-  const button = (
-    <Button
-      ref={attachTrigger}
-      variant="ghost"
-      size="icon-compact"
-      data-session-details-trigger=""
-      className="aria-expanded:bg-active"
-      aria-label={label}
-      aria-expanded={shown}
-      aria-controls={inline ? id : undefined}
-      onClick={inline ? () => setCollapsed(!collapsed) : undefined}
-    >
-      <ClipboardList aria-hidden />
-    </Button>
-  );
+  useRegisterCommands('session-details', [
+    {
+      id: DETAILS_COMMAND,
+      title: label,
+      group: commands('groups.session'),
+      run: () => {
+        transferring.current = false;
+        if (inline) setCollapsed(!collapsed);
+        else setPopup(!popup);
+      },
+    },
+  ]);
   return (
     <>
       <div
@@ -355,9 +343,6 @@ export function SessionDetailsCard({
           setPopup(next);
         }}
       >
-        <TopbarActions>
-          <Tooltip content={label}>{inline ? button : <PopoverTrigger render={button} />}</Tooltip>
-        </TopbarActions>
         <SessionWork
           sessionId={sessionId}
           version={version}
@@ -434,11 +419,12 @@ export function SessionDetailsCard({
               <PopoverPopup
                 ref={restore}
                 aria-label={label}
-                align="end"
+                anchor={titleMenu}
+                align="start"
                 padding="none"
                 width="md"
                 finalFocus={() =>
-                  transferring.current || brief.state === 'checking' ? false : trigger.current
+                  transferring.current || brief.state === 'checking' ? false : titleMenu()
                 }
               >
                 {card}

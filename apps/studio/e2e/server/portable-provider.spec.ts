@@ -1,6 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { modelSettingsTab, openPanelTab, openSettings, requestBox } from '../workbench.ts';
+import {
+  modelSettingsTab,
+  openPanelTab,
+  openSettings,
+  overviewTrigger,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -88,7 +94,7 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   await requestBox(page).fill('Continue this work.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByTestId('chat-timeline')).toContainText('A fresh Corral reply.');
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   await page.getByTestId('session-summary-popup').getByTestId('context-usage-chip').click();
   const inspector = page.getByTestId('context-inspector');
   const handoff = inspector.getByRole('region', { name: 'Provider Handoff' });

@@ -77,7 +77,7 @@ it('marks each pane’s `/` command with an icon', async () => {
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
+        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null, title: bar }}>
           <SessionActions
             session={{ ...session, criteria: [] }}
             changes={null}
@@ -135,7 +135,7 @@ it('offers each local app a terminal or run serves as a palette command that ope
     act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
+          <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null, title: bar }}>
             <SessionActions
               session={{ ...session, criteria: [] }}
               changes={null}
@@ -192,7 +192,7 @@ it('the changes, the panel and the dock toggles sit in the bar, never in the ses
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
+        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null, title: bar }}>
           <SessionActions
             session={session}
             changes={[{ path: 'README.md' } as never]}
@@ -216,9 +216,7 @@ it('the changes, the panel and the dock toggles sit in the bar, never in the ses
   expect(inBar(messages.SessionPanel.dock)).toBe(true);
   expect(inBar(messages.Docking.terminal)).toBe(false);
   expect(inBar(changes)).toBe(true);
-  const menu = bar.querySelector<HTMLElement>(
-    `[aria-label="${messages.Desktop.sessionActions.replace('{title}', 'Brief')}"]`,
-  );
+  const menu = bar.querySelector<HTMLElement>('[data-title-menu]');
   await act(async () => menu?.click());
   const item = (name: string) =>
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
@@ -262,15 +260,7 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
   const render = (liveRunId: string | null) =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
-          <SessionMenu
-            sessions={[current]}
-            runs={[]}
-            projectId="project"
-            sessionId="session"
-            title="Brief"
-            onOpen={vi.fn()}
-          />
+        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null, title: bar }}>
           <SessionActions
             session={current}
             liveRunId={liveRunId}
@@ -283,11 +273,8 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
       </IntlProvider>,
     );
   await act(async () => render(null));
-  const actionsMenu = bar.querySelector<HTMLElement>(
-    `[aria-label="${messages.Desktop.sessionActions.replace('{title}', 'Brief')}"]`,
-  );
-  const pathMenu = container.querySelector<HTMLElement>('h2 button');
-  return { actionsMenu, pathMenu, render, update: services.repository.updateSession as Mock };
+  const actionsMenu = bar.querySelector<HTMLElement>('[data-title-menu]');
+  return { actionsMenu, render, update: services.repository.updateSession as Mock };
 }
 
 type Mock = ReturnType<typeof vi.fn>;
@@ -350,7 +337,7 @@ it('reports a stale regenerated title in the rename alert while the saved name r
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     'The title changed. Try again.',
   );
-  expect(actionsMenu!.getAttribute('aria-label')).toContain('Brief');
+  expect(actionsMenu!.textContent).toContain('Brief');
 });
 
 it('keeps the title command while waiting and reuses it after a lost response', async () => {
@@ -425,30 +412,20 @@ const describedError = (field: HTMLElement | null) => {
   return id ? document.getElementById(id)?.textContent : undefined;
 };
 
-it('puts Completion criteria after the title and copy actions, and none of the actions in the path’s session menu', async () => {
+it('keeps every action of the conversation in one title menu, the ones about its work first', async () => {
   const f = await mountCriteria();
   await act(async () => f.actionsMenu?.click());
   const names = menuItems().map(visibleText);
-  expect(names.indexOf(criteria.label)).toBe(
-    names.indexOf(messages.Sessions.titleActions.copyId) + 1,
-  );
-  // The more menu keeps its actions in this order.
   const actions = [
+    criteria.label,
     messages.Desktop.rename,
     messages.Sessions.titleActions.regenerate,
     messages.Sessions.titleActions.copyLink,
     messages.Sessions.titleActions.copyId,
-    criteria.label,
     messages.Sessions.pin,
     messages.Sessions.archive,
   ];
   expect(names.filter((name) => actions.includes(name ?? ''))).toEqual(actions);
-  await act(async () => f.actionsMenu?.click());
-  for (let i = 0; i < 1000 && menuItems().length > 0; i++) await settle(10);
-  await act(async () => f.pathMenu?.click());
-  // The path's menu only chooses a conversation.
-  expect(menuItems().map(visibleText)).toEqual([]);
-  expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1);
 });
 
 it('reads the saved criteria and saves the edited lines, trimmed and without blank lines', async () => {

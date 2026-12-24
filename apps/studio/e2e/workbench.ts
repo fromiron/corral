@@ -588,8 +588,7 @@ export const activityBar = (page: Page) => page.getByTestId('activity-bar');
  * The activity bar's closed line: what it says on screen, without its folded panel or its
  * screen-reader announcements.
  */
-export const activityLine = (page: Page) =>
-  activityBar(page).locator('[data-activity-bar] > div').first();
+export const activityLine = (page: Page) => activityBar(page).locator('[data-activity-line]');
 
 /** The session's run is going: the activity bar speaks of a live run. */
 export const runGoing = (page: Page) => page.locator('[data-testid="activity-bar"][data-live]');
@@ -599,6 +598,43 @@ export async function openActivity(page: Page) {
   const toggle = activityBar(page).locator('[data-activity-toggle]');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
+/** The one control under the input that opens the overview: the context share, else its icon. */
+export const overviewTrigger = (page: Page) =>
+  page.locator(
+    '[data-testid="composer-context-occupancy"], [data-testid="session-summary-trigger"]',
+  );
+
+/** Where the draft goes while a run works: stands beside Send while there are words to send. */
+export const sendTo = (page: Page) => page.getByRole('combobox', { name: /^(Send to|보낼 곳)$/ });
+
+export async function chooseSendTo(page: Page, value: 'now' | 'next') {
+  await sendTo(page).press('Enter');
+  await page
+    .getByRole('option', {
+      name:
+        value === 'now'
+          ? /^(Add to this work|지금 작업에 추가)/
+          : /^(As the next request|다음 요청으로)/,
+    })
+    .click();
+  await expect(page.locator('[data-slot="composer-host"] textarea')).toBeFocused();
+}
+
+/** The conversation's title in the top bar, which opens its menu. */
+export const titleMenu = (page: Page) => page.locator('[data-title-menu]');
+
+/** Shows or hides the session details from the title menu. */
+export async function toggleSessionDetails(page: Page) {
+  await titleMenu(page).press('Enter');
+  await page.getByRole('menuitem', { name: /^(Session details|세션 상세)$/ }).click();
+}
+
+/** Opens the model comparison from the composer's "+" menu. */
+export async function openCompareModels(page: Page) {
+  await page.getByRole('button', { name: 'Add to request', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Compare models', exact: true }).click();
 }
 
 // The same Stop control stays at the right edge of the composer, whether or not the request box has a draft.

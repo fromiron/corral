@@ -142,7 +142,7 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
       await box.press('Enter');
       await expect.poll(() => runs().length).toBe(2);
       await reply.reached;
-      await expect(runGoing(page)).toBeVisible();
+      await expect(runGoing(page)).toBeAttached();
     });
     const running = await barHeights(page);
     await checkLabels(page, SCENE, 'running');

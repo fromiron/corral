@@ -108,7 +108,7 @@ test('a dispatched call is selectable before completion and its Replay position 
           : Infinity;
       });
     await expect.poll(reachesNow).toBeLessThan(4);
-    await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
     await runningMark.press('Enter');
     const detail = page.getByTestId('trace-call');
     await expect(detail).toHaveAttribute('data-call-status', 'running');
@@ -117,7 +117,7 @@ test('a dispatched call is selectable before completion and its Replay position 
     await page.getByRole('button', { name: 'Open trace', exact: true }).click();
     await expect(live).toHaveAttribute('aria-pressed', 'true');
     await expect(detail).toHaveAttribute('data-trace-call-detail', selected);
-    await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
     await expect(detail).toHaveAttribute('data-trace-call-detail', selected);
     await page.getByRole('button', { name: 'Close details', exact: true }).click();
     await expect(runningMark).toBeFocused();

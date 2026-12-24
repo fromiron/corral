@@ -18,10 +18,17 @@ interface Follower {
 
 const followers = new Map<string, Follower>();
 
-const finishedTools = (projection: RunProjection) =>
-  Object.values(projection.toolCalls).filter(
-    (call) => call.status === 'blocked' || call.phase === 'finished' || call.phase === 'failed',
-  ).length;
+const toolSteps = (projection: RunProjection) =>
+  Object.values(projection.toolCalls).reduce(
+    (steps, call) =>
+      steps +
+      (call.status === 'blocked' || call.phase === 'finished' || call.phase === 'failed'
+        ? 2
+        : call.phase === 'running'
+          ? 1
+          : 0),
+    0,
+  );
 
 function start(
   runId: string,
@@ -75,7 +82,7 @@ function start(
   const look = () => {
     const projection = session.getState().projection;
     if (!projection || projection.runId !== runId || ended) return;
-    const count = finishedTools(projection);
+    const count = toolSteps(projection);
     const end = TERMINAL_RUN_STATUSES.has(projection.status);
     if (count === finished && !end) return;
     finished = count;

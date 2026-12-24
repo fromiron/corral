@@ -833,14 +833,19 @@
     "approveTool": "Allow once",
     "approveToolConversation": "Allow for this conversation",
     "rejectTool": "Deny",
-    "toolIdentity": "Call details",
+    "toolIdentity": "Details",
     "toolPolicyRevision": "Policy revision {revision}",
+    "ask": {
+      "run": "Allow <target>{subject}</target> to run?",
+      "command": "Allow this command to run?",
+      "write": "Allow writing <target>{subject}</target>?",
+      "edit": "Allow changing <target>{subject}</target>?",
+      "call": "Allow {tool} <target>{subject}</target>?",
+      "tool": "Allow {tool}?"
+    },
     "toolSummary": {
       "seconds": "{count} s",
       "gitLogin": "Use local Git settings and GitHub login for this command",
-      "proposedFileContent": "Proposed file content",
-      "requestedReplacements": "Requested replacements",
-      "runCommand": "Run command",
       "shell": "Shell",
       "workingDirectory": "Working directory",
       "workingCopyRoot": "Worktree root",
@@ -848,8 +853,8 @@
       "service": "Service",
       "foreground": "Foreground",
       "timeout": "Timeout",
-      "editFile": "Edit file",
-      "sourceFolder": "Source folder"
+      "sourceFolder": "Source folder",
+      "runCommand": "Run command"
     },
     "continueHeading": "{count, plural, one {# decision} other {# decisions}}",
     "continueAnswered": "Answered",
@@ -2631,7 +2636,7 @@
     "imageUploading": "Uploading image…",
     "imageLimit": "Attach up to 3 images per request.",
     "imageFailed": "Image upload failed. Use PNG, JPEG, WebP or GIF (first frame) up to 10 MiB and 16 million pixels; the normalized PNG must fit 1 MiB. The conversation also needs available image storage.",
-    "attachmentActions": "Attachments",
+    "attachmentActions": "Add to request",
     "templateActions": "Templates",
     "unsupportedReasoning": "Unsupported",
     "reasoningUnsupportedHint": "This model does not support the requested reasoning policy. Choose a supported effort before sending a new request.",
@@ -2711,7 +2716,6 @@
     "changeSend": "Change",
     "changeSendLabel": "Change how to send this draft",
     "thisMessage": "This message only",
-    "queueOptions": "Next request settings",
     "queueDestination": "Queue for next run",
     "sendMenu": "Send as",
     "needsRunning": "Only a running request can be paused.",
@@ -2804,6 +2808,13 @@
     "returnCompaction": {
       "label": "Compact",
       "hint": "Summarize earlier turns, then send"
+    },
+    "sendTo": {
+      "label": "Send to",
+      "now": "Add to this work",
+      "nowHint": "The running work reads it.",
+      "next": "As the next request",
+      "nextHint": "It starts after this work ends. Alt+Enter"
     }
   },
   "Commands": {
@@ -2866,7 +2877,9 @@
     "image": "This model has no confirmed image input support. Remove the image or choose a model that supports images.",
     "capability": "This operation needs a capability that is unavailable in the current environment. Check the diagnostics before trying again.",
     "chooseAdvisor": "Change or turn off",
-    "chooseImageModel": "Choose an image model"
+    "chooseImageModel": "Choose an image model",
+    "sameNotStarted": "{count, plural, one {The same request did not start} other {The same request did not start # times}}",
+    "checksNeedCopy": "There is no worktree to run the required checks in. Set one up, then send it again."
   },
   "Harness": {
     "heading": "Harnesses",
@@ -4201,7 +4214,6 @@
     "context": "Context",
     "contextPending": "Context · awaiting request",
     "contextPercent": "Context about {percent}%",
-    "contextAbout": "about {percent}%",
     "contextMessages": "Messages ~{count}",
     "contextPartial": "Partial context",
     "contextError": "Context needs attention",
@@ -6996,7 +7008,7 @@
     "pause": "Pause",
     "resume": "Resume",
     "stop": "Stop",
-    "waiting": "{count} waiting",
+    "waiting": "{count, plural, one {# request waiting} other {# requests waiting}}",
     "rolesWorking": "{count, plural, one {# role working} other {# roles working}}",
     "roleActivity": "{name}: {activity}",
     "connectionLost": "Connection lost",
@@ -7005,8 +7017,12 @@
     "commandUnconfirmed": "Not confirmed: press again to check",
     "lastUpdate": "Last update {time}",
     "viewRecord": "View record",
-    "checkRun": "Check run",
-    "reviewing": "Reviewing"
+    "reviewing": "Reviewing",
+    "waitingFor": {
+      "approval": "Waiting for approval",
+      "question": "Waiting for an answer",
+      "extension": "Waiting for an answer"
+    }
   },
   "Terms": {
     "about": "About {term}",

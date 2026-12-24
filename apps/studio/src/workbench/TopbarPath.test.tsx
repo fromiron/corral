@@ -192,3 +192,22 @@ it('leaves the parent out of the path when the parent is not listed', async () =
   expect(container.querySelector('nav [data-crumb="parent"]')).toBeNull();
   expect(container.querySelector('nav [data-crumb="current"]')).not.toBeNull();
 });
+
+it('leaves the last item to the page that puts its own title menu there', async () => {
+  let slot: HTMLElement | null = null;
+  const path = {
+    pathname: '/sessions/current',
+    projectId: 'alpha',
+    sessionId: 'current',
+    sessions: [session],
+    pageTitle: session.title,
+    title: (node: HTMLElement | null) => {
+      slot = node;
+    },
+  };
+  const plain = await render(path);
+  expect(plain.querySelectorAll('nav [data-crumb="current"]')).toHaveLength(1);
+  const titled = await render({ ...path, titled: true });
+  expect(titled.querySelector('nav [data-crumb="current"]')).toBeNull();
+  expect(titled.querySelector('nav')?.contains(slot)).toBe(true);
+});

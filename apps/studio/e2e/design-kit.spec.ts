@@ -24,7 +24,7 @@ test('forced colors distinguish selection, the request surface and keyboard focu
   await page.goto('/projects/default');
   const first = page.getByTestId('project-request').getByRole('textbox');
   const card = page.locator('[data-slot="composer-card"]');
-  const attach = page.getByRole('button', { name: 'Attachments', exact: true });
+  const attach = page.getByRole('button', { name: 'Add to request', exact: true });
   const selected = page.getByRole('tab', { selected: true });
   await expect(first).toBeVisible({ timeout: 20_000 });
   expect(await edges(selected)).not.toEqual(
@@ -39,7 +39,7 @@ test('forced colors distinguish selection, the request surface and keyboard focu
     expect(idle).not.toHaveLength(0);
     expect(focused).not.toEqual(idle);
     expect(await edges(attach)).not.toHaveLength(0);
-    const tip = page.getByRole('tooltip', { name: 'Attachments' });
+    const tip = page.getByRole('tooltip', { name: 'Add to request' });
     await expect(tip).toBeVisible();
     expect(await edges(tip)).not.toHaveLength(0);
     const input = await box.boundingBox();

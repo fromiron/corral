@@ -1464,9 +1464,9 @@ it('실행이 끝나면 활동 바는 접히고 현황의 변경 요약에서 �
   });
   const overview = () =>
     document.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]');
-  await until(() => Boolean(overview() && !overview()?.closest('[data-testid="activity-bar"]')));
-  expect(composer()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
-  expect(document.querySelector('[data-activity-bar] > div')?.classList.contains('h-0')).toBe(true);
+  await until(() => !changesChip());
+  expect(changesChip()).toBeFalsy();
+  expect(document.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe('none');
   await press(overview());
   const changes = () => document.querySelector('[data-overview-widget="changes"]');
   await until(() => Boolean(changes()?.textContent?.includes('+8')));
@@ -1602,7 +1602,7 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
   const openTrace = () =>
-    buttons(messages.SessionPanel.trace, document.querySelector('[data-session-workspace]'))[0];
+    document.querySelector<HTMLButtonElement>('[data-session-trace-toggle]') ?? undefined;
   const timeline = () => buttons(W.byAgent, side()).find(operable);
   await until(() => Boolean(openTrace()));
   await press(openTrace());
@@ -1629,7 +1629,7 @@ it('follows the next request in one Trace tab, pins a selected request, and retu
   const { world, runId: first } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
   const trace = () =>
-    buttons(messages.SessionPanel.trace, document.querySelector('[data-session-workspace]'))[0];
+    document.querySelector<HTMLButtonElement>('[data-session-trace-toggle]') ?? undefined;
   await until(() => Boolean(trace()));
   await press(trace());
   expect(search(shell)).toMatchObject({ run: first, trace: true });
@@ -3164,6 +3164,17 @@ it.each([
   },
 );
 
+const titleMenu = () => document.querySelector<HTMLButtonElement>('[data-title-menu]');
+async function pressDetails() {
+  await press(titleMenu() ?? undefined);
+  const item = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+      row.textContent?.includes(messages.SessionDetails.title),
+    );
+  await until(() => Boolean(item()));
+  await press(item());
+}
+
 it('does not claim the linked folder has no worktree before a successful worktree read', async () => {
   const world = await createShellWorld({ server: true, folder: true });
   const pending = Promise.withResolvers<null>();
@@ -3172,7 +3183,7 @@ it('does not claim the linked folder has no worktree before a successful worktre
     worktree: () => pending.promise,
   });
   await open(world, `/sessions/${world.sessionId}`, NARROW);
-  await press(buttons('Session details')[0]);
+  await pressDetails();
   const details = () => document.querySelector('[data-session-details]')?.textContent;
   expect(details()).toContain('repository');
   expect(details()).not.toContain(messages.SessionDetails.direct);
@@ -3204,8 +3215,8 @@ it('opens a linked PR from session details, focuses its outer tab and restores t
     }),
   });
   const shell = await open(world, `/sessions/${world.sessionId}`, NARROW);
-  const trigger = () => buttons('Session details')[0];
-  await press(trigger());
+  const trigger = () => titleMenu();
+  await pressDetails();
   const pr = () =>
     [...document.querySelectorAll<HTMLButtonElement>('[data-session-details] button')].find((b) =>
       b.textContent?.includes('Fix the login check'),
@@ -3215,11 +3226,10 @@ it('opens a linked PR from session details, focuses its outer tab and restores t
   expect(search(shell)).toMatchObject({ panel: 'pr', repository: 'acme/widgets', pr: 12 });
   expect(selectedName()).toContain('#12');
   expect(document.activeElement).toBe(selectedTab());
-  await press(trigger());
+  await pressDetails();
   await key(document.activeElement!, { key: 'Escape' });
   expect(presentation()).toBe('drawer');
   expect(document.activeElement).toBe(trigger());
-  expect(trigger()?.getAttribute('aria-expanded')).toBe('false');
   expect(document.querySelector('[data-session-details]')).toBeNull();
   await act(async () => selectedTab()?.focus());
   expect(document.activeElement).toBe(selectedTab());
@@ -3248,5 +3258,5 @@ it('restores the current details trigger when an inline action has lost its plac
   expect(document.activeElement).toBe(selectedTab());
   await key(document.activeElement!, TOGGLE_KEY);
   await until(() => presentation() === 'closed');
-  expect(document.activeElement).toBe(buttons('Session details')[0]);
+  expect(document.activeElement).toBe(titleMenu());
 });

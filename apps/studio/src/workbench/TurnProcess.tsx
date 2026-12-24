@@ -57,7 +57,7 @@ type IconName =
   | 'message-circle'
   | 'dot'
   | 'x';
-const ICONS: Record<string, IconName> = {
+export const STEP_ICONS: Record<string, IconName> = {
   load_tools: 'sliders-horizontal',
   ci_logs: 'terminal',
   read_batch: 'file',
@@ -102,7 +102,7 @@ const ENDED = new Set<Presence['kind']>(['succeeded', 'failed', 'interrupted', '
 const ROW_ACTION =
   'cursor-pointer rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground';
 type ToolBody = ComponentProps<typeof ExecutionToolGroup>['body'];
-function useElapsed(from: string | null, to: string | null, active: boolean) {
+export function useElapsed(from: string | null, to: string | null, active: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active || to || !from) return;
@@ -642,7 +642,7 @@ export function TurnProcess({
     if (row.kind === 'tool') {
       const label = stepName(row);
       const icon =
-        row.status === 'blocked' || row.status === 'failed' ? 'x' : (ICONS[row.name] ?? 'dot');
+        row.status === 'blocked' || row.status === 'failed' ? 'x' : (STEP_ICONS[row.name] ?? 'dot');
       const key = `tool:${row.id}`;
       if (asking && ASKS.has(row.name) && (row.status === 'requested' || row.status === 'allowed'))
         return (

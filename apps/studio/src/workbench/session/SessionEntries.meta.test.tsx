@@ -874,6 +874,35 @@ it('a carried request is placed once: right under its source, under an unread on
   );
 });
 
+it('folds earlier tries of the same request that never started into the last one', () => {
+  const failed = (entryId: string, patch: Partial<SessionEntry> = {}) =>
+    request({ entryId, state: 'refused', runId: null, ...patch });
+  const a = failed('entry_a');
+  const b = failed('entry_b');
+  const started = request({ entryId: 'entry_c' });
+  const placed = placeEntries([a, b, started], () => null);
+  expect(placed.failedStarts.get(started.entryId)).toEqual([a, b]);
+  expect([...placed.runOnly]).toEqual([a.entryId, b.entryId]);
+  // Each is still reached, through the one that says it.
+  expect(placed.emptyFor.get(a.entryId)).toBe(started.entryId);
+  // The last try is refused too: it keeps its own refusal and its actions.
+  const last = placeEntries([a, b], () => null);
+  expect(last.failedStarts.get(b.entryId)).toEqual([a]);
+  expect(last.runOnly.has(b.entryId)).toBe(false);
+  // Other words, or another message between them, are other requests.
+  expect(
+    placeEntries([failed('entry_x', { text: 'Else' }), started], () => null).failedStarts.size,
+  ).toBe(0);
+  expect(
+    placeEntries([a, request({ entryId: 'entry_y', text: 'Else' }), started], () => null)
+      .failedStarts.size,
+  ).toBe(0);
+  // One that ran is never folded, however it ended.
+  expect(
+    placeEntries([request({ entryId: 'entry_z' }), started], () => null).failedStarts.size,
+  ).toBe(0);
+});
+
 it('a drawn instruction asks for its run’s record with what is known of the run list', async () => {
   await show(entry(), { runs: [], runsListed: false });
   expect(fixture.recordRead).toHaveBeenLastCalledWith('run_live', [], false);

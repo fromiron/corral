@@ -1,5 +1,11 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { disableQueueAutoStart, newConversation, requestBox, stopRun } from '../workbench.ts';
+import {
+  disableQueueAutoStart,
+  newConversation,
+  requestBox,
+  sendTo,
+  stopRun,
+} from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
@@ -66,7 +72,7 @@ for (const early of [true, false]) {
       release();
     }
     const timeline = page.getByTestId('chat-timeline');
-    const question = page.getByTestId('chat-composer').locator('[data-question]');
+    const question = page.locator('[data-pending-tray] [data-question]');
     await expect(question).toContainText(prompt);
     await page.reload();
     await expect(question).toContainText(prompt);
@@ -147,7 +153,7 @@ for (const earlier of [true, false]) {
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const path = new URL(page.url()).pathname;
     const timeline = page.getByTestId('chat-timeline');
-    const question = page.getByTestId('chat-composer').locator('[data-question]');
+    const question = page.locator('[data-pending-tray] [data-question]');
     const box = requestBox(page);
     try {
       await box.fill(original);
@@ -159,7 +165,7 @@ for (const earlier of [true, false]) {
       }
 
       await box.fill(queued);
-      await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
+      await expect(sendTo(page)).toBeVisible();
       await box.press('Alt+Enter');
       await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(queued);
       await disableQueueAutoStart(page);
@@ -223,7 +229,7 @@ for (const cancel of [true, false]) {
     await requestBox(page).fill('Help me choose the list design.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const timeline = page.getByTestId('chat-timeline');
-    const question = page.getByTestId('chat-composer').locator('[data-question]');
+    const question = page.locator('[data-pending-tray] [data-question]');
     await expect(question).toContainText(prompt);
     await page.reload();
     await expect(question).toContainText(prompt);
@@ -233,9 +239,7 @@ for (const cancel of [true, false]) {
       try {
         await other.goto(page.url());
         const otherTimeline = other.getByTestId('chat-timeline');
-        await expect(other.getByTestId('chat-composer').locator('[data-question]')).toContainText(
-          prompt,
-        );
+        await expect(other.locator('[data-pending-tray] [data-question]')).toContainText(prompt);
         await requestBox(other).fill('Unsent next request');
         await page.bringToFront();
         const input = question.getByRole('textbox', { name: 'Your answer' });
@@ -246,7 +250,7 @@ for (const cancel of [true, false]) {
         await expect(send).toBeFocused();
         await send.press('Enter');
         await expect(otherTimeline.getByTestId('question-receipt')).toHaveCount(1);
-        await expect(other.getByTestId('chat-composer').locator('[data-question]')).toHaveCount(0);
+        await expect(other.locator('[data-pending-tray] [data-question]')).toHaveCount(0);
         await expect(requestBox(other)).toHaveValue('Unsent next request');
       } finally {
         await other.close();

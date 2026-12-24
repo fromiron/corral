@@ -201,7 +201,7 @@ describe('approval result lines and cards without identifiers', () => {
     );
     // The waiting card heads itself with what it asks for and no execution id under it.
     const card = screen.getByTestId('approval-appr_two');
-    expect(card).toHaveAccessibleName(en.Approvals.toolSummary.runCommand);
+    expect(card).toHaveAccessibleName('Allow npm test to run?');
     expect(visibleText(container)).not.toMatch(RAW_ID);
   });
 

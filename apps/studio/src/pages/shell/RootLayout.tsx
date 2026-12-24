@@ -362,7 +362,21 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   );
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
-  const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
+  const [titled, setTitled] = useState(false);
+  const topbarSlots = useMemo(
+    () => ({
+      actions: slot,
+      crumbs: crumbsSlot,
+      title: titleSlot,
+      claimTitle: (node: HTMLElement | null) => {
+        if (!node) return undefined;
+        setTitled(true);
+        return () => setTitled(false);
+      },
+    }),
+    [slot, crumbsSlot, titleSlot],
+  );
   const openSessionId = sessionIdInPath(match?.pathname ?? '');
   const openSession = useCallback(
     (sessionId: string) => void navigate({ to: '/sessions/$sessionId', params: { sessionId } }),
@@ -551,6 +565,8 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                     parentSessionId={data?.session?.parentSessionId}
                     onOpenSession={openSession}
                     crumbs={setCrumbsSlot}
+                    title={setTitleSlot}
+                    titled={titled}
                   />
                   <div
                     ref={setSlot}

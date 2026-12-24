@@ -2,7 +2,14 @@ import type { WorkSession } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { Gate } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { activityBar, newConversation, openPanelTab, requestBox } from '../workbench.ts';
+import {
+  activityBar,
+  activityLine,
+  newConversation,
+  openPanelTab,
+  overviewTrigger,
+  requestBox,
+} from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
 // Use the real browser entry, server, adapter and Coordinator. Only the
@@ -101,7 +108,7 @@ test('a failed preparation keeps the draft and attachment until one successful r
   await startChat(page, corral);
   await requestBox(page).fill('Keep this unsent change');
   const request = page.getByRole('region', { name: 'Request', exact: true });
-  await request.getByRole('button', { name: 'Attachments', exact: true }).click();
+  await request.getByRole('button', { name: 'Add to request', exact: true }).click();
   const file = page.waitForEvent('filechooser');
   await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
   await (await file).setFiles({
@@ -150,7 +157,7 @@ test('an ordinary chat starts with one conversation turn and keeps its answer af
   expect((await session(page)).autoTitle).toBe(true);
 
   await expect(page.getByRole('button', { name: 'Request options', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add to request', exact: true })).toBeVisible();
   const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
   await model.click();
   await expect(page.getByRole('radio', { name: 'Provider default', exact: true })).toBeChecked();
@@ -306,17 +313,9 @@ test('the waiting question stays beside the draft while scrolling through an ear
     await page.mouse.wheel(0, -3000);
     await page.waitForTimeout(30);
   }
-  await expect(tray).toBeInViewport();
-  await expect(bar).toHaveAttribute('data-panel-request', 'question');
-  await expect(timeline.locator('[data-question]')).toHaveCount(0);
-  const toggle = bar.locator('[data-activity-toggle]');
-  await toggle.click();
-  await expect(tray).toBeHidden();
-  await expect.poll(() => timeline.evaluate((box) => box.scrollTop)).toBe(0);
-  await toggle.click();
-  await expect(tray).toBeInViewport();
-  await expect.poll(() => timeline.evaluate((box) => box.scrollTop)).toBe(0);
-  await page.getByRole('button', { name: 'Jump to latest' }).click();
+  await expect(tray).not.toBeInViewport();
+  await expect(bar).toHaveAttribute('data-line', 'waiting');
+  await activityLine(page).getByRole('button', { name: 'View', exact: true }).click();
   await expect(tray).toBeInViewport();
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
   expect(corral.errors).toEqual([]);
@@ -422,7 +421,7 @@ test('one trace lets people inspect an earlier step without switching their draf
   await expect(timeline).not.toContainText('Checks not configured');
   await expect(page.getByTestId('composer-stats')).toHaveCount(0);
   await expect(page.getByTestId('activity-bar').locator('[data-activity-toggle]')).toBeHidden();
-  await expect(page.getByTestId('session-summary-trigger')).toBeVisible();
+  await expect(overviewTrigger(page)).toBeVisible();
   await expect(timeline).not.toContainText(/Run #\d+/);
   await expect(page.locator('[data-panel-link], [data-testid=turn-run]')).toHaveCount(0);
   await expect(timeline.getByRole('button', { name: 'Open in Results' })).toHaveCount(0);
@@ -461,7 +460,7 @@ test('one trace lets people inspect an earlier step without switching their draf
   await page.getByRole('button', { name: 'Back to live', exact: true }).click();
   await page.getByTestId('run-active-elsewhere').click();
   await expect.poll(() => query().get('run')).toBe(second);
-  await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await expect(input).toHaveValue(draft);
   corral.fake?.answerWith('Added a boundary test.');
   await input.press('Enter');

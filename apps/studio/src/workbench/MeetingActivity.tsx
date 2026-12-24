@@ -1,5 +1,5 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
-import type { ActivityBarLine, ActivityBarRole } from '@corral/react/components';
+import { ActivityBar, type ActivityBarLine, type ActivityBarRole } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useMeetingModelLabel } from './MeetingParticipants.tsx';
@@ -305,14 +305,8 @@ export function MeetingActivity({
       <p role="status" className="sr-only">
         {progress ?? (sealed ? tb('blindStarted') : revealed ? tb('blindRevealed') : '')}
       </p>
-      <ComposerQueue
-        queue={queue}
-        line={said}
-        keepLine={false}
-        roles={roles}
-        open={open}
-        onOpenChange={setOpen}
-      />
+      <ActivityBar line={said} roles={roles} open={open} onOpenChange={setOpen} />
+      <ComposerQueue queue={queue} />
     </div>
   );
 }

@@ -50,8 +50,7 @@ async function mount(
     running = false,
     autoStart = false,
     autoStartShown = true,
-    warning,
-  }: { warning?: string; running?: boolean; autoStart?: boolean; autoStartShown?: boolean } = {},
+  }: { running?: boolean; autoStart?: boolean; autoStartShown?: boolean } = {},
 ) {
   const handlers = {
     onStart: vi.fn(),
@@ -69,10 +68,7 @@ async function mount(
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ComposerQueue
-          line={warning ? { glyph: 'failed', tone: 'warning', warning: true, text: warning } : null}
-          queue={{ queued, autoStart, autoStartShown, running, busy, ...handlers }}
-        />
+        <ComposerQueue queue={{ queued, autoStart, autoStartShown, running, busy, ...handlers }} />
       </IntlProvider>,
     ),
   );
@@ -82,6 +78,14 @@ async function mount(
     );
   return { container, handlers, buttons };
 }
+
+/** What stands on the row: the panel it opens is hidden while closed. */
+const row = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>('[data-slot="queue-summary"]')?.parentElement;
+const onScreen = (container: HTMLElement, selector: string) =>
+  [...container.querySelectorAll<HTMLElement>(selector)].filter(
+    (node) => !node.closest('[hidden]'),
+  );
 
 async function expand(container: HTMLElement) {
   const button = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
@@ -98,9 +102,9 @@ it('shows one queued message with immediate controls and keeps auto start in its
   expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
   expect(view.buttons('Move queued request to draft: Summarize the report')).toHaveLength(1);
   expect(view.buttons('Remove queued request: Summarize the report')).toHaveLength(1);
-  expect(view.container.querySelector('[role="switch"]')).toBeNull();
+  expect(onScreen(view.container, '[role="switch"]')).toHaveLength(0);
   await expand(view.container);
-  expect(view.container.querySelector('[role="switch"]')).not.toBeNull();
+  expect(onScreen(view.container, '[role="switch"]')).toHaveLength(1);
   expect(view.container.textContent).toContain(messages.Sessions.autoStart);
   expect(
     view.container.querySelector(`[title="${messages.Sessions.autoStartHint}"]`),
@@ -116,9 +120,9 @@ it('previews the next message, expands in saved order without reordering, and re
   const region = view.container.querySelector('section');
   expect(region?.getAttribute('aria-label')).toBe(messages.Sessions.queueHeading);
   expect(region?.textContent).toContain('2 messages queued');
-  expect(region?.textContent).toContain('Next: Summarize the report');
-  expect(region?.textContent).not.toContain('Then draft the reply');
-  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(0);
+  expect(row(view.container)?.textContent).toContain('Next: Summarize the report');
+  expect(row(view.container)?.textContent).not.toContain('Then draft the reply');
+  expect(onScreen(view.container, '[data-queue-id]')).toHaveLength(0);
   const summary = await expand(view.container);
   const cards = [...view.container.querySelectorAll<HTMLElement>('[data-queue-id]')];
   expect(cards.map((row) => row.dataset.queueId)).toEqual(['first', 'second']);
@@ -137,7 +141,29 @@ it('previews the next message, expands in saved order without reordering, and re
   });
   expect(document.activeElement).toBe(summary);
   expect(summary?.getAttribute('aria-expanded')).toBe('false');
-  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(0);
+  await vi.waitFor(() => expect(onScreen(view.container, '[data-queue-id]')).toHaveLength(0));
+});
+
+it('folds its list when focus returns to the message box, and keeps it for any other control', async () => {
+  const view = await mount([entry('first', 'Summarize'), entry('second', 'Then reply')]);
+  const summary = await expand(view.container);
+  const other = document.body.appendChild(document.createElement('button'));
+  const box = document.body.appendChild(document.createElement('textarea'));
+  try {
+    await act(async () => {
+      summary?.focus();
+      other.focus();
+    });
+    expect(summary?.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      summary?.focus();
+      box.focus();
+    });
+    expect(summary?.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    other.remove();
+    box.remove();
+  }
 });
 
 it('shows a saved request’s images as file tiles, as its text attachments', async () => {
@@ -157,26 +183,12 @@ it('shows a saved request’s images as file tiles, as its text attachments', as
       images: [image],
     }),
   ]);
-  const tiles = [...view.container.querySelectorAll('[data-queue-id] [role="img"]')].map((node) =>
+  const tiles = onScreen(view.container, '[data-queue-id] [role="img"]').map((node) =>
     node.getAttribute('aria-label'),
   );
   expect(tiles).toEqual(['notes.txt', 'screen.png']);
   // The tile has no bytes to show, so it is the file glyph, never an empty picture.
   expect(view.container.querySelector('[data-queue-id] img')).toBeNull();
-});
-
-it('keeps one saved request actionable beside a warning from the previous run', async () => {
-  const warning = 'Some usage was not reported';
-  const view = await mount([entry('first', 'Review the result')], false, { warning });
-  expect(view.container.textContent).toContain(warning);
-  expect(view.container.querySelector('[aria-expanded="false"]')).not.toBeNull();
-  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
-  expect(view.buttons('Move queued request to draft: Review the result')).toHaveLength(1);
-  expect(view.buttons('Remove queued request: Review the result')).toHaveLength(1);
-  const toggle = await expand(view.container);
-  const details = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
-  expect(details?.textContent).toContain(warning);
-  expect(view.buttons(messages.Sessions.startNow)).toHaveLength(1);
 });
 
 it('Start now, Move to draft and Remove call the existing handlers with the saved entry', async () => {

@@ -25,6 +25,7 @@ export type RefusalKind =
   | 'advisor'
   | 'image'
   | 'capability'
+  | 'checksNeedCopy'
   | HolderKind
   | 'limit'
   | 'reference'
@@ -103,6 +104,7 @@ export function refusalKind({
     return 'image';
   if (/\bsign[ -]?in\b|login has expired|subscription sign-in/i.test(message)) return 'signin';
   if (/no such model profile|has no model|model profile/i.test(message)) return 'profile';
+  if (/required checks need a working copy/i.test(message)) return 'checksNeedCopy';
   switch (code) {
     case 'RUN_ALREADY_ACTIVE':
     case 'RESOURCE_CAPACITY':

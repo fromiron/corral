@@ -13,6 +13,7 @@ import {
   newConversation,
   openPanelTab,
   openResult,
+  overviewTrigger,
   panelTabNamed,
   requestBox,
 } from '../workbench.ts';
@@ -79,8 +80,8 @@ test('a completed run explains failed file steps and opens their reasons', async
   await head.getByRole('button', { expanded: false }).click();
   const tools = page.getByRole('list', { name: /^Tools · \d+$/ });
   await expect(tools).toContainText('The run completed, but some tool steps failed.');
-  await expect(activityLine(page)).not.toContainText('some tool steps failed');
-  await expect(activityLine(page)).not.toContainText('A failure needs attention');
+  await expect(activityLine(page).getByText('some tool steps failed')).toHaveCount(0);
+  await expect(activityLine(page).getByText('A failure needs attention')).toHaveCount(0);
   const step = tools.getByRole('listitem').filter({ hasText: 'list_files' }).first();
   await expect(
     step.getByText('The requested file, folder, or target is unavailable.'),
@@ -172,7 +173,7 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     maximumFractionDigits: 1,
   }).format(tokens);
   const stats = page.getByTestId('session-stats');
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   await page.getByRole('button', { name: 'Open Usage details' }).click();
   await expect(stats).toContainText(`· ${reported} reported in/out tokens`);
   const totals = (await stats.textContent()) ?? '';
@@ -187,7 +188,7 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   await expect(page.getByTestId('run-card-' + second.runId)).toBeVisible();
   await expect(page.locator('[data-panel-link],[data-testid=turn-run]')).toHaveCount(0);
   await expect(page.getByTestId('session-stats')).toHaveCount(0);
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   const overview = page.getByTestId('session-summary-popup');
   await expect(overview.getByTestId('overview-run-scope')).toHaveCount(0);
   await expect(overview).not.toContainText('Selected run');
