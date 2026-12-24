@@ -962,7 +962,7 @@ async function createCorralServer(
     permissionDefaults: permissionSettings.defaults,
     comparisonPermission: permissionSettings.comparisonPermission,
     evidence,
-    onRunStarted: () => backgroundChecks.preempt(),
+    onRunStarted: () => backgroundChecks.runStarted(),
     failedCheckOutput: (check) => files.runEndEvidence.failedCheckOutput(check),
     workChecks: (projection, tree, selection, final) =>
       files.runEndEvidence.selectedChecks(projection, tree, selection, final),

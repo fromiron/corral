@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -378,31 +378,20 @@ it('a run end leaves an automatic report on its end tree that never qualifies fo
   ]);
 });
 
-it('a run started in another project stops the automatic check without waiting for its cleanup, and its own command and check still run', async () => {
+const heldCheck = (root: string) =>
+  [
+    "const fs = require('node:fs');",
+    'fs.writeFileSync(' + JSON.stringify(join(root, 'held')) + ", '');",
+    'setInterval(() => { if (fs.existsSync(' +
+      JSON.stringify(join(root, 'release')) +
+      ')) process.exit(0); }, 25);',
+  ].join('\n');
+
+it('keeps a running check alive when another project starts a Run with its own command and check', async () => {
   const s = await setup((root) => ({
     'fast.cjs': "console.log('fast')\n",
-    'hold.cjs': [
-      "const { spawn } = require('node:child_process');",
-      "const fs = require('node:fs');",
-      'const mark = ' + JSON.stringify(join(root, 'held')) + ';',
-      'if (fs.existsSync(mark)) process.exit(0);',
-      "fs.writeFileSync(mark, '');",
-      "const escaped = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {",
-      '  detached: true,',
-      "  stdio: ['ignore', 'inherit', 'inherit'],",
-      '});',
-      'fs.writeFileSync(' + JSON.stringify(join(root, 'escaped.pid')) + ', String(escaped.pid));',
-      'setInterval(() => {}, 1000);',
-    ].join('\n'),
+    'hold.cjs': heldCheck(root),
   }));
-  const pid = join(s.root, 'escaped.pid');
-  cleanups.push(() => {
-    if (existsSync(pid)) {
-      try {
-        process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL');
-      } catch {}
-    }
-  });
   await s.register([check('fast', 'fast.cjs'), check('hold', 'hold.cjs')]);
   const row = (id: string) => s.queue().find((entry) => entry.command_id === id);
   const other = await s.repo.createProject({ name: 'Elsewhere' });
@@ -419,7 +408,7 @@ it('a run started in another project stops the automatic check without waiting f
 
   const first = await s.finishRun();
   await vi.waitFor(() => {
-    expect(existsSync(pid)).toBe(true);
+    expect(existsSync(join(s.root, 'held'))).toBe(true);
     expect(row('fast')).toMatchObject({ state: 'done' });
   }, LOW_PRIORITY);
   const attempt = s.reports().find((report) => report.command_id === 'hold');
@@ -437,30 +426,18 @@ it('a run started in another project stops the automatic check without waiting f
     entered.open();
     await release.wait();
   }, elsewhere.sessionId);
-  await vi.waitFor(
-    () =>
-      expect(row('hold')).toMatchObject({
-        state: 'waiting',
-        reason: 'run_live',
-        attempts: 1,
-        verification_id: null,
-      }),
-    WAIT,
-  );
-  expect(s.reports().find((report) => report.id === attempt!.id)).toMatchObject({
+  await entered.wait();
+  expect(row('hold')).toMatchObject({
     state: 'running',
-    ended_at: null,
+    attempts: 0,
+    verification_id: attempt!.id,
   });
   expect((await s.bundle(first)).checkQueue).toEqual([
-    { commandId: 'hold', name: 'Hold', state: 'waiting', reason: 'run_live', attempts: 1 },
+    { commandId: 'hold', name: 'Hold', state: 'running', reason: null, attempts: 0 },
   ]);
-  const evidence = await s.ws.sessionEvidence('default');
-  expect(evidence.find((entry) => entry.sessionId === s.sessionId)?.check).toMatchObject({
-    name: 'Fast',
-    verdict: 'pass',
-  });
-
-  await entered.wait();
+  expect(await s.ws.verifications(s.sessionId)).toContainEqual(
+    expect.objectContaining({ verificationId: attempt!.id, state: 'running' }),
+  );
   const executionId = Object.keys(s.server.coordinator.getSnapshot(run).projection.executions)[0];
   assert(executionId);
   const command = {
@@ -497,25 +474,32 @@ it('a run started in another project stops the automatic check without waiting f
     await s.files.runCheck(agentCheck, await s.files.planCheck(agentCheck, live), null, live),
   ).toMatchObject({ state: 'completed', verdict: 'pass' });
 
-  release.open();
-  await s.ended(run, elsewhere.sessionId);
+  writeFileSync(join(s.root, 'release'), '');
   await vi.waitFor(
-    () => expect(row('hold')).toMatchObject({ state: 'done', attempts: 1 }),
+    () =>
+      expect(row('hold')).toMatchObject({
+        state: 'done',
+        attempts: 0,
+        verification_id: attempt!.id,
+      }),
     LOW_PRIORITY,
   );
-  const again = row('hold')!;
-  expect(again.verification_id).not.toBe(attempt!.id);
+  release.open();
+  await s.ended(run, elsewhere.sessionId);
   expect((await s.bundle(first)).checks).toMatchObject([
     { commandId: 'fast', verdict: 'pass', match: 'end_tree' },
-    { verificationId: again.verification_id, verdict: 'pass', match: 'end_tree' },
+    { verificationId: attempt!.id, verdict: 'pass', match: 'end_tree' },
   ]);
   const listed = (await s.ws.verifications(s.sessionId)).map((view) => view.verificationId);
-  expect(listed.sort()).toEqual([row('fast')!.verification_id, again.verification_id].sort());
+  expect(listed.sort()).toEqual([row('fast')!.verification_id, attempt!.id].sort());
 });
 
-it('starts no automatic check while a run is live, then runs it when the last run ends', async () => {
-  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
-  await s.register([check('unit', 'check.cjs')]);
+it('runs one automatic check at a time while a Run is live and advances without waiting for it to end', async () => {
+  const s = await setup((root) => ({
+    'hold.cjs': heldCheck(root),
+    'check.cjs': "console.log('checked')\n",
+  }));
+  await s.register([check('hold', 'hold.cjs'), check('unit', 'check.cjs')]);
   const busy = await s.session('default');
   const entered = new Gate();
   const release = new Gate();
@@ -526,22 +510,24 @@ it('starts no automatic check while a run is live, then runs it when the last ru
   }, busy.sessionId);
   await entered.wait();
   const run = await s.ended(await s.start(() => writeFileSync(join(s.copy!, 'one.txt'), 'first')));
+  await vi.waitFor(() => expect(existsSync(join(s.root, 'held'))).toBe(true), WAIT);
+  expect((await s.bundle(run)).checkQueue).toEqual([
+    { commandId: 'hold', name: 'Hold', state: 'running', reason: null, attempts: 0 },
+    { commandId: 'unit', name: 'Unit', state: 'waiting', reason: 'run_live', attempts: 0 },
+  ]);
+  expect(s.reports()).toHaveLength(1);
+  writeFileSync(join(s.root, 'release'), '');
   await vi.waitFor(
     async () =>
-      expect((await s.bundle(run)).checkQueue).toEqual([
-        { commandId: 'unit', name: 'Unit', state: 'waiting', reason: 'run_live', attempts: 0 },
+      expect((await s.bundle(run)).checks).toMatchObject([
+        { verdict: 'pass' },
+        { verdict: 'pass' },
       ]),
-    WAIT,
-  );
-  expect(s.reports()).toEqual([]);
-  expect((await s.bundle(run)).checks).toEqual([]);
-  release.open();
-  await s.ended(held, busy.sessionId);
-  await vi.waitFor(
-    async () => expect((await s.bundle(run)).checks).toMatchObject([{ verdict: 'pass' }]),
     LOW_PRIORITY,
   );
   expect((await s.bundle(run)).checkQueue).toEqual([]);
+  release.open();
+  await s.ended(held, busy.sessionId);
 });
 
 it('skips an automatic check whose repository entry the run changed, starts no process and asks no one', async () => {

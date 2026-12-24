@@ -95,12 +95,8 @@ export class BackgroundChecks {
     return this.enqueuing.get(runId);
   }
 
-  preempt() {
+  runStarted() {
     this.scan?.controller.abort();
-    try {
-      const stopped = this.files.stopBackgroundChecks().map((check) => check.id);
-      if (stopped.length) setImmediate(() => this.guarded(() => this.requeue(stopped)));
-    } catch {}
   }
 
   async pause() {
@@ -275,8 +271,9 @@ export class BackgroundChecks {
   }
 
   private blocked(): CheckQueueReason | null {
-    if (this.liveRuns()) return 'run_live';
-    return this.files.backgroundCheckSlots() > 0 ? null : 'slots_held';
+    const free = this.files.backgroundCheckSlots();
+    if (free <= 0) return 'slots_held';
+    return free === 1 && this.liveRuns() ? 'run_live' : null;
   }
 
   private wait(reason: CheckQueueReason) {
@@ -309,7 +306,7 @@ export class BackgroundChecks {
 
   private requeue(verificationIds: string[]) {
     const back = this.db.prepare(
-      "UPDATE background_checks SET state='waiting', reason='run_live', verification_id=NULL, attempts=attempts+1, updated_at=? WHERE state='running' AND verification_id=?",
+      "UPDATE background_checks SET state='waiting', reason=NULL, verification_id=NULL, attempts=attempts+1, updated_at=? WHERE state='running' AND verification_id=?",
     );
     const now = this.clock.nowIso();
     for (const id of verificationIds) back.run(now, id);
@@ -336,7 +333,9 @@ export class BackgroundChecks {
         verificationId: plan.reuse,
         fingerprint: plan.fingerprint,
       });
-    if (this.stopped || this.blocked()) return;
+    if (this.stopped) return;
+    const blocked = this.blocked();
+    if (blocked) return this.wait(blocked);
     let started: ReturnType<typeof plan.start>;
     try {
       started = plan.start();
