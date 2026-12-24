@@ -906,6 +906,13 @@
     "more": "더 보기",
     "less": "접기"
   },
+  "Grounds": {
+    "label": "요청하기 전에 한 일",
+    "failed": "실패",
+    "earlier": "앞의 {count, number}개 더 보기",
+    "whole": "전체 출력",
+    "excerpt": "일부만 보기"
+  },
   "Usage": {
     "heading": "사용량",
     "outputTokens": "출력 토큰",
@@ -1960,7 +1967,6 @@
     "removalUncertain": "결과를 모르는 파일 쓰기 {count, plural, other {#개}}",
     "removalRuns": "끝나지 않은 실행 {count, plural, other {#개}}",
     "noCopyReadOnly": "워크트리가 없어 읽기 전용입니다.",
-    "operationDetails": "쓰기 상세 정보",
     "tree": "폴더 트리",
     "folderTruncated": "처음 500개 파일",
     "folderLoading": "읽는 중…",
@@ -1977,7 +1983,16 @@
     "mergeReadFailed": "부모 대화로의 병합을 읽지 못했습니다: {message}",
     "checksReadFailed": "검사 기록을 읽지 못했습니다: {message}",
     "listReadFailed": "파일 목록을 읽지 못했습니다: {message}",
-    "setupRun": "준비 명령 실행"
+    "setupRun": "준비 명령 실행",
+    "write": {
+      "write": "쓰기",
+      "move": "이동",
+      "delete": "삭제"
+    },
+    "writeState": {
+      "planned": "시작함",
+      "failed": "실패"
+    }
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2147,7 +2162,7 @@
       "before": "전",
       "after": "후"
     },
-    "openBrief": "브리프 열기",
+    "openBrief": "변경과 근거 보기",
     "guideSession": "AI 리뷰 가이드 · 전체 변경 ({count, number})",
     "guidePr": "AI 리뷰 가이드 · PR 전체 ({count, number})",
     "apply": "원본 폴더에 파일 {count, number}개 반영",
@@ -6194,6 +6209,7 @@
     "checksPassed": "검사 {count, number}개 통과",
     "checksFailed": "검사 {count, number}개 중 {failed, number}개 실패",
     "checksRunning": "검사 중",
+    "checksWaiting": "검사 대기 중",
     "checksNone": "검사 기록 없음",
     "checksUnread": "검사 기록을 읽지 못함",
     "filesChanged": "그 뒤 파일이 바뀜",
@@ -8208,6 +8224,7 @@
     "passed": "검사 통과",
     "evaluated": "검사 {passed}/{total}개 통과",
     "running": "검사 진행 중 · {completed}/{total}개 완료",
+    "queued": "검사 대기 중 · {completed}/{total}개 완료",
     "recovered": "재시도 후 성공",
     "unresolved": "확인하지 못한 도구 실패 {count}건",
     "aggregating": "단계 집계 중",
@@ -8229,7 +8246,6 @@
     "checks": "검사",
     "visual": "시각 비교",
     "review": "변경 검토",
-    "runSteps": "전체 단계",
     "roundFinished": "{round}회차 실행 완료"
   },
   "RunSummary": {
@@ -8281,7 +8297,6 @@
     "toolCall": "도구 호출",
     "expandCalls": "{name}의 호출 {count}개",
     "previousAttempts": "이전 시도·회차 {count}개",
-    "callsCount": "호출 {count}건",
     "workLog": "작업 기록",
     "failedCalls": "실패한 호출 {count}개",
     "openFirstFailure": "첫 실패 호출 보기",
@@ -8300,18 +8315,30 @@
     "openTrace": "트레이스 열기",
     "call": {
       "noFailureReason": "이 호출의 실패 사유가 기록되지 않았습니다.",
-      "position": "실행 내 위치",
       "outcomeUnknown": "결과 미확인",
       "progressMessages": "진행 안내",
-      "started": "시작",
       "duration": "걸린 시간",
       "execution": "실행 단위",
       "status": "상태",
       "openExecution": "실행 상세 열기",
-      "openRecord": "이벤트에서 보기"
+      "openRecord": "이벤트에서 보기",
+      "startedAt": "{time}에 시작"
     },
     "seconds": "{value}초",
-    "milliseconds": "{value}ms"
+    "milliseconds": "{value}ms",
+    "mix": {
+      "model": "모델",
+      "tool": "도구",
+      "wait": "대기"
+    },
+    "approval": {
+      "allowed": "허용함",
+      "declined": "거절함",
+      "unanswered": "답 없음"
+    },
+    "commandFailed": "실패",
+    "commandPassed": "성공",
+    "moreViews": "더 보기"
   },
   "TraceProviderUsage": {
     "heading": "공급자별 지표",
@@ -8496,5 +8523,64 @@
     },
     "cancelExecution": "취소",
     "cancelExecutionNamed": "취소: {name}"
+  },
+  "ReviewEvidence": {
+    "heading": "근거",
+    "reading": "근거를 읽는 중…",
+    "readFailed": "근거를 읽지 못했습니다: {message}",
+    "criteria": "완료 기준",
+    "criteriaCount": "{count, number}개",
+    "criteriaFlagged": "{count, number}개 중 {flagged, number}개에 지적",
+    "checkPassed": "{name} 통과",
+    "checkFailed": "{name} 실패",
+    "checksPassed": "{count, number}개 통과",
+    "checksFailed": "{count, number}개 실패",
+    "checksOpen": "{count, number}개 판정 못 함",
+    "checksStale": "이전 버전만 확인함",
+    "checksNone": "실행 안 됨",
+    "openChecks": "검사 기록 열기",
+    "captures": "{count, number}쌍",
+    "capturesNone": "캡처 안 함",
+    "guideCovered": "파일 {total, number}개 중 {covered, number}개",
+    "guideNone": "만들지 않음",
+    "guideStale": "이전 버전 기준",
+    "commitMoved": "다른 커밋에서 기록함",
+    "writes": "{count, number}건",
+    "writesUncertain": "확인 못 함 {count, number}건",
+    "external": "외부 에이전트",
+    "structural": "구조 검사",
+    "commentsWaiting": "보냄 {count, number}개",
+    "commentsDone": "정리함 {count, number}개",
+    "proposalsWaiting": "검토 대기 {count, number}개",
+    "proposalsDone": "정리함 {count, number}개"
+  },
+  "ReviewBar": {
+    "area": "판단",
+    "approve": "승인",
+    "approved": "승인함",
+    "changesRequested": "수정 요청함",
+    "requestChanges": "수정 요청",
+    "requestCount": "수정 요청 {count, number}",
+    "noteLabel": "바꿀 내용",
+    "notePlaceholder": "바꿀 내용을 적으세요",
+    "send": "보내기",
+    "cancel": "취소",
+    "recordOnly": "보내지 않고 기록만",
+    "sent": "이 대화에 보냈습니다.",
+    "more": "다른 반영 방법",
+    "git": "커밋·풀 리퀘스트",
+    "apply": "원본에 파일 {count, number}개 반영",
+    "earlierApplies": "앞선 반영 {count, number}건",
+    "closePart": "일부 반영 닫기",
+    "steer": "진행 중인 실행에 전달",
+    "applyPending": "원본에 반영"
+  },
+  "ReviewFiles": {
+    "find": "파일 찾기",
+    "expandAll": "모두 펼치기",
+    "collapseAll": "모두 접기",
+    "comments": "의견 {count, number}개",
+    "back": "변경",
+    "menuChecks": "검사 기록"
   }
 }

@@ -1182,7 +1182,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
               frame.writeTab({
                 panel: view,
                 review: undefined,
-                brief: next === 'brief' ? true : undefined,
+                brief: undefined,
                 scope: undefined,
                 runId: undefined,
                 toolCallId: undefined,

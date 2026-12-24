@@ -276,7 +276,10 @@ test('the first request remains traceable after ten more messages without a dupl
   const firstVersion = corral.server.coordinator.getSnapshot(firstResult.runId).projection.output
     ?.artifactVersionIds[0];
   expect(firstVersion).toBe(firstResult.versionId);
-  await trace.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await trace
+    .getByTestId('run-record')
+    .getByRole('button', { name: /^Assistant/ })
+    .click();
   await expect(trace.getByTestId('run-side')).toContainText(firstResult.body);
   await expect(page.getByRole('tab', { name: 'Trace', exact: true })).toHaveCount(1);
 });

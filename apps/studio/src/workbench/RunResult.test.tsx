@@ -248,6 +248,28 @@ it('keeps a cancelled recheck visible even though the last completed check passe
   expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
+it('says that checks wait for their turn until one of them runs', async () => {
+  const queued = (state: 'waiting' | 'running') => ({
+    commandId: `command_${state}`,
+    name: state,
+    state,
+    reason: state === 'waiting' ? ('run_live' as const) : null,
+    attempts: 0,
+  });
+  const reading = async (checkQueue: ReturnType<typeof queued>[]) => {
+    const checks = { kind: 'running' as const, completed: 0, total: checkQueue.length };
+    const { container } = await mount(
+      server(async () => resultBundle({ verdict: { ...evaluated, checks }, checkQueue })),
+    );
+    return line(container)?.textContent;
+  };
+  const waiting = await reading([queued('waiting')]);
+  expect(waiting).toContain('RunVerdict.queued{"completed":0,"total":1}');
+  expect(waiting).not.toContain('RunVerdict.running');
+  const started = await reading([queued('waiting'), queued('running')]);
+  expect(started).toContain('RunVerdict.running{"completed":0,"total":2}');
+  expect(started).not.toContain('RunVerdict.queued');
+});
 it('never describes an unavailable end snapshot as changed since the check', async () => {
   const { container } = await mount(
     server(async () =>

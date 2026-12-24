@@ -1,15 +1,12 @@
-import type {
-  CheckpointRestore,
-  CheckpointRestorePlan,
-  HunkSet,
-  TextAttachment,
-} from '@corral/contracts';
+import type { CheckpointRestore, CheckpointRestorePlan, TextAttachment } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
-import { Button, Checkbox, fontWeights } from '@corral/react/components';
+import { Button, Checkbox, fontWeights, Tooltip } from '@corral/react/components';
+import { X } from '@corral/react/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
+import { useReading } from './reading.ts';
 
 /**
  * The line numbers the diff shows on a part's changed lines: a removed line by its number in
@@ -45,7 +42,9 @@ export function HunkActions({
   onApplied,
   onResult,
   onAttach,
+  onClose,
 }: {
+  onClose?(): void;
   sessionId: string;
   projectId: string;
   from: string;
@@ -60,7 +59,13 @@ export function HunkActions({
   const { workspaces, mode, workspaceId } = useServices();
   const t = useTranslations('Hunks');
   const tc = useTranslations('Context');
-  const [hunks, setHunks] = useState<HunkSet | null>(null);
+  const tb = useTranslations('ReviewBar');
+  const tf = useTranslations('Files');
+  const [again, setAgain] = useState(0);
+  const read = useReading(JSON.stringify([sessionId, from, to, path]), String(again), async () =>
+    mode === 'server' && workspaces ? workspaces.hunks(sessionId, { from, to, path }) : null,
+  );
+  const hunks = read.value ?? null;
   const [selected, setSelected] = useState<string[]>([]);
   const [plan, setPlan] = useState<(CheckpointRestorePlan & { operationId: string }) | null>(null);
   const [result, setResult] = useState<CheckpointRestore | null>(null);
@@ -112,35 +117,46 @@ export function HunkActions({
       }
     });
   return (
-    // The button names the part until it opens; no heading stands over that one control.
     <section
-      className="flex flex-col gap-2 border-t border-border pt-3 text-caption"
+      className="flex min-w-0 flex-col gap-2 text-caption"
       aria-label={t('heading')}
+      data-testid="hunk-actions"
     >
-      {!hunks ? (
-        <Button
-          variant="tertiary"
-          className="self-start"
-          disabled={busy}
-          onClick={() =>
-            void act(async () => {
-              const value = await workspaces.hunks(sessionId, { from, to, path });
-              if (mounted.current) setHunks(value);
-            })
-          }
+      <div className="flex min-w-0 items-center gap-2">
+        <h3
+          className="m-0 shrink-0 text-body"
+          style={{ fontVariationSettings: fontWeights.semibold }}
         >
           {t('heading')}
-        </Button>
+        </h3>
+        <p
+          dir="rtl"
+          title={path}
+          className="m-0 min-w-0 flex-1 truncate text-left font-mono text-muted-foreground"
+        >
+          <bdi>{path}</bdi>
+        </p>
+        {onClose ? (
+          <Tooltip content={tb('closePart')}>
+            <Button variant="ghost" size="icon" aria-label={tb('closePart')} onClick={onClose}>
+              <X aria-hidden />
+            </Button>
+          </Tooltip>
+        ) : null}
+      </div>
+      {!hunks ? (
+        read.state === 'failed' ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
+            {read.message}
+            <Button variant="tertiary" onClick={() => setAgain(again + 1)}>
+              {tf('retry')}
+            </Button>
+          </div>
+        ) : (
+          <p className="m-0 text-muted-foreground">{tf('computing')}</p>
+        )
       ) : (
         <>
-          {/* A long path keeps its file name: it is cut at the start. */}
-          <p
-            dir="rtl"
-            title={path}
-            className="m-0 truncate text-left font-mono text-muted-foreground"
-          >
-            <bdi>{path}</bdi>
-          </p>
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {hunks.hunks.map((hunk, index) => (
               // The part's number and hash stay on it for support; its name is its lines.

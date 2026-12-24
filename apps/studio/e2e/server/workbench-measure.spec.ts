@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { closePanel, openChangesView, showReviewFiles } from '../workbench.ts';
+import { closePanel, openChangesView, openReviewFile } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -135,29 +135,23 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
     await expect(page.getByRole('heading', { level: 2, name: 'Session A' })).toBeVisible();
     findings.session = await serious(page);
 
-    await openChangesView(page, 'Review');
-    await expect(
-      page
-        .getByRole('navigation', { name: 'Review changes', exact: true })
-        .getByRole('button', { name: / 301 files$/ }),
-    ).toBeVisible({ timeout: 60_000 });
-    const files = await showReviewFiles(page);
-    const big = files.getByRole('button', { name: /big\.txt/ });
-    await expect(big).toBeVisible();
+    await openChangesView(page, 'Changes');
+    await expect(page.getByTestId('review-summary')).toContainText('301 files', {
+      timeout: 60_000,
+    });
+    const fold = (name: string) => page.getByRole('button', { name, exact: true }).click();
     findings.review = await serious(page);
 
     // Diff display: alternate a small file and the big one; time the big one.
-    const small = files.getByRole('button', { name: /gen\/file-1\.ts/ });
     const diffTimes: number[] = [];
     for (let i = 0; i < SAMPLES; i++) {
-      await showReviewFiles(page);
-      await small.click();
-      await expect(page.getByTestId('file-diff')).toContainText('gen/file-1.ts');
-      await showReviewFiles(page);
+      await fold('Collapse all');
+      const small = await openReviewFile(page, /gen\/file-1\.ts/);
+      await expect(small.getByTestId('file-diff')).toBeVisible();
       const started = Date.now();
-      await big.click();
+      const big = await openReviewFile(page, /big\.txt/);
       await expect(
-        page
+        big
           .getByTestId('file-diff')
           .locator('[data-line-type="change-addition"]')
           .filter({ hasText: 'changed 0' })

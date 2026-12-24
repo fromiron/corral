@@ -315,6 +315,9 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/annotate/NoteCard.tsx', near: /<SizeScope size="compact">/ },
   // Its style view is a part of that note, beside it: the same compact controls.
   { file: 'apps/studio/src/annotate/StyleView.tsx', near: /<SizeScope size="compact">/ },
+  // A file's view and comment controls stand in its changed-file row, like the kit
+  // DiffReview's file rows.
+  { file: 'apps/studio/src/pages/changes/FileDiff.tsx', near: /<SizeProvider size="compact">/ },
   // The copy button over a code block: an icon button inside a field.
   { file: 'packages/react/src/components/CopyTextButton.tsx', near: /code \?/ },
   // An answer's attachment chip: its remove button sits inside the caption-sized chip.

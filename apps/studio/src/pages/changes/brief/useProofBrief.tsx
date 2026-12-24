@@ -1,0 +1,280 @@
+import type { FileChangeView, VerificationResultView } from '@corral/client';
+import {
+  type ProofBriefView,
+  type ReviewGuideView,
+  TERMINAL_RUN_STATUSES,
+  type VisualScenarioConfig,
+} from '@corral/contracts';
+import type { WorkSession } from '@corral/core';
+import { Button } from '@corral/react/components';
+import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
+import { useLocale, useTranslations } from 'use-intl';
+import { type StudioServices, useServices } from '../../../services.tsx';
+import { useSettingsNavigation } from '../../../workbench/navigation.ts';
+import { useReading } from '../../../workbench/reading.ts';
+import { readWorkspaceAgain, useWorkspaceVersion } from '../../../workbench/workspaceEvents.ts';
+import type { GuideActions } from './ReviewGuideSection.tsx';
+
+interface Loaded {
+  reports: ReadonlyMap<string, VerificationResultView>;
+  scenarios: VisualScenarioConfig[];
+  files: FileChangeView[] | null;
+  workingHead: string | null;
+  active: boolean;
+  order: string[];
+  latest: string | undefined;
+}
+
+async function loadBriefDetails(
+  services: StudioServices,
+  session: WorkSession,
+  brief: ProofBriefView,
+): Promise<Loaded> {
+  const { workspaces, harnesses, transport } = services;
+  const { sessionId, projectId } = session;
+  if (!workspaces) throw new Error('No workspace service');
+  const [changes, reports, tools, runs, git] = await Promise.all([
+    (async () => workspaces.changes(sessionId, { kind: 'session' }))().catch(() => null),
+    workspaces.verifications(sessionId).catch(() => []),
+    harnesses ? harnesses.projectTools(projectId).catch(() => null) : null,
+    transport.listRuns().catch(() => null),
+    workspaces.gitStatus?.({ kind: 'session', id: sessionId }).catch(() => null),
+  ]);
+  const mine = (runs ?? [])
+    .filter((run) => run.sessionId === sessionId)
+    .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const active = !runs || mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
+  return {
+    reports: new Map(reports.map((report) => [report.verificationId, report])),
+    scenarios: tools?.visualScenarios ?? [],
+    files:
+      changes &&
+      !changes.unavailable &&
+      changes.from === brief.baseTree &&
+      changes.to === brief.headTree
+        ? changes.files
+        : null,
+    active,
+    workingHead: git?.head.oid ?? null,
+    order: mine.map((run) => run.runId),
+    latest: mine.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
+  };
+}
+
+async function currentApplication(
+  workspaces: NonNullable<StudioServices['workspaces']>,
+  brief: ProofBriefView,
+): Promise<'applyReady' | 'applied' | null> {
+  const { sessionId, headTree } = brief;
+  const plan = await workspaces.wholeCopyPlan?.(sessionId);
+  if (
+    !plan ||
+    plan.copyTree !== headTree ||
+    !plan.files.length ||
+    plan.files.some((file) => file.outcome === 'conflict')
+  )
+    return null;
+  if (plan.files.some((file) => file.outcome === 'apply')) return 'applyReady';
+  const latest = (await workspaces.integrations?.(sessionId))?.[0];
+  if (latest?.state !== 'applied') return null;
+  const [receipt, revert] = await Promise.all([
+    workspaces.runIntegration?.(sessionId, latest.integrationId),
+    workspaces.runIntegrationRevert?.(sessionId, latest.integrationId),
+  ]);
+  return receipt?.state === 'applied' &&
+    revert === null &&
+    receipt.approval.copyTree === plan.copyTree &&
+    receipt.approval.sourceIdentity === plan.sourceIdentity &&
+    receipt.approval.original.identity === plan.original.identity &&
+    receipt.files.every((file) => plan.files.some((current) => current.path === file.path))
+    ? 'applied'
+    : null;
+}
+
+export function useProofBrief({
+  session,
+  shown = true,
+  copyChanged,
+  desk = true,
+  readOnly = false,
+  enabled = true,
+  prRefresh,
+}: {
+  session: WorkSession;
+  shown?: boolean;
+  copyChanged?: string | undefined;
+  desk?: boolean;
+  readOnly?: boolean;
+  enabled?: boolean;
+  prRefresh?: GuideActions['prRefresh'];
+}) {
+  const locale = useLocale() === 'ko' ? 'ko' : 'en';
+  const tk = useTranslations('Checks');
+  const services = useServices();
+  const navigation = useSettingsNavigation();
+  const [tick, setTick] = useState(0);
+  const [generatedGuide, setGeneratedGuide] = useState<{
+    tick: number;
+    copyChanged: string | undefined;
+    guide: ReviewGuideView;
+  } | null>(null);
+  const [seen, setSeen] = useState(shown);
+  if (seen !== shown) {
+    if (shown) setTick((value) => value + 1);
+    setSeen(shown);
+  }
+  const workspaces = services.workspaces;
+  const workspace = useWorkspaceVersion();
+  const version = `${locale}\n${copyChanged ?? ''}\n${workspace}\n${tick}\n${enabled}`;
+  const read = useReading(session.sessionId, version, async () => {
+    if (!enabled) return null;
+    if (!workspaces) throw new Error('No workspace service');
+    return workspaces.proofBrief(session.sessionId, locale);
+  });
+  const brief = read.value ?? null;
+  const current = read.state === 'ready' ? read.value : null;
+  const basis = JSON.stringify([
+    session.sessionId,
+    current?.baseTree,
+    current?.headTree,
+    current?.reviewComparison?.copyGeneration,
+  ]);
+  const details = useReading(basis, version, () =>
+    current ? loadBriefDetails(services, session, current) : Promise.resolve(null),
+  );
+  const loaded = details.value;
+  const eligible = Boolean(
+    current &&
+      loaded &&
+      !readOnly &&
+      !session.archivedAt &&
+      !loaded.active &&
+      !current.reviewComparison &&
+      current.headTree !== current.baseTree,
+  );
+  const application = useReading(basis, `${version}:${eligible}`, () =>
+    eligible && workspaces && current
+      ? currentApplication(workspaces, current)
+      : Promise.resolve(null),
+  );
+  const again = () => setTick((value) => value + 1);
+  const receipt =
+    read.state === 'loading' &&
+    generatedGuide?.tick === tick &&
+    generatedGuide.copyChanged === copyChanged
+      ? generatedGuide.guide
+      : null;
+  const context = brief?.guideContext;
+  const since = context?.sinceRead;
+  const copyGeneration = context?.copyGeneration ?? brief?.reviewComparison?.copyGeneration;
+  let displayedBrief = brief;
+  if (
+    brief &&
+    receipt &&
+    receipt.comparison.sessionId === session.sessionId &&
+    (!receipt.locale || receipt.locale === locale) &&
+    receipt.comparison.headTree === brief.headTree &&
+    (copyGeneration === undefined || receipt.comparison.copyGeneration === copyGeneration)
+  ) {
+    if (receipt.scope === 'since_read') {
+      if (context && since && receipt.comparison.baseTree === since.baseTree) {
+        displayedBrief = {
+          ...brief,
+          guideContext: { ...context, sinceRead: { ...since, reviewGuide: receipt } },
+        };
+      }
+    } else if (receipt.comparison.baseTree === brief.baseTree) {
+      displayedBrief = { ...brief, reviewGuide: receipt };
+    }
+  }
+  const guideActions: GuideActions | undefined =
+    brief && desk && !readOnly && !session.archivedAt && workspaces && services.mode === 'server'
+      ? {
+          reload: again,
+          prRefresh,
+          ready: read.state === 'ready',
+          generate: async (scope) => {
+            const baseTree = scope === 'since_read' ? since?.baseTree : brief.baseTree;
+            if (!baseTree) return;
+            try {
+              const guide = await workspaces.generateReviewGuide(session.sessionId, {
+                scope,
+                locale,
+                ...(copyGeneration
+                  ? { expected: { baseTree, headTree: brief.headTree, copyGeneration } }
+                  : {}),
+              });
+              setGeneratedGuide({ tick: tick + 1, copyChanged, guide });
+            } finally {
+              again();
+            }
+          },
+          markRead:
+            context &&
+            context.totalFiles !== null &&
+            !brief.reviewComparison &&
+            !session.reviewPrOrigin &&
+            loaded &&
+            !loaded.active &&
+            brief.overallProvenance.kind !== 'stale' &&
+            context.readTree !== brief.headTree &&
+            (brief.baseTree !== brief.headTree || since)
+              ? async () => {
+                  await workspaces.markReviewed(session.sessionId, {
+                    baseTree: brief.baseTree,
+                    headTree: brief.headTree,
+                    copyGeneration: context.copyGeneration,
+                    readTree: context.readTree,
+                  });
+                  readWorkspaceAgain();
+                }
+              : undefined,
+        }
+      : undefined;
+  return {
+    read,
+    again,
+    tick,
+    current,
+    brief: displayedBrief,
+    loaded,
+    application: application.state === 'ready' ? application.value : null,
+    guideActions,
+    imageUrl: (captureId: string) =>
+      workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? '',
+    onCapture:
+      desk && brief
+        ? async (scenarioId: string, profileId?: string) => {
+            const result = profileId
+              ? await workspaces?.captureProofBrief(session.sessionId, scenarioId, undefined, {
+                  profileId,
+                  baseTree: brief.baseTree,
+                  headTree: brief.headTree,
+                })
+              : await workspaces?.captureProofBrief(session.sessionId, scenarioId);
+            again();
+            return result;
+          }
+        : undefined,
+    onForget:
+      desk && workspaces
+        ? async (scenarioId: string, profileId: string) => {
+            await workspaces.forgetProofSignIn(session.sessionId, scenarioId, profileId);
+            again();
+          }
+        : undefined,
+    setupAction:
+      desk && services.mode === 'server' ? (
+        <Button
+          variant="ghost"
+          size="compact"
+          render={<Link {...navigation.link('workspace', session.projectId)} />}
+        >
+          {tk('openProjectTools')}
+        </Button>
+      ) : undefined,
+  };
+}
+
+export type ProofBriefReading = ReturnType<typeof useProofBrief>;

@@ -43,6 +43,7 @@ import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
 import { useOverviewShownBeside } from './shownRunView.ts';
+import { EDITS, FILE_READS, SEARCHES } from './toolFacts.ts';
 
 type IconName =
   | 'file'
@@ -113,9 +114,6 @@ export function useElapsed(from: string | null, to: string | null, active: boole
   if (!from) return null;
   return Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1000));
 }
-const FILE_READS = new Set(['read', 'read_file', 'read_hashline']);
-const EDITS = new Set(['edit', 'edit_hashline', 'write', 'write_file', 'delete_file', 'move_file']);
-const SEARCHES = new Set(['search', 'grep', 'find', 'list_files']);
 
 function workLog(process: TurnProcessModel) {
   const requests: Extract<ProcessRow, { kind: 'model' }>[] = [];
@@ -314,7 +312,12 @@ function Sources({ sources }: { sources: ProcessRow['sources'] }) {
 /** A step's name as the work log shows it on its row. */
 export function useStepName(simulated = false) {
   const t = useTranslations('Turn');
-  return (row: ProcessRow) =>
+  return (
+    row:
+      | Pick<Extract<ProcessRow, { kind: 'model' }>, 'kind' | 'no'>
+      | Pick<Extract<ProcessRow, { kind: 'agent' }>, 'kind' | 'label'>
+      | Pick<Extract<ProcessRow, { kind: 'tool' }>, 'kind' | 'name'>,
+  ) =>
     row.kind === 'model'
       ? t(simulated ? 'simulatedRequest' : 'request', { no: row.no })
       : row.kind === 'agent'

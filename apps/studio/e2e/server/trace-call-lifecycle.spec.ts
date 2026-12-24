@@ -1,5 +1,6 @@
 import { Gate } from '@corral/testkit';
 import type { Page } from '@playwright/test';
+import { maximizePanel, restorePanel } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 let lateTitle = '';
@@ -94,7 +95,7 @@ test('a dispatched call is selectable before completion and its Replay position 
     await expect(snapshot.locator('[data-snapshot-track]')).toHaveCount(0);
     await snapshot.screenshot({ path: info.outputPath('snapshot-running.png') });
     await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
-    await expect(page.getByTestId('trace-ledger')).toBeVisible();
+    await expect(page.getByTestId('run-record')).toBeVisible();
     await expect(page.getByTestId('trace-steps')).toHaveCount(0);
     await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
     const board = page.getByTestId('trace-steps');
@@ -114,12 +115,13 @@ test('a dispatched call is selectable before completion and its Replay position 
     await expect(detail).toHaveAttribute('data-call-status', 'running');
     const selected = await detail.getAttribute('data-trace-call-detail');
     if (!selected) throw new Error('No selected request');
-    await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+    await maximizePanel(page);
     await expect(live).toHaveAttribute('aria-pressed', 'true');
     await expect(detail).toHaveAttribute('data-trace-call-detail', selected);
-    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    await restorePanel(page);
     await expect(detail).toHaveAttribute('data-trace-call-detail', selected);
-    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    await runningMark.press('Enter');
+    await expect(detail).toHaveCount(0);
     await expect(runningMark).toBeFocused();
     await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
     await live.click();

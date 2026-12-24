@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
+import type { ReviewRequest } from './CommentsPanel.tsx';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -215,7 +216,11 @@ async function mount(
   const container = document.createElement('div');
   document.body.append(container);
   let root = createRoot(container);
-  const render = async (runs = [run('latest'), run('older')]) => {
+  const render = async (
+    runs = [run('latest'), run('older')],
+    request?: ReviewRequest,
+    shown?: ReviewCommentView[],
+  ) => {
     await act(async () =>
       root.render(
         <IntlProvider locale="en">
@@ -234,8 +239,9 @@ async function mount(
             <CommentsPanel
               session={session}
               runs={runs}
-              comments={comments}
+              comments={shown ?? comments}
               current={null}
+              request={request}
               onChange={async () => {}}
             />
           )}
@@ -253,12 +259,23 @@ async function mount(
       [
         'Review.sendReview',
         'Review.retrySend',
+        'ReviewBar.send',
+        messages.ReviewBar.send,
         messages.Review.sendReview,
         messages.Review.retrySend,
       ].includes(node.textContent ?? ''),
     );
     expect(button).toBeDefined();
     expect(button?.disabled).toBe(false);
+    await act(async () => button?.click());
+  };
+  const openRequest = async () => {
+    const button = [...container.querySelectorAll('button')].find((node) =>
+      ['ReviewBar.requestCount', `${messages.ReviewBar.requestChanges} (1)`].includes(
+        node.textContent ?? '',
+      ),
+    );
+    expect(button).toBeDefined();
     await act(async () => button?.click());
   };
   cleanups.push(async () => {
@@ -276,6 +293,7 @@ async function mount(
     render,
     remount,
     clickSend,
+    openRequest,
     prepareRun,
     startRun,
     recordFeedback,
@@ -495,13 +513,17 @@ it('keeps review run state current so the next comment follows the reply just co
       receipt: { commandId: request.commandId, error: null },
     };
   });
+  await view.openRequest();
   await view.clickSend();
   expect(view.listRuns).toHaveBeenCalledTimes(2);
+  // Sent, the request closes; the draft written since asks for the next one.
+  expect(view.container.querySelector('[data-testid="review-request"]')).toBeNull();
+  await view.openRequest();
   // While the reply runs, a new run is not a destination: the reply's one execution is, so
   // there is nothing to choose, and sending is ready to go there.
   expect(view.container.querySelector(`select[aria-label="${messages.Review.sendTo}"]`)).toBeNull();
   const steer = [...view.container.querySelectorAll('button')].find(
-    (button) => button.textContent === messages.Review.sendReview,
+    (button) => button.textContent === messages.ReviewBar.send,
   );
   expect(steer?.disabled).toBe(false);
   view.setListedRuns([run('followup'), run('latest'), run('older')]);
@@ -558,9 +580,42 @@ it('notifies the embedded session owner after feedback is recorded, not on initi
     expect(view.addSessionEntry).toHaveBeenCalled();
     expect(view.comments()[0]?.state).toBe('submitted');
   });
+  await view.openRequest();
   await view.clickSend();
   expect(changed).toHaveBeenCalledTimes(1);
 });
+
+it('sends words alone as the next request, with no comment to record', async () => {
+  const request = { note: ' Keep the old name. ', onNote: vi.fn(), onCancel: vi.fn() };
+  const onSent = vi.fn(async () => {});
+  const view = await mount();
+  await view.render(undefined, { ...request, onSent }, []);
+  await view.clickSend();
+  expect(view.startRun.mock.calls[0]?.[0].brief).toBe('Keep the old name.');
+  expect(view.feedbackText).not.toHaveBeenCalled();
+  expect(view.recordFeedback).not.toHaveBeenCalled();
+  expect(view.addSessionEntry).toHaveBeenCalledWith(
+    view.session.sessionId,
+    expect.objectContaining({ intent: 'next', text: 'Keep the old name.', state: 'started' }),
+  );
+  expect(onSent).toHaveBeenCalledTimes(1);
+});
+
+it('puts the words after the comments, and offers nothing to send while there are neither', async () => {
+  const request = { onNote: vi.fn(), onCancel: vi.fn(), onSent: async () => {} };
+  const view = await mount();
+  await view.render(undefined, { ...request, note: '  ' }, []);
+  const send = [...view.container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'ReviewBar.send',
+  );
+  expect(send?.disabled).toBe(true);
+  await view.render(undefined, { ...request, note: 'And run the tests.' });
+  await view.clickSend();
+  expect(view.startRun.mock.calls[0]?.[0].brief).toBe(
+    `${await view.feedbackText()}\n\nAnd run the tests.`,
+  );
+});
+
 it('keeps draft comments unsent when the selected model can no longer be prepared', async () => {
   const view = await mount();
   view.prepareRun.mockResolvedValueOnce({
