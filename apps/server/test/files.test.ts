@@ -3178,7 +3178,7 @@ describe('file broker', () => {
       call('write_file', { path: 'a.txt', text: 'A reviewed change\n' }, 'exec_a'),
     ).resolves.toMatchObject({ created: false });
   });
-  it('[DW-05] browsing stays inside its project or session and does not grant an agent a read', async () => {
+  it('browsing stays inside its project or session and does not grant an agent a read', async () => {
     const { service, call, original } = await setup();
     const scope = { kind: 'project' as const, id: 'default' };
     mkdirSync(join(original, 'nested'));

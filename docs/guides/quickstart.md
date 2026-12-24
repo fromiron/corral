@@ -72,17 +72,16 @@ Returning to a saved file link restores the selection even when the file is on a
 
 ### Decide in a meeting
 
-1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Give each participant a model, choose a **Secretary model**, then choose **Create meeting**.
-2. Turn on **Blind round** in the message box and send the question. Every participant answers at once without seeing the others, and the answers appear together. In a linked folder, participants can list and read files before they answer. Each answer shows the files it read.
-3. Choose **Ask secretary to summarize**. The whiteboard sorts the minutes into issues, participant positions, agreements, remaining dissent, unverified facts and a decision candidate.
-4. Work the cards from each card's menu, its context menu, or the bar that appears when you check cards. Choose **Pin passage**, **Group as alternatives**, **Ask for a challenge**, **Adopt as…** or **Reject**. A challenge sends the chosen card to the participants you pick as a new round.
-5. On the decision candidate, choose **Review and adopt**, check the draft, then choose **Adopt decision**. The decision is saved as the next version (Decision v1, v2…), and each adopted line keeps its link to the card it came from.
+1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Pick a team or the participants, check their models and the **Secretary model**, then choose **Create meeting**.
+2. Send your question. The meeting picks who answers. To pick yourself, press a participant sitting behind the message box, write `@name`, or use the **To** button. In a linked folder, participants can list and read files before they answer. Each answer shows the files it read.
+3. Choose **To → Answer apart** for independent opinions. Every participant answers at once without seeing the others, and the answers appear together.
+4. The secretary keeps **Decisions** beside the conversation up to date. Under **To decide**, pick one of the options or write your own. Under **To check**, rule on disagreements and unverified facts. Everything you settled is under **Decided**, and you can undo it there. For the full minutes, choose **Take notes now** from the panel's menu.
 
 ### Hand off the decision
 
-1. Choose **Hand off to work** on the adopted decision. Pick a **Target conversation** or **Create new conversation**.
-2. Check the completion criteria and model for the request.
-3. Choose **Hand off and start** to start the run, or **Hand off as draft** to leave it waiting in the target conversation.
+1. Choose **Hand off to work** at the bottom of the decisions. You can hand off while decisions are still open.
+2. Check the task, the completion criteria and the model. The details hold the target conversation, the permissions and **Hand off as draft**.
+3. Choose **Start** to begin the work in a new conversation.
 
 Review **Permissions** in the handoff before starting.
 

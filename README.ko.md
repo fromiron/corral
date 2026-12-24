@@ -66,7 +66,7 @@ GitHub CLI(`gh`)로 로그인하면 **이슈**와 **풀 리퀘스트**에서 연
 
 ## 계획과 자문, 회의
 
-**새 회의**에서 **블라인드 라운드**로 각자 독립적인 답을 받으세요. 화이트보드에서 제안과 이견을 비교한 뒤 결정을 채택합니다. 채택한 기준을 대화에 초안으로 넘기거나 바로 실행할 수 있습니다.
+**새 회의**에서 **따로 답하기**로 각자 독립적인 답을 받으세요. 대화 옆 결정판에서 고를 것과 이견을 정한 뒤, 작업으로 넘겨 바로 시작하거나 초안으로 남길 수 있습니다.
 
 원하는 결과를 평소처럼 말하면 에이전트가 필요한 단계와 도구를 판단합니다. 계획부터 상의하려면 메시지 앞에 `/plan`을 붙이세요. 이번 요청에서 구현과 검증, 보완까지 이어 가게 하려면 `/persistent`를 쓰세요.
 
@@ -174,7 +174,7 @@ pnpm test:e2e
 | 시작하기 | [빠른 시작(영문)](docs/guides/quickstart.md) · [모델 연결](docs/guides/models.ko.md) · [데스크톱](apps/desktop/README.md) |
 | 제품 | [비전](VISION.md) · [범위](docs/specs/product.md) · [헌장](docs/specs/constitution.md) |
 | 작업대 | [작업대](docs/specs/workbench.md) · [세션 패널](docs/specs/features/session-panel.md) · [작업 중 메시지](docs/specs/features/steering.md) |
-| 협업 | [회의](docs/specs/features/meeting-whiteboard-plan.md) · [시도 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
+| 협업 | [회의](docs/specs/features/meeting-decisions.md) · [시도 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
 | 검토 | [브리프](docs/specs/features/proof-brief.md) · [GitHub 작업](docs/specs/features/github-work.md) · [풀 리퀘스트](docs/specs/features/pull-requests.md) |
 | 실행 | [구조](docs/specs/architecture.md) · [실행과 안전](docs/specs/execution-and-safety.md) · [하네스](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
 | 기여 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [테스트 운영](docs/guides/testing.md) · [출시 절차](docs/guides/release.md) |

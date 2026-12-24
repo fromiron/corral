@@ -3426,7 +3426,7 @@ async function createCorralServer(
     const profileId = registry.textProfile(saved, saved !== null)?.profileId;
     return profileId && registry.resolve(profileId, 'live').ok ? profileId : undefined;
   };
-  // DW-05: the browser chooses a registered scope, never an absolute filesystem root.
+  // The browser chooses a registered scope, never an absolute filesystem root.
   for (const [kind, base] of [
     ['project', '/api/v1/projects/:id/workspace'],
     ['session', '/api/v1/sessions/:id/worktree'],

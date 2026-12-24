@@ -208,7 +208,7 @@ broker의 `read`는 Pi가 줄 단위로 나눠 보여줄 수 있게 파일 전�
 
 ### 7.4 IPC
 
-worker→host는 `prepare_request`, `invoke_tool`, `observe`, `settled`; host→worker는 `permit`, `tool_result`, `pause`, `cancel`을 제공한다. 각 프레임에 protocolVersion, executionId, requestId를 넣고 schema 검증한다. 실행자의 instanceId나 권한을 모델이 보내는 인자로 신뢰하지 않는다. 해당 worker 채널의 바인딩으로 결정한다.
+worker→host는 `prepare_request`, `authorize_tool`, `execute_tool`, `observe`, `settled`; host→worker는 `permit`, `tool_result`, `pause`, `cancel`을 제공한다. 각 프레임에 protocolVersion, executionId, requestId를 넣고 schema 검증한다. 실행자의 instanceId나 권한을 모델이 보내는 인자로 신뢰하지 않는다. 해당 worker 채널의 바인딩으로 결정한다.
 
 stderr와 stdout을 프로토콜로 혼용하지 않는다. 구조화 IPC 채널을 쓰고 diagnostic log는 별도로 수집·마스킹한다. worker의 예기치 않은 exit는 실패 관측이며 active Task를 조용히 completed로 바꾸지 않는다.
 
@@ -313,7 +313,7 @@ DB는 로컬 디스크에 둔다. 네트워크 파일시스템의 WAL 지원을 
 
 UI는 중복 seq를 무시하고 기대 seq에 gap이 있으면 복구 쿼리를 한다. 알 수 없는 schemaVersion을 받으면 표시를 중지하고 갱신 필요를 알린다. snapshot의 seq보다 오래된 이벤트를 적용하지 않는다.
 
-텍스트 delta는 별도의 비영속 `stream_frame`이며 modelCallId+chunkIndex로 구분한다. 기본 replay의 기준은 최종 메시지 스냅샷이다. 모든 토큰을 SQLite 이벤트로 저장하지 않는다. 스트림 gap에는 최종 메시지 조회로 복원하고, 근거 없는 텍스트를 이어 붙이지 않는다.
+텍스트 delta는 별도의 비영속 `stream` 프레임이며 modelCallId+chunkIndex로 구분한다. 기본 replay의 기준은 최종 메시지 스냅샷이다. 모든 토큰을 SQLite 이벤트로 저장하지 않는다. 스트림 gap에는 최종 메시지 조회로 복원하고, 근거 없는 텍스트를 이어 붙이지 않는다.
 
 slow client queue가 상한을 넘으면 무제한 메모리 축적 대신 연결을 끊고 재동기화를 요청한다. domain event는 DB에서 다시 읽을 수 있고, delta는 최종 텍스트로 복구한다.
 
@@ -337,7 +337,7 @@ local bootstrap token의 수명과 교환은 [API 인증 계약](api-contract.md
 
 외부 문서 fetch는 HTTPS, URL canonicalization, 모든 A/AAAA 주소 검사, private/link-local/loopback/metadata 차단, 리다이렉트 hop마다 재검사, 실제 연결 주소 pinning, 응답 크기·압축 해제 크기·time limit, 허용 MIME을 적용한다. 사용자가 승인한 URL이어도 네트워크 안전 검증을 건너뛰지 않는다.
 
-MVP 자료는 등록한 text/Markdown와 안전하게 추출한 HTML text다. PDF·Office parser·OCR는 제품 runtime에는 넣지 않는다. source import 과정에서 script·외부 리소스를 실행하지 않는다. jsdom/Readability를 사용하면 resource loading과 script execution을 켜지 않으며 파서 기능이 보안 sandbox를 대체하지 않는다.
+자료는 등록한 text/Markdown와 안전하게 추출한 HTML text다. PDF·Office parser·OCR는 제품 runtime에는 넣지 않는다. source import 과정에서 script·외부 리소스를 실행하지 않는다. jsdom/Readability를 사용하면 resource loading과 script execution을 켜지 않으며 파서 기능이 보안 sandbox를 대체하지 않는다.
 
 등록 문서 검색은 로컬에서 실행한다. [공개 웹 검색](features/web-research.md)은 Corral 서버가 관리하는 Ketch CLI에서 실행하고, 결과 검증과 본문 수집은 입력 레지스트리가 맡는다.
 

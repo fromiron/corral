@@ -38,7 +38,7 @@
 | PR | #N | 저장소와 번호로 고른 [PR 상세](pull-requests.md#pr-상세) | `pr`(저장소는 `repository`, 번호는 `pr`) |
 | 트레이스 | 트레이스 | [실행 기록 관찰](execution-monitor.md). 한 번에 한 요청의 기록 | `run` |
 | 결과 | 결과 | 대화의 산출물 목록. 결과를 고르면 트레이스 안에서 해당 버전을 연다. | `artifacts` |
-| 계획 | 실행 계획 | 대화의 [실행 계획](meeting-whiteboard-plan.md)과 선택한 완료 기준을 다음 초안에 반영한다 | `plan` |
+| 계획 | 실행 계획 | 대화의 [실행 계획](meeting-decisions.md)과 선택한 완료 기준을 다음 초안에 반영한다 | `plan` |
 | 작업 | 작업 | [Workbench](../workbench.md#파일과-문서-탭)의 작업. 안쪽 탭이 둘이다: 작업(task, 배포 작업, 사본 명령)과 미리보기(준비된 preview lease, 서비스 미리보기 시작) | `tools`(안쪽 탭은 그대로), `preview`(안쪽의 미리보기를 앞에 둔다) |
 | 브라우저 | 페이지 제목([브라우저 탭](browser-tab.md#탭의-이름과-표시)) | 웹 페이지 하나: 아무 http(s) 주소의 일반 페이지, 또는 preview lease의 미리보기 페이지 | `browser`(탭 ID는 `browser`) |
 

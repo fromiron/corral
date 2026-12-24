@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { reviewSelection } from './reviewSelection.ts';
 
-describe('DW-06 review line identity', () => {
+describe('review line identity', () => {
   it('keeps side, line range and exact quote tied to the supplied file versions', () => {
     expect(
       reviewSelection({ start: 3, end: 2, side: 'deletions' }, 'one\ntwo\nthree\n', 'new\n'),

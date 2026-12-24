@@ -9,7 +9,7 @@ import {
   syncSharedPreferences,
 } from './preferences.ts';
 
-describe('DW-02 workbench preferences', () => {
+describe('workbench preferences', () => {
   it('reads explicit themes and clamps an off-screen sidebar', () => {
     expect(
       parsePreferences('{"version":1,"theme":"dark","sidebarWidth":900,"sidebarOpen":false}'),

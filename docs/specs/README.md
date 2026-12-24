@@ -10,7 +10,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 |---|---|
 | 제품 범위·기본 흐름·비협상 항목 | [product.md](product.md), [constitution.md](constitution.md) |
 | 제품·실행 제어·사용량·보안 상세 | [product-contract.md](product-contract.md) |
-| 구조·상태 소유·실행·취소·파일 효과 | [구조](architecture.md), [실행과 안전](execution-and-safety.md), [상세 설계](technical-design.md), [도식](diagrams/README.md) |
+| 구조·상태 소유·실행·취소·파일 효과 | [구조](architecture.md), [실행과 안전](execution-and-safety.md), [상세 설계](technical-design.md) |
 | 전역 GitHub 이슈·PR과 저장한 보기 | [features/github-work.md](features/github-work.md) |
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 작업 사본 회수·자동 정리 설정 | [작업 사본 정리](features/worktree-cleanup.md) |
@@ -48,7 +48,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 공급자 연결·자동 모델 목록·엔드포인트 모델 가져오기 | [features/model-connections.md](features/model-connections.md) |
 | 관리형 LLM 요청·컨텍스트·캐시·정산 | [llm-runtime.md](llm-runtime.md) |
 | 대화·회의의 공개 웹 검색과 출처 읽기 | [웹 검색](features/web-research.md) |
-| HTTP·이벤트·스키마 | [api.md](api.md), [api-contract.md](api-contract.md) |
+| HTTP·이벤트·스키마 | [api-contract.md](api-contract.md) |
 | 화면·코드 용어, 용어 설명 | [glossary.md](glossary.md), [features/term-hints.md](features/term-hints.md) |
 | 일반 요청·계획·지속 작업·실행 근거 | [대화에서 시작하는 작업](features/conversation-work.md) |
 | 라이브러리와 스킬 선택 | [라이브러리](features/library.md), [스킬](features/skill-library.md) |
@@ -56,14 +56,14 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 내장 스킬 형식과 설치 | [내장 스킬](features/builtin-skills.md) |
 | 비서의 첫 화면·첫 실행·현황·상태 읽기 도구 | [비서](features/assistant.md) |
 | 다시 부르는 회의 봇과 팀 | [회의 봇과 팀](features/meeting-bots.md) |
-| 회의의 블라인드 응답·결정판·작업 인계 | [회의와 실행 계획](features/meeting-whiteboard-plan.md) |
+| 회의의 블라인드 응답·결정판·작업 인계 | [회의와 실행 계획](features/meeting-decisions.md) |
 | Git 프로젝트의 공유 설정과 신뢰 | [Shared config / .corral/](features/repo-config.md) |
 | 하네스 변경 제안과 회귀 평가 | [Harness diff & regression evals](features/harness-diff.md) |
 | 파일 경로 검색·빠른 열기 | [파일 검색](features/file-search.md) |
 | 로컬 임베딩·프로젝트 대화 회상 | [로컬 AI](features/local-intelligence.md), [대화 회상](features/session-recall.md) |
 | 코드 구조 탐색과 품질 규칙 | [코드 탐색](features/code-intelligence.md) |
 | 완료 기준·검토 근거와 Base·Head 비교 | [기준과 검토](features/criteria-links.md), [Proof Brief](features/proof-brief.md) |
-| 데모·출시 검증·수용 시나리오 | [데모와 출시](features/demo-release.md), [시나리오 원문](features/mvp.feature) |
+| 데모·출시 검증 | [데모와 출시](features/demo-release.md) |
 | 디자인 토큰·공용 컴포넌트·테마 | [DESIGN.md](../../DESIGN.md), [화면 테마](features/themes.md) |
 | 개발·검증·출시 절차 | [빠른 시작](../guides/quickstart.md), [모델 연결](../guides/models.ko.md), [평가](../guides/evaluation.md), [테스트](../guides/testing.md), [출시](../guides/release.md) |
 

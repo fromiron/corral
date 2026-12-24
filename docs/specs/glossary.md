@@ -109,7 +109,7 @@ The word alone does not tell what these names mean in Corral. The screen shows t
 
 | Term (EN / KO) | Message | Where the explanation appears |
 |---|---|---|
-| Execution / 실행 단위 | `Terms.execution` | The title of the execution list in the editor's run pane (icon) |
-| Harness / 하네스 | `Terms.harness` | The title of the Harness settings screen (icon), the Harness label in the editor's Inspector (icon) |
+| Execution / 실행 단위 | `Terms.execution` | The title of the execution list on the Performance page (icon) |
+| Harness / 하네스 | `Terms.harness` | The Harnesses tab of the library (tooltip) |
 | Worktree / 워크트리 | `Terms.paddock` | The worktree title of the Changes pane (icon; without a worktree, the title of that empty state is the place), the title of the worktree list on the project's Environment tab (icon) |
 | Advisor / 어드바이저 | `Terms.outrider` | Optional advice in a conversation or a meeting. [Independent review](llm-runtime.md#독립-검토) has its own verdict. |

@@ -1,7 +1,7 @@
 # 기능 명세: 회의 봇과 팀
 
 - 상태: accepted
-- 기준: [작업 화면의 새 회의](../workbench.md), [회의와 실행 계획](meeting-whiteboard-plan.md), [라이브러리](library.md), [HTTP 계약](../api-contract.md)
+- 기준: [작업 화면의 새 회의](../workbench.md), [회의와 실행 계획](meeting-decisions.md), [라이브러리](library.md), [HTTP 계약](../api-contract.md)
 - 비목표: 봇에 도구·권한·스킬·실행 흐름 주기, 진행 중인 회의의 명단 바꾸기, 다른 기기와의 동기화, 봇의 기억
 
 ## 사용자 관측 동작
