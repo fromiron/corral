@@ -86,6 +86,7 @@ export function FolderAccessNotice({
 }) {
   const t = useTranslations('Sessions');
   const tf = useTranslations('Files');
+  const place = useTranslations('Composer.workPlace');
   if (access === 'unknown') return null;
   // A usable folder has no next step: a mark, not a button, still reached by keyboard so its
   // tooltip can be read.
@@ -102,11 +103,14 @@ export function FolderAccessNotice({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the tooltip's trigger must be reachable by keyboard.
           tabIndex={0}
           className={cn(
-            'inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground [&_svg]:size-3.5',
+            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-muted-foreground [&_svg]:size-3.5',
             focusRing,
           )}
         >
           <Glyph aria-hidden="true" />
+          <span aria-hidden="true" className="whitespace-nowrap">
+            {place(access === 'copy' ? 'worktree' : 'direct')}
+          </span>
         </span>
       </Tooltip>
     );
@@ -120,12 +124,13 @@ export function FolderAccessNotice({
       <Button
         data-testid="working-copy-chip"
         variant="ghost"
-        size="icon-compact"
+        size="compact"
         aria-label={name}
         onClick={onAction}
         className="shrink-0"
       >
         <FolderOpen aria-hidden="true" />
+        {next}
       </Button>
     </Tooltip>
   );

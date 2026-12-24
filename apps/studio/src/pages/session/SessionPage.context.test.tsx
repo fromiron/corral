@@ -936,7 +936,7 @@ it('explicitly attaches a selected project material version and records that sna
 
 async function selectMaterial(f: Awaited<ReturnType<typeof mount>>) {
   await act(async () => {
-    f.container.querySelector<HTMLButtonElement>('button[aria-label="Attachments"]')?.click();
+    f.container.querySelector<HTMLButtonElement>('button[aria-label="Add to request"]')?.click();
     await new Promise(requestAnimationFrame);
   });
   const attachMaterial = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(

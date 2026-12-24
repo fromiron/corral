@@ -74,9 +74,9 @@ export function ComposerCard({
   notices,
   attach,
   beforeTarget,
-  afterTarget,
   settings,
   above,
+  base,
   stop,
   pending = false,
   dropping = false,
@@ -103,11 +103,11 @@ export function ComposerCard({
   /** The add menu, first on the tool line. */
   attach: ReactNode;
   beforeTarget?: ReactNode;
-  afterTarget?: ReactNode;
   /** The request's settings, before the destination. */
   settings?: ReactNode;
   /** Between the activity bar and the input: what waits to start, the next request's notes. */
   above?: ReactNode;
+  base?: ReactNode;
   stop?: ComposerStop | null;
   pending?: boolean;
   dropping?: boolean;
@@ -119,6 +119,7 @@ export function ComposerCard({
   const framed = above !== undefined;
   const hasText = !!text.trim();
   const settled = useSettledAppearance(stop ? `${stop.targetId}:${stop.sentRevision}` : false);
+  const shape = useShape();
   const input = (
     <InputMessage
       toolbar="single"
@@ -217,7 +218,6 @@ export function ComposerCard({
       leftSlot={
         <>
           {attach} {beforeTarget}
-          {afterTarget}
           <span className="ml-auto flex min-w-0 items-center gap-1.5 max-sm:contents">
             {settings}
           </span>
@@ -226,11 +226,23 @@ export function ComposerCard({
     />
   );
   if (!framed) return input;
-  return (
+  const card = (
     <ComposerFrame dropping={dropping} handlers={dropHandlers}>
       {above}
       {input}
     </ComposerFrame>
+  );
+  if (!base) return card;
+  return (
+    <div className={`${shape.container} min-w-0 bg-muted`}>
+      {card}
+      <div
+        data-slot="composer-base"
+        className="flex min-h-9 min-w-0 flex-wrap items-center gap-1 px-2 py-1 text-caption text-muted-foreground"
+      >
+        {base}
+      </div>
+    </div>
   );
 }
 

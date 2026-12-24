@@ -111,13 +111,13 @@ test('renaming the active session updates the document title and the path keeps 
   await expect(current).toHaveText('Overflow session 17');
   const tabs = page.getByRole('navigation', { name: 'Session tabs' });
   await expect(tabs).toHaveCount(0);
-  await current
-    .getByRole('button', { name: 'Switch conversation: Overflow session 17', exact: true })
-    .click();
+  await current.getByRole('button', { name: 'Actions for Overflow session 17' }).click();
+  await page.getByRole('menuitem', { name: 'Switch conversation', exact: true }).click();
   const siblings = page.getByRole('menu', { name: 'Switch conversation', exact: true });
   await expect(siblings.getByRole('menuitemradio')).toHaveCount(18);
   await page.keyboard.press('Escape');
   await expect(siblings).toBeHidden();
+  await page.keyboard.press('Escape');
   await page
     .getByRole('banner')
     .getByRole('button', { name: /Actions for/ })

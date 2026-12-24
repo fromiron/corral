@@ -93,6 +93,7 @@ export interface EntryPlacement {
   sourced: Set<string>;
   resendDropped: Map<string, SessionEntryDismissal>;
   superseded: Set<string>;
+  failedStarts: Map<string, SessionEntry[]>;
 }
 
 /**
@@ -115,6 +116,7 @@ export function placeEntries(
     sourced: new Set(),
     resendDropped: new Map(),
     superseded: new Set(),
+    failedStarts: new Map(),
   };
   for (const entry of entries)
     if (entry.resend && entry.state === 'dismissed' && entry.dismissal)
@@ -153,5 +155,22 @@ export function placeEntries(
     placement.carriesActions.add(above.entryId);
     if (!entry.runId) placement.emptyFor.set(entry.entryId, above.entryId);
   }
+  let tries: SessionEntry[] = [];
+  shown.forEach((entry, at) => {
+    const next = shown[at + 1];
+    if (neverStarted(entry) && next && next.intent !== 'steer' && next.text === entry.text) {
+      tries.push(entry);
+      return;
+    }
+    for (const earlier of tries) {
+      placement.runOnly.add(earlier.entryId);
+      placement.emptyFor.set(earlier.entryId, entry.entryId);
+    }
+    if (tries.length) placement.failedStarts.set(entry.entryId, tries);
+    tries = [];
+  });
   return placement;
 }
+
+const neverStarted = (entry: SessionEntry) =>
+  entry.state === 'refused' && !entry.runId && !entry.carriedFrom && entry.intent !== 'steer';

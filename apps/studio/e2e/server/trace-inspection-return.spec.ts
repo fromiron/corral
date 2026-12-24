@@ -271,6 +271,6 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   );
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
   await expect(
-    page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
+    page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'false');
 });

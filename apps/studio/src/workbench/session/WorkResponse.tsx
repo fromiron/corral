@@ -8,6 +8,7 @@ import {
 import type { RunSummary } from '@corral/core';
 import { useAgentName } from '@corral/react';
 import {
+  AgentCard,
   type AgentStatus,
   AgentStatusIcon,
   Button,
@@ -16,15 +17,16 @@ import {
   DisclosureChevron,
   focusRing,
   fontWeights,
+  nextResponseTarget,
+  RequestCardHead,
   RunReason,
   Tooltip,
 } from '@corral/react/components';
 import { Pause, Play, Square } from '@corral/react/icons';
-import { type RefObject, useId, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useReading } from '../reading.ts';
-import type { PanelResponse } from './PendingTray.tsx';
 
 export type ResultActions = {
   revise: (
@@ -57,18 +59,15 @@ export function useCurrentWork(run: RunSummary | undefined) {
 export function useWorkResponse({
   run,
   onChange,
-  input,
   openArtifact,
 }: {
   run: RunSummary | undefined;
   onChange: () => void;
-  input: RefObject<HTMLTextAreaElement | null>;
   openArtifact: ((run: string, id: string) => void) | undefined;
 }) {
   const { transport } = useServices();
   const t = useTranslations('WorkResult');
   const { work, failed, retry } = useCurrentWork(run);
-  const [folded, fold] = useState<string | null>(null);
   const [posting, post] = useState<string | null>(null);
   const [problem, showProblem] = useState<{ key: string; message: string } | null>(null);
   const sending = useRef(false);
@@ -88,6 +87,7 @@ export function useWorkResponse({
     post(key);
     showProblem(null);
     const from = document.activeElement;
+    const chat = from?.closest('[data-chat-view]');
     try {
       const receipt = await transport.controlWork(command);
       if (receipt.status === 'rejected') {
@@ -100,7 +100,7 @@ export function useWorkResponse({
         from?.closest('[data-work-controls]') &&
         (document.activeElement === from || document.activeElement === document.body)
       ) {
-        input.current?.focus({ preventScroll: true });
+        nextResponseTarget(null, chat)?.focus({ preventScroll: true });
       }
     } catch {
       showProblem({ key, message: t('lost') });
@@ -117,23 +117,13 @@ export function useWorkResponse({
   const choosing = awaiting && work?.approval && !decision;
   const error = problem?.key === key ? problem.message : null;
   const pause = paused ? 'resume' : 'pause';
-  const expanded = !!error || folded !== run.requestId;
-  const response: PanelResponse = {
+  return {
     runId: run.runId,
-    kind: 'work',
-    details: false,
-    showDetails: () => {},
-    expanded,
-    setExpanded: (open) => fold(open ? null : run.requestId),
-    work: {
-      phase,
-      line: {
-        glyph: paused || awaiting ? 'waiting' : 'running',
-        tone: paused || awaiting ? 'warning' : 'neutral',
-        text: paused ? t('paused') : awaiting && expanded ? t('result') : t(phase),
-      },
-    },
-    navigation: (
+    phase,
+    paused,
+    disabled,
+    send,
+    controls: (
       <span data-work-controls="" className="flex shrink-0 gap-0.5">
         <Tooltip content={t(pause)}>
           <Button
@@ -159,42 +149,61 @@ export function useWorkResponse({
         </Tooltip>
       </span>
     ),
-    body: (
-      <section
-        data-pending-tray=""
-        data-work-controls=""
-        aria-label={t('result')}
-        className="grid min-w-0 gap-1.5 px-2 pb-2"
-      >
-        <div
-          data-run-response={run.runId}
-          data-testid={choosing ? `approval-${work.approval?.attemptId}` : undefined}
-          className="grid gap-1.5"
+    decision:
+      awaiting || error ? (
+        <AgentCard
+          role="article"
+          aria-label={t('result')}
+          data-work-controls=""
+          className="text-caption"
         >
-          {choosing ? (
-            <>
-              <span style={{ fontVariationSettings: fontWeights.semibold }}>{t('decide')}</span>
-              <span className="text-caption text-muted-foreground">{t('adoptionHint')}</span>
-            </>
-          ) : null}
-          {decision ? (
-            <span role="status">{t(decision === 'adopt' ? 'adoptHeld' : 'rejectHeld')}</span>
-          ) : null}
-          {work ? (
-            <div className="flex flex-wrap items-center gap-1">
-              {work.target && openArtifact ? (
+          <RequestCardHead title={choosing ? t('decide') : t(paused ? 'paused' : phase)} />
+          <div
+            data-run-response={run.runId}
+            data-testid={choosing ? `approval-${work.approval?.attemptId}` : undefined}
+            tabIndex={-1}
+            className="outline-none"
+          >
+            <div className="flex min-w-0 flex-col gap-1 pt-1 pr-4 pl-10 text-muted-foreground">
+              {choosing ? <p className="m-0">{t('adoptionHint')}</p> : null}
+              {decision ? (
+                <p role="status" className="m-0">
+                  {t(decision === 'adopt' ? 'adoptHeld' : 'rejectHeld')}
+                </p>
+              ) : null}
+              {!work && !failed ? (
+                <p role="status" className="m-0">
+                  {t('loading')}
+                </p>
+              ) : null}
+              {error ? (
+                <p role="alert" className="m-0 text-destructive">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+            <div
+              data-request-foot
+              className="flex flex-wrap items-center gap-2 pt-3 pr-4 pb-3.5 pl-7.5"
+            >
+              {work?.target && openArtifact ? (
                 <Button
-                  variant="tertiary"
+                  variant="ghost"
                   size="compact"
                   onClick={() => openArtifact(run.runId, work.target!.artifactVersionId)}
                 >
                   {t('view')}
                 </Button>
               ) : null}
+              {failed ? (
+                <Button variant="ghost" size="compact" onClick={retry}>
+                  {t('reload')}
+                </Button>
+              ) : null}
               {choosing ? (
-                <>
+                <span className="ml-auto flex flex-wrap justify-end gap-2">
                   <Button
-                    variant="secondary"
+                    variant="tertiary"
                     size="compact"
                     disabled={disabled}
                     onClick={() => void send('reject')}
@@ -209,31 +218,28 @@ export function useWorkResponse({
                   >
                     {t('adopt')}
                   </Button>
-                </>
-              ) : null}
-              {!choosing && !decision ? (
-                <span className="text-caption text-muted-foreground">
-                  {t('round', { round: work.round, count: work.remainingContinuations })}
                 </span>
               ) : null}
             </div>
-          ) : failed ? (
-            <Button variant="secondary" onClick={retry}>
-              {t('reload')}
-            </Button>
-          ) : (
-            <span role="status">{t('loading')}</span>
-          )}
-          {error ? (
-            <p role="alert" className="text-caption text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-      </section>
-    ),
+          </div>
+        </AgentCard>
+      ) : null,
   };
-  return { response, send, paused, disabled };
+}
+
+export type WorkResponse = NonNullable<ReturnType<typeof useWorkResponse>>;
+
+export const WorkResponseContext = createContext<WorkResponse | null>(null);
+
+export interface WorkOutcome {
+  phase: string;
+  checkIds: readonly string[];
+  attention: boolean;
+  icon: ReactNode;
+  heading: ReactNode;
+  note: ReactNode;
+  actions: ReactNode;
+  details: ReactNode;
 }
 
 const VERDICT_STATUS: Record<string, AgentStatus> = {
@@ -245,7 +251,7 @@ const VERDICT_STATUS: Record<string, AgentStatus> = {
   cancelled: 'stopped',
 };
 
-export function WorkOutcome({
+export function useWorkOutcome({
   run,
   current: { work, failed, retry },
   onRun,
@@ -257,11 +263,12 @@ export function WorkOutcome({
   onRun: (id: string) => void;
   onChecks: () => void;
   onRevise: ResultActions['revise'] | undefined;
-}) {
+}): WorkOutcome | null {
   const t = useTranslations('WorkResult');
   const label = useAgentName(null);
+  const response = useContext(WorkResponseContext);
   const phase = run.work?.phase;
-  if (!phase) return null;
+  if (!phase || !TERMINAL_RUN_STATUSES.has(run.status)) return null;
   const reason = work?.reason;
   const checks = work?.checks ?? [];
   const reviews = work?.reviews ?? [];
@@ -269,104 +276,122 @@ export function WorkOutcome({
     phase === 'needs_revision'
       ? work?.failures?.find((item) => item.runId === run.runId)
       : undefined;
-  const important = TERMINAL_WORK_PHASES.has(phase) && phase !== 'completed';
+  const ended = TERMINAL_WORK_PHASES.has(phase);
+  const attention = ended && phase !== 'completed';
   const several = !!work && work.runIds.length > 1;
-  const explained = reason === 'checks_failed' && checks.some((check) => check.verdict === 'fail');
+  const failedChecks = checks.filter((check) => check.verdict === 'fail');
   const revisable = work && failure && onRevise;
-  return (
-    <section
-      data-work-phase={phase}
-      aria-label={t('conditions')}
-      className={cn(
-        'flex min-w-0 flex-col gap-2 text-caption text-muted-foreground',
-        important && 'rounded-xl border border-border/60 px-4 py-3',
-      )}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span
-          className={important ? 'text-body text-warning' : 'text-foreground'}
-          style={{ fontVariationSettings: fontWeights.semibold }}
-        >
-          {t(
-            run.work?.paused
-              ? 'paused'
-              : work?.approval?.decision === 'adopt' && phase === 'completed'
-                ? 'adopted'
-                : phase,
-          )}
-        </span>
-        {several ? (
-          <span>{t('round', { round: work.round, count: work.remainingContinuations })}</span>
+  const paused = !!run.work?.paused;
+  return {
+    phase,
+    checkIds: checks.map((check) => check.commandId),
+    attention,
+    icon: (
+      <AgentStatusIcon
+        status={
+          attention
+            ? phase === 'cancelled'
+              ? 'stopped'
+              : 'failed'
+            : ended
+              ? 'done'
+              : paused || phase === 'awaiting_approval'
+                ? 'waiting'
+                : 'running'
+        }
+      />
+    ),
+    heading: (
+      <span
+        data-presence-label={`work:${run.runId}`}
+        className="shrink-0 text-foreground"
+        style={{ fontVariationSettings: fontWeights.semibold }}
+      >
+        {t(
+          paused
+            ? 'paused'
+            : work?.approval?.decision === 'adopt' && phase === 'completed'
+              ? 'adopted'
+              : phase,
+        )}
+      </span>
+    ),
+    note:
+      attention && reason ? (
+        reason === 'checks_failed' && failedChecks.length ? (
+          `${failedChecks.map((check) => check.name ?? check.commandId).join(', ')} ${t('verdict.fail')}`
+        ) : t.has(`reasons.${reason}`) ? (
+          t(`reasons.${reason}`)
+        ) : (
+          <RunReason code={reason} nodeLabel={label} />
+        )
+      ) : null,
+    actions: (
+      <>
+        {failed ? (
+          <Button variant="ghost" size="compact" onClick={retry}>
+            {t('reload')}
+          </Button>
         ) : null}
-      </div>
-      {important && reason && !explained ? (
-        <p className="wrap-anywhere">
-          {t.has('reasons.' + reason) ? (
-            t('reasons.' + reason)
-          ) : (
-            <RunReason code={reason} nodeLabel={label} />
-          )}
-        </p>
-      ) : null}
-      {work && (checks.length || reviews.length) ? (
-        <ul className="-mx-1.5 flex min-w-0 flex-col">
-          {checks.map((check) => (
-            <li
-              key={JSON.stringify([
-                check.runId,
-                check.commandId,
-                check.verificationId ?? check.executionId,
-              ])}
-            >
-              <button
-                type="button"
-                className={outcomeRow}
-                title={check.tree?.slice(0, 8)}
-                onClick={() => onRun(check.runId)}
+        {checks.length ? (
+          <Button variant="ghost" size="compact" onClick={onChecks}>
+            {t('reports')}
+          </Button>
+        ) : null}
+        {revisable ? (
+          <Button variant="primary" size="compact" onClick={() => onRevise(work, failure.summary)}>
+            {t('revise')}
+          </Button>
+        ) : null}
+        {response?.runId === run.runId ? response.controls : null}
+      </>
+    ),
+    details:
+      work && (checks.length || reviews.length) ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          {several ? (
+            <p className="m-0 text-muted-foreground">
+              {t('round', { round: work.round, count: work.remainingContinuations })}
+            </p>
+          ) : null}
+          <ul
+            aria-label={t('conditions')}
+            className="-mx-1.5 my-0 flex min-w-0 list-none flex-col p-0"
+          >
+            {checks.map((check) => (
+              <li
+                key={JSON.stringify([
+                  check.runId,
+                  check.commandId,
+                  check.verificationId ?? check.executionId,
+                ])}
               >
-                <AgentStatusIcon status={VERDICT_STATUS[check.verdict] ?? 'waiting'} />
-                <span className="min-w-0 text-foreground wrap-anywhere">
-                  {check.name ?? check.commandId}
-                </span>
-                <span className="shrink-0">{t('verdict.' + check.verdict)}</span>
-                {several ? (
-                  <span className="ml-auto shrink-0">
-                    {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                <button
+                  type="button"
+                  className={outcomeRow}
+                  title={check.tree?.slice(0, 8)}
+                  onClick={() => onRun(check.runId)}
+                >
+                  <AgentStatusIcon status={VERDICT_STATUS[check.verdict] ?? 'waiting'} />
+                  <span className="min-w-0 text-foreground wrap-anywhere">
+                    {check.name ?? check.commandId}
                   </span>
-                ) : null}
-              </button>
-            </li>
-          ))}
-          {reviews.length ? (
-            <ReviewRow work={work} reviews={reviews} opened={important} onRun={onRun} />
-          ) : null}
-        </ul>
-      ) : null}
-      {revisable || failed || checks.length ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {revisable ? (
-            <Button
-              variant="secondary"
-              size="compact"
-              onClick={() => onRevise(work, failure.summary)}
-            >
-              {t('revise')}
-            </Button>
-          ) : null}
-          {checks.length ? (
-            <Button variant="tertiary" size="compact" onClick={onChecks}>
-              {t('reports')}
-            </Button>
-          ) : null}
-          {failed ? (
-            <Button variant="tertiary" size="compact" onClick={retry}>
-              {t('reload')}
-            </Button>
-          ) : null}
+                  <span className="shrink-0">{t(`verdict.${check.verdict}`)}</span>
+                  {several ? (
+                    <span className="ml-auto shrink-0">
+                      {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            ))}
+            {reviews.length ? (
+              <ReviewRow work={work} reviews={reviews} opened={attention} onRun={onRun} />
+            ) : null}
+          </ul>
         </div>
-      ) : null}
-    </section>
-  );
+      ) : null,
+  };
 }
 
 const outcomeRow = cn(

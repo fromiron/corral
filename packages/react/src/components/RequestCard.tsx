@@ -12,7 +12,7 @@ import { AgentStatusIcon, fontWeights, SizeScope } from './index.ts';
 export const requestCard = {
   head: 'flex items-start gap-2.5 px-4 pt-3.5 pr-3.5',
   body: 'flex min-w-0 flex-col gap-2 py-3 pr-4 pl-10',
-  foot: 'flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 pt-3 pb-4',
+  foot: 'flex flex-wrap items-center justify-end gap-2 px-4 pt-1 pb-3.5',
 } as const;
 
 /** The head row: the waiting icon, the title, who asks; `aside` is a secondary control at its end. */

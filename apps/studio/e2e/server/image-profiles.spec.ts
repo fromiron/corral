@@ -55,7 +55,7 @@ test('saves an image profile, selects it for one request and removes it after a 
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   await page.goto(corral.server.url + '/projects/default');
   await newConversation(page);
-  await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to request', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Request tools' }).click();
   const dialog = page.getByRole('dialog', { name: 'Request tools' });
   await dialog.getByRole('combobox', { name: 'Image profile' }).click();

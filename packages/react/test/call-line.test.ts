@@ -1,53 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decisionsFit } from '../src/components/ActivityBar.tsx';
 import { callLine } from '../src/components/ApprovalPanel.tsx';
-
-// features/composer-flow.md "활동 바": the line offers approve and deny only while it says the
-// whole of what they decide. Whether the words fit is judged with the buttons in place, so the
-// buttons never come and go as their own width changes the room.
-
-describe('decisionsFit', () => {
-  it('with the buttons shown, keeps them while the words fit the room they have', () => {
-    expect(decisionsFit({ shown: true, room: 200, words: 200, buttons: 120, gap: 6 })).toBe(true);
-    expect(decisionsFit({ shown: true, room: 200, words: 201, buttons: 120, gap: 6 })).toBe(false);
-  });
-
-  it('with the buttons hidden, brings them back only with a pixel to spare beside them', () => {
-    expect(decisionsFit({ shown: false, room: 327, words: 200, buttons: 120, gap: 6 })).toBe(true);
-    // The words would fit beside them, but with less than a pixel to spare: still View only.
-    expect(decisionsFit({ shown: false, room: 326.9, words: 200, buttons: 120, gap: 6 })).toBe(
-      false,
-    );
-    expect(decisionsFit({ shown: false, room: 325, words: 200, buttons: 120, gap: 6 })).toBe(false);
-  });
-
-  it('gives one answer at its edge: the room its own answer leaves never turns it back', () => {
-    // The words' room with the buttons away, a fraction of a pixel at a time; with them, that
-    // room less the buttons and the gap, give or take half a pixel of the layout's rounding.
-    const words = 288.88;
-    const flips: string[] = [];
-    for (const buttons of [146, 146.296875, 146.7, 120.49])
-      for (const gap of [6, 8])
-        for (let base = words + buttons + gap - 3; base < words + buttons + gap + 3; base += 0.01)
-          for (const jitter of [-0.5, -0.2, 0, 0.2, 0.5])
-            for (const start of [false, true]) {
-              const room = (shown: boolean) => (shown ? base - buttons - gap + jitter : base);
-              let shown = start;
-              const answers: boolean[] = [];
-              for (let pass = 0; pass < 4; pass += 1) {
-                shown = decisionsFit({ shown, room: room(shown), words, buttons, gap });
-                answers.push(shown);
-              }
-              if (answers.some((answer) => answer !== answers[0]))
-                flips.push(`${buttons} ${gap} ${base.toFixed(2)} ${jitter} ${start}`);
-            }
-    expect(flips.slice(0, 5)).toEqual([]);
-  });
-
-  it('never offers them for words with no room at all', () => {
-    expect(decisionsFit({ shown: true, room: 0, words: 40, buttons: 120, gap: 6 })).toBe(false);
-  });
-});
 
 const plan = (command: string) =>
   ({
@@ -93,7 +45,7 @@ const resolved = (request: Record<string, unknown>, plan: Record<string, unknown
   });
 const line = (plan: never) => callLine(plan, (name) => name);
 
-describe('callLine: decided on the line only when it holds every argument of the call', () => {
+describe('callLine: whole only when it holds every argument of the call', () => {
   it('a command alone, in the working copy, in the foreground', () => {
     expect(line(resolved({ command: 'npm test' }))).toMatchObject({
       text: 'run_command · npm test',

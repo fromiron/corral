@@ -226,7 +226,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture, useTool
     .find((path) => existsSync(join(path, '.git')));
   if (!worktree) throw new Error('The UI did not create the managed Git working copy');
   if (useTools) {
-    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('button', { name: 'Add to request', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Request tools' }).click();
     const dialog = page.getByRole('dialog', { name: 'Request tools' });
     await dialog.getByRole('combobox', { name: 'Editing mode' }).click();
@@ -243,9 +243,11 @@ async function approval(page: Page, name: string) {
     .locator('[data-pending-tray] [data-testid^="approval-"]')
     .filter({ hasText: `${name} · corral` });
   await expect(card).toBeVisible({ timeout: 30000 });
-  // One approval in the dock, never a second decision in the transcript.
-  await expect(page.getByTestId('chat-timeline').locator('[data-approval]')).toHaveCount(0);
+  // One card answers it, in the conversation, never a second one by the composer.
+  await expect(page.locator('[data-approval]')).toHaveCount(1);
+  await expect(page.getByTestId('chat-composer').locator('[data-approval]')).toHaveCount(0);
   await expect(page).toHaveURL(/\/sessions\/session_/);
+  await card.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(card.getByRole('link', { name: 'Tool rules for future runs' })).toHaveAttribute(
     'href',
     /\/settings\/harness\?returnTo=/,
@@ -369,10 +371,7 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     (call) => call.name === 'run_command' && call.phase === 'finished',
   );
   if (!ran) throw new Error('Expected an observed command call');
-  await page
-    .getByRole('group', { name: 'Workspace' })
-    .getByRole('button', { name: 'Trace', exact: true })
-    .click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   const entry = page.locator(`[data-step-entry="${ran.executionId}"]`);
   const expand = entry.locator('button[aria-expanded]');
   if ((await expand.getAttribute('aria-expanded')) !== 'true') await expand.click();

@@ -277,9 +277,24 @@ test.describe('ongoing investigations', () => {
   }) => {
     await corral.open('/');
     await newConversation(page);
-    await requestBox(page).fill('Find why login is slow.');
+    await requestBox(page).fill(
+      ['Find why login is slow.', ...Array.from({ length: 30 }, (_, i) => `Case ${i}`)].join('\n'),
+    );
     await requestBox(page).press('Enter');
-    await expect(runGoing(page)).toBeVisible({ timeout: 20_000 });
+    await expect(runGoing(page)).toBeAttached({ timeout: 20_000 });
+    // The bar speaks for the roles only while the conversation's own rows are off screen.
+    await page.setViewportSize({ width: 320, height: 720 });
+    const timeline = page.getByTestId('chat-timeline');
+    await expect(timeline.locator('[data-chat-part^="delegation:"]')).toHaveCount(2, {
+      timeout: 30_000,
+    });
+    await timeline.hover({ position: { x: 16, y: 40 } });
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(0, -2000);
+        return timeline.evaluate((node) => node.scrollTop);
+      })
+      .toBe(0);
     await openActivity(page);
     const rows = page.getByTestId('activity-bar').locator('[data-activity-role]');
     // Two open executions of one role are told apart by their place: the task's name, or its number.
@@ -300,7 +315,6 @@ test.describe('ongoing investigations', () => {
     await expect(rows.first().getByTitle(en.Presence.detail.waiting_agents)).toBeAttached({
       timeout: 30_000,
     });
-    await page.setViewportSize({ width: 320, height: 720 });
     await page.mouse.move(2, 2);
     /** Per row: whether anything drawn passes its right edge, its actions, and its visible name. */
     const measure = () =>

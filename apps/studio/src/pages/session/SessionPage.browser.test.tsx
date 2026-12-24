@@ -1972,9 +1972,13 @@ it('swaps a native browser page for its picture only while the session details p
   const bridge = createFakeBrowserBridge();
   bridge.stillAnswer = STILL;
   await livePage(bridge);
-  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Session details"]');
+  const menu = document.querySelector<HTMLButtonElement>('[data-title-menu]');
   expect(bridge.callsTo('still')).toEqual([]);
-  await act(async () => trigger?.click());
+  await act(async () => menu?.click());
+  const details = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.includes('Session details'),
+  );
+  await act(async () => details?.click());
   await until(() => bridge.callsTo('freeze').length > 0);
   expect(picture()?.getAttribute('src')).toBe(STILL.dataUrl);
   expect(bridge.callsTo('freeze')).toEqual([['b_one', 's_1']]);
@@ -1982,5 +1986,5 @@ it('swaps a native browser page for its picture only while the session details p
   await until(() => bridge.callsTo('thaw').length > 0 && !picture());
   expect(bridge.callsTo('thaw')).toEqual([['b_one']]);
   expect(picture()).toBeNull();
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(menu);
 });

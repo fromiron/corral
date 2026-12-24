@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { titleMenu, toggleSessionDetails } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -140,10 +141,9 @@ test('reviews complete text in a mixed PR and restores a saved second-page file'
 });
 
 async function openDetails(page: Page) {
-  const trigger = page.locator('[data-session-details-trigger]');
-  await expect(trigger).toBeVisible();
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.press('Enter');
   const card = page.locator('[data-session-details]');
+  await expect(titleMenu(page)).toBeVisible();
+  if (!(await card.isVisible())) await toggleSessionDetails(page);
   await expect(card).toBeVisible();
   return card;
 }
@@ -227,7 +227,7 @@ test.describe('current workspace and next request', () => {
       await expect(choice).toContainText(ko ? '원본 폴더' : 'Source folder');
       await expect(await openDetails(page)).toContainText(source);
       await page.keyboard.press('Escape');
-      await expect(page.locator('[data-session-details-trigger]')).toBeFocused();
+      await expect(titleMenu(page)).toBeFocused();
       await choice.click();
       await page
         .getByRole('option', { name: ko ? /^워크트리/ : /^Worktree/ })

@@ -335,12 +335,16 @@ interface SelectContentProps {
   'aria-label'?: string;
   align?: ComponentProps<typeof SelectPrimitive.Positioner>['align'];
   side?: 'top' | 'bottom';
+  finalFocus?: ComponentProps<typeof SelectPrimitive.Popup>['finalFocus'];
   className?: string;
   children: ReactNode;
 }
 
 const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
-  ({ className, children, align = 'start', side = 'bottom', 'aria-label': label }, ref) => {
+  (
+    { className, children, align = 'start', side = 'bottom', finalFocus, 'aria-label': label },
+    ref,
+  ) => {
     const { open, value, actionsRef } = useSelectContext();
     const shape = popupShape;
     const containerRef = useRef<HTMLDivElement>(null);
@@ -451,6 +455,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
               <SelectPrimitive.Popup
                 aria-label={label}
                 data-slot="select-popup"
+                finalFocus={finalFocus}
                 render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
                 // Capture phase: the primitive moves focus during its own keydown
                 // handling, so the nav flag must be set before then.
@@ -756,6 +761,7 @@ function OptionsSelect<T extends string>({
   whole = false,
   open,
   onOpenChange,
+  finalFocus,
   trigger = (control) => control,
 }: {
   id?: string;
@@ -776,6 +782,7 @@ function OptionsSelect<T extends string>({
   whole?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  finalFocus?: SelectContentProps['finalFocus'];
   /** Wraps the trigger, as a tooltip that explains it does; the trigger keeps its name. */
   trigger?: (control: ReactElement<{ 'aria-describedby'?: string }>) => ReactNode;
 }) {
@@ -837,6 +844,7 @@ function OptionsSelect<T extends string>({
         aria-label={label}
         align={align}
         side={side}
+        finalFocus={finalFocus}
         className={cn(
           hasHints && 'max-w-[min(24rem,calc(100vw-2rem))]',
           whole && 'max-h-[var(--available-height)]',

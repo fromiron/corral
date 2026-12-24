@@ -1,4 +1,4 @@
-import { newConversation, openQueue, requestBox } from '../workbench.ts';
+import { newConversation, openQueue, requestBox, sendTo } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -178,7 +178,7 @@ test.describe('shared automatic queue', () => {
       // Alt+Enter sends a next request, which waits behind the run.
 
       await requestBox(page).fill('Run this queued item once');
-      await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
+      await expect(sendTo(page)).toBeVisible();
       await requestBox(page).press('Alt+Enter');
       await second.goto(page.url());
       for (const tab of [page, second]) {

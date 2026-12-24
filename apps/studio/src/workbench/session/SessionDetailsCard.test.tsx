@@ -4,10 +4,10 @@ import type { PullRequestView } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { TopbarSlotContext } from '../TopbarSlot.tsx';
+import { registeredCommands } from '../../commandRegistry.ts';
 import { SessionListUpdates } from '../useConversationSignals.ts';
 import { WORKSPACE_CHANGED } from '../workspaceEvents.ts';
-import { SessionDetailsCard } from './SessionDetailsCard.tsx';
+import { DETAILS_COMMAND, SessionDetailsCard } from './SessionDetailsCard.tsx';
 
 Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -98,65 +98,69 @@ async function render(
   const pullRequest = vi.fn(async (_sessionId: string, _remote: boolean) => view);
   fixture.services = { workspaces: { pullRequestPassive, pullRequest, ...extra } };
   const container = document.createElement('div');
-  document.body.append(container);
+  // The title menu its command is in: the page's own, outside the card.
+  const menu = document.createElement('button');
+  menu.setAttribute('data-title-menu', '');
+  document.body.append(menu, container);
   const root = createRoot(container);
   cleanups.push(async () => {
     await act(async () => root.unmount());
     container.remove();
+    menu.remove();
   });
   const onOpen = vi.fn();
   const draw = async (width: number, sessionId = 's1') => {
     await act(async () =>
       root.render(
-        <TopbarSlotContext.Provider value={{ actions: container, crumbs: null }}>
-          <SessionListUpdates.Provider
-            value={{
-              sessions: [
-                { sessionId: 'parent', title: 'Parent conversation' },
-                ...Array.from({ length: childCount }, (_, index) => ({
-                  sessionId: index ? `child-${index}` : 'child',
-                  hasContent: true,
-                  parentSessionId: 's1',
-                  title: `Child conversation ${index + 1}`,
-                })),
-              ] as never,
-              runs: [{ sessionId: 'child', status: 'running' }] as never,
-            }}
-          >
-            <SessionDetailsCard
-              sessionId={sessionId}
-              waiting={waiting}
-              projectId="p1"
-              folder="widgets"
-              mode={mode}
-              workArea={width}
-              panelOpen={false}
-              version=""
-              onOpen={onOpen}
-            />
-          </SessionListUpdates.Provider>
-        </TopbarSlotContext.Provider>,
+        <SessionListUpdates.Provider
+          value={{
+            sessions: [
+              { sessionId: 'parent', title: 'Parent conversation' },
+              ...Array.from({ length: childCount }, (_, index) => ({
+                sessionId: index ? `child-${index}` : 'child',
+                hasContent: true,
+                parentSessionId: 's1',
+                title: `Child conversation ${index + 1}`,
+              })),
+            ] as never,
+            runs: [{ sessionId: 'child', status: 'running' }] as never,
+          }}
+        >
+          <SessionDetailsCard
+            sessionId={sessionId}
+            waiting={waiting}
+            projectId="p1"
+            folder="widgets"
+            mode={mode}
+            workArea={width}
+            panelOpen={false}
+            version=""
+            onOpen={onOpen}
+          />
+        </SessionListUpdates.Provider>,
       ),
     );
     await settle();
   };
   await draw(1200);
   await settle();
-  const trigger = () =>
-    container.querySelector<HTMLButtonElement>('[aria-label="SessionDetails.title"]');
   const card = () => document.querySelector<HTMLElement>('[data-session-details]');
   const button = (label: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (node) => node.textContent === label,
     );
   const reveal = async () => {
-    await act(async () => trigger()?.click());
+    await act(async () =>
+      registeredCommands()
+        .find(({ id }) => id === DETAILS_COMMAND)
+        ?.run(),
+    );
     await settle();
   };
   return {
     container,
     card,
-    trigger,
+    menu,
     draw,
     onOpen,
     button,
@@ -719,21 +723,21 @@ it.each(['dismiss', 'navigate'])('cancels the requested brief on %s', async (act
   expect(f.onOpen).not.toHaveBeenCalled();
 });
 
-it('returns focus to the single trigger when an inline row disappears or the popup closes', async () => {
+it('returns focus to the title menu when an inline row disappears or the popup closes', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
     new DOMRect(0, 0, 1400, 600),
   );
   const f = await render(unopened);
   await f.draw(1304);
-  expect(f.trigger()?.getAttribute('aria-expanded')).toBe('true');
+  expect(f.card()).not.toBeNull();
   f.card()!.querySelector('button')!.focus();
   await f.reveal();
   expect(f.card()).toBeNull();
-  expect(document.activeElement).toBe(f.trigger());
+  expect(document.activeElement).toBe(f.menu);
   await f.reveal();
   f.card()!.querySelector('button')!.focus();
   await f.draw(1303);
-  expect(document.activeElement).toBe(f.trigger());
+  expect(document.activeElement).toBe(f.menu);
   await f.reveal();
   await act(async () => {
     f.card()!.querySelector('button')!.focus();
@@ -742,9 +746,9 @@ it('returns focus to the single trigger when an inline row disappears or the pop
     );
   });
   await settle();
-  expect(f.trigger()?.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(f.trigger());
+  await vi.waitFor(() => expect(f.card()).toBeNull());
+  expect(document.activeElement).toBe(f.menu);
   await f.draw(1304);
-  expect(f.trigger()?.getAttribute('aria-expanded')).toBe('true');
-  expect(document.activeElement).toBe(f.trigger());
+  expect(f.card()).not.toBeNull();
+  expect(document.activeElement).toBe(f.menu);
 });

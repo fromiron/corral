@@ -15,6 +15,8 @@ import type { Page } from '@playwright/test';
 import {
   activityBar,
   newConversation,
+  openActivity,
+  openCompareModels,
   openPanelTab,
   openTextSearch,
   requestBox,
@@ -355,7 +357,7 @@ for (const { scenario, committed, startupModesFailure } of [
 }
 
 async function startModelComparison(page: Page) {
-  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  await openCompareModels(page);
   const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
   await dialog.getByRole('button', { name: 'Start 2 runs', exact: true }).click();
   return dialog;
@@ -486,7 +488,7 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   await newConversation(page);
   const prompt = 'Compare these execution choices.\n@say ACP comparison answer.';
   await requestBox(page).fill(prompt);
-  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  await openCompareModels(page);
   const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
   await dialog.getByRole('button', { name: 'Add a model', exact: true }).click();
   await dialog.getByRole('button', { name: /^Model 3:/ }).click();
@@ -564,7 +566,7 @@ test('the launch dialog and original conversation open the same three attempts a
   await corral.open('/');
   await newConversation(page);
   await requestBox(page).fill('Review these three alternatives.');
-  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  await openCompareModels(page);
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Add a model' }).click();
   const refuse = mock.method(
@@ -865,22 +867,17 @@ test('attachments survive settings; the owned plan and question lead to one comp
   });
   await expect(question).toBeVisible();
   await expect(activityBar(page)).not.toHaveAttribute('data-line', 'waiting');
-  // The question takes priority. Its own activity control opens the plan for this run.
-  const details = activityBar(page).getByRole('button', { name: 'Activity details', exact: true });
-  await expect(details).toHaveAttribute('aria-pressed', 'false');
-  await details.press('Enter');
-  await expect(details).toHaveAttribute('aria-pressed', 'true');
-  await expect(question).toBeHidden();
+  // The question stands in the conversation while the activity line opens the plan above the input.
+  await openActivity(page);
+  await expect(question).toBeVisible();
   const planItem = page
     .getByTestId('composer-work-plan')
     .locator('[data-plan-item]')
     .filter({ hasText: 'Read attachment and answer' });
   await expect(planItem).toBeVisible();
-  await expect(planItem).toContainText('Read attachment and answer');
   await expect(planItem).toHaveAttribute('aria-current', 'step');
-  await details.press('Enter');
+  await page.keyboard.press('Escape');
   await expect(planItem).toBeHidden();
-  await expect(question).toBeVisible();
   await expect(page.getByRole('form', { name: 'Waiting for you' })).toHaveCount(1);
   const answer = question.getByRole('textbox', { name: 'Your answer' });
   await answer.fill('A table');
@@ -1069,9 +1066,9 @@ test('prepares an editable linked revision and leaves the previous result and ex
   const box = requestBox(page);
   await box.fill('Give an example.');
   await box.press('Enter');
-  await expect(page.locator('[data-work-phase="needs_revision"]')).toContainText(
-    'Missing example.',
-  );
+  const outcome = page.locator('[data-work-phase="needs_revision"]');
+  await outcome.getByTestId('run-result-line').click();
+  await expect(outcome).toContainText('Missing example.');
   const host = corral.server.coordinator;
   const first = host.listRuns()[0]!;
   const original = host.getWorkRequest(first.requestId)!;
@@ -1122,7 +1119,9 @@ test('keeps both rounds next to the original message before the next request on 
   const box = requestBox(page);
   await box.press('Enter');
   await expect.poll(reviews).toBe(2);
-  await expect(page.locator('[data-work-phase="completed"]')).toContainText('Matches.');
+  const outcome = page.locator('[data-work-phase="completed"]');
+  await outcome.getByTestId('run-result-line').click();
+  await expect(outcome).toContainText('Matches.');
   await box.fill('Now show another example.');
   await box.press('Enter');
   const host = corral.server.coordinator;
@@ -1137,7 +1136,7 @@ test('keeps both rounds next to the original message before the next request on 
     await expect(cards).toHaveCount(3);
     await expect(timeline.getByText('Give an example.', { exact: true })).toHaveCount(1);
     await expect(cards.nth(0).getByTestId('run-result-line')).toContainText('Round 1 finished');
-    await expect(cards.nth(1).getByTestId('run-result-line')).toContainText('Round 2 finished');
+    await expect(cards.nth(1).getByTestId('run-result-line')).toContainText('Request completed');
     await expect(cards.nth(2).getByTestId('run-result-line')).toHaveCount(0);
     expect(
       await cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-testid'))),
@@ -1158,7 +1157,7 @@ test('compares two candidates with the selected reviewer and opens the rounds of
   const response = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/compare-launch'),
   );
-  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  await openCompareModels(page);
   const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
   await expect(
     dialog.getByText(

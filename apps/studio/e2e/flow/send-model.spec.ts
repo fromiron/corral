@@ -1,7 +1,7 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
-import { newConversation, requestBox } from '../workbench.ts';
+import { chooseSendTo, newConversation, requestBox, sendTo } from '../workbench.ts';
 import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
 
 // Enter steers the current task. Alt+Enter waits for the current task to finish.
@@ -223,32 +223,24 @@ test.describe('sending while a run goes', () => {
       await requestBox(page).fill('Find why login is slow');
       await requestBox(page).press('Enter');
       await held.reached;
-      for (const [locale, next, active] of [
-        ['en', 'Send as the next request', 'Message the agent working on this request'],
-        ['ko', '다음 요청으로 보내기', '진행 중인 작업에 메시지 보내기'],
+      for (const [locale, active] of [
+        ['en', 'Message the agent working on this request'],
+        ['ko', '진행 중인 작업에 메시지 보내기'],
       ] as const) {
         if (locale === 'ko') {
           await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
           await page.reload();
         }
-        await page.locator('[data-slot="composer-host"] textarea').fill('Also check the logs');
-        const change = page.getByRole('button', { name: next, exact: true });
         const input = page.locator('[data-slot="composer-host"] textarea');
+        await input.fill('Also check the logs');
         for (const width of [1280, 760, 390]) {
           await page.setViewportSize({ width, height: 800 });
-          await expect(change).toBeInViewport();
+          await expect(sendTo(page)).toBeInViewport();
           await expect(input).toHaveAccessibleDescription(active);
-          await change.focus();
-          await page.keyboard.press('Enter');
-          const back = page.getByRole('button', { name: active, exact: true });
-          await expect(back).toHaveAttribute('aria-pressed', 'true');
-          await expect(back).toBeInViewport();
-          await expect(input).toBeFocused();
+          await chooseSendTo(page, 'next');
           await expect(input).toHaveValue('Also check the logs');
-          await back.focus();
-          await page.keyboard.press('Enter');
-          await expect(change).toHaveAttribute('aria-pressed', 'false');
-          await expect(input).toBeFocused();
+          await expect(input).not.toHaveAccessibleDescription(active);
+          await chooseSendTo(page, 'now');
           await expect(input).toHaveValue('Also check the logs');
           await expect(input).toHaveAccessibleDescription(active);
         }

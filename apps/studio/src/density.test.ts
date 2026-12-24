@@ -205,6 +205,10 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'packages/react/src/components/ApprovalPanel.tsx', near: /<SizeScope size="compact">/ },
   // A question's and an extension prompt's answer row: the same request card, so the same row.
   { file: 'packages/react/src/components/RequestCard.tsx', near: /<SizeScope size="compact">/ },
+  // The card's quiet way to its details stands at the start of that row.
+  { file: 'packages/react/src/components/ApprovalPanel.tsx', near: /-details`/ },
+  // A question's attach button sits under its answer field, quieter than the answer it adds to.
+  { file: 'packages/react/src/components/InteractionPanel.tsx', near: /'answerAttachFiles'/ },
   // The approval card's subject chips sit in a line of caption text above that row; a chip
   // larger than the decision it leads to reads as the main action.
   { file: 'packages/react/src/components/ApprovalPanel.tsx', near: /onOpenArtifact\(id\)/ },
@@ -280,14 +284,6 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /'attachmentActions'/,
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
-  {
-    file: 'apps/studio/src/workbench/session/Composer.tsx',
-    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{intent === 'queue'\}/s,
-  },
-  {
-    file: 'apps/studio/src/workbench/session/Composer.tsx',
-    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,
-  },
   {
     file: 'apps/studio/src/workbench/session/composer/ComposerCard.tsx',
     near: /^<Button\b(?=.*\bsize="icon-compact").*\bdata-testid="composer-stop"/s,

@@ -41,11 +41,16 @@ import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
 import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
-import { EntryStatus } from './EntryStatus.tsx';
+import { EntryStatus, FailedStarts } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useAnswerReview } from './ReviewOnceAction.tsx';
 import { useRecordRead } from './runRecords.ts';
-import { pendingWork, type ResultActions, useCurrentWork, WorkOutcome } from './WorkResponse.tsx';
+import {
+  pendingWork,
+  type ResultActions,
+  useCurrentWork,
+  useWorkOutcome,
+} from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
@@ -67,6 +72,7 @@ export const EntryCard = memo(function EntryCard({
   runsListed = true,
   arriving = false,
   superseded = false,
+  failedStarts,
 }: {
   projectId: string;
   sessionId: string;
@@ -93,6 +99,7 @@ export const EntryCard = memo(function EntryCard({
   /** The request's run is on its way to the run list: the row's place is kept for it. */
   arriving?: boolean;
   superseded?: boolean;
+  failedStarts?: readonly SessionEntry[] | undefined;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -220,6 +227,7 @@ export const EntryCard = memo(function EntryCard({
       className="chat-turn flex flex-col"
     >
       <div className="flex flex-col items-end">
+        {failedStarts ? <FailedStarts entries={failedStarts} /> : null}
         {/* The kit's sent message: a plain bubble, then its one meta line. It keeps the kit's
             entrance but not its position animation: the conversation holds every row in place
             itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
@@ -425,6 +433,13 @@ export const RunCard = memo(function RunCard({
     onRevise: (work, feedback) => resultRef?.current?.revise(work, feedback),
   });
   const current = useCurrentWork(ended && run.work ? run : undefined);
+  const outcome = useWorkOutcome({
+    run,
+    current,
+    onRun: (id) => onPanel('run', { run: id, view: 'run' }),
+    onChecks: () => onPanel('checks'),
+    onRevise: resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined,
+  });
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
@@ -466,19 +481,9 @@ export const RunCard = memo(function RunCard({
           onReviewEffects={() => onPanel('run', { run: run.runId, view: 'run' })}
         />
       ) : null}
-      {ended && run.work ? (
-        <WorkOutcome
-          run={run}
-          current={current}
-          onRun={(id) => onPanel('run', { run: id, view: 'run' })}
-          onChecks={() => onPanel('checks')}
-          onRevise={
-            resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined
-          }
-        />
-      ) : null}
       {ended && sessionId ? (
         <RunResult
+          outcome={outcome}
           workRound={run.work || revised ? run.round : undefined}
           result={result}
           checksAbove={!!current.work?.checks?.length}

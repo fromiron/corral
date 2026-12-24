@@ -2,11 +2,10 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { ActivityBar, type ActivityBarProps, type ActivityBarRole } from './ActivityBar.tsx';
-import { AgentSteeringPlan, Elevated, Meter } from './index.ts';
+import { AgentSteeringPlan, Elevated } from './index.ts';
 
-// The composer's activity bar in its five situations, inside the composer's one raised card as
-// the session screen shows it: nothing running, one role at work, three roles at work, a request
-// waiting while its card is off-screen, and a lost connection.
+// The composer's activity bar in its situations: an ended run, one role at work, three roles at
+// work, a request waiting while its card is off-screen, and a lost connection.
 
 // The words crossfade on springs, and the a11y check runs after play: wait until nothing in the
 // canvas is still fading.
@@ -48,14 +47,6 @@ const plan = (
     ]}
     className="px-0 pb-0"
   />
-);
-
-const context = (
-  <div className="flex items-center gap-3 text-caption text-muted-foreground">
-    <span>Context</span>
-    <Meter value={0.41} label="Context about 41%" className="w-24" />
-    <span className="tabular-nums">41%</span>
-  </div>
 );
 
 const contextEnd = (
@@ -100,7 +91,6 @@ export const Idle: Story = {
     },
     end: contextEnd,
     plan,
-    context,
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -140,7 +130,6 @@ export const OneRole: Story = {
     end: contextEnd,
     roles: [role({ id: 'exec_lead', name: 'Corral', activity: 'Read file' })],
     plan,
-    context,
   },
   play: async ({ canvasElement }) => {
     await settled(canvasElement);
@@ -182,7 +171,6 @@ export const ThreeRoles: Story = {
     end: contextEnd,
     roles: team,
     plan,
-    context,
     defaultOpen: true,
   },
   play: async ({ canvasElement, args }) => {
@@ -209,64 +197,16 @@ export const ThreeRoles: Story = {
   },
 };
 
-const approve = fn();
-const deny = fn();
+const view = fn();
 
-/** A request waiting while its card is off-screen: what it waits for, decided by its buttons. */
+/** A request waiting while its card is off-screen: what waits, and the way to its card only. */
 export const AwaitingResponse: Story = {
   args: {
     line: {
       glyph: 'waiting',
       tone: 'warning',
-      state: { text: 'Waiting for you', target: 'execution:exec_impl' },
-      text: 'Implementer: Run command',
-      approval: {
-        subject: 'Run command',
-        approveLabel: 'Allow once',
-        denyLabel: 'Deny',
-        onApprove: approve,
-        onDeny: deny,
-      },
-    },
-    end: contextEnd,
-    roles: team,
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const toggle = canvas.getByRole('button', { name: 'Activity details' });
-    // Enter on the line opens it; it never decides.
-    toggle.focus();
-    await userEvent.keyboard('{Enter}');
-    await userEvent.keyboard('{Escape}');
-    await expect(approve).not.toHaveBeenCalled();
-    await expect(deny).not.toHaveBeenCalled();
-    // The decision is its explicit button, and the focus returns to the line.
-    await userEvent.click(canvas.getByRole('button', { name: 'Allow once · Run command' }));
-    await expect(approve).toHaveBeenCalledOnce();
-    await expect(toggle).toHaveFocus();
-    await settled(canvasElement);
-  },
-};
-
-/**
- * The same request on a narrow line, its command too long to show whole beside the buttons: the
- * line offers View alone, and the whole command is on the card View opens.
- */
-export const AwaitingResponseCut: Story = {
-  args: {
-    line: {
-      glyph: 'waiting',
-      tone: 'warning',
-      text: 'Run · pnpm --filter @corral/studio exec playwright test --config playwright.flow.config.ts',
-      approval: {
-        subject:
-          'Run · pnpm --filter @corral/studio exec playwright test --config playwright.flow.config.ts',
-        approveLabel: 'Allow once',
-        denyLabel: 'Deny',
-        onApprove: fn(),
-        onDeny: fn(),
-      },
-      action: { label: 'View', onClick: fn() },
+      text: 'Waiting for approval · pnpm --filter @corral/studio exec playwright test',
+      action: { label: 'View', onClick: view },
     },
     roles: team,
   },
@@ -279,123 +219,12 @@ export const AwaitingResponseCut: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('button', { name: 'View' })).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: /^Allow once/ })).toBeNull();
-    await expect(canvas.queryByRole('button', { name: /^Deny/ })).toBeNull();
-    await settled(canvasElement);
-  },
-};
-
-/** The line with its run's state coming in beside the words, as when the run's row scrolls away. */
-function StateComes(props: ActivityBarProps) {
-  const [state, setState] = useState(false);
-  const [next, setNext] = useState(false);
-  const call = next ? 'Run · npm run lint' : 'Run · npm test';
-  const line = props.line && {
-    ...props.line,
-    ...(state ? { state: { text: 'Waiting for you', target: 'run:run_story' as const } } : {}),
-    text: call,
-    ...(props.line.approval ? { approval: { ...props.line.approval, subject: call } } : {}),
-  };
-  return (
-    <>
-      <Card {...props} line={line} />
-      <button type="button" onClick={() => setState((shown) => !shown)}>
-        Run row scrolls
-      </button>
-      <button type="button" onClick={() => setNext(true)}>
-        Next call
-      </button>
-    </>
-  );
-}
-
-const comes = { approve: fn(), deny: fn() };
-
-/**
- * The request whole beside its buttons, then the run's state comes in beside the words and cuts
- * them: the buttons leave at once, with nothing changed in the row's width, and come back once the
- * words are whole again.
- */
-export const AwaitingResponseStateComes: Story = {
-  render: (args) => <StateComes {...args} />,
-  args: {
-    line: {
-      glyph: 'waiting',
-      tone: 'warning',
-      text: 'Run · npm test',
-      approval: {
-        subject: 'Run · npm test',
-        approveLabel: 'Allow once',
-        denyLabel: 'Deny',
-        onApprove: comes.approve,
-        onDeny: comes.deny,
-      },
-    },
-    roles: team,
-  },
-  decorators: [
-    (Story) => (
-      <div className="w-[380px]">
-        <Story />
-      </div>
-    ),
-  ],
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const words = () => canvasElement.querySelector<HTMLElement>('[data-activity-text]');
-    const cut = () => {
-      const box = words();
-      const inner = box?.firstElementChild?.getBoundingClientRect().width ?? 0;
-      return inner > (box?.getBoundingClientRect().width ?? 0) + 0.5;
-    };
-    await waitFor(() =>
-      expect(canvas.getByRole('button', { name: 'Allow once · Run · npm test' })).toBeVisible(),
+    await userEvent.click(canvas.getByRole('button', { name: 'View' }));
+    await expect(view).toHaveBeenCalledOnce();
+    await expect(canvas.getByRole('button', { name: 'Activity details' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
     );
-    await expect(cut()).toBe(false);
-    await userEvent.click(canvas.getByRole('button', { name: 'Run row scrolls' }));
-    await waitFor(() => expect(canvasElement.textContent).toContain('Waiting for you'));
-    // Cut beside its buttons, the call is no longer decided on the line.
-    await waitFor(() => expect(canvas.queryByRole('button', { name: /^Allow once/ })).toBeNull());
-    await expect(canvas.queryByRole('button', { name: /^Deny/ })).toBeNull();
-    // Whole again, they come back.
-    await userEvent.click(canvas.getByRole('button', { name: 'Run row scrolls' }));
-    await waitFor(() =>
-      expect(canvas.getByRole('button', { name: 'Allow once · Run · npm test' })).toBeVisible(),
-    );
-    await expect(comes.approve).not.toHaveBeenCalled();
-    // Only the words now on the line are its words: those fading out are not measured.
-    await userEvent.click(canvas.getByRole('button', { name: 'Run row scrolls' }));
-    await expect(canvasElement.querySelectorAll('[data-activity-text]')).toHaveLength(1);
-    await waitFor(() => expect(canvas.queryByRole('button', { name: /^Allow once/ })).toBeNull());
-    await userEvent.click(canvas.getByRole('button', { name: 'Run row scrolls' }));
-    await waitFor(() =>
-      expect(canvas.getByRole('button', { name: 'Allow once · Run · npm test' })).toBeEnabled(),
-    );
-    // The next call's words come in: its buttons take no press until they are in.
-    await userEvent.click(canvas.getByRole('button', { name: 'Next call' }));
-    const next = canvas.getByRole('button', { name: 'Allow once · Run · npm run lint' });
-    await expect(next).toBeDisabled();
-    await waitFor(() => expect(next).toBeEnabled());
-    // A key held down repeats; its repeats press nothing on the bar (a real held key is pressed in
-    // the flow's scene ④).
-    for (const target of [
-      canvas.getByRole('button', { name: 'Allow once · Run · npm run lint' }),
-      canvas.getByRole('button', { name: 'Activity details' }),
-    ])
-      for (const key of ['Enter', ' ']) {
-        const held = new KeyboardEvent('keydown', {
-          key,
-          repeat: true,
-          bubbles: true,
-          cancelable: true,
-        });
-        target.dispatchEvent(held);
-        await expect(held.defaultPrevented).toBe(true);
-        const first = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-        target.dispatchEvent(first);
-        await expect(first.defaultPrevented).toBe(false);
-      }
     await settled(canvasElement);
   },
 };

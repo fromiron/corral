@@ -19,12 +19,11 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
-  DialogTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { Plus, Split, X } from '@corral/react/icons';
+import { Plus, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { type Ref, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { z } from 'zod';
 import { projectsChanged } from '../../../projects.ts';
@@ -59,6 +58,7 @@ const choiceId = ({ modelProfile, externalAgent }: ModelChoice) =>
     : modelProfile;
 
 export function CompareLaunch({
+  openRef,
   sessionId,
   prompt,
   references,
@@ -66,8 +66,8 @@ export function CompareLaunch({
   profiles,
   preferred,
   permissionMode,
-  disabled,
 }: {
+  openRef: Ref<() => void>;
   sessionId: string;
   prompt: string;
   references: RunReference[];
@@ -75,7 +75,6 @@ export function CompareLaunch({
   profiles: ProfileInfo[] | null;
   preferred: string;
   permissionMode: PermissionMode | undefined;
-  disabled: boolean;
 }) {
   const t = useTranslations('Compare');
   const ta = useTranslations('Attempts');
@@ -192,6 +191,18 @@ export function CompareLaunch({
     }
   };
 
+  useImperativeHandle(openRef, () => () => {
+    if (!selected.length)
+      setSelected(
+        pending
+          ? pending.choices
+          : fallback
+            ? [fallback.choice, second?.choice ?? fallback.choice]
+            : [],
+      );
+    setOpen(true);
+  });
+
   return (
     <Dialog
       open={open}
@@ -200,29 +211,10 @@ export function CompareLaunch({
           details.cancel();
           return;
         }
-        if (next && !selected.length)
-          setSelected(
-            pending
-              ? pending.choices
-              : fallback
-                ? [fallback.choice, second?.choice ?? fallback.choice]
-                : [],
-          );
         if (!next) setOpenField(null);
         setOpen(next);
       }}
     >
-      <Tooltip content={ta('launch')}>
-        <DialogTrigger
-          aria-label={ta('launch')}
-          disabled={disabled || !prompt || (!choices.length && !pending)}
-          render={
-            <Button type="button" variant="ghost" size="icon-compact">
-              <Split />
-            </Button>
-          }
-        />
-      </Tooltip>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{ta('launch')}</DialogTitle>

@@ -251,6 +251,7 @@ function OpenDelegatedSession({
   if (!workspaces?.openSubSession) return null;
   const open = async (button: HTMLButtonElement) => {
     if (busy) return;
+    const row = button.closest('[data-chat-part]');
     const departure = captureDelegationReturn(
       origin.sourceRunId,
       origin.sourceTaskId,
@@ -269,7 +270,7 @@ function OpenDelegatedSession({
       const child = await workspaces.openSubSession(sessionId, request);
       pending.current = null;
       projectsChanged();
-      if (!button.isConnected) return;
+      if (!row?.isConnected) return;
       rememberDelegationReturn(sessionId, departure);
       await navigate({
         to: '/sessions/$sessionId',

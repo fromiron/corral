@@ -13,6 +13,7 @@ import {
   panelToggle,
   requestBox,
   restorePanel,
+  runGoing,
   sendPlaceStop,
   sessionPanel,
   showResults,
@@ -202,10 +203,7 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
     .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
     .toBe('succeeded');
   await corral.open(`/runs/${runId}`);
-  await page
-    .getByRole('group', { name: 'Workspace' })
-    .getByRole('button', { name: 'Trace', exact: true })
-    .click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   const titles = ['Sources for part 1', 'Sources for part 2'] as const;
   for (const title of titles) {
     await expect(
@@ -627,13 +625,7 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
   await page.reload();
   await expect(record.getByTestId('run-summary')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('trace-summary.png') });
-  await page
-    .getByRole('group', { name: 'Workspace', exact: true })
-    .getByRole('button', {
-      name: 'Chat',
-      exact: true,
-    })
-    .click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await expect(page).not.toHaveURL(/[?&]trace=/);
   const snapshot = record.locator('[data-run-snapshot]');
   await expect(snapshot).toBeVisible();
@@ -648,7 +640,7 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
       .getByTestId('trace-ledger')
       .locator(`[data-step-entry="${picked}"] button[aria-pressed="true"]`),
   ).toBeVisible();
-  await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await record.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(helper).toBeFocused();
   expect(corral.errors).toEqual([]);
@@ -1129,7 +1121,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
   await expect(timePoint).toHaveCount(0);
 });
 
-test('scrolling a narrow conversation keeps the approval in one dock and leaves the decision to its card', async ({
+test('scrolling a narrow conversation tells where the approval waits and leaves the decision to its card', async ({
   page,
   corral,
 }) => {
@@ -1145,11 +1137,8 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   const bar = activityBar(page);
   await expect(bar).toHaveAttribute('data-run', 'awaiting_approval');
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
-  const toggle = bar.locator('[data-activity-toggle]');
   const timeline = page.getByTestId('chat-timeline');
   const approve = card.getByRole('button', { name: 'Adopt result' });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(bar).toHaveAttribute('data-panel-run', started.runId);
   await expect(page.getByRole('button', { name: /^Adopt result/ })).toHaveCount(1);
   const before = await timeline.evaluate((node) => node.scrollTop);
   // The dock covers the bottom of the timeline. Scroll on the visible transcript,
@@ -1163,23 +1152,17 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   await timeline.hover({ position: { x: 16, y: Math.floor(shown / 2) } });
   for (let step = 0; step < 8; step += 1) await page.mouse.wheel(0, -500);
   await expect.poll(() => timeline.evaluate((node) => node.scrollTop)).toBeLessThan(before);
-  await expect(tray).toBeInViewport();
-  await expect(card).toContainText('Your decision');
+  await expect(tray).not.toBeInViewport();
+  await expect(bar).toHaveAttribute('data-line', 'waiting');
   await expect(activityLine(page).getByRole('button', { name: /^Adopt result/ })).toHaveCount(0);
   await expect(activityLine(page).getByRole('button', { name: /^Reject result/ })).toHaveCount(0);
-  // Folding and reopening this panel, including Escape, decides nothing.
-  await toggle.press('Enter');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(approve).toBeHidden();
-  await toggle.press('Enter');
-  await expect(approve).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await activityLine(page).getByRole('button', { name: 'View', exact: true }).click();
+  await expect(tray).toBeInViewport();
+  await expect(bar).not.toHaveAttribute('data-line', 'waiting');
   const read = () => corral.server.coordinator.getWorkRequest(started.requestId);
   const waiting = read();
   expect(waiting?.phase).toBe('awaiting_approval');
   expect(waiting?.approval?.decision).toBeUndefined();
-  await toggle.press('Enter');
   await expect(tray.getByTestId(`approval-${waiting?.approval?.attemptId}`)).toBeVisible();
   await expect(approve).toBeInViewport();
   await approve.click();
@@ -1499,7 +1482,6 @@ test.describe('cancel recovery', () => {
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => lifecycleReplies.length).toBeGreaterThan(0);
     await expect.poll(() => gate.waiting).toBeGreaterThan(0);
-    await expect(activityBar(page)).toBeVisible();
     await expect(sendPlaceStop(page)).toBeEnabled();
     await slash(page, 'stop');
     const confirmation = stopConfirmation(page);

@@ -109,7 +109,7 @@ test('sidebar: a queued request starting within the grace keeps its row; a quest
   await box.fill('Find why login is slow');
   await box.press('Enter');
   await first.reached;
-  await expect(runGoing(page)).toBeVisible();
+  await expect(runGoing(page)).toBeAttached();
   // The next request waits in the queue while the run goes (Alt+Enter: next request).
   await box.fill('Then write the summary');
   await box.press('Alt+Enter');

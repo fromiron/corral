@@ -2,6 +2,10 @@ import type { CommandError } from '@corral/contracts';
 import type { SessionEntry, SessionEntryDismissal } from '@corral/core';
 import {
   Button,
+  Collapse,
+  cn,
+  DisclosureChevron,
+  focusRing,
   MetaDot,
   Popover,
   PopoverPopup,
@@ -9,8 +13,8 @@ import {
   SizeScope,
 } from '@corral/react/components';
 import { ArrowUpRight } from '@corral/react/icons';
-import { isValidElement, type ReactNode } from 'react';
-import { useTranslations } from 'use-intl';
+import { isValidElement, type ReactNode, useId, useState } from 'react';
+import { useFormatter, useTranslations } from 'use-intl';
 import { editRequest, RefusalActions, RefusalOwner } from '../RefusalHelp.tsx';
 import { refusalKind } from '../refusal.ts';
 import { openAdvisorControl } from './composer/AdvisorControl.tsx';
@@ -69,7 +73,7 @@ export function EntryStatus({
         {label}
       </span>,
     );
-  const refused = entry.state === 'refused' && entry.detail && !entry.meetingHandoff;
+  const refused = entry.state === 'refused' && entry.detail;
   // A request's own pencil, on this line, edits it; an instruction has none.
   if (
     entry.state === 'sent' &&
@@ -219,17 +223,69 @@ function RefusalLine({
           </div>
         </PopoverPopup>
       </Popover>
-      <RefusalActions
-        kind={kind}
-        message={message}
-        owner={owner}
-        sessionId={sessionId}
-        quiet={LINE_BUTTON}
-        // The conversation's advisor control, beside the request box under this line.
-        onAdvisor={openAdvisorControl}
-        // Edited as the pencil edits it: with everything it was sent with.
-        onEdit={edit ? () => editRequest(entry.text, entry) : undefined}
-      />
+      {entry.meetingHandoff ? null : (
+        <RefusalActions
+          kind={kind}
+          message={message}
+          owner={owner}
+          sessionId={sessionId}
+          quiet={LINE_BUTTON}
+          // The conversation's advisor control, beside the request box under this line.
+          onAdvisor={openAdvisorControl}
+          // Edited as the pencil edits it: with everything it was sent with.
+          onEdit={edit ? () => editRequest(entry.text, entry) : undefined}
+        />
+      )}
     </span>
+  );
+}
+
+export function FailedStarts({ entries }: { entries: readonly SessionEntry[] }) {
+  const t = useTranslations('Refusal');
+  const format = useFormatter();
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const reasonOf = (entry: SessionEntry) =>
+    t(refusalKind({ ...entry.refusal, message: entry.detail ?? entry.refusal?.message ?? '' }));
+  const last = entries.at(-1);
+  if (!last) return null;
+  const reason = reasonOf(last);
+  return (
+    <div
+      data-testid="failed-starts"
+      className="mb-3 flex max-w-full min-w-0 flex-col items-end text-caption text-muted-foreground"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+        title={reason}
+        className={cn(
+          'flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm hover:text-foreground',
+          focusRing,
+        )}
+      >
+        <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+        <span className="shrink-0">{t('sameNotStarted', { count: entries.length })}</span>
+        <MetaDot />
+        <span className="min-w-0 truncate">{reason}</span>
+      </button>
+      <Collapse id={id} open={open} hideWhenClosed>
+        <ul className="m-0 flex list-none flex-col items-end gap-1 p-0 pt-1.5">
+          {entries.map((entry) => (
+            <li key={entry.entryId} className="flex min-w-0 gap-2">
+              <span className="min-w-0 wrap-anywhere">{entry.detail ?? reasonOf(entry)}</span>
+              <time dateTime={entry.createdAt} className="shrink-0 whitespace-nowrap">
+                {format.dateTime(new Date(entry.createdAt), {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                })}
+              </time>
+            </li>
+          ))}
+        </ul>
+      </Collapse>
+    </div>
   );
 }

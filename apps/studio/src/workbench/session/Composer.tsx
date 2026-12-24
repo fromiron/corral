@@ -20,16 +20,8 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
-import { type AnswerAsRequest, Button, Tooltip } from '@corral/react/components';
-import {
-  Archive,
-  CircleHelp,
-  ListChecks,
-  ListEnd,
-  Repeat2,
-  Settings,
-  Target,
-} from '@corral/react/icons';
+import { type AnswerAsRequest, Button, Select } from '@corral/react/components';
+import { Archive, CircleHelp, ListChecks, ListEnd, Repeat2, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
   type ClipboardEvent,
@@ -43,6 +35,7 @@ import {
   useState,
 } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { useStore } from 'zustand';
 import {
   type AppCommand,
   useRegisterCommands,
@@ -100,6 +93,7 @@ import {
 import { useMentionSearch } from '../useMentionSearch.ts';
 import { useModelProfiles } from '../useModels.ts';
 import { type FolderState, UNKNOWN_FOLDER } from '../WorkFolderNotice.tsx';
+import { RunningChanges } from '../widgets/ChatWidgets.tsx';
 import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
 import { ComposerActivity } from './ComposerActivity.tsx';
 import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
@@ -114,7 +108,8 @@ import { ComposerNotices } from './composer/ComposerNotices.tsx';
 import {
   AttachMenu,
   insertMentionTrigger,
-  RequestTools,
+  RequestModel,
+  RequestPermission,
   WorkFolderEntry,
   type WorkPlace,
 } from './composer/ComposerTools.tsx';
@@ -148,9 +143,9 @@ import { useMainReceiver } from './composer/useRunState.ts';
 import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
 import { useSubmission } from './composer/useSubmission.ts';
-import type { PanelResponse } from './PendingTray.tsx';
+import { useTrayStore } from './pendingTrayState.ts';
 import { useCommandSending, useStopAsks } from './useActivity.ts';
-import { pendingWork, type ResultActions, useWorkResponse } from './WorkResponse.tsx';
+import { pendingWork, type ResultActions, type WorkResponse } from './WorkResponse.tsx';
 
 const GOAL_COMMAND = 'composer:goal';
 
@@ -197,8 +192,7 @@ function SessionComposer({
   onFolderAction,
   answerRef,
   resultRef,
-  response: pendingResponse = null,
-  openArtifact,
+  work: postRun = null,
 }: {
   branchDraft?: ConversationBranchDraft;
   session: WorkSession;
@@ -229,8 +223,7 @@ function SessionComposer({
   onFolderAction?: () => void;
   answerRef?: Ref<AnswerAsRequest>;
   resultRef?: Ref<ResultActions>;
-  response?: PanelResponse | null;
-  openArtifact?: (run: string, id: string) => void;
+  work?: WorkResponse | null;
 }) {
   useShortcutBindings();
   const t = useTranslations('Sessions');
@@ -397,13 +390,9 @@ function SessionComposer({
   const going = ended ? null : ownActive;
   const holder = runs.findLast(pendingWork);
   const waitingOn = holder ?? (ended && active?.runId === ownActive?.runId ? null : active);
-  const postRun = useWorkResponse({
-    run: holder && TERMINAL_RUN_STATUSES.has(holder.status) ? holder : undefined,
-    onChange,
-    input,
-    openArtifact,
-  });
-  const response = pendingResponse ?? postRun?.response ?? null;
+  const openCompare = useRef<() => void>(null);
+  const tray = useTrayStore();
+  const recovers = useStore(tray, (state) => state.recover !== null);
   const throughRunId = (ended ? ownActive?.runId : lastEnded?.runId) ?? null;
   const worktreeChosen = folder.access === 'direct' && folder.git && workPlace === 'worktree';
   const permission = useConversationPermission(session.sessionId, {
@@ -827,7 +816,7 @@ function SessionComposer({
           busy ||
           admission.busy ||
           waitingOn ||
-          response ||
+          tray.getState().waiting > 0 ||
           draft.attachmentsBusy ||
           draft.imagesBusy
         ) {
@@ -1407,93 +1396,72 @@ function SessionComposer({
     }),
   );
   const slashCommands = useRegisteredCommands();
-  const requestTools = {
-    projectId: session.projectId,
-    harnesses: services.harnesses,
-    intent,
-    browserMode: services.mode === 'browser',
-    simulatedDefault: runMode === 'mock' && !session.choice,
-    externalAgents: services.mode === 'server',
-    choice,
-    profiles,
-    busy,
-    modelOpen: autoModelOpen,
-    onModelOpenChange: setAutoModelOpen,
-    onChoiceChange: (value: ModelChoice) => void updateChoice(value),
-    permission,
-    grantCount: grants.grants?.length ?? 0,
-    onPermissionOpen: grants.load,
-    ...(services.mode === 'browser'
-      ? {}
-      : {
-          onOpenGrants: (from: HTMLElement | null) => {
-            grantsFrom.current = from;
-            setGrantsOpen(true);
-          },
-        }),
-  };
-  const queuedOptions = intent === 'queue' && !!going && !loading;
-  const pinnedOptions = permission.chosen;
-  const showOptions = pinnedOptions || queueOptionsOpen || autoModelOpen;
-  const setup = loading ? null : (
-    <>
-      <RequestTools {...requestTools} />
-      {runMode === 'live' &&
-      !recovering &&
-      services.workspaces?.compareLaunch &&
-      (intent === 'next' || intent === 'queue') ? (
-        <CompareLaunch
-          sessionId={session.sessionId}
-          prompt={text.trim()}
-          references={[...references, ...attachments, ...images]}
-          unresolved={missingChips.length > 0}
-          profiles={profiles}
-          preferred={choice.modelProfile}
-          permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
-          disabled={attachBusy || permission.saving || permissionBlocked}
-        />
-      ) : null}
-    </>
+  const permissionChip = loading ? null : (
+    <RequestPermission
+      intent={intent}
+      busy={busy}
+      permission={permission}
+      grantCount={grants.grants?.length ?? 0}
+      onOpen={grants.load}
+      {...(services.mode === 'browser'
+        ? {}
+        : {
+            onOpenGrants: (from: HTMLElement | null) => {
+              grantsFrom.current = from;
+              setGrantsOpen(true);
+            },
+          })}
+      projectId={session.projectId}
+      harnesses={services.harnesses}
+    />
   );
+  const comparable =
+    runMode === 'live' &&
+    !loading &&
+    !recovering &&
+    !!services.workspaces?.compareLaunch &&
+    (intent === 'next' || intent === 'queue');
+  const choosesDestination =
+    !recovering &&
+    going &&
+    !!text.trim() &&
+    !heldJoin &&
+    !draft.skill &&
+    !requestMode(text) &&
+    !/^\/next(?:\s|$)/u.test(text.trimStart());
   const destinationControls: SendTarget = {
     hideSend: recovering,
     badge:
-      !recovering && intent === 'queue' && !heldJoin ? (
+      !recovering && intent === 'queue' && !heldJoin && !choosesDestination ? (
         <span className="whitespace-nowrap text-caption text-muted-foreground">
           {tc('nextBadge')}
         </span>
       ) : null,
     meaning: heldJoin ?? sendMeaning,
-    menu:
-      !recovering &&
-      going &&
-      text.trim() &&
-      !heldJoin &&
-      !draft.skill &&
-      !requestMode(text) &&
-      !/^\/next(?:\s|$)/u.test(text.trimStart()) ? (
-        <Tooltip
-          content={intent === 'queue' ? tc('activeMessage') : tc('actions.next')}
-          shortcut={intent === 'queue' ? undefined : 'Alt+Enter'}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-compact"
-            aria-label={intent === 'queue' ? tc('activeMessage') : tc('actions.next')}
-            aria-pressed={intent === 'queue'}
-            disabled={busy}
-            onClick={() => {
-              chooseQueue(intent !== 'queue');
-              input.current?.focus();
-            }}
-          >
-            <ListEnd />
-          </Button>
-        </Tooltip>
-      ) : recovering ? null : (
-        returnCompaction.chip
-      ),
+    menu: choosesDestination ? (
+      <Select
+        variant="chip"
+        label={tc('sendTo.label')}
+        value={intent === 'queue' ? 'next' : 'now'}
+        disabled={busy}
+        finalFocus={input}
+        onValueChange={(value) => chooseQueue(value === 'next')}
+        options={[
+          {
+            value: 'now',
+            label: tc('sendTo.now'),
+            hint: tc('sendTo.nowHint'),
+          },
+          {
+            value: 'next',
+            label: tc('sendTo.next'),
+            hint: tc('sendTo.nextHint'),
+          },
+        ]}
+      />
+    ) : recovering ? null : (
+      returnCompaction.chip
+    ),
     sendDisabled:
       busy ||
       (needsPermission(keyIntent) && permissionBlocked && !valueCommand(text, slashCommands)) ||
@@ -1526,13 +1494,12 @@ function SessionComposer({
             }
           : undefined
       }
-      response={response}
+      work={postRun}
       onResume={() => void runCommand(runDeps, 'resume', ownActive?.runId)}
       onViewRun={onViewRun}
       {...(revealRun ? { revealRun } : {})}
       notice={commandFailed?.text ?? null}
       line={going ? null : admission.line}
-      unsent={session.entries.length === 0 && runs.length === 0}
     />
   );
   const compose = (
@@ -1624,17 +1591,6 @@ function SessionComposer({
               ) : null}
             </div>
           ) : null}
-          {queuedOptions ? (
-            <fieldset
-              id={queueOptionsId}
-              aria-label={tc('queueOptions')}
-              className={
-                showOptions ? 'flex min-w-0 flex-wrap items-center gap-1.5 pb-1' : 'hidden'
-              }
-            >
-              {setup}
-            </fieldset>
-          ) : null}
           {pasteStatus ? (
             <p role="status" className="text-caption text-muted-foreground">
               {tc(`paste.${pasteStatus}`)}
@@ -1659,7 +1615,7 @@ function SessionComposer({
                 disabled={busy || Boolean(availableFor(forKey('queue').intent, true).unavailable)}
                 onClick={() => void send('queue', 'new')}
               >
-                {response?.kind === 'recover' ? tHarness('sendRecoveryDraft') : tc('sendJoinAsNew')}
+                {recovers ? tHarness('sendRecoveryDraft') : tc('sendJoinAsNew')}
               </Button>
             </div>
           ) : null}
@@ -1745,6 +1701,16 @@ function SessionComposer({
             onAddReference={() => insertMentionTrigger(input.current, text, write)}
             onStash={() => void stashDraft()}
             stashDisabled={busy || stashing || !canStash}
+            onPlan={() => {
+              onText(`/plan ${text}`);
+              input.current?.focus();
+            }}
+            onCompare={
+              comparable && text.trim() && !attachBusy && !permission.saving && !permissionBlocked
+                ? () => openCompare.current?.()
+                : undefined
+            }
+            onAdvisor={openAdvisorControl}
             serverMode={mode === 'server'}
             imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
             textDisabled={attachBusy || !textAttachable}
@@ -1767,26 +1733,8 @@ function SessionComposer({
         </>
       }
       beforeTarget={
-        <WorkFolderEntry
-          external={Boolean(choice.externalAgent)}
-          folder={folder}
-          place={going ? 'direct' : workPlace}
-          placeDisabled={busy || Boolean(going)}
-          baseChoice={{
-            projectId: session.projectId,
-            ref: admission.baseRef,
-            onChange: admission.chooseBase,
-          }}
-          onPlace={(value) => {
-            setWorkPlace(value);
-            admission.clear();
-          }}
-          onAction={onFolderAction}
-          onWorkFolder={onWorkFolder}
-        />
-      }
-      afterTarget={
         <>
+          {permissionChip}
           {/* A session setting for the next requests: it stays in view while a run goes. */}
           <AdvisorControl
             value={advisor}
@@ -1802,28 +1750,46 @@ function SessionComposer({
                 setRefusal((current) => (current?.field === 'advisor' ? null : current));
             }}
           />
-          <OverviewAccess toolbar />
         </>
       }
       settings={
-        queuedOptions ? (
-          pinnedOptions ? null : (
-            <Tooltip content={tc('queueOptions')}>
-              <Button
-                variant="ghost"
-                size="icon-compact"
-                aria-label={tc('queueOptions')}
-                aria-expanded={showOptions}
-                aria-controls={queueOptionsId}
-                onClick={() => setQueueOptionsOpen(!showOptions)}
-              >
-                <Settings />
-              </Button>
-            </Tooltip>
-          )
-        ) : (
-          setup
+        loading ? null : (
+          <RequestModel
+            intent={intent}
+            browserMode={services.mode === 'browser'}
+            simulatedDefault={runMode === 'mock' && !session.choice}
+            externalAgents={services.mode === 'server'}
+            choice={choice}
+            profiles={profiles}
+            busy={busy}
+            open={autoModelOpen}
+            onOpenChange={setAutoModelOpen}
+            onChange={(value) => void updateChoice(value)}
+          />
         )
+      }
+      base={
+        <>
+          <WorkFolderEntry
+            external={Boolean(choice.externalAgent)}
+            folder={folder}
+            place={going ? 'direct' : workPlace}
+            placeDisabled={busy || Boolean(going)}
+            baseChoice={{
+              projectId: session.projectId,
+              ref: admission.baseRef,
+              onChange: admission.chooseBase,
+            }}
+            onPlace={(value) => {
+              setWorkPlace(value);
+              admission.clear();
+            }}
+            onAction={onFolderAction}
+            onWorkFolder={onWorkFolder}
+          />
+          <RunningChanges />
+          <OverviewAccess />
+        </>
       }
       above={
         <>
@@ -1867,6 +1833,18 @@ function SessionComposer({
       <AsideCard aside={aside} modelLabel={modelLabel} inputRef={input} onCite={addAttachment} />
       {compose}
       {tools.dialog}
+      {comparable ? (
+        <CompareLaunch
+          openRef={openCompare}
+          sessionId={session.sessionId}
+          prompt={text.trim()}
+          references={[...references, ...attachments, ...images]}
+          unresolved={missingChips.length > 0}
+          profiles={profiles}
+          preferred={choice.modelProfile}
+          permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
+        />
+      ) : null}
       <ComposerStatus
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}

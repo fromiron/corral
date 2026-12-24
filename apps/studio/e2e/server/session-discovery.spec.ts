@@ -347,11 +347,7 @@ test('primary icon controls expose tooltips on hover and keyboard focus', async 
     // (workbench.md: "한 화면에서 같은 이름·상태·개수는 사이드바 탐색 밖에서 한 번만 보인다").
     [sidebar.getByRole('link', { name: 'New conversation', exact: true }), /^Ctrl\+Alt\+N$/],
     [sidebar.getByRole('button', { name: 'Hide the sidebar' }), /Hide the sidebar/],
-    [
-      page.getByRole('banner').getByRole('button', { name: /Actions for/ }),
-      /Actions for New conversation/,
-    ],
-    [page.getByRole('button', { name: 'Attachments', exact: true }), /Attachments/],
+    [page.getByRole('button', { name: 'Add to request', exact: true }), /Add to request/],
   ] as const;
   for (const [control, name] of controls) {
     await control.hover();

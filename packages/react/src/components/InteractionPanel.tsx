@@ -801,13 +801,6 @@ function UserQuestionPrompt({
       action={action}
     />
   );
-  const compact =
-    page &&
-    !stepped &&
-    currentQuestion?.kind === 'text' &&
-    !currentQuestion.description &&
-    !currentQuestion.options?.length &&
-    !values[currentQuestion.id]?.attachments?.length;
   const questionFieldset = (q: UserInputRequest['questions'][number], hidden = false) => {
     const value = values[q.id] ?? { questionId: q.id };
     const freeText = q.kind === 'text' || q.allowFreeText;
@@ -818,11 +811,7 @@ function UserQuestionPrompt({
         disabled={busy || reading || Boolean(unconfirmed)}
         hidden={hidden}
         aria-label={q.prompt}
-        className={
-          compact
-            ? 'flex min-w-0 items-center gap-1 [&>label]:min-w-0 [&>label]:flex-1'
-            : 'flex min-w-0 flex-col gap-2'
-        }
+        className="flex min-w-0 flex-col gap-2"
       >
         {q.description ? (
           <p className="whitespace-pre-wrap break-words text-muted-foreground">{q.description}</p>
@@ -924,12 +913,13 @@ function UserQuestionPrompt({
               <Button
                 type="button"
                 variant="ghost"
+                size="compact"
+                className="-ml-2 text-muted-foreground"
                 aria-label={t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
-                {...(compact ? { size: 'icon-compact' as const } : {})}
                 onClick={() => document.getElementById(inputId)?.click()}
               >
                 <FileIcon />
-                {compact ? null : t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
+                {t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
               </Button>
             </Tooltip>
             {value.attachments?.map((file) => (
@@ -1007,12 +997,7 @@ function UserQuestionPrompt({
         ((page.kind !== 'question' && page.kind !== 'recover') ||
           page.id !== event.payload.requestId)
       }
-      data-compact-question={compact ? '' : undefined}
-      className={
-        page
-          ? 'min-w-0 overflow-visible rounded-none bg-transparent! text-caption shadow-none!'
-          : 'text-caption'
-      }
+      className="text-caption"
     >
       <form
         ref={form}
@@ -1035,11 +1020,7 @@ function UserQuestionPrompt({
           if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229))
             event.preventDefault();
         }}
-        className={
-          compact
-            ? 'grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 @xl/composer-surface:grid-cols-[minmax(0,1.3fr)_minmax(9rem,1fr)_auto] [&>[data-request-head]]:p-0 [&>[data-request-head]>svg]:hidden [&_[data-request-owner]]:sr-only [&>[data-request-foot]]:border-none [&>[data-request-foot]]:p-0 [&>[role=alert]]:col-span-full'
-            : 'flex min-w-0 flex-col'
-        }
+        className="flex min-w-0 flex-col"
         onSubmit={(e) => {
           e.preventDefault();
           if (readInFlight.current) return;
@@ -1058,7 +1039,7 @@ function UserQuestionPrompt({
           .join(' · ')}
       >
         {head}
-        <div className={compact ? 'min-w-0' : requestCard.body}>
+        <div className={requestCard.body}>
           {!request ? (
             <span>
               <Button type="button" variant="tertiary" onClick={retry}>
@@ -1086,7 +1067,7 @@ function UserQuestionPrompt({
           ) : (
             request.questions.map((q) => questionFieldset(q))
           )}
-          {!compact && asRequest && request ? (
+          {asRequest && request ? (
             <p className="text-caption text-muted-foreground">
               {t(page ? 'recoveryChoice' : 'answerRequestNotice')}
             </p>
@@ -1132,11 +1113,6 @@ function UserQuestionPrompt({
               </Button>
             )}
           </RequestCardFoot>
-        ) : null}
-        {compact && asRequest ? (
-          <p className="col-span-full text-caption text-muted-foreground">
-            {t(page ? 'recoveryChoice' : 'answerRequestNotice')}
-          </p>
         ) : null}
         <CardAlert message={error} />
       </form>

@@ -178,7 +178,7 @@ test('① the bar takes space only when working or attention is needed, in both 
   await steady(page, 'send-to-start', async () => {
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await reply.reached;
-    await expect(runGoing(page)).toBeVisible();
+    await expect(runGoing(page)).toBeAttached();
   });
   const stop = page
     .locator('[data-slot="composer-host"]')
@@ -353,7 +353,7 @@ test('② parallel investigations: the bar names no role whose row is on screen,
     await page.reload();
     await requestBox(page).fill('Find why login is slow and fix it.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(runGoing(page)).toBeVisible({ timeout: 30_000 });
+    await expect(runGoing(page)).toBeAttached({ timeout: 30_000 });
     const run = () => corral.server.coordinator.listRuns()[0];
     await expect
       .poll(
@@ -585,7 +585,7 @@ async function heldRun(page: Page, corral: Harness) {
   await requestBox(page).fill('Second request');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await reply.reached;
-  await expect(runGoing(page)).toBeVisible();
+  await expect(runGoing(page)).toBeAttached();
   await waitForStill(page);
   return reply;
 }

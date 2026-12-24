@@ -51,6 +51,8 @@ export function TopbarPath({
   parentSessionId,
   onOpenSession,
   crumbs,
+  title,
+  titled = false,
 }: {
   pathname: string;
   projects: ProjectSummary[];
@@ -66,6 +68,8 @@ export function TopbarPath({
   onOpenSession: (sessionId: string) => void;
   /** Where a page portals further path segments. */
   crumbs: (node: HTMLElement | null) => void;
+  title?: (node: HTMLElement | null) => void;
+  titled?: boolean;
 }) {
   const shell = useTranslations('Shell');
   const n = useTranslations('Navigation');
@@ -123,16 +127,19 @@ export function TopbarPath({
               </span>
             </>
           ) : null}
-          {menu ?? (
-            <h2
-              data-crumb="current"
-              data-crumb-label=""
-              className="min-w-0 truncate px-2 text-foreground"
-              style={{ fontVariationSettings: fontWeights.semibold }}
-            >
-              {pageTitle}
-            </h2>
-          )}
+          {titled
+            ? null
+            : (menu ?? (
+                <h2
+                  data-crumb="current"
+                  data-crumb-label=""
+                  className="min-w-0 truncate px-2 text-foreground"
+                  style={{ fontVariationSettings: fontWeights.semibold }}
+                >
+                  {pageTitle}
+                </h2>
+              ))}
+          <span ref={title} className="contents" />
         </>
       ) : null}
       <span ref={crumbs} className="contents" />
