@@ -1198,7 +1198,11 @@ async function createCorralServer(
           .header('retry-after', '60')
           .code(429)
           .send({
-            error: { code: 'LIMIT_REACHED', message: 'local request rate exceeded' },
+            error: {
+              code: 'LIMIT_REACHED',
+              reason: 'local_rate_limit',
+              message: 'local request rate exceeded',
+            },
           });
       }
     }
