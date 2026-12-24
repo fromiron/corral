@@ -593,7 +593,6 @@ const agentAllowlist: Gate<ToolGateView> = {
       if (
         !view.workspaceStatus ||
         input.meeting ||
-        input.agent.externalAgentId ||
         !input.agent.allowedWorkTools.includes(proposal.name) ||
         (view.descriptor && view.descriptor.source !== 'corral')
       )

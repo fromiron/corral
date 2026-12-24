@@ -51,6 +51,7 @@ export function AutoModelMenu({
   agents,
   showReasoning,
   limitShortcut,
+  readOnly = false,
   field,
   disabled,
   open,
@@ -64,6 +65,7 @@ export function AutoModelMenu({
   agents?: ExternalAgentView[];
   showReasoning: boolean;
   limitShortcut?: boolean;
+  readOnly?: boolean;
   disabled: boolean;
   field?: { kind: 'meeting' | 'compare'; label: string; placeholder?: string | undefined };
   open: boolean;
@@ -95,7 +97,7 @@ export function AutoModelMenu({
   const chosen = value.externalAgent;
   const { options: externals, agentDetails } = useExternalModelOptions(
     agents ?? [],
-    field?.kind === 'meeting',
+    readOnly || field?.kind === 'meeting',
   );
   const agent = agents?.find((item) => item.agentId === chosen?.agentId);
   const acpReasoning = useAgentReasoning(value, agent, onChange);

@@ -10,7 +10,7 @@ export const ASSISTANT_PROJECT_ID = 'assistant';
 export const AssistantDraft = z.strictObject({
   name: z.string().trim().min(1).max(40),
   face: MeetingBotFace,
-  model: ModelChoice.omit({ externalAgent: true }).optional(),
+  model: ModelChoice.optional(),
   instructions: z.string().trim().min(1).max(4000).optional(),
 });
 export type AssistantDraft = z.infer<typeof AssistantDraft>;

@@ -57,6 +57,8 @@ function builtinTools(input: AgentStartInput, host: AgentHost): AcpMcpTool[] {
       'ask',
       'reply',
       'read_artifact',
+      'workspace_status',
+      'propose',
     ] as const
   ).filter((name) => offered.includes(name));
   return names.map((name) => ({

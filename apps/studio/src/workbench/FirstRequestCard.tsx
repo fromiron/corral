@@ -38,6 +38,7 @@ import {
   forgetFirstCreation,
   transferFirstDraft,
 } from './firstRequest.ts';
+import { useFirstExternalChoice } from './meetingModels.tsx';
 import {
   modelChoiceFor,
   modelNotReady,
@@ -110,17 +111,16 @@ export function FirstRequest({
     : null;
   const runMode = sessionRunMode(mode, live);
   const external = useExternalAgents();
-  const agents = mode === 'server' && !assistant ? (external.value?.agents ?? []) : [];
-  const chosen = selected ?? assistant?.model ?? null;
+  const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
+  const managed = !profiles || profiles.some((entry) => entry.available);
+  const spare = useFirstExternalChoice(assistant && !managed ? agents : []);
+  const chosen = selected ?? assistant?.model ?? spare;
   const choice = modelChoiceFor(chosen, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const blocked =
     modelNotReady(choice, profiles, runMode) || reasoningUnsupported(choice, profiles, runMode);
   const unconnected =
-    Boolean(assistant) &&
-    runMode === 'live' &&
-    profiles !== null &&
-    !profiles.some((entry) => entry.available);
+    Boolean(assistant) && runMode === 'live' && !managed && !chosen?.externalAgent;
   const command = text.trimStart().startsWith('/') && !requestMode(text);
   const tooLong = text.length > REQUEST_TEXT_MAX;
   const disabled = busy || reading;
@@ -347,6 +347,7 @@ export function FirstRequest({
               {unconnected ? null : profiles?.length || agents.length || chosen ? (
                 <AutoModelMenu
                   limitShortcut
+                  readOnly={Boolean(assistant)}
                   value={choice}
                   profiles={profiles ?? []}
                   agents={agents}

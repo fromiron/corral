@@ -6549,7 +6549,17 @@
       "reply": "Reply",
       "ask_advisor": "Consult the advisor",
       "workspace_status": "Read work status",
-      "propose": "Propose a next step"
+      "propose": "Propose a next step",
+      "external_read": "Read",
+      "external_edit": "Edit",
+      "external_delete": "Delete",
+      "external_move": "Move",
+      "external_search": "Search",
+      "external_execute": "Run command",
+      "external_think": "Think",
+      "external_fetch": "Read web",
+      "external_switch_mode": "Switch mode",
+      "external_other": "Use tool"
     },
     "statRuns": "{count, plural, one {# run} other {# runs}}",
     "statSteps": "{count, plural, one {# tool or agent step} other {# tool and agent steps}}",
@@ -6721,7 +6731,7 @@
   },
   "Failure": {
     "external": {
-      "readOnlyRequired": "Meeting agents must confirm read-only mode and cannot request additional permissions.",
+      "readOnlyRequired": "In meetings and as your assistant, an agent must confirm read-only mode and cannot request additional permissions.",
       "settingUnconfirmed": "The agent did not confirm the selected model or reasoning level. No prompt was sent. Refresh the model list.",
       "startTimeout": "The external agent did not start in time.",
       "promptTimeout": "The external agent stopped responding during the request.",

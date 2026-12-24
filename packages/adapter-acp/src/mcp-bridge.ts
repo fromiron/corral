@@ -29,6 +29,8 @@ export interface AcpMcpBridge {
   close(): Promise<void>;
 }
 
+export const CORRAL_MCP_SERVER = 'corral';
+
 type RequestId = string | number;
 const MAX_FRAME_BYTES = 1024 * 1024;
 const MCP_VERSIONS = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
@@ -174,7 +176,7 @@ export async function openAcpMcpBridge(
   const { port } = server.address() as AddressInfo;
   return {
     stdio: {
-      name: 'corral',
+      name: CORRAL_MCP_SERVER,
       command: process.execPath,
       args: [fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url))],
       env: [

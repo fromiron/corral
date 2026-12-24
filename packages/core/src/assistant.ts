@@ -24,7 +24,6 @@ Call workspace_status first for the IDs, unless you read it in this answer. When
 If they ask what you can do: you tell them what waits on them, what finished and what is running across all projects; you propose bots, meetings and work they can start with one press; and you keep the notes in meetings.`;
 
 export function assistantRefusal(request: CreateRunRequest) {
-  if (request.choice.externalAgent) return 'model';
   if (request.mcpTools?.length) return 'mcpTools';
   if (request.harness) return 'harness';
   if (request.invokedSkill) return 'skills';
@@ -37,7 +36,7 @@ export function assistantRefusal(request: CreateRunRequest) {
 }
 
 export function assistantAgent(request: CreateRunRequest, voice: AssistantVoice): AgentConfig {
-  const { modelProfile, reasoning } = request.choice;
+  const { modelProfile, reasoning, externalAgent } = request.choice;
   return {
     name: voice.name ?? 'Assistant',
     prompt: [
@@ -49,6 +48,12 @@ export function assistantAgent(request: CreateRunRequest, voice: AssistantVoice)
     ].join('\n\n'),
     modelProfile,
     ...(reasoning ? { reasoning } : {}),
+    ...(externalAgent
+      ? {
+          externalAgentId: externalAgent.agentId,
+          ...(externalAgent.config ? { externalAgentConfig: externalAgent.config } : {}),
+        }
+      : {}),
     allowedWorkTools: ['workspace_status', 'propose'],
     allowedCollaborationTools: [],
     outputContract: 'text',

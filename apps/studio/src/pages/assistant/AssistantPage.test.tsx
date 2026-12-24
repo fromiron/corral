@@ -75,10 +75,12 @@ async function open({
   held = null,
   profiles = [],
   status = nothing,
+  agents = [],
 }: {
   held?: AssistantProfile | null | Error;
   profiles?: ProfileInfo[];
   status?: WorkspaceStatus | Error;
+  agents?: object[];
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let kept = held;
@@ -114,6 +116,7 @@ async function open({
     },
     repository: { listSessions: async () => [], createSession },
     workspaces: {},
+    automation: { externalAgents: async () => ({ presets: [], agents }) },
   };
   const root = createRootRoute({
     component: () => (
@@ -282,4 +285,46 @@ it('says the status could not be read, apart from having nothing to show', async
   const f = await open({ held, profiles: [connected], status: new Error('down') });
   expect(f.container.textContent).toContain(words.statusFailed);
   expect(f.container.textContent).not.toContain(words.nothing);
+});
+
+it('starts with an external agent when no managed model is connected', async () => {
+  const agent = (agentId: string, modes: string[]) => ({
+    agentId,
+    name: agentId,
+    preset: 'custom',
+    command: [agentId],
+    observed: {
+      binary: 'found',
+      auth: 'accepted',
+      runnable: 'ready',
+      catalog: {
+        state: 'reported',
+        modelConfigId: 'model',
+        defaultModelId: null,
+        options: [],
+        probeWarnings: [],
+        failure: null,
+        confirmed: [],
+        models: [
+          {
+            modelId: `${agentId}-model`,
+            name: `${agentId} model`,
+            options: [
+              {
+                id: 'mode',
+                category: 'mode',
+                choices: modes.map((value) => ({ value, name: value })),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const f = await open({ agents: [agent('writer', ['default']), agent('reader', ['read-only'])] });
+  expect(dialog()?.textContent).toContain('reader model');
+  expect(dialog()?.textContent).not.toContain('writer model');
+  await press(words.start);
+  expect(button(words.connect)).toBeUndefined();
+  expect(f.container.textContent).toContain('reader model');
 });

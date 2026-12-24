@@ -1771,7 +1771,8 @@ function SessionComposer({
             intent={intent}
             browserMode={services.mode === 'browser'}
             simulatedDefault={runMode === 'mock' && !session.choice}
-            externalAgents={services.mode === 'server' && !withAssistant}
+            externalAgents={services.mode === 'server'}
+            readOnly={withAssistant}
             choice={choice}
             profiles={profiles}
             busy={busy}

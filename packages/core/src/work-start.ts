@@ -187,6 +187,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
         : deps.fileTools?.(request, context.signal);
     const sessionHarness =
       mode === 'live' &&
+      !assistant &&
       !request.harness &&
       (choice.externalAgent ||
         (request.taskScope !== 'review_only' && workspace && workspace.mode !== 'none'))

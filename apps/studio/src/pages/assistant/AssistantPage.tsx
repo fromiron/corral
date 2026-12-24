@@ -15,7 +15,9 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { AssistantSetup } from '../../workbench/AssistantSettings.tsx';
 import { useAssistant, useWorkspaceStatus } from '../../workbench/assistant.ts';
+import { useExternalAgents } from '../../workbench/automation.ts';
 import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
+import { useFirstExternalChoice } from '../../workbench/meetingModels.tsx';
 import { sessionRunMode } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import type { Read } from '../../workbench/reading.ts';
@@ -39,8 +41,11 @@ export function AssistantPage() {
     repository.listSessions(ASSISTANT_PROJECT_ID),
   );
   const first = state === 'ready' && !profile;
+  const agents = useExternalAgents().value?.agents ?? [];
+  const external = useFirstExternalChoice(agents);
   const usable =
-    sessionRunMode(mode, live) === 'mock' || Boolean(profiles?.some((entry) => entry.available));
+    sessionRunMode(mode, live) === 'mock' ||
+    Boolean(external || profiles?.some((entry) => entry.available));
   const past = (talks.value ?? [])
     .filter((talk) => !talk.archivedAt)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

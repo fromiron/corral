@@ -63,7 +63,7 @@ function AssistantFields({
 }) {
   const t = useTranslations('Assistant');
   const tb = useTranslations('MeetingBots');
-  const models = useMeetingModels(busy, { external: false });
+  const models = useMeetingModels(busy);
   return (
     <>
       <FaceField

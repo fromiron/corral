@@ -6549,7 +6549,17 @@
       "reply": "답변",
       "ask_advisor": "어드바이저에게 질문",
       "workspace_status": "작업 현황 읽기",
-      "propose": "다음 할 일 제안"
+      "propose": "다음 할 일 제안",
+      "external_read": "읽기",
+      "external_edit": "편집",
+      "external_delete": "삭제",
+      "external_move": "이동",
+      "external_search": "검색",
+      "external_execute": "명령 실행",
+      "external_think": "생각",
+      "external_fetch": "웹 읽기",
+      "external_switch_mode": "모드 바꾸기",
+      "external_other": "도구 사용"
     },
     "statRuns": "실행 {count}개",
     "statSteps": "도구·에이전트 {count}단계",
@@ -6721,7 +6731,7 @@
   },
   "Failure": {
     "external": {
-      "readOnlyRequired": "회의에서는 읽기 전용 모드를 확인할 수 있고 추가 권한이 필요 없는 에이전트만 사용할 수 있습니다.",
+      "readOnlyRequired": "회의와 비서에는 읽기 전용 모드를 확인할 수 있고 추가 권한을 요구하지 않는 에이전트만 쓸 수 있습니다.",
       "settingUnconfirmed": "에이전트가 선택한 모델이나 추론 수준을 확인하지 않아 요청을 보내지 않았습니다. 모델 목록을 새로 확인하세요.",
       "startTimeout": "외부 에이전트가 제시간에 시작되지 않았습니다.",
       "promptTimeout": "요청을 처리하던 외부 에이전트가 응답하지 않습니다.",

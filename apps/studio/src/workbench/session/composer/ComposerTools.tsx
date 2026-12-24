@@ -286,6 +286,7 @@ export function RequestModel({
   browserMode,
   simulatedDefault,
   externalAgents,
+  readOnly = false,
   choice,
   profiles,
   busy,
@@ -297,6 +298,7 @@ export function RequestModel({
   browserMode: boolean;
   simulatedDefault: boolean;
   externalAgents: boolean;
+  readOnly?: boolean;
   choice: ModelChoice;
   profiles: ProfileInfo[] | null;
   busy: boolean;
@@ -309,6 +311,7 @@ export function RequestModel({
   return (
     <ModelMenu
       limitShortcut
+      readOnly={readOnly}
       value={choice}
       profiles={profiles ?? []}
       simulation={simulatedDefault ? (browserMode ? 'demo' : 'server') : null}

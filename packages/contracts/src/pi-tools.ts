@@ -1,4 +1,9 @@
-import { type CollaborationTool, FILE_TOOLS, type WorkTool } from './definition.ts';
+import {
+  type AgentConfig,
+  type CollaborationTool,
+  FILE_TOOLS,
+  type WorkTool,
+} from './definition.ts';
 import type { AgentStartInput } from './ports.ts';
 
 type BrokerTool =
@@ -7,6 +12,9 @@ type PiTool = BrokerTool | 'read' | 'write' | 'edit' | 'run_check' | 'lsp_query'
 
 export const WEB_RESEARCH_TOOLS = ['search', 'read_document'] as const;
 export const isWebTool = (name: string) => name === 'search' || name === 'read_document';
+
+export const isAssistant = (agent: Pick<AgentConfig, 'allowedWorkTools'>) =>
+  agent.allowedWorkTools.includes('workspace_status');
 
 function canModify(input: AgentStartInput) {
   return input.purpose === 'main' && input.taskBrief?.taskScope !== 'review_only';
@@ -21,8 +29,7 @@ function agentTools(input: AgentStartInput): BrokerTool[] {
       (name) =>
         name === 'list_files' || name === 'read_file' || (agent.webSourcesOnly && isWebTool(name)),
     );
-  if (agent.allowedWorkTools.includes('workspace_status'))
-    return input.sessionId && !agent.externalAgentId ? ['workspace_status', 'propose'] : [];
+  if (isAssistant(agent)) return input.sessionId ? ['workspace_status', 'propose'] : [];
   const tools: BrokerTool[] = [];
   if (input.sessionId && assignment.kind !== 'advisor' && !agent.externalAgentId)
     for (const name of ['recall', 'ci_logs'] as const)

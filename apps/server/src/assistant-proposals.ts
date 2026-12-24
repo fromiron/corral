@@ -89,8 +89,19 @@ export class AssistantProposals {
   }
 
   propose(request: ProposeRequest, asker: RunSnapshot): ProposeResult | { problem: string } {
-    const { modelProfile, reasoning } = asker.main;
-    const choice: ModelChoice = { modelProfile, ...(reasoning ? { reasoning } : {}) };
+    const { modelProfile, reasoning, externalAgentId: agentId, externalAgentConfig } = asker.main;
+    const choice: ModelChoice = {
+      modelProfile,
+      ...(reasoning ? { reasoning } : {}),
+      ...(agentId
+        ? {
+            externalAgent: {
+              agentId,
+              ...(externalAgentConfig ? { config: externalAgentConfig } : {}),
+            },
+          }
+        : {}),
+    };
     const draft = this.filled(request, choice, asker.mode);
     if ('problem' in draft) return draft;
     const proposed = AssistantProposal.safeParse(draft);

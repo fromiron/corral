@@ -181,15 +181,11 @@ it('keeps one profile across a restart and tells an unread one from one never se
   expect(readFileSync(path, 'utf8')).toBe('{broken');
 });
 
-it('refuses a saved bot’s name and an external agent', async () => {
+it('refuses a saved bot’s name', async () => {
   const s = await fixture();
   const bot = { name: 'Loop', aliases: ['고리'], prompt: '', face: 'cat' };
   await s.call('/meeting-bots/bot_1', 'PUT', { expectedRevision: 0, draft: bot });
-  for (const change of [
-    { name: 'loop' },
-    { name: '고리' },
-    { model: { modelProfile: 'model-a', externalAgent: { agentId: 'acp' } } },
-  ])
+  for (const change of [{ name: 'loop' }, { name: '고리' }])
     expect(
       await s.call('/assistant', 'PUT', { expectedRevision: 0, draft: { ...draft, ...change } }),
     ).toMatchObject({ status: 400, body: { error: { code: 'SCHEMA_INVALID' } } });
@@ -261,7 +257,6 @@ it('gives the assistant the state of work and nothing else', async () => {
   for (const refused of s.tried[1]?.results.slice(0, 2) ?? [])
     expect(refused).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
   for (const extra of [
-    { choice: { modelProfile: 'model-a', externalAgent: { agentId: 'acp' } } },
     { goal: { criteria: ['Done'], expectedGoalRevision: 0 } },
     { reviewer: { modelProfile: 'model-a' } },
   ])
