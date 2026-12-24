@@ -270,6 +270,7 @@ export class ResultBundles {
       interval?.to ?? '',
       reports,
       criteria.itemMap,
+      criteria.defaultCriteria,
     );
     const captures: RunResultBundle['captures'] = [];
     if (interval) {

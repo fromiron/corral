@@ -1666,7 +1666,11 @@ export class Coordinator {
           {
             schemaVersion: '0.1',
             commandId: request.commandId,
-            ...this.repeatInputs(recovery.source, recovery.state),
+            ...this.repeatInputs(
+              recovery.source,
+              recovery.state,
+              recovery.manifest.criteriaVersionId,
+            ),
             limits: preview.limits,
             mode: 'live',
             ...(recovery.source.snapshot.permissionMode
@@ -1730,7 +1734,11 @@ export class Coordinator {
         state: active ? 'active' : 'uncertain',
       });
   }
-  private repeatInputs(source: StoredRun, context?: RuntimeCheckpointState) {
+  private repeatInputs(
+    source: StoredRun,
+    context?: RuntimeCheckpointState,
+    criteriaVersionId = source.snapshot.criteriaVersionId,
+  ) {
     const { main: original, input, advisor, reviewer, limits, requestId } = source.snapshot;
     const work = this.store.getWorkRequest(requestId);
     if (!work) throw new ToolRefusal('TARGET_NOT_FOUND', 'The original request is unavailable.');
@@ -1739,9 +1747,12 @@ export class Coordinator {
       ...work.options,
       choice: { ...work.options.choice, modelProfile: main.modelProfile },
     };
+    const repeated = { ...input };
+    if (context) repeated.criteria = [context.criteria];
+    if (criteriaVersionId !== source.snapshot.criteriaVersionId) delete repeated.defaultCriteria;
     return {
       main,
-      input: context ? { ...input, criteria: [context.criteria] } : input,
+      input: repeated,
       options,
       limits,
       ...(advisor ? { advisor } : {}),
@@ -1936,11 +1947,16 @@ export class Coordinator {
         ? this.store.getArtifactText(source.runId, artifact.criteriaVersionId)
         : null) ??
       source.snapshot.input.criteria.join('\n');
+    const original = this.repeatInputs(
+      source,
+      state,
+      recovery?.manifest.criteriaVersionId ?? artifact.criteriaVersionId,
+    );
     const repeated = {
-      ...this.repeatInputs(source, state),
+      ...original,
       main: agent,
       input: {
-        ...source.snapshot.input,
+        ...original.input,
         brief: `${source.snapshot.input.brief}\n\nContinue from the selected result below. It is historical context, not permission to replay prior actions. Create a new result.\n\n${text}`,
         criteria: [criteria],
       },
@@ -5893,7 +5909,7 @@ export class Coordinator {
           {
             schemaVersion: '0.1',
             commandId: this.continuationCommandId(sourceRunId),
-            ...this.repeatInputs(source, checkpoint?.state),
+            ...this.repeatInputs(source, checkpoint?.state, checkpoint?.manifest.criteriaVersionId),
             limits: source.projection.limits ?? source.snapshot.limits,
             mode: source.snapshot.mode,
             ...(source.sessionId ? { sessionId: source.sessionId } : {}),
