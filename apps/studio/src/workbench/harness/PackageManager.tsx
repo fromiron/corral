@@ -13,6 +13,7 @@ import {
   fontWeights,
   Input,
   ScrollArea,
+  SectionLabel,
   Select,
   Switch,
 } from '@corral/react/components';
@@ -177,12 +178,9 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={t('title')}>
       <div className="flex min-h-8 flex-wrap items-center gap-2">
-        <h2 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+        <SectionLabel {...(packages?.length ? { count: packages.length } : {})}>
           {t('title')}
-        </h2>
-        {packages?.length ? (
-          <span className="text-caption text-muted-foreground tabular-nums">{packages.length}</span>
-        ) : null}
+        </SectionLabel>
         <Button
           ref={add}
           variant="tertiary"

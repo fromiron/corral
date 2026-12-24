@@ -1,6 +1,24 @@
-import { Button, cn, focusRing, fontWeights } from '@corral/react/components';
+import {
+  Button,
+  cn,
+  FluidHoverHighlight,
+  focusRing,
+  fontWeights,
+  SectionLabel,
+  useFluidHover,
+  useRegisterFluidHoverItem,
+} from '@corral/react/components';
 import { ArrowLeft, X } from '@corral/react/icons';
-import type { ComponentProps, KeyboardEvent, ReactNode } from 'react';
+import {
+  Children,
+  type ComponentProps,
+  createContext,
+  isValidElement,
+  type KeyboardEvent,
+  type ReactNode,
+  useContext,
+  useRef,
+} from 'react';
 import { useTranslations } from 'use-intl';
 
 const visible = (element: Element | null) => Boolean(element?.getClientRects().length);
@@ -66,6 +84,7 @@ export function LibrarySplit({
             }}
             className={cn(
               'flex min-w-0 flex-col gap-4 text-body',
+              'transition-[opacity,translate] duration-(--duration-moderate) ease-(--ease-out-soft) starting:translate-x-2 starting:opacity-0 motion-reduce:transition-none',
               wide
                 ? 'flex-1'
                 : '@max-3xl:flex-1 @3xl:sticky @3xl:top-0 @3xl:max-h-[calc(100dvh-7.5rem)] @3xl:w-88 @3xl:shrink-0 @3xl:overflow-y-auto @3xl:rounded-xl @3xl:border @3xl:border-border @3xl:bg-card @3xl:p-4',
@@ -101,41 +120,93 @@ export function LibrarySplit({
   );
 }
 
+const HoverItem = createContext<{
+  register: ReturnType<typeof useFluidHover>['registerItem'];
+  index: number;
+} | null>(null);
+
+const GRIDS = {
+  one: '',
+  tiles: '[grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))]',
+  wide: '[grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr))]',
+} as const;
+
+export function LibraryTiles({
+  columns = 'tiles',
+  children,
+  ...props
+}: {
+  columns?: keyof typeof GRIDS;
+  'aria-label'?: string;
+  children: ReactNode;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const hover = useFluidHover(container, { axis: 'xy' });
+  const { onMouseEnter, onMouseMove, onMouseLeave } = hover.handlers;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: The pointer only moves the shared hover fill.
+    <div
+      ref={container}
+      onMouseEnter={onMouseEnter}
+      onMouseMove={onMouseMove}
+      onMouseLeave={onMouseLeave}
+      className="relative min-w-0"
+    >
+      <FluidHoverHighlight hover={hover} className="z-1 rounded-xl" />
+      <ul {...props} className={cn('m-0 grid min-w-0 list-none gap-2 p-0', GRIDS[columns])}>
+        {Children.toArray(children).map((child, index) => (
+          <HoverItem
+            key={isValidElement(child) ? child.key : index}
+            value={{ register: hover.registerItem, index }}
+          >
+            {child}
+          </HoverItem>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function LibraryTile({ className, ref, ...props }: ComponentProps<'button'>) {
+  const button = useRef<HTMLButtonElement | null>(null);
+  const item = useContext(HoverItem);
+  useRegisterFluidHoverItem(item?.register, item?.index, button);
+  return (
+    <li className="min-w-0 rounded-xl bg-card">
+      <button
+        type="button"
+        {...props}
+        ref={(element) => {
+          button.current = element;
+          if (typeof ref === 'function') ref(element);
+          else if (ref) ref.current = element;
+        }}
+        className={cn(
+          'relative z-2 flex size-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/60 p-3 text-left',
+          'transition-colors duration-(--duration-fast) aria-pressed:border-border aria-pressed:bg-active motion-reduce:transition-none',
+          focusRing,
+          className,
+        )}
+      />
+    </li>
+  );
+}
+
 export function LibraryGroup({
   title,
   count,
-  aside,
-  columns = true,
+  columns,
   children,
 }: {
   title: string;
-  count?: number;
-  aside?: ReactNode;
-  columns?: boolean;
+  count: number;
+  columns?: ComponentProps<typeof LibraryTiles>['columns'];
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-h-8 flex-wrap items-center gap-2">
-        <h2
-          className="text-body text-foreground"
-          style={{ fontVariationSettings: fontWeights.semibold }}
-        >
-          {title}
-        </h2>
-        {count === undefined ? null : (
-          <span className="text-caption text-muted-foreground tabular-nums">{count}</span>
-        )}
-        {aside ? <div className="ml-auto flex items-center gap-2">{aside}</div> : null}
-      </div>
-      <ul
-        className={cn(
-          'm-0 grid min-w-0 list-none gap-2 p-0',
-          columns && '[grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))]',
-        )}
-      >
-        {children}
-      </ul>
+    <section aria-label={title} className="flex min-w-0 flex-col gap-3">
+      <SectionLabel count={count}>{title}</SectionLabel>
+      <LibraryTiles {...(columns ? { columns } : {})}>{children}</LibraryTiles>
     </section>
   );
 }
@@ -157,39 +228,25 @@ export function LibraryItem({
   chosen: boolean;
 }) {
   return (
-    <li className="min-w-0">
-      <button
-        type="button"
-        data-library-item={id}
-        aria-pressed={chosen}
-        {...props}
-        className={cn(
-          'flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/60 p-3 text-left',
-          'transition-colors hover:bg-hover aria-pressed:border-border aria-pressed:bg-active motion-reduce:transition-none',
-          focusRing,
-        )}
+    <LibraryTile data-library-item={id} aria-pressed={chosen} {...props}>
+      <span
+        aria-hidden
+        className="grid size-9 shrink-0 place-items-center rounded-lg bg-subtle text-muted-foreground [&_svg]:size-4.5"
       >
-        <span
-          aria-hidden
-          className="grid size-9 shrink-0 place-items-center rounded-lg bg-subtle text-muted-foreground [&_svg]:size-4.5"
-        >
-          {tile}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              className="min-w-0 truncate text-body text-foreground"
-              style={{ fontVariationSettings: fontWeights.semibold }}
-            >
-              {name}
-            </span>
-            {status}
+        {tile}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className="min-w-0 truncate text-body text-foreground"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            {name}
           </span>
-          {note ? (
-            <span className="truncate text-caption text-muted-foreground">{note}</span>
-          ) : null}
+          {status}
         </span>
-      </button>
-    </li>
+        {note ? <span className="truncate text-caption text-muted-foreground">{note}</span> : null}
+      </span>
+    </LibraryTile>
   );
 }

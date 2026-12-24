@@ -123,7 +123,7 @@ export function SettingsScreen({
         target.classList.contains('app-topbar') &&
         onTopbarDoubleClick({ target, currentTarget: target })
       }
-      className="app-shell fixed inset-0 z-30 outline-none"
+      className="app-shell fixed inset-0 z-30 outline-none transition-opacity duration-(--duration-moderate) starting:opacity-0 motion-reduce:transition-none"
     >
       <SidebarProvider
         persist={false}

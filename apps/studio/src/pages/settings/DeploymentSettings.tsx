@@ -4,7 +4,7 @@ import { Button, Input, Textarea } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
+import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
@@ -157,7 +157,9 @@ export function DeploymentSettings({
             />
           ))}
         </ul>
-      ) : null}
+      ) : (
+        <SettingsEmpty>{t('noDeployments')}</SettingsEmpty>
+      )}
       {error && !dialogOpen ? (
         <p role="alert" className="text-body text-danger">
           {error}

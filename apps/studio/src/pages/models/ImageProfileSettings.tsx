@@ -5,7 +5,7 @@ import { Plus } from '@corral/react/icons';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type ImageProfilesView, imageProfilesApi } from '../../image-profiles-api.ts';
-import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
+import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useConfirmFocus } from '../../workbench/useConfirmFocus.ts';
 import { imageProfilesChanged } from '../../workbench/useImageProfiles.ts';
@@ -121,11 +121,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
           {t('loading')}
         </p>
       ) : null}
-      {data && !data.profiles.length && !draft ? (
-        <div className="settings-box">
-          <p className="px-4 py-3 text-body text-muted-foreground">{t('empty')}</p>
-        </div>
-      ) : null}
+      {data && !data.profiles.length && !draft ? <SettingsEmpty>{t('empty')}</SettingsEmpty> : null}
       {data?.profiles.length ? (
         <ul className="settings-box m-0 list-none p-0">
           {data.profiles.map((profile) => (

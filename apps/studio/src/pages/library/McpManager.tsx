@@ -16,6 +16,7 @@ import {
   MenuItem,
   MenuPopup,
   MenuTrigger,
+  SectionLabel,
   Switch,
 } from '@corral/react/components';
 import { Ellipsis, Globe, Terminal } from '@corral/react/icons';
@@ -193,7 +194,7 @@ export function McpManager({
       ) : none ? (
         <EmptyView
           title={t('emptyMcp')}
-          action={{ label: t('add'), onClick: () => setEditor({}), ref: add }}
+          action={{ label: t('addMcp'), onClick: () => setEditor({}), ref: add }}
         />
       ) : shownServers.length ? (
         <LibraryGroup title={t('connectedServers')} count={shownServers.length}>
@@ -222,9 +223,7 @@ export function McpManager({
       {history.length ? (
         <section className="flex flex-col gap-3">
           <div>
-            <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-              {t('removedServers')}
-            </h3>
+            <SectionLabel count={history.length}>{t('removedServers')}</SectionLabel>
             <p className="mt-1 text-caption text-muted-foreground">{t('mcpRestored')}</p>
           </div>
           <ul className="flex flex-col gap-3">

@@ -5727,7 +5727,8 @@
     "duplicate": "A deployment configuration already uses this ID.",
     "finish": "End verification",
     "processing": "Working…",
-    "readbackFormat": "Check command return format"
+    "readbackFormat": "Check command return format",
+    "noDeployments": "No deployment setups yet."
   },
   "Meetings": {
     "diagnostics": "Diagnostics",

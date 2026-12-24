@@ -152,14 +152,15 @@ export function ProjectsPage() {
       <Page
         title={shell('allProjects')}
         toolbar={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button ref={trigger} onClick={() => setCreating(true)}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button ref={trigger} size="compact" onClick={() => setCreating(true)}>
               {t('new')}
             </Button>
             {mode === 'browser' ? (
               <Tooltip content={t('examplesHint')} className="max-w-xs">
                 <Button
                   variant="tertiary"
+                  size="compact"
                   aria-description={t('examplesHint')}
                   onClick={() => void makeExamples()}
                 >

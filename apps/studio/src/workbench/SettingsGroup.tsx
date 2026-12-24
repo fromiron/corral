@@ -45,3 +45,11 @@ export function SettingsGroup({
     </section>
   );
 }
+
+export function SettingsEmpty({ children }: { children: ReactNode }) {
+  return (
+    <div className="settings-box">
+      <p className="px-4 py-3 text-body text-muted-foreground">{children}</p>
+    </div>
+  );
+}

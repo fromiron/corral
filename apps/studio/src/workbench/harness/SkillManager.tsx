@@ -332,6 +332,7 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLE
               ) : null}
               {entries.length ? (
                 <Input
+                  type="search"
                   aria-label={t('skillSearch')}
                   placeholder={t('skillSearch')}
                   size="compact"

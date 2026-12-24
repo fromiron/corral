@@ -317,7 +317,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                 className="font-mono"
               />
               <p className="m-0 text-caption text-muted-foreground">{t('setupCache')}</p>
-              <div className="-ml-3 flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
                     ['pnpm install', 'pnpm install --frozen-lockfile --prefer-offline'],
@@ -327,7 +327,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                   <Button
                     key={name}
                     type="button"
-                    variant="ghost"
+                    variant="tertiary"
                     disabled={
                       pending ||
                       (setup ?? binding.setupCommand ?? '').split(/\r?\n/).includes(command)

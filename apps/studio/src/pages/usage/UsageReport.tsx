@@ -322,7 +322,7 @@ function Breakdown({ summary, metric, names, sessions }: ReportProps) {
     by === 'period' ? (hourly ? 'time' : 'date') : by === 'models' ? 'model' : 'session';
   return (
     <section aria-label={t('breakdown')} className="mt-3 grid min-w-0 gap-2 tabular-nums">
-      <fieldset className="-ml-2 flex min-w-0 flex-wrap gap-0.5" aria-label={t('breakdown')}>
+      <fieldset className="flex min-w-0 flex-wrap gap-0.5" aria-label={t('breakdown')}>
         {(['models', 'period', 'conversations'] as const).map((id) => (
           <Button
             key={id}

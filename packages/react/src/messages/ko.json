@@ -5727,7 +5727,8 @@
     "duplicate": "같은 ID의 배포 구성이 있습니다.",
     "finish": "확인 종료",
     "processing": "처리 중…",
-    "readbackFormat": "결과 확인 명령의 반환 형식"
+    "readbackFormat": "결과 확인 명령의 반환 형식",
+    "noDeployments": "등록된 배포 구성이 없습니다."
   },
   "Meetings": {
     "diagnostics": "진단 정보",

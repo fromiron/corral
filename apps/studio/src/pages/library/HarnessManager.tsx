@@ -48,7 +48,7 @@ import {
   useSkillName,
 } from '../../workbench/harness/skillText.ts';
 import { operationId, profileInput } from '../../workbench/harness/Target.tsx';
-import { LibraryItem, LibrarySplit } from '../../workbench/LibrarySplit.tsx';
+import { LibraryItem, LibrarySplit, LibraryTiles } from '../../workbench/LibrarySplit.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import {
@@ -725,13 +725,7 @@ export function HarnessManager({
       item.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
   );
   const list = shownProfiles.length ? (
-    <ul
-      aria-label={t('profile')}
-      className={cn(
-        'm-0 grid min-w-0 list-none gap-2 p-0',
-        !open && '[grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))]',
-      )}
-    >
+    <LibraryTiles aria-label={t('profile')} columns={open ? 'one' : 'tiles'}>
       {shownProfiles.map((item) => (
         <LibraryItem
           key={item.profileId}
@@ -747,7 +741,7 @@ export function HarnessManager({
           onClick={() => void choose(item)}
         />
       ))}
-    </ul>
+    </LibraryTiles>
   ) : !loaded ? null : profiles.length ? (
     <EmptyState title={r('noMatches')} />
   ) : (

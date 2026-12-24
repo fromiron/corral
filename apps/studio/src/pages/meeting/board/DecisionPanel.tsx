@@ -52,6 +52,9 @@ export interface PanelFocus {
   emphasis?: boolean;
 }
 
+const arrives =
+  'transition-opacity duration-(--duration-moderate) starting:opacity-0 motion-reduce:transition-none';
+
 const NO_ANSWER = new Set(['not_started', 'refused', 'failed', 'stopped', 'interrupted']);
 
 export function DecisionPanel({
@@ -300,7 +303,10 @@ export function DecisionPanel({
           </p>
         ) : null}
         {wide ? (
-          <div className="grid min-h-0 flex-1 grid-cols-3 gap-2 px-3 pb-3">
+          <div
+            key="wide"
+            className={cn('grid min-h-0 flex-1 grid-cols-3 gap-2 px-3 pb-3', arrives)}
+          >
             <div className={cn(list, lane)}>{decide}</div>
             <div className={cn(list, lane)}>
               {work}
@@ -312,7 +318,7 @@ export function DecisionPanel({
             </div>
           </div>
         ) : (
-          <div className={cn(list, 'flex-1 px-3 pt-1 pb-4')}>
+          <div key="beside" className={cn(list, 'flex-1 px-3 pt-1 pb-4', arrives)}>
             {work}
             {decide}
             {verify}

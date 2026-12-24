@@ -1,4 +1,4 @@
-import { Button, Input } from '@corral/react/components';
+import { Button, SidebarSearchField } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -94,15 +94,18 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
   };
   return (
     <search aria-label={t('findSetting')} className="relative z-10">
-      <Input
-        onKeyDown={onKeyDown}
-        ref={input}
-        type="search"
-        aria-label={t('findSetting')}
-        placeholder={t('findSetting')}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      <div className="[&_input:not(:hover,:focus)]:bg-hover">
+        <SidebarSearchField
+          onKeyDown={onKeyDown}
+          ref={input}
+          type="search"
+          shortcut={null}
+          aria-label={t('findSetting')}
+          placeholder={t('findSetting')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
       {query.trim() ? (
         <div className="absolute top-full left-0 mt-1 max-h-96 w-full min-w-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-lg">
           {results.length ? (

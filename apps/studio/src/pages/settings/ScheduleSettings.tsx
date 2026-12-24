@@ -25,7 +25,7 @@ import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { modelChoiceFor, sessionRunMode } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
-import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
+import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useScheduleOccurrences, useSchedules } from '../../workbench/scheduleData.ts';
 import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { useModelProfiles } from '../../workbench/useModels.ts';
@@ -171,7 +171,7 @@ export function Schedules({ projectId }: { projectId: string }) {
           </Button>
         </div>
       ) : read.value && !schedules.length ? (
-        <p className="text-body text-muted-foreground">{t('empty')}</p>
+        <SettingsEmpty>{t('empty')}</SettingsEmpty>
       ) : schedules.length ? (
         <ul
           aria-label={t('section')}

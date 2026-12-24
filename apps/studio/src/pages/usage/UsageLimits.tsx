@@ -171,7 +171,7 @@ export function UsageLimits({
   const visible = Array.from(providers).filter(([id]) => !provider || provider === id);
   return (
     <div className="@container">
-      <div className="grid min-w-0 items-start gap-2 @lg:grid-cols-2">
+      <div className="grid min-w-0 items-start gap-2 @lg:[&:has(>:nth-child(2))]:grid-cols-2">
         {visible.map(([id, name]) => (
           <Provider key={id} models={models} id={id} name={name} now={now} />
         ))}

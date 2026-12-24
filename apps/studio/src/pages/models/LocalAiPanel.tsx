@@ -161,8 +161,6 @@ export function LocalAiPanel({ pollMs = 1000 }: { pollMs?: number }) {
                 <p role="alert" className="text-danger">
                   {view.error}
                 </p>
-              ) : view.error ? (
-                <p>{view.error}</p>
               ) : null}
             </>
           ) : null}

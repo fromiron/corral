@@ -11,6 +11,7 @@ import {
   CommandMenuItem,
   type CommandMenuItemData,
   CommandMenuList,
+  cn,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -1078,17 +1079,20 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       {groups.map((group) => (
         <section key={group.id}>
           <h3
-            className="mb-2 text-subtitle"
+            className={cn('mb-2', editable ? 'text-body' : 'text-subtitle')}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {t(`groups.${group.id}`)}
           </h3>
-          <dl className="grid gap-y-1.5">
+          <dl className={editable ? 'settings-box' : 'grid gap-y-1.5'}>
             {group.rows.map(([what, keys, id, localId]) => (
               <div
                 key={what}
                 {...(editable ? target(`shortcut:${id ?? localId}`) : {})}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6"
+                className={cn(
+                  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6',
+                  editable && 'min-h-11 py-1.5 ps-4 pe-1.5',
+                )}
               >
                 <dt className="text-ui">{what}</dt>
                 <dd className="flex items-center justify-end gap-1">

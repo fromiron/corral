@@ -5,7 +5,7 @@ import { Plus } from '@corral/react/icons';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
+import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
@@ -199,9 +199,7 @@ export function ProjectToolSettings({
                 ))}
               </ul>
             ) : (
-              <p className="text-caption text-muted-foreground">
-                {t(kind === 'check' ? 'noProjectChecks' : 'noProjectLsp')}
-              </p>
+              <SettingsEmpty>{t('noProjectLsp')}</SettingsEmpty>
             )}
           </SettingsGroup>
         ),

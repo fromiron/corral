@@ -46,7 +46,15 @@ import {
   tabStripList,
   useSize,
 } from '@corral/react/components';
-import { ArrowRight, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
+import {
+  ArrowRight,
+  Ellipsis,
+  MessageCircle,
+  Pin,
+  Search,
+  SquarePen,
+  Users,
+} from '@corral/react/icons';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   type FormEvent,
@@ -186,7 +194,7 @@ export function WorkspacePage() {
                           projectId={projectId}
                           offered={!unlisted}
                         />
-                        <Button variant="secondary" onClick={() => setMeeting(true)}>
+                        <Button variant="tertiary" size="compact" onClick={() => setMeeting(true)}>
                           <Users aria-hidden />
                           {tm('new')}
                         </Button>
@@ -661,7 +669,8 @@ function NewConversation({
   return (
     <>
       {offered ? (
-        <Button variant="primary" disabled={saving} onClick={() => void create()}>
+        <Button size="compact" disabled={saving} onClick={() => void create()}>
+          <SquarePen aria-hidden />
           {tw('newConversation')}
         </Button>
       ) : null}
@@ -1028,10 +1037,11 @@ function SessionList({
         {t('heading')}
       </h2>
       {!none ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="min-w-32 max-w-64 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <InputGroup size="compact" className="min-w-32 max-w-64 flex-1">
             <InputField
               index={0}
+              icon={Search}
               type="search"
               label={t('search')}
               labelHidden
@@ -1040,7 +1050,7 @@ function SessionList({
               onChange={setQuery}
             />
           </InputGroup>
-          {entryActions}
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">{entryActions}</div>
         </div>
       ) : null}
       {loadFailed ? (

@@ -1,4 +1,5 @@
 export { useControllable } from '../hooks/use-controllable.ts';
+export { useFluidHover, useRegisterFluidHoverItem } from '../hooks/use-fluid-hover.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
 export { Elevated } from '../lib/elevated.tsx';
@@ -348,6 +349,7 @@ export {
 } from './ui/command-menu.tsx';
 export * from './ui/dialog.tsx';
 export { FileThumbnail } from './ui/file-thumbnail.tsx';
+export { FluidHoverHighlight } from './ui/fluid-hover-highlight.tsx';
 export * from './ui/input.tsx';
 export {
   InputCopy,

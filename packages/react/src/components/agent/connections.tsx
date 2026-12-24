@@ -579,7 +579,7 @@ const ConnectionsBody = forwardRef<HTMLDivElement, Omit<ConnectionsProps, 'size'
           {...props}
         >
           {header}
-          <AgentCard className="shadow-none">{list}</AgentCard>
+          <AgentCard className="border border-border shadow-none!">{list}</AgentCard>
         </section>
       );
     return (

@@ -13,7 +13,6 @@ import {
   type ComparisonView,
   EmptyView,
   focusRing,
-  fontWeights,
   RunComparison,
   ThinkingIndicator,
 } from '@corral/react/components';
@@ -330,24 +329,26 @@ export function ComparePage() {
   const pickerLabel = t(projectId ? 'chooseRuns' : 'chooseProject');
 
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('heading')}
-        </h2>
-        {search.session ? (
-          <Link
-            to="/sessions/$sessionId"
-            params={{ sessionId: search.session }}
-            className="text-caption underline"
-          >
-            {ta('backToConversation')}
-          </Link>
-        ) : null}
-        <Link {...home} className="text-caption underline">
-          {t(projectId ? 'back' : 'chooseProject')}
-        </Link>
-      </div>
+    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-6 px-[min(1.5rem,7.5%)] py-6">
+      <h2 className="sr-only">{t('heading')}</h2>
+      {incomplete && !search.session ? null : (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {search.session ? (
+            <Button
+              variant="tertiary"
+              size="compact"
+              render={<Link to="/sessions/$sessionId" params={{ sessionId: search.session }} />}
+            >
+              {ta('backToConversation')}
+            </Button>
+          ) : null}
+          {incomplete ? null : (
+            <Button variant="tertiary" size="compact" render={<Link {...home} />}>
+              {t(projectId ? 'back' : 'chooseProject')}
+            </Button>
+          )}
+        </div>
+      )}
       {incomplete ? (
         <EmptyView
           title={t(groupMissing ? 'groupNotFound' : 'empty')}

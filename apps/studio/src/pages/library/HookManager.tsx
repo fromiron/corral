@@ -178,7 +178,7 @@ export function HookManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLEl
       ) : none ? (
         <EmptyView
           title={t('emptyHooks')}
-          action={{ label: t('add'), onClick: () => setEditor({}), ref: add }}
+          action={{ label: t('addHook'), onClick: () => setEditor({}), ref: add }}
         />
       ) : filtered.length ? (
         <>
@@ -205,6 +205,7 @@ export function HookManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLEl
                 />
               ) : null}
               <Input
+                type="search"
                 aria-label={t('search')}
                 size="compact"
                 className="w-44"

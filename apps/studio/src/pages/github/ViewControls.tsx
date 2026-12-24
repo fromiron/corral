@@ -16,7 +16,7 @@ import {
   Select,
   Tooltip,
 } from '@corral/react/components';
-import { ChevronDown, ListFilter, Pin, RefreshCw, Trash2 } from '@corral/react/icons';
+import { ChevronDown, ListFilter, Pin, RefreshCw, Search, Trash2 } from '@corral/react/icons';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type Filters, initial, type Kind, type Row, readViews, type View } from './views.ts';
@@ -179,6 +179,7 @@ export function ViewControls({
           <InputGroup className="min-w-0 grow">
             <InputField
               index={0}
+              icon={Search}
               type="search"
               label={searchLabel}
               labelHidden

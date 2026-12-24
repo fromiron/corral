@@ -258,10 +258,9 @@ export function DiagnosticsSettings() {
             className="settings-row"
           >
             <div className="flex min-w-0 flex-col items-start gap-1.5">
-              <h3 id={`diagnostic-${row.id}`}>{t(`rows.${row.id}`)}</h3>
-              <Badge variant="dot" size="compact" color={TONE_COLOR[row.tone]}>
-                {status(row)}
-              </Badge>
+              <h3 id={`diagnostic-${row.id}`} className="mb-0">
+                {t(`rows.${row.id}`)}
+              </h3>
               {row.causes.map((value) => {
                 const text = cause(value);
                 return text ? (
@@ -275,19 +274,24 @@ export function DiagnosticsSettings() {
                 ) : null;
               })}
             </div>
-            {row.action === 'retry' ? (
-              <Button variant="tertiary" size="compact" onClick={retry}>
-                {t('action.retry')}
-              </Button>
-            ) : row.action ? (
-              <Button
-                variant="tertiary"
-                size="compact"
-                render={<Link {...navigation.link(row.action)} />}
-              >
-                {t(`action.${row.action}`)}
-              </Button>
-            ) : null}
+            <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+              <Badge variant="dot" size="compact" color={TONE_COLOR[row.tone]}>
+                {status(row)}
+              </Badge>
+              {row.action === 'retry' ? (
+                <Button variant="tertiary" size="compact" onClick={retry}>
+                  {t('action.retry')}
+                </Button>
+              ) : row.action ? (
+                <Button
+                  variant="tertiary"
+                  size="compact"
+                  render={<Link {...navigation.link(row.action)} />}
+                >
+                  {t(`action.${row.action}`)}
+                </Button>
+              ) : null}
+            </div>
           </section>
         ))}
       </div>
