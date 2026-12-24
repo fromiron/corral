@@ -609,17 +609,17 @@ describe('worker lifecycle and protocol checks', () => {
       }
     },
   );
-  it('offers the assistant its one tool at once, with nothing beside it', async () => {
+  it('offers the assistant its two tools at once, with nothing beside it', async () => {
     const { adapter, worker, received } = scriptedWorker();
     const input = startInput();
     input.sessionId = 'session';
-    input.agent.allowedWorkTools = ['workspace_status'];
+    input.agent.allowedWorkTools = ['workspace_status', 'propose'];
     input.agent.allowedCollaborationTools = [];
     const handle = await adapter.start(input, recordingHost().host);
     worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
     await tick();
     const frame = StartFrame.parse(received.find((message) => message.type === 'start'));
-    expect(frame.tools).toEqual(['workspace_status']);
+    expect(frame.tools).toEqual(['workspace_status', 'propose']);
     expect(deferredPiTools(frame)).toEqual([]);
     worker.kill();
     await handle.waitForSettlement();

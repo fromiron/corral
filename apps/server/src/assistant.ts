@@ -33,13 +33,17 @@ export class AssistantProfiles {
     }
   }
 
-  voice(): AssistantVoice {
+  known(): AssistantProfile | null {
     try {
-      const saved = this.read();
-      return { name: saved?.name, instructions: saved?.instructions };
+      return this.read();
     } catch {
-      return {};
+      return null;
     }
+  }
+
+  voice(): AssistantVoice {
+    const saved = this.known();
+    return { name: saved?.name, instructions: saved?.instructions };
   }
 
   save(draft: AssistantDraft, expectedRevision: number): AssistantProfile | null {

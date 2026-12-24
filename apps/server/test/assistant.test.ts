@@ -1,7 +1,12 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SCHEMA_VERSION, type WorkspaceStatus } from '@corral/contracts';
+import {
+  type AssistantProposal,
+  type AssistantProposalView,
+  SCHEMA_VERSION,
+  type WorkspaceStatus,
+} from '@corral/contracts';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -41,6 +46,7 @@ async function fixture() {
       if (text.includes('try everything')) {
         const calls = [
           { name: 'workspace_status', args: {} },
+          { name: 'propose', args: { bot: { name: 'Lumi', instructions: 'Read.' } } },
           { name: 'list_files', args: {} },
           { name: 'run_command', args: { command: 'ls' } },
           { name: 'ask_user', args: { key: 'k', questions: [] } },
@@ -50,6 +56,12 @@ async function fixture() {
         const results = [];
         for (const call of calls) results.push(await host.invokeTool(call as never));
         tried.push({ prompt: input.agent.prompt, results });
+      }
+      const offer = /^propose (\{.*\})$/m.exec(text)?.[1];
+      if (offer) {
+        const args = JSON.parse(offer);
+        const result = await host.invokeTool({ name: 'propose', args } as never);
+        tried.push({ prompt: text, results: [result] });
       }
       return null;
     },
@@ -112,8 +124,27 @@ async function fixture() {
       { timeout: 10_000 },
     );
   };
+  const propose = async (args: object) => {
+    const talk = await session('assistant', '제안');
+    const asked = await ask(talk, `propose ${JSON.stringify(args)}`);
+    await until(asked, 'succeeded');
+    const { runId } = asked.body as { runId: string };
+    const call_ = Object.values(server.coordinator.getSnapshot(runId).projection.toolCalls).find(
+      (one) => one.name === 'propose',
+    );
+    const card = `/assistant/proposals/${runId}/${call_?.toolCallId}`;
+    const view = async () => (await call(card)).body as AssistantProposalView;
+    return {
+      card,
+      view,
+      result: tried.at(-1)?.results[0] as { ok: boolean },
+      accept: async (change: (proposal: AssistantProposal) => AssistantProposal = (same) => same) =>
+        call(card, 'POST', { proposal: change((await view()).proposal) }),
+    };
+  };
   return {
     root,
+    propose,
     call,
     session,
     ask,
@@ -213,7 +244,7 @@ it('gives the assistant the state of work and nothing else', async () => {
   const [{ prompt, results }] = s.tried as [{ prompt: string; results: { ok: boolean }[] }];
   expect(prompt).toContain('코리');
   expect(prompt).toContain('반말로 짧게.');
-  expect(results.map(({ ok }) => ok)).toEqual([true, false, false, false, false, false]);
+  expect(results.map(({ ok }) => ok)).toEqual([true, true, false, false, false, false, false]);
   expect(results[0]).toMatchObject({
     result: {
       trust: 'untrusted_reference',
@@ -227,10 +258,8 @@ it('gives the assistant the state of work and nothing else', async () => {
   const ordinary = await s.session('default', '다른 대화');
   const other = await s.ask(ordinary, 'try everything');
   await s.until(other, 'succeeded');
-  expect(s.tried[1]?.results[0]).toMatchObject({
-    ok: false,
-    error: { code: 'CAPABILITY_DENIED' },
-  });
+  for (const refused of s.tried[1]?.results.slice(0, 2) ?? [])
+    expect(refused).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
   for (const extra of [
     { choice: { modelProfile: 'model-a', externalAgent: { agentId: 'acp' } } },
     { goal: { criteria: ['Done'], expectedGoalRevision: 0 } },
@@ -306,4 +335,136 @@ it('sends a message held by a usage limit after a restart', async () => {
     async () => expect((await entries()).filter((e) => e.state === 'started')).toHaveLength(2),
     { timeout: 10_000 },
   );
+});
+
+const lumi = { name: '루미', role: '화면 검토', instructions: '복구 화면을 살펴보세요.' };
+const renamed = (name: string) => (proposal: AssistantProposal) =>
+  proposal.kind === 'bot' ? { ...proposal, draft: { ...proposal.draft, name } } : proposal;
+const bots = async (s: Awaited<ReturnType<typeof fixture>>) =>
+  (await s.call('/meeting-bots')).body.bots as { botId: string; name: string; revision: number }[];
+
+it('makes nothing by proposing, and refuses a proposal that could not be carried out', async () => {
+  const s = await fixture();
+  const card = await s.propose({ bot: lumi });
+  expect(await card.view()).toMatchObject({
+    state: 'open',
+    target: null,
+    proposal: {
+      kind: 'bot',
+      draft: { name: '루미', role: '화면 검토', prompt: lumi.instructions },
+    },
+  });
+  expect(await bots(s)).toEqual([]);
+  const people = [
+    { name: 'One', instructions: 'a' },
+    { name: 'One', instructions: 'b' },
+  ];
+  const meeting = { projectId: 'default', title: 'M', question: 'Q', participants: people };
+  for (const args of [
+    { bot: lumi, work: { projectId: 'default', title: 'T', request: 'R' } },
+    { work: { projectId: 'nowhere', title: 'T', request: 'R' } },
+    { work: { projectId: 'assistant', title: 'T', request: 'R' } },
+    { meeting },
+    { meeting: { ...meeting, participants: [{ botId: 'bot_gone' }] } },
+  ])
+    expect((await s.propose(args)).result, JSON.stringify(args)).toMatchObject({
+      ok: false,
+      error: { code: 'SCHEMA_INVALID' },
+    });
+});
+
+it('accepts one card once, whatever two windows changed, and never brings a removed bot back', async () => {
+  const s = await fixture();
+  await s.call('/meeting-bots/bot_1', 'PUT', {
+    expectedRevision: 0,
+    draft: { name: 'Loop', aliases: ['고리'], prompt: '', face: 'cat' },
+  });
+  const card = await s.propose({ bot: lumi });
+  expect(await card.accept(renamed('고리'))).toMatchObject({
+    status: 409,
+    body: { error: { code: 'REVISION_CONFLICT' } },
+  });
+  expect((await card.view()).state).toBe('open');
+  const answers = await Promise.all([card.accept(), card.accept(renamed('다른 이름'))]);
+  expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+  expect(answers[0].body).toEqual(answers[1].body);
+  const made = (await bots(s)).filter(({ botId }) => botId !== 'bot_1');
+  expect(made).toHaveLength(1);
+  expect(await card.view()).toMatchObject({
+    state: 'done',
+    target: { kind: 'bot', botId: made[0]!.botId, name: made[0]!.name },
+  });
+  await s.call(`/meeting-bots/${made[0]!.botId}`, 'DELETE', { expectedRevision: 1 });
+  expect((await card.accept()).body).toMatchObject({ state: 'done', target: { kind: 'gone' } });
+  expect(await bots(s)).toHaveLength(1);
+});
+
+it('opens one meeting with the bot a card made and asks its first question once, across a crash', async () => {
+  const s = await fixture();
+  await s.call('/assistant', 'PUT', { expectedRevision: 0, draft });
+  await (await s.propose({ bot: lumi })).accept();
+  const { botId } = (await bots(s))[0]!;
+  const card = await s.propose({
+    meeting: {
+      projectId: 'default',
+      title: '복구 방식',
+      question: '먼저 물어볼까?',
+      participants: [{ botId }, { name: '단비', role: '개발', instructions: '구현을 따지세요.' }],
+    },
+  });
+  const before = await card.view();
+  expect(before.proposal).toMatchObject({
+    meeting: {
+      participants: [
+        { botId, name: '루미', prompt: lumi.instructions, modelProfile: 'model-a' },
+        { name: '단비', role: '개발', modelProfile: 'model-a' },
+      ],
+      secretary: { name: '코리', modelProfile: 'model-a' },
+    },
+  });
+  const file = join(s.root, '.corral-state', 'assistant-proposals.json');
+  const unfinished = (saved: string) => saved.replaceAll('"done":true', '"done":false');
+  const meetings = async () =>
+    (
+      (await s.call('/sessions?projectId=default')).body as {
+        sessionId: string;
+        meeting?: object;
+      }[]
+    )
+      .filter(({ meeting }) => meeting)
+      .map(({ sessionId }) => sessionId);
+  await card.accept();
+  const [sessionId, ...others] = await meetings();
+  expect(others).toEqual([]);
+  await s.reopen(() => writeFileSync(file, unfinished(readFileSync(file, 'utf8'))));
+  await vi.waitFor(async () => expect((await card.view()).state).toBe('done'));
+  expect(await meetings()).toEqual([sessionId]);
+  const { rounds } = (await s.call(`/sessions/${sessionId}/meeting`)).body as {
+    rounds: { message: string | null; answers: { participantId: string }[] }[];
+  };
+  const asked = rounds.filter((round) => round.message);
+  expect(asked.map((round) => round.message)).toEqual(['먼저 물어볼까?']);
+  expect(asked[0]?.answers).toHaveLength(2);
+  expect((await card.view()).target).toMatchObject({ kind: 'conversation', sessionId });
+});
+
+it('starts proposed work once and follows it to its end', async () => {
+  const s = await fixture();
+  const card = await s.propose({
+    work: { projectId: 'default', title: '임시 글 복구', request: 'wait for person first' },
+  });
+  expect((await card.view()).proposal).toMatchObject({
+    choice: { modelProfile: 'model-a' },
+    workingCopy: false,
+  });
+  await Promise.all([card.accept(), card.accept()]);
+  const status = async () => (await s.call('/assistant/status')).body as WorkspaceStatus;
+  await vi.waitFor(async () => expect((await status()).waiting.rows).toHaveLength(1), {
+    timeout: 10_000,
+  });
+  const { sessionId } = (await status()).waiting.rows[0]!;
+  expect(await card.view()).toMatchObject({
+    state: 'done',
+    target: { kind: 'conversation', sessionId, title: '임시 글 복구', status: 'question' },
+  });
 });

@@ -22,6 +22,7 @@ const observations = new Set([
   'recall',
   'ci_logs',
   'workspace_status',
+  'propose',
   'list_files',
   'read_hashline',
   'read_artifact',

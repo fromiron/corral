@@ -84,6 +84,8 @@ import {
   PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
+  ProposeRequest,
+  ProposeResult,
   ProtectedContext,
   type ProviderHandoffPacket,
   ProviderPayloadRecord,
@@ -693,6 +695,7 @@ export interface CoordinatorDeps {
     authorize: () => void,
   ) => Promise<CiLogsResult>;
   workspaceStatus?: (request: WorkspaceStatusRequest) => WorkspaceStatusResult;
+  propose?: (request: ProposeRequest, asker: RunSnapshot) => ProposeResult | { problem: string };
   files?: FileTools;
   harnesses?: HarnessResolver;
   clock: Clock;
@@ -1051,6 +1054,7 @@ export class Coordinator {
   private readonly tools: ExternalTools | undefined;
   private readonly recall: CoordinatorDeps['recall'];
   private readonly workspaceStatus: CoordinatorDeps['workspaceStatus'];
+  private readonly propose: CoordinatorDeps['propose'];
   private readonly ciLogs: CoordinatorDeps['ciLogs'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
@@ -1126,6 +1130,7 @@ export class Coordinator {
     this.tools = deps.tools;
     this.recall = deps.recall;
     this.workspaceStatus = deps.workspaceStatus;
+    this.propose = deps.propose;
     this.ciLogs = deps.ciLogs;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
@@ -8826,6 +8831,7 @@ export class Coordinator {
           'recall',
           'ci_logs',
           'workspace_status',
+          'propose',
           'preview_app',
           'preview_action',
           'generate_image',
@@ -9016,6 +9022,7 @@ export class Coordinator {
         case 'recall':
         case 'ci_logs':
         case 'workspace_status':
+        case 'propose':
         case 'lsp_query':
         case 'edit':
         case 'write':
@@ -12088,6 +12095,12 @@ export class Coordinator {
         result = WorkspaceStatusResult.parse(
           this.workspaceStatus(WorkspaceStatusRequest.parse(proposal.args)),
         );
+      } else if (proposal.name === 'propose') {
+        if (!this.propose) throw new ToolRefusal('CAPABILITY_DENIED', 'proposals are unavailable');
+        authorize({ kind: 'execution', id: executionId });
+        const offered = this.propose(ProposeRequest.parse(proposal.args), run.snapshot);
+        if ('problem' in offered) throw new ToolRefusal('SCHEMA_INVALID', offered.problem);
+        result = ProposeResult.parse(offered);
       } else if (proposal.name === 'ci_logs') {
         if (!this.ciLogs || !input.sessionId)
           throw new ToolRefusal('CAPABILITY_DENIED', 'check logs unavailable');

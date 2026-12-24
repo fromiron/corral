@@ -266,6 +266,49 @@
     "trust": {
       "type": "string",
       "const": "untrusted_reference"
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "botId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "botId",
+          "name"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -273,7 +316,9 @@
     "waiting",
     "finished",
     "running",
-    "trust"
+    "trust",
+    "projects",
+    "bots"
   ],
   "additionalProperties": false,
   "$id": "urn:corral:workspace-status-result:1",

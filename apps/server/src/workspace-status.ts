@@ -99,13 +99,20 @@ export function readWorkspaceStatus(
   };
 }
 
-export function statusForModel(status: WorkspaceStatus): WorkspaceStatusResult {
+const TOOL_NAMES = 40;
+
+export function statusForModel(
+  status: WorkspaceStatus,
+  projects: readonly { projectId: string; name: string }[],
+  bots: readonly { botId: string; name: string; role?: string | undefined }[],
+): WorkspaceStatusResult {
   const safe = (text: string) => redactCredentialsAndPaths(text, []);
+  const projectName = (name: string) => safe(name) || 'Default project';
   const short = ({ rows }: WorkspaceStatus['waiting']) => ({
     rows: rows.slice(0, TOOL_ROWS).map((row) => ({
       ...row,
       title: safe(row.title),
-      projectName: safe(row.projectName) || 'Default project',
+      projectName: projectName(row.projectName),
     })),
     more: Math.max(0, rows.length - TOOL_ROWS),
   });
@@ -115,5 +122,13 @@ export function statusForModel(status: WorkspaceStatus): WorkspaceStatusResult {
     waiting: short(status.waiting),
     finished: short(status.finished),
     running: short(status.running),
+    projects: projects
+      .slice(0, TOOL_NAMES)
+      .map(({ projectId, name }) => ({ projectId, name: projectName(name) })),
+    bots: bots.slice(0, TOOL_NAMES).map(({ botId, name, role }) => ({
+      botId,
+      name: safe(name),
+      ...(role ? { role: safe(role) } : {}),
+    })),
   };
 }

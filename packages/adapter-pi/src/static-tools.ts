@@ -54,6 +54,7 @@ export function describeTool(
                   'recall',
                   'ci_logs',
                   'workspace_status',
+                  'propose',
                 ].includes(tool.name)) ||
               (annotations?.readOnlyHint === true && annotations.openWorldHint === false)
             ? 'none'

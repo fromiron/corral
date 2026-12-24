@@ -16,6 +16,7 @@ import {
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  ProposeRequest,
   piExecutionTools,
   ReadBatchArgs,
   RecallRequest,
@@ -588,18 +589,23 @@ const agentAllowlist: Gate<ToolGateView> = {
         ? allow
         : refuse('SCHEMA_INVALID', 'invalid recall request');
     }
-    if (proposal.name === 'workspace_status') {
+    if (proposal.name === 'workspace_status' || proposal.name === 'propose') {
       if (
         !view.workspaceStatus ||
         input.meeting ||
         input.agent.externalAgentId ||
-        !input.agent.allowedWorkTools.includes('workspace_status') ||
+        !input.agent.allowedWorkTools.includes(proposal.name) ||
         (view.descriptor && view.descriptor.source !== 'corral')
       )
-        return denied('the state of work is unavailable');
-      return WorkspaceStatusRequest.safeParse(args).success
+        return denied('only the assistant reads the state of work and proposes');
+      if (proposal.name === 'workspace_status')
+        return WorkspaceStatusRequest.safeParse(args).success
+          ? allow
+          : refuse('SCHEMA_INVALID', 'invalid status request');
+      const wanted = ProposeRequest.safeParse(args);
+      return wanted.success
         ? allow
-        : refuse('SCHEMA_INVALID', 'invalid status request');
+        : refuse('SCHEMA_INVALID', wanted.error.issues[0]?.message ?? 'invalid proposal');
     }
     if (proposal.name === 'ci_logs') {
       if (

@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
-import { WorkspaceStatusRequest, WorkspaceStatusResult } from './assistant.ts';
+import {
+  AcceptAssistantProposal,
+  AssistantProposalView,
+  ProposeRequest,
+  ProposeResult,
+  WorkspaceStatusRequest,
+  WorkspaceStatusResult,
+} from './assistant.ts';
 import { CodeGraphQuery, CodeResponse, CodeScan } from './code-intelligence.ts';
 import { ReadBatchArgs } from './coding.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
@@ -355,6 +362,18 @@ const SOURCES = {
     WorkspaceStatusResult,
     'urn:corral:workspace-status-result:1',
     'WorkspaceStatusResult',
+  ],
+  'propose-request.schema.json': [ProposeRequest, 'urn:corral:propose-request:1', 'ProposeRequest'],
+  'propose-result.schema.json': [ProposeResult, 'urn:corral:propose-result:1', 'ProposeResult'],
+  'accept-assistant-proposal.schema.json': [
+    AcceptAssistantProposal,
+    'urn:corral:accept-assistant-proposal:1',
+    'AcceptAssistantProposal',
+  ],
+  'assistant-proposal-view.schema.json': [
+    AssistantProposalView,
+    'urn:corral:assistant-proposal-view:1',
+    'AssistantProposalView',
   ],
   'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
   'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],

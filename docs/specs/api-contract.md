@@ -135,6 +135,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/meeting/handoffs/:commandId/cancel | — | 취소 의도를 저장하고 시작과 요청의 중지를 확인한다. 확인 실패는 uncertain으로 남겨 같은 인계에서 재확인 |
 | GET · PUT /assistant | PUT: `{expectedRevision, draft:AssistantDraft}` | [비서 프로필](features/assistant.md#비서-프로필) `{profile}`. 설정한 적이 없으면 `null`. 읽지 못하면 503, 다른 revision이면 409. PUT은 저장한 프로필을 돌려준다 |
 | GET /assistant/status | — | 모든 프로젝트의 [현황](features/assistant.md#상태-읽기) `WorkspaceStatus`. 비서의 도구 `workspace_status`와 같은 조회다 |
+| GET · POST /assistant/proposals/:runId/:callId | POST: `{proposal:AssistantProposal}` | [제안 카드](features/assistant.md#제안과-받아들이기)의 내용과 결과 `AssistantProposalView`. 이미 받아들인 카드는 처음 것의 결과를 준다 |
 | GET /meeting-bots | — | 저장한 [회의 봇과 팀](features/meeting-bots.md) `{bots, teams}`. 기본 제공은 싣지 않는다 |
 | PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}`, DELETE: `{expectedRevision}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
 | PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}`, DELETE: `{expectedRevision}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |

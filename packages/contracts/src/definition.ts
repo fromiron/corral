@@ -39,6 +39,7 @@ export const WorkTool = z.enum([
   'recall',
   'ci_logs',
   'workspace_status',
+  'propose',
   'write_file',
   'delete_file',
   'move_file',
