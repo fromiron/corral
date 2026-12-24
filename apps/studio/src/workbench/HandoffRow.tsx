@@ -193,7 +193,12 @@ export function HandoffRow({
       )}
     >
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
-        <div className="flex min-w-48 flex-1 items-start gap-2.5">
+        <div
+          className={cn(
+            'flex flex-1 items-start gap-2.5',
+            startable || stoppable || askable ? 'min-w-48' : 'min-w-0',
+          )}
+        >
           <span className="grid h-5 shrink-0 place-items-center">
             <AgentStatusIcon status={icon} />
           </span>
