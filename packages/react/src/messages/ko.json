@@ -5844,6 +5844,7 @@
     "answerNotKept": "이 답변의 본문은 보관되지 않았습니다.",
     "recipients": {
       "auto": "자동",
+      "pick": "받는 사람 고르기",
       "label": "받는 사람: {name}",
       "autoHint": "답할 사람을 회의가 고릅니다",
       "together": "함께 답하기",

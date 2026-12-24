@@ -52,3 +52,55 @@ export function meetingCallings(
     .filter(({ calling }) => calling)
     .sort(longestFirst);
 }
+
+export interface TypedMention {
+  participantId: string | null;
+  start: number;
+  end: number;
+}
+
+export const FILE_LINE_REFERENCE =
+  /(?<![\p{L}\p{N}_])@(?:"(?:[^"\\]|\\.)+"|(?:(?![,.;:!?()[\]{}*]@)[^\s"])+?):L[1-9]\d*(?:-L[1-9]\d*)?(?![\p{N}A-Za-z_])/gu;
+
+export function typedMentions(
+  text: string,
+  config: Pick<MeetingConfig, 'participants' | 'secretary'>,
+  modelNames?: ModelNames,
+): TypedMention[] {
+  const names = [
+    ...secretaryCallings(config).map((calling) => ({ calling, participantId: SECRETARY_ID })),
+    ...meetingCallings(config.participants, { ids: true, modelNames }),
+  ].sort(longestFirst);
+  const written = text
+    .normalize('NFC')
+    .replace(FILE_LINE_REFERENCE, (reference) => ' '.repeat(reference.length));
+  return [...written.matchAll(/(?<![\p{L}\p{N}_])@/gu)].map(({ index }) => {
+    const rest = written.slice(index + 1).toLowerCase();
+    const found = names.find(
+      ({ calling }) =>
+        rest.startsWith(calling) &&
+        (!rest[calling.length] || /[\s,.;:!?()[\]{}*]/u.test(rest[calling.length]!)),
+    );
+    return {
+      participantId: found?.participantId ?? null,
+      start: index,
+      end: index + 1 + (found?.calling.length ?? 0),
+    };
+  });
+}
+
+export function withoutTypedMentions(
+  text: string,
+  config: Pick<MeetingConfig, 'participants' | 'secretary'>,
+  drop: (participantId: string) => boolean,
+) {
+  const dropped = typedMentions(text, config).filter(
+    ({ participantId }) => participantId !== null && drop(participantId),
+  );
+  if (!dropped.length) return text;
+  const written = text.normalize('NFC');
+  return dropped.reduceRight((left, { start, end }) => {
+    const after = left.slice(end);
+    return left.slice(0, start) + (/^ /.test(after) ? after.slice(1) : after);
+  }, written);
+}

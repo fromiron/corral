@@ -24,7 +24,7 @@ export function SecretaryLine({
 }) {
   const body = (
     <>
-      <AgentAvatar name={name} face={face} size={22} pose={busy ? 'running' : undefined} round />
+      <AgentAvatar name={name} face={face} size={22} round />
       <span
         data-presence-label={busy}
         role={busy ? 'status' : undefined}

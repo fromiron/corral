@@ -29,7 +29,6 @@ import { preferences } from '../../workbench/preferences.ts';
 import { TurnActions } from '../../workbench/RunMessage.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useCorralRun } from '../../workbench/useCorralChat.ts';
-import { usePetPose } from '../../workbench/usePetPose.ts';
 
 const ANSWER_GLYPH: Record<string, AgentStatus> = {
   running: 'running',
@@ -89,7 +88,6 @@ export function AnswerCard({
     setNote('');
     if (await onPin(text)) window.getSelection()?.removeAllRanges();
   };
-  const pose = usePetPose(answer.status);
   const read = answer.readFiles ?? [];
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
@@ -156,7 +154,7 @@ export function AnswerCard({
         embedded ? 'p-3' : 'chat-turn',
       )}
     >
-      <AgentAvatar name={name} face={face} pose={pose} size={faceSize} round className="shrink-0" />
+      <AgentAvatar name={name} face={face} size={faceSize} round className="shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <header className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-body">
           <span

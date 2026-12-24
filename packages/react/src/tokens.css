@@ -778,6 +778,14 @@ html.transitioning *, html.transitioning *::before, html.transitioning *::after 
   58.54% { background-position: calc(var(--pet-size) * -4) calc(var(--pet-cell) * -7); }
   73.17%, 100% { background-position: calc(var(--pet-size) * -5) calc(var(--pet-cell) * -7); }
 }
+@keyframes pet-review {
+  0% { background-position: calc(var(--pet-size) * 0) calc(var(--pet-cell) * -8); }
+  16.67% { background-position: calc(var(--pet-size) * -1) calc(var(--pet-cell) * -8); }
+  33.33% { background-position: calc(var(--pet-size) * -2) calc(var(--pet-cell) * -8); }
+  50% { background-position: calc(var(--pet-size) * -3) calc(var(--pet-cell) * -8); }
+  66.67% { background-position: calc(var(--pet-size) * -4) calc(var(--pet-cell) * -8); }
+  83.33%, 100% { background-position: calc(var(--pet-size) * -5) calc(var(--pet-cell) * -8); }
+}
 @keyframes pet-loop {
   to { background-position-x: calc(var(--pet-size) * -1 * var(--pet-frames)); }
 }
@@ -787,6 +795,9 @@ html.transitioning *, html.transitioning *::before, html.transitioning *::after 
 .pet-sprite[data-pose="failed"] {
   background-position: calc(var(--pet-size) * -7) calc(var(--pet-cell) * -5);
 }
+.pet-sprite[data-pose="waiting"] {
+  background-position: calc(var(--pet-size) * -3) calc(var(--pet-cell) * -6);
+}
 @media (prefers-reduced-motion: no-preference) {
   .pet-sprite[data-pose="idle"] {
     animation: pet-idle 6600ms step-end infinite;
@@ -795,16 +806,55 @@ html.transitioning *, html.transitioning *::before, html.transitioning *::after 
     animation: pet-running 820ms step-end infinite;
   }
   .pet-sprite[data-pose="jumping"] {
-    animation: pet-jumping 840ms step-end 2;
+    animation: pet-jumping 840ms step-end 1;
   }
   .pet-sprite[data-pose="failed"] {
     animation: pet-failed 1220ms step-end 1;
+  }
+  .pet-sprite[data-pose="waving"] {
+    animation: pet-waving 700ms step-end 1;
+  }
+  .pet-sprite[data-pose="review"] {
+    animation: pet-review 1080ms step-end infinite;
+  }
+  .peeking-pet .pet-sprite:is([data-pose="running"], [data-pose="review"]) {
+    animation-delay: var(--pet-lag);
+  }
+  .peeking-pet .pet-sprite[data-pose="running"] {
+    animation-duration: 960ms;
+  }
+  [data-reading-back] .peeking-pet .pet-sprite:is([data-pose="running"], [data-pose="review"]) {
+    animation-play-state: paused;
   }
   .pet-sprite[data-loop] {
     animation: pet-loop calc(var(--pet-frames) * 140ms) steps(var(--pet-frames)) infinite;
   }
   .pet-greets:is(:hover, :focus-visible) .pet-sprite {
     animation: pet-waving 700ms step-end infinite;
+  }
+}
+/* A row of pets behind a card's upper edge: their eyes share one line, whatever they wear. */
+.peeking-pets {
+  --pet-figure: 76px;
+  clip-path: inset(-3rem -1rem 0);
+}
+.peeking-pet {
+  min-width: 0;
+  width: max(calc(var(--pet-figure) * 58 / 76), calc(var(--pet-figure) * var(--pet-width) / 192 + 6px));
+}
+.peeking-pet-figure {
+  position: absolute;
+  left: calc(50% - var(--pet-figure) / 2);
+  top: calc(100% - var(--pet-figure) * (0.144 + var(--pet-eye) / 192));
+  transform-origin: 50% calc(var(--pet-figure) * var(--pet-eye) / 192);
+  transform: translateY(calc(var(--pet-figure) * var(--pet-reach) * var(--pet-rise) * -1));
+}
+.dark .peeking-pet-figure {
+  filter: drop-shadow(0 -0.75px 0 rgb(255 255 255 / 24%)) drop-shadow(0 1px 1px rgb(0 0 0 / 45%));
+}
+@container composer-surface (max-width: 28rem) {
+  .peeking-pets[data-crowded] {
+    --pet-figure: 64px;
   }
 }
 @keyframes reveal-preset {

@@ -30,6 +30,8 @@ import {
   type MeetingServiceDeps,
   meetingAnswer,
   meetingDecisionBrief,
+  typedMentions,
+  withoutTypedMentions,
 } from '../src/index.ts';
 import { liveNotesRequest } from '../src/meeting-live-notes.ts';
 
@@ -901,6 +903,39 @@ describe('meeting address rules', () => {
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(1);
     expect(f.seen[0]!.agent.name).not.toBe('Secretary');
+  });
+});
+
+describe('names called in a text', () => {
+  const people = {
+    participants: [
+      { participantId: 'p1', name: 'Kim', prompt: '', modelProfile: 'a' },
+      { participantId: 'p2', name: 'Kim Lee', prompt: '', modelProfile: 'b', aliases: ['리'] },
+    ],
+    secretary: { modelProfile: 'a', name: '코리' },
+  };
+  const called = (text: string) =>
+    typedMentions(text, people).map(({ participantId, start, end }) => [
+      participantId,
+      text.slice(start, end),
+    ]);
+
+  it('takes the longest name, a calling and the secretary, and leaves addresses and file lines', () => {
+    expect(called('@Kim Lee, @리 @코리 @Kim')).toEqual([
+      ['p2', '@Kim Lee'],
+      ['p2', '@리'],
+      [SECRETARY_ID, '@코리'],
+      ['p1', '@Kim'],
+    ]);
+    expect(called('kim@Kim.dev @src/Kim.ts:L3')).toEqual([]);
+    expect(called('@Kimchi')).toEqual([[null, '@']]);
+  });
+
+  it('takes out every call of one participant and nothing else', () => {
+    const drop = (text: string, id: string) =>
+      withoutTypedMentions(text, people, (one) => one === id);
+    expect(drop('@Kim Lee and @Kim, then @리 again', 'p2')).toBe('and @Kim, then again');
+    expect(drop('@Kimchi  stays', 'p1')).toBe('@Kimchi  stays');
   });
 });
 

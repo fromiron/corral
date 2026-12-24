@@ -95,7 +95,7 @@
     "packages/core/src/meeting-decisions.ts": 2,
     "packages/core/src/meeting-evidence.ts": 1,
     "packages/core/src/meeting-policy.ts": 12,
-    "packages/core/src/meeting.ts": 32,
+    "packages/core/src/meeting.ts": 31,
     "packages/core/src/partial-output.ts": 6,
     "packages/core/src/profile-context.ts": 1,
     "packages/core/src/projection.ts": 42,

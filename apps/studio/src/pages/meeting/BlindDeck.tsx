@@ -84,7 +84,6 @@ export function BlindDeck({
                 <AgentIdentity
                   name={nameOf(answer.participantId)}
                   face={faceOf(answer.participantId)}
-                  pose={answer.status === 'running' ? 'running' : undefined}
                   avatarSize={24}
                   trailing={
                     answer.status === 'answered' ? (

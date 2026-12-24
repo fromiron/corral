@@ -6,35 +6,31 @@ import {
   MenuPopup,
   MenuSeparator,
   MenuTrigger,
-  Tooltip,
 } from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands, useRegisteredCommands } from '../../commandRegistry.ts';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useChatDensityRow } from '../../workbench/ChatView.tsx';
 import { OUTLINE_COMMAND } from '../../workbench/ConversationOutline.tsx';
-import { FaceStack, type Person } from '../../workbench/FaceStack.tsx';
 import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 
-const FACES = 5;
-
 export function MeetingActions({
   session,
   activeRoundId,
-  people,
+  decisions,
   onDecisions,
   onParticipants,
 }: {
   session: WorkSession;
   activeRoundId: string | null;
-  people: readonly Person[];
+  decisions: ReactNode;
   onDecisions?: (() => void) | undefined;
   onParticipants(): void;
 }) {
@@ -142,23 +138,7 @@ export function MeetingActions({
           {error}
         </p>
       ) : null}
-      <Tooltip content={tm('participants')}>
-        <Button
-          variant="ghost"
-          size="compact"
-          data-meeting-people
-          aria-label={tm('participants')}
-          className="px-1"
-          onClick={onParticipants}
-        >
-          <FaceStack people={people.slice(0, FACES)} size={22} />
-          {people.length > FACES ? (
-            <span className="text-caption text-muted-foreground tabular-nums">
-              +{people.length - FACES}
-            </span>
-          ) : null}
-        </Button>
-      </Tooltip>
+      {decisions}
       <Menu>
         <MenuTrigger
           render={

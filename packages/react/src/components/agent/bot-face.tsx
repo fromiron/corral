@@ -1,8 +1,10 @@
 import { type DrawnFace, type MeetingBotFace, type PetFace, petSheetPath } from '@corral/contracts';
+import type { PetLook } from './pet-look.ts';
 import { type PetPose, PetSprite } from './pet-sprite.tsx';
 
 interface Motion {
   sheet: string;
+  look: PetLook;
   head: { left: number; top: number; side: number };
 }
 
@@ -13,6 +15,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/horse.webp', import.meta.url).href,
       head: { left: 25.5, top: 19, side: 143 },
+      look: { eye: 93, width: 108 },
     },
   },
   rabbit: {
@@ -21,6 +24,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/rabbit.webp', import.meta.url).href,
       head: { left: 24, top: 18, side: 144 },
+      look: { eye: 104, width: 85 },
     },
   },
   cat: {
@@ -29,6 +33,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/cat.webp', import.meta.url).href,
       head: { left: 24, top: 15, side: 143 },
+      look: { eye: 87, width: 104 },
     },
   },
   bear: {
@@ -37,6 +42,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/bear.webp', import.meta.url).href,
       head: { left: 26.5, top: 22, side: 139 },
+      look: { eye: 93, width: 103 },
     },
   },
   owl: {
@@ -45,6 +51,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/owl.webp', import.meta.url).href,
       head: { left: 24.5, top: 23, side: 143 },
+      look: { eye: 98, width: 108 },
     },
   },
   penguin: {
@@ -53,6 +60,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/penguin.webp', import.meta.url).href,
       head: { left: 27, top: 20, side: 139 },
+      look: { eye: 92, width: 101 },
     },
   },
   fox: {
@@ -61,6 +69,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/fox.webp', import.meta.url).href,
       head: { left: 28, top: 19, side: 138 },
+      look: { eye: 87, width: 103 },
     },
   },
   turtle: {
@@ -69,6 +78,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/turtle.webp', import.meta.url).href,
       head: { left: 27.5, top: 23, side: 138 },
+      look: { eye: 99, width: 91 },
     },
   },
   dog: {
@@ -77,6 +87,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/dog.webp', import.meta.url).href,
       head: { left: 22, top: 17, side: 148 },
+      look: { eye: 90, width: 118 },
     },
   },
   frog: {
@@ -85,6 +96,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/frog.webp', import.meta.url).href,
       head: { left: 19.5, top: 9, side: 153 },
+      look: { eye: 57, width: 119 },
     },
   },
   koala: {
@@ -93,6 +105,7 @@ const FACES: Record<DrawnFace, { background: string; head: string; motion: Motio
     motion: {
       sheet: new URL('./sheets/koala.webp', import.meta.url).href,
       head: { left: 18.5, top: 10, side: 153 },
+      look: { eye: 85, width: 146 },
     },
   },
 };
@@ -166,15 +179,19 @@ function MovingHead({
   );
 }
 
+export const sheetOf = (face: MeetingBotFace): { src: string; look: PetLook | null } =>
+  isPetFace(face)
+    ? { src: petSheetPath(face), look: null }
+    : { src: FACES[face].motion.sheet, look: FACES[face].motion.look };
+
 export function BotFigure({ face, size, pose = 'idle' }: BotFaceProps) {
-  const sheet = isPetFace(face) ? petSheetPath(face) : FACES[face].motion.sheet;
   return (
     <span
       aria-hidden
       className="pet-greets grid shrink-0 place-items-center"
       style={{ width: size, height: size }}
     >
-      <PetSprite src={sheet} size={size} pose={pose} />
+      <PetSprite src={sheetOf(face).src} size={size} pose={pose} />
     </span>
   );
 }

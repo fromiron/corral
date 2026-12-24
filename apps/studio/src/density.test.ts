@@ -230,7 +230,7 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // view switch compact, and the pair matches the zoom controls it shares the stage with.
   { file: 'packages/react/src/components/RunCanvas.tsx', near: /onDisplayChange\(option\)/ },
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
-  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /data-meeting-people/ },
+  { file: 'apps/studio/src/pages/meeting/board/DecisionStrip.tsx', near: /data-decision-strip/ },
   { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /'sessionActions'/ },
   // The Brief reader's way back to its conversation is a top bar action, compact as the kit
   // path bar keeps its actions.

@@ -286,9 +286,10 @@ function MeetingRoom({
     setCalled(false);
     if (stageWide) remember('closed');
     nextFrame(() =>
-      (inStage('[data-decision-strip]') ?? inStage('[data-testid="chat-timeline"]'))?.focus({
-        preventScroll: true,
-      }),
+      (
+        document.querySelector<HTMLElement>('[data-decision-strip]') ??
+        inStage('[data-testid="chat-timeline"]')
+      )?.focus({ preventScroll: true }),
     );
   };
 
@@ -714,9 +715,16 @@ function MeetingRoom({
       <MeetingActions
         session={session}
         activeRoundId={active?.roundId ?? null}
-        people={[...view.config.participants.map((item) => item.participantId), SECRETARY_ID].map(
-          (id) => ({ id, name: nameOf(id), face: faceOf(id) }),
-        )}
+        decisions={
+          shown ? null : (
+            <DecisionStrip
+              lanes={lanes}
+              handed={handoffs.receipts.length}
+              noting={noting(view)}
+              onOpen={() => openPanel()}
+            />
+          )
+        }
         onDecisions={shown ? undefined : () => openPanel()}
         onParticipants={() => setPeople(true)}
       />
@@ -772,39 +780,27 @@ function MeetingRoom({
               onRetryHandoffs: handoffs.failed ? refreshHandoffs : undefined,
             }}
             composer={
-              <>
-                {shown ? null : (
-                  <DecisionStrip
-                    lanes={lanes}
-                    handed={handoffs.receipts.length}
-                    noting={noting(view)}
-                    name={nameOf(SECRETARY_ID)}
-                    face={faceOf(SECRETARY_ID)}
-                    onOpen={() => openPanel()}
-                  />
-                )}
-                <Composer
-                  meeting={{
-                    projectId: session.projectId,
-                    reference,
-                    onReferenceUsed: () => setReference(null),
-                    view,
-                    mode,
-                    error: error || (shown ? '' : command.error),
-                    onReadStage: readStage,
-                    onStop: active
-                      ? () => act(() => meetings.stop(sessionId, active.roundId))
-                      : undefined,
-                    onSent: () => setSent((count) => count + 1),
-                    requestMinutes: askSecretary,
-                    minutesDisabled,
-                    send: (request) => act(() => meetings.send(sessionId, request)),
-                    sendQueued: () => act(() => meetings.sendQueued(sessionId)),
-                    dropQueued: () => act(() => meetings.dropQueued(sessionId)),
-                    editQueued: (message) => act(() => meetings.editQueued(sessionId, message)),
-                  }}
-                />
-              </>
+              <Composer
+                meeting={{
+                  projectId: session.projectId,
+                  reference,
+                  onReferenceUsed: () => setReference(null),
+                  view,
+                  mode,
+                  error: error || (shown ? '' : command.error),
+                  onReadStage: readStage,
+                  onStop: active
+                    ? () => act(() => meetings.stop(sessionId, active.roundId))
+                    : undefined,
+                  onSent: () => setSent((count) => count + 1),
+                  requestMinutes: askSecretary,
+                  minutesDisabled,
+                  send: (request) => act(() => meetings.send(sessionId, request)),
+                  sendQueued: () => act(() => meetings.sendQueued(sessionId)),
+                  dropQueued: () => act(() => meetings.dropQueued(sessionId)),
+                  editQueued: (message) => act(() => meetings.editQueued(sessionId, message)),
+                }}
+              />
             }
           >
             {view.rounds.length === 0 ? (

@@ -9,11 +9,20 @@ import {
 } from '@corral/react/components';
 import { ChevronDown } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
-import { FaceStack, type Person } from '../../FaceStack.tsx';
+import type { Person } from '../../FaceStack.tsx';
 import { menuOpenChange } from './focus.ts';
 
 export type Recipients = 'auto' | readonly string[];
 export type AnswerMethod = 'chat' | 'together' | 'apart';
+
+export function toggleRecipient(ids: readonly string[], id: string, alone: string): Recipients {
+  const next = ids.includes(id)
+    ? ids.filter((item) => item !== id)
+    : id === alone
+      ? [id]
+      : [...ids.filter((item) => item !== alone), id];
+  return next.length ? next : 'auto';
+}
 
 export function RecipientMenu({
   value,
@@ -43,14 +52,6 @@ export function RecipientMenu({
     method === 'chat'
       ? chosen.map((person) => person.name).join(', ') || t('auto')
       : t(method === 'together' ? 'together' : 'apart');
-  const toggled = (id: string): Recipients => {
-    const next = ids.includes(id)
-      ? ids.filter((item) => item !== id)
-      : id === alone
-        ? [id]
-        : [...ids.filter((item) => item !== alone), id];
-    return next.length ? next : 'auto';
-  };
   const pick = (next: Recipients) => {
     onMethod?.('chat');
     onChange(next);
@@ -69,7 +70,6 @@ export function RecipientMenu({
           />
         }
       >
-        <FaceStack people={chosen} size={18} />
         <span className="truncate">{said}</span>
         <ChevronDown aria-hidden="true" />
       </MenuTrigger>
@@ -93,7 +93,7 @@ export function RecipientMenu({
             data-recipient={person.id}
             label={person.name}
             checked={method === 'chat' && ids.includes(person.id)}
-            onCheckedChange={() => pick(toggled(person.id))}
+            onCheckedChange={() => pick(toggleRecipient(ids, person.id, alone))}
           >
             <span className="flex min-w-0 items-center gap-2.5">
               <AgentAvatar name={person.name} face={person.face} size={22} round />

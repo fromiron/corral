@@ -1366,7 +1366,7 @@ it('the decisions stand beside the conversation, widen over it, and stay as they
   expect(stage()?.dataset.meetingStage).toBe('beside');
   expect(panel()?.hidden).toBe(false);
   expect(chat()?.hasAttribute('inert')).toBe(false);
-  // The panel is there: no line repeats it above the box.
+  // The panel is there: the top bar does not repeat it.
   expect(strip()).toBeNull();
   await act(async () => f.button('widen')?.click());
   expect(stage()?.dataset.meetingStage).toBe('wide');
@@ -1386,7 +1386,7 @@ it('the decisions stand beside the conversation, widen over it, and stay as they
   expect(stage()?.dataset.meetingStage).toBe('beside');
 });
 
-it('on a narrow screen the decisions come over the conversation from one line above the box, and Esc gives the place back', async () => {
+it('on a narrow screen the decisions come over the conversation from the top bar, and Esc gives the place back', async () => {
   const f = await mount(releaseDay());
   await f.type('Unsent while reading');
   expect(stage()?.dataset.meetingStage).toBe('chat');
@@ -1407,7 +1407,7 @@ it('on a narrow screen the decisions come over the conversation from one line ab
   expect(f.box.value).toBe('Unsent while reading');
 });
 
-it('a meeting with nothing noted or decided shows no line above the box', async () => {
+it('a meeting with nothing noted or decided offers no decisions in the top bar', async () => {
   await mount(view());
   expect(strip()).toBeNull();
 });
@@ -1627,9 +1627,11 @@ it('the recipient menu writes nothing into the box, and the people in the meetin
   expect(f.box.value).toBe('Ask now');
   expect(f.meetings.send).not.toHaveBeenCalled();
   expect(document.body.querySelector('ul[aria-label="participants"]')).toBeNull();
-  await act(async () =>
-    document.body.querySelector<HTMLElement>('button[data-meeting-people]')?.click(),
+  const people = must(
+    registeredCommands().find((command) => command.id === 'session:participants'),
+    'the participants command',
   );
+  await act(async () => people.run());
   await vi.waitFor(() =>
     expect(
       [...document.body.querySelectorAll('ul[aria-label="participants"] [data-participant]')].map(
@@ -2326,13 +2328,14 @@ it('reads only the finished stage while waiting and stays open when the result a
   expect(bar.textContent).toContain('stageProgress');
   expect(bar.textContent).toContain('readAnalysis');
   await act(async () => bar.querySelector<HTMLButtonElement>('[data-activity-toggle]')?.click());
-  expect(bar.textContent).toContain('0:07');
   expect(bar.textContent).not.toContain('readAnalysis');
-  expect(bar.textContent).toContain('reviewLabel');
-  expect(bar.querySelector('[data-activity-role="review/p2"]')?.textContent).toContain(
+  const details = must(document.querySelector('section[aria-label="details"]'), 'activity details');
+  expect(details.textContent).toContain('0:07');
+  expect(details.textContent).toContain('reviewLabel');
+  expect(details.querySelector('[data-activity-role="review/p2"]')?.textContent).toContain(
     'simulationVariantB',
   );
-  const openers = bar.querySelectorAll<HTMLButtonElement>('[data-activity-role] button');
+  const openers = details.querySelectorAll<HTMLButtonElement>('[data-activity-role] button');
   expect(openers).toHaveLength(1);
   await act(async () => openers[0]!.click());
   const dialog = must(document.querySelector('[role=dialog]'), 'intermediate reader');

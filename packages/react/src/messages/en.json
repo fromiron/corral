@@ -5844,6 +5844,7 @@
     "answerNotKept": "This answer’s text was not kept.",
     "recipients": {
       "auto": "Auto",
+      "pick": "Choose recipients",
       "label": "To: {name}",
       "autoHint": "The meeting picks who answers",
       "together": "Answer together",

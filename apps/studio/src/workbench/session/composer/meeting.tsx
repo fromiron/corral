@@ -9,7 +9,7 @@ import {
   type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
-import type { MeetingResult } from '@corral/core';
+import { type MeetingResult, typedMentions, withoutTypedMentions } from '@corral/core';
 import {
   Button,
   Dialog,
@@ -49,10 +49,16 @@ import {
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
+import { ComposerQueue } from '../ComposerQueue.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
-import { type AnswerMethod, RecipientMenu, type Recipients } from './RecipientMenu.tsx';
-
+import { MeetingPets, usePetRoom } from './MeetingPets.tsx';
+import {
+  type AnswerMethod,
+  RecipientMenu,
+  type Recipients,
+  toggleRecipient,
+} from './RecipientMenu.tsx';
 import { useFileReference } from './useComposerDraft.ts';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
@@ -336,6 +342,30 @@ export function MeetingSend({
   const editingQueued = queued && editing === queued.commandId;
   const names = queued?.mentions.map((id) => people.nameOf(id)).join(', ');
   const toInput = () => backToInput(input);
+  const typed = new Set(
+    typedMentions(text, view.config).flatMap(({ participantId }) => participantId ?? []),
+  );
+  const here = new Set(recipientsOf(view.config, people, model).map(({ id }) => id));
+  const called = [...new Set([...(recipients === 'auto' ? [] : recipients), ...typed])].filter(
+    (id) => here.has(id),
+  );
+  const addressed: Recipients = called.length ? called : 'auto';
+  const address = (next: Recipients) => {
+    const kept = next === 'auto' ? [] : next;
+    setText(withoutTypedMentions(text, view.config, (id) => !kept.includes(id)));
+    const picked = kept.filter((id) => !typed.has(id));
+    setRecipients(picked.length ? picked : 'auto');
+  };
+  const [docked, measured] = usePetRoom(view.config.participants.length + 1);
+  const activity = (
+    <MeetingActivity
+      view={view}
+      onReadStage={onReadStage}
+      name={people.nameOf}
+      stopping={stopping}
+      docked={docked}
+    />
+  );
   const meeting: SendTarget = {
     badge: null,
     meaning: t('send'),
@@ -347,156 +377,176 @@ export function MeetingSend({
   };
   return (
     <ComposerSurface.Shell>
-      <MeetingActivity
+      <MeetingPets
+        ref={measured}
         view={view}
-        onReadStage={onReadStage}
-        name={people.nameOf}
-        stopping={stopping}
-        queue={
-          queued && !editingQueued
-            ? {
-                message: queued,
-                recipients: names ? t('to', { names }) : '',
-                onSend: active ? undefined : () => void sendQueued(),
-                onEdit: () => setEditing(queued.commandId),
-                onRemove: () => void dropQueued(),
-              }
-            : undefined
-        }
+        chosen={method === 'chat' && addressed !== 'auto' ? addressed : []}
+        greet={untouched}
+        disabled={sending}
+        activity={docked ? activity : null}
+        onPress={(id) => {
+          setMethod('chat');
+          address(
+            toggleRecipient(
+              method === 'chat' && addressed !== 'auto' ? addressed : [],
+              id,
+              SECRETARY_ID,
+            ),
+          );
+        }}
       />
-      <ComposerCard
-        label={t('message')}
-        placeholder={t('placeholder')}
-        maxLength={20000}
-        inputRef={input}
-        text={text}
-        onText={setText}
-        sendKey={sendKey}
-        sendLabel={t('send')}
-        target={meeting}
-        menus={null}
-        above={
-          editingQueued && queued ? (
-            <QueuedMessageEditor
-              key={queued.commandId}
-              queued={queued}
-              config={view.config}
-              projectId={projectId}
-              edit={editQueued}
-              onDone={() => setEditing(null)}
-            />
-          ) : null
-        }
-        stop={sendStop}
-        notices={
-          <>
-            {collaboration ? (
-              <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">
-                <span className="min-w-0 flex-1 basis-48 text-muted-foreground">
-                  {tb('collaborationEstimate', { count: view.config.participants.length * 2 + 1 })}
-                </span>
-                <Button
-                  variant="ghost"
-                  active={verify}
-                  aria-pressed={verify}
-                  disabled={sending}
-                  onClick={() => setVerify(!verify)}
-                >
-                  {tb('verifyAnswer')}
-                </Button>
-              </div>
-            ) : null}
-            {summaryFailed ? (
-              <ComposerSurface.Notice
-                role="alert"
-                status="error"
-                contrast="high"
-                title={t('summaryFailed')}
-              >
-                <Button variant="tertiary" disabled={cannotRequestMinutes} onClick={requestMinutes}>
-                  {t('retrySummary')}
-                </Button>
-              </ComposerSurface.Notice>
-            ) : null}
-            {attachments.length ? (
-              <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
-            ) : null}
-            <ImageAttachmentPicker
-              inputRef={imageFiles}
-              sessionId={view.sessionId}
-              value={images}
-              onChange={setImages}
-              onBusyChange={setImagesBusy}
-              disabled={sending}
-            />
-            <TextAttachmentPicker
-              inputRef={textFiles}
-              value={attachments}
-              onChange={setAttachments}
-              onLoading={setFilesLoading}
-              disabled={sending}
-              enabled
-              hideList
-            />
-          </>
-        }
-        attach={
-          <>
-            <Menu onOpenChange={menuOpenChange(toInput)}>
-              <Tooltip content={t('attachmentActions')}>
-                <MenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-compact"
-                      aria-label={t('attachmentActions')}
-                    />
-                  }
-                >
-                  <Plus />
-                </MenuTrigger>
-              </Tooltip>
-              <MenuPopup align="start">
-                {serverMode ? (
-                  <MenuItem
-                    icon={ImageIcon}
-                    disabled={held || images.length >= IMAGE_MAX_COUNT}
-                    onClick={() => imageFiles.current?.click()}
+      <div className="relative z-10">
+        <ComposerCard
+          label={t('message')}
+          placeholder={t('placeholder')}
+          maxLength={20000}
+          inputRef={input}
+          text={text}
+          onText={setText}
+          sendKey={sendKey}
+          sendLabel={t('send')}
+          target={meeting}
+          menus={null}
+          above={
+            editingQueued && queued ? (
+              <QueuedMessageEditor
+                key={queued.commandId}
+                queued={queued}
+                config={view.config}
+                projectId={projectId}
+                edit={editQueued}
+                onDone={() => setEditing(null)}
+              />
+            ) : queued ? (
+              <ComposerQueue
+                queue={{
+                  message: queued,
+                  recipients: names ? t('to', { names }) : '',
+                  onSend: active ? undefined : () => void sendQueued(),
+                  onEdit: () => setEditing(queued.commandId),
+                  onRemove: () => void dropQueued(),
+                }}
+              />
+            ) : null
+          }
+          settings={docked ? null : activity}
+          stop={sendStop}
+          notices={
+            <>
+              {collaboration ? (
+                <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">
+                  <span className="min-w-0 flex-1 basis-48 text-muted-foreground">
+                    {tb('collaborationEstimate', {
+                      count: view.config.participants.length * 2 + 1,
+                    })}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    active={verify}
+                    aria-pressed={verify}
+                    disabled={sending}
+                    onClick={() => setVerify(!verify)}
                   >
-                    {tc('attachImages')}
+                    {tb('verifyAnswer')}
+                  </Button>
+                </div>
+              ) : null}
+              {summaryFailed ? (
+                <ComposerSurface.Notice
+                  role="alert"
+                  status="error"
+                  contrast="high"
+                  title={t('summaryFailed')}
+                >
+                  <Button
+                    variant="tertiary"
+                    disabled={cannotRequestMinutes}
+                    onClick={requestMinutes}
+                  >
+                    {t('retrySummary')}
+                  </Button>
+                </ComposerSurface.Notice>
+              ) : null}
+              {attachments.length ? (
+                <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
+              ) : null}
+              <ImageAttachmentPicker
+                inputRef={imageFiles}
+                sessionId={view.sessionId}
+                value={images}
+                onChange={setImages}
+                onBusyChange={setImagesBusy}
+                disabled={sending}
+              />
+              <TextAttachmentPicker
+                inputRef={textFiles}
+                value={attachments}
+                onChange={setAttachments}
+                onLoading={setFilesLoading}
+                disabled={sending}
+                enabled
+                hideList
+              />
+            </>
+          }
+          attach={
+            <>
+              <Menu onOpenChange={menuOpenChange(toInput)}>
+                <Tooltip content={t('attachmentActions')}>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        aria-label={t('attachmentActions')}
+                      />
+                    }
+                  >
+                    <Plus />
+                  </MenuTrigger>
+                </Tooltip>
+                <MenuPopup align="start">
+                  {serverMode ? (
+                    <MenuItem
+                      icon={ImageIcon}
+                      disabled={held || images.length >= IMAGE_MAX_COUNT}
+                      onClick={() => imageFiles.current?.click()}
+                    >
+                      {tc('attachImages')}
+                    </MenuItem>
+                  ) : null}
+                  <MenuItem
+                    icon={FileText}
+                    disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                    onClick={() => textFiles.current?.click()}
+                  >
+                    {tc('attachText')}
                   </MenuItem>
-                ) : null}
-                <MenuItem
-                  icon={FileText}
-                  disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
-                  onClick={() => textFiles.current?.click()}
-                >
-                  {tc('attachText')}
-                </MenuItem>
-                <MenuItem
-                  icon={History}
-                  disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
-                  onClick={() => showEvidence(true)}
-                >
-                  {t('evidenceResults')}
-                </MenuItem>
-                <MenuItem icon={Pin} disabled={held} onClick={() => setPinsOpen(true)}>
-                  {t('earlierPins')}
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-            <RecipientMenu
-              {...recipientsFor(view.config, recipients, setRecipients)}
-              people={recipientsOf(view.config, people, model)}
-              alone={SECRETARY_ID}
-              disabled={sending}
-              method={method}
-              onMethod={isAlone(view.config) ? undefined : setMethod}
-              toInput={toInput}
-            />
-          </>
-        }
-      />
+                  <MenuItem
+                    icon={History}
+                    disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                    onClick={() => showEvidence(true)}
+                  >
+                    {t('evidenceResults')}
+                  </MenuItem>
+                  <MenuItem icon={Pin} disabled={held} onClick={() => setPinsOpen(true)}>
+                    {t('earlierPins')}
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+              <RecipientMenu
+                {...recipientsFor(view.config, addressed, address)}
+                people={recipientsOf(view.config, people, model)}
+                alone={SECRETARY_ID}
+                disabled={sending}
+                method={method}
+                onMethod={isAlone(view.config) ? undefined : setMethod}
+                toInput={toInput}
+              />
+            </>
+          }
+        />
+      </div>
       {error ? (
         <p role="alert" className="px-4 pt-1 text-caption text-danger wrap-anywhere">
           {error}

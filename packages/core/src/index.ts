@@ -79,6 +79,7 @@ export {
   type ReserveNote,
   simulatedNote,
 } from './meeting-budget.ts';
+export { typedMentions, withoutTypedMentions } from './meeting-callings.ts';
 export * from './meeting-criteria.ts';
 export {
   activeMeetingDecision,

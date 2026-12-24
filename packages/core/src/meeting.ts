@@ -41,7 +41,7 @@ import {
   messageRoundId,
   type ReserveNote,
 } from './meeting-budget.ts';
-import { type ModelNames, meetingCallings, secretaryCallings } from './meeting-callings.ts';
+import { FILE_LINE_REFERENCE, type ModelNames, typedMentions } from './meeting-callings.ts';
 import {
   checkedSynthesis,
   collaborationPrompt,
@@ -165,40 +165,6 @@ function cancellable() {
   };
 }
 
-const fileLineReference =
-  /(?<![\p{L}\p{N}_])@(?:"(?:[^"\\]|\\.)+"|(?:(?![,.;:!?()[\]{}*]@)[^\s"])+?):L[1-9]\d*(?:-L[1-9]\d*)?(?![\p{N}A-Za-z_])/gu;
-
-/** Mentions written as `@name`: a display name, alias, participant ID, model calling or the secretary. */
-function mentionsIn(
-  text: string,
-  config: MeetingConfig,
-  strict = true,
-  modelNames?: ModelNames,
-): string[] | null {
-  const found = new Set<string>();
-  const names = [
-    ...secretaryCallings(config).map((name) => ({ name, participantId: SECRETARY_ID })),
-    ...meetingCallings(config.participants, { ids: true, modelNames }).map(
-      ({ participantId, calling }) => ({ name: calling, participantId }),
-    ),
-  ].sort((a, b) => b.name.length - a.name.length);
-  const written = text.normalize('NFC').replace(fileLineReference, ' ');
-  for (const match of written.matchAll(/(?<![\p{L}\p{N}_])@/gu)) {
-    const rest = written.slice(match.index + 1).toLowerCase();
-    const participant = names.find(
-      ({ name }) =>
-        rest.startsWith(name) &&
-        (!rest[name.length] || /[\s,.;:!?()[\]{}*]/u.test(rest[name.length]!)),
-    );
-    if (!participant) {
-      if (strict) return null;
-      continue;
-    }
-    found.add(participant.participantId);
-  }
-  return [...found];
-}
-
 function messageMentions(
   text: string,
   selected: string[],
@@ -206,9 +172,9 @@ function messageMentions(
   modelNames?: ModelNames,
   quotedText = false,
 ): string[] | null {
-  const typed = quotedText ? [] : mentionsIn(text, config, true, modelNames);
-  if (!typed) return null;
-  const all = new Set([...selected, ...typed]);
+  const typed = quotedText ? [] : typedMentions(text, config, modelNames);
+  if (typed.some(({ participantId }) => participantId === null)) return null;
+  const all = new Set([...selected, ...typed.flatMap(({ participantId }) => participantId ?? [])]);
   const known = [...config.participants.map((p) => p.participantId), SECRETARY_ID];
   if ([...all].some((id) => !known.includes(id)) || (all.has(SECRETARY_ID) && all.size > 1))
     return null;
@@ -1061,7 +1027,7 @@ export class MeetingService {
     const message = !spec.blind && spec.kind === 'all' ? spec.message : null;
     const address = message
       ? readMeetingAddress(
-          message.replace(fileLineReference, ' '),
+          message.replace(FILE_LINE_REFERENCE, ' '),
           meeting.config.participants,
           this.deps.modelNames,
         )
@@ -1497,9 +1463,12 @@ export class MeetingService {
     const answer = await this.answerView(sessionId, source, speaker.answer);
     if (answer.status !== 'answered' || !answer.text) return { ok: true, outcome: 'updated' };
     const text = answer.text.replace(/```[\s\S]*?```|`[^`]*`|^\s*>.*$/gmu, '');
-    const participantIds = (
-      mentionsIn(text, meeting.config, false, this.deps.modelNames) ?? []
-    ).filter((id) => id !== speaker.answer.participantId && id !== SECRETARY_ID);
+    const called = typedMentions(text, meeting.config, this.deps.modelNames).flatMap(
+      ({ participantId }) => participantId ?? [],
+    );
+    const participantIds = [...new Set(called)].filter(
+      (id) => id !== speaker.answer.participantId && id !== SECRETARY_ID,
+    );
     if (!participantIds.length) return { ok: true, outcome: 'updated' };
     if (!carried && chainLength(meeting) >= CHAIN_LIMIT)
       return meeting.rounds.slice(chainStart(meeting)).some((round) => round.chainLimit)

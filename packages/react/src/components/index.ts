@@ -151,6 +151,7 @@ export {
   type ModelPickerReasoning,
   type ModelPickerSearch,
 } from './agent/model-picker.tsx';
+export { type PeekingPet, PeekingPets, type PetActivity } from './agent/peeking-pets.tsx';
 export { type PetPose, PetSprite } from './agent/pet-sprite.tsx';
 export {
   type PlanStep,

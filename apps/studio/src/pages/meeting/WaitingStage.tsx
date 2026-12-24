@@ -42,7 +42,6 @@ export function WaitingStage({
             <AgentIdentity
               name={nameOf(answer.participantId)}
               face={faceOf(answer.participantId)}
-              pose={working ? 'running' : undefined}
               avatarSize={faceSize}
               trailing={
                 <>

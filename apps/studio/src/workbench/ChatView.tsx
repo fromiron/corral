@@ -813,6 +813,7 @@ export function ChatView({
       ref={view}
       data-chat-view
       data-empty-centered={centered || undefined}
+      data-reading-back={!atEnd || undefined}
       {...fileDrop.handlers}
       className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col transition-none ${centered ? 'overflow-y-auto' : 'overflow-clip'}`}
     >
@@ -1069,7 +1070,7 @@ export function ChatView({
             )}
           </div>
         ) : null}
-        <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">
+        <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1 has-data-perch:pointer-events-none has-data-perch:relative has-data-perch:z-10 has-data-perch:-mt-8 has-data-perch:pt-9 has-data-perch:*:pointer-events-auto">
           <div className="mx-auto w-full max-w-(--chat-composer-width)">
             <CenteredEmptyContext.Provider value={centered}>
               <FileDropContext.Provider value={fileDrop.drop}>{composer}</FileDropContext.Provider>
