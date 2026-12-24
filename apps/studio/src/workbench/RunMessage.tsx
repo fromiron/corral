@@ -951,7 +951,11 @@ export function RunMessage({
               ) : null}
             </ReplyText>
           )),
-          midway,
+          midway ? (
+            <div key="midway" className="flex flex-col [&>.chat-turn]:mb-0!">
+              {midway}
+            </div>
+          ) : null,
           shownText ? (
             <ReplyText
               key="reply"
