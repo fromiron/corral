@@ -210,9 +210,9 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   // Review the change as Git sees it, then stage, commit and push.
   await openChangesView(page, 'Git');
   await page.locator('[data-git-side="unstaged"][data-path="app.js"]').click();
-  // Review keeps its own first changed file open behind the Git view (workbench.md), so the
-  // diff the click opened is the Git view's.
-  const diff = page.getByRole('tabpanel', { name: 'Git', exact: true }).getByTestId('file-diff');
+  // The changes keep their first file open behind the Git view, so the diff the click opened is
+  // the Git view's.
+  const diff = page.locator('[data-view="git"]').getByTestId('file-diff');
   await expect(diff).toBeVisible();
   // The diff's code lines, in the renderer's shadow root, take the monospace family of the
   // token with its ligatures off.

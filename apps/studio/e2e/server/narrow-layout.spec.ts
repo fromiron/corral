@@ -9,6 +9,7 @@ import {
   maximizePanel,
   newConversation,
   openDock,
+  openReviewFile,
   panelToggle,
   showTree,
 } from '../workbench.ts';
@@ -106,6 +107,9 @@ test.describe('visual review guide', () => {
       }),
     );
     await page.goto(`${corral.server.url}/sessions/${sessionId}?panel=changes`);
+    const guideRow = page.locator('[data-evidence="guide"] button[aria-expanded]').first();
+    await expect(guideRow).toContainText('Not generated');
+    await guideRow.press('Enter');
     const generate = page.getByRole('button', { name: 'Generate review guide', exact: true });
     await expect(generate).toBeVisible();
     expect(corral.fake?.seen.hostRequests).toHaveLength(0);
@@ -192,6 +196,8 @@ test.describe('visual review guide', () => {
       .getByRole('button', { name: '패널 여닫기', exact: true });
     await panel.click();
     const guide = page.getByRole('region', { name: 'AI 리뷰 가이드' });
+    const guideRow = page.locator('[data-evidence="guide"] button[aria-expanded]').first();
+    await guideRow.click();
     const mark = guide.getByRole('button', { name: '지금까지 모두 읽음' });
     await expect(mark).toBeEnabled();
     await mark.press('Enter');
@@ -200,6 +206,7 @@ test.describe('visual review guide', () => {
     writeFileSync(join(copy, 'other.txt'), 'follow-up\n');
     await page.reload();
     await panel.click();
+    await guideRow.click();
     const recent = guide.getByRole('button', { name: '읽음 기록 이후 (1)' });
     await expect(recent).toBeVisible();
     await recent.press('Enter');
@@ -234,6 +241,7 @@ test.describe('visual review guide', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.reload();
     await panel.click();
+    await guideRow.click();
     await expect(recent).toHaveAttribute('aria-pressed', 'false');
     await recent.press('Enter');
     await expect(guide.getByText('후속 변경에서 안내 문구를 수정했습니다.')).toBeVisible();
@@ -301,27 +309,17 @@ test('review file choices and expanded original preview remain reachable at narr
   await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
   // Following a direct Review link opens its drawer, even without room beside chat.
   await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'true');
-  const files = page.getByRole('navigation', { name: 'Review changes', exact: true });
-  const readme = files.getByRole('button', { name: /^README.md(?!.* files$)/ });
-  // Below the three-column width the list folds into the shown file's name, and the review opens
-  // on the first changed file (workbench.md), so it starts folded.
-  const fold = files.getByRole('button', { name: / \d+ files$/ });
-  const showFiles = async () => {
-    if ((await fold.isVisible()) && (await fold.getAttribute('aria-expanded')) === 'false')
-      await fold.click();
-  };
-  await expect(page.getByRole('region', { name: 'README.md', exact: true })).toBeVisible();
-  await showFiles();
-  await reachable(readme);
-  await readme.click();
-  await showFiles();
-  const other = files.getByRole('button', { name: /^other.txt(?!.* files$)/ });
-  await reachable(other);
-  await other.click();
-  await showFiles();
-  await readme.click();
+  const readme = await openReviewFile(page, /^README\.md$/);
+  await expect(readme.getByTestId('file-diff')).toBeVisible();
+  const other = await openReviewFile(page, /^other\.txt$/);
+  await expect(other.getByTestId('file-diff')).toBeVisible();
+  // Both stay open under their own rows; the one chosen last is the one a part is applied from.
+  await expect(readme.getByTestId('file-diff')).toBeVisible();
+  await readme.locator('[data-review-file]').click();
+  await readme.locator('[data-review-file]').click();
+  await page.getByRole('button', { name: 'More ways to apply', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Apply or revert a part', exact: true }).click();
   const parts = page.getByRole('region', { name: 'Apply or revert a part', exact: true });
-  await parts.getByRole('button', { name: 'Apply or revert a part', exact: true }).click();
   await parts
     .getByRole('checkbox', { name: /^Lines? \d/ })
     .first()
@@ -330,31 +328,17 @@ test('review file choices and expanded original preview remain reachable at narr
   const apply = parts.getByRole('button', { name: 'Approve and apply to the folder', exact: true });
   for (const width of [967, 1179, 636, 1600]) {
     await page.setViewportSize({ width, height: 757 });
-    // At 967 the sidebar folds away and leaves room, so the drawer becomes the panel beside the
-    // conversation. At 1179 the sidebar is back and takes that room: the panel withdraws, and its
-    // toggle shows it again as a drawer, which stays one at 636 and is beside again at 1600.
-    if (width === 1179) {
+    // The panel stands beside the conversation from 967 up. At 636 it has no room and withdraws;
+    // its toggle shows it again as a drawer, which is beside again at 1600.
+    if (width === 636) {
       await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'false');
       await panelToggle(page).click();
     }
+    await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'true');
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await reachable(apply);
-      const comments = page.getByTestId('review-comments');
-      const applyBox = await apply.boundingBox();
-      const commentBox = await comments.boundingBox();
-      // The partial apply sits with the decision, never over the comments.
-      expect(
-        applyBox &&
-          commentBox &&
-          (applyBox.y >= commentBox.y + commentBox.height ||
-            applyBox.y + applyBox.height <= commentBox.y ||
-            applyBox.x >= commentBox.x + commentBox.width ||
-            applyBox.x + applyBox.width <= commentBox.x),
-      ).toBe(true);
-      await reachable(comments);
-      await showFiles();
-      await reachable(readme);
+      await reachable(readme.locator('[data-review-file]'));
       await page.screenshot({ path: testInfo.outputPath(`review-${width}-${colorScheme}.png`) });
     }
   }

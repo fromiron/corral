@@ -6,7 +6,7 @@ export { focusRing, focusRingInset } from '../lib/focus.ts';
 export { fontWeights } from '../lib/font-weight.ts';
 export { useIcons } from '../lib/icon-context.tsx';
 export { useShape } from '../lib/shape-context.tsx';
-export { useSize } from '../lib/size-context.tsx';
+export { SizeProvider, useSize } from '../lib/size-context.tsx';
 export { resolvedThemeColors } from '../lib/theme-colors.ts';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';

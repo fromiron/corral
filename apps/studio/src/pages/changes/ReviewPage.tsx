@@ -5,16 +5,10 @@ import {
   type TextAttachment,
 } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
-import {
-  Button,
-  ChangeOriginMark,
-  cn,
-  EmptyView,
-  fontWeights,
-  Select,
-} from '@corral/react/components';
+import { Button, cn, EmptyView, fontWeights, Select, Tooltip } from '@corral/react/components';
+import { CircleAlert, CircleCheck, FilePen, MessageSquare, Search } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -32,6 +26,7 @@ import type { HunkNavigation } from '../../workbench/HunkNavigator.tsx';
 import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
+import { FilePath } from '../../workbench/RunApply.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
@@ -41,11 +36,18 @@ import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
-import { CommentsPanel } from './CommentsPanel.tsx';
+import { BriefEvidence, checkStanding } from './brief/BriefEvidence.tsx';
+import { useStaleEvidence } from './brief/ProofBrief.tsx';
+import { prComparisonDrift } from './brief/ReviewGuideSection.tsx';
+import { useProofBrief } from './brief/useProofBrief.tsx';
+import { CommentsPanel, SentComments } from './CommentsPanel.tsx';
 import { type ComparisonJump, ComparisonSearch } from './ComparisonSearch.tsx';
 import { DecisionPanel } from './DecisionPanel.tsx';
-import { changeMark, FileDiff, FileList, foldedFile } from './FileDiff.tsx';
+import { EvidenceRow } from './EvidenceRow.tsx';
+import { changeMark, FileDiff, type View } from './FileDiff.tsx';
+import { FileList, foldedFile } from './FileList.tsx';
 import { LspProposals } from './LspProposals.tsx';
+import { ReviewBar } from './ReviewBar.tsx';
 
 export { Checks } from '../../workbench/ChecksView.tsx';
 export { ProofBrief, ProofBriefPanel } from './brief/ProofBrief.tsx';
@@ -54,6 +56,7 @@ export { CommentsPanel, DecisionPanel, FileDiff };
 const semibold = { fontVariationSettings: fontWeights.semibold };
 // The three columns sit side by side from an 880px review width (`@min-[880px]/review`).
 const THREE_COLUMNS = 880;
+const FIND_FROM = 8;
 
 function useThreeColumns(element: HTMLElement | null) {
   const [wide, setWide] = useState(true);
@@ -108,7 +111,13 @@ export function ReviewContent({
   shown = true,
   copyChanged,
   onAttach,
+  evidence = false,
+  prRefresh,
+  onOpenView,
 }: {
+  evidence?: boolean;
+  prRefresh?: Parameters<typeof useProofBrief>[0]['prRefresh'];
+  onOpenView?: ((view: 'git' | 'checks') => void) | undefined;
   session: WorkSession;
   search: ReviewSearch;
   onSearch: (patch: Partial<ReviewSearch>) => void;
@@ -134,6 +143,10 @@ export function ReviewContent({
   const ts = useTranslations('Sessions');
   const tc = useTranslations('ReviewScope');
   const tg = useTranslations('Git');
+  const tl = useTranslations('ReviewFiles');
+  const te = useTranslations('ReviewEvidence');
+  const tn = useTranslations('RunResult.checks');
+  const tv = useTranslations('RunVerdict');
   const services = useServices();
   const { workspaces, transport, mode } = services;
   const current = useRef({ services, session });
@@ -370,6 +383,19 @@ export function ReviewContent({
     setGitPage(null);
     setVersion((value) => value + 1);
   };
+  const whole = scope?.kind === 'session' || scope?.kind === 'review';
+  const reading = useProofBrief({
+    session,
+    shown,
+    copyChanged: `${copyChanged ?? ''}\n${version}`,
+    enabled: evidence && whole,
+    prRefresh,
+  });
+  const brief = evidence && whole ? reading.brief : null;
+  const staleEvidence = useStaleEvidence(
+    brief?.overallProvenance ?? null,
+    Boolean(brief && prComparisonDrift(brief) === 'prRemote'),
+  );
   const nextGitOffset = loadedChanges?.readFor === readFor ? loadedChanges.nextOffset : null;
 
   const listed = changes && !changes.unavailable ? changes.files : [];
@@ -548,6 +574,7 @@ export function ReviewContent({
   };
   const moves = useRef(moveFile);
   moves.current = moveFile;
+  const evidenceId = useId();
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!root) return;
@@ -564,20 +591,12 @@ export function ReviewContent({
     return () => root.removeEventListener('keydown', onKey);
   }, [root]);
   const [commentSlot, setCommentSlot] = useState<HTMLElement | null>(null);
-  const [toolSlot, setToolSlot] = useState<HTMLElement | null>(null);
   const wide = useThreeColumns(root);
-  const [decisionSlot, setDecisionSlot] = useState<HTMLElement | null>(null);
-  const [sendSlot, setSendSlot] = useState<HTMLElement | null>(null);
-  const [fold, setFold] = useState<{ file: string | null; collapsed: boolean } | null>(null);
-  const listFolded = fold && fold.file === selected ? fold.collapsed : selected !== null;
+  const [view, setView] = useState<View>('unified');
   const shownFile = listed.find((f) => f.path === selected);
-  const headMark =
-    !wide && listFolded && shownFile && shownFile.provenance !== 'managed_agent' ? (
-      <ChangeOriginMark provenance={shownFile.provenance} commandWindow={shownFile.commandWindow} />
-    ) : undefined;
   const active = runs.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
-  const drafts = comments.filter((comment) => comment.state === 'draft').length;
   const [composing, setComposing] = useState(false);
+  const [finding, setFinding] = useState<boolean | null>(null);
   if (
     rangeSlot !== undefined &&
     scope?.kind === 'session' &&
@@ -594,22 +613,226 @@ export function ReviewContent({
     return null;
   const noFiles = Boolean(changes) && (Boolean(changes?.unavailable) || !changes?.files.length);
   const pinned = Boolean(changes?.from && changes.to);
-  const hashOnly = shownFile && !pinned ? (shownFile.afterBlob ?? shownFile.beforeBlob) : null;
-  const idle = !changes
-    ? null
-    : changes.unavailable
-      ? NO_COMPARISON.has(changes.unavailable)
-        ? tc('noFileCompare', { reason: tc(`reason.${changes.unavailable}`) })
-        : scope?.kind === 'run' || scope?.kind === 'call'
-          ? t('noBaseline')
-          : tc('fileEvidenceUnavailable')
-      : changes.files.length === 0
-        ? scope?.kind === 'run' || scope?.kind === 'call'
-          ? t('runChangedNothing')
-          : t('nothingChanged')
-        : hashOnly
-          ? tc('hashOnly', { hash: hashOnly.slice(0, 8) })
-          : t('chooseFile');
+  const idleFor = (file: (typeof listed)[number] | undefined) => {
+    const hash = file && !pinned ? (file.afterBlob ?? file.beforeBlob) : null;
+    return !changes
+      ? null
+      : changes.unavailable
+        ? NO_COMPARISON.has(changes.unavailable)
+          ? tc('noFileCompare', { reason: tc(`reason.${changes.unavailable}`) })
+          : scope?.kind === 'run' || scope?.kind === 'call'
+            ? t('noBaseline')
+            : tc('fileEvidenceUnavailable')
+        : changes.files.length === 0
+          ? scope?.kind === 'run' || scope?.kind === 'call'
+            ? t('runChangedNothing')
+            : t('nothingChanged')
+          : hash
+            ? tc('hashOnly', { hash: hash.slice(0, 8) })
+            : t('chooseFile');
+  };
+  const detail = (path: string | null, tools?: HTMLElement | null) => {
+    if (basis && path && changes?.from && changes.to)
+      return (
+        <GitFilePatch
+          scope={gitScope}
+          query={{ ...basis, path, from: changes.from, to: changes.to, ignoreWhitespace }}
+          revision={version}
+          wrap={wrap}
+          onRefresh={refreshGit}
+        />
+      );
+    if (path && changes?.from && changes.to) {
+      const { from, to } = changes;
+      const key = `${session.sessionId}:${scopeKey}:${from}:${to}:${path}`;
+      const file = listed.find((item) => item.path === path);
+      return (
+        <FileDiff
+          fill
+          path={path}
+          loadKey={key}
+          keepAs={key}
+          load={() =>
+            (workspaces as NonNullable<typeof workspaces>).fileVersions(
+              session.sessionId,
+              from,
+              to,
+              path,
+            )
+          }
+          jump={jump?.path === path && jump.from === from && jump.to === to ? jump : undefined}
+          mark={tools === undefined ? changeMark(reviewed, file) : undefined}
+          toolSlot={tools}
+          navigation={path === selected ? hunkNav : undefined}
+          view={view}
+          onView={setView}
+          comments={
+            own ? comments.filter((c) => c.from === from && c.to === to && c.path === path) : []
+          }
+          {...(own
+            ? {
+                commentSlot,
+                onComposing: setComposing,
+                onComment: async (comment) => {
+                  await workspaces?.addComment(session.sessionId, { ...comment, from, to, path });
+                  await reloadComments();
+                },
+              }
+            : {})}
+        />
+      );
+    }
+    const idle = idleFor(listed.find((item) => item.path === path));
+    return idle ? (
+      <EmptyView
+        {...(noFiles ? { 'data-testid': 'no-changes' } : {})}
+        title={idle}
+        className="m-3"
+      />
+    ) : scope ? (
+      <p className="m-auto px-6 py-10 text-center text-caption text-muted-foreground">
+        {t('preparing')}
+      </p>
+    ) : null;
+  };
+  const counted = listed.reduce(
+    (sum, file) => ({
+      added: sum.added + (file.additions ?? 0),
+      removed: sum.removed + (file.deletions ?? 0),
+    }),
+    { added: 0, removed: 0 },
+  );
+  const live = comments.filter((c) => c.state === 'draft' || c.state === 'submitted').length;
+  const standing = brief ? checkStanding(brief) : null;
+  const finds = finding ?? listed.length > FIND_FROM;
+  const dot = (
+    <span aria-hidden className="text-muted-foreground">
+      ·
+    </span>
+  );
+  const summary =
+    listed.length > 0 ? (
+      <div
+        data-testid="review-summary"
+        className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-body"
+      >
+        <h3 className="m-0 text-body" style={semibold}>
+          {t(scope?.kind === 'review' ? 'newChanges' : 'files', { count: listed.length })}
+        </h3>
+        {counted.added || counted.removed ? (
+          <span className="flex gap-1 text-caption tabular-nums">
+            {counted.added ? <span className="text-success">+{counted.added}</span> : null}
+            {counted.removed ? <span className="text-destructive">−{counted.removed}</span> : null}
+          </span>
+        ) : null}
+        {standing?.state === 'pass' ? (
+          <>
+            {dot}
+            <span className="flex items-center gap-1 text-caption text-success">
+              <CircleCheck aria-hidden className="size-3.5" />
+              {tv('passed')}
+            </span>
+          </>
+        ) : standing?.state === 'fail' ? (
+          <>
+            {dot}
+            <span className="flex items-center gap-1 text-caption text-destructive">
+              <CircleAlert aria-hidden className="size-3.5" />
+              {tn('fail', { count: standing.names.length })}
+            </span>
+          </>
+        ) : null}
+        {live ? (
+          <>
+            {dot}
+            <span className="text-caption text-muted-foreground">
+              {tl('comments', { count: live })}
+            </span>
+          </>
+        ) : null}
+      </div>
+    ) : null;
+  const tools = (
+    <>
+      {range}
+      {listed.length ? (
+        <Tooltip content={tl('find')}>
+          <Button
+            variant={finds ? 'secondary' : 'ghost'}
+            size="icon"
+            aria-label={tl('find')}
+            aria-expanded={finds}
+            onClick={() => setFinding(!finds)}
+          >
+            <Search aria-hidden />
+          </Button>
+        </Tooltip>
+      ) : null}
+    </>
+  );
+  const commentsChanged = async () => {
+    refreshRuns();
+    await reloadComments();
+    await onSessionChange?.();
+  };
+  const sent = comments.filter((c) => c.state !== 'draft');
+  const waiting = sent.filter((c) => c.state === 'submitted').length;
+  const records = (
+    <>
+      {sent.length ? (
+        <EvidenceRow
+          name="comments"
+          icon={<MessageSquare />}
+          title={tr('commentsHeading')}
+          result={te(waiting ? 'commentsWaiting' : 'commentsDone', {
+            count: waiting || sent.length,
+          })}
+        >
+          <SentComments
+            bare
+            sessionId={session.sessionId}
+            comments={comments}
+            current={changes}
+            onChange={commentsChanged}
+          />
+        </EvidenceRow>
+      ) : null}
+      {workspaces && mode === 'server' ? (
+        <LspProposals
+          key={`lsp:${session.sessionId}`}
+          api={workspaces}
+          sessionId={session.sessionId}
+          version={version}
+          onApplied={() => setVersion((current) => current + 1)}
+          renderFile={(proposal, file) => (
+            <FileDiff
+              path={file.path}
+              loadKey={`${proposal.hash}:${file.path}`}
+              load={async () => ({
+                before: { kind: 'text', text: file.before },
+                after: { kind: 'text', text: file.after },
+              })}
+              mark={{
+                pressed: reviewed.has(`proposal:${proposal.hash}:${file.path}`),
+                toggle: () => reviewed.toggle(`proposal:${proposal.hash}:${file.path}`),
+              }}
+              comments={[]}
+            />
+          )}
+        />
+      ) : null}
+      {shown && (
+        <Operations
+          key={readFor}
+          session={session}
+          runNumber={runNumber}
+          runId={scope?.kind === 'run' || scope?.kind === 'call' ? scope.runId : undefined}
+          toolCallId={scope?.kind === 'call' ? scope.toolCallId : undefined}
+          version={version}
+        />
+      )}
+    </>
+  );
   return (
     <WorkbenchLayout
       key={panelKey(services, {
@@ -622,10 +845,19 @@ export function ReviewContent({
           ref={setRoot}
           className="@container/review flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
-          {rangeSlot && !noCopy ? createPortal(range, rangeSlot) : null}
+          {rangeSlot && !noCopy
+            ? createPortal(
+                <>
+                  {summary}
+                  <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{tools}</div>
+                </>,
+                rangeSlot,
+              )
+            : null}
           {rangeSlot === undefined ? (
             <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-2">
-              {range}
+              {summary}
+              {tools}
             </header>
           ) : null}
           {runsLost ? (
@@ -689,275 +921,182 @@ export function ReviewContent({
           ) : null}
           <div
             className={cn(
-              noCopy || error ? 'hidden' : 'grid',
-              'min-h-0 flex-1 auto-rows-max grid-cols-1 content-start overflow-auto',
-              own
-                ? '@min-[880px]/review:grid-cols-[13rem_minmax(0,1fr)_17.5rem]'
-                : '@min-[880px]/review:grid-cols-[13rem_minmax(0,1fr)]',
-              '@min-[880px]/review:grid-rows-[minmax(0,1fr)] @min-[880px]/review:content-stretch @min-[880px]/review:overflow-hidden',
+              noCopy || error ? 'hidden' : 'flex',
+              'min-h-0 flex-1 flex-col',
+              wide && 'grid grid-rows-[minmax(0,1fr)_auto]',
+              wide &&
+                (own
+                  ? 'grid-cols-[13rem_minmax(0,1fr)_19rem] @min-[1200px]/review:grid-cols-[16rem_minmax(0,1fr)_24rem]'
+                  : 'grid-cols-[13rem_minmax(0,1fr)]'),
             )}
           >
-            <nav
-              ref={fileNav}
-              aria-label={t('reviewHeading')}
-              className={cn(
-                'flex min-h-0 min-w-0 flex-col border-b border-border',
-                '@min-[880px]/review:border-r @min-[880px]/review:border-b-0',
-              )}
+            <div
+              data-testid="review-stream"
+              className={wide ? 'contents' : 'min-h-0 min-w-0 flex-1 overflow-auto'}
             >
-              <FileList
-                changes={changes}
-                groups={groups}
-                runLabel={(runId) =>
-                  runNumber(runId) ? tw('runNumber', { number: runNumber(runId) }) : t('run')
-                }
-                compareLabel={(runId) =>
-                  runNumber(runId)
-                    ? t('compareRunNamed', { run: tw('runNumber', { number: runNumber(runId) }) })
-                    : t('compareRun')
-                }
-                onRun={(runId) => setScope(`run:${runId}`)}
-                selected={selected}
-                reviewed={reviewed}
-                onChoose={choose}
-                collapsed={listFolded}
-                onFold={(collapsed) => setFold({ file: selected, collapsed })}
-                sinceRead={scope?.kind === 'review'}
-                toolSlot={setToolSlot}
-                search={
-                  mode === 'server' && workspaces && own && changes?.from && changes.to ? (
-                    <ComparisonSearch
-                      sessionId={session.sessionId}
-                      from={changes.from}
-                      to={changes.to}
-                      active={jump}
-                      onJump={(next) => {
-                        choose(next.path);
-                        setJump(next);
-                        setFold({ file: next.path, collapsed: false });
-                      }}
-                    />
-                  ) : null
-                }
-              />
-              {nextGitOffset != null && changes?.from && changes.to ? (
-                <Button
-                  variant="tertiary"
-                  onClick={() =>
-                    setGitPage({
-                      readFor,
-                      from: changes.from!,
-                      to: changes.to!,
-                      offset: nextGitOffset,
-                    })
-                  }
-                >
-                  {tg('history.more')}
-                </Button>
-              ) : null}
-            </nav>
-            <section
-              aria-label={selected ?? t('chooseFile')}
-              className={cn('flex min-h-0 min-w-0 flex-col', '@min-[880px]/review:overflow-hidden')}
-            >
-              {basis && selected && changes?.from && changes.to ? (
-                <GitFilePatch
-                  scope={gitScope}
-                  query={{
-                    ...basis,
-                    path: selected,
-                    from: changes.from,
-                    to: changes.to,
-                    ignoreWhitespace,
-                  }}
-                  revision={version}
-                  wrap={wrap}
-                  onRefresh={refreshGit}
-                />
-              ) : selected && changes?.from && changes.to ? (
-                <FileDiff
-                  fill
-                  path={selected}
-                  loadKey={`${session.sessionId}:${scopeKey}:${changes.from}:${changes.to}:${selected}`}
-                  keepAs={`${session.sessionId}:${scopeKey}:${changes.from}:${changes.to}:${selected}`}
-                  load={() =>
-                    (workspaces as NonNullable<typeof workspaces>).fileVersions(
-                      session.sessionId,
-                      changes.from as string,
-                      changes.to as string,
-                      selected,
-                    )
-                  }
-                  jump={
-                    jump?.path === selected && jump.from === changes.from && jump.to === changes.to
-                      ? jump
-                      : undefined
-                  }
-                  mark={changeMark(reviewed, shownFile)}
-                  pathMark={headMark}
-                  toolSlot={wide ? undefined : toolSlot}
-                  navigation={hunkNav}
-                  comments={
-                    own
-                      ? comments.filter(
-                          (c) =>
-                            c.from === changes.from && c.to === changes.to && c.path === selected,
-                        )
-                      : []
-                  }
-                  {...(own
-                    ? {
-                        commentSlot,
-                        onComposing: setComposing,
-                        onComment: async (comment) => {
-                          await workspaces?.addComment(session.sessionId, {
-                            ...comment,
-                            from: changes.from as string,
-                            to: changes.to as string,
-                            path: selected,
-                          });
-                          await reloadComments();
-                        },
-                      }
-                    : {})}
-                />
-              ) : idle ? (
-                <EmptyView
-                  {...(noFiles ? { 'data-testid': 'no-changes' } : {})}
-                  title={idle}
-                  className="m-3"
-                />
-              ) : scope ? (
-                <p className="m-auto px-6 py-10 text-center text-caption text-muted-foreground">
-                  {t('preparing')}
-                </p>
-              ) : null}
-            </section>
-            {own ? (
-              <aside
-                aria-label={tr('decisionArea')}
+              <nav
+                ref={fileNav}
+                aria-label={t('reviewHeading')}
                 className={cn(
-                  'flex min-w-0 flex-col gap-3 border-t border-border p-3',
-                  '@min-[640px]/review:grid @min-[640px]/review:grid-cols-2 @min-[640px]/review:items-start @min-[640px]/review:gap-x-6',
-                  '@min-[880px]/review:flex @min-[880px]/review:items-stretch @min-[880px]/review:overflow-auto @min-[880px]/review:border-t-0 @min-[880px]/review:border-l',
+                  'flex min-w-0 flex-col',
+                  wide && 'col-start-1 row-span-2 row-start-1 min-h-0 border-r border-border',
                 )}
               >
-                {scope?.kind === 'session' && changes?.from && changes.to ? (
-                  <DecisionPanel
-                    key={`decision:${session.sessionId}`}
-                    sessionId={session.sessionId}
-                    from={changes.from}
-                    to={changes.to}
-                    expectedCopyGeneration={changes.reviewComparison?.copyGeneration}
-                    expectedComparison={changes.reviewComparison?.origin}
-                    onConflict={() => setVersion((value) => value + 1)}
-                    changed={version}
-                    linked={Boolean(binding)}
-                    review={Boolean(session.reviewPrOrigin)}
-                    folderFailed={folderFailed}
-                    active={active}
-                    runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
-                    runNumber={(runId) => runNumber(runId) || undefined}
-                    primary={drafts === 0 && !composing}
-                    judged={listed.length > 0}
-                    barSlot={wide ? undefined : decisionSlot}
-                    detailsClassName="@min-[640px]/review:col-start-2"
-                  />
-                ) : null}
-                <CommentsPanel
-                  key={`comments:${session.sessionId}`}
-                  session={session}
-                  runs={runs}
-                  sourceRunId={thisRun}
-                  runsReady={loadedRuns.sessionId === session.sessionId && !runsLost}
-                  comments={comments}
-                  current={changes}
-                  composer={<div ref={setCommentSlot} className="empty:hidden" />}
-                  stepBack={composing}
-                  sendSlot={wide ? undefined : sendSlot}
-                  className="@min-[640px]/review:col-start-1 @min-[640px]/review:row-span-2 @min-[640px]/review:row-start-1"
-                  onChange={async () => {
-                    refreshRuns();
-                    await reloadComments();
-                    await onSessionChange?.();
-                  }}
+                <FileList
+                  changes={changes}
+                  groups={groups}
+                  runLabel={(runId) =>
+                    runNumber(runId) ? tw('runNumber', { number: runNumber(runId) }) : t('run')
+                  }
+                  compareLabel={(runId) =>
+                    runNumber(runId)
+                      ? t('compareRunNamed', { run: tw('runNumber', { number: runNumber(runId) }) })
+                      : t('compareRun')
+                  }
+                  onRun={(runId) => setScope(`run:${runId}`)}
+                  selected={selected}
+                  revealed={jump?.path === selected ? jump?.at : undefined}
+                  reviewed={reviewed}
+                  onChoose={choose}
+                  finding={finds}
+                  detail={wide ? undefined : detail}
+                  search={
+                    mode === 'server' && workspaces && own && changes?.from && changes.to ? (
+                      <ComparisonSearch
+                        sessionId={session.sessionId}
+                        from={changes.from}
+                        to={changes.to}
+                        active={jump}
+                        onJump={(next) => {
+                          choose(next.path);
+                          setJump(next);
+                          setFinding(true);
+                        }}
+                      />
+                    ) : null
+                  }
                 />
-                <div
+                {nextGitOffset != null && changes?.from && changes.to ? (
+                  <Button
+                    variant="tertiary"
+                    onClick={() =>
+                      setGitPage({
+                        readFor,
+                        from: changes.from!,
+                        to: changes.to!,
+                        offset: nextGitOffset,
+                      })
+                    }
+                  >
+                    {tg('history.more')}
+                  </Button>
+                ) : null}
+              </nav>
+              {wide || !listed.length ? (
+                <section
+                  aria-label={selected ?? t('chooseFile')}
                   className={cn(
-                    'flex min-w-0 flex-col gap-3 empty:hidden @min-[640px]/review:col-start-2',
-                    '@min-[640px]/review:[&>*:first-child]:border-t-0 @min-[640px]/review:[&>*:first-child]:pt-0',
-                    '@min-[880px]/review:[&>*:first-child]:border-t @min-[880px]/review:[&>*:first-child]:pt-3',
+                    'flex min-w-0 flex-col',
+                    wide && 'col-start-2 row-span-2 row-start-1 min-h-0 overflow-hidden',
                   )}
                 >
-                  {selected && changes?.from && changes.to ? (
-                    <HunkActions
-                      key={`${session.sessionId}:${selected}:${changes.from}:${changes.to}`}
-                      sessionId={session.sessionId}
-                      projectId={session.projectId}
-                      from={changes.from}
-                      to={changes.to}
-                      path={selected}
-                      active={active}
-                      said={hunkSaid?.path === selected ? hunkSaid.state : null}
-                      onResult={(state) => setHunkSaid(state ? { path: selected, state } : null)}
-                      onApplied={() => setVersion((value) => value + 1)}
-                      onAttach={onAttach}
-                    />
-                  ) : null}
-                  {workspaces && mode === 'server' ? (
-                    <LspProposals
-                      key={`lsp:${session.sessionId}`}
-                      api={workspaces}
-                      sessionId={session.sessionId}
-                      version={version}
-                      onApplied={() => setVersion((current) => current + 1)}
-                      renderFile={(proposal, file) => (
-                        <FileDiff
-                          path={file.path}
-                          loadKey={`${proposal.hash}:${file.path}`}
-                          load={async () => ({
-                            before: { kind: 'text', text: file.before },
-                            after: { kind: 'text', text: file.after },
-                          })}
-                          mark={{
-                            pressed: reviewed.has(`proposal:${proposal.hash}:${file.path}`),
-                            toggle: () => reviewed.toggle(`proposal:${proposal.hash}:${file.path}`),
-                          }}
-                          comments={[]}
-                        />
-                      )}
-                    />
-                  ) : null}
-                  {shown && (
-                    <Operations
-                      key={readFor}
-                      session={session}
-                      runNumber={runNumber}
-                      runId={
-                        scope?.kind === 'run' || scope?.kind === 'call' ? scope.runId : undefined
-                      }
-                      toolCallId={scope?.kind === 'call' ? scope.toolCallId : undefined}
-                      version={version}
-                    />
+                  {detail(selected)}
+                </section>
+              ) : null}
+              {own ? (
+                <aside
+                  aria-labelledby={evidenceId}
+                  data-testid="review-evidence"
+                  className={cn(
+                    'min-w-0 pb-3 not-has-[[data-evidence]]:hidden',
+                    wide && 'col-start-3 row-start-1 min-h-0 overflow-auto border-l border-border',
                   )}
-                </div>
-              </aside>
+                >
+                  <h3
+                    id={evidenceId}
+                    className="m-0 px-3 pt-4 pb-1 text-caption text-muted-foreground"
+                    style={semibold}
+                  >
+                    {te('heading')}
+                  </h3>
+                  {evidence && whole ? (
+                    <BriefEvidence
+                      sessionId={session.sessionId}
+                      reading={reading}
+                      shown={shown}
+                      onOpenChecks={onOpenView ? () => onOpenView('checks') : undefined}
+                    >
+                      {records}
+                    </BriefEvidence>
+                  ) : (
+                    records
+                  )}
+                </aside>
+              ) : null}
+            </div>
+            {own && changes ? (
+              <footer
+                data-testid="review-actions"
+                className={cn(
+                  'min-w-0 shrink-0 border-border bg-background has-[button]:border-t',
+                  wide && 'col-start-3 row-start-2 border-l',
+                )}
+              >
+                <ReviewBar
+                  key={`decision:${session.sessionId}`}
+                  session={session}
+                  runs={runs}
+                  runsReady={loadedRuns.sessionId === session.sessionId && !runsLost}
+                  sourceRunId={thisRun}
+                  comments={comments}
+                  changes={changes}
+                  changed={version}
+                  decidable={scope?.kind === 'session' && pinned}
+                  judged={scope?.kind === 'session' && pinned && listed.length > 0}
+                  linked={Boolean(binding)}
+                  folderFailed={folderFailed}
+                  active={active}
+                  runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
+                  runNumber={(runId) => runNumber(runId) || undefined}
+                  staleEvidence={staleEvidence}
+                  composing={composing}
+                  commentSlot={setCommentSlot}
+                  onConflict={() => setVersion((value) => value + 1)}
+                  onCommentsChange={commentsChanged}
+                  onOpenGit={onOpenView ? () => onOpenView('git') : undefined}
+                  renderPart={
+                    mode === 'server' && workspaces && selected && changes.from && changes.to
+                      ? (close) => (
+                          <HunkActions
+                            key={`${session.sessionId}:${selected}:${changes.from}:${changes.to}`}
+                            sessionId={session.sessionId}
+                            projectId={session.projectId}
+                            from={changes.from as string}
+                            to={changes.to as string}
+                            path={selected}
+                            active={active}
+                            said={hunkSaid?.path === selected ? hunkSaid.state : null}
+                            onResult={(state) =>
+                              setHunkSaid(state ? { path: selected, state } : null)
+                            }
+                            onApplied={() => setVersion((value) => value + 1)}
+                            onAttach={onAttach}
+                            onClose={close}
+                          />
+                        )
+                      : undefined
+                  }
+                />
+              </footer>
             ) : null}
           </div>
-          {!wide && own && !noCopy && !error ? (
-            <div
-              data-testid="review-actions"
-              className="hidden shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-background px-3 py-2 has-[button]:flex"
-            >
-              <div ref={setDecisionSlot} className="contents" />
-              <div ref={setSendSlot} className="contents" />
-            </div>
-          ) : null}
         </div>
       }
     />
   );
 }
+
+const WRITE_KINDS = new Set(['write', 'move', 'delete']);
 
 function sameChanges(a: ChangeSetView, b: ChangeSetView) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -979,6 +1118,7 @@ function Operations({
   const t = useTranslations('Files');
   const ts = useTranslations('Sessions');
   const tr = useTranslations('RunResult');
+  const te = useTranslations('ReviewEvidence');
   const format = useFormatter();
   const { workspaces } = useServices();
   const [limit, setLimit] = useState(50);
@@ -1003,39 +1143,54 @@ function Operations({
     (op) => (!runId || op.run_id === runId) && (!toolCallId || op.tool_call_id === toolCallId),
   );
   if (shown.length === 0) return null;
+  const uncertain = shown.filter((op) => op.state === 'uncertain').length;
   return (
-    <section
-      aria-labelledby="ops-heading"
-      className="flex flex-col gap-2 border-t border-border pt-3"
+    <EvidenceRow
+      name="writes"
+      icon={<FilePen />}
+      title={t('operations')}
+      tone={uncertain ? 'warn' : 'quiet'}
+      result={
+        uncertain
+          ? te('writesUncertain', { count: uncertain })
+          : te('writes', { count: shown.length })
+      }
     >
-      <h3 id="ops-heading" className="m-0 text-body" style={semibold}>
-        {t('operations')}
-      </h3>
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
         {shown.slice(0, limit).map((op) => (
           <li
             key={op.id}
             className={op.state === 'uncertain' ? 'text-warning' : 'text-muted-foreground'}
           >
-            {op.kind}{' '}
-            <span className="font-mono">{op.to_path ? `${op.path} → ${op.to_path}` : op.path}</span>{' '}
-            · {op.state}
-            <p className="m-0 line-clamp-2 wrap-anywhere">
-              <time dateTime={op.created_at}>
+            <details>
+              <summary className="flex min-w-0 cursor-pointer items-baseline gap-2 rounded-sm hover:text-foreground">
+                <FilePath
+                  path={op.to_path ? `${op.path} → ${op.to_path}` : op.path}
+                  className="flex-1 text-foreground"
+                />
+                <span className="shrink-0">
+                  {[
+                    t(`write.${WRITE_KINDS.has(op.kind) ? (op.kind as 'write') : 'write'}`),
+                    op.state === 'applied' || op.state === 'uncertain'
+                      ? null
+                      : t(`writeState.${op.state}`),
+                    runNumber(op.run_id)
+                      ? ts('runNumber', { number: runNumber(op.run_id) })
+                      : (requests.get(op.run_id) ?? t('run')),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                <time dateTime={op.created_at} className="shrink-0 tabular-nums">
+                  {format.dateTime(new Date(op.created_at), { timeStyle: 'medium' })}
+                </time>
+              </summary>
+              <code className="break-all">
                 {format.dateTime(new Date(op.created_at), {
                   dateStyle: 'short',
                   timeStyle: 'medium',
                 })}
-              </time>
-              {' · '}
-              {requests.get(op.run_id) ||
-                (runNumber(op.run_id)
-                  ? ts('runNumber', { number: runNumber(op.run_id) })
-                  : t('run'))}
-            </p>
-            <details>
-              <summary>{t('operationDetails')}</summary>
-              <code className="break-all">
+                {' · '}
                 {op.id} · {op.execution_id ?? op.run_id}
               </code>
             </details>
@@ -1048,6 +1203,6 @@ function Operations({
           {tr('more', { count: shown.length - limit })}
         </Button>
       )}
-    </section>
+    </EvidenceRow>
   );
 }

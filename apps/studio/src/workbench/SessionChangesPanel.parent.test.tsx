@@ -60,7 +60,6 @@ vi.mock('./GitPanel.tsx', () => ({
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: () => null,
   Checks: () => null,
-  ProofBriefPanel: () => null,
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -267,11 +266,14 @@ it('tells every view to read again from Try again, since the Git view keeps its 
 
 it('keeps a failed Git state read under the head on the Git view and tells that view it is said', async () => {
   const view = await render(sub, { ...ready, commits: 2 });
-  const tab = [...view.container.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
-    item.textContent?.includes('Git.title'),
+  await act(async () =>
+    view.container.querySelector<HTMLButtonElement>('button[aria-label="Review.more"]')?.click(),
   );
-  if (!tab) throw new Error('Missing the Git tab');
-  await act(async () => tab.click());
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+    row.textContent?.includes('Git.title'),
+  );
+  if (!item) throw new Error('Missing the way to the Git view');
+  await act(async () => item.click());
   const said = () => view.container.querySelector<HTMLElement>('[data-git-view]')?.dataset.said;
   expect(said()).toBe('no');
   const answered = reads().gitStatus.getMockImplementation();

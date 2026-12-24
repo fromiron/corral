@@ -1967,7 +1967,6 @@
     "removalUncertain": "{count, plural, one {# file write with unknown outcome} other {# file writes with unknown outcome}}",
     "removalRuns": "{count, plural, one {# run not finished} other {# runs not finished}}",
     "noCopyReadOnly": "Read-only: this conversation has no worktree.",
-    "operationDetails": "Write details",
     "tree": "Folder tree",
     "folderTruncated": "First 500 files",
     "folderLoading": "Loading…",
@@ -1984,7 +1983,16 @@
     "mergeReadFailed": "Could not read the merge into the parent conversation: {message}",
     "checksReadFailed": "The check records could not be read: {message}",
     "listReadFailed": "The file list could not be read: {message}",
-    "setupRun": "Run setup command"
+    "setupRun": "Run setup command",
+    "write": {
+      "write": "Write",
+      "move": "Move",
+      "delete": "Delete"
+    },
+    "writeState": {
+      "planned": "Started",
+      "failed": "Failed"
+    }
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2154,7 +2162,7 @@
       "before": "Before",
       "after": "After"
     },
-    "openBrief": "Open Brief",
+    "openBrief": "View changes and evidence",
     "guideSession": "AI review guide · All changes ({count, number})",
     "guidePr": "AI review guide · Entire PR ({count, number})",
     "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
@@ -8503,5 +8511,64 @@
     },
     "cancelExecution": "Cancel",
     "cancelExecutionNamed": "Cancel: {name}"
+  },
+  "ReviewEvidence": {
+    "heading": "Evidence",
+    "reading": "Reading the evidence…",
+    "readFailed": "Could not read the evidence: {message}",
+    "criteria": "Completion criteria",
+    "criteriaCount": "{count, plural, one {# criterion} other {# criteria}}",
+    "criteriaFlagged": "{flagged, number} of {count, number} with findings",
+    "checkPassed": "{name} passed",
+    "checkFailed": "{name} failed",
+    "checksPassed": "{count, number} passed",
+    "checksFailed": "{count, number} failed",
+    "checksOpen": "{count, number} without a verdict",
+    "checksStale": "Earlier version only",
+    "checksNone": "Not run",
+    "openChecks": "Open check records",
+    "captures": "{count, plural, one {# pair} other {# pairs}}",
+    "capturesNone": "Not captured",
+    "guideCovered": "{covered, number} of {total, plural, one {# file} other {# files}}",
+    "guideNone": "Not generated",
+    "guideStale": "Out of date",
+    "commitMoved": "Recorded at another commit",
+    "writes": "{count, plural, one {# write} other {# writes}}",
+    "writesUncertain": "{count, number} unconfirmed",
+    "external": "External agent",
+    "structural": "Structural checks",
+    "commentsWaiting": "{count, number} sent",
+    "commentsDone": "{count, number} settled",
+    "proposalsWaiting": "{count, number} to review",
+    "proposalsDone": "{count, number} settled"
+  },
+  "ReviewBar": {
+    "area": "Decision",
+    "approve": "Approve",
+    "approved": "Approved",
+    "changesRequested": "Changes requested",
+    "requestChanges": "Request changes",
+    "requestCount": "Request changes ({count, number})",
+    "noteLabel": "What to change",
+    "notePlaceholder": "Describe what to change",
+    "send": "Send",
+    "cancel": "Cancel",
+    "recordOnly": "Record without sending",
+    "sent": "Sent to this conversation.",
+    "more": "More ways to apply",
+    "git": "Commit or open a pull request",
+    "apply": "Apply {count, plural, one {# file} other {# files}}",
+    "earlierApplies": "{count, plural, one {# earlier apply} other {# earlier applies}}",
+    "closePart": "Close partial apply",
+    "steer": "Goes to the run in progress",
+    "applyPending": "Apply to source"
+  },
+  "ReviewFiles": {
+    "find": "Find files",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "comments": "{count, plural, one {# comment} other {# comments}}",
+    "back": "Changes",
+    "menuChecks": "Check records"
   }
 }

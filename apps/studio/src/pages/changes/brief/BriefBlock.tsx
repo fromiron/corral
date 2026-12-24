@@ -9,6 +9,7 @@ import {
 } from '@corral/react/components';
 import { type ReactNode, useId } from 'react';
 import { useTranslations } from 'use-intl';
+import { useInEvidenceRow } from '../EvidenceRow.tsx';
 
 type BriefBlockKind = 'criteria' | 'checks' | 'visual';
 type Unavailable = Extract<ProofProvenance, { kind: 'unavailable' }>;
@@ -58,6 +59,17 @@ export function BriefBlock({
   children: ReactNode;
 }) {
   const id = useId();
+  if (useInEvidenceRow())
+    return (
+      <section
+        aria-label={title}
+        data-testid={testId}
+        className="@container/block flex min-w-0 flex-col items-start gap-3 [&>*]:max-w-full [&>*]:self-stretch"
+      >
+        <Provenance provenance={provenance} className="self-start!" />
+        {children}
+      </section>
+    );
   return (
     <section
       aria-labelledby={id}

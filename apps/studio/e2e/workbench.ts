@@ -508,49 +508,56 @@ export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
         .getByRole('tab', { name: inner, exact: true }),
     ).toHaveAttribute('aria-selected', 'true');
   } else if (tab === 'Changes') {
-    // The Changes tab: its views (Review, Git, Checkpoints, Checks), or Problems in their place.
+    // The Changes tab: the changes or a view chosen from its menu, or Problems in their place.
     // Changes alone names no view: one chosen there in the meantime stays.
     const changes = panelContent(page, 'Changes');
-    const views = changes.getByRole('tablist', { name: 'Changes views', exact: true });
+    const more = changes.getByRole('button', { name: 'More', exact: true });
     const problems = changes.getByRole('region', { name: 'Problems', exact: true });
     if (name === 'Problems') {
       await expect(problems).toBeVisible();
-      await expect(views).toBeHidden();
+      await expect(more).toBeHidden();
     } else {
-      await expect(views).toBeVisible();
+      await expect(more).toBeVisible();
       await expect(problems).toBeHidden();
-      if (name !== 'Changes')
-        await expect(views.getByRole('tab', { name, exact: true })).toHaveAttribute(
-          'aria-selected',
-          'true',
-        );
+      if (name !== 'Changes') await expect(changes.getByTestId('changes-view')).toHaveText(name);
     }
   }
 }
 
-/** Opens the Changes tab from "+" and one of its views (Review, Git, Checkpoints, Checks). */
-export async function openChangesView(page: Page, view: string) {
+/** Opens the Changes tab from "+" and, from its menu, another view of the same changes. */
+export async function openChangesView(
+  page: Page,
+  view: 'Changes' | 'Git' | 'Checkpoints' | 'Check records',
+) {
   await openPanelTab(page, 'Changes');
-  const tab = panelContent(page, 'Changes')
-    .getByRole('tablist', { name: 'Changes views', exact: true })
-    .getByRole('tab', { name: view, exact: true });
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  const panel = panelContent(page, 'Changes');
+  const back = panel.getByRole('button', { name: 'Changes', exact: true });
+  if (view === 'Changes') {
+    if (await back.isVisible()) await back.click();
+    await expect(panel.getByTestId('review-summary')).toBeVisible();
+    return;
+  }
+  const title = panel.getByTestId('changes-view');
+  if ((await title.isVisible()) && (await title.textContent()) === view) return;
+  await panel.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: view, exact: true }).click();
+  await expect(title).toHaveText(view);
 }
 
 /**
- * Unfolds the review's file list and returns it. Narrower than its three columns, as in the panel
- * beside the conversation, the review opens on its first changed file with the list folded into
- * that file's name ("notes.md 2 files"), and folds it again once a file is chosen.
+ * Opens a changed file where it is listed and returns its row: beside the conversation the row
+ * holds the file's changes, and several files stay open at once.
  */
-export async function showReviewFiles(page: Page) {
-  const fold = page
+export async function openReviewFile(page: Page, name: RegExp) {
+  const row = page
     .getByRole('navigation', { name: 'Review changes', exact: true })
-    .getByRole('button', { name: / \d+ files?$/ });
-  await expect(fold).toBeVisible();
-  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
-  await expect(fold).toHaveAttribute('aria-expanded', 'true');
-  return page.locator(`[id="${await fold.getAttribute('aria-controls')}"]`);
+    .getByRole('listitem')
+    .filter({ has: page.locator('[data-review-file]').getByText(name) })
+    .first();
+  const head = row.locator('[data-review-file]');
+  await expect(head).toBeVisible();
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+  return row;
 }
 
 /** Shows the run workspace's Results view: every version the run made. */

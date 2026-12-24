@@ -1967,7 +1967,6 @@
     "removalUncertain": "결과를 모르는 파일 쓰기 {count, plural, other {#개}}",
     "removalRuns": "끝나지 않은 실행 {count, plural, other {#개}}",
     "noCopyReadOnly": "워크트리가 없어 읽기 전용입니다.",
-    "operationDetails": "쓰기 상세 정보",
     "tree": "폴더 트리",
     "folderTruncated": "처음 500개 파일",
     "folderLoading": "읽는 중…",
@@ -1984,7 +1983,16 @@
     "mergeReadFailed": "부모 대화로의 병합을 읽지 못했습니다: {message}",
     "checksReadFailed": "검사 기록을 읽지 못했습니다: {message}",
     "listReadFailed": "파일 목록을 읽지 못했습니다: {message}",
-    "setupRun": "준비 명령 실행"
+    "setupRun": "준비 명령 실행",
+    "write": {
+      "write": "쓰기",
+      "move": "이동",
+      "delete": "삭제"
+    },
+    "writeState": {
+      "planned": "시작함",
+      "failed": "실패"
+    }
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2154,7 +2162,7 @@
       "before": "전",
       "after": "후"
     },
-    "openBrief": "브리프 열기",
+    "openBrief": "변경과 근거 보기",
     "guideSession": "AI 리뷰 가이드 · 전체 변경 ({count, number})",
     "guidePr": "AI 리뷰 가이드 · PR 전체 ({count, number})",
     "apply": "원본 폴더에 파일 {count, number}개 반영",
@@ -8503,5 +8511,64 @@
     },
     "cancelExecution": "취소",
     "cancelExecutionNamed": "취소: {name}"
+  },
+  "ReviewEvidence": {
+    "heading": "근거",
+    "reading": "근거를 읽는 중…",
+    "readFailed": "근거를 읽지 못했습니다: {message}",
+    "criteria": "완료 기준",
+    "criteriaCount": "{count, number}개",
+    "criteriaFlagged": "{count, number}개 중 {flagged, number}개에 지적",
+    "checkPassed": "{name} 통과",
+    "checkFailed": "{name} 실패",
+    "checksPassed": "{count, number}개 통과",
+    "checksFailed": "{count, number}개 실패",
+    "checksOpen": "{count, number}개 판정 못 함",
+    "checksStale": "이전 버전만 확인함",
+    "checksNone": "실행 안 됨",
+    "openChecks": "검사 기록 열기",
+    "captures": "{count, number}쌍",
+    "capturesNone": "캡처 안 함",
+    "guideCovered": "파일 {total, number}개 중 {covered, number}개",
+    "guideNone": "만들지 않음",
+    "guideStale": "이전 버전 기준",
+    "commitMoved": "다른 커밋에서 기록함",
+    "writes": "{count, number}건",
+    "writesUncertain": "확인 못 함 {count, number}건",
+    "external": "외부 에이전트",
+    "structural": "구조 검사",
+    "commentsWaiting": "보냄 {count, number}개",
+    "commentsDone": "정리함 {count, number}개",
+    "proposalsWaiting": "검토 대기 {count, number}개",
+    "proposalsDone": "정리함 {count, number}개"
+  },
+  "ReviewBar": {
+    "area": "판단",
+    "approve": "승인",
+    "approved": "승인함",
+    "changesRequested": "수정 요청함",
+    "requestChanges": "수정 요청",
+    "requestCount": "수정 요청 {count, number}",
+    "noteLabel": "바꿀 내용",
+    "notePlaceholder": "바꿀 내용을 적으세요",
+    "send": "보내기",
+    "cancel": "취소",
+    "recordOnly": "보내지 않고 기록만",
+    "sent": "이 대화에 보냈습니다.",
+    "more": "다른 반영 방법",
+    "git": "커밋·풀 리퀘스트",
+    "apply": "원본에 파일 {count, number}개 반영",
+    "earlierApplies": "앞선 반영 {count, number}건",
+    "closePart": "일부 반영 닫기",
+    "steer": "진행 중인 실행에 전달",
+    "applyPending": "원본에 반영"
+  },
+  "ReviewFiles": {
+    "find": "파일 찾기",
+    "expandAll": "모두 펼치기",
+    "collapseAll": "모두 접기",
+    "comments": "의견 {count, number}개",
+    "back": "변경",
+    "menuChecks": "검사 기록"
   }
 }

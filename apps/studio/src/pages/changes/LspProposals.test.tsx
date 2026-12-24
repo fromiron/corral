@@ -58,6 +58,9 @@ it('lists the proposals once there are some', async () => {
       files: [{ path: 'main.ts' }],
     } as unknown as LspProposalSummary,
   ]);
+  const row = container.querySelector('[data-evidence="proposals"] button');
+  expect(row?.textContent).toContain('ReviewEvidence.proposalsWaiting');
+  await act(async () => (row as HTMLButtonElement).click());
   expect(container.querySelector('section')?.getAttribute('aria-label')).toBe(
     'LspProposals.heading',
   );

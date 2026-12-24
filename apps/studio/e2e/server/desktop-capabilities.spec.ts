@@ -29,13 +29,12 @@ import {
   closePanel,
   closeSettings,
   newConversation,
-  openChangesView,
   openFolderSettings,
   openPane,
   openPanelTab,
+  openReviewFile,
   panelToggle,
   requestBox,
-  showReviewFiles,
   stopRun,
 } from '../workbench.ts';
 import { watchErrors } from './harness.ts';
@@ -352,20 +351,10 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     exitCode: 0,
     cleanupConfirmed: true,
   });
-  // With a worktree the Changes view opens on its brief (workbench.md: "변경 화면은 대화에
-  // Worktree가 있으면 브리프 보기로, 없으면 검토 보기로 열린다"); its review holds the files.
   await openPanelTab(page, 'Changes');
-  await expect(
-    page
-      .getByRole('tablist', { name: 'Changes views', exact: true })
-      .getByRole('tab', { name: 'Brief', exact: true }),
-  ).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('changes');
-  await openChangesView(page, 'Review');
-  await (await showReviewFiles(page)).getByRole('button', { name: /command\.txt/ }).click();
-  await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
-  await (await showReviewFiles(page)).getByRole('button', { name: /README\.md/ }).click();
-  await expect(page.getByTestId('file-diff')).toContainText('updated by Hashline');
+  await expect(await openReviewFile(page, /command\.txt/)).toContainText('created by run_command');
+  await expect(await openReviewFile(page, /README\.md/)).toContainText('updated by Hashline');
   const { projection } = current(capability);
   const ran = Object.values(projection.toolCalls).find(
     (call) => call.name === 'run_command' && call.phase === 'finished',

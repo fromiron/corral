@@ -123,6 +123,7 @@ test('reviews immutable LSP changes and applies them explicitly to the session c
     );
     expect(before).toBe('value\n');
     await page.goto(`${corral.server.url}/sessions/${ids.sessionId}/review`);
+    await page.locator('[data-evidence="proposals"] button[aria-expanded]').click();
     await page.getByRole('button', { name: 'Review Rename to renamed', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('main.ts');
     await expect(page.getByTestId('file-diff')).toBeVisible();

@@ -267,17 +267,20 @@ for (const locale of ['ko', 'en'] as const) {
     await page.goto(url + '?panel=changes&brief=true');
     const bar = page.getByTestId('review-decision').filter({ visible: true });
     await bar
-      .getByRole('button', { name: ko ? '수정 필요로 표시' : 'Mark as needing changes' })
+      .getByRole('button', { name: ko ? '수정 요청' : 'Request changes', exact: true })
       .click({ timeout: 8000 });
-    await expect(bar.getByTestId('decision')).toHaveText(ko ? '수정 요청' : 'Changes requested');
+    await bar
+      .getByRole('button', { name: ko ? '보내지 않고 기록만' : 'Record without sending' })
+      .click();
+    await expect(bar.getByTestId('decision')).toHaveText(ko ? '수정 요청함' : 'Changes requested');
     await expect(await openDetails(page)).toContainText(
       ko ? '사용자 결정: 수정 요청' : 'Your decision: Changes requested',
     );
     await expect(card).not.toContainText(approved);
     await expect(card).not.toContainText(wait);
     await page.keyboard.press('Escape');
-    await bar.getByRole('button', { name: ko ? '전체 변경 승인' : 'Approve all changes' }).click();
-    await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인' : 'Approved');
+    await bar.getByRole('button', { name: ko ? '승인' : 'Approve', exact: true }).click();
+    await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인함' : 'Approved');
     await expect(await openDetails(page)).toContainText(approved);
     await page.keyboard.press('Escape');
     writeFileSync(join(copy, 'README.md'), 'Newer version\n');
