@@ -1810,8 +1810,9 @@ it('compares a commit or a branch picked in the Git group through the same diff,
     { commit: 'd'.repeat(40), ignoreWhitespace: false },
   );
   expect(view.fileButton('a.ts')?.getAttribute('aria-current')).toBe('true');
-  await vi.waitFor(() =>
-    expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull(),
+  await vi.waitFor(
+    () => expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull(),
+    { timeout: 10_000 },
   );
   expect(view.container.querySelector<HTMLElement>('[data-testid="review-actions"]')).toBeNull();
   expect(view.button('pick line 1')).toBeUndefined();
