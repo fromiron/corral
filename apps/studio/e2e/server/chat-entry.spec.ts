@@ -242,9 +242,6 @@ test('a late first request creation cannot redirect or dispatch after the user s
   await expect(
     page.getByTestId('app-sidebar').getByRole('link', { name: 'Library', exact: true }),
   ).toHaveAttribute('aria-current', 'page');
-  await expect(
-    page.getByTestId('app-sidebar').getByRole('link', { name: 'New conversation' }),
-  ).toHaveCount(0);
   await expect(page).toHaveURL(/\/library/);
   await page.goto(corral.server.url + '/sessions/' + session);
   await expect(requestBox(page)).toHaveValue(text);

@@ -7,6 +7,10 @@
   height: 100dvh;
   min-width: 0;
   overflow: hidden;
+  background: light-dark(
+    color-mix(in oklab, var(--background), black 2%),
+    color-mix(in oklab, var(--background), black 12%)
+  );
 }
 .app-main {
   display: flex;

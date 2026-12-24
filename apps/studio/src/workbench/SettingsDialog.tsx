@@ -30,7 +30,7 @@ const FOCUS_FALLBACKS = [
   '[role="tab"][aria-selected="true"]',
   '.app-sidebar-trigger',
   '[data-focus-region="sidebar"] a[aria-current="page"]',
-  '.app-topbar-search',
+  '[data-app-search]',
 ];
 
 /** Where focus goes when what opened settings is gone: the first of these that can be seen. */

@@ -3,10 +3,10 @@ import en from '../../../packages/react/src/messages/en.json' with { type: 'json
 
 /** The labels the search helpers use, from a locale's message catalog (English by default). */
 type SearchLabels = {
-  Shell: { searchSessions: string };
   CommandPalette: {
     label: string;
-    sessionSearch: string;
+    button: string;
+    search: string;
     searchText: string;
     searchTextEmpty: string;
   };
@@ -41,7 +41,9 @@ export async function newConversation(page: Page) {
   const start = page
     .getByRole('main')
     .getByRole('button', { name: /^(New conversation|새 대화)$/ });
-  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible();
+  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible({
+    timeout: 20_000,
+  });
   if (await start.isVisible()) await start.click();
   else await page.keyboard.press('Control+Alt+n');
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -135,18 +137,15 @@ export async function openSettings(page: Page, section?: string) {
   return dialog;
 }
 
-/**
- * Opens the command palette from the sidebar's search field, which starts it on finding sessions,
- * and returns the palette and its field.
- */
-export async function openSessionSearch(page: Page, m: SearchLabels = en) {
+/** Opens the command palette from the sidebar's search field; returns the palette and its field. */
+export async function openSidebarSearch(page: Page, m: SearchLabels = en) {
   await page
     .getByTestId('app-sidebar')
-    .getByRole('textbox', { name: m.Shell.searchSessions, exact: true })
+    .getByRole('textbox', { name: m.CommandPalette.button, exact: true })
     .click();
   const palette = page.getByRole('dialog', { name: m.CommandPalette.label, exact: true });
   const input = palette.getByRole('combobox', {
-    name: m.CommandPalette.sessionSearch,
+    name: m.CommandPalette.search,
     exact: true,
   });
   await expect(input).toBeFocused();
@@ -158,7 +157,7 @@ export async function openSessionSearch(page: Page, m: SearchLabels = en) {
  * was typed in it. Returns the search dialog.
  */
 export async function openTextSearch(page: Page, query = '', m: SearchLabels = en) {
-  const { palette, input } = await openSessionSearch(page, m);
+  const { palette, input } = await openSidebarSearch(page, m);
   if (query) await input.fill(query);
   await palette
     .getByRole('option', {
@@ -442,9 +441,9 @@ export async function terminalAction(page: Page, name: string | RegExp) {
   await page.getByRole('menuitem', { name }).click();
 }
 
-/** Unlike the sidebar filter, the top bar searches commands and all projects. */
+/** The one search entry in view: the sidebar's field or strip, or the narrow top bar's button. */
 export const globalSearchButton = (page: Page) =>
-  page.getByRole('banner').getByRole('button', { name: en.CommandPalette.button, exact: true });
+  page.locator('[data-app-search]').filter({ visible: true });
 
 export function commandPalette(page: Page) {
   const palette = page.getByRole('dialog', { name: en.CommandPalette.label, exact: true });

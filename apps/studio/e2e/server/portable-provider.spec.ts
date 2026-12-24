@@ -182,10 +182,7 @@ test('the composer opens only the selected provider limits and restores the exac
   expect(history).toEqual([]);
   await expect(requestBox(page)).toHaveValue('I am still writing this request.');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page
-    .getByRole('navigation', { name: 'Workspace navigation' })
-    .getByRole('button', { name: 'Usage', exact: true })
-    .click();
+  await page.getByTestId('app-sidebar').getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(dialog.getByRole('tab', { name: 'Cost', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -256,7 +253,7 @@ test('workspace usage aggregates past 50, keeps the project draft, and reads lim
     if (req.url().includes('/usage-summary?')) reads++;
   });
   const trigger = page
-    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByTestId('app-sidebar')
     .getByRole('button', { name: 'Usage', exact: true });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
