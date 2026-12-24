@@ -56,7 +56,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 내장 스킬 형식과 설치 | [내장 스킬](features/builtin-skills.md) |
 | 비서의 첫 화면·첫 실행·현황·상태 읽기 도구 | [비서](features/assistant.md) |
 | 다시 부르는 회의 봇과 팀 | [회의 봇과 팀](features/meeting-bots.md) |
-| 회의 블라인드 응답·화이트보드·실행 계획 | [회의와 실행 계획](features/meeting-whiteboard-plan.md) |
+| 회의의 블라인드 응답·결정판·작업 인계 | [회의와 실행 계획](features/meeting-whiteboard-plan.md) |
 | Git 프로젝트의 공유 설정과 신뢰 | [Shared config / .corral/](features/repo-config.md) |
 | 하네스 변경 제안과 회귀 평가 | [Harness diff & regression evals](features/harness-diff.md) |
 | 파일 경로 검색·빠른 열기 | [파일 검색](features/file-search.md) |

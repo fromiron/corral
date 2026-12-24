@@ -157,14 +157,15 @@ export function MeetingActivity({
       case 'busy':
         return { glyph: 'running', tone: 'active', parts: waiting(line.waiting) };
       case 'summary': {
-        const failed = line.failed ? t('activity.failed', { count: line.failed }) : null;
-        if (!line.answered && failed)
+        if (!line.failed) return null;
+        const failed = t('activity.failed', { count: line.failed });
+        if (!line.answered)
           return { glyph: 'failed', tone: 'warning', warning: true, text: failed };
         return {
-          glyph: failed ? 'failed' : 'done',
-          tone: failed ? 'warning' : 'success',
+          glyph: 'failed',
+          tone: 'warning',
           text: t('activity.replies', { count: line.answered }),
-          ...(failed ? { parts: <span className="shrink-0 text-warning">{failed}</span> } : {}),
+          parts: <span className="shrink-0 text-warning">{failed}</span>,
         };
       }
     }

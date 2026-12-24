@@ -67,7 +67,7 @@ export function MeetingParticipants({
       id: participant.participantId,
       name: participant.name,
       role: participant.role,
-      face: participant.face,
+      face: faceOf(participant.participantId),
       model: model(participant, participant.name),
     })),
     {

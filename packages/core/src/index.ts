@@ -61,11 +61,12 @@ export {
   meetingAnswer,
 } from './meeting.ts';
 export {
+  boardRulings,
   currentMeetingBoard,
-  meetingAnchored,
   meetingBoardDraft,
   meetingDecisionBrief,
   meetingNoteLine,
+  sameWords,
 } from './meeting-board.ts';
 export { MeetingBotError, type MeetingBotStore, MeetingBots } from './meeting-bots.ts';
 export { decisionBrief, decisionSections } from './meeting-brief.ts';

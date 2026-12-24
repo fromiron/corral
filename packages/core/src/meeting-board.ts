@@ -17,6 +17,7 @@ import { sha256Hex } from './definition-hash.ts';
 type Card = MeetingBoardState['cards'][number];
 type Group = MeetingBoardState['alternativeGroups'][number];
 type DecisionField = MeetingDecisionItemMeta['field'];
+type Ruling = MeetingBoardState['cardDispositions'][number];
 type Entry = {
   kind: Card['kind'];
   title?: string | undefined;
@@ -38,7 +39,7 @@ function emptyBoard(): MeetingBoardState {
 export const meetingNoteLine = (line: MeetingNoteLine) =>
   typeof line === 'string' ? { text: line } : line;
 
-const sameWords = (text: string) =>
+export const sameWords = (text: string) =>
   text
     .normalize('NFKC')
     .toLowerCase()
@@ -253,9 +254,21 @@ export function editBoard(
       ? board.alternativeGroups.find((g) => g.groupId === action.groupId)
       : undefined;
   if ('groupId' in action && !group) return invalid('Unknown alternative group.');
-  const itemId = (cardId: string) => `item_${meetingCommandHash(cardId)}`;
   const undisposed = (cardIds: readonly string[]) =>
     board.cardDispositions.filter((d) => !cardIds.includes(d.cardId));
+  const ruledIn = meeting.rounds.at(-1)?.roundId;
+  const ruling = (cardId: string, field: DecisionField | undefined): Ruling => {
+    const at = { cardId, itemId: boardItemId(cardId), ...(ruledIn ? { roundId: ruledIn } : {}) };
+    return field ? { disposition: 'adopted', field, ...at } : { disposition: 'rejected', ...at };
+  };
+  const choose = (cardIds: readonly string[], chosen: string, field: DecisionField) => {
+    board.cardDispositions = [
+      ...undisposed(cardIds),
+      ...cardIds
+        .filter((cardId) => board.cards.some((c) => c.cardId === cardId))
+        .map((cardId) => ruling(cardId, cardId === chosen ? field : undefined)),
+    ];
+  };
   switch (action.kind) {
     case 'pin_passage':
       if (!quote?.includes(action.text))
@@ -285,22 +298,21 @@ export function editBoard(
     case 'choose_alternative':
       if (!group!.cardIds.includes(action.cardId))
         return invalid('Choose one of the alternatives in this group.');
-      board.cardDispositions = [
-        ...undisposed(group!.cardIds),
-        ...group!.cardIds
-          .filter((cardId) => board.cards.some((c) => c.cardId === cardId))
-          .map((cardId) =>
-            cardId === action.cardId
-              ? {
-                  disposition: 'adopted' as const,
-                  cardId,
-                  itemId: itemId(cardId),
-                  field: action.field,
-                }
-              : { disposition: 'rejected' as const, cardId, itemId: itemId(cardId) },
-          ),
-      ];
+      choose(group!.cardIds, action.cardId, action.field);
       break;
+    case 'write_alternative': {
+      const same = group!.cardIds.find((cardId) => {
+        const option = board.cards.find((c) => c.cardId === cardId);
+        return option && sameWords(option.text) === sameWords(action.text);
+      });
+      const cardId = same ?? `card_${id}`;
+      if (!same) {
+        board.cards.push({ cardId, kind: 'claim', text: action.text, sourceRefs: [] });
+        group!.cardIds.push(cardId);
+      }
+      choose(group!.cardIds, cardId, 'scope');
+      break;
+    }
     case 'challenge_card':
       if (
         new Set(action.participantIds).size !== action.participantIds.length ||
@@ -318,17 +330,10 @@ export function editBoard(
     case 'set_card_disposition':
       if ((action.disposition === 'adopted') !== Boolean(action.field))
         return invalid('Only adoption takes a decision field.');
-      board.cardDispositions = undisposed([action.cardId]);
-      board.cardDispositions.push(
-        action.field
-          ? {
-              disposition: 'adopted',
-              cardId: action.cardId,
-              itemId: itemId(action.cardId),
-              field: action.field,
-            }
-          : { disposition: 'rejected', cardId: action.cardId, itemId: itemId(action.cardId) },
-      );
+      board.cardDispositions = [
+        ...undisposed([action.cardId]),
+        ruling(action.cardId, action.field),
+      ];
       break;
     case 'clear_card_disposition':
       if (
@@ -337,17 +342,6 @@ export function editBoard(
       )
         return invalid('Choose distinct existing cards.');
       board.cardDispositions = undisposed(action.cardIds);
-      break;
-    case 'set_anchor':
-      if (
-        !board.cards.some((c) => c.cardId === action.targetId) &&
-        !board.alternativeGroups.some((g) => g.groupId === action.targetId)
-      )
-        return invalid('Unknown board card or alternative group.');
-      board.anchors = [
-        ...(board.anchors ?? []).filter((anchor) => anchor.targetId !== action.targetId),
-        { targetId: action.targetId, anchored: action.anchored },
-      ];
       break;
     case 'set_live_notes':
       break;
@@ -360,17 +354,43 @@ export function editBoard(
   return { ok: true, board, card } as const;
 }
 
+const boardItemId = (cardId: string) => `item_${meetingCommandHash(cardId)}`;
+
+export function boardRulings(board: MeetingBoardState): Ruling[] {
+  const settled = new Set([
+    ...board.cardDispositions.map((d) => d.cardId),
+    ...board.alternativeGroups.flatMap((group) => group.cardIds),
+  ]);
+  return [
+    ...board.cardDispositions,
+    ...board.cards
+      .filter((card) => card.kind === 'agreement' && !settled.has(card.cardId))
+      .map(
+        ({ cardId }): Ruling => ({
+          disposition: 'adopted',
+          field: 'scope',
+          cardId,
+          itemId: boardItemId(cardId),
+        }),
+      ),
+  ];
+}
+
 export function meetingBoardDraft(content: MeetingDecisionContent, board: MeetingBoardState) {
   const draft = MeetingDecisionContent.parse(content);
   const itemMetadata: MeetingDecisionItemMeta[] = [];
-  for (const disposition of board.cardDispositions) {
-    const card = board.cards.find((c) => c.cardId === disposition.cardId);
+  const taken = new Set<string>();
+  for (const ruling of boardRulings(board)) {
+    const card = board.cards.find((c) => c.cardId === ruling.cardId);
     if (!card) continue;
-    const field =
-      disposition.disposition === 'rejected' ? 'rejectedAlternatives' : disposition.field;
-    const index = draft[field].push(card.text) - 1;
+    const field = ruling.disposition === 'rejected' ? 'rejectedAlternatives' : ruling.field;
+    const same = draft[field].findIndex(
+      (line, at) => !taken.has(`${field}:${at}`) && sameWords(line) === sameWords(card.text),
+    );
+    const index = same >= 0 ? same : draft[field].push(card.text) - 1;
+    taken.add(`${field}:${index}`);
     itemMetadata.push({
-      itemId: disposition.itemId,
+      itemId: ruling.itemId,
       field,
       index,
       boardCardId: card.cardId,
@@ -378,15 +398,6 @@ export function meetingBoardDraft(content: MeetingDecisionContent, board: Meetin
     });
   }
   return { content: draft, itemMetadata };
-}
-
-export function meetingAnchored(board: MeetingBoardState, targetId: string) {
-  const set = board.anchors?.find((anchor) => anchor.targetId === targetId);
-  if (set) return set.anchored;
-  const target =
-    board.alternativeGroups.find((group) => group.groupId === targetId) ??
-    board.cards.find((card) => card.cardId === targetId);
-  return target?.importance === 'core';
 }
 
 const DECISION_TEXT = 240;
@@ -426,7 +437,8 @@ export function meetingDecisionBrief(board: MeetingBoardState, supersedes = fals
   const clip = (text: string) =>
     text.length > DECISION_TEXT ? `${text.slice(0, DECISION_TEXT)}…` : text;
   const said = (card: Card) => clip(card.title ? `${card.title} (${card.text})` : card.text);
-  const mark = (targetId: string) => (meetingAnchored(board, targetId) ? ' [core]' : '');
+  const mark = (target: { importance?: MeetingImportance | undefined }) =>
+    target.importance === 'core' ? ' [core]' : '';
   const ruling = new Map(board.cardDispositions.map((d) => [d.cardId, d]));
   const filed = (card: Card) => {
     const ruled = ruling.get(card.cardId);
@@ -456,7 +468,7 @@ export function meetingDecisionBrief(board: MeetingBoardState, supersedes = fals
     });
     const dropped = options.filter((card) => ruling.has(card.cardId) && !chosen.includes(card));
     const pending = options.filter((card) => !ruling.has(card.cardId));
-    const head = `${mark(group.groupId)}: ${clip(group.label)}`;
+    const head = `${mark(group)}: ${clip(group.label)}`;
     const names = (cards: readonly Card[], between: string) => cards.map(option).join(between);
     if (chosen.length || (dropped.length && !pending.length))
       settled.push(
@@ -469,18 +481,18 @@ export function meetingDecisionBrief(board: MeetingBoardState, supersedes = fals
       open.push(
         `- Still open${head} (options: ${names(pending, ' | ')}). Ruled out: ${names(dropped, '; ')}`,
       );
-    } else if (options.length && meetingAnchored(board, group.groupId))
-      open.push(`- Still open${head} (options: ${names(options, ' | ')})`);
+    } else if (options.length) open.push(`- Still open${head} (options: ${names(options, ' | ')})`);
   }
   for (const card of board.cards) {
     if (grouped.has(card.cardId) || card.kind === 'candidate') continue;
     const ruled = ruling.get(card.cardId);
     if (ruled)
       settled.push(
-        `- ${ruled.disposition === 'adopted' ? FILED[ruled.field] : 'Rejected'}${mark(card.cardId)}: ${said(card)}`,
+        `- ${ruled.disposition === 'adopted' ? FILED[ruled.field] : 'Rejected'}${mark(card)}: ${said(card)}`,
       );
-    else if (!meetingAnchored(board, card.cardId)) continue;
-    else if (card.kind === 'agreement') agreed.push(`- Participants agree [core]: ${said(card)}`);
+    else if (card.kind === 'agreement')
+      agreed.push(`- Participants agree${mark(card)}: ${said(card)}`);
+    else if (card.importance !== 'core') continue;
     else open.push(`- Not ruled on [core] (${card.kind}): ${said(card)}`);
   }
   if (!settled.length && !agreed.length && !open.length)

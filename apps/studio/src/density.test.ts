@@ -119,16 +119,17 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/meeting/CollaborationSources.tsx',
     'apps/studio/src/pages/meeting/BlindDeck.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
-    'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
+    'apps/studio/src/workbench/session/composer/RecipientMenu.tsx',
     'apps/studio/src/workbench/MeetingEvidence.tsx',
     'apps/studio/src/workbench/MeetingHandoff.tsx',
     'apps/studio/src/workbench/MeetingParticipants.tsx',
     'apps/studio/src/workbench/MeetingDiagnostics.tsx',
-    'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
-    'apps/studio/src/pages/meeting/board/DecisionGate.tsx',
-    'apps/studio/src/pages/meeting/board/RoundNotes.tsx',
-    'apps/studio/src/pages/meeting/board/DecisionRail.tsx',
-    'apps/studio/src/workbench/plan/PlanOptionsPanel.tsx',
+    'apps/studio/src/pages/meeting/TalkLines.tsx',
+    'apps/studio/src/pages/meeting/board/DecisionPanel.tsx',
+    'apps/studio/src/pages/meeting/board/DecisionCards.tsx',
+    'apps/studio/src/pages/meeting/board/DecisionStrip.tsx',
+    'apps/studio/src/pages/meeting/board/HandoffSheet.tsx',
+    'apps/studio/src/workbench/DecisionDocument.tsx',
   ],
   // The browser tab's annotation overlay (its own page over the page area).
   annotate: [
@@ -212,12 +213,15 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // The approval card's subject chips sit in a line of caption text above that row; a chip
   // larger than the decision it leads to reads as the main action.
   { file: 'packages/react/src/components/ApprovalPanel.tsx', near: /onOpenArtifact\(id\)/ },
-  // The decision board's cards: each card ends in its ruling row (Adopt, Reject, Choose), which
-  // the kit permission card keeps compact, and a lane holds many of them side by side.
+  // The decision panel: a narrow column of cards, each ending in its ruling row, which the kit
+  // permission card keeps compact.
   {
-    file: 'apps/studio/src/pages/meeting/board/MeetingBoard.tsx',
+    file: 'apps/studio/src/pages/meeting/board/DecisionPanel.tsx',
     near: /<SizeScope size="compact">/,
   },
+  // The handoff sheet's quiet side actions: beside the draft's name, and under the folded rest.
+  { file: 'apps/studio/src/pages/meeting/board/HandoffSheet.tsx', near: /data-ask-draft/ },
+  { file: 'apps/studio/src/pages/meeting/board/HandoffSheet.tsx', near: /setWithoutRest/ },
   // Map zoom controls over the run graph, as the kit canvas screen's zoom controls.
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomIn/ },
   { file: 'packages/react/src/components/GraphViewport.tsx', near: /labels\.zoomOut/ },
@@ -226,8 +230,7 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // view switch compact, and the pair matches the zoom controls it shares the stage with.
   { file: 'packages/react/src/components/RunCanvas.tsx', near: /onDisplayChange\(option\)/ },
   // The meeting's top bar actions: the kit path bar keeps its actions compact.
-  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /onView\('chat'\)/ },
-  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /onView\('board'\)/ },
+  { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /data-meeting-people/ },
   { file: 'apps/studio/src/pages/meeting/MeetingActions.tsx', near: /'sessionActions'/ },
   // The Brief reader's way back to its conversation is a top bar action, compact as the kit
   // path bar keeps its actions.
@@ -241,27 +244,8 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // The meeting composer's action row: the kit composer's slot controls are compact.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'attachmentActions'/ },
   {
-    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
-    near: /size="compact"\s+variant="ghost"/,
-  },
-  // The recipients row above the composer card: its chips are the composer's chips.
-  {
-    file: 'apps/studio/src/workbench/session/composer/RecipientChips.tsx',
-    near: /data-recipient=\{recipient\}/,
-  },
-  // The collaborate and blind round toggles are the same slot controls, icons when narrow.
-  {
-    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
-    near: /aria-pressed=\{Boolean\(collaboration\)\}/,
-  },
-  {
-    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
-    near: /aria-pressed=\{blind\}/,
-  },
-  // Narrow, the plan request is the kit composer's icon slot control.
-  {
-    file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
-    near: /aria-label=\{summarise\}/,
+    file: 'apps/studio/src/workbench/session/composer/RecipientMenu.tsx',
+    near: /data-recipients=/,
   },
   // An icon button inside a chip.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'removeEvidence'/ },

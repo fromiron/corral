@@ -218,6 +218,9 @@
 .chat-turn {
   margin-bottom: 40px;
 }
+.chat-turn[data-meeting-answer] {
+  margin-bottom: 12px;
+}
 .chat-turn[data-continued] {
   margin-bottom: 0;
 }
@@ -233,27 +236,6 @@
 @layer components {
   .chat-turn {
     border-radius: var(--radius-lg);
-  }
-}
-/* The meeting: the conversation with the core decisions beside it, or the whiteboard. The core
-   decisions take a rail right of the conversation when the stage can hold both; narrower, or
-   with the rail folded, the decision line over the conversation stands in for it. */
-[data-meeting-stage] {
-  container: meeting / inline-size;
-}
-.meeting-rail,
-.meeting-rail-expand {
-  display: none;
-}
-@container meeting (min-width: 62rem) {
-  [data-meeting-stage][data-rail="open"] .meeting-rail {
-    display: flex;
-  }
-  [data-meeting-stage][data-rail="open"] .meeting-strip {
-    display: none;
-  }
-  .meeting-rail-expand {
-    display: inline-flex;
   }
 }
 /* A blind round's answers stand as one deck. Side by side it may be wider than the conversation

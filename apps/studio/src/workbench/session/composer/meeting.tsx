@@ -24,18 +24,8 @@ import {
   Textarea,
   Tooltip,
 } from '@corral/react/components';
-import {
-  EyeOff,
-  FileText,
-  History,
-  ImageIcon,
-  ListChecks,
-  MessagesSquare,
-  Pin,
-  Plus,
-  X,
-} from '@corral/react/icons';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { FileText, History, ImageIcon, Pin, Plus, X } from '@corral/react/icons';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
@@ -61,12 +51,12 @@ import {
 import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
-import { RecipientChips, type Recipients } from './RecipientChips.tsx';
+import { type AnswerMethod, RecipientMenu, type Recipients } from './RecipientMenu.tsx';
 
 import { useFileReference } from './useComposerDraft.ts';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
-// sends to the meeting, and the row of chips above the card chooses the recipients — whoever
+// sends to the meeting, and the menu in the tool line chooses the recipients — whoever
 // the meeting picks, or the chosen participants (workbench.md "회의"). The input keeps one Stop
 // beside Send. The activity bar also holds the waiting message. `/` and `@` are text here;
 // `@name` in the text is a mention the meeting reads.
@@ -108,7 +98,7 @@ function recipientsOf(
       detail: [participant.role, model?.(participant, participant.name, true)]
         .filter(Boolean)
         .join(' · '),
-      face: participant.face,
+      face: faceOf(participant.participantId),
     })),
     {
       id: SECRETARY_ID,
@@ -121,8 +111,12 @@ function recipientsOf(
 
 const isAlone = (config: MeetingConfig) => config.participants.length === 1;
 
-function chipsFor(config: MeetingConfig, value: Recipients, onChange: (next: Recipients) => void) {
-  if (!isAlone(config)) return { value, onChange };
+function recipientsFor(
+  config: MeetingConfig,
+  value: Recipients,
+  onChange: (next: Recipients) => void,
+) {
+  if (!isAlone(config)) return { auto: true, value, onChange };
   const only = config.participants.map((participant) => participant.participantId);
   return {
     auto: false,
@@ -142,18 +136,6 @@ function restoredRecipients(
   ]);
   const kept = (draft.meetingMentions ?? []).filter((id) => known.has(id));
   return kept.length ? kept : 'auto';
-}
-
-// Under the kit toolbar's `sm` the tool line may wrap. There the meeting's tools take a width
-// that does not change with its state, so the line count, and the input's edges, stay put.
-const COMPACT = '(max-width: 639px)';
-const compactNow = () =>
-  typeof window.matchMedia === 'function' && window.matchMedia(COMPACT).matches;
-function onCompactChange(change: () => void) {
-  if (typeof window.matchMedia !== 'function') return () => {};
-  const media = window.matchMedia(COMPACT);
-  media.addEventListener?.('change', change);
-  return () => media.removeEventListener?.('change', change);
 }
 
 /** A meeting's composer: the conversation's card with the recipients as its send target. */
@@ -180,15 +162,10 @@ export function MeetingSend({
   const serverMode = useServices().mode === 'server';
   const model = useMeetingModelLabel(mode);
   const { sendKey } = usePreferences();
-  const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
-  const [method, setMethod] = useState<'chat' | 'blind' | 'synthesize' | 'verify'>('chat');
-  const blind = method === 'blind';
-  const collaboration = method === 'synthesize' || method === 'verify' ? method : null;
-  const broadcast = method !== 'chat';
+  const [method, setMethod] = useState<AnswerMethod>('chat');
+  const [verify, setVerify] = useState(false);
+  const collaboration = method !== 'together' ? null : verify ? 'verify' : 'synthesize';
   const people = useMeetingPeople(view.config);
-  const summarise = t('summarise', { name: people.nameOf(SECRETARY_ID) });
-  const everyone = view.config.participants.map((participant) => participant.participantId);
-  const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
   const [picked, setPicked] = useState(restored.references);
@@ -291,7 +268,7 @@ export function MeetingSend({
       text: trimmed,
       ...(collaboration
         ? { collaboration }
-        : blind
+        : method === 'apart'
           ? { blind: true }
           : recipients === 'auto'
             ? {}
@@ -300,7 +277,10 @@ export function MeetingSend({
       ...(images.length ? { images } : {}),
     });
     if (result?.ok) {
-      if (collaboration) setMethod('chat');
+      if (collaboration) {
+        setMethod('chat');
+        setVerify(false);
+      }
       if (active && draftRevision.current === submittedRevision) setSentRevision(submittedRevision);
       clearSentComposerDraft(view.sessionId, submittedRevision);
     }
@@ -367,17 +347,6 @@ export function MeetingSend({
   };
   return (
     <ComposerSurface.Shell>
-      <div className="mx-1 pb-1.5 @sm/composer-surface:mx-5">
-        <RecipientChips
-          id={recipientsId}
-          {...chipsFor(view.config, broadcast ? everyone : recipients, setRecipients)}
-          people={recipientsOf(view.config, people, model)}
-          alone={SECRETARY_ID}
-          disabled={sending || broadcast}
-          {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
-          onPointerPress={() => input.current?.focus()}
-        />
-      </div>
       <MeetingActivity
         view={view}
         onReadStage={onReadStage}
@@ -398,8 +367,6 @@ export function MeetingSend({
       <ComposerCard
         label={t('message')}
         placeholder={t('placeholder')}
-        // The box is described by whom it goes to, as a conversation's is by its target.
-        describedBy={recipientsId}
         maxLength={20000}
         inputRef={input}
         text={text}
@@ -426,14 +393,14 @@ export function MeetingSend({
             {collaboration ? (
               <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">
                 <span className="min-w-0 flex-1 basis-48 text-muted-foreground">
-                  {tb('collaborationEstimate', { count: everyone.length * 2 + 1 })}
+                  {tb('collaborationEstimate', { count: view.config.participants.length * 2 + 1 })}
                 </span>
                 <Button
                   variant="ghost"
-                  active={method === 'verify'}
-                  aria-pressed={method === 'verify'}
+                  active={verify}
+                  aria-pressed={verify}
                   disabled={sending}
-                  onClick={() => setMethod(method === 'verify' ? 'synthesize' : 'verify')}
+                  onClick={() => setVerify(!verify)}
                 >
                   {tb('verifyAnswer')}
                 </Button>
@@ -474,102 +441,59 @@ export function MeetingSend({
           </>
         }
         attach={
-          <Menu onOpenChange={menuOpenChange(toInput)}>
-            <Tooltip content={t('attachmentActions')}>
-              <MenuTrigger
-                render={
-                  <Button variant="ghost" size="icon-compact" aria-label={t('attachmentActions')} />
-                }
-              >
-                <Plus />
-              </MenuTrigger>
-            </Tooltip>
-            <MenuPopup align="start">
-              {serverMode ? (
-                <MenuItem
-                  icon={ImageIcon}
-                  disabled={held || images.length >= IMAGE_MAX_COUNT}
-                  onClick={() => imageFiles.current?.click()}
-                >
-                  {tc('attachImages')}
-                </MenuItem>
-              ) : null}
-              <MenuItem
-                icon={FileText}
-                disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
-                onClick={() => textFiles.current?.click()}
-              >
-                {tc('attachText')}
-              </MenuItem>
-              <MenuItem
-                icon={History}
-                disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
-                onClick={() => showEvidence(true)}
-              >
-                {t('evidenceResults')}
-              </MenuItem>
-              <MenuItem icon={Pin} disabled={held} onClick={() => setPinsOpen(true)}>
-                {t('earlierPins')}
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        }
-        // The secretary's plan comes before the keys, as a conversation's request settings do:
-        // the key hint stays right beside Send. Narrow, it is an icon with its name.
-        settings={
           <>
-            {isAlone(view.config) ? null : (
-              <>
-                <Tooltip content={tb('collaborationHint')}>
-                  <Button
-                    variant="ghost"
-                    size={compact ? 'icon-compact' : 'compact'}
-                    active={Boolean(collaboration)}
-                    aria-pressed={Boolean(collaboration)}
-                    {...(compact ? { 'aria-label': tb('collaborate') } : {})}
-                    disabled={sending}
-                    onClick={() => setMethod(collaboration ? 'chat' : 'synthesize')}
-                  >
-                    {compact ? <MessagesSquare aria-hidden /> : tb('collaborate')}
-                  </Button>
-                </Tooltip>
-                <Tooltip content={tb('blindHint')}>
-                  <Button
-                    variant="ghost"
-                    size={compact ? 'icon-compact' : 'compact'}
-                    active={blind}
-                    aria-pressed={blind}
-                    {...(compact ? { 'aria-label': tb('blindRound') } : {})}
-                    disabled={sending}
-                    onClick={() => setMethod(blind ? 'chat' : 'blind')}
-                  >
-                    {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
-                  </Button>
-                </Tooltip>
-              </>
-            )}
-            {compact ? (
-              <Tooltip content={summarise}>
-                <Button
-                  size="icon-compact"
-                  variant="ghost"
-                  aria-label={summarise}
-                  disabled={cannotRequestMinutes}
-                  onClick={requestMinutes}
+            <Menu onOpenChange={menuOpenChange(toInput)}>
+              <Tooltip content={t('attachmentActions')}>
+                <MenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label={t('attachmentActions')}
+                    />
+                  }
                 >
-                  <ListChecks aria-hidden />
-                </Button>
+                  <Plus />
+                </MenuTrigger>
               </Tooltip>
-            ) : (
-              <Button
-                size="compact"
-                variant="ghost"
-                disabled={cannotRequestMinutes}
-                onClick={requestMinutes}
-              >
-                {summarise}
-              </Button>
-            )}
+              <MenuPopup align="start">
+                {serverMode ? (
+                  <MenuItem
+                    icon={ImageIcon}
+                    disabled={held || images.length >= IMAGE_MAX_COUNT}
+                    onClick={() => imageFiles.current?.click()}
+                  >
+                    {tc('attachImages')}
+                  </MenuItem>
+                ) : null}
+                <MenuItem
+                  icon={FileText}
+                  disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                  onClick={() => textFiles.current?.click()}
+                >
+                  {tc('attachText')}
+                </MenuItem>
+                <MenuItem
+                  icon={History}
+                  disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                  onClick={() => showEvidence(true)}
+                >
+                  {t('evidenceResults')}
+                </MenuItem>
+                <MenuItem icon={Pin} disabled={held} onClick={() => setPinsOpen(true)}>
+                  {t('earlierPins')}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+            <RecipientMenu
+              {...recipientsFor(view.config, recipients, setRecipients)}
+              people={recipientsOf(view.config, people, model)}
+              alone={SECRETARY_ID}
+              disabled={sending}
+              method={method}
+              onMethod={isAlone(view.config) ? undefined : setMethod}
+              toInput={toInput}
+            />
           </>
         }
       />
@@ -696,15 +620,16 @@ function QueuedMessageEditor({
   const [saving, setSaving] = useState(false);
   return (
     <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-col gap-2 rounded-lg fill-control p-2">
-      {/* The same recipients as the composer's. */}
-      <RecipientChips
-        {...chipsFor(config, mentions.length ? mentions : 'auto', (next) =>
-          setMentions(next === 'auto' ? [] : [...next]),
-        )}
-        people={recipientsOf(config, people)}
-        alone={SECRETARY_ID}
-        disabled={saving}
-      />
+      <div>
+        <RecipientMenu
+          {...recipientsFor(config, mentions.length ? mentions : 'auto', (next) =>
+            setMentions(next === 'auto' ? [] : [...next]),
+          )}
+          people={recipientsOf(config, people)}
+          alone={SECRETARY_ID}
+          disabled={saving}
+        />
+      </div>
       <Textarea
         aria-label={t('queued')}
         value={text}

@@ -6,8 +6,9 @@ import {
   MenuPopup,
   MenuSeparator,
   MenuTrigger,
+  Tooltip,
 } from '@corral/react/components';
-import { Ellipsis, MessagesSquare, Presentation } from '@corral/react/icons';
+import { Ellipsis } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -16,28 +17,32 @@ import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useChatDensityRow } from '../../workbench/ChatView.tsx';
 import { OUTLINE_COMMAND } from '../../workbench/ConversationOutline.tsx';
+import { FaceStack, type Person } from '../../workbench/FaceStack.tsx';
 import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 
+const FACES = 5;
+
 export function MeetingActions({
   session,
   activeRoundId,
-  board,
-  onView,
+  people,
+  onDecisions,
   onParticipants,
 }: {
   session: WorkSession;
   activeRoundId: string | null;
-  board: boolean;
-  onView(view: 'chat' | 'board'): void;
+  people: readonly Person[];
+  onDecisions?: (() => void) | undefined;
   onParticipants(): void;
 }) {
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
   const t = useTranslations('Sessions');
   const tm = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const td = useTranslations('Desktop');
   const chatDensityRow = useChatDensityRow();
   const command = useTranslations('Commands');
@@ -88,6 +93,9 @@ export function MeetingActions({
       group,
       run: onParticipants,
     },
+    ...(onDecisions
+      ? [{ id: 'session:decisions', title: tb('title'), group, run: onDecisions }]
+      : []),
     {
       id: 'session:rename',
       title: command('rename'),
@@ -134,27 +142,23 @@ export function MeetingActions({
           {error}
         </p>
       ) : null}
-      <fieldset data-meeting-views className="flex shrink-0 gap-0.5">
-        <legend className="sr-only">{tm('views.label')}</legend>
+      <Tooltip content={tm('participants')}>
         <Button
-          variant={board ? 'ghost' : 'secondary'}
+          variant="ghost"
           size="compact"
-          aria-pressed={!board}
-          onClick={() => onView('chat')}
+          data-meeting-people
+          aria-label={tm('participants')}
+          className="px-1"
+          onClick={onParticipants}
         >
-          <MessagesSquare />
-          {tm('views.chat')}
+          <FaceStack people={people.slice(0, FACES)} size={22} />
+          {people.length > FACES ? (
+            <span className="text-caption text-muted-foreground tabular-nums">
+              +{people.length - FACES}
+            </span>
+          ) : null}
         </Button>
-        <Button
-          variant={board ? 'secondary' : 'ghost'}
-          size="compact"
-          aria-pressed={board}
-          onClick={() => onView('board')}
-        >
-          <Presentation />
-          {tm('views.board')}
-        </Button>
-      </fieldset>
+      </Tooltip>
       <Menu>
         <MenuTrigger
           render={
@@ -170,6 +174,7 @@ export function MeetingActions({
         <MenuPopup align="end" className="min-w-52">
           {chatDensityRow()}
           {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
+          {onDecisions ? <MenuItem onClick={onDecisions}>{tb('title')}</MenuItem> : null}
           <MenuItem onClick={onParticipants}>{tm('participants')}</MenuItem>
           <MenuSeparator />
           <MenuItem disabled={busy} onClick={() => setRenaming(session)}>

@@ -85,7 +85,7 @@ export function BlindDeck({
                   name={nameOf(answer.participantId)}
                   face={faceOf(answer.participantId)}
                   pose={answer.status === 'running' ? 'running' : undefined}
-                  avatarSize={faceOf(answer.participantId) ? 28 : 20}
+                  avatarSize={24}
                   trailing={
                     answer.status === 'answered' ? (
                       <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">

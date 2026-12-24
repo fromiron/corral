@@ -21,10 +21,12 @@ export function WaitingStage({
   stage,
   nameOf,
   faceOf,
+  faceSize,
 }: {
   stage: Round;
   nameOf(participantId: string): string;
   faceOf(participantId: string): MeetingBotFace | undefined;
+  faceSize: number;
 }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
@@ -35,14 +37,13 @@ export function WaitingStage({
     <ul aria-label={tb(words.label)} className="chat-turn m-0 flex list-none flex-col gap-3 p-0">
       {stage.answers.map((answer) => {
         const working = answer.status === 'running';
-        const face = faceOf(answer.participantId);
         return (
           <li key={answer.participantId} data-waiting-for={answer.participantId}>
             <AgentIdentity
               name={nameOf(answer.participantId)}
-              face={face}
+              face={faceOf(answer.participantId)}
               pose={working ? 'running' : undefined}
-              avatarSize={face ? 28 : 20}
+              avatarSize={faceSize}
               trailing={
                 <>
                   <AgentStatusLabel

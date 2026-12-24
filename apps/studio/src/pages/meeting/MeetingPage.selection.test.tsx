@@ -430,7 +430,7 @@ describe('a mention chain stopped at its limit', () => {
       expect(note?.textContent).toContain(
         kind === 'total' ? '4 model calls' : '4 simultaneous model calls',
       );
-      expect(note?.textContent).toContain('whiteboard');
+      expect(note?.textContent).toContain('Decisions');
     },
   );
 
@@ -597,20 +597,23 @@ describe('a mention chain stopped at its limit', () => {
   });
 });
 
-it('kept recipients come back pressed, and the row names them for assistive tech', async () => {
+it('kept recipients come back chosen, and the menu names them for assistive tech', async () => {
   writeComposerDraft('session_1', {
     text: 'For the two of you',
     meetingMentions: ['p2', 'p1'],
     references: [],
   });
   const f = await mount(view([round('r1')]), { compact: true });
-  const row = f.container.querySelector('[data-slot="recipient-chips"]');
-  expect(row?.getAttribute('aria-label')).toBe('Recipients: Architect, Builder');
-  expect(
-    [...(row?.querySelectorAll('button[aria-pressed="true"]') ?? [])].map((chip) =>
-      chip.getAttribute('data-recipient'),
-    ),
-  ).toEqual(['p1', 'p2']);
+  const trigger = f.container.querySelector<HTMLElement>('[data-recipients]');
+  expect(trigger?.getAttribute('aria-label')).toBe('To: Architect, Builder');
+  await act(async () => trigger?.click());
+  await vi.waitFor(() =>
+    expect(
+      [...document.body.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')].map(
+        (item) => item.getAttribute('data-recipient'),
+      ),
+    ).toEqual(['p1', 'p2']),
+  );
 });
 
 describe('the meeting’s activity bar', () => {
@@ -807,12 +810,11 @@ describe('the meeting’s activity bar', () => {
     expect(roleRow?.textContent).not.toContain(m.status.running);
   });
 
-  it('a chain stopped at its limit: the line is at rest, with nothing to go to', async () => {
+  it('a chain stopped at its limit leaves no line: the conversation already says it', async () => {
     const f = await mount(
       view([round('r1', { chainLimit: { participantId: 'p2' }, answers: [answered('p2')] })]),
     );
-    expect(activity(f.container)?.getAttribute('data-line')).toBe('summary');
-    expect(said(f.container)).toContain('1 reply');
+    expect(said(f.container)).toBe('');
     expect(viewButton(f.container)).toBeUndefined();
   });
 
@@ -856,7 +858,6 @@ describe('the meeting’s activity bar', () => {
 
   it('an empty meeting keeps its live region silent and leaves no blank activity row', async () => {
     const f = await mount(view([]));
-    expect(activity(f.container)?.getAttribute('data-line')).toBe('none');
     expect(activity(f.container)?.querySelector('[role="status"]')?.textContent).toBe('');
     expect(activity(f.container)?.querySelector('[data-activity-bar] > .h-8')).toBeNull();
   });

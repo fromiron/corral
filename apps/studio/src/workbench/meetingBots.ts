@@ -1,5 +1,6 @@
 import type { MeetingBotsClient } from '@corral/client';
 import {
+  MEETING_BOT_FACES,
   type MeetingBotBook,
   type MeetingBotDraft,
   type MeetingBotFace,
@@ -120,8 +121,15 @@ export function useMeetingBots() {
   };
 }
 
-export const faceIn = (config: MeetingConfig, participantId: string) =>
-  config.participants.find((person) => person.participantId === participantId)?.face;
+const SPARE_FACES = MEETING_BOT_FACES.filter((face) => face !== 'horse');
+
+export function faceIn({ participants }: MeetingConfig, participantId: string) {
+  const person = participants.find((item) => item.participantId === participantId);
+  if (!person || person.face) return person?.face;
+  const used = new Set(participants.map((item) => item.face));
+  const spare = SPARE_FACES.filter((face) => !used.has(face));
+  return spare[participants.filter((item) => !item.face).indexOf(person)];
+}
 
 export const facesOf = (bots: readonly BotCard[]) =>
   bots.map((bot) => ({ id: bot.botId, name: bot.name, face: bot.face }));
