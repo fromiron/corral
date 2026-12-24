@@ -362,8 +362,6 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
   if (!ran) throw new Error('Expected an observed command call');
   await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   const entry = page.locator(`[data-step-entry="${ran.executionId}"]`);
-  const expand = entry.locator('button[aria-expanded]');
-  if ((await expand.getAttribute('aria-expanded')) !== 'true') await expand.click();
   await entry.locator(`[data-trace-call="${ran.toolCallId}"] button`).click();
   const inspector = page.getByTestId('trace-call');
   await expect(inspector).toContainText('before and after the command');

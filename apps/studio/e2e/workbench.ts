@@ -730,3 +730,11 @@ export async function askBeforeTools(page: Page) {
     .click();
   await expect(chip).toContainText('Ask');
 }
+
+export async function chooseInRecordMenu(page: Page, name: string | RegExp) {
+  await page
+    .getByTestId('run-monitor')
+    .getByRole('button', { name: /^(More|더 보기)$/ })
+    .click();
+  await page.getByRole('menuitem', { name }).click();
+}

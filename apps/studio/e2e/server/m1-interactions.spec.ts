@@ -14,6 +14,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import {
   activityBar,
+  chooseInRecordMenu,
   newConversation,
   openActivity,
   openCompareModels,
@@ -915,10 +916,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
   await openPanelTab(page, 'Trace');
   await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(current().runId);
   // The run's status parts are rows of Run info's overview.
-  await page
-    .getByTestId('run-monitor')
-    .getByRole('button', { name: 'Run info', exact: true })
-    .click();
+  await chooseInRecordMenu(page, 'Run info');
   for (const card of ['environment', 'context', 'connections', 'changes'])
     await expect(page.getByTestId(`status-${card}`)).toBeVisible();
   await page

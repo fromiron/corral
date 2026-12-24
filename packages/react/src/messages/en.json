@@ -8244,7 +8244,6 @@
     "checks": "Checks",
     "visual": "Visual comparison",
     "review": "Review changes",
-    "runSteps": "Total steps",
     "roundFinished": "Round {round} finished"
   },
   "RunSummary": {
@@ -8296,7 +8295,6 @@
     "toolCall": "Tool call",
     "expandCalls": "{count, plural, one {# call} other {# calls}} of {name}",
     "previousAttempts": "Previous attempts and rounds ({count})",
-    "callsCount": "{count, plural, one {# call} other {# calls}}",
     "workLog": "Work log",
     "failedCalls": "{count, plural, one {# failed call} other {# failed calls}}",
     "openFirstFailure": "Inspect first failed call",
@@ -8315,18 +8313,30 @@
     "openTrace": "Open trace",
     "call": {
       "noFailureReason": "No failure reason was recorded for this call.",
-      "position": "In this run",
       "outcomeUnknown": "Outcome unknown",
       "progressMessages": "Progress messages",
-      "started": "Started",
       "duration": "Duration",
       "execution": "Execution",
       "status": "Status",
       "openExecution": "Open execution",
-      "openRecord": "Open in Events"
+      "openRecord": "Open in Events",
+      "startedAt": "Started at {time}"
     },
     "seconds": "{value}s",
-    "milliseconds": "{value}ms"
+    "milliseconds": "{value}ms",
+    "mix": {
+      "model": "Model",
+      "tool": "Tools",
+      "wait": "Waiting"
+    },
+    "approval": {
+      "allowed": "Allowed",
+      "declined": "Declined",
+      "unanswered": "No answer"
+    },
+    "commandFailed": "Failed",
+    "commandPassed": "Passed",
+    "moreViews": "More"
   },
   "TraceProviderUsage": {
     "heading": "Provider metrics",

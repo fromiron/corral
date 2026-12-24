@@ -67,7 +67,7 @@ export function commandOutput(body: string | null): string | null {
     const { output } = JSON.parse(body ?? '') as { output?: unknown };
     const text =
       typeof output === 'object' && output !== null ? (output as { text?: unknown }).text : output;
-    return typeof text === 'string' && text.trim() ? text.trimEnd() : null;
+    return typeof text === 'string' && text.trim() ? text.trimEnd().replace(/^(\s*\n)+/, '') : null;
   } catch {
     return null;
   }

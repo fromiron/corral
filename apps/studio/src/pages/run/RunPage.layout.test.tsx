@@ -2373,8 +2373,20 @@ describe('a run tab beside the conversation and over it', () => {
     );
   const viewRow = (container: HTMLElement) =>
     container.querySelector<HTMLElement>('[data-run-view-row]');
+  const moreViews = (container: HTMLElement) =>
+    container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${messages.RunSummary.moreViews}"]`,
+    );
+  const chooseMore = async (container: HTMLElement, name: string) => {
+    await act(async () => moreViews(container)?.click());
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) =>
+      entry.textContent?.startsWith(name),
+    );
+    expect(item).toBeDefined();
+    await act(async () => item?.click());
+  };
 
-  it('has no head for a going run with nothing to answer or confirm, and opens Run info from the snapshot’s first row', async () => {
+  it('has no head for a going run with nothing to answer or confirm, and opens Run info from the menu on the snapshot’s first row', async () => {
     const { container, run, setOperable } = await mount(
       {},
       'Summarise the release',
@@ -2386,10 +2398,9 @@ describe('a run tab beside the conversation and over it', () => {
     expect(header(container)).toBeNull();
     expect(container.querySelector('[data-run-title]')).toBeNull();
     expect(container.querySelector('[data-testid="run-status"]')).toBeNull();
-    // Beside the conversation the tab is the snapshot: no view row, Run info on its first row.
-    const info = runInfo(container);
+    // Beside the conversation the tab is the snapshot: no view row, the other views in one menu.
     expect(viewRow(container)?.hidden).toBe(true);
-    expect(info?.closest('[data-run-snapshot-row]')).not.toBeNull();
+    expect(moreViews(container)?.closest('[data-run-snapshot-row]')).not.toBeNull();
     await act(async () =>
       run.setState({
         events: [
@@ -2400,7 +2411,7 @@ describe('a run tab beside the conversation and over it', () => {
         ] as never,
       }),
     );
-    await act(async () => info?.click());
+    await chooseMore(container, messages.RunMonitor.runInfo);
     expect(side(container)?.querySelector('[data-testid="run-facts"]')).not.toBeNull();
     // The conversation's turn says the run's permissions; Run info beside it does not say them again.
     expect(container.querySelector('[data-run-permission]')).toBeNull();
@@ -2539,7 +2550,7 @@ describe('a run tab beside the conversation and over it', () => {
     expect(viewTab(container, 'Relationships')).toBeUndefined();
   });
 
-  it('shows the views beside the conversation while the address names a record, and keeps them once one is chosen there', async () => {
+  it('shows the views beside the conversation while the address names a record or one is chosen from the menu, and Overview gives the snapshot back', async () => {
     const { container, setOperable, setTrace } = await mount(
       { event: 'evt_addressed' },
       undefined,
@@ -2550,15 +2561,62 @@ describe('a run tab beside the conversation and over it', () => {
     expect(viewRow(container)?.hidden).toBe(false);
     expect(selectedView(container)).toContain('Events');
     await chooseRunView(container, 'Overview');
+    expect(viewRow(container)?.hidden).toBe(true);
+    await chooseMore(container, messages.RunMonitor.time);
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Overview');
-    expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+    expect(selectedView(container)).toContain(messages.RunMonitor.time);
     // A visit to the trace gives the tab beside the conversation its snapshot back.
     await setOperable(false);
     await setTrace(true);
     await setTrace(false);
     await setOperable(true);
     expect(viewRow(container)?.hidden).toBe(true);
+  });
+
+  it('unfolds a call under its own row beside the conversation, folds it again, and opens it at the side over it', async () => {
+    const { container, run, setOperable } = await mount(
+      {},
+      'Summarise the release',
+      false,
+      undefined,
+      beside(),
+    );
+    const at = (type: string, payload: object, seq: number) => ({
+      type,
+      payload,
+      runId: 'run_layout',
+      runSeq: seq,
+      eventId: `evt_${seq}`,
+      recordedAt: new Date(seq * 1000).toISOString(),
+    });
+    const only = { ...graphExecution('exec_1', 'worker'), status: 'succeeded' as const };
+    await populateGraph(run, [only], 'succeeded');
+    await act(async () =>
+      run.setState({
+        events: [
+          at('execution.created', only, 1),
+          at('tool.started', { executionId: 'exec_1', toolCallId: 'call_1' }, 2),
+          at('tool.finished', { executionId: 'exec_1', toolCallId: 'call_1', error: null }, 3),
+          at('execution.settled', { executionId: 'exec_1', outcome: 'succeeded' }, 4),
+        ] as never,
+      }),
+    );
+    const row = () =>
+      container.querySelector<HTMLButtonElement>('[data-trace-call="call_1"] > button');
+    const detail = () => container.querySelector('[data-testid="trace-call"]');
+    expect(row()?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => row()?.click());
+    expect(row()?.getAttribute('aria-expanded')).toBe('true');
+    expect(detail()?.closest('[data-trace-call="call_1"]')).not.toBeNull();
+    expect(side(container)?.contains(detail() ?? null)).not.toBe(true);
+    await act(async () => row()?.click());
+    expect(row()?.getAttribute('aria-expanded')).toBe('false');
+    expect(detail()).toBeNull();
+
+    await setOperable(false);
+    await act(async () => row()?.click());
+    expect(row()?.getAttribute('aria-pressed')).toBe('true');
+    expect(side(container)?.contains(detail())).toBe(true);
   });
 
   it('keeps Run info at the end of the view row on the run page too', async () => {
@@ -2604,7 +2662,7 @@ describe('a run tab beside the conversation and over it', () => {
     expect(container.textContent).not.toContain('Failed to fetch');
   });
 
-  it('gives the focus to Run info when the snapshot’s head loses its Respond', async () => {
+  it('gives the focus to the snapshot’s menu when its head loses Respond', async () => {
     const other = document.createElement('h2');
     other.setAttribute('data-run-title', '');
     other.tabIndex = -1;
@@ -2619,7 +2677,7 @@ describe('a run tab beside the conversation and over it', () => {
     await waitFor(run, 0);
     await frames();
     expect(header(container)).toBeNull();
-    expect(document.activeElement).toBe(runInfo(container));
+    expect(document.activeElement).toBe(moreViews(container));
   });
 });
 

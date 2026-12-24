@@ -214,7 +214,10 @@ function show(
     root.unmount();
     container.remove();
   });
-  const step = (id: string) => container.querySelector<HTMLElement>(`[data-trace-step="${id}"]`);
+  const step = (id: string) =>
+    container.querySelector<HTMLElement>(
+      `[${over.compact ? 'data-step-entry' : 'data-trace-step'}="${id}"]`,
+    );
   return { container, step, onSelectExecution, onSelectCall, render };
 }
 
@@ -233,7 +236,6 @@ it('leaves the state and the time of a run’s only step to the head that says t
   const headed = show({ projection: alone, events: own, stateShown: true });
   expect(headed.container.textContent).not.toContain(done);
   expect(row(headed.container)?.textContent).not.toContain('5.0');
-  expect(row(headed.container)?.querySelector(`[role="img"][aria-label="${done}"]`)).not.toBeNull();
 
   const unheaded = show({ projection: alone, events: own });
   expect(row(unheaded.container)?.textContent).toContain(done);
@@ -378,39 +380,29 @@ it('does not advertise a failure before it finishes or when its effect was cance
   ).toBeNull();
 });
 
-it('lists delegated tasks without a mini timeline or expanded call lists', () => {
-  const { container } = show({ compact: true });
-  expect(container.querySelectorAll('[data-trace-step]')).toHaveLength(2);
-  expect(container.querySelector('[data-testid="trace-steps"], [data-call-kind]')).toBeNull();
+it('beside the conversation gives each agent one row and leaves the token figures to the trace', () => {
+  const { container, step } = show({ compact: true });
+  expect(container.querySelectorAll('[data-step-entry]')).toHaveLength(2);
+  expect(step('lead')?.querySelector('[data-trace-call]')).toBeNull();
+  expect(step('helper')?.querySelectorAll('[data-trace-call]')).toHaveLength(2);
+  expect(container.querySelector('[data-testid="trace-steps"]')).toBeNull();
   expect(container.querySelector('[data-testid="trace-context"]')).toBeNull();
   expect(container.querySelector('[data-testid="trace-usage"]')).toBeNull();
-  expect(container.querySelector('[aria-expanded]')).toBeNull();
-  expect(container.querySelector('[data-trace-call]')).toBeNull();
 });
 
-it('keeps the failed Snapshot row’s reason and observed elapsed time in its accessible description', () => {
-  const { step } = show({ compact: true });
-  const button = step('helper')?.querySelector('button');
-  const describe = (attribute: string) =>
-    button
-      ?.getAttribute(attribute)
-      ?.split(' ')
-      .map((id) => document.getElementById(id)?.textContent)
-      .join(' ');
-  expect(describe('aria-labelledby')).toContain('Draft the notes');
-  expect(button?.textContent).toBe(describe('aria-labelledby'));
-  expect(describe('aria-describedby')).toContain('bash exited with 1');
-  expect(describe('aria-describedby')).toContain('2.0s');
-});
-
-it('selects only the matching Snapshot execution from its reason, name or elapsed time', () => {
+it('describes a failed agent’s row by its recorded reason and selects that execution', () => {
   const { step, onSelectExecution, onSelectCall } = show({ compact: true });
+  const button = step('helper')?.querySelector('button');
+  expect(button?.textContent).toContain('Draft the notes');
+  expect(button?.textContent).toContain('2.0s');
+  expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+    'bash exited with 1',
+  );
   act(() => {
-    step('helper')?.querySelector<HTMLElement>('[title="bash exited with 1"]')?.click();
+    button?.click();
     step('lead')?.querySelector<HTMLElement>('button')?.click();
-    step('helper')?.querySelector<HTMLElement>('[id$="-elapsed"]')?.click();
   });
-  expect(onSelectExecution.mock.calls).toEqual([['helper'], ['lead'], ['helper']]);
+  expect(onSelectExecution.mock.calls).toEqual([['helper'], ['lead']]);
   expect(onSelectCall).not.toHaveBeenCalled();
 });
 
@@ -442,9 +434,6 @@ it('shows closed waits and repeated waits for the same work, leaving an open wai
   expect(waits).toContain('2.0s');
   expect(waits).toContain('1 repeated wait request');
   expect(waits).not.toContain('Waiting for approval');
-  expect(
-    show({ compact: true, events: history }).step('helper')?.querySelector('[data-trace-waits]'),
-  ).toBeNull();
 });
 
 it('counts matching completed waits when the run withheld their arguments', () => {
@@ -630,14 +619,12 @@ it.each([false, true])(
         ]),
       ],
     });
-    const rows = board.container.querySelectorAll(
-      compact ? '[data-trace-step]' : '[data-step-entry]',
-    );
+    const rows = board.container.querySelectorAll('[data-step-entry]');
     expect(rows).toHaveLength(2);
     const caller = rows[1]!;
     expect(caller.textContent).toContain('Draft the notes');
+    expect(caller.textContent).toContain('model-b');
     if (!compact) {
-      expect(caller.textContent).toContain('model-b');
       const context = board.container.querySelector('[data-trace-context="second"]');
       expect(context?.textContent).toContain('Draft the notes');
       expect(context?.textContent).toContain('Consultation 2');
@@ -911,7 +898,7 @@ it('keeps same-ID model and tool marks separate and reports their observed outco
 });
 
 it.each([
-  [null, 'succeeded', 'Completed'],
+  [null, 'succeeded', null],
   ['tool_failed', 'failed', 'Failed'],
   ['tool_cancelled', 'cancelled', 'Cancelled'],
 ])('labels a settled tool call from its recorded outcome (%s)', (error, status, word) => {
@@ -920,7 +907,7 @@ it.each([
   const { step } = show({ compact: true, events: history, replayAt: START + 480 });
   const mark = step('lead')?.querySelector<HTMLElement>('[data-call-kind="tool"]');
   expect(mark?.dataset.callStatus).toBe(status);
-  expect(mark?.title).toBe(`Tool call · ${word} · 240ms`);
+  expect(mark?.title).toBe(['Tool call', word, '240ms'].filter(Boolean).join(' · '));
 });
 
 it('keeps a single task expanded with a retry and an observer, and still opens the prior attempt', () => {
@@ -945,7 +932,11 @@ it('keeps a single task expanded with a retry and an observer, and still opens t
       created('lead', 'lead', 0),
       record('execution.settled', { executionId: 'lead', outcome: 'failed' }, 100),
       record('execution.created', retry, 110),
-      created('advice', 'writer', 120),
+      record(
+        'execution.created',
+        execution('advice', 'writer', 'succeeded', { purpose: 'advisor' }),
+        120,
+      ),
       record('tool.started', { executionId: 'again', toolCallId: 'new' }, 150),
     ],
   });

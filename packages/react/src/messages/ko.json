@@ -8244,7 +8244,6 @@
     "checks": "검사",
     "visual": "시각 비교",
     "review": "변경 검토",
-    "runSteps": "전체 단계",
     "roundFinished": "{round}회차 실행 완료"
   },
   "RunSummary": {
@@ -8296,7 +8295,6 @@
     "toolCall": "도구 호출",
     "expandCalls": "{name}의 호출 {count}개",
     "previousAttempts": "이전 시도·회차 {count}개",
-    "callsCount": "호출 {count}건",
     "workLog": "작업 기록",
     "failedCalls": "실패한 호출 {count}개",
     "openFirstFailure": "첫 실패 호출 보기",
@@ -8315,18 +8313,30 @@
     "openTrace": "트레이스 열기",
     "call": {
       "noFailureReason": "이 호출의 실패 사유가 기록되지 않았습니다.",
-      "position": "실행 내 위치",
       "outcomeUnknown": "결과 미확인",
       "progressMessages": "진행 안내",
-      "started": "시작",
       "duration": "걸린 시간",
       "execution": "실행 단위",
       "status": "상태",
       "openExecution": "실행 상세 열기",
-      "openRecord": "이벤트에서 보기"
+      "openRecord": "이벤트에서 보기",
+      "startedAt": "{time}에 시작"
     },
     "seconds": "{value}초",
-    "milliseconds": "{value}ms"
+    "milliseconds": "{value}ms",
+    "mix": {
+      "model": "모델",
+      "tool": "도구",
+      "wait": "대기"
+    },
+    "approval": {
+      "allowed": "허용함",
+      "declined": "거절함",
+      "unanswered": "답 없음"
+    },
+    "commandFailed": "실패",
+    "commandPassed": "성공",
+    "moreViews": "더 보기"
   },
   "TraceProviderUsage": {
     "heading": "공급자별 지표",

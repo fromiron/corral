@@ -24,7 +24,7 @@ test.describe('recorded investigations', () => {
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20000 });
     await openExecutionTrace(page);
     const views = page.getByRole('tablist', { name: 'Run views', exact: true });
-    await expect(page.getByTestId('trace-ledger')).toBeVisible();
+    await expect(page.getByTestId('run-record')).toBeVisible();
     await views.getByRole('tab', { name: 'Relationships', exact: true }).click();
     await expect(graph(page)).toBeVisible();
     await expect(page.getByTestId('run-side')).toBeHidden();
@@ -111,10 +111,11 @@ test.describe('recorded investigations', () => {
       0,
     );
     await monitor.getByRole('tab', { name: 'Overview', exact: true }).click();
-    const activity = page.getByTestId('trace-ledger');
-    await expect(
-      activity.locator(`[data-step-entry="${executionId}"] .trace-ledger-main`),
-    ).toHaveAttribute('aria-pressed', 'true');
+    const activity = page.getByTestId('run-record');
+    await expect(activity.locator(`[data-snapshot-key="${executionId}"]`)).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await activity
       .getByRole('button', { name: /^(?:Investigator|Sources for part 1)/ })
       .first()
@@ -477,7 +478,7 @@ test.describe('shared advisor', () => {
     await requestBox(page).fill('Check the shipping policy.');
     await requestBox(page).press('Enter');
     await openExecutionTrace(page);
-    const ledger = page.getByTestId('trace-ledger');
+    const ledger = page.getByTestId('run-record');
     await expect(ledger.locator('[data-step-entry]')).toHaveCount(1);
     await expect(ledger.getByRole('button', { name: '3 consultations' })).toBeVisible();
     const views = page.getByRole('tablist', { name: 'Run views' });
