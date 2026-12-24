@@ -1382,6 +1382,24 @@ describe('meeting messages', () => {
     });
   });
 
+  it('the secretary answers to the name it was given, and to its old callings', async () => {
+    const f = await fixture({
+      config: { ...CONFIG, secretary: { ...CONFIG.secretary, name: '코리' } },
+    });
+    await f.send('c1', '@builder how long would it take?');
+    await f.meetings.idle(f.sessionId);
+    for (const [id, text] of [
+      ['c2', '@코리 정리해 줘'],
+      ['c3', '@비서 다시'],
+    ] as const) {
+      await f.send(id, text);
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = (await f.meetings.view(f.sessionId))!;
+    expect(view.rounds.map((round) => round.kind)).toEqual(['mention', 'secretary', 'secretary']);
+    expect(f.seen.at(-1)!.agent).toMatchObject({ name: '코리', allowedWorkTools: [] });
+  });
+
   it('legacy reply requests preserve context without a two-reply product limit', async () => {
     const f = await fixture();
     expect(await f.rebut('r0')).toMatchObject({ ok: false, error: 'invalid' });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
+import { WorkspaceStatusRequest, WorkspaceStatusResult } from './assistant.ts';
 import { CodeGraphQuery, CodeResponse, CodeScan } from './code-intelligence.ts';
 import { ReadBatchArgs } from './coding.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
@@ -345,6 +346,16 @@ const SOURCES = {
   ],
   'ci-logs-request.schema.json': [CiLogsRequest, 'urn:corral:ci-logs-request:1', 'CiLogsRequest'],
   'ci-logs-result.schema.json': [CiLogsResult, 'urn:corral:ci-logs-result:1', 'CiLogsResult'],
+  'workspace-status-request.schema.json': [
+    WorkspaceStatusRequest,
+    'urn:corral:workspace-status-request:1',
+    'WorkspaceStatusRequest',
+  ],
+  'workspace-status-result.schema.json': [
+    WorkspaceStatusResult,
+    'urn:corral:workspace-status-result:1',
+    'WorkspaceStatusResult',
+  ],
   'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
   'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],
   'proof-auth-profile.schema.json': [

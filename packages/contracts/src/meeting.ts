@@ -127,6 +127,7 @@ export const MeetingConfig = z
     participants: z.array(MeetingParticipant).min(1).max(6),
     secretary: z.strictObject({
       ...meetingModel,
+      name: z.string().trim().min(1).max(40).optional(),
       prompt: z.string().trim().min(1).max(4000).optional(),
     }),
   })
@@ -135,7 +136,12 @@ export const MeetingConfig = z
       [...participants, secretary].every((model) => !model.externalAgent || !model.reasoning),
     'Set ACP reasoning on the external model',
   )
-  .refine(({ participants }) => {
+  .refine(({ participants, secretary }) => {
+    const reserved = [
+      SECRETARY_ID,
+      '비서',
+      ...(secretary.name ? [secretary.name.toLowerCase()] : []),
+    ];
     const calledBy = (p: MeetingParticipant) =>
       [p.name, ...(p.aliases ?? [])].map((name) => name.toLowerCase());
     const callings = participants.flatMap(calledBy);
@@ -145,8 +151,8 @@ export const MeetingConfig = z
       new Set(callings).size === callings.length &&
       participants.every(
         (p) =>
-          ![SECRETARY_ID, '비서'].includes(p.participantId.toLowerCase()) &&
-          !calledBy(p).some((name) => [SECRETARY_ID, '비서'].includes(name)) &&
+          !reserved.includes(p.participantId.toLowerCase()) &&
+          !calledBy(p).some((name) => reserved.includes(name)) &&
           !participants.some(
             (other) => other !== p && calledBy(p).includes(other.participantId.toLowerCase()),
           ),

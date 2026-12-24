@@ -41,7 +41,7 @@ import {
   messageRoundId,
   type ReserveNote,
 } from './meeting-budget.ts';
-import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
+import { type ModelNames, meetingCallings, secretaryCallings } from './meeting-callings.ts';
 import {
   checkedSynthesis,
   collaborationPrompt,
@@ -177,7 +177,7 @@ function mentionsIn(
 ): string[] | null {
   const found = new Set<string>();
   const names = [
-    ...SECRETARY_CALLINGS.map((name) => ({ name, participantId: SECRETARY_ID })),
+    ...secretaryCallings(config).map((name) => ({ name, participantId: SECRETARY_ID })),
     ...meetingCallings(config.participants, { ids: true, modelNames }).map(
       ({ participantId, calling }) => ({ name: calling, participantId }),
     ),
@@ -220,7 +220,7 @@ const sameParticipants = (first: string[], second: string[]) =>
 
 function nameOf(config: MeetingConfig, participantId: string) {
   return participantId === SECRETARY_ID
-    ? 'Secretary'
+    ? (config.secretary.name ?? 'Secretary')
     : (config.participants.find((p) => p.participantId === participantId)?.name ?? participantId);
 }
 

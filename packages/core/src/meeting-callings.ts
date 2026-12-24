@@ -1,4 +1,4 @@
-import { type MeetingParticipant, SECRETARY_ID } from '@corral/contracts';
+import { type MeetingConfig, type MeetingParticipant, SECRETARY_ID } from '@corral/contracts';
 
 export type ModelNames = (profileId: string) => readonly string[];
 
@@ -12,6 +12,11 @@ export type CallableParticipant = Pick<MeetingParticipant, 'participantId' | 'na
 };
 
 export const SECRETARY_CALLINGS = [SECRETARY_ID, '비서'];
+
+export const secretaryCallings = ({ secretary }: Pick<MeetingConfig, 'secretary'>) => [
+  ...SECRETARY_CALLINGS,
+  ...(secretary.name ? [callingKey(secretary.name)] : []),
+];
 
 export const callingKey = (text: string) => text.normalize('NFC').toLowerCase();
 

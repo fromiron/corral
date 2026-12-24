@@ -1,4 +1,9 @@
-import type { AgentStartInput, RunEvent, StreamFrame } from '@corral/contracts';
+import {
+  type AgentStartInput,
+  deferredPiTools,
+  type RunEvent,
+  type StreamFrame,
+} from '@corral/contracts';
 import {
   createTextAttachment,
   directiveWithAttachments,
@@ -578,7 +583,7 @@ describe('worker lifecycle and protocol checks', () => {
     }
   });
 
-  it.each(['recall', 'ci_logs'] as const)(
+  it.each(['recall', 'ci_logs', 'workspace_status'] as const)(
     'offers %s only to an opted-in session agent',
     async (tool) => {
       for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
@@ -604,6 +609,22 @@ describe('worker lifecycle and protocol checks', () => {
       }
     },
   );
+  it('offers the assistant its one tool at once, with nothing beside it', async () => {
+    const { adapter, worker, received } = scriptedWorker();
+    const input = startInput();
+    input.sessionId = 'session';
+    input.agent.allowedWorkTools = ['workspace_status'];
+    input.agent.allowedCollaborationTools = [];
+    const handle = await adapter.start(input, recordingHost().host);
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
+    await tick();
+    const frame = StartFrame.parse(received.find((message) => message.type === 'start'));
+    expect(frame.tools).toEqual(['workspace_status']);
+    expect(deferredPiTools(frame)).toEqual([]);
+    worker.kill();
+    await handle.waitForSettlement();
+  });
+
   it('offers image generation only with agent permission and a configured profile', async () => {
     for (const enabled of [false, true]) {
       const { adapter, worker, received } = scriptedWorker();

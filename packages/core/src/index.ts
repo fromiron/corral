@@ -11,6 +11,7 @@ export {
   type ToolGateView,
 } from './admission/index.ts';
 export * from './artifact-retention.ts';
+export type { AssistantVoice } from './assistant.ts';
 export * from './attachments.ts';
 export * from './builtin-skills.ts';
 export { canonicalJson } from './canonical-json.ts';

@@ -133,6 +133,8 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /sessions/:id/meeting-handoffs | — | 출처/대상 양방향 인계 이력 `{handoffs}`. `runId`는 시작 회차, `result`의 `runId, status, artifactVersionId`는 최신 회차, `phase`는 [요청의 상태](llm-runtime.md#요청과-회차)다. `sourceTitle`·`targetTitle`은 두 세션의 지금 제목이다. `reason`은 시작하지 못했거나 멈춘 이유의 코드다: `draft_open`, `active_run`, `pending_requests`, `target_busy`, `unconfirmed`, `cancelling`, `cancelled`, `criteria_limit` 또는 시작을 거절한 오류 코드. `detail`은 같은 이유의 진단 문장이다. 한쪽 세션이 지워지면 남은 세션의 이력에 남고, 지워진 쪽은 `sourceDeleted` 또는 `targetDeleted`와 지우기 직전 제목으로 보인다 |
 | POST /sessions/:id/meeting/handoffs/:commandId/start | `MeetingHandoffStartRequest` | 저장된 초안의 동일 항목·실행 구성으로 명시 시작. 대상의 미전송 입력·진행 중 작업을 다시 확인 |
 | POST /sessions/:id/meeting/handoffs/:commandId/cancel | — | 취소 의도를 저장하고 시작과 요청의 중지를 확인한다. 확인 실패는 uncertain으로 남겨 같은 인계에서 재확인 |
+| GET · PUT /assistant | PUT: `{expectedRevision, draft:AssistantDraft}` | [비서 프로필](features/assistant.md#비서-프로필) `{profile}`. 설정한 적이 없으면 `null`. 읽지 못하면 503, 다른 revision이면 409. PUT은 저장한 프로필을 돌려준다 |
+| GET /assistant/status | — | 모든 프로젝트의 [현황](features/assistant.md#상태-읽기) `WorkspaceStatus`. 비서의 도구 `workspace_status`와 같은 조회다 |
 | GET /meeting-bots | — | 저장한 [회의 봇과 팀](features/meeting-bots.md) `{bots, teams}`. 기본 제공은 싣지 않는다 |
 | PUT·DELETE /meeting-bots/:id | PUT: `{expectedRevision, draft:MeetingBotDraft}`, DELETE: `{expectedRevision}` | 봇 저장·삭제. 새 봇은 revision 0. 다른 revision이면 409. 삭제는 팀에서도 뺀다 |
 | PUT·DELETE /meeting-teams/:id | PUT: `{expectedRevision, draft:MeetingTeamDraft, newBots?}`, DELETE: `{expectedRevision}` | 팀 저장·삭제. `newBots`는 팀과 함께 저장한다 |

@@ -29,6 +29,7 @@ import {
   type ToolProposal,
   UserInputRequest,
   usesOnDemandTools,
+  WorkspaceStatusRequest,
   workPlanProblem,
 } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
@@ -96,6 +97,7 @@ export interface ToolGateView extends ModelGateView {
   externalTools: boolean;
   webAccess?: { selected: boolean; sourceFromSearch: boolean };
   recall?: boolean;
+  workspaceStatus?: boolean;
   ciLogs?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
@@ -585,6 +587,19 @@ const agentAllowlist: Gate<ToolGateView> = {
       return RecallRequest.safeParse(args).success
         ? allow
         : refuse('SCHEMA_INVALID', 'invalid recall request');
+    }
+    if (proposal.name === 'workspace_status') {
+      if (
+        !view.workspaceStatus ||
+        input.meeting ||
+        input.agent.externalAgentId ||
+        !input.agent.allowedWorkTools.includes('workspace_status') ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('the state of work is unavailable');
+      return WorkspaceStatusRequest.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid status request');
     }
     if (proposal.name === 'ci_logs') {
       if (

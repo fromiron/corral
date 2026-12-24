@@ -9,6 +9,7 @@ import {
   type SkillRef,
   type StartRunRequest,
 } from '@corral/contracts';
+import { type AssistantVoice, assistantRefusal } from './assistant.ts';
 import type { GoalWork } from './conversation-goal.ts';
 import type { StartRunResult } from './coordinator.ts';
 import { sha256Hex } from './definition-hash.ts';
@@ -32,6 +33,7 @@ export interface WorkStartContext<S extends StartSignal = StartSignal> {
 }
 
 export interface WorkStarterDeps<S extends StartSignal = StartSignal> {
+  assistant?(request: CreateRunRequest, newSession?: NewSession): AssistantVoice | null;
   webSearch?: boolean;
   prepareModels?(
     profiles: string[],
@@ -87,6 +89,17 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     preview = false,
   ): Preparation {
     const { choice, mode, sessionId } = request;
+    const assistant = deps.assistant?.(request, context.newSession) ?? null;
+    const refused = assistant && assistantRefusal(request);
+    if (refused)
+      return {
+        ok: false,
+        field: refused,
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: 'The assistant answers with its own model and reads the state of work only.',
+        },
+      };
     if (
       request.mcpTools?.length &&
       (!choice.externalAgent || !sessionId || request.taskScope === 'review_only')
@@ -125,7 +138,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     }
     const problem = deps.precheck?.(request, context.newSession);
     if (problem) return { ok: false, ...problem };
-    const advisor = context.sessionAdvisor;
+    const advisor = assistant ? null : context.sessionAdvisor;
     const profiles = new Set<string>();
     if (!choice.externalAgent) profiles.add(choice.modelProfile);
     if (advisor) profiles.add(advisor.modelProfile);
@@ -165,8 +178,9 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     }
     const models = prepared?.models;
     const planned = context.newSession?.mode;
-    const workspace: SessionFiles | undefined =
-      preview && planned
+    const workspace: SessionFiles | undefined = assistant
+      ? { mode: 'none', reason: 'unlinked' }
+      : preview && planned
         ? planned === 'none'
           ? { mode: planned, reason: 'unlinked' }
           : { mode: planned }
@@ -180,6 +194,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
         : undefined;
     const harness = choice.externalAgent ? undefined : (request.harness ?? sessionHarness);
     const body = buildRunRequest(request, {
+      assistant,
       workspace,
       commandTools: !!harness || !!choice.externalAgent,
       criteria: context.sessionCriteria?.length ? [...context.sessionCriteria] : undefined,

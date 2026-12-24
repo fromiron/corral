@@ -1,13 +1,14 @@
-import type {
-  Clock,
-  CollaborationStatus,
-  CompletionRef,
-  RunCompletionFact,
-  RunCompletionPage,
-  RunNotificationMode,
-  RunNotificationSettings,
-  SessionReadState,
-  SessionSidebarState,
+import {
+  ASSISTANT_PROJECT_ID,
+  type Clock,
+  type CollaborationStatus,
+  type CompletionRef,
+  type RunCompletionFact,
+  type RunCompletionPage,
+  type RunNotificationMode,
+  type RunNotificationSettings,
+  type SessionReadState,
+  type SessionSidebarState,
 } from '@corral/contracts';
 import {
   type CompletionBoundary,
@@ -22,6 +23,7 @@ import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 
 const listedSession =
   's.archived_at IS NULL AND s.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL AND deleted_at IS NULL)';
+const inSidebar = `${listedSession} AND s.project_id<>'${ASSISTANT_PROJECT_ID}'`;
 const fromCompletions = `FROM conversation_completions e JOIN ${publishedWorkSessions} s ON s.id=e.session_id AND ${listedSession}`;
 interface ReadRow extends Omit<SessionReadState, 'unread' | 'latestRoundId' | 'seenRoundId'> {
   result: CollaborationStatus | null;
@@ -89,7 +91,7 @@ export class ConversationSignals {
         WHERE json_extract(e.value,'$.state')='queued' OR
           (json_extract(e.value,'$.state')='started' AND json_extract(e.value,'$.runId') IS NOT NULL)
        ) END AS pending
-     FROM ${publishedWorkSessions} s WHERE ${listedSession}
+     FROM ${publishedWorkSessions} s WHERE ${inSidebar}
      ORDER BY s.pinned DESC,s.updated_at DESC,s.id`)
       .all();
     return rows.map(
@@ -119,7 +121,7 @@ export class ConversationSignals {
   ): SessionSidebarState[] {
     const scope = sessionId ? 's.id=?' : projectId ? 's.project_id=?' : '1';
     const value = sessionId ?? projectId;
-    const active = sidebar ? `AND ${listedSession}` : '';
+    const active = sidebar ? `AND ${inSidebar}` : '';
     const rows = this.db
       .prepare<string[], ReadRow>(`
       SELECT s.id AS sessionId,s.revision,v.opened_at AS openedAt,seen.run_id AS seenRunId,last.run_id AS latestRunId,

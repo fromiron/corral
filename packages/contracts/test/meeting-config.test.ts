@@ -46,6 +46,17 @@ describe('meeting participant aliases', () => {
     expect(accepts(config(person('a', 'Luna', ['루나', '루나']), person('b', 'Sol')))).toBe(false);
   });
 
+  it('cannot take the name the secretary was given', () => {
+    const named = (...people: ReturnType<typeof person>[]) => ({
+      ...config(...people),
+      secretary: { modelProfile: 'model', name: 'Kori' },
+    });
+    expect(accepts(named(person('a', 'Luna'), person('b', 'Sol')))).toBe(true);
+    expect(accepts(named(person('a', 'kori'), person('b', 'Sol')))).toBe(false);
+    expect(accepts(named(person('a', 'Luna', ['KORI']), person('b', 'Sol')))).toBe(false);
+    expect(accepts(config(person('a', 'Kori'), person('b', 'Sol')))).toBe(true);
+  });
+
   it('cannot name the secretary', () => {
     for (const alias of ['secretary', 'Secretary', '비서'])
       expect(accepts(config(person('a', 'Luna', [alias]), person('b', 'Sol')))).toBe(false);
