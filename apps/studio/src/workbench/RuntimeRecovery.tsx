@@ -3,8 +3,10 @@ import { Button } from '@corral/react/components';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { useStore } from 'zustand';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
+import { actionCopy, conversationAction } from './widgets/selectors.ts';
 
 const manualChecks = new Set([
   'termination_unverified',
@@ -17,19 +19,22 @@ const manualChecks = new Set([
 export function RuntimeRecovery({
   runId,
   sessionId,
-  uncertainEffects = false,
   onReviewEffects,
   actions,
 }: {
   runId: string;
   sessionId: string | null;
-  uncertainEffects?: boolean;
   onReviewEffects?: () => void;
   actions?: (continuable: boolean) => ReactNode;
 }) {
   const t = useTranslations('RuntimeRecovery');
   const format = useFormatter();
-  const { workspaces } = useServices();
+  const tw = useTranslations('Widgets');
+  const { runFor, workspaces } = useServices();
+  const projection = useStore(runFor(runId), (state) => state.projection);
+  const action = conversationAction({ projection, approvals: 0, questions: 0 });
+  const unclear =
+    action.summary === 'unclear' ? actionCopy(action).filter((key) => key !== 'actionMixed') : [];
   const navigate = useNavigate();
   const router = useRouter();
   const [items, setItems] = useState<RuntimeCheckpointView[] | null>(null);
@@ -52,7 +57,7 @@ export function RuntimeRecovery({
   }, [runId, workspaces, t]);
   const verifyFiles = items?.some((item) => item.blockers.includes('files_changed_or_uncertain'));
   const doubtful =
-    uncertainEffects ||
+    unclear.length > 0 ||
     items?.some((item) => item.blockers.some((blocker) => manualChecks.has(blocker)));
   const nearest = items?.find((item) => item.ready);
   const others = items?.filter((item) => item !== nearest) ?? [];
@@ -91,12 +96,16 @@ export function RuntimeRecovery({
   return (
     <div className="flex w-full min-w-0 flex-col gap-2 text-caption">
       {doubtful ? (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-warning">
-          {t('manualVerification')}
+        <div
+          role="status"
+          data-presence-place={`attention:${runId}`}
+          className="flex flex-wrap items-center gap-2 text-warning"
+        >
+          {unclear.length ? unclear.map((key) => tw(key)).join(' · ') : t('manualVerification')}
           {sessionId && verifyFiles ? (
             <Button
               size="compact"
-              variant="tertiary"
+              variant="ghost"
               render={
                 <Link
                   to="/sessions/$sessionId"
@@ -109,7 +118,7 @@ export function RuntimeRecovery({
             </Button>
           ) : null}
           {onReviewEffects ? (
-            <Button size="compact" variant="tertiary" onClick={onReviewEffects}>
+            <Button size="compact" variant="ghost" onClick={onReviewEffects}>
               {t('checkEffects')}
             </Button>
           ) : null}

@@ -11,8 +11,13 @@ import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'j
 import { RuntimeRecovery } from './RuntimeRecovery.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
-vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('../services.tsx', async () => {
+  const { createStore } = await import('zustand');
+  const store = createStore(() => ({ projection: null }));
+  return { useServices: () => ({ runFor: () => store, ...fixture.services }) };
+});
 vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children?: unknown }) => children,
   useNavigate: () => () => {},
   useRouter: () => ({ invalidate: async () => {} }),
 }));

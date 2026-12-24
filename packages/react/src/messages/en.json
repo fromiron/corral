@@ -8173,7 +8173,7 @@
     "passed": "{passed, number}/{total, number} passed",
     "failed": "{count, number} failed",
     "reason": {
-      "run_live": "waiting for running work to end",
+      "run_live": "waiting for another automatic check to finish",
       "slots_held": "waiting for a check slot",
       "untrusted_content": "repository content changed",
       "fingerprint_unavailable": "environment could not be read",

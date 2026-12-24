@@ -213,6 +213,7 @@ export function RunResult({
   const { verdict } = bundle;
   const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
+  const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
     verdict.checks.kind === 'unconfigured' &&
@@ -299,9 +300,7 @@ export function RunResult({
             >
               {verdictLabel('review')}
             </Button>
-          ) : !quietInterruption &&
-            bundle.verdict?.nextAction === 'inspect_failure' &&
-            onInspect ? (
+          ) : !unfinished && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
             <Button variant="ghost" size="compact" onClick={onInspect}>
               {traceLabel('inspectFailure')}
             </Button>
@@ -329,7 +328,7 @@ export function RunResult({
                       })}
                 </button>
               ) : null}
-              {onInspect && verdict?.nextAction !== 'inspect_failure' ? (
+              {onInspect && (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
                 <button type="button" onClick={onInspect} className={lineAction}>
                   <Activity aria-hidden size={12} />
                   {panelLabel('trace')}
@@ -339,11 +338,6 @@ export function RunResult({
             {quietInterruption && verdict ? (
               <div className="flex flex-wrap items-center gap-2">
                 <RunVerdictLine verdict={verdict} bundle={bundle} />
-                {verdict.nextAction === 'inspect_failure' && onInspect ? (
-                  <Button variant="ghost" onClick={onInspect}>
-                    {traceLabel('inspectFailure')}
-                  </Button>
-                ) : null}
               </div>
             ) : null}
             {bundle.verdict ? (

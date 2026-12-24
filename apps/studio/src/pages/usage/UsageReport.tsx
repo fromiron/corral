@@ -64,7 +64,7 @@ export function UsageReport({
       text: total.costUsd === null ? t('noPrice') : value(total.costUsd, 'cost'),
       note: [
         total.estimatedUsd !== null || total.subscriptionUsd !== null ? t('priceBasis') : t('cost'),
-        total.unpriced ? t('unknownPrice', { count: total.unpriced }) : null,
+        total.costUsd !== null && total.unpriced ? t('unknownPrice', { count: total.unpriced }) : null,
       ]
         .filter(Boolean)
         .join(' · '),

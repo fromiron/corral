@@ -8173,7 +8173,7 @@
     "passed": "통과 {passed, number}/{total, number}",
     "failed": "실패 {count, number}",
     "reason": {
-      "run_live": "도는 실행이 끝나기를 기다림",
+      "run_live": "다른 자동 검사가 끝나기를 기다림",
       "slots_held": "검사 자리가 비기를 기다림",
       "untrusted_content": "저장소가 준 실행 내용이 바뀜",
       "fingerprint_unavailable": "검사 환경을 읽지 못함",
