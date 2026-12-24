@@ -10,6 +10,7 @@ import {
 } from '@corral/adapter-pi/processes';
 import {
   type AgentAdapter,
+  ASSISTANT_PROJECT_ID,
   CanvasRegistration,
   CaptureCheckpoint,
   CliImportSelection,
@@ -111,6 +112,7 @@ import {
   WholeCopyApply,
   WorkCommand,
   type WorkReview,
+  type WorkspaceStatusRequest,
   WorkspaceTarget,
   WorktreeCleanupSettings,
 } from '@corral/contracts';
@@ -191,6 +193,13 @@ import {
   catalogDiscoverer,
   type ExternalAgentCatalogProvider,
 } from './acp-registry/service.ts';
+import {
+  AssistantProfiles,
+  guardAssistantProject,
+  keepAssistantProject,
+  registerAssistantRoutes,
+} from './assistant.ts';
+import { AssistantProposals, registerAssistantProposalRoutes } from './assistant-proposals.ts';
 import { attemptGroups } from './attempt-groups/read.ts';
 import { BackgroundChecks } from './background-checks/scheduler.ts';
 import { CliStart, startCliRun } from './cli-runs.ts';
@@ -248,7 +257,7 @@ import {
 } from './models/index.ts';
 import { ProviderQuota, type ProviderQuotaReaders } from './models/provider-quota.ts';
 import { usageSummary } from './models/usage-summary.ts';
-import { acceptOutsideWork, OutsideWork } from './outside-work.ts';
+import { acceptOutsideWork, lastChoice, OutsideWork } from './outside-work.ts';
 import { PermissionSettings, registerPermissionSettings } from './permission-settings.ts';
 import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
@@ -325,6 +334,7 @@ import {
   writeModelContextWindow,
 } from './workspace.ts';
 import { acquireWorkspaceOwnership } from './workspace-ownership.ts';
+import { readWorkspaceStatus, statusForModel } from './workspace-status.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
 
 // The local server: REST commands and queries, SSE for committed events,
@@ -651,6 +661,25 @@ async function createCorralServer(
   });
   const recoveredWorkers = await recoverRequestWorkers(db, workerLeaseDirectory);
   const corrals = new SqliteCorralRepository(db, { clock });
+  keepAssistantProject(db, clock);
+  const assistant = new AssistantProfiles(
+    join(workspace.root, '.corral-state', 'assistant.json'),
+    clock,
+  );
+  const bots = new MeetingBots(
+    meetingBotFile(join(workspace.root, '.corral-state', 'meeting-bots.json')),
+    clock,
+  );
+  const openProjects = db.prepare<[string], { projectId: string; name: string }>(
+    `SELECT id AS projectId, name FROM projects
+     WHERE archived_at IS NULL AND deleted_at IS NULL AND id<>? ORDER BY updated_at DESC`,
+  );
+  let proposals: AssistantProposals | null = null;
+  const workStatus = (request?: WorkspaceStatusRequest & { sessionId?: string; days?: null }) =>
+    readWorkspaceStatus(db, clock.nowIso(), {
+      shares: files.sharedDevelopment,
+      ...request,
+    });
   const backendSessionId = ids.next('run').replace(/^run_/, 'backend_');
   let registry: ModelRegistry | null = null;
   const quotaRevision = (providerId: string) => registry?.quotaRevision(providerId);
@@ -900,6 +929,10 @@ async function createCorralServer(
   evidence.start();
   const coordinator = new Coordinator({
     recall: recall.search.bind(recall),
+    workspaceStatus: (request) =>
+      statusForModel(workStatus(request), openProjects.all(ASSISTANT_PROJECT_ID), bots.list().bots),
+    propose: (request, asker) =>
+      proposals?.propose(request, asker) ?? { problem: 'proposals are not ready yet' },
     ciLogs: ciLogReader({
       watched: (sessionId) => pullRequestWatch?.bodyTarget(sessionId) ?? null,
       details: () => prDetails,
@@ -1194,6 +1227,7 @@ async function createCorralServer(
     if (targets.some((id) => typeof id === 'string' && drafts.preparing(id)))
       return fail(reply, 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
   });
+  guardAssistantProject(app);
   app.addHook('onSend', async (request, reply, payload) => {
     const headers =
       request.routeOptions.url === PREVIEW_ROUTE && reply.statusCode === 200
@@ -2328,19 +2362,19 @@ async function createCorralServer(
       .code(result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201)
       .send(result);
   });
+  const outsideWork = {
+    db,
+    sessions: corrals,
+    files,
+    worktreeRoot,
+    entryQueued: async (sessionId: string) => sessionQueue?.onEntryQueued(sessionId),
+  };
   app.post('/api/v1/outside-work', async (request, reply) => {
     const body = parse(OutsideWork, request, reply);
     if (!body) return reply;
     try {
       const result = await acceptOutsideWork(
-        {
-          db,
-          sessions: corrals,
-          files,
-          worktreeRoot,
-          mode: options.live ? 'live' : 'mock',
-          entryQueued: async (sessionId) => sessionQueue?.onEntryQueued(sessionId),
-        },
+        { ...outsideWork, mode: options.live ? 'live' : 'mock' },
         body,
       );
       return result.ok
@@ -2486,6 +2520,11 @@ async function createCorralServer(
     },
   };
   const workStarter = createWorkStarter<AbortSignal>({
+    assistant: ({ sessionId }, newSession) =>
+      (newSession?.projectId ?? (sessionId && corrals.session(sessionId)?.projectId)) ===
+      ASSISTANT_PROJECT_ID
+        ? assistant.voice()
+        : null,
     webSearch: inputs.webSearchEnabled,
     projectLead: (sessionId, role) => harnesses.projectMcp.leadRole(sessionId, role),
     prepareModels: (profiles, mode) => coordinator.prepareModels(profiles, mode),
@@ -2781,13 +2820,39 @@ async function createCorralServer(
     discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
-  registerMeetingBotRoutes(
-    app,
-    new MeetingBots(
-      meetingBotFile(join(workspace.root, '.corral-state', 'meeting-bots.json')),
-      clock,
-    ),
-  );
+  registerMeetingBotRoutes(app, bots);
+  registerAssistantRoutes(app, {
+    profiles: assistant,
+    bots: () => bots.list(),
+    status: () => workStatus(),
+  });
+  proposals = new AssistantProposals({
+    path: join(workspace.root, '.corral-state', 'assistant-proposals.json'),
+    db,
+    sessions: corrals,
+    bots,
+    meetings,
+    profile: () => assistant.known(),
+    lastChoice: (projectId, mode) => lastChoice(db, 'project_id', projectId, mode),
+    run: (runId) => {
+      const run = store.getRun(runId);
+      return run && { projection: run.projection, mode: run.snapshot.mode };
+    },
+    artifact: (runId, ref) => coordinator.getArtifactText(runId, ref),
+    lastSaid: (runId) => store.getConversationTurn(runId)?.answer ?? null,
+    row: (projectId, sessionId) => {
+      const { waiting, running, finished } = workStatus({ projectId, sessionId, days: null });
+      return [...waiting.rows, ...running.rows, ...finished.rows][0];
+    },
+    startWork: (work, { title, choice, workingCopy, permissionMode }, mode) =>
+      acceptOutsideWork({ ...outsideWork, mode }, work, {
+        title,
+        choice,
+        workingCopy,
+        ...(permissionMode ? { permissionMode } : {}),
+      }),
+  });
+  registerAssistantProposalRoutes(app, proposals);
   const sheets = petSheets(join(workspace.root, '.corral-state', 'meeting-pets'));
   registerMeetingPetRoutes(
     app,
@@ -3019,9 +3084,14 @@ async function createCorralServer(
   void (async () => {
     const projects = await corrals.listProjects();
     const sessions = (
-      await Promise.all(projects.map((project) => corrals.listSessions(project.projectId)))
+      await Promise.all(
+        [...projects.map((project) => project.projectId), ASSISTANT_PROJECT_ID].map((id) =>
+          corrals.listSessions(id),
+        ),
+      )
     ).flat();
     await sessionQueue?.resume(sessions);
+    await proposals?.resume();
   })().catch((error: unknown) =>
     console.warn(`session queue: resume ${error instanceof Error ? error.name : 'unknown'}`),
   );
@@ -3356,7 +3426,7 @@ async function createCorralServer(
     const profileId = registry.textProfile(saved, saved !== null)?.profileId;
     return profileId && registry.resolve(profileId, 'live').ok ? profileId : undefined;
   };
-  // DW-05: the browser chooses a registered scope, never an absolute filesystem root.
+  // The browser chooses a registered scope, never an absolute filesystem root.
   for (const [kind, base] of [
     ['project', '/api/v1/projects/:id/workspace'],
     ['session', '/api/v1/sessions/:id/worktree'],
@@ -4824,6 +4894,8 @@ async function createCorralServer(
   app.post('/api/v1/sessions', async (request, reply) => {
     const body = parse(CreateSession, request, reply);
     if (!body) return reply;
+    if (body.projectId === ASSISTANT_PROJECT_ID && body.meeting)
+      return fail(reply, 'CAPABILITY_DENIED', 'A meeting belongs to a project.');
     return sessionReply(reply, await corrals.createSession(body), true);
   });
   const cliProjectFolder = db.prepare(

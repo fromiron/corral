@@ -276,6 +276,22 @@ async function prompt(sessionId, text) {
     } else if (command === 'terminal-wait') {
       const opened = await ask('terminal/create', { sessionId, command: 'node' });
       await ask('terminal/wait_for_exit', { sessionId, terminalId: opened.result?.terminalId });
+    } else if (command === 'permit-mcp') {
+      const toolCallId = `call-${++calls}`;
+      update(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        kind: 'execute',
+        title: `${kind}: ${arg}`,
+        status: 'in_progress',
+        rawInput: { server: kind, tool: arg, arguments: {} },
+      });
+      const reply = await ask('session/request_permission', {
+        sessionId,
+        options: permissionOptions(true),
+        toolCall: { toolCallId, kind: 'execute', status: 'pending' },
+      });
+      log({ event: 'permission', kind, arg, outcome: reply.result?.outcome });
     } else if (command === 'permit' || command === 'permit-once') {
       const toolCallId = `call-${++calls}`;
       const reply = await ask('session/request_permission', {

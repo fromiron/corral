@@ -274,6 +274,7 @@ export function ChatView({
   const followedTop = useRef(Number.POSITIVE_INFINITY);
   /** The position the last scroll or pointer event saw, to tell moving down from moving up. */
   const seenTop = useRef(0);
+  const leftHeight = useRef<number | null>(null);
   const restoreTop = useRef<number | null>(null);
   const restoreAnchor = useRef<{ id: string; offset: number; part?: string | undefined } | null>(
     null,
@@ -757,6 +758,10 @@ export function ChatView({
     follow.current = false;
   };
   const stopRestoring = () => {
+    if (follow.current && timeline.current) {
+      seenTop.current = timeline.current.scrollTop;
+      leftHeight.current = timeline.current.scrollHeight;
+    }
     landPending.current = false;
     restoreTop.current = null;
     restoreAnchor.current = null;
@@ -785,8 +790,11 @@ export function ChatView({
         return;
       }
       stopRestoring();
-      seenTop.current = box.scrollTop;
     } else {
+      const lateFollowEvent =
+        box.scrollTop === seenTop.current && box.scrollHeight === leftHeight.current;
+      if (lateFollowEvent) return;
+      leftHeight.current = null;
       // Moving down to within 48px of the end follows again; staying put only follows at
       // the end itself (the content shrank).
       follow.current = gap < 1 || (box.scrollTop > seenTop.current && gap < 48);
@@ -813,6 +821,7 @@ export function ChatView({
       ref={view}
       data-chat-view
       data-empty-centered={centered || undefined}
+      data-reading-back={!atEnd || undefined}
       {...fileDrop.handlers}
       className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col transition-none ${centered ? 'overflow-y-auto' : 'overflow-clip'}`}
     >
@@ -1024,7 +1033,7 @@ export function ChatView({
           floating
             ? // The bottom edge of the conversation, over its scrolling area and inside the view,
               // on the page's own floor; the scrollbar beside it stays uncovered.
-              'absolute bottom-0 left-0 right-(--timeline-gutter) z-10 bg-(--chat-floor) pt-2 sm:has-[[data-slot=recipient-chips]]:pt-1'
+              'absolute bottom-0 left-0 right-(--timeline-gutter) z-10 bg-(--chat-floor) pt-2'
             : // The home and the expanded records place the composer in the flow.
               `relative ${centered ? 'mb-auto pt-6' : 'mt-auto pt-2'}`,
         )}
@@ -1069,7 +1078,7 @@ export function ChatView({
             )}
           </div>
         ) : null}
-        <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">
+        <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1 has-data-perch:pointer-events-none has-data-perch:relative has-data-perch:z-10 has-data-perch:-mt-8 has-data-perch:pt-9 has-data-perch:*:pointer-events-auto">
           <div className="mx-auto w-full max-w-(--chat-composer-width)">
             <CenteredEmptyContext.Provider value={centered}>
               <FileDropContext.Provider value={fileDrop.drop}>{composer}</FileDropContext.Provider>

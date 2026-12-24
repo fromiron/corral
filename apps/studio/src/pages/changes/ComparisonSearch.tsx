@@ -1,6 +1,5 @@
 import type { ComparisonSearchMatch, ComparisonSearchResult } from '@corral/contracts';
 import { cn, fontWeights, Input, ScrollArea } from '@corral/react/components';
-import { Search as SearchIcon } from '@corral/react/icons';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -128,21 +127,14 @@ export function ComparisonSearch({
           void run();
         }}
       >
-        <span className="relative flex min-w-0">
-          <SearchIcon
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            className="[&_input]:pl-8"
-            type="search"
-            aria-label={t('search.title')}
-            placeholder={t('search.placeholder')}
-            maxLength={200}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </span>
+        <Input
+          type="search"
+          aria-label={t('search.title')}
+          placeholder={t('search.placeholder')}
+          maxLength={200}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       </form>
       {shown ? (
         <p

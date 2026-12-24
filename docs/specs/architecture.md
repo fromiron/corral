@@ -47,4 +47,4 @@ Studio의 화면은 `apps/studio/src/pages/<기능>/` 기능 폴더에 있고, �
 
 [기술 설계](technical-design.md)의 상태 소유·전이·통신 상세를 필요한 범위만 읽는다. Desktop·호스트·동시성을 바꿀 때는 [Desktop 계약](desktop-contract.md)을 함께 확인한다.
 
-실행 불변식은 [실행과 안전](execution-and-safety.md), API 변경은 [API](api.md)에 연결한다.
+실행 불변식은 [실행과 안전](execution-and-safety.md), API 변경은 [API 계약](api-contract.md)에 연결한다.

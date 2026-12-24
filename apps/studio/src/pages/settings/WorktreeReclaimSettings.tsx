@@ -24,6 +24,7 @@ import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { useWorktreeCandidates, useWorktreeCleanupReceipts } from '../../workbench/cleanupData.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
@@ -360,15 +361,15 @@ function ProjectWorktrees({ projectId }: { projectId: string }) {
   const [version, setVersion] = useState(0);
   const refresh = () => setVersion((v) => v + 1);
   return (
-    <section aria-labelledby="worktree-reclaim" className="flex min-w-0 flex-col gap-2 py-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 id="worktree-reclaim" className="text-subtitle">
-          {t('worktrees')}
-        </h3>
-        <Button variant="tertiary" onClick={refresh}>
+    <SettingsGroup
+      title={t('worktrees')}
+      bare
+      aside={
+        <Button variant="ghost" size="compact" onClick={refresh}>
           {t('refresh')}
         </Button>
-      </div>
+      }
+    >
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label={t('worktrees')} className="self-start">
           <TabItem
@@ -392,7 +393,7 @@ function ProjectWorktrees({ projectId }: { projectId: string }) {
           )}
         </TabPanel>
       </Tabs>
-    </section>
+    </SettingsGroup>
   );
 }
 export function WorktreeReclaimSettings({ projectId }: { projectId: string }) {

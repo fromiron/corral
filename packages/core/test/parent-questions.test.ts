@@ -49,7 +49,7 @@ async function setup(
   return { clock, started, coordinator, transport, runId: begun.runId };
 }
 
-describe('existing parent questions (ABS-11)', () => {
+describe('existing parent questions', () => {
   it.each([2, 3])(
     'cancelling a serial item closes the dependent batch at maxSpawns=%s',
     async (maxSpawns) => {

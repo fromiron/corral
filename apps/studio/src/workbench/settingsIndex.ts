@@ -1,7 +1,7 @@
 import { enMessages, koMessages } from '@corral/react';
 import { shortcutSettingsLabels } from '../CommandPalette.tsx';
 import { LOCAL_KEYS, SHORTCUTS } from '../shortcuts.ts';
-import type { SettingsSection } from './navigation.ts';
+import type { LibraryView, SettingsSection } from './navigation.ts';
 import { settingsSectionTitle } from './SettingsNavigation.tsx';
 
 type ShortcutLabelKey = {
@@ -12,7 +12,7 @@ type ShortcutLabelKey = {
 
 interface SettingRow {
   id: string;
-  section: SettingsSection;
+  section: SettingsSection | LibraryView;
   labels: { en: string; ko: string };
   keywords: string;
 }
@@ -26,7 +26,7 @@ interface Availability {
 }
 function row(
   id: string,
-  section: SettingsSection,
+  section: SettingsSection | LibraryView,
   label: (m: typeof enMessages) => string,
   keywords = '',
 ): SettingRow {
@@ -116,47 +116,47 @@ export function findSettings(query: string, available: Availability): SettingRow
             ? [
                 row(
                   'reclaim',
-                  'workspace',
+                  'project',
                   (m) => m.WorktreeCleanup.candidates,
                   'worktree cleanup candidates 워크트리 회수 정리 후보',
                 ),
                 row(
                   'cleanup-history',
-                  'workspace',
+                  'project',
                   (m) => m.WorktreeCleanup.history,
                   'worktree cleanup receipts 워크트리 정리 기록',
                 ),
                 row(
                   'project-permissions',
-                  'workspace',
+                  'project',
                   (m) => m.PermissionDefaults.projectTitle,
                   'permissions access trust 권한 신뢰',
                 ),
                 row(
                   'schedule-list',
-                  'schedules',
+                  'project',
                   (m) => m.Schedules.new,
                   'schedule recurring cron 예약 반복',
                 ),
               ]
             : []),
-          row('folder', 'workspace', (m) => m.Files.pathLabel, 'repository path 저장소 경로'),
+          row('folder', 'project', (m) => m.Files.pathLabel, 'repository path 저장소 경로'),
           row(
             'shared-config',
-            'workspace',
+            'project',
             (m) => m.SharedConfig.title,
             'repository config 공유 설정',
           ),
           row(
             'pr-images',
-            'pull-requests',
+            'project',
             (m) => m.PullRequestImages.title,
             'github screenshots 캡처 이미지',
           ),
           ...(available.tools
             ? [
-                row('checks', 'workspace', (m) => m.Harness.projectChecks, 'checks 검사'),
-                row('lsp', 'workspace', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
+                row('checks', 'project', (m) => m.Harness.projectChecks, 'checks 검사'),
+                row('lsp', 'project', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
               ]
             : []),
         ]
@@ -167,19 +167,13 @@ export function findSettings(query: string, available: Availability): SettingRow
           row('skill-create', 'skills', (m) => m.Resources.createSkill, 'skill 스킬'),
           row('skill-import', 'skills', (m) => m.Resources.importSkills, 'skill 스킬'),
           row('hook-list', 'hooks', (m) => m.Resources.add, 'hook extension 추가 확장'),
-          row(
-            'default:personal',
-            'defaults',
-            (m) => m.Harness.ladder.personal,
-            'harness default 기본 하네스',
-          ),
           ...(available.project
             ? [
                 row('mcp-list', 'mcp', (m) => m.Resources.add, 'mcp server 도구 서버 추가'),
                 row(
                   'default:project',
-                  'project-defaults',
-                  (m) => m.Harness.ladder.project,
+                  'project',
+                  (m) => m.Harness.newConversations,
                   'harness default 기본 하네스',
                 ),
               ]
@@ -187,12 +181,21 @@ export function findSettings(query: string, available: Availability): SettingRow
         ]
       : []),
     ...(['models', 'server', 'folder', 'localAi'] as const).map((id) =>
-      row(`diagnostic:${id}`, 'diagnostics', (m) => m.Diagnostics.rows[id], 'diagnostics 진단'),
+      row(`diagnostic:${id}`, 'about', (m) => m.Diagnostics.rows[id], 'diagnostics 진단'),
     ),
     ...(available.models
-      ? (['connections', 'profiles', 'localAi', 'images', 'usage'] as const).map((id) =>
-          row(`models:${id}`, 'models', (m) => m.Models.tabs[id], 'models 모델'),
-        )
+      ? [
+          ...(['connections', 'profiles', 'localAi', 'images'] as const).map((id) =>
+            row(`models:${id}`, 'models', (m) => m.Models.parts[id], 'models 모델'),
+          ),
+          row('usage:limits', 'usage', (m) => m.WorkspaceUsage.limits, 'quota limits 한도 사용량'),
+          row(
+            'usage:requests',
+            'usage',
+            (m) => m.WorkspaceUsage.requestHistory,
+            'request history cost 요청 기록 비용',
+          ),
+        ]
       : []),
     ...SHORTCUTS.filter((s) => available.desktop || s.web !== null).map((s) =>
       row(

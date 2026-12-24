@@ -99,6 +99,15 @@ it('counts a row that came and is not measured yet as on screen, before the fram
   expect(observers.at(-1)?.watched.has(run)).toBe(true);
 });
 
+it('counts the steps of a run, which name no state, as the run on screen', async () => {
+  const steps = document.createElement('ul');
+  steps.setAttribute('data-presence-place', 'run:run_1');
+  await arrive(steps);
+  expect(said()).toBe('run:run_1');
+  measure(steps, false);
+  expect(said()).toBe('');
+});
+
 it('says a row is off screen once the observer says so, and on screen again when it does', async () => {
   const run = row('run:run_1');
   await arrive(run);

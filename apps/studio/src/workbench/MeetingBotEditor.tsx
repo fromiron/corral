@@ -6,13 +6,13 @@ import {
   type MeetingConfig,
   type ModelChoice,
   type PetFace,
-  petSheetPath,
   TEAM_BOTS_MAX,
 } from '@corral/contracts';
 import { canonicalJson } from '@corral/core';
 import {
   AgentAvatar,
   BotFace,
+  BotFigure,
   Button,
   CheckboxGroup,
   CheckboxItem,
@@ -25,7 +25,6 @@ import {
   fontWeights,
   Input,
   isPetFace,
-  PetSprite,
   ScrollArea,
   Textarea,
   Tooltip,
@@ -34,6 +33,7 @@ import { Plus, X } from '@corral/react/icons';
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { useAssistant } from './assistant.ts';
 import { downloadJson, jsonFileName } from './jsonFile.ts';
 import {
   aliasProblem,
@@ -52,7 +52,7 @@ import { readPetPackage } from './pet/petPackage.ts';
 import { useReading } from './reading.ts';
 import { writeTeamFile } from './teamFile.ts';
 
-type Problem = 'conflict' | 'saveFailed' | 'deleteFailed';
+type Problem = 'conflict' | 'saveFailed' | 'deleteFailed' | 'nameUsed';
 
 export const problemOf = (error: unknown): Problem =>
   error instanceof Error && 'code' in error && error.code === 'REVISION_CONFLICT'
@@ -419,12 +419,16 @@ export function EditorDialog({
   );
 }
 
-function FaceField({
+export function FaceField({
   value,
   onChange,
+  beside,
+  imports = true,
 }: {
   value: MeetingBotFace;
   onChange: (face: MeetingBotFace, name?: string) => void;
+  beside?: ReactNode;
+  imports?: boolean;
 }) {
   const t = useTranslations('MeetingBots');
   const { pets } = useServices();
@@ -482,7 +486,8 @@ function FaceField({
       {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping is a shortcut for the import button. */}
       <div
         className={cn(
-          'flex min-w-0 items-center gap-4 rounded-xl',
+          'flex min-w-0 gap-4 rounded-xl',
+          beside ? 'flex-col' : 'items-center',
           over && 'outline-2 outline-dashed outline-focus-ring',
         )}
         onDragOver={(event) => {
@@ -498,13 +503,16 @@ function FaceField({
           void take([...event.dataTransfer.files]);
         }}
       >
-        <span className="pet-greets grid size-28 shrink-0 place-items-center">
-          {isPetFace(value) ? (
-            <PetSprite src={petSheetPath(value)} size={100} pose="idle" />
-          ) : (
-            <BotFace face={value} size={80} />
-          )}
-        </span>
+        {beside ? (
+          <div className="flex min-w-0 items-center gap-4">
+            <BotFigure face={value} size={72} />
+            {beside}
+          </div>
+        ) : (
+          <span className="grid size-28 shrink-0 place-items-center">
+            <BotFigure face={value} size={100} />
+          </span>
+        )}
         <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
           <fieldset className="flex min-w-0 flex-wrap gap-1">
             <legend className="sr-only">{t('face')}</legend>
@@ -530,7 +538,7 @@ function FaceField({
               </label>
             ))}
           </fieldset>
-          {pets ? (
+          {pets && imports ? (
             <>
               <input
                 ref={files}
@@ -568,7 +576,7 @@ function FaceField({
   );
 }
 
-const blankBot = (bots: readonly BotCard[], name: string): MeetingBotDraft => ({
+const blankBot = (bots: readonly { face: MeetingBotFace }[], name: string): MeetingBotDraft => ({
   name: name.slice(0, 40),
   prompt: '',
   face: MEETING_BOT_FACES.find((face) => !bots.some((bot) => bot.face === face)) ?? 'rabbit',
@@ -594,11 +602,13 @@ const listed = (aliases: readonly string[] | undefined) => aliases?.join(', ') ?
 export function BotEditor({
   bot,
   name = '',
+  offered,
   onSaved,
   onClose,
 }: {
   bot?: BotCard | undefined;
   name?: string;
+  offered?: { draft: MeetingBotDraft; make(draft: MeetingBotDraft): Promise<unknown> };
   onSaved?: (botId: string) => void;
   onClose: () => void;
 }) {
@@ -608,22 +618,34 @@ export function BotEditor({
     botId: bot?.revision ? bot.botId : newBotId(),
     revision: bot?.revision ?? 0,
   }));
-  const [first] = useState<MeetingBotDraft>(() => bot ?? blankBot(bots, name));
+  const assistant = useAssistant();
+  const [first] = useState<MeetingBotDraft>(
+    () => offered?.draft ?? bot ?? blankBot([assistant, ...bots], name),
+  );
   const [draft, setDraft] = useState(first);
   const [copied, setCopied] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
-  const [aliases, setAliases] = useState(listed(bot?.aliases));
+  const [aliases, setAliases] = useState(listed(first.aliases));
   const [opened, setOpened] = useState(() => writtenBot(first, listed(first.aliases)));
   const written = writtenBot(draft, aliases);
-  const misnamed = aliasProblem(written.aliases ?? []);
+  const isAssistant = (calling: string) =>
+    assistant.profile?.name.toLowerCase() === calling.toLowerCase();
+  const nameTaken = isAssistant(written.name);
+  const misnamed =
+    aliasProblem(written.aliases ?? []) ??
+    (written.aliases?.some(isAssistant) ? 'nameTaken' : null);
   const { busy, problem, setProblem, act } = useSaving<MeetingBot | undefined>(reload, (saved) => {
     if (saved) onSaved?.(saved.botId);
     onClose();
   });
   const models = useMeetingModels(busy);
   const change = (patch: Partial<MeetingBotDraft>) => setDraft((now) => ({ ...now, ...patch }));
-  const save = () =>
-    client?.saveBot(target.botId, { expectedRevision: target.revision, draft: written });
+  const save = async () => {
+    if (!offered)
+      return client?.saveBot(target.botId, { expectedRevision: target.revision, draft: written });
+    await offered.make(written);
+    return undefined;
+  };
   const copy = () => {
     const taken = new Set(bots.map((item) => item.name.toLowerCase()));
     setTarget({ botId: newBotId(), revision: 0 });
@@ -662,7 +684,7 @@ export function BotEditor({
       )}
       busy={busy}
       dirty={canonicalJson(written) !== canonicalJson(opened)}
-      ready={Boolean(client && written.name && !misnamed)}
+      ready={Boolean(client && written.name && !misnamed && !nameTaken)}
       problem={problem}
       removal={
         target.revision
@@ -678,7 +700,12 @@ export function BotEditor({
       }
       onCopy={target.revision ? copy : undefined}
       onReload={takeSaved}
-      onSubmit={() => void act(async () => save(), problemOf)}
+      onSubmit={() =>
+        void act(save, (error) => {
+          const failed = problemOf(error);
+          return offered && failed === 'conflict' ? 'nameUsed' : failed;
+        })
+      }
       onClose={onClose}
     >
       <FaceField
@@ -688,10 +715,11 @@ export function BotEditor({
         }
       />
       <div className="flex min-w-0 gap-3">
-        <Labelled label={t('name')}>
+        <Labelled label={t('name')} problem={nameTaken ? t('nameTaken') : undefined}>
           <Input
             ref={nameField}
             value={draft.name}
+            aria-invalid={nameTaken}
             maxLength={40}
             required
             onChange={(event) => change({ name: event.target.value })}
@@ -870,7 +898,7 @@ export function SaveTeamDialog({
       },
     };
   });
-  const { prompt: _prompt, ...secretary } = config.secretary;
+  const { prompt: _prompt, name: _name, ...secretary } = config.secretary;
   const save = async () =>
     client?.saveTeam(teamId, {
       expectedRevision: 0,

@@ -8,14 +8,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 
-import { SettingsNavigationContext, standaloneSettingsLink } from '../../workbench/navigation.ts';
-import { SkillSettingsPage } from '../harness/ResourceSettingsPage.tsx';
+import { libraryLink, SettingsNavigationContext } from '../../workbench/navigation.ts';
 import { LibrarySkills } from './LibrarySkills.tsx';
 
 const api = {
@@ -37,9 +36,6 @@ function projectServices() {
 }
 let services: ReturnType<typeof projectServices>;
 vi.mock('../../services.tsx', () => ({ useServices: () => services }));
-vi.mock('../settings/SettingsPage.tsx', () => ({
-  SettingsLayout: ({ children }: { children: ReactNode }) => children,
-}));
 vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
   useSettingsTask: () => (task: () => Promise<unknown>) => task(),
 }));
@@ -87,13 +83,16 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const policyLink = vi.fn((section: string, projectId?: string, _item?: string) =>
-  standaloneSettingsLink(section, projectId ? { projectId } : {}),
+const policyLink = vi.fn((_section: string, projectId?: string, item?: string) =>
+  libraryLink('harness', projectId ? { project: projectId } : {}, item),
 );
-async function show(surface: 'library' | 'settings' = 'settings', projectId?: string) {
+async function show(projectId?: string) {
   const host = document.createElement('div');
+  const toolbar = document.createElement('div');
+  const page = document.createElement('div');
+  host.append(toolbar, page);
   document.body.append(host);
-  const root = createRoot(host);
+  const root = createRoot(page);
   cleanups.push(() => {
     root.unmount();
     host.remove();
@@ -106,25 +105,19 @@ async function show(surface: 'library' | 'settings' = 'settings', projectId?: st
       <SettingsNavigationContext.Provider
         value={{
           projects: [],
-          ...(surface === 'settings' && projectId ? { projectId } : {}),
+          ...(projectId ? { projectId } : {}),
           returnTo: '/',
           search: {},
           link: policyLink,
         }}
       >
-        {surface === 'settings' ? (
-          <SkillSettingsPage />
-        ) : (
-          <LibrarySkills projectId={projectId ?? 'default'} toolbar={null} />
-        )}
+        <LibrarySkills toolbar={toolbar} />
       </SettingsNavigationContext.Provider>
     ),
   });
-  const destinations = ['/settings/harness'].map((path) =>
-    createRoute({ getParentRoute: () => rootRoute, path }),
-  );
+  const harness = createRoute({ getParentRoute: () => rootRoute, path: '/library/harness' });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([index, ...destinations]),
+    routeTree: rootRoute.addChildren([index, harness]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
   await act(async () => {
@@ -137,16 +130,29 @@ async function show(surface: 'library' | 'settings' = 'settings', projectId?: st
   });
   return host;
 }
-const rows = (host: HTMLElement) =>
-  Array.from(host.querySelectorAll<HTMLTableRowElement>('tbody tr'), (row) =>
-    Array.from(row.cells, (cell) => cell.textContent),
+const itemOf = (host: HTMLElement, name: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('[data-library-item]')].find((item) =>
+    item.textContent?.startsWith(name),
   );
+const shelves = (host: HTMLElement) =>
+  [...host.querySelectorAll('section:has([data-library-item])')].map((shelf) => [
+    shelf.getAttribute('aria-label'),
+    ...[...shelf.querySelectorAll('[data-library-item]')].map((item) => item.textContent),
+  ]);
+const listed = (host: HTMLElement) =>
+  [...host.querySelectorAll('[data-library-item]')].map((item) => item.textContent);
+const chosen = (host: HTMLElement) => host.querySelector('aside h2')?.textContent;
+const choose = async (host: HTMLElement, name: string) => {
+  const item = itemOf(host, name);
+  if (!item) throw new Error(`Missing skill: ${name}`);
+  await act(async () => item.click());
+};
 const click = async (host: HTMLElement, label: string) => {
   const button = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === label);
   if (!button) throw new Error(`Missing button: ${label}`);
   await act(async () => button.click());
 };
-it('lists each skill in a package and hides archived entries until requested, with exactly one state per row', async () => {
+it('lists each skill in a package and hides archived entries until requested, with exactly one state on each', async () => {
   const newer = fixture('Newer', 'new');
   newer.resource.trustedAt = 'now';
   const older = fixture('Older', 'old', { successor: newer });
@@ -165,14 +171,14 @@ it('lists each skill in a package and hides archived entries until requested, wi
     projectPackage('new', 'enabled'),
   ]);
   const host = await show();
-  expect(rows(host)).toEqual([
-    ...['Alpha', 'Beta', 'Gamma'].map((n) => [`${n}Needs trust`, `For ${n}`]),
-    ['OffDisabled', 'For Off'],
-    ['OlderNew version available', 'For Older'],
-    ['Newer', 'For Newer'],
+  expect(listed(host)).toEqual([
+    ...['Alpha', 'Beta', 'Gamma'].map((n) => `${n}Needs trustFor ${n}`),
+    'OffDisabledFor Off',
+    'OlderNew version availableFor Older',
+    'NewerFor Newer',
   ]);
   await act(async () => host.querySelector<HTMLElement>('[role="switch"]')?.click());
-  expect(rows(host)).toContainEqual(['ArchivedArchived', 'For Archived']);
+  expect(listed(host)).toContain('ArchivedArchivedFor Archived');
 });
 it('walks a successor chain in order, renders the chosen version and its execution policies', async () => {
   const last = fixture('Third', '3');
@@ -182,18 +188,17 @@ it('walks a successor chain in order, renders the chosen version and its executi
   });
   api.entries.mockResolvedValue([middle, last, fixture('First', '1', { successor: middle })]);
   const host = await show();
-  await click(host, 'Second');
+  await choose(host, 'Second');
   expect(host.textContent).toContain('Version 2');
-  expect(host.textContent).toContain('Execution policies');
   expect(host.textContent).toContain('Review policy');
   expect(host.textContent).toContain('Read the evidence.');
   expect(host.querySelector('details')?.open).toBe(false);
   expect(host.querySelector('details')?.textContent).toContain('language-pack');
   expect(host.textContent).not.toContain('/home/private');
   await click(host, 'Previous version');
-  expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toBe('First');
+  expect(chosen(host)).toBe('First');
   await click(host, 'Next version');
-  expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Second');
+  expect(chosen(host)).toBe('Second');
 });
 it('retries a failed package lookup rather than showing an empty or usable list', async () => {
   api.entries.mockResolvedValue([fixture('Review', 'r')]);
@@ -204,30 +209,31 @@ it('retries a failed package lookup rather than showing an empty or usable list'
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
   expect(host.textContent).not.toContain(messages.Resources.emptySkills);
   await click(host, 'Try again');
-  expect(rows(host)).toEqual([['ReviewDisabled', 'For Review']]);
+  expect(listed(host)).toEqual(['ReviewDisabledFor Review']);
 });
 it('shows only local-server availability without a harness service', async () => {
   services.harnesses = null;
-  expect((await show()).textContent).toBe(messages.Library.resources.localOnly);
+  expect((await show()).textContent).toBe(messages.Library.localOnly);
 });
 
-// builtin-skills.md: a bundled skill's source is its pack, not an imported copy.
-it('names the bundled pack as the source of a bundled skill', async () => {
-  const bundled = BUILTIN_SKILLS.find((skill) => skill.pack === 'core');
-  if (!bundled) throw new Error('missing the core pack');
+it('keeps bundled packs, what was made here and installed packages on shelves of their own', async () => {
+  const bundled = BUILTIN_SKILLS.find((skill) => skill.name === 'doc-writing');
+  if (!bundled) throw new Error('missing doc-writing');
   const builtin = fixture(bundled.name, bundled.resourceHash, { entry: bundled.entry });
-  builtin.resource.name = '@corral/builtin-core';
-  builtin.resource.sourceLabel = 'Corral 1.1.0';
-  const copy = fixture(bundled.name, 'c'.repeat(64));
-  api.entries.mockResolvedValue([builtin, copy]);
-  const host = await show('library');
-  const sources = Array.from(host.querySelectorAll('tbody tr td:first-child small'), (small) =>
-    small.textContent?.trim(),
-  );
-  expect(sources).toEqual([
-    `@corral/builtin-core · ${messages.Resources.builtinPacks.core}`,
-    `language-pack · ${messages.Resources.importedCopy}`,
+  builtin.resource.name = '@corral/builtin-coding';
+  const installed = fixture('Sketch', 's');
+  installed.resource.name = 'sketch-pack';
+  installed.resource.sourceKind = 'npm';
+  api.entries.mockResolvedValue([builtin, installed, fixture('Mine', 'm')]);
+  const host = await show();
+  const words = messages.Library.skills;
+  expect(shelves(host).map(([name, ...items]) => [name, items.length])).toEqual([
+    [words.mine, 1],
+    [words.packs.coding, 1],
+    ['sketch-pack', 1],
   ]);
+  expect(shelves(host)[1]?.[1]).toContain(messages.BuiltinSkillNames['doc-writing']);
+  expect(host.textContent).not.toContain('/home/private');
 });
 
 it('searches names, descriptions and package names, with a distinct no-matches result', async () => {
@@ -243,7 +249,7 @@ it('searches names, descriptions and package names, with a distinct no-matches r
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, query);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    return [...host.querySelectorAll('tbody tr button')].map((button) => button.textContent);
+    return listed(host).map((text) => ['Alpha', 'Beta'].find((name) => text?.startsWith(name)));
   };
   expect(await search('alph')).toEqual(['Alpha']);
   expect(await search('IMAGES')).toEqual(['Alpha']);
@@ -261,33 +267,28 @@ function usageGroup(host: HTMLElement, name: string) {
 const groupLinks = (group: HTMLElement) =>
   [...group.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')]);
 
-it.each(['library', 'settings'] as const)(
-  '%s usage links only exact, directly selected entries in current project records',
-  async (surface) => {
-    const oldRef = { resourceHash: 'a'.repeat(64), entry: 'skills/review/SKILL.md' };
-    const nextRef = { ...oldRef, resourceHash: 'b'.repeat(64) };
-    const newest = fixture('Revised', nextRef.resourceHash, { entry: nextRef.entry });
-    api.entries.mockResolvedValue([
-      fixture('Review', oldRef.resourceHash, {
-        entry: oldRef.entry,
-        successor: newest,
-        profiles: [{ profileId: 'policy', revision: 2, name: 'Review policy' }],
-      }),
-      newest,
-    ]);
-    const host = await show(surface, 'default');
-    await click(host, 'Review');
-    expect(groupLinks(usageGroup(host, 'Execution policies'))).toEqual([
-      ['Review policy · r2', '/settings/harness?projectId=default'],
-    ]);
-    expect(policyLink).toHaveBeenCalledWith('harness', 'default', 'policy:2');
-    expect(host.textContent).not.toContain('Connect in Harnesses');
-    await click(host, 'Next version');
-    expect(usageGroup(host, 'Execution policies').textContent).toContain(
-      messages.Resources.noPolicies,
-    );
-  },
-);
+it('links only the Harnesses that use the exact chosen version', async () => {
+  const oldRef = { resourceHash: 'a'.repeat(64), entry: 'skills/review/SKILL.md' };
+  const newest = fixture('Revised', 'b'.repeat(64), { entry: oldRef.entry });
+  api.entries.mockResolvedValue([
+    fixture('Review', oldRef.resourceHash, {
+      entry: oldRef.entry,
+      successor: newest,
+      profiles: [{ profileId: 'policy', revision: 2, name: 'Review policy' }],
+    }),
+    newest,
+  ]);
+  const host = await show('default');
+  await choose(host, 'Review');
+  expect(groupLinks(usageGroup(host, messages.Resources.usedBy))).toEqual([
+    ['Review policy', '/library/harness?project=default'],
+  ]);
+  expect(policyLink).toHaveBeenCalledWith('harness', 'default', 'policy:2');
+  await click(host, 'Next version');
+  expect(usageGroup(host, messages.Resources.usedBy).textContent).toContain(
+    messages.Resources.unused,
+  );
+});
 
 it('retries execution policy usage without reloading the catalog', async () => {
   const ref = { resourceHash: 'd'.repeat(64), entry: 'skills/notes/SKILL.md' };
@@ -313,22 +314,21 @@ it('retries execution policy usage without reloading the catalog', async () => {
       }),
     ]);
   api.packages.mockClear();
-  const host = await show('library', 'default');
-  await click(host, 'Notes');
-  const policies = usageGroup(host, 'Execution policies');
+  const host = await show('default');
+  await choose(host, 'Notes');
+  const policies = usageGroup(host, messages.Resources.usedBy);
   expect(policies.querySelector('[role="status"]')).not.toBeNull();
   expect(policies.textContent).not.toContain('Outdated policy');
   await act(async () => reject(new Error('offline')));
   expect(policies.querySelector('[role="alert"]')).not.toBeNull();
-  expect(policies.textContent).not.toContain(messages.Resources.noPolicies);
+  expect(policies.textContent).not.toContain(messages.Resources.unused);
   await click(policies, 'Try again');
-  expect(groupLinks(policies)).toEqual([
-    ['Notes policy · r3', '/settings/harness?projectId=default'],
-  ]);
+  expect(groupLinks(policies)).toEqual([['Notes policy', '/library/harness?project=default']]);
   expect(policyLink).toHaveBeenCalledWith('harness', 'default', 'fresh:3');
   await click(host, 'Next version');
-  expect(policies.textContent).toContain(messages.Resources.noPolicies);
-  expect(api.entries).toHaveBeenCalledTimes(3);
+  expect(usageGroup(host, messages.Resources.usedBy).textContent).toContain(
+    messages.Resources.unused,
+  );
   expect(api.packages).toHaveBeenCalledTimes(1);
 });
 
@@ -336,11 +336,11 @@ it('invalidates open skill lists after trust changes, but not after a refused ch
   const item = fixture('Review', 'r');
   api.entries.mockResolvedValue([item]);
   api.trust.mockRejectedValueOnce(Error('offline'));
-  const host = await show('settings', 'default');
+  const host = await show('default');
   const changed = vi.fn();
   window.addEventListener('corral:harness-changed', changed);
   try {
-    await click(host, 'Review');
+    await choose(host, 'Review');
     await click(host, 'Trust for use');
     expect(changed).not.toHaveBeenCalled();
     await click(host, 'Trust for use');

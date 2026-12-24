@@ -3,7 +3,7 @@ import { agentConfig, runRequest } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import {
   closeSettings,
-  modelSettingsTab,
+  modelSettingsGroup,
   newConversation,
   openCompareModels,
   requestBox,
@@ -210,6 +210,15 @@ test('ACP selection explains host access at narrow width and preserves the draft
   await expect(box).toHaveValue('Keep this draft');
   await model.click();
   const runner = panel.getByRole('option', { name: /^Unprobed runner/ });
+  // The menu grows as it opens: aim once the row stands still, and the note must not move it.
+  let top = Number.NaN;
+  await expect
+    .poll(async () => {
+      const before = top;
+      top = (await runner.boundingBox())?.y ?? Number.NaN;
+      return top === before;
+    })
+    .toBe(true);
   await runner.hover();
   await expect(note).toBeInViewport({ ratio: 1 });
   await page.evaluate(
@@ -271,7 +280,7 @@ test('an unchecked connection stays unchecked from Settings to the conversation 
     .getByRole('button', { name: 'Settings', exact: true })
     .click();
   await page.getByRole('link', { name: 'Models', exact: true }).click();
-  const connections = await modelSettingsTab(page, 'Connections');
+  const connections = await modelSettingsGroup(page, 'Connections');
   const row = connections.getByRole('article', { name: /Offline runner/ });
   await row.getByRole('button', { expanded: false }).press('Enter');
   await expect(row).toContainText('Not checked');

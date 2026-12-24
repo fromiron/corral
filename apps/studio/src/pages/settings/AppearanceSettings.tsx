@@ -78,7 +78,7 @@ function GroupLabel({ id, children }: { id: string; children: ReactNode }) {
 /**
  * Settings › General's Appearance: one choice among cards, each a picture of the app in that
  * theme (docs/specs/features/themes.md). System, light and dark come first, then the built-in
- * themes, then this device's personal themes, which carry a menu (edit, export, delete) and end
+ * themes and this device's personal themes, which carry a menu (edit, export, delete) and end
  * with the New theme tile; Import sits beside their label. Editing opens the editor in place of
  * General.
  */
@@ -106,18 +106,24 @@ export function AppearanceSettings({
   const [deleteFailed, setDeleteFailed] = useState(false);
   const afterDelete = useRef<ThemeListFocus | null>(null);
   const full = personal.length >= PERSONAL_THEME_LIMIT;
-  const headingId = `${ids}-appearance`;
   const builtinId = `${ids}-builtin`;
   const personalId = `${ids}-personal`;
   const limitId = `${ids}-limit`;
   const errorId = `${ids}-import-error`;
+  const chosen = appearanceOf(prefs);
+  const themed = personal.length > 0 || !DEFAULTS.some((choice) => choice === chosen);
+  const [opened, setOpened] = useState(Boolean(focus) || themed);
+  const all = opened || themed;
   const values = useMemo(
-    () => [
-      ...DEFAULTS,
-      ...BUILTIN_THEMES.map((theme) => builtinPaletteId(theme.id)),
-      ...personal.map((theme) => personalPaletteId(theme.id)),
-    ],
-    [personal],
+    () =>
+      all
+        ? [
+            ...DEFAULTS,
+            ...BUILTIN_THEMES.map((theme) => builtinPaletteId(theme.id)),
+            ...personal.map((theme) => personalPaletteId(theme.id)),
+          ]
+        : [...DEFAULTS],
+    [all, personal],
   );
   const firstPersonal = DEFAULTS.length + BUILTIN_THEMES.length;
 
@@ -192,6 +198,7 @@ export function AppearanceSettings({
     // Back to the light or dark of its base at once, wherever settings was opened.
     applyAppearance();
     afterDelete.current = neighbour ? { kind: 'card', id: neighbour.id } : { kind: 'new' };
+    setOpened(true);
     setPendingFocus(afterDelete.current);
     setDeleting(null);
   }
@@ -204,17 +211,14 @@ export function AppearanceSettings({
       <section
         ref={gallery}
         data-appearance
-        aria-labelledby={headingId}
-        className="flex flex-col gap-4 border-b border-border pt-1 pb-6"
+        aria-label={t('appearance')}
+        className="flex flex-col gap-3 pb-4"
       >
-        <h3 id={headingId} className="m-0 text-body text-foreground">
-          {t('appearance')}
-        </h3>
         <PreviewCardGroup
-          value={appearanceOf(prefs)}
+          value={chosen}
           values={values}
           onValueChange={(choice) => chooseAppearance(choice as Appearance)}
-          aria-labelledby={headingId}
+          aria-label={t('appearance')}
           className="-mx-1 gap-6"
         >
           <PreviewCardGrid>
@@ -233,155 +237,187 @@ export function AppearanceSettings({
                 }
               />
             ))}
-          </PreviewCardGrid>
-          {/* biome-ignore lint/a11y/useSemanticElements: A fieldset cannot sit inside the radio group's element. */}
-          <div role="group" aria-labelledby={builtinId} className="flex flex-col gap-2">
-            <div className="flex min-h-7 items-center px-1">
-              <GroupLabel id={builtinId}>{t('builtinThemes')}</GroupLabel>
-            </div>
-            <PreviewCardGrid>
-              {BUILTIN_THEMES.map((theme, index) => (
-                <PreviewCard
-                  key={theme.id}
-                  index={DEFAULTS.length + index}
-                  value={builtinPaletteId(theme.id)}
-                  // Theme names are proper names, shown as they are in every language.
-                  label={theme.palette.name}
-                  preview={<ThemeThumbnail palette={theme.palette} base={theme.palette.base} />}
-                />
-              ))}
-            </PreviewCardGrid>
-          </div>
-          {/* biome-ignore lint/a11y/useSemanticElements: A fieldset cannot sit inside the radio group's element. */}
-          <div
-            role="group"
-            aria-labelledby={personalId}
-            data-personal-themes
-            className="flex flex-col gap-2"
-          >
-            <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1">
-              <GroupLabel id={personalId}>{t('personalThemes')}</GroupLabel>
-              <Button
-                variant="ghost"
-                size="compact"
-                aria-disabled={full || undefined}
-                aria-describedby={importDescription || undefined}
-                className="-mr-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            {all ? null : (
+              <PreviewCardButton
+                index={DEFAULTS.length}
+                label={tt('showAll')}
+                aria-expanded={false}
+                icon={
+                  <span className="grid grid-cols-4 gap-1.5" aria-hidden>
+                    {BUILTIN_THEMES.map((theme) => (
+                      <span
+                        key={theme.id}
+                        className="size-4 rounded-full"
+                        style={{ background: theme.palette.ui.emphasis }}
+                      />
+                    ))}
+                  </span>
+                }
                 onClick={() => {
-                  if (!full) file.current?.click();
-                }}
-              >
-                {tt('import')}
-              </Button>
-              <input
-                ref={file}
-                type="file"
-                accept=".json,application/json"
-                hidden
-                tabIndex={-1}
-                onChange={(event) => {
-                  const chosen = event.target.files?.[0];
-                  event.target.value = '';
-                  if (chosen) void importFile(chosen);
+                  setOpened(true);
+                  requestAnimationFrame(() =>
+                    gallery.current
+                      ?.querySelectorAll<HTMLElement>('[data-preview-card-radio]')
+                      [DEFAULTS.length]?.focus(),
+                  );
                 }}
               />
-            </div>
-            {importError ? (
-              <p id={errorId} role="alert" className="m-0 px-1 text-body text-destructive">
-                {importReason(tt, importError)}
-              </p>
-            ) : imported ? (
-              <p role="status" className="m-0 px-1 text-body text-muted-foreground">
-                {tt('imported', { name: imported })}
-              </p>
-            ) : null}
-            <PreviewCardGrid>
-              {personal.map((theme, index) => {
-                const items = (
-                  <>
-                    <MenuItem
-                      onClick={() => {
-                        setImportError(null);
-                        onEdit(
-                          { kind: 'edit', id: theme.id, palette: theme.palette },
-                          { kind: 'card', id: theme.id },
-                        );
-                      }}
-                    >
-                      {tt('edit')}
-                    </MenuItem>
-                    <MenuItem onClick={() => download(theme.palette)}>{tt('export')}</MenuItem>
-                    <MenuSeparator />
-                    <MenuItem
-                      onClick={() => {
-                        afterDelete.current = null;
-                        setDeleteFailed(false);
-                        setDeleting(theme);
-                      }}
-                    >
-                      {tt('delete')}
-                    </MenuItem>
-                  </>
-                );
-                return (
-                  <ContextMenu key={theme.id}>
-                    <ContextMenuTrigger
-                      render={
-                        <PreviewCard
-                          index={firstPersonal + index}
-                          value={personalPaletteId(theme.id)}
-                          label={theme.palette.name}
-                          preview={
-                            <ThemeThumbnail palette={theme.palette} base={theme.palette.base} />
-                          }
-                          action={
-                            <Menu>
-                              <MenuTrigger
-                                render={
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-compact"
-                                    aria-label={tt('actionsNamed', { name: theme.palette.name })}
-                                  />
-                                }
-                              >
-                                <Ellipsis />
-                              </MenuTrigger>
-                              <MenuPopup align="end" className="w-44">
-                                {items}
-                              </MenuPopup>
-                            </Menu>
+            )}
+          </PreviewCardGrid>
+          {all ? (
+            <>
+              {/* biome-ignore lint/a11y/useSemanticElements: A fieldset cannot sit inside the radio group's element. */}
+              <div role="group" aria-labelledby={builtinId} className="flex flex-col gap-2">
+                <div className="flex min-h-7 items-center px-1">
+                  <GroupLabel id={builtinId}>{t('builtinThemes')}</GroupLabel>
+                </div>
+                <PreviewCardGrid>
+                  {BUILTIN_THEMES.map((theme, index) => (
+                    <PreviewCard
+                      key={theme.id}
+                      index={DEFAULTS.length + index}
+                      value={builtinPaletteId(theme.id)}
+                      // Theme names are proper names, shown as they are in every language.
+                      label={theme.palette.name}
+                      preview={<ThemeThumbnail palette={theme.palette} base={theme.palette.base} />}
+                    />
+                  ))}
+                </PreviewCardGrid>
+              </div>
+              {/* biome-ignore lint/a11y/useSemanticElements: A fieldset cannot sit inside the radio group's element. */}
+              <div
+                role="group"
+                aria-labelledby={personalId}
+                data-personal-themes
+                className="flex flex-col gap-2"
+              >
+                <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1">
+                  <GroupLabel id={personalId}>{t('personalThemes')}</GroupLabel>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    aria-disabled={full || undefined}
+                    aria-describedby={importDescription || undefined}
+                    className="-mr-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                    onClick={() => {
+                      if (!full) file.current?.click();
+                    }}
+                  >
+                    {tt('import')}
+                  </Button>
+                  <input
+                    ref={file}
+                    type="file"
+                    accept=".json,application/json"
+                    hidden
+                    tabIndex={-1}
+                    onChange={(event) => {
+                      const chosen = event.target.files?.[0];
+                      event.target.value = '';
+                      if (chosen) void importFile(chosen);
+                    }}
+                  />
+                </div>
+                {importError ? (
+                  <p id={errorId} role="alert" className="m-0 px-1 text-body text-destructive">
+                    {importReason(tt, importError)}
+                  </p>
+                ) : imported ? (
+                  <p role="status" className="m-0 px-1 text-body text-muted-foreground">
+                    {tt('imported', { name: imported })}
+                  </p>
+                ) : null}
+                <PreviewCardGrid>
+                  {personal.map((theme, index) => {
+                    const items = (
+                      <>
+                        <MenuItem
+                          onClick={() => {
+                            setImportError(null);
+                            onEdit(
+                              { kind: 'edit', id: theme.id, palette: theme.palette },
+                              { kind: 'card', id: theme.id },
+                            );
+                          }}
+                        >
+                          {tt('edit')}
+                        </MenuItem>
+                        <MenuItem onClick={() => download(theme.palette)}>{tt('export')}</MenuItem>
+                        <MenuSeparator />
+                        <MenuItem
+                          onClick={() => {
+                            afterDelete.current = null;
+                            setDeleteFailed(false);
+                            setDeleting(theme);
+                          }}
+                        >
+                          {tt('delete')}
+                        </MenuItem>
+                      </>
+                    );
+                    return (
+                      <ContextMenu key={theme.id}>
+                        <ContextMenuTrigger
+                          render={
+                            <PreviewCard
+                              index={firstPersonal + index}
+                              value={personalPaletteId(theme.id)}
+                              label={theme.palette.name}
+                              preview={
+                                <ThemeThumbnail palette={theme.palette} base={theme.palette.base} />
+                              }
+                              action={
+                                <Menu>
+                                  <MenuTrigger
+                                    render={
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-compact"
+                                        aria-label={tt('actionsNamed', {
+                                          name: theme.palette.name,
+                                        })}
+                                      />
+                                    }
+                                  >
+                                    <Ellipsis />
+                                  </MenuTrigger>
+                                  <MenuPopup align="end" className="w-44">
+                                    {items}
+                                  </MenuPopup>
+                                </Menu>
+                              }
+                            />
                           }
                         />
-                      }
-                    />
-                    <ContextMenuPopup className="w-44">{items}</ContextMenuPopup>
-                  </ContextMenu>
-                );
-              })}
-              <PreviewCardButton
-                index={firstPersonal + personal.length}
-                data-theme-new
-                label={tt('newTheme')}
-                // At the cap the tile says why, where a new theme would have gone.
-                icon={
-                  full ? (
-                    <span
-                      id={limitId}
-                      className="px-3 text-center text-caption text-muted-foreground"
-                    >
-                      {tt('limit', { limit: PERSONAL_THEME_LIMIT })}
-                    </span>
-                  ) : (
-                    <Plus aria-hidden className="size-5" strokeWidth={1.5} />
-                  )
-                }
-                aria-disabled={full || undefined}
-                aria-describedby={full ? limitId : undefined}
-                onClick={newTheme}
-              />
-            </PreviewCardGrid>
-          </div>
+                        <ContextMenuPopup className="w-44">{items}</ContextMenuPopup>
+                      </ContextMenu>
+                    );
+                  })}
+                  <PreviewCardButton
+                    index={firstPersonal + personal.length}
+                    data-theme-new
+                    label={tt('newTheme')}
+                    // At the cap the tile says why, where a new theme would have gone.
+                    icon={
+                      full ? (
+                        <span
+                          id={limitId}
+                          className="px-3 text-center text-caption text-muted-foreground"
+                        >
+                          {tt('limit', { limit: PERSONAL_THEME_LIMIT })}
+                        </span>
+                      ) : (
+                        <Plus aria-hidden className="size-5" strokeWidth={1.5} />
+                      )
+                    }
+                    aria-disabled={full || undefined}
+                    aria-describedby={full ? limitId : undefined}
+                    onClick={newTheme}
+                  />
+                </PreviewCardGrid>
+              </div>
+            </>
+          ) : null}
         </PreviewCardGroup>
       </section>
       <Dialog

@@ -67,12 +67,12 @@ export function AttachMenu({
   onAttachImages: () => void;
   onAttachText: () => void;
   onPasteInline?: () => void;
-  onAttachMaterials: () => void;
+  onAttachMaterials?: (() => void) | undefined;
   onStash?: () => void;
   stashDisabled?: boolean;
-  onPlan?: () => void;
+  onPlan?: (() => void) | undefined;
   onCompare?: (() => void) | undefined;
-  onAdvisor?: () => void;
+  onAdvisor?: (() => void) | undefined;
 }) {
   const attempts = useTranslations('Attempts');
   const tc = useTranslations('Composer');
@@ -116,7 +116,7 @@ export function AttachMenu({
         {onPasteInline ? (
           <MenuItem onClick={onPasteInline}>{tc('paste.inlineAction')}</MenuItem>
         ) : null}
-        {serverMode ? (
+        {serverMode && onAttachMaterials ? (
           <MenuItem disabled={textDisabled} onClick={onAttachMaterials}>
             {materialMessages('attachPlaceholder')}
           </MenuItem>
@@ -286,6 +286,7 @@ export function RequestModel({
   browserMode,
   simulatedDefault,
   externalAgents,
+  readOnly = false,
   choice,
   profiles,
   busy,
@@ -297,6 +298,7 @@ export function RequestModel({
   browserMode: boolean;
   simulatedDefault: boolean;
   externalAgents: boolean;
+  readOnly?: boolean;
   choice: ModelChoice;
   profiles: ProfileInfo[] | null;
   busy: boolean;
@@ -309,6 +311,7 @@ export function RequestModel({
   return (
     <ModelMenu
       limitShortcut
+      readOnly={readOnly}
       value={choice}
       profiles={profiles ?? []}
       simulation={simulatedDefault ? (browserMode ? 'demo' : 'server') : null}

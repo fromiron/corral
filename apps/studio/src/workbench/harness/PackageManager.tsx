@@ -13,6 +13,7 @@ import {
   fontWeights,
   Input,
   ScrollArea,
+  SectionLabel,
   Select,
   Switch,
 } from '@corral/react/components';
@@ -33,7 +34,6 @@ type PackageReview = Awaited<ReturnType<HarnessApi['reviewPackage']>>;
 export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged: () => void }) {
   const t = useTranslations('Packages');
   const resourcesText = useTranslations('Resources');
-  const n = useTranslations('Navigation');
   const navigation = useSettingsNavigation();
   const confirmation = useManagementConfirmation();
   const sourceId = useId();
@@ -176,14 +176,16 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
   }
 
   return (
-    <section className="flex flex-col gap-4 border-t border-border pt-6" aria-label={t('title')}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
+    <section className="flex min-w-0 flex-col gap-2" aria-label={t('title')}>
+      <div className="flex min-h-8 flex-wrap items-center gap-2">
+        <SectionLabel {...(packages?.length ? { count: packages.length } : {})}>
           {t('title')}
-        </h3>
+        </SectionLabel>
         <Button
           ref={add}
           variant="tertiary"
+          size="compact"
+          className="ml-auto"
           onClick={() => {
             setError('');
             setNotice('');
@@ -194,7 +196,6 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
           {t('add')}
         </Button>
       </div>
-      <p className="text-caption text-muted-foreground">{t('nextRun')}</p>
       {packages === null ? (
         <p role="status">{t('busy')}</p>
       ) : packages.length === 0 ? (
@@ -226,13 +227,6 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
           ))}
         </ul>
       )}
-      <Button
-        variant="tertiary"
-        className="self-start"
-        render={<Link {...navigation.link('harness')} />}
-      >
-        {n('addToWorkStyle')}
-      </Button>
       {notice ? (
         <p role="status" className="text-body">
           {notice}{' '}
@@ -394,6 +388,9 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
   );
 }
 
+const readAsOneSkill = ({ packagePath, skills }: PackageView['resource']) =>
+  skills.some((skill) => skill.entry === (packagePath ? `${packagePath}/SKILL.md` : 'SKILL.md'));
+
 function PackageRow({
   item,
   busy,
@@ -493,6 +490,9 @@ function PackageRow({
       </div>
       {untrusted && item.resource.extensions.length ? (
         <p className="px-4 pb-3 text-caption text-muted-foreground">{h('nativeWarning')}</p>
+      ) : null}
+      {readAsOneSkill(item.resource) ? (
+        <p className="px-4 pb-3 text-caption text-warning">{t('readAsOneSkill')}</p>
       ) : null}
       <Collapse id={details} open={open} hideWhenClosed>
         <fieldset aria-labelledby={name} className="flex min-w-0 flex-col gap-3 px-4 pt-1 pb-4">

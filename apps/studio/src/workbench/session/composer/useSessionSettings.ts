@@ -4,7 +4,9 @@ import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { modelChoiceFor } from '../../modelChoice.ts';
+import { useExternalAgents } from '../../automation.ts';
+import { modelChoiceFor, newConversationModel } from '../../modelChoice.ts';
+import { usePreferences } from '../../preferences.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 import type { Ref } from './send.ts';
 
@@ -31,7 +33,12 @@ export function useSessionSettings({
   const router = useRouter();
   const [confirmed, setConfirmed] = useState<WorkSession | null>(null);
   const saved = confirmed && confirmed.revision > session.revision ? confirmed : session;
-  const choice = modelChoiceFor(saved.choice, profiles);
+  const agents = useExternalAgents().value?.agents ?? [];
+  const { newModel } = usePreferences();
+  const choice = modelChoiceFor(
+    saved.choice ?? newConversationModel(newModel, profiles, agents),
+    profiles,
+  );
   const autoStart = saved.autoStart;
 
   const save = async (patch: Partial<Pick<WorkSession, 'choice' | 'autoStart'>>) => {

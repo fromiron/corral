@@ -246,7 +246,12 @@ it('keeps selections independent across requests with no saved defaults', async 
     bound.profileId,
   ]);
   expect(snapshots[0]!.allowedTools.toSorted()).toEqual(
-    [...WorkerTool.options.filter((tool) => tool !== 'report_claims'), 'read'].sort(),
+    [
+      ...WorkerTool.options.filter(
+        (tool) => !['report_claims', 'workspace_status', 'propose'].includes(tool),
+      ),
+      'read',
+    ].sort(),
   );
   expect(snapshots[0]).toMatchObject({
     policy: 'strict',

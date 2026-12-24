@@ -1,4 +1,4 @@
-import type { ModelChoice } from '@corral/contracts';
+import type { ExternalAgentView, ModelChoice } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
 import { useModelDisplayName } from '@corral/react';
 import { ModelSelect } from '@corral/react/components';
@@ -9,6 +9,11 @@ import { useExternalAgents } from './automation.ts';
 import { externalModelOptionId, useExternalModelOptions } from './externalModelOptions.ts';
 import { sessionRunMode } from './modelChoice.ts';
 import { useModelProfiles } from './useModels.ts';
+
+export function useFirstExternalChoice(agents: readonly ExternalAgentView[]): ModelChoice | null {
+  const first = useExternalModelOptions(agents, true).options.find((o) => !o.option.disabled);
+  return first ? { modelProfile: first.choice.agentId, externalAgent: first.choice } : null;
+}
 
 export function useMeetingModels(disabled: boolean) {
   const { mode, live } = useServices();
@@ -21,9 +26,11 @@ export function useMeetingModels(disabled: boolean) {
     ? (profiles ?? []).filter((profile) => profile.available).map((p) => p.profileId)
     : ['model-a', 'model-b'];
   const [openField, setOpenField] = useState<string | null>(null);
-  const pick = (index: number): ModelChoice => ({
-    modelProfile: available[index % available.length] ?? '',
-  });
+  const spare = useFirstExternalChoice(liveModels ? agents : []);
+  const pick = (index: number): ModelChoice => {
+    const modelProfile = available[index % available.length];
+    return modelProfile ? { modelProfile } : (spare ?? { modelProfile: '' });
+  };
   const externalOption = ({ externalAgent: agent }: ModelChoice) =>
     agent
       ? externalOptions.find(

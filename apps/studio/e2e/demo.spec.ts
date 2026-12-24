@@ -112,12 +112,13 @@ test('the isolated demo starts from one message and sends no provider request', 
   await expect(page.getByTestId('chat-timeline')).toContainText(
     'Fix sign-in after logout and verify it with the login check.',
   );
-  const outcome = page.locator('[data-work-phase="completed"]');
+  // The first try fails its check and says so on its own line; the second finishes the request.
+  const timeline = page.getByTestId('chat-timeline');
   await expect(
-    outcome.getByRole('button', { name: /Demo · Sign in after logout Failed Round 1/ }),
+    timeline.getByRole('button', { name: /^Round 1 finished .*1 check failed$/ }),
   ).toBeVisible();
   await expect(
-    outcome.getByRole('button', { name: /Demo · Sign in after logout Passed Round 2/ }),
+    timeline.getByRole('button', { name: /^Request completed · 2 files changed/ }),
   ).toBeVisible();
   await expect(page.getByTestId('chat-timeline')).not.toContainText('Checks not configured');
   await expect(page.getByTestId('chat-timeline')).toContainText('Cleared the previous session');

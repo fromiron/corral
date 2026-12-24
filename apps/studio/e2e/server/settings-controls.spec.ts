@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { addConnection } from '../workbench.ts';
+import { addConnection, openHarnessPart } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, reducedMotion: 'reduce' });
@@ -66,15 +66,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await panel.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(panel).toBeHidden();
 
-    await page.getByRole('link', { name: 'Harnesses', exact: true }).click();
+    await page.goto(`${corral.server.url}/library/harness`);
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+    await openHarnessPart(page, 'Allowed tool names');
     const tools = page.getByRole('textbox', { name: 'Allowed tool names', exact: true });
     await expect(tools).toBeVisible();
     await tools.click();
     await page.keyboard.press('ArrowRight');
     await expect(tools).toBeFocused();
     await tools.fill('read_file, search');
-    await page.getByRole('link', { name: 'Models', exact: true }).click();
+    await page.getByRole('tab', { name: 'Skills', exact: true }).click();
     const guard = page.getByRole('dialog', { name: 'Unsaved settings' });
     await guard.getByRole('button', { name: 'Keep editing' }).click();
     await expect(tools).toHaveValue('read_file, search');

@@ -19,6 +19,7 @@ import {
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useWorktreeCleanupSettings } from '../../workbench/cleanupData.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
@@ -158,12 +159,7 @@ export function WorktreeCleanupRules() {
   };
   const periods = (['worktreeAfterDays', 'worktreeSettledAfterDays'] as const).filter(isOn);
   return (
-    <section
-      {...target('worktree-cleanup')}
-      aria-label={t('automatic')}
-      className="flex min-w-0 flex-col gap-2 py-3"
-    >
-      <h3 className="text-subtitle">{t('automatic')}</h3>
+    <SettingsGroup {...target('worktree-cleanup')} title={t('automatic')} bare>
       {current ? (
         <>
           <PreviewCardGroup
@@ -238,6 +234,6 @@ export function WorktreeCleanupRules() {
           {t(error)}
         </p>
       ) : null}
-    </section>
+    </SettingsGroup>
   );
 }

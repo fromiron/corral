@@ -18,7 +18,7 @@ import type {
   ExternalToolUpdate,
   PermissionMode,
 } from '@corral/contracts';
-import { isAcpModelOption, isAcpReasoningCategory } from '@corral/contracts';
+import { isAcpModelOption, isAcpReasoningCategory, isAssistant } from '@corral/contracts';
 import {
   antigravityPermissionCommand,
   antigravityPermissionPolicy,
@@ -38,7 +38,12 @@ import {
 import { type ChildSessions, observeCollaboration } from './collaboration.ts';
 import { elicitationCard } from './elicitation-form.ts';
 import { type AcpEnvironment, mergeAgentEnvironment } from './instance-environment.ts';
-import { type AcpMcpBridge, type AcpMcpTool, openAcpMcpBridge } from './mcp-bridge.ts';
+import {
+  type AcpMcpBridge,
+  type AcpMcpTool,
+  CORRAL_MCP_SERVER,
+  openAcpMcpBridge,
+} from './mcp-bridge.ts';
 import { type AcpAgent, executable, registerAcpAgent } from './provider.ts';
 import {
   type AcpSessionModeState,
@@ -155,7 +160,7 @@ interface Turn {
   starting?: AgentConnection | undefined;
   startupTermination?: TerminationMode | undefined;
   readonly host: AgentHost;
-  readonly meeting: boolean;
+  readonly guarded: boolean;
   permissionDenied: boolean;
   readonly permissionMode: PermissionMode | undefined;
   cancellation: DecisionCancellation & { cancel(): void };
@@ -326,7 +331,16 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     active.reports = active.reports.then(() => send(update)).catch(() => {});
   };
 
+  const callsOwnTool = (active: Turn, rawInput: unknown) => {
+    const call = unknownRecord(rawInput);
+    return (
+      call?.server === CORRAL_MCP_SERVER &&
+      !!active.mcp?.tools.some(({ name }) => name === call.tool)
+    );
+  };
+
   const reportToolCall = (active: Turn, state: AcpToolCallState) => {
+    if (callsOwnTool(active, state.rawInput)) return;
     const order = ['requested', 'started', 'finished'] as const;
     const target =
       state.status === 'completed' || state.status === 'failed'
@@ -481,7 +495,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             : mergeToolCallState(toolCalls.get(event.toolCall.toolCallId), event.toolCall);
         toolCalls.set(merged.toolCallId, merged);
         if (turn) reportToolCall(turn, merged);
-      } else if (event._tag === 'PlanUpdated' && turn?.modelCallId && !turn.meeting) {
+      } else if (event._tag === 'PlanUpdated' && turn?.modelCallId && !turn.guarded) {
         const active = turn;
         const id = turn.modelCallId;
         const send = active.host.reportExternalPlan;
@@ -649,6 +663,17 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     return answered.outcome === 'answered' ? card.respond(answered.answers) : { action: 'cancel' };
   };
 
+  const ownToolPermission = (active: Turn, params: unknown) => {
+    const payload = unknownRecord(params);
+    const asked = unknownRecord(payload?.toolCall ?? unknownRecord(payload?.subject)?.toolCall);
+    const id = typeof asked?.toolCallId === 'string' ? asked.toolCallId.trim() : '';
+    const rawInput =
+      asked?.rawInput ?? toolCalls.get(id)?.rawInput ?? v2ToolCalls.get(id)?.rawInput;
+    if (!callsOwnTool(active, rawInput) || !Array.isArray(payload?.options)) return undefined;
+    const once = payload.options.map(unknownRecord).find((option) => option?.kind === 'allow_once');
+    return once && { outcome: { outcome: 'selected', optionId: once.optionId } };
+  };
+
   const onRequest = async (method: string, params: unknown): Promise<unknown> => {
     const active = turn;
     const prompt = active?.prompt;
@@ -662,11 +687,13 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       if (method === 'elicitation/create') return { action: 'decline' };
       throw new AcpRefusal(-32602, 'No active ACP prompt');
     }
-    if (active.meeting && method === 'session/request_permission') {
+    if (active.guarded && method === 'session/request_permission') {
+      const allowed = ownToolPermission(active, params);
+      if (allowed) return allowed;
       active.permissionDenied = true;
       return CANCELLED;
     }
-    if (active.meeting && method === 'elicitation/create') return { action: 'decline' };
+    if (active.guarded && method === 'elicitation/create') return { action: 'decline' };
     if (method === 'session/request_permission') return answerPermission(params);
     if (method === 'elicitation/create') return answerElicitation(params);
     if (isAcpTerminalMethod(method) && prompt.terminals && !active?.cancellation.aborted) {
@@ -752,7 +779,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
 
   const open = async (active: Turn) => {
     const tools = active.mcp?.tools ?? [];
-    const terminal = !active.meeting && !!active.host.startExternalTerminal;
+    const terminal = !active.guarded && !!active.host.startExternalTerminal;
     const key = JSON.stringify([
       terminal,
       tools.map(({ name, inputSchema }) => [name, inputSchema]),
@@ -889,16 +916,16 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     id: string,
     readOnly: boolean,
     mode: PermissionMode | undefined,
-    meeting: boolean,
+    guarded: boolean,
   ) => {
     const preferred =
       (antigravity ? antigravitySessionModeId(mode, modes) : undefined) ?? openedModeId;
-    const wanted = meeting
+    const wanted = guarded
       ? readOnlyModeId(modes, true)
       : readOnly
         ? (readOnlyModeId(modes) ?? preferred)
         : preferred;
-    if (meeting && !wanted) throw new ReadOnlyRequired();
+    if (guarded && !wanted) throw new ReadOnlyRequired();
     if (!wanted || wanted === currentModeId) return;
     if (modeConfigId) {
       await setConfig(peer, id, modeConfigId, wanted);
@@ -940,7 +967,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             id,
             !input.agent.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
             active.permissionMode,
-            active.meeting,
+            active.guarded,
           );
         } catch (error) {
           active.startupTermination = await peer.close();
@@ -952,7 +979,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         }
         if (state.cancelled) break;
         const continuedBrief =
-          active.meeting && !handoffDue ? input.meetingAcp?.previous?.brief : undefined;
+          active.guarded && !handoffDue ? input.meetingAcp?.previous?.brief : undefined;
         const handoff = handoffDue ? await options.handoff?.() : undefined;
         handoffDue = false;
         await host.beforeExternalPrompt?.(first);
@@ -972,7 +999,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           .filter((part) => part.trim().length > 0)
           .join('\n\n');
         const changedMode =
-          active.meeting && (!currentModeId || currentModeId !== readOnlyModeId(modes, true));
+          active.guarded && (!currentModeId || currentModeId !== readOnlyModeId(modes, true));
         const changedSelection = selectionChanged();
         if (!text || state.cancelled || changedMode || changedSelection) {
           await host.modelRequestNotDispatched?.(
@@ -998,7 +1025,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               peer.kill();
             }, options.antigravityIdleMs)
           : undefined;
-        const startTerminal = active.meeting ? undefined : host.startExternalTerminal?.bind(host);
+        const startTerminal = active.guarded ? undefined : host.startExternalTerminal?.bind(host);
         const terminals =
           version === 1 && startTerminal
             ? acpTerminalPrompt({
@@ -1009,7 +1036,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             : undefined;
         const v2 = version === 2 ? v2PromptState() : undefined;
         const send = host.reportExternalCollaboration;
-        if (first && send && !active.meeting) {
+        if (first && send && !active.guarded) {
           active.collaboration = observeCollaboration(children, (report) => {
             active.reports = active.reports.then(() => send(report)).catch(() => {});
           });
@@ -1085,10 +1112,12 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         } = parseTurnUsage('result' in outcome ? outcome.result.usage : undefined);
         if ('result' in outcome) host.reportExternalTurn?.(counts);
         const stop = 'result' in outcome ? outcome.result.stopReason : undefined;
-        if (stop === 'cancelled' && !cut) state.cancelled = true;
+        const refused =
+          active.permissionDenied && (!!input.meeting || (!cut && stop !== 'end_turn'));
+        if (stop === 'cancelled' && !cut && !refused) state.cancelled = true;
         const incomplete = 'result' in outcome && !cut && !state.cancelled && stop !== 'end_turn';
         const lost =
-          active.permissionDenied ||
+          refused ||
           timedOut ||
           incomplete ||
           ('error' in outcome && !(cut && (state.cancelled || state.interrupted)));
@@ -1114,7 +1143,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         if (terminationMode === 'unconfirmed') {
           return { outcome: 'failed', error: 'termination_unconfirmed', terminationMode };
         }
-        if (active.permissionDenied) throw new ReadOnlyRequired();
+        if (refused) throw new ReadOnlyRequired();
         if (timedOut && !state.cancelled)
           return {
             outcome: 'failed',
@@ -1177,7 +1206,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       };
       const active: Turn = {
         host,
-        meeting: !!input.meeting,
+        guarded: !!input.meeting || isAssistant(input.agent),
         permissionDenied: false,
         permissionMode: input.permissionMode,
         cancellation: decisionCancellation(),
@@ -1194,7 +1223,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         if (state.cancelled) return { outcome: 'cancelled' } as AgentSettlement;
         turn = active;
         try {
-          if (!active.meeting) active.mcp = await options.mcp?.(input, host);
+          if (!input.meeting) active.mcp = await options.mcp?.(input, host);
           return await run(input, host, state, active);
         } finally {
           turn = undefined;

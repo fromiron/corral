@@ -32,9 +32,7 @@ describe('settings navigation boundaries', () => {
 
 describe('contextual settings navigation', () => {
   it('validates settings independently of work selection and strips only settings navigation values', async () => {
-    const { validateSettingsOverlay, withoutSettings, settingsOnlyTransition } = await import(
-      './navigation.ts'
-    );
+    const { validateSettingsOverlay, withoutSettings } = await import('./navigation.ts');
     expect(
       validateSettingsOverlay({ settings: 'models', settingsProject: 'a', run: 'old' }),
     ).toEqual({ settings: 'models', settingsProject: 'a' });
@@ -42,20 +40,6 @@ describe('contextual settings navigation', () => {
     expect(
       withoutSettings({ settings: 'models', settingsProject: 'a', run: 'old', panel: 'changes' }),
     ).toEqual({ run: 'old', panel: 'changes' });
-    const current = { pathname: '/projects/a', search: { fromSession: 'session_a' } };
-    expect(
-      settingsOnlyTransition(current, {
-        ...current,
-        search: { ...current.search, settings: 'models' },
-      }),
-    ).toBe(true);
-    expect(
-      settingsOnlyTransition(current, {
-        ...current,
-        pathname: '/projects/b',
-        search: { settings: 'models' },
-      }),
-    ).toBe(false);
     expect(workHref('/sessions/a?settings=models&settingsProject=b&run=old#result')).toBe(
       '/sessions/a?run=old#result',
     );
@@ -63,15 +47,15 @@ describe('contextual settings navigation', () => {
 });
 
 describe('list screens outside a project', () => {
-  it('host the settings dialog and can be returned to, without matching lookalike paths', () => {
+  it('host the settings and can be returned to, without matching lookalike paths', () => {
     expect(workHref('/inbox?settings=models&settingsProject=a')).toBe('/inbox');
     expect(workHref('/schedules?settings=general')).toBeUndefined();
-    for (const view of ['', '/skills', '/resources'])
+    for (const view of ['', '/skills', '/bots', '/mcp', '/hooks', '/harness'])
       expect(workHref(`/library${view}?project=a#list`)).toBe(`/library${view}?project=a#list`);
     expect(workHref('/preview')).toBeUndefined();
     expect(workHref('/preview/pr-review?newSession=true')).toBeUndefined();
-    expect(validateSettingsSearch({ returnTo: '/library/resources' })).toEqual({
-      returnTo: '/library/resources',
+    expect(validateSettingsSearch({ returnTo: '/library/mcp' })).toEqual({
+      returnTo: '/library/mcp',
     });
     for (const lookalike of [
       '/inboxes',
@@ -79,6 +63,7 @@ describe('list screens outside a project', () => {
       '/schedules/a',
       '/inbox/a',
       '/library/unknown',
+      '/library/resources',
       '/library/skills/a',
       '/libraries',
       '/preview/a/b',
@@ -89,10 +74,10 @@ describe('list screens outside a project', () => {
   });
 });
 
-// features/library.md: Manage opens the dialog with the resource chosen. The resource rides in
-// history state, never in the address, and only the dialog entry that Manage opened carries it.
+// features/library.md: a link opens its place with the resource chosen. The resource rides in
+// history state, never in the address, and only the entry that link opened carries it.
 describe('the resource Manage chooses', () => {
-  it('rides in history state beside the dialog owner, not in the address', async () => {
+  it('rides in history state beside the settings owner, not in the address', async () => {
     const { settingsOpenState, settingsItemOf } = await import('./navigation.ts');
     const opened = settingsOpenState(
       { __TSR_index: 4, key: 'k' },
@@ -110,8 +95,8 @@ describe('the resource Manage chooses', () => {
     expect(validateSettingsSearch(opened as unknown as Record<string, unknown>)).toEqual({});
     const { validateSettingsOverlay } = await import('./navigation.ts');
     expect(
-      validateSettingsOverlay({ settings: 'skills', settingsItem: 'hash_1:skills/SKILL.md' }),
-    ).toEqual({ settings: 'skills' });
+      validateSettingsOverlay({ settings: 'models', settingsItem: 'row:models:images' }),
+    ).toEqual({ settings: 'models' });
   });
 
   it('is absent when the link names no resource, as the Add of an empty group does', async () => {
@@ -124,7 +109,7 @@ describe('the resource Manage chooses', () => {
     expect(settingsItemOf(opened)).toBeUndefined();
   });
 
-  it('does not follow a section change inside the dialog to the other section', async () => {
+  it('does not follow a section change inside settings to the other section', async () => {
     const { settingsOpenState, settingsItemOf } = await import('./navigation.ts');
     const inDialog = {
       __TSR_index: 5,
@@ -139,7 +124,7 @@ describe('the resource Manage chooses', () => {
       oneShot: true,
     });
     expect(settingsItemOf(switched)).toBeUndefined();
-    // The dialog keeps the owner it was opened with, so closing still goes back one step.
+    // Settings keep the owner they were opened with, so closing still goes back one step.
     expect(switched).toMatchObject({
       settingsOwner: 'owner_a',
       settingsOrigin: 4,
@@ -147,7 +132,7 @@ describe('the resource Manage chooses', () => {
     });
   });
 
-  it('is dropped when the dialog closes or switches project', async () => {
+  it('is dropped when settings close or switch project', async () => {
     const { settingsClosedState, withoutSettingsItem, settingsItemOf } = await import(
       './navigation.ts'
     );
@@ -170,5 +155,18 @@ describe('the resource Manage chooses', () => {
     for (const settingsItem of [undefined, '', 3, ['docs'], 'x'.repeat(1025)])
       expect(settingsItemOf({ __TSR_index: 0, settingsItem })).toBeUndefined();
     expect(settingsItemOf(undefined)).toBeUndefined();
+  });
+
+  it('goes with a link into the library, which is a place of its own', async () => {
+    const { libraryLink, settingsItemOf } = await import('./navigation.ts');
+    const link = libraryLink('skills', { project: 'a' }, 'hash_1:SKILL.md');
+    expect(link).toMatchObject({ to: '/library/skills', search: { project: 'a' } });
+    const state = link.state?.({
+      __TSR_index: 5,
+      settingsOwner: 'owner_a',
+      settingsOrigin: 4,
+    } as never);
+    expect(settingsItemOf(state)).toBe('hash_1:SKILL.md');
+    expect(state).not.toHaveProperty('settingsOwner');
   });
 });

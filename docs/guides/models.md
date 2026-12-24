@@ -1,6 +1,6 @@
 # Model connections
 
-Connect model providers on the **Connections** tab of the **Models** settings. From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse an existing build. For hot reload, run `pnpm dev --live` and open the `http://localhost:5173/#bootstrap=…` link printed in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
+Connect model providers in **Settings → Models → Connections**. From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse an existing build. For hot reload, run `pnpm dev --live` and open the `http://localhost:5173/#bootstrap=…` link printed in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
 
 Corral stores credentials in `credentials.json` (mode 0600) outside the workspace. The default folder is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile` on Unix and `%APPDATA%\corral\playbook-profile` on Windows. Set `CORRAL_CONFIG_DIR` to specify a different folder. Credentials stay out of the project, SQLite, events, exports and screens.
 
@@ -19,7 +19,7 @@ You choose between subscription sign-in and an API key. Whether a subscription m
 
 ## Profiles
 
-A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral-state/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
+A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Set them up in **Settings → Models → Profiles**, or edit the workspace's `.corral-state/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
 
 ```json
 {
@@ -132,7 +132,7 @@ Neither ordinary runs nor meetings have a default usage budget. Only a budget yo
 
 ## Profile context and compaction
 
-On the **Profiles** tab, each profile can set its own **Context window**, **Summary reserve** and **Recent history** token values. A blank field inherits; `0` is an explicit value. The context accepts 1 to 10,000,000, and the compaction values accept safe integers from 0.
+Under **Profiles**, each profile can set its own **Context window**, **Summary reserve** and **Recent history** token values. A blank field inherits; `0` is an explicit value. The context accepts 1 to 10,000,000, and the compaction values accept safe integers from 0.
 
 ```json
 {

@@ -17,6 +17,7 @@ import {
   MetaDot,
   useNow,
 } from './index.ts';
+import { Popover, PopoverPopup, PopoverTrigger } from './ui/popover.tsx';
 
 /** What a state's words speak of (features/presence.md "한 화면에 한 번"). */
 export type ActivityTarget = `run:${string}` | `execution:${string}`;
@@ -90,6 +91,7 @@ export interface ActivityBarProps {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  floating?: boolean;
   className?: string;
 }
 
@@ -182,6 +184,7 @@ export function ActivityBar({
   open: openProp,
   defaultOpen = false,
   onOpenChange,
+  floating = false,
   className,
 }: ActivityBarProps) {
   const t = useTranslations('Activity');
@@ -189,6 +192,7 @@ export function ActivityBar({
   const panelId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const foldable = Boolean(line && (roles.length || plan));
   const open = foldable && openState;
@@ -208,6 +212,37 @@ export function ActivityBar({
     setOpen(false);
   };
   const words = line ? [line.state?.text, line.text].filter(Boolean).join(' · ') : '';
+  const toggleButton = (
+    <button
+      ref={toggle}
+      type="button"
+      data-activity-toggle=""
+      aria-label={t('details')}
+      {...(floating
+        ? {}
+        : {
+            'aria-expanded': open,
+            'aria-controls': panelId,
+            onClick: () => setOpen(!open),
+          })}
+      className={cn(
+        'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
+        focusRing,
+      )}
+    >
+      <DisclosureChevron open={!open} size={13} className="text-current" />
+    </button>
+  );
+  const details = (
+    <section
+      ref={panel}
+      aria-label={t('details')}
+      className="flex max-h-[min(24rem,45dvh)] flex-col gap-3 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-3"
+    >
+      {roles.length ? <RoleList roles={roles} /> : null}
+      {plan}
+    </section>
+  );
   return (
     // biome-ignore lint/a11y/useSemanticElements: the run's status line and its controls, named as one group; not a form's fieldset.
     <div
@@ -223,6 +258,7 @@ export function ActivityBar({
           above itself. */}
       {line || end ? (
         <div
+          ref={row}
           data-activity-line=""
           className="group/activity relative flex h-8 min-w-0 items-center gap-2 px-3 transition-none"
         >
@@ -284,34 +320,24 @@ export function ActivityBar({
           ) : null}
           {foldable ? (
             // The whole line is the toggle's hit area; what sits on it stays above.
-            <button
-              ref={toggle}
-              type="button"
-              data-activity-toggle=""
-              aria-expanded={open}
-              aria-controls={panelId}
-              aria-label={t('details')}
-              onClick={() => setOpen(!open)}
-              className={cn(
-                'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
-                focusRing,
-              )}
-            >
-              <DisclosureChevron open={!open} size={13} className="text-current" />
-            </button>
+            floating ? (
+              <Popover open={open} onOpenChange={setOpen}>
+                <PopoverTrigger render={toggleButton} />
+                <PopoverPopup side="top" anchor={row} width="md" padding="none">
+                  {details}
+                </PopoverPopup>
+              </Popover>
+            ) : (
+              toggleButton
+            )
           ) : null}
         </div>
       ) : null}
-      <Collapse id={panelId} open={open} hideWhenClosed>
-        <section
-          ref={panel}
-          aria-label={t('details')}
-          className="flex max-h-[min(24rem,45dvh)] flex-col gap-3 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-3"
-        >
-          {roles.length ? <RoleList roles={roles} /> : null}
-          {plan}
-        </section>
-      </Collapse>
+      {floating ? null : (
+        <Collapse id={panelId} open={open} hideWhenClosed>
+          {details}
+        </Collapse>
+      )}
       {announcements}
     </div>
   );

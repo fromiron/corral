@@ -1,4 +1,9 @@
-import type { AgentStartInput, RunEvent, StreamFrame } from '@corral/contracts';
+import {
+  type AgentStartInput,
+  deferredPiTools,
+  type RunEvent,
+  type StreamFrame,
+} from '@corral/contracts';
 import {
   createTextAttachment,
   directiveWithAttachments,
@@ -578,8 +583,8 @@ describe('worker lifecycle and protocol checks', () => {
     }
   });
 
-  it.each(['recall', 'ci_logs'] as const)(
-    'offers %s only to an opted-in session agent',
+  it.each(['recall', 'ci_logs', 'workspace_status'] as const)(
+    'offers %s only to an opted-in session agent; the assistant’s may be external',
     async (tool) => {
       for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
         const { adapter, worker, received } = scriptedWorker();
@@ -596,7 +601,7 @@ describe('worker lifecycle and protocol checks', () => {
             StartFrame.parse(received.find((message) => message.type === 'start')).tools.includes(
               tool,
             ),
-          ).toBe(option === 'enabled');
+          ).toBe(option === 'enabled' || (tool === 'workspace_status' && option === 'external'));
         } finally {
           worker.kill();
           await handle.waitForSettlement();
@@ -604,6 +609,22 @@ describe('worker lifecycle and protocol checks', () => {
       }
     },
   );
+  it('offers the assistant its two tools at once, with nothing beside it', async () => {
+    const { adapter, worker, received } = scriptedWorker();
+    const input = startInput();
+    input.sessionId = 'session';
+    input.agent.allowedWorkTools = ['workspace_status', 'propose'];
+    input.agent.allowedCollaborationTools = [];
+    const handle = await adapter.start(input, recordingHost().host);
+    worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
+    await tick();
+    const frame = StartFrame.parse(received.find((message) => message.type === 'start'));
+    expect(frame.tools).toEqual(['workspace_status', 'propose']);
+    expect(deferredPiTools(frame)).toEqual([]);
+    worker.kill();
+    await handle.waitForSettlement();
+  });
+
   it('offers image generation only with agent permission and a configured profile', async () => {
     for (const enabled of [false, true]) {
       const { adapter, worker, received } = scriptedWorker();

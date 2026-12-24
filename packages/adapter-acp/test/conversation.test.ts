@@ -1020,6 +1020,50 @@ describe('acpConversation', () => {
     });
   });
 
+  it('lets the assistant use its own two tools and refuses every other privilege', async () => {
+    const tool = (name: string) => ({ name, inputSchema: {}, call: async () => ({}) });
+    const mcp = vi.fn(async () => ({ tools: [tool('workspace_status'), tool('propose')] }));
+    const { conversation, logFile } = open({ modes: 'read-only', mcp });
+    const fake = fakeHost('auto');
+    fake.host.startExternalTerminal = vi.fn();
+    const handle = await conversation.adapter.start(
+      startInput(
+        [
+          '@permit-mcp corral workspace_status',
+          '@permit-mcp corral propose',
+          '@permit-mcp other workspace_status',
+          '@permit-mcp corral run_command',
+          '@permit execute workspace_status',
+          '@permit edit target.txt',
+          '@say done',
+        ].join('\n'),
+        ['workspace_status', 'propose'],
+      ),
+      fake.host,
+    );
+    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+    expect(
+      entries(logFile)
+        .filter((entry) => entry.event === 'permission')
+        .map(({ outcome }) => (outcome as { optionId?: string }).optionId ?? 'refused'),
+    ).toEqual(['a1', 'a1', 'refused', 'refused', 'refused', 'refused']);
+    expect(fake.state.permissions).toHaveLength(0);
+    expect(new Set(fake.state.tools.map(({ toolCallId }) => toolCallId)).size).toBe(2);
+    expect(
+      entries(logFile).find((entry) => entry.event === 'initialize')?.clientCapabilities,
+    ).not.toHaveProperty('terminal');
+  });
+
+  it('sends the assistant nothing without an explicit read-only mode', async () => {
+    const { conversation, logFile } = open({ modes: 'plan' });
+    const handle = await conversation.adapter.start(
+      startInput('@say unsafe', ['workspace_status', 'propose']),
+      fakeHost().host,
+    );
+    expect(await handle.waitForSettlement()).toMatchObject({ error: 'acp_read_only_required' });
+    expect(events(logFile)).not.toContain('prompt');
+  });
+
   it.each(['model', 'reasoning'])(
     'rejects a permission setting supplied as the %s before applying it',
     async (kind) => {

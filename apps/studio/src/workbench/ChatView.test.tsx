@@ -748,6 +748,39 @@ it('sending a message follows the end again after reading earlier messages', asy
   expect(chat.top).toBe(chat.end());
 });
 
+it('an upward wheel stands when the scroll event of the last follow arrives after it', async () => {
+  sessionStorage.clear();
+  const chat = await mountConversation({ items: liveTurn([], 'First words') });
+  await chat.resize();
+  chat.metrics.height += 40;
+  await chat.resize();
+  const end = chat.top;
+  expect(end).toBe(chat.end());
+  await act(async () => {
+    chat.box.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -300 }));
+    // The view has not moved yet: this event reports where following put it.
+    chat.box.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  chat.metrics.height += 40;
+  await chat.resize();
+  expect(chat.top).toBe(end);
+  await act(async () => {
+    chat.top = end - 300;
+    chat.box.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  chat.metrics.height += 40;
+  await chat.resize();
+  expect(chat.top).toBe(end - 300);
+  // Back at the end, the conversation is followed again.
+  await act(async () => {
+    chat.top = chat.end();
+    chat.box.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  chat.metrics.height += 40;
+  await chat.resize();
+  expect(chat.top).toBe(chat.end());
+});
+
 it('keeps the end while tool rows and streamed text grow and the composer changes height', async () => {
   sessionStorage.clear();
   const chat = await mountConversation({ items: liveTurn([], '…') });

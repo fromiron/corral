@@ -17,7 +17,7 @@ import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } fro
 import { useTranslations } from 'use-intl';
 import { desktop } from '../../desktop.tsx';
 import { useSettingsForm, useSettingsTask } from '../SettingsLifecycle.tsx';
-import { useSkillDescription } from './skillDescription.ts';
+import { useSkillDescription } from './skillText.ts';
 
 const EXTENSION_TEMPLATE = `export default function (pi) {
   pi.on('session_start', async (_event, ctx) => {

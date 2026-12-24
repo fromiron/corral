@@ -1,9 +1,11 @@
 import type { UsageSummary, UsageTotals } from '@corral/contracts';
 import {
-  AgentAvatar,
   Button,
+  Collapse,
+  cn,
+  DisclosureChevron,
+  focusRing,
   fontWeights,
-  providerMark,
   Table,
   TableBody,
   TableCell,
@@ -12,7 +14,7 @@ import {
   TableRow,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import {
   color,
@@ -29,27 +31,26 @@ type ReportProps = {
   metric: Metric;
   names: Map<string, string> | undefined;
   sessions: readonly { sessionId: string; title: string }[];
-  selectProvider: (id: string) => void;
-  onClose: () => void;
 };
 const strong = { fontVariationSettings: fontWeights.semibold };
 
 export function UsageReport({
   summary,
-  metric,
   names,
   sessions,
   selectProvider,
-  onClose,
-}: ReportProps) {
+}: Omit<ReportProps, 'metric'> & { selectProvider: (id: string) => void }) {
   const t = useTranslations('WorkspaceUsage');
-  const { value, share } = useUsageFormat();
+  const { value } = useUsageFormat();
   const format = useFormatter();
   const { total } = summary;
-  const key = metricKey(metric);
-  const estimate = total.estimatedUsd !== null || total.subscriptionUsd !== null;
+  const [chosen, choose] = useState<Metric>();
+  const metric = chosen ?? (total.costUsd ? 'cost' : 'tokens');
+  const [detailed, setDetailed] = useState(false);
+  const details = useId();
+  const order = [...summary.availableProviders].sort((a, b) => a.localeCompare(b));
+  const indexOf = (provider: string) => Math.max(0, order.indexOf(provider));
   const providers = [...summary.providers].sort((a, b) => a.provider.localeCompare(b.provider));
-  const hourly = summary.period === '24h';
   const notices = [
     total.unpriced ? t('unknownPrice', { count: total.unpriced }) : null,
     total.missing ? t('missing', { count: total.missing }) : null,
@@ -58,94 +59,116 @@ export function UsageReport({
     total.retries ? t('retries', { count: total.retries }) : null,
     total.compactions ? t('compactions', { count: total.compactions }) : null,
   ].filter(Boolean);
+  const figures = [
+    {
+      id: 'cost',
+      text: total.costUsd === null ? t('noPrice') : value(total.costUsd, 'cost'),
+      note:
+        total.estimatedUsd !== null || total.subscriptionUsd !== null ? t('priceBasis') : t('cost'),
+    },
+    {
+      id: 'tokens',
+      text:
+        total.tokens === null
+          ? t('noTokens')
+          : `${format.number(total.tokens, { notation: 'compact', maximumFractionDigits: 1 })} ${t('tokens')}`,
+      note: t('counts', { sessions: total.sessions, requests: total.requests }),
+    },
+  ] as const;
   return (
-    <div className="grid min-w-0 gap-7 tabular-nums">
-      <div className="grid min-w-0 items-start gap-5 md:grid-cols-[minmax(17rem,1fr)_minmax(0,1.75fr)] md:gap-12">
-        <section className="grid min-w-0 gap-4">
-          <div>
-            <p
-              className="text-display [overflow-wrap:anywhere]"
-              style={{ fontVariationSettings: fontWeights.bold }}
-              data-testid="usage-total"
-            >
-              {total[key] === null
-                ? t(metric === 'cost' ? 'noPrice' : 'noTokens')
-                : value(total[key], metric)}
-            </p>
-            <p className="mt-1 text-caption text-muted-foreground">
-              {t('counts', { sessions: total.sessions, requests: total.requests })}
-            </p>
-            {estimate ? (
-              <p className="text-caption text-muted-foreground">
-                {metric === 'tokens' ? t('cost') + ' · ' : ''}
-                {t('priceBasis')}
-              </p>
-            ) : null}
-          </div>
-          <ul className="grid min-w-0 max-h-64  list-none gap-1 overflow-y-auto p-0">
-            {providers.map(({ provider, total: part }, i) => {
-              const name = names?.get(provider) ?? provider;
-              const logo = providerMark(provider);
-              return (
-                <li key={provider} className="min-w-0">
-                  <Button
-                    variant="ghost"
-                    aria-description={t('selectProvider', { provider: name })}
-                    onClick={() => selectProvider(provider)}
-                    className="h-auto w-full min-w-0 whitespace-normal px-1 py-2 text-left text-foreground"
-                  >
-                    <span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
-                      <Swatch index={i} />
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <AgentAvatar size={20} name={name} {...(logo ? { logo } : {})} />
-                        <span className="truncate" style={strong}>
-                          {name}
-                        </span>
-                      </span>
-                      <span className="justify-self-end" style={strong}>
-                        {value(part[key], metric)}
-                      </span>
-                      <span className="col-span-2 col-start-2 flex flex-wrap justify-between gap-x-2 text-caption text-muted-foreground">
-                        <span>
-                          {t('counts', { sessions: part.sessions, requests: part.requests })}
-                        </span>
-                        <span>{share(part[key], total[key])}</span>
-                      </span>
-                    </span>
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+    <>
+      <div className="settings-surface flex min-w-0 flex-col gap-5">
+        <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <fieldset
+            aria-label={t('used')}
+            className="-mx-2 -mt-1 flex min-w-0 flex-wrap gap-x-2 gap-y-1"
+          >
+            {(total.costUsd ? figures : figures.toReversed()).map(({ id, text, note }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={metric === id}
+                onClick={() => choose(id)}
+                className={cn(
+                  'flex min-w-0 cursor-pointer flex-col items-start rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover motion-reduce:transition-none',
+                  metric === id ? 'text-foreground' : 'text-muted-foreground',
+                  focusRing,
+                )}
+              >
+                <span
+                  className="text-title tabular-nums [overflow-wrap:anywhere]"
+                  style={strong}
+                  data-testid={`usage-total-${id}`}
+                >
+                  {text}
+                </span>
+                <span className="text-caption text-muted-foreground">{note}</span>
+              </button>
+            ))}
+          </fieldset>
+          {providers.length > 1 ? (
+            <ul className="flex min-w-0 list-none flex-wrap gap-x-1 p-0">
+              {providers.map(({ provider }) => {
+                const name = names?.get(provider) ?? provider;
+                return (
+                  <li key={provider}>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      aria-description={t('selectProvider', { provider: name })}
+                      onClick={() => selectProvider(provider)}
+                    >
+                      <Swatch index={indexOf(provider)} />
+                      {name}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
         <UsageTrend
-          hourly={hourly}
+          hourly={summary.period === '24h'}
           names={names}
           buckets={summary.buckets}
           providers={providers}
           metric={metric}
+          indexOf={indexOf}
         />
+        <div>
+          <button
+            type="button"
+            aria-expanded={detailed}
+            aria-controls={details}
+            onClick={() => setDetailed(!detailed)}
+            className={cn(
+              'flex cursor-pointer items-center gap-1.5 rounded-lg text-caption text-muted-foreground hover:text-foreground',
+              focusRing,
+            )}
+          >
+            {t('details')}
+            <DisclosureChevron open={detailed} />
+          </button>
+          <Collapse id={details} open={detailed} hideWhenClosed>
+            <div className="flex min-w-0 flex-col gap-3 pt-4">
+              <Composition total={total} metric={metric} />
+              <p className="text-caption text-muted-foreground">
+                {[
+                  ...notices,
+                  t('current', {
+                    time: format.dateTime(new Date(summary.through), {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    }),
+                  }),
+                ].join(' · ')}
+              </p>
+            </div>
+          </Collapse>
+        </div>
       </div>
-      <Composition total={total} metric={metric} />
-      {notices.length ? (
-        <p className="-mt-3 text-caption text-muted-foreground">{notices.join(' · ')}</p>
-      ) : null}
-      <Breakdown
-        summary={summary}
-        metric={metric}
-        names={names}
-        sessions={sessions}
-        onClose={onClose}
-      />
-      <p className="text-caption text-muted-foreground">
-        {t('current', {
-          time: format.dateTime(new Date(summary.through), {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-          }),
-        })}
-      </p>
-    </div>
+      <Breakdown summary={summary} metric={metric} names={names} sessions={sessions} />
+    </>
   );
 }
 
@@ -187,8 +210,8 @@ function Composition({ total, metric }: { total: UsageTotals; metric: Metric }) 
     if (remaining > 0) parts.push({ type: 'other', amount: remaining, index: 4 });
   }
   return (
-    <section className="grid min-w-0 gap-6 border-t border-border pt-5">
-      <dl className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+    <section className="grid min-w-0 gap-6 tabular-nums">
+      <dl className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-3">
         {stats.map(([name, number]) => (
           <div key={name} className="grid content-between gap-1">
             <dt className="text-caption text-muted-foreground">{name}</dt>
@@ -236,13 +259,7 @@ function Composition({ total, metric }: { total: UsageTotals; metric: Metric }) 
   );
 }
 
-function Breakdown({
-  summary,
-  metric,
-  names,
-  sessions,
-  onClose,
-}: Omit<ReportProps, 'selectProvider'>) {
+function Breakdown({ summary, metric, names, sessions }: ReportProps) {
   const t = useTranslations('WorkspaceUsage');
   const hourly = summary.period === '24h';
   const [by, group] = useState<'models' | 'period' | 'conversations'>('models');
@@ -290,7 +307,6 @@ function Breakdown({
                   to="/sessions/$sessionId"
                   params={{ sessionId: c.sessionId }}
                   className="text-emphasis hover:underline"
-                  onClick={onClose}
                   aria-label={t('openConversation', { title })}
                 >
                   {title}
@@ -305,36 +321,31 @@ function Breakdown({
   const first =
     by === 'period' ? (hourly ? 'time' : 'date') : by === 'models' ? 'model' : 'session';
   return (
-    <section className="grid min-w-0 gap-3">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-body" style={strong}>
-          {t('breakdown')}
-        </h3>
-        <fieldset className="flex min-w-0 flex-wrap gap-1" aria-label={t('breakdown')}>
-          {(['models', 'period', 'conversations'] as const).map((id) => (
-            <Button
-              key={id}
-              variant="ghost"
-              size="compact"
-              onClick={() => group(id)}
-              aria-pressed={by === id}
-              className="aria-pressed:bg-foreground/[0.08] aria-pressed:text-foreground"
-            >
-              {t(id === 'period' ? (hourly ? 'hourly' : 'daily') : id)}
-            </Button>
-          ))}
-        </fieldset>
-      </header>
+    <section aria-label={t('breakdown')} className="mt-3 grid min-w-0 gap-2 tabular-nums">
+      <fieldset className="flex min-w-0 flex-wrap gap-0.5" aria-label={t('breakdown')}>
+        {(['models', 'period', 'conversations'] as const).map((id) => (
+          <Button
+            key={id}
+            variant="ghost"
+            size="compact"
+            onClick={() => group(id)}
+            aria-pressed={by === id}
+            className="px-2 aria-pressed:bg-active aria-pressed:text-foreground"
+          >
+            {t(id === 'period' ? (hourly ? 'hourly' : 'daily') : id)}
+          </Button>
+        ))}
+      </fieldset>
       {rows.length === 0 ? (
         <p className="text-body text-muted-foreground">{t('noHistory')}</p>
       ) : (
-        <div className="min-w-0 overflow-x-auto">
+        <div className="settings-box overflow-x-auto">
           <Table aria-label={t('breakdown')} className="w-full">
             <TableHeader>
               <TableRow>
                 <TableHead>{t(first)}</TableHead>
+                <TableHead className="hidden sm:table-cell">{t('share')}</TableHead>
                 <TableHead className="text-right">{t(metric)}</TableHead>
-                <TableHead className="text-right">{t('share')}</TableHead>
                 <TableHead className="hidden text-right sm:table-cell">
                   {t(metric === 'cost' ? 'tokens' : 'cost')}
                 </TableHead>
@@ -354,9 +365,21 @@ function Breakdown({
                         </p>
                       ) : null}
                     </TableCell>
-                    <TableCell className="text-right">{value(total[field], metric)}</TableCell>
-                    <TableCell className="text-right text-muted-foreground">
-                      {share(total[field], summary.total[field])}
+                    <TableCell className="hidden text-muted-foreground sm:table-cell">
+                      <span className="flex items-center gap-2">
+                        <span aria-hidden="true" className="h-1 w-16 rounded-full bg-active">
+                          <span
+                            className="block h-full rounded-full bg-[var(--chart-1)]"
+                            style={{
+                              width: `${(100 * (total[field] ?? 0)) / (summary.total[field] || 1)}%`,
+                            }}
+                          />
+                        </span>
+                        {share(total[field], summary.total[field])}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right text-foreground">
+                      {value(total[field], metric)}
                     </TableCell>
                     <TableCell className="hidden text-right text-muted-foreground sm:table-cell">
                       {metric === 'cost'

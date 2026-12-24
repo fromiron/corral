@@ -16,6 +16,7 @@ import {
   type AgentConfig,
   type AgentStartInput,
   type CommandError,
+  isAssistant,
   type MeetingRunOrigin,
   PROVIDER_HANDOFF_CHARACTERS,
   type Scheduler,
@@ -206,7 +207,7 @@ export function externalAgentBinder(
         if (mode === 'mock') throw denied('External ACP processes require live mode');
         if (agent.harness || agent.skills !== undefined)
           throw denied('External ACP agents cannot load a Pi harness');
-        writer = true;
+        writer ||= !isAssistant(agent);
       }
       return { writer };
     } catch (e) {
@@ -270,10 +271,11 @@ export function externalAgentBinder(
       if (!executable) throw denied('Registered ACP executable is unavailable');
       const args = command.slice(1);
       const inProject =
-        !input.meeting ||
-        (input.meeting.participantId !== SECRETARY_ID &&
-          input.agent.allowedWorkTools.includes('read_file') &&
-          files.meetingReadsAllowed(input.meeting.sessionId));
+        !isAssistant(input.agent) &&
+        (!input.meeting ||
+          (input.meeting.participantId !== SECRETARY_ID &&
+            input.agent.allowedWorkTools.includes('read_file') &&
+            files.meetingReadsAllowed(input.meeting.sessionId)));
       const cwd = inProject ? workFolder(input) : undefined;
       const config = input.agent.externalAgentConfig;
       const sessionId = input.meeting ? undefined : input.sessionId;
@@ -319,7 +321,7 @@ export function externalAgentBinder(
       if (shutdown || slot?.retired) throw denied('The ACP conversation is closing');
       registry.get(agent.agentId);
       if (!slot) {
-        const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-meeting-'));
+        const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-'));
         const resume =
           participant ??
           (stored &&

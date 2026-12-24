@@ -28,7 +28,8 @@ import {
 // docs/guides/testing.md "흐름 장면": (①) one height with and without a run, in both themes, the
 // fixed areas within their bound and nothing on screen moving as a run starts and ends; (②) a
 // investigations, none named on the bar while its row is on screen, and the join target chosen
-// from the bar; (④) one keyboard-safe approval in the dock while reading above; (⑤) a send
+// from the bar; (④) one keyboard-safe approval at the conversation's end, pointed at by the bar
+// while reading above; (⑤) a send
 // never stops the run; (⑥) a whole command with one decision area, with the following command
 // still pending after a second press at the previous location. Responses are scripted.
 
@@ -139,7 +140,7 @@ async function steady(page: Page, name: string, happen: () => Promise<void>) {
 
 test.use({ live: true, codexLogin: true });
 
-test('① the bar takes space only when working or attention is needed, in both themes, and moves nothing', async ({
+test('① the bar takes no space while the conversation shows the run, in both themes, and moves nothing', async ({
   page,
   corral,
 }) => {
@@ -218,7 +219,8 @@ test('① the bar takes space only when working or attention is needed, in both 
   for (const scheme of ['light', 'dark'] as const) {
     expect.soft(empty[scheme], `empty ${scheme}`).toBe(0);
     expect.soft(idle[scheme], `idle ${scheme}`).toBe(0);
-    expect.soft(running[scheme], `working ${scheme}`).toBeGreaterThan(0);
+    // The run's row in the conversation says it goes on.
+    expect.soft(running[scheme], `working ${scheme}`).toBe(0);
     expect.soft(ended[scheme], `ended ${scheme}`).toBe(0);
   }
   expect(running.light).toEqual(running.dark);
@@ -436,11 +438,11 @@ test('② parallel investigations: the bar names no role whose row is on screen,
     for (const [label, { count }] of Object.entries(open))
       expect.soft(count, `${label} on screen ${count} times`).toBe(1);
     await noDuplicates(page, 'panel open, rows away');
-    // A working role's spinner says it works: the bar writes the word once, not once a row.
+    // A working role's spinner says it works: the bar never writes the word once a row.
     // (The run's work flow beside the conversation has a card for each role, with its own state.)
     const working = await writtenInBar(page, 'Working');
     record('panel-open-working', { working });
-    expect.soft(working, '"Working" written in the bar').toBe(1);
+    expect.soft(working, '"Working" written in the bar').toBeLessThanOrEqual(1);
 
     // View brings the role's row back from outside the conversation's window, with the focus,
     // and changes nothing of the panel beside it.
@@ -473,7 +475,7 @@ test('② parallel investigations: the bar names no role whose row is on screen,
   }
 });
 
-test('④ a docked approval stays unique while scrolling and a held Enter settles it once', async ({
+test('④ read from above, the bar leads to the one approval, and a held Enter settles it once', async ({
   page,
   corral,
 }) => {
@@ -507,10 +509,11 @@ test('④ a docked approval stays unique while scrolling and a held Enter settle
     for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -500);
     await waitForStill(page);
     expect(await timeline.evaluate((node) => node.scrollTop)).toBeLessThan(end);
-    await expect(tray).toBeInViewport();
+    // Out of view, the bar says what waits and leads there; the card alone decides.
+    await expect(card).not.toBeInViewport();
+    await expect(bar).toHaveAttribute('data-line', 'waiting');
     await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(1);
-    await expect(approve).toBeInViewport();
-    await expect(card.getByRole('button', { name: 'Deny', exact: true })).toBeInViewport();
+    await expect(bar.locator('[data-approval-action]')).toHaveCount(0);
     await noDuplicates(page, 'reading above');
     const pending = () => {
       const run = corral.server.coordinator.listRuns()[0];
@@ -520,40 +523,30 @@ test('④ a docked approval stays unique while scrolling and a held Enter settle
           ).filter((approval) => approval.status === 'pending').length
         : -1;
     };
-    // Enter and Escape toggle the panel without deciding, even when the card auto-opened.
-    const toggle = bar.locator('[data-activity-toggle]');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await toggle.press('Enter');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(approve).toBeHidden();
-    await toggle.press('Enter');
-    await expect(approve).toBeVisible();
+    // Enter held on View shows the card and gives it the focus; its repeats decide nothing.
+    const view = activityLine(page).getByRole('button', { name: 'View', exact: true });
+    await view.focus();
+    for (let repeat = 0; repeat < 6; repeat += 1) {
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(40);
+    }
+    await page.keyboard.up('Enter');
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await expect(tray).toBeFocused();
+    await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toBeFocused();
     expect(pending()).toBe(1);
-    await toggle.press('Enter');
-    // Enter held down on Allow once: one decision, and its repeats press nothing after it, not
-    // the toggle the focus goes back to.
+    await expect(bar).not.toHaveAttribute('data-line', 'waiting');
+    // Enter held down on Allow once: one decision, and its repeats press nothing after it.
     await expect(approve).toBeEnabled();
     await approve.focus();
     await expect(approve).toBeFocused();
-    const held: (string | null)[] = [];
     for (let repeat = 0; repeat < 12; repeat += 1) {
       await page.keyboard.down('Enter');
       await page.waitForTimeout(40);
-      held.push(
-        await toggle.evaluateAll(([button]) => button?.getAttribute('aria-expanded') ?? null),
-      );
     }
     await page.keyboard.up('Enter');
-    record('enter-held', held);
-    // Once the decision leaves, repeated keydown must never reopen the details.
-    const closed = held.findIndex((state) => state !== 'true');
-    expect(closed).toBeGreaterThanOrEqual(0);
-    expect(held.slice(closed)).not.toContain('true');
     await expect.poll(pending).toBe(0);
-    // The run goes on to its end; read from above, the bar says so.
     await expect(bar).toHaveAttribute('data-run', 'succeeded', { timeout: 30_000 });
     await expect(bar).not.toHaveAttribute('data-line', 'waiting');
     await noDuplicates(page, 'after the decision');
@@ -678,13 +671,6 @@ test('⑥ every width shows the full call in one card; the next call in its plac
     await expect(tray.locator('[data-testid^="approval-"]')).toHaveCount(1, { timeout: 30_000 });
     await waitForStill(page);
     const bar = activityBar(page);
-    const timeline = page.getByTestId('chat-timeline');
-    const scrollUp = async () => {
-      await timeline.hover({ position: { x: 16, y: 120 } });
-      for (let step = 0; step < 8; step += 1) await page.mouse.wheel(0, -500);
-      await waitForStill(page);
-    };
-    await scrollUp();
     const widths: Record<number, unknown> = {};
     for (const width of [1280, 600, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 });
@@ -714,23 +700,11 @@ test('⑥ every width shows the full call in one card; the next call in its plac
     };
     const first = pending();
     expect(first).toHaveLength(1);
-    const firstCard = tray.locator('[data-approval]:visible');
-    const points = await firstCard.evaluate((card) =>
-      ['primary', 'decline'].map((action) => {
-        const box = card
-          .querySelector(`[data-approval-action="${action}"]`)
-          ?.getBoundingClientRect();
-        if (!box) throw new Error('Missing decision button');
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2, action };
-      }),
-    );
-    const [accept, decline] = points;
-    if (!accept || !decline) throw new Error('Missing approval targets');
     await expect(approve).toBeEnabled();
     // Start observing before the first click. A disabled button waiting for its plan is
     // NOT evidence of an input guard: require the actual next command and new identity.
     const watch = await page.evaluateHandle(
-      ({ first, points }) => {
+      ({ first }) => {
         let readyAt = 0;
         const presses: { after: number; trusted: boolean }[] = [];
         const note = (event: PointerEvent) => {
@@ -738,55 +712,55 @@ test('⑥ every width shows the full call in one card; the next call in its plac
             presses.push({ after: performance.now() - readyAt, trusted: event.isTrusted });
         };
         document.addEventListener('pointerdown', note, true);
-        const ready = new Promise<{ id: string; states: { name: string; disabled: boolean }[] }>(
-          (resolve, reject) => {
-            const started = performance.now();
-            const tick = () => {
-              if (performance.now() - started > 10_000) {
-                reject(new Error('Missing the next command at the original decision targets'));
-                return;
-              }
-              const card = document.querySelector<HTMLElement>(
-                '[data-pending-tray] [data-approval]:not([hidden])',
+        const ready = new Promise<{
+          id: string;
+          states: { name: string; disabled: boolean; x: number; y: number }[];
+        }>((resolve, reject) => {
+          const started = performance.now();
+          const tick = () => {
+            if (performance.now() - started > 10_000) {
+              reject(new Error('Missing the next command'));
+              return;
+            }
+            const card = document.querySelector<HTMLElement>(
+              '[data-pending-tray] [data-approval]:not([hidden])',
+            );
+            const id = card?.dataset.approval;
+            if (
+              !card ||
+              !id ||
+              first.includes(id) ||
+              !card.textContent?.includes('echo second') ||
+              !card.getClientRects().length
+            ) {
+              requestAnimationFrame(tick);
+              return;
+            }
+            // The step that just ended may take a line above the card: it is pressed where it stands.
+            const states = ['primary', 'decline'].flatMap((action) => {
+              const button = card.querySelector<HTMLButtonElement>(
+                `[data-approval-action="${action}"]`,
               );
-              const id = card?.dataset.approval;
-              const text = card?.querySelector('pre[data-testid="command-approval-summary"]');
-              if (
-                !card ||
-                !id ||
-                first.includes(id) ||
-                text?.textContent !== 'echo second' ||
-                !text.getClientRects().length
-              ) {
-                requestAnimationFrame(tick);
-                return;
-              }
-              const states = points.flatMap(({ x, y, action }) => {
-                const button = card.querySelector<HTMLButtonElement>(
-                  `[data-approval-action="${action}"]`,
-                );
-                const box = button?.getBoundingClientRect();
-                if (
-                  !button ||
-                  !box ||
-                  x < box.left ||
-                  x >= box.right ||
-                  y < box.top ||
-                  y >= box.bottom
-                )
-                  return [];
-                return [{ name: action, disabled: button.disabled }];
-              });
-              if (states.length !== points.length) {
-                requestAnimationFrame(tick);
-                return;
-              }
-              readyAt = performance.now();
-              resolve({ id, states });
-            };
-            requestAnimationFrame(tick);
-          },
-        );
+              const box = button?.getBoundingClientRect();
+              if (!button || !box?.width) return [];
+              return [
+                {
+                  name: action,
+                  disabled: button.disabled,
+                  x: box.x + box.width / 2,
+                  y: box.y + box.height / 2,
+                },
+              ];
+            });
+            if (states.length !== 2) {
+              requestAnimationFrame(tick);
+              return;
+            }
+            readyAt = performance.now();
+            resolve({ id, states });
+          };
+          requestAnimationFrame(tick);
+        });
         return {
           ready,
           finish() {
@@ -795,10 +769,12 @@ test('⑥ every width shows the full call in one card; the next call in its plac
           },
         };
       },
-      { first, points },
+      { first },
     );
-    await page.mouse.click(accept.x, accept.y);
+    await approve.click();
     const { id, states } = await watch.evaluate((monitor) => monitor.ready);
+    const [accept, decline] = states;
+    if (!accept || !decline) throw new Error('Missing approval targets');
     // Mouse events, not locator.click (which would wait until enabled) or a scripted DOM click.
     await page.mouse.click(accept.x, accept.y);
     await page.mouse.click(decline.x, decline.y);
@@ -806,14 +782,14 @@ test('⑥ every width shows the full call in one card; the next call in its plac
     await watch.dispose();
     await page.waitForTimeout(200);
     const waiting = pending();
-    record('next-in-place', { first, id, points, states, presses, waiting });
+    record('next-in-place', { first, id, states, presses, waiting });
     expect(presses).toHaveLength(2);
     for (const press of presses) {
       expect(press.trusted).toBe(true);
       expect(press.after).toBeLessThanOrEqual(250);
     }
     expect(waiting).toEqual([id]);
-    expect(states).toEqual([
+    expect(states).toMatchObject([
       { name: 'primary', disabled: true },
       { name: 'decline', disabled: true },
     ]);
@@ -857,7 +833,7 @@ test('⑥ every width shows the full call in one card; the next call in its plac
 const BUILD = 'npm run build -w apps/studio';
 
 for (const reduced of [false, true])
-  test(`⑦ scrolling past the run and back keeps one decision target in the dock${reduced ? ', reduced motion' : ''}`, async ({
+  test(`⑦ scrolling past the approval and back: the bar speaks only while it is out of view${reduced ? ', reduced motion' : ''}`, async ({
     page,
     corral,
   }) => {
@@ -899,42 +875,50 @@ for (const reduced of [false, true])
       await expect(card).toHaveAttribute('data-approval', approvalId);
       const spot = await allow.boundingBox();
       if (!spot) throw new Error('Missing approval');
-      const turn = page.locator('[data-testid^="run-card-"]').last();
-      await expect(turn).toBeInViewport();
-      const traverse = async (dy: number, returning: boolean) => {
+      // A little at a time until the card is wholly out of view, or wholly back.
+      const traverse = async (dy: number, shown: boolean) => {
         await timeline.hover({ position: { x: 16, y: 120 } });
         const offsets: number[] = [];
-        for (let step = 0; step < 60; step += 1) {
+        for (let step = 0; step < 90; step += 1) {
           await page.mouse.wheel(0, dy);
           await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-          const shown = await turn.evaluateAll(([node]) => {
-            if (!node) return false;
-            const box = node.getBoundingClientRect();
-            const area = node.closest('[data-testid="chat-timeline"]')?.getBoundingClientRect();
-            return !!area && box.bottom > area.top && box.top < area.bottom;
-          });
           offsets.push(await timeline.evaluate((node) => node.scrollTop));
           await expect(card).toHaveAttribute('data-approval', approvalId);
-          await expect(allow).toBeInViewport();
-          expect(await allow.boundingBox()).toEqual(spot);
-          if (shown === returning) {
-            record(`scroll-${returning}-${reduced}`, offsets);
+          const seen = await card.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            // The composer lies over the conversation's lower edge.
+            const edge = document
+              .querySelector('[data-testid="chat-composer"]')
+              ?.getBoundingClientRect().top;
+            if (edge === undefined) throw new Error('The composer is missing');
+            if (box.top >= edge) return 'out';
+            return box.bottom <= edge ? 'in' : 'part';
+          });
+          if (seen === (shown ? 'in' : 'out')) {
+            record(`scroll-${shown}-${reduced}`, offsets);
             return;
           }
         }
-        throw new Error('The run row never crossed the viewport edge');
+        throw new Error('The card never crossed the viewport edge');
       };
-      await traverse(-100, false);
-      const toggle = bar.locator('[data-activity-toggle]');
-      await toggle.press('Enter');
-      await expect(allow).toBeHidden();
-      // A press at the old position after folding must not decide a hidden command.
-      await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
-      expect(pending()).toEqual(original);
-      await toggle.press('Enter');
-      await expect(allow).toBeVisible();
+      await traverse(-60, false);
       await waitForStill(page);
+      await expect(bar).toHaveAttribute('data-line', 'waiting');
+      await expect(bar.locator('[data-approval-action]')).toHaveCount(0);
+      // Nothing where the button was can decide.
+      expect(
+        await page.evaluate(
+          ({ x, y }) =>
+            Boolean(
+              document.elementFromPoint(x, y)?.closest('[data-approval-action], [data-approval]'),
+            ),
+          { x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 },
+        ),
+      ).toBe(false);
+      expect(pending()).toEqual(original);
       await traverse(20, true);
+      await waitForStill(page);
+      await expect(bar).not.toHaveAttribute('data-line', 'waiting');
       await commandCard(page, BUILD);
       expect(pending()).toEqual(original);
       await allow.click();
@@ -1035,7 +1019,7 @@ test('⑧ at the edge of fitting, a twentieth of a pixel at a time, the buttons 
   }
 });
 
-test('⑨ on a slow machine with reduced motion, opening the panel cannot hand its press to a decision', async ({
+test('⑨ on a slow machine with reduced motion, the press that shows the card cannot decide it', async ({
   page,
   corral,
 }) => {
@@ -1070,19 +1054,17 @@ test('⑨ on a slow machine with reduced motion, opening the panel cannot hand i
     };
     const before = pending();
     expect(before).toHaveLength(1);
-    // The only disclosure is the panel toggle. After reopening, its old position must
-    // not become a live decision target, even for one frame on a slow machine.
+    // The bar's View brings the card back beside the place it was pressed. That place must not
+    // become a live decision target, even for one frame on a slow machine.
     const timeline = page.getByTestId('chat-timeline');
     await timeline.hover({ position: { x: 16, y: 120 } });
-    await page.mouse.wheel(0, -500);
-    const toggle = bar.locator('[data-activity-toggle]');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(card).toBeHidden();
+    for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -500);
     await waitForStill(page);
+    await expect(card).not.toBeInViewport();
+    const view = activityLine(page).getByRole('button', { name: 'View', exact: true });
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
-    const target = await toggle.boundingBox();
-    if (!target) throw new Error('Missing disclosure');
+    const target = await view.boundingBox();
+    if (!target) throw new Error('Missing View');
     const x = target.x + target.width / 2;
     const y = target.y + target.height / 2;
     // Check the original hit point throughout the 600ms handoff, including the first
@@ -1128,7 +1110,7 @@ test('⑨ on a slow machine with reduced motion, opening the panel cannot hand i
     expect(after).toEqual(before);
     expect(seen.frames).toBeGreaterThan(1);
     expect(seen.action).toBeNull();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(card).toBeInViewport({ ratio: 1 });
     await commandCard(page, 'echo tray-ok');
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     // The call is decided on its card and the run ends.

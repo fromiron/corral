@@ -12,7 +12,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | The selection of skills, extensions and tools an execution uses | Harness / 하네스 | `harness`, `HarnessProfile` | — |
 | The default Harness for every project | Personal default Harness / 개인 기본 하네스 | `defaults`, scope `personal` | Default Harness (without a qualifier) |
 | The default Harness for one project | Project default Harness / 프로젝트 기본 하네스 | `project-defaults`, scope `project` | Default Harness (without a qualifier) |
-| The order in which a Harness is resolved | Personal default → Project default → This run / 개인 기본값 → 프로젝트 기본값 → 이번 실행 | `ScopeLadder` | — |
+| The order in which a Harness is resolved | Personal default → Project default → This run / 개인 기본값 → 프로젝트 기본값 → 이번 실행 | `HarnessDefault` | — |
 | What a run produces | Results / 결과 | panel `artifacts`, slash `/results` | Artifacts |
 | The isolated Git working copy a conversation's runs use instead of the source folder | Worktree / 워크트리. English writes worktree in lowercase inside a sentence (Make a worktree) | `worktree`, scope `session`, message `Terms.paddock`, code names with `Paddock` | Paddock, 패독, Sandbox, 샌드박스, Conversation working copy, working copy, 대화 작업 사본, 작업 사본, 세션 작업 사본, 세션 복사본, 작업 복사본 |
 | A conversation branched from another conversation's worktree | Sub-session / 서브세션 | `parentSessionId`, `sub-sessions` | Child session, 하위 세션, 자식 세션, branch (mixed up with a conversation branched from a conversation) |
@@ -85,7 +85,7 @@ The display name of the default project uses the same localized value in project
 
 ## File names
 
-- `workbench/harness/McpConnection.tsx` is the connection widget of one MCP server, and `pages/harness/McpSettingsPage.tsx` is the settings screen.
+- `workbench/harness/McpConnection.tsx` is the connection widget of one MCP server, and `pages/library/McpManager.tsx` is the library view.
 - `workbench/ProjectMaterials.tsx` handles the server's instruction and memory records and has nothing to do with work-folder files.
 
 ## Coined names
@@ -109,7 +109,7 @@ The word alone does not tell what these names mean in Corral. The screen shows t
 
 | Term (EN / KO) | Message | Where the explanation appears |
 |---|---|---|
-| Execution / 실행 단위 | `Terms.execution` | The title of the execution list in the editor's run pane (icon) |
-| Harness / 하네스 | `Terms.harness` | The title of the Harness settings screen (icon), the Harness label in the editor's Inspector (icon) |
+| Execution / 실행 단위 | `Terms.execution` | The title of the execution list on the Performance page (icon) |
+| Harness / 하네스 | `Terms.harness` | The Harnesses tab of the library (tooltip) |
 | Worktree / 워크트리 | `Terms.paddock` | The worktree title of the Changes pane (icon; without a worktree, the title of that empty state is the place), the title of the worktree list on the project's Environment tab (icon) |
 | Advisor / 어드바이저 | `Terms.outrider` | Optional advice in a conversation or a meeting. [Independent review](llm-runtime.md#독립-검토) has its own verdict. |

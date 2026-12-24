@@ -84,8 +84,28 @@ export function ComposerActivity({
   const showTray = () => (respond ? respond() : revealPendingTray(tray, sessionId));
 
   const planStatus = model?.live && model.plan.status.state === 'ready' ? model.plan.status : null;
+  const [countBeforeReload, setCountBeforeReload] = useState({ runId: '', completed: 0, total: 0 });
   const counted =
-    planStatus && 'completed' in planStatus && planStatus.total > 0 ? planStatus : null;
+    planStatus && 'completed' in planStatus && planStatus.total > 0
+      ? planStatus
+      : model?.live &&
+          model.plan.status.state === 'loading' &&
+          countBeforeReload.runId === model.runId
+        ? countBeforeReload
+        : null;
+  if (
+    model?.runId &&
+    counted &&
+    counted !== countBeforeReload &&
+    (countBeforeReload.runId !== model.runId ||
+      countBeforeReload.completed !== counted.completed ||
+      countBeforeReload.total !== counted.total)
+  )
+    setCountBeforeReload({
+      runId: model.runId,
+      completed: counted.completed,
+      total: counted.total,
+    });
   const plan = planStatus && 'plan' in planStatus ? planStatus.plan : null;
   // Collapsed, the line names the step in progress; open, the Todo shows it.
   const step =

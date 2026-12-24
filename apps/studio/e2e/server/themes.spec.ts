@@ -13,6 +13,9 @@ const background = (page: Page) =>
 /** The appearance gallery: one radio group of theme cards. */
 const gallery = (page: Page) => page.getByRole('radiogroup', { name: 'Appearance', exact: true });
 const card = (page: Page, name: string) => gallery(page).getByRole('radio', { name, exact: true });
+/** The gallery rests on its three defaults until another theme is in use or asked for. */
+const showAll = (page: Page) =>
+  page.getByRole('button', { name: 'Show all themes', exact: true }).click();
 /** The personal themes' cards, by name. */
 const personalNames = (page: Page) =>
   page
@@ -59,6 +62,7 @@ test('a built-in theme applies at once, is in place on the first app frame after
   const before = await root();
   expect(before.style).not.toContain('--surface-1');
 
+  await showAll(page);
   await card(page, 'Nord').click();
   await expect.poll(() => background(page)).toBe(NORD);
   await expect(card(page, 'Nord')).toHaveAttribute('aria-checked', 'true');
@@ -94,6 +98,7 @@ test('a new personal theme is saved and applied, stays after a reload, and its e
   await expect(checked).toHaveAccessibleName('System');
   const themes = page.locator('[data-personal-themes]');
 
+  await showAll(page);
   const newTheme = themes.getByRole('button', { name: 'New theme', exact: true });
   await newTheme.click();
   const editor = page.locator('[data-theme-editor]');

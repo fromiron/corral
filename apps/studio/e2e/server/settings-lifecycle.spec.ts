@@ -1,46 +1,52 @@
-import { openSettings } from '../workbench.ts';
+import { openProjectSettings } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
-test('settings guard preserves failed edits and saves only their selected target', async ({
+test('leaving a harness draft asks first, and keeps the draft when its save is refused', async ({
   page,
   corral,
 }) => {
-  await corral.open('/settings/harness');
-  await page.getByRole('button', { name: 'New Harness', exact: true }).click();
-  await page.getByLabel('Harness name', { exact: true }).fill('Guarded style');
-  await page.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
+  await corral.open('/library/harness');
+  const views = page.getByRole('tablist', { name: 'Library views', exact: true });
+  const name = page.getByLabel('Harness name', { exact: true });
   const guard = page.getByRole('dialog', { name: 'Unsaved settings' });
+  await page.getByRole('button', { name: 'New Harness', exact: true }).click();
+  await name.fill('Guarded style');
+  await views.getByRole('tab', { name: 'Skills', exact: true }).click();
   await expect(guard).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ forcedColors: 'active' });
+  await expect(guard).toHaveCSS('outline-style', 'solid');
+  await page.emulateMedia({ forcedColors: 'none' });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await guard.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(page.getByLabel('Harness name', { exact: true })).toHaveValue('Guarded style');
-  await page.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
+  await expect(name).toHaveValue('Guarded style');
+  await views.getByRole('tab', { name: 'Skills', exact: true }).click();
   await guard.getByRole('button', { name: 'Save and continue' }).click();
-  await expect(page).toHaveURL(/settings=defaults/);
-  const choose = page.getByRole('combobox', { name: 'Personal default', exact: true });
-  await choose.click();
-  await page.getByRole('option', { name: 'Guarded style · r1', exact: true }).click();
-  await page.route('**/harness/defaults/personal/default', async (route) => {
-    if (route.request().method() === 'PUT')
-      await route.fulfill({
-        status: 409,
-        json: { error: { code: 'REVISION_CONFLICT', message: 'Revision changed' } },
-      });
-    else await route.fallback();
-  });
-  await page.getByRole('link', { name: 'General', exact: true }).click();
+  await expect(page).toHaveURL(/\/library\/skills/);
+
+  await views.getByRole('tab', { name: 'Harnesses', exact: true }).click();
+  await page.getByRole('button', { name: /^Guarded style/ }).click();
+  await name.fill('Refused name');
+  await page.route('**/harness/publish', (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: 'REVISION_CONFLICT', message: 'Revision changed' } },
+    }),
+  );
+  await views.getByRole('tab', { name: 'Bots', exact: true }).click();
   await guard.getByRole('button', { name: 'Save and continue' }).click();
   await expect(guard.getByRole('alert')).toBeVisible();
   await guard.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(choose).toContainText('Guarded style');
-  await page.getByRole('link', { name: 'General', exact: true }).click();
+  await expect(name).toHaveValue('Refused name');
+  await views.getByRole('tab', { name: 'Bots', exact: true }).click();
   await guard.getByRole('button', { name: 'Discard changes' }).click();
-  await expect(
-    page.locator('[data-settings-header]').getByRole('heading', { name: 'General', exact: true }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/library\/bots/);
   const saved = await page.evaluate(async () =>
-    (await fetch('/api/v1/harness/defaults/personal/default')).json(),
+    (await (await fetch('/api/v1/harness/profiles')).json()).map(
+      (profile: { name: string; revision: number }) => [profile.name, profile.revision],
+    ),
   );
-  expect(saved.binding).toBeNull();
+  expect(saved).toContainEqual(['Guarded style', 1]);
 });
 
 test('schedule drafts survive dismissals and a failed save in progress', async ({
@@ -48,7 +54,7 @@ test('schedule drafts survive dismissals and a failed save in progress', async (
   corral,
 }) => {
   await corral.open('/projects/default');
-  await openSettings(page, 'Schedules');
+  await openProjectSettings(page);
   await page.getByRole('button', { name: 'New schedule' }).click();
   const dialog = page.getByRole('dialog', { name: 'New schedule' });
   const name = dialog.getByLabel('Name', { exact: true });

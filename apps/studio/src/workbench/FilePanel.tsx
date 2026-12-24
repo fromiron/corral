@@ -575,8 +575,8 @@ export function FilePanel({
         ) : (
           <p>{t('linkToBrowse')}</p>
         )}
-        <Link {...navigation.link('workspace', projectId)} className="text-primary underline">
-          {t('workspace')}
+        <Link {...navigation.link('project', projectId)} className="text-primary underline">
+          {tf('openFolderSettings')}
         </Link>
       </div>
     );

@@ -3,7 +3,7 @@ import { refuseFullscreen } from './browser-policy.ts';
 import { type DesktopPreviewTarget, previewRequestAllowed } from './preview-policy.ts';
 
 /**
- * The lease rules on a preview's own in-memory session (desktop-contract.md ABS-04): no
+ * The lease rules on a preview's own in-memory session (desktop-contract.md): no
  * permission, no download, only the lease's origin and path, its header on every request, and
  * a CSP appended to the server's own. The preview window and the browser tab's preview page
  * both use it; the tab's page is also told fullscreen is not allowed (`refuseFullscreen`).

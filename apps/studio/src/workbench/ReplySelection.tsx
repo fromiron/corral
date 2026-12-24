@@ -1,4 +1,5 @@
 import {
+  ASSISTANT_PROJECT_ID,
   REPLY_QUOTE_CONTEXT_MAX,
   REPLY_QUOTE_MAX_LENGTH,
   type TextAttachment,
@@ -631,6 +632,7 @@ export function ReplySelection({
     }
     setDismissed(key);
   };
+  const discussable = target.projectId !== ASSISTANT_PROJECT_ID;
   const discuss = () => {
     const attachment = chosenQuote();
     if (!attachment) return;
@@ -653,12 +655,16 @@ export function ReplySelection({
             shortcut,
             run: quote,
           },
-          {
-            id: 'reply:discuss',
-            title: t('discussSelection'),
-            group: t('groupRequest'),
-            run: discuss,
-          },
+          ...(discussable
+            ? [
+                {
+                  id: 'reply:discuss',
+                  title: t('discussSelection'),
+                  group: t('groupRequest'),
+                  run: discuss,
+                },
+              ]
+            : []),
         ]
       : [],
   );
@@ -705,9 +711,11 @@ export function ReplySelection({
                 {t('quoteSelection')}
                 {shortcut ? <Kbd className="ml-2 text-muted-foreground">{shortcut}</Kbd> : null}
               </Button>
-              <Button variant="ghost" size="compact" leadingIcon={Users} onClick={discuss}>
-                {t('discussSelection')}
-              </Button>
+              {discussable ? (
+                <Button variant="ghost" size="compact" leadingIcon={Users} onClick={discuss}>
+                  {t('discussSelection')}
+                </Button>
+              ) : null}
             </div>
             {reason ? (
               <p role="alert" className="max-w-64 px-2 py-1 text-caption text-danger">

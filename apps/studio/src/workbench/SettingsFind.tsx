@@ -1,6 +1,6 @@
-import { Button, Input } from '@corral/react/components';
+import { Button, SidebarSearchField } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { type KeyboardEvent, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { desktop } from '../desktop.tsx';
 import { useLocale } from '../locale.tsx';
@@ -11,7 +11,15 @@ import { useSettingsSectionLabel } from './SettingsNavigation.tsx';
 import { findSettings } from './settingsIndex.ts';
 import { focusSettingsRow } from './settingsRowTarget.ts';
 
-export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
+export function SettingsFind({
+  query,
+  setQuery,
+  reopenGeneral,
+}: {
+  query: string;
+  setQuery: (query: string) => void;
+  reopenGeneral: () => void;
+}) {
   const confirmLeave = useConfirmSettingsLeave();
   const t = useTranslations('SettingsDialog');
   const { locale } = useLocale();
@@ -19,7 +27,6 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
   const navigate = useNavigate();
   const services = useServices();
   const label = useSettingsSectionLabel();
-  const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const results = findSettings(query, {
@@ -36,7 +43,7 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     if (
       sameSection &&
       item.section === 'general' &&
-      document.querySelector('[data-settings-dialog] [data-theme-editor]')
+      document.querySelector('[data-settings-screen] [data-theme-editor]')
     ) {
       if (!(await confirmLeave())) return;
       reopenGeneral();
@@ -47,14 +54,14 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     const key = `row:${item.id}`;
     if (navigation.item === key && navigation.section === item.section) {
       const target = document.querySelector<HTMLElement>(
-        '[data-settings-dialog] [data-settings-match]',
+        '[data-settings-screen] [data-settings-match]',
       );
       if (target) {
         focusSettingsRow(target);
         return;
       }
       const tab = document.querySelector<HTMLButtonElement>(
-        `[data-settings-dialog] [data-settings-tab="${item.id}"]`,
+        `[data-settings-screen] [data-settings-tab="${item.id}"]`,
       );
       if (tab) {
         const panel = tab.getAttribute('aria-controls');
@@ -93,21 +100,21 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     }
   };
   return (
-    <search
-      aria-label={t('findSetting')}
-      className="relative z-10 mx-6 mt-4 mr-14 max-sm:mt-3 max-sm:mr-6"
-    >
-      <Input
-        onKeyDown={onKeyDown}
-        ref={input}
-        type="search"
-        aria-label={t('findSetting')}
-        placeholder={t('findSetting')}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+    <search aria-label={t('findSetting')} className="relative z-10">
+      <div className="[&_input:not(:hover,:focus)]:bg-hover">
+        <SidebarSearchField
+          onKeyDown={onKeyDown}
+          ref={input}
+          type="search"
+          shortcut={null}
+          aria-label={t('findSetting')}
+          placeholder={t('findSetting')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
       {query.trim() ? (
-        <div className="absolute inset-x-0 top-full mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-background p-1 shadow-lg">
+        <div className="absolute top-full left-0 mt-1 max-h-96 w-full min-w-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-lg">
           {results.length ? (
             <ul ref={list} className="m-0 list-none p-0">
               {sections.map((section) => (

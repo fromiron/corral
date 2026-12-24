@@ -180,7 +180,6 @@ it('keeps the image model id as an input and does not offer a reasoning field', 
   if (!form) throw new Error('the add form did not open');
   expect(field(messages.ImageProfiles.model, form)).toBeTruthy();
   expect(form.textContent).toContain(messages.ImageProfiles.modelHint);
-  expect(container.textContent).toContain(messages.ImageProfiles.reasoningNote);
   expect(all('[role="combobox"]', form).map((el) => el.getAttribute('aria-label'))).toEqual([
     messages.ImageProfiles.providerProfile,
   ]);

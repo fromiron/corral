@@ -5,20 +5,21 @@ import {
   SECRETARY_ID,
 } from '@corral/contracts';
 import {
-  AgentIdentity,
+  AgentAvatar,
   type AgentStatus,
   AgentStatusLabel,
   Button,
   CopyTextButton,
   cn,
   FailureNotice,
+  focusRing,
   fontWeights,
   SafeMarkdown,
   Tooltip,
 } from '@corral/react/components';
-import { FileText, Pin, Presentation, UserPlus } from '@corral/react/icons';
+import { FileText, Pin, UserPlus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { Elapsed } from '../../workbench/Elapsed.tsx';
@@ -28,7 +29,6 @@ import { preferences } from '../../workbench/preferences.ts';
 import { TurnActions } from '../../workbench/RunMessage.tsx';
 import { FAILED_ANSWER } from '../../workbench/session/composer/meeting.tsx';
 import { useCorralRun } from '../../workbench/useCorralChat.ts';
-import { usePetPose } from '../../workbench/usePetPose.ts';
 
 const ANSWER_GLYPH: Record<string, AgentStatus> = {
   running: 'running',
@@ -44,11 +44,13 @@ function quotePreview(quote: string) {
 export function AnswerCard({
   answer,
   name,
+  role,
   face,
+  faceSize,
   stopped,
-  minutes,
   anchor,
   embedded = false,
+  fold,
   onOpenFile,
   onPin,
   onWiden,
@@ -56,14 +58,16 @@ export function AnswerCard({
   reading,
 }: {
   answer: MeetingAnswerView;
-  reading?: React.ReactNode;
+  reading?: ReactNode;
   sourceLink?: (source: MeetingAnswerSource) => { name: string; stage: string; open: () => void };
   name: string;
+  role?: string | undefined;
   face?: MeetingBotFace | undefined;
+  faceSize: number;
   stopped: boolean;
-  minutes?: { summary: string; onOpen(): void } | undefined;
   anchor?: string;
   embedded?: boolean;
+  fold?: { open: boolean; onOpen(open: boolean): void } | undefined;
   onOpenFile?: ((path: string) => void) | undefined;
   onPin?: ((text: string) => Promise<boolean>) | undefined;
   onWiden?: ((passage: string | null) => boolean) | undefined;
@@ -84,12 +88,10 @@ export function AnswerCard({
     setNote('');
     if (await onPin(text)) window.getSelection()?.removeAllRanges();
   };
-  const pose = usePetPose(answer.status);
   const read = answer.readFiles ?? [];
   const detailed = useStore(preferences, (state) => state.chatDensity === 'detailed');
   const failed = FAILED_ANSWER.has(answer.status);
   const httpStatus = /\b(?:HTTP|status)\s*:?\s*(\d{3})\b/i.exec(answer.detail ?? '')?.[1];
-  const milestone = answer.status === 'answered' ? minutes : undefined;
   const report = answer.verification;
   type Row = {
     text: string;
@@ -148,230 +150,275 @@ export function AnswerCard({
       data-chat-part={anchor}
       tabIndex={anchor ? -1 : undefined}
       className={cn(
-        'turn-actions-scope flex min-w-0 flex-col gap-1.5 wrap-anywhere outline-none',
+        'turn-actions-scope flex min-w-0 items-start gap-3 wrap-anywhere outline-none',
         embedded ? 'p-3' : 'chat-turn',
       )}
     >
-      <header>
-        <AgentIdentity
-          name={name}
-          face={face}
-          pose={pose}
-          avatarSize={face ? 28 : 20}
-          trailing={
-            <>
-              {answer.status !== 'answered' ? (
-                <AgentStatusLabel
-                  data-presence-label={
-                    answer.status === 'running' && answer.runId
-                      ? answerLabel(answer.runId)
-                      : undefined
-                  }
-                  role={answer.status === 'running' ? 'status' : undefined}
-                  status={failed ? 'failed' : (ANSWER_GLYPH[answer.status] ?? 'stopped')}
-                  label={
-                    answer.status === 'running' && stopped
-                      ? tp('state.stopping')
-                      : t(`status.${answer.status}`)
-                  }
-                  className={failed ? 'text-danger' : undefined}
-                />
-              ) : null}
-              {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
-              {reading}
-              {detailed && answer.runId ? (
-                <Link
-                  to="/runs/$runId"
-                  params={{ runId: answer.runId }}
-                  className="text-caption text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  {t('openRun')}
-                </Link>
-              ) : null}
-            </>
-          }
-        />
-      </header>
-      {milestone ? (
-        <div
-          data-minutes-card
-          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border/60 p-3"
-        >
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <span style={{ fontVariationSettings: fontWeights.semibold }}>{t('minutesCard')}</span>
-            {milestone.summary ? (
-              <span className="text-caption text-muted-foreground tabular-nums">
-                {milestone.summary}
-              </span>
-            ) : null}
-          </div>
-          <Button variant="secondary" onClick={milestone.onOpen}>
-            <Presentation />
-            {t('viewMinutes')}
-          </Button>
-        </div>
-      ) : answer.text ? (
-        <div ref={body}>
-          <SafeMarkdown text={answer.text} size="chat" />
-        </div>
-      ) : answer.status === 'answered' ? (
-        <p className="text-body text-muted-foreground">{t('answerNotKept')}</p>
-      ) : answer.status === 'running' && answer.runId && answer.participantId !== SECRETARY_ID ? (
-        <StreamingAnswer runId={answer.runId} />
-      ) : null}
-      {sections.length ? (
-        <dl className="grid gap-2 border-l border-border ps-3 text-body">
-          {sections.map(({ label, lines, empty }) => (
-            <div key={label}>
-              <dt className="text-caption text-muted-foreground">{label}</dt>
-              {lines.length ? (
-                lines.map((line, index) => (
-                  <dd
-                    key={JSON.stringify(line)}
-                    className={cn(
-                      'min-w-0',
-                      line.header && index > 0 ? 'mt-4' : 'mt-1',
-                      line.issue && 'ps-3',
-                    )}
-                  >
-                    <div
-                      className="min-w-0 max-w-full wrap-anywhere"
-                      style={
-                        line.header ? { fontVariationSettings: fontWeights.semibold } : undefined
-                      }
-                    >
-                      {line.literal ? line.text : <SafeMarkdown text={line.text} proseOnly />}
-                    </div>
-                    {line.sources?.length && sourceLink ? (
-                      <div className="mt-1 flex min-w-0 flex-wrap gap-1">
-                        {line.sources.map((source) => {
-                          const link = sourceLink(source);
-                          return (
-                            <Tooltip
-                              key={JSON.stringify(source)}
-                              content={quotePreview(source.quote)}
-                            >
-                              <Button
-                                variant="tertiary"
-                                className="max-w-full text-caption"
-                                aria-label={tb('sourceLabel', {
-                                  name: link.name,
-                                  stage: link.stage,
-                                })}
-                                onClick={link.open}
-                              >
-                                <span className="truncate">
-                                  {link.name} · {link.stage}
-                                </span>
-                              </Button>
-                            </Tooltip>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </dd>
-                ))
-              ) : (
-                <dd>{empty}</dd>
-              )}
+      <AgentAvatar name={name} face={face} size={faceSize} round className="shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <header className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-body">
+          <span
+            className="max-w-full truncate"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            {name}
+          </span>
+          {role ? (
+            <span className="max-w-full truncate text-caption text-muted-foreground">{role}</span>
+          ) : null}
+          {answer.status !== 'answered' ? (
+            <AgentStatusLabel
+              data-presence-label={
+                answer.status === 'running' && answer.runId ? answerLabel(answer.runId) : undefined
+              }
+              role={answer.status === 'running' ? 'status' : undefined}
+              status={failed ? 'failed' : (ANSWER_GLYPH[answer.status] ?? 'stopped')}
+              label={
+                answer.status === 'running' && stopped
+                  ? tp('state.stopping')
+                  : t(`status.${answer.status}`)
+              }
+              className={failed ? 'text-danger' : undefined}
+            />
+          ) : null}
+          {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
+          {reading}
+          {detailed && answer.runId ? (
+            <Link
+              to="/runs/$runId"
+              params={{ runId: answer.runId }}
+              className="text-caption text-muted-foreground hover:text-foreground hover:underline"
+            >
+              {t('openRun')}
+            </Link>
+          ) : null}
+        </header>
+        {answer.text ? (
+          <Foldable fold={answer.status === 'running' ? undefined : fold}>
+            <div ref={body}>
+              <SafeMarkdown text={answer.text} size="chat" />
             </div>
-          ))}
-        </dl>
-      ) : null}
-      {report?.incomplete ? (
-        <p className="text-caption text-warning">{tb('unmatchedSources')}</p>
-      ) : null}
-      {failed && answer.detail ? (
-        answer.detail.startsWith('the model request failed: ') ? (
-          <FailureNotice message={answer.detail} />
-        ) : (
-          <div className="text-caption">
-            <p className="text-danger">
-              {t(httpStatus ? 'requestFailed' : 'answerFailedHint', { status: httpStatus ?? '' })}
-            </p>
-            <MeetingDiagnostics text={answer.detail} />
-          </div>
-        )
-      ) : null}
-      {detailed && answer.usage ? (
-        <p className="text-caption text-muted-foreground tabular-nums">
-          {t('usage', { tokens: answer.usage.outputTokens, calls: answer.usage.modelCalls })}
-          {answer.usage.unknown ? ` · ${t('usageUnknown')}` : ''}
-        </p>
-      ) : null}
-      {read.length && answer.status === 'answered' ? (
-        <details data-read-files className="text-caption text-muted-foreground">
-          <summary>
-            <FileText aria-hidden="true" className="size-3.5" />
-            {tb('readFiles', { count: read.length })}
-          </summary>
-          <ul className="mt-1 flex flex-col items-start gap-0.5 ps-5">
-            {read.map((path) => (
-              <li key={path} className="max-w-full min-w-0">
-                {onOpenFile ? (
-                  <Button
-                    variant="ghost"
-                    data-read-path={path}
-                    className="h-auto max-w-full justify-start px-1.5 py-0.5 font-mono text-caption"
-                    onClick={() => onOpenFile(path)}
-                  >
-                    <span className="truncate">{path}</span>
-                  </Button>
+          </Foldable>
+        ) : answer.status === 'answered' ? (
+          <p className="text-body text-muted-foreground">{t('answerNotKept')}</p>
+        ) : answer.status === 'running' && answer.runId && answer.participantId !== SECRETARY_ID ? (
+          <StreamingAnswer runId={answer.runId} />
+        ) : null}
+        {sections.length ? (
+          <dl className="grid gap-2 border-l border-border ps-3 text-body">
+            {sections.map(({ label, lines, empty }) => (
+              <div key={label}>
+                <dt className="text-caption text-muted-foreground">{label}</dt>
+                {lines.length ? (
+                  lines.map((line, index) => (
+                    <dd
+                      key={JSON.stringify(line)}
+                      className={cn(
+                        'min-w-0',
+                        line.header && index > 0 ? 'mt-4' : 'mt-1',
+                        line.issue && 'ps-3',
+                      )}
+                    >
+                      <div
+                        className="min-w-0 max-w-full wrap-anywhere"
+                        style={
+                          line.header ? { fontVariationSettings: fontWeights.semibold } : undefined
+                        }
+                      >
+                        {line.literal ? line.text : <SafeMarkdown text={line.text} proseOnly />}
+                      </div>
+                      {line.sources?.length && sourceLink ? (
+                        <div className="mt-1 flex min-w-0 flex-wrap gap-1">
+                          {line.sources.map((source) => {
+                            const link = sourceLink(source);
+                            return (
+                              <Tooltip
+                                key={JSON.stringify(source)}
+                                content={quotePreview(source.quote)}
+                              >
+                                <Button
+                                  variant="tertiary"
+                                  className="max-w-full text-caption"
+                                  aria-label={tb('sourceLabel', {
+                                    name: link.name,
+                                    stage: link.stage,
+                                  })}
+                                  onClick={link.open}
+                                >
+                                  <span className="truncate">
+                                    {link.name} · {link.stage}
+                                  </span>
+                                </Button>
+                              </Tooltip>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </dd>
+                  ))
                 ) : (
-                  <span className="font-mono wrap-anywhere">{path}</span>
+                  <dd>{empty}</dd>
                 )}
-              </li>
+              </div>
             ))}
-          </ul>
-        </details>
-      ) : null}
-      {answer.text && !milestone ? (
-        <TurnActions>
-          <CopyTextButton
-            text={[
-              answer.text,
-              ...sections.map(
-                ({ label, lines, empty }) =>
-                  `${label}\n${lines.length ? lines.map(copySection).join('\n') : empty}`,
-              ),
-              ...(report?.incomplete ? [tb('unmatchedSources')] : []),
-            ].join('\n\n')}
-          />
-          {onPin ? (
-            <Tooltip content={tb('pin')}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={tb('pin')}
-                data-pin-passage
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => void pin()}
-              >
-                <Pin />
-              </Button>
-            </Tooltip>
-          ) : null}
-          {onWiden ? (
-            <Tooltip content={tb('widen')}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={tb('widen')}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setNote(onWiden(selected()) ? '' : tb('widenTooLarge'))}
-              >
-                <UserPlus />
-              </Button>
-            </Tooltip>
-          ) : null}
-        </TurnActions>
-      ) : null}
-      {note ? (
-        <p role="status" className="text-caption text-muted-foreground">
-          {note}
-        </p>
-      ) : null}
+          </dl>
+        ) : null}
+        {report?.incomplete ? (
+          <p className="text-caption text-warning">{tb('unmatchedSources')}</p>
+        ) : null}
+        {failed && answer.detail ? (
+          answer.detail.startsWith('the model request failed: ') ? (
+            <FailureNotice message={answer.detail} />
+          ) : (
+            <div className="text-caption">
+              <p className="text-danger">
+                {t(httpStatus ? 'requestFailed' : 'answerFailedHint', { status: httpStatus ?? '' })}
+              </p>
+              <MeetingDiagnostics text={answer.detail} />
+            </div>
+          )
+        ) : null}
+        {detailed && answer.usage ? (
+          <p className="text-caption text-muted-foreground tabular-nums">
+            {t('usage', { tokens: answer.usage.outputTokens, calls: answer.usage.modelCalls })}
+            {answer.usage.unknown ? ` · ${t('usageUnknown')}` : ''}
+          </p>
+        ) : null}
+        {read.length && answer.status === 'answered' ? (
+          <details data-read-files className="text-caption text-muted-foreground">
+            <summary>
+              <FileText aria-hidden="true" className="size-3.5" />
+              {tb('readFiles', { count: read.length })}
+            </summary>
+            <ul className="mt-1 flex flex-col items-start gap-0.5 ps-5">
+              {read.map((path) => (
+                <li key={path} className="max-w-full min-w-0">
+                  {onOpenFile ? (
+                    <Button
+                      variant="ghost"
+                      data-read-path={path}
+                      className="h-auto max-w-full justify-start px-1.5 py-0.5 font-mono text-caption"
+                      onClick={() => onOpenFile(path)}
+                    >
+                      <span className="truncate">{path}</span>
+                    </Button>
+                  ) : (
+                    <span className="font-mono wrap-anywhere">{path}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+        {answer.text ? (
+          <TurnActions>
+            <CopyTextButton
+              text={[
+                answer.text,
+                ...sections.map(
+                  ({ label, lines, empty }) =>
+                    `${label}\n${lines.length ? lines.map(copySection).join('\n') : empty}`,
+                ),
+                ...(report?.incomplete ? [tb('unmatchedSources')] : []),
+              ].join('\n\n')}
+            />
+            {onPin ? (
+              <Tooltip content={tb('pin')}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={tb('pin')}
+                  data-pin-passage
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void pin()}
+                >
+                  <Pin />
+                </Button>
+              </Tooltip>
+            ) : null}
+            {onWiden ? (
+              <Tooltip content={tb('widenMeeting')}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={tb('widenMeeting')}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setNote(onWiden(selected()) ? '' : tb('widenTooLarge'))}
+                >
+                  <UserPlus />
+                </Button>
+              </Tooltip>
+            ) : null}
+          </TurnActions>
+        ) : null}
+        {note ? (
+          <p role="status" className="text-caption text-muted-foreground">
+            {note}
+          </p>
+        ) : null}
+      </div>
     </article>
+  );
+}
+
+const FOLDED = 176;
+const WORTH_FOLDING = FOLDED + 72;
+
+function Foldable({
+  fold,
+  children,
+}: {
+  fold: { open: boolean; onOpen(open: boolean): void } | undefined;
+  children: ReactNode;
+}) {
+  const talk = useTranslations('MeetingBoard.talk');
+  const [tall, setTall] = useState(false);
+  const measured = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const read = () => setTall(node.offsetHeight > WORTH_FOLDING);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const folded = tall && fold !== undefined && !fold.open;
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a control reached by the keyboard under the fold opens it. */}
+      <div
+        data-folded={folded || undefined}
+        className="w-full min-w-0"
+        style={
+          folded
+            ? {
+                maxHeight: FOLDED,
+                overflow: 'clip',
+                maskImage: 'linear-gradient(#000 calc(100% - 44px), transparent)',
+              }
+            : undefined
+        }
+        onFocus={(event) => {
+          if (folded && event.target.matches(':focus-visible')) fold.onOpen(true);
+        }}
+      >
+        <div ref={measured}>{children}</div>
+      </div>
+      {tall && fold ? (
+        <button
+          type="button"
+          data-fold-answer
+          aria-expanded={fold.open}
+          className={cn(
+            'cursor-pointer rounded-sm text-caption text-muted-foreground hover:text-foreground',
+            focusRing,
+          )}
+          onClick={() => fold.onOpen(!fold.open)}
+        >
+          {talk(fold.open ? 'less' : 'more')}
+        </button>
+      ) : null}
+    </div>
   );
 }
 

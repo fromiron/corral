@@ -370,7 +370,7 @@ export function SessionDetailsCard({
                   <Button
                     variant="ghost"
                     className="h-auto w-full justify-start py-1 text-left"
-                    render={<Link {...settings.link('workspace', projectId, 'row:folder')} />}
+                    render={<Link {...settings.link('project', projectId, 'row:folder')} />}
                     onClick={close}
                   >
                     <Folder aria-hidden />

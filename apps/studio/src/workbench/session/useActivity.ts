@@ -127,8 +127,11 @@ export function closedLine(input: ActivityInput): ClosedLine {
   return { kind: 'summary', stateShown: !input.visible.has(`run:${run.runId}`) };
 }
 
+const spokenOf = (element: Element) =>
+  element.getAttribute('data-presence-label') ?? element.getAttribute('data-presence-place');
+
 /**
- * The `data-presence-label` values on screen in the conversation this element is in: one
+ * The `data-presence-label` and `data-presence-place` values on screen in its conversation: one
  * observer on the timeline (features/composer-flow.md "보안·성능·접근성"), with the composer lying
  * over its bottom edge left out, and the labels rows bring as they mount. A label that came in the
  * timeline and is not measured yet counts as on screen until the observer says it is not: what
@@ -151,7 +154,7 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
     const publish = (now = false) => {
       const values = new Set<string>();
       for (const [element, onScreen] of shown) {
-        const value = element.isConnected ? element.getAttribute('data-presence-label') : null;
+        const value = element.isConnected ? spokenOf(element) : null;
         if (!value) shown.delete(element);
         else if (onScreen) values.add(value);
       }
@@ -163,7 +166,9 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
       else setKey(next);
     };
     const watch = () => {
-      for (const element of timeline.querySelectorAll('[data-presence-label]')) {
+      for (const element of timeline.querySelectorAll(
+        '[data-presence-label], [data-presence-place]',
+      )) {
         if (shown.has(element)) continue;
         shown.set(element, true);
         observer?.observe(element);
@@ -197,7 +202,7 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-presence-label'],
+      attributeFilter: ['data-presence-label', 'data-presence-place'],
     });
     const resized = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(build) : null;
     if (composer) resized?.observe(composer);

@@ -36,7 +36,7 @@ Open **New conversation** and pick a model. A question can start without a folde
 
 > A failed payment shows the same error twice. Remove duplicates, keep distinct errors in order, and add a regression test.
 
-1. Link the project folder in **Settings → Project → Folders & tools**. Review any shared skills, checks and setup commands before trusting them.
+1. Open **Settings**, select your project under **Project** and link its folder. Review any shared skills, checks and setup commands before trusting them.
 2. In **Where the next request runs**, choose **Worktree** for a separate Git working copy. It starts from a commit by default. Select **Source HEAD + uncommitted changes** to include eligible local edits. With **Source folder**, managed file tools can only read, but commands can change the original files.
 3. Check **Permissions** and send. If you just changed permissions, Corral waits for confirmation before preparing the worktree or starting a new run. If saving fails, the draft stays put. Retry the setting, then send again.
 
@@ -66,7 +66,7 @@ Open a linked PR from **Session details**. **Brief** shows evidence for the comp
 
 ## Plans, advice and meetings
 
-In a **New meeting**, use **Blind round** to collect independent answers. Compare proposals and dissent on the whiteboard, adopt a decision and hand its criteria to a conversation as a draft or start work immediately.
+In a **New meeting**, choose **Answer apart** to collect independent answers. Settle the open questions and disagreements in the decisions beside the conversation, then hand them off to start work or leave a draft.
 
 Ask for the outcome in your own words. The agent decides which steps and tools to use. To discuss the approach first, start the message with `/plan`. To have the agent work through implementation and verification for this request, use `/persistent`.
 
@@ -174,7 +174,7 @@ The [specifications](docs/specs/README.md) define current behavior. Most are in 
 | Getting started | [Quickstart](docs/guides/quickstart.md) · [Model connections](docs/guides/models.md) · [Desktop](apps/desktop/README.md) |
 | Product | [Vision](VISION.md) · [Scope](docs/specs/product.md) · [Constitution](docs/specs/constitution.md) |
 | Workbench | [Workbench](docs/specs/workbench.md) · [Session panel](docs/specs/features/session-panel.md) · [Steering](docs/specs/features/steering.md) |
-| Collaboration | [Meetings](docs/specs/features/meeting-whiteboard-plan.md) · [Comparing attempts](docs/specs/features/compare.md) · [Advisor](docs/specs/features/advisor.md) |
+| Collaboration | [Meetings](docs/specs/features/meeting-decisions.md) · [Comparing attempts](docs/specs/features/compare.md) · [Advisor](docs/specs/features/advisor.md) |
 | Review | [Brief](docs/specs/features/proof-brief.md) · [GitHub work](docs/specs/features/github-work.md) · [Pull requests](docs/specs/features/pull-requests.md) |
 | Execution | [Architecture](docs/specs/architecture.md) · [Execution and safety](docs/specs/execution-and-safety.md) · [Harness](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Testing](docs/guides/testing.md) · [Release](docs/guides/release.md) |

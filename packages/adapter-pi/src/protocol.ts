@@ -196,6 +196,8 @@ export const WorkerTool = z.enum([
   'code_graph',
   'recall',
   'ci_logs',
+  'workspace_status',
+  'propose',
   'write_file',
   'delete_file',
   'move_file',

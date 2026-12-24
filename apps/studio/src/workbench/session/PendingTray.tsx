@@ -447,7 +447,7 @@ export function PendingTray({
                         variant="ghost"
                         render={
                           <Link
-                            to="/settings/harness"
+                            to="/library/harness"
                             search={{ returnTo: `/sessions/${sessionId}` }}
                           />
                         }

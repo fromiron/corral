@@ -18,7 +18,7 @@ async function call(page: Page, path: string, body?: unknown, method = 'POST') {
 }
 
 for (const locale of ['en', 'ko'] as const) {
-  test(`referenced work style shows the project name and collapsed diagnostics in ${locale}`, async ({
+  test(`a harness names the project that uses an older revision of it in ${locale}`, async ({
     page,
     corral,
   }) => {
@@ -45,24 +45,22 @@ for (const locale of ['en', 'ko'] as const) {
       { expectedRevision: 1, profile: { ...profile, name: 'Evidence style 2' } },
       'PUT',
     );
-    await page.goto(
-      `${corral.server.url}/projects/${project.projectId}?settings=harness&settingsProject=${project.projectId}`,
-    );
-    await page.getByRole('button', { name: 'Evidence style 2 · r2', exact: true }).click();
+    await page.goto(`${corral.server.url}/library/harness?project=${project.projectId}`);
+    await page.getByRole('button', { name: /^Evidence style 2/ }).click();
     const usages = page.getByRole('region', {
-      name: locale === 'en' ? 'Versions referenced by settings' : '설정에서 사용 중인 버전',
+      name: locale === 'en' ? 'Used in' : '쓰는 곳',
+      exact: true,
     });
-    await expect(usages).toContainText('Evidence project · r1');
-    const details = usages.locator('details');
-    await expect(details).not.toHaveAttribute('open', '');
-    const diagnostic = details.locator('code');
-    await expect(diagnostic).toBeHidden();
-    await details.locator('summary').click();
-    await expect(diagnostic).toHaveText(`project:${project.projectId}`);
-    await diagnostic.selectText();
-    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
-      `project:${project.projectId}`,
-    );
+    // The project is named, never by its raw ID, and its older revision can be moved forward.
+    await expect(usages).toContainText('Evidence project');
+    await expect(usages).toContainText('r1');
+    await expect(usages).not.toContainText(project.projectId);
+    await expect(
+      usages.getByRole('button', {
+        name: locale === 'en' ? 'Move Evidence project to r2' : 'Evidence project에서 r2로 바꾸기',
+        exact: true,
+      }),
+    ).toBeVisible();
     expect(
       (await call(page, `/harness/defaults/project/${project.projectId}`, undefined, 'GET'))
         .binding,

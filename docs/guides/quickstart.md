@@ -20,11 +20,11 @@ For a question that needs no files, go straight to [sending the request](#4-send
 
 ## 3. Link the folder and choose a worktree
 
-1. Open **Settings → Project → Folders & tools**. Select the project, choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
+1. Open **Settings** and select your project under **Project**. Choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
 2. Back in the conversation, choose **Worktree** under **Where the next request runs**. Sending the request creates the worktree. To create it first, open **Changes → Set up a worktree** and choose **Make a worktree from** the displayed commit.
 3. Check the starting commit. A worktree requires a Git repository and leaves out uncommitted edits by default. To bring those edits along, choose **Source HEAD + uncommitted changes** when available. **Source folder** lets the run work directly in the linked folder, including a non-Git folder. In that mode, managed file tools only read files, but commands can change the source folder. Neither option is an OS sandbox.
 
-If the repository has a `.corral/` folder, **Folders & tools → Shared config** lets you inspect its skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.
+If the repository has a `.corral/` folder, **Shared config** on the same page lets you inspect its skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.
 
 ## 4. Send the request
 
@@ -52,7 +52,7 @@ Review the plan before applying worktree changes to the source folder. To share 
 
 Choose the target branch under **Base** and review the draft before submitting. The [pull request settings](../specs/features/pull-requests.md#pr에-싣는-것) control the evidence sections, including `## Testing` and `## Proof Brief`. Work handed off from a meeting can also include `## Decision`. Corral refuses to open the pull request if the remote head has moved.
 
-Capture uploads are off by default. Under **Settings → Project → Pull requests → Captures in pull requests**, choose a dedicated branch in the same repository or another GitHub repository. Check the pairs, destination and visibility in the dialog. Clear the attachment checkbox to open the pull request without uploading images.
+Capture uploads are off by default. In **Settings**, select your project and find **Pull requests → Captures in pull requests**. There, choose a dedicated branch in the same repository or another GitHub repository. Check the pairs, destination and visibility in the dialog. Clear the attachment checkbox to open the pull request without uploading images.
 
 ### Review a linked pull request
 
@@ -72,17 +72,16 @@ Returning to a saved file link restores the selection even when the file is on a
 
 ### Decide in a meeting
 
-1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Give each participant a model, choose a **Secretary model**, then choose **Create meeting**.
-2. Turn on **Blind round** in the message box and send the question. Every participant answers at once without seeing the others, and the answers appear together. In a linked folder, participants can list and read files before they answer. Each answer shows the files it read.
-3. Choose **Ask secretary to summarize**. The whiteboard sorts the minutes into issues, participant positions, agreements, remaining dissent, unverified facts and a decision candidate.
-4. Work the cards from each card's menu, its context menu, or the bar that appears when you check cards. Choose **Pin passage**, **Group as alternatives**, **Ask for a challenge**, **Adopt as…** or **Reject**. A challenge sends the chosen card to the participants you pick as a new round.
-5. On the decision candidate, choose **Review and adopt**, check the draft, then choose **Adopt decision**. The decision is saved as the next version (Decision v1, v2…), and each adopted line keeps its link to the card it came from.
+1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Pick a team or the participants, check their models and the **Secretary model**, then choose **Create meeting**.
+2. Send your question. The meeting picks who answers. To pick yourself, press a participant sitting behind the message box, write `@name`, or use the **To** button. In a linked folder, participants can list and read files before they answer. Each answer shows the files it read.
+3. Choose **To → Answer apart** for independent opinions. Every participant answers at once without seeing the others, and the answers appear together.
+4. The secretary keeps **Decisions** beside the conversation up to date. Under **To decide**, pick one of the options or write your own. Under **To check**, rule on disagreements and unverified facts. Everything you settled is under **Decided**, and you can undo it there. For the full minutes, choose **Take notes now** from the panel's menu.
 
 ### Hand off the decision
 
-1. Choose **Hand off to work** on the adopted decision. Pick a **Target conversation** or **Create new conversation**.
-2. Check the completion criteria and model for the request.
-3. Choose **Hand off and start** to start the run, or **Hand off as draft** to leave it waiting in the target conversation.
+1. Choose **Hand off to work** at the bottom of the decisions. You can hand off while decisions are still open.
+2. Check the task, the completion criteria and the model. The details hold the target conversation, the permissions and **Hand off as draft**.
+3. Choose **Start** to begin the work in a new conversation.
 
 Review **Permissions** in the handoff before starting.
 

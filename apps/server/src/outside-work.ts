@@ -1,4 +1,4 @@
-import { type CommandError, Identifier, ModelChoice } from '@corral/contracts';
+import { type CommandError, Identifier, ModelChoice, type WorkOptions } from '@corral/contracts';
 import type { SessionResult } from '@corral/core';
 import {
   type Db,
@@ -34,7 +34,7 @@ interface OutsideWorkDeps {
   entryQueued(sessionId: string): Promise<void>;
 }
 
-type Outcome =
+export type Outcome =
   | { ok: true; sessionId: string; created: boolean }
   | { ok: false; error: Pick<CommandError, 'code' | 'message'> };
 
@@ -43,7 +43,7 @@ const refused = (code: CommandError['code'], message: string): Outcome => ({
   error: { code, message },
 });
 
-function lastChoice(db: Db, scope: 'project_id' | 'id', id: string, mode: string) {
+export function lastChoice(db: Db, scope: 'project_id' | 'id', id: string, mode: string) {
   const choice = db
     .prepare<[string, string], string>(
       `SELECT json_extract(w.record_json,'$.options.choice') FROM work_requests w
@@ -59,15 +59,20 @@ function lastChoice(db: Db, scope: 'project_id' | 'id', id: string, mode: string
 export async function acceptOutsideWork(
   { db, sessions, files, worktreeRoot, mode, entryQueued }: OutsideWorkDeps,
   work: OutsideWork,
+  chosen: { title?: string; workingCopy?: boolean } & Partial<
+    Pick<WorkOptions, 'choice' | 'permissionMode'>
+  > = {},
 ): Promise<Outcome> {
   const fresh = 'projectId' in work;
   const target = fresh ? null : sessions.session(work.sessionId);
   if (!fresh && !target) return refused('TARGET_NOT_FOUND', 'No such conversation.');
   if (target && (target.archivedAt || target.meeting || target.reviewPrOrigin))
     return refused('CAPABILITY_DENIED', 'This conversation does not take outside work.');
-  const choice = fresh
-    ? lastChoice(db, 'project_id', work.projectId, mode)
-    : (target?.choice ?? lastChoice(db, 'id', work.sessionId, mode));
+  const choice =
+    chosen.choice ??
+    (fresh
+      ? lastChoice(db, 'project_id', work.projectId, mode)
+      : (target?.choice ?? lastChoice(db, 'id', work.sessionId, mode)));
   if (!choice) return refused('MODEL_UNAVAILABLE', 'No request has chosen a model yet.');
 
   const saved: SessionResult = target
@@ -75,8 +80,9 @@ export async function acceptOutsideWork(
     : await sessions.createSession({
         operationId: work.commandId,
         projectId: 'projectId' in work ? work.projectId : '',
-        title: work.text.split('\n', 1)[0]!.slice(0, 60),
-        autoTitle: true,
+        ...(chosen.title
+          ? { title: chosen.title }
+          : { title: work.text.split('\n', 1)[0]!.slice(0, 60), autoTitle: true }),
       });
   if (!saved.ok)
     return refused(
@@ -92,7 +98,8 @@ export async function acceptOutsideWork(
     await entryQueued(sessionId);
     return { ok: true, sessionId, created: false };
   }
-  if (fresh && !files.worktreeView(sessionId)) {
+  const copied = fresh && chosen.workingCopy !== false;
+  if (copied && !files.worktreeView(sessionId)) {
     try {
       await files.createWorktree(sessionId, session.projectId);
     } catch (error) {
@@ -108,9 +115,13 @@ export async function acceptOutsideWork(
     state: 'queued',
     text: work.text,
     commandId: work.commandId,
-    start: { choice, mode },
+    start: {
+      choice,
+      mode,
+      ...(chosen.permissionMode ? { permissionMode: chosen.permissionMode } : {}),
+    },
     sentFrom: work.client,
-    ...(fresh ? { afterSetup: true as const } : {}),
+    ...(copied ? { afterSetup: true as const } : {}),
   });
   if (!entry.ok)
     return refused(

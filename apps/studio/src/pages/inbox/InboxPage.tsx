@@ -1,3 +1,4 @@
+import { ASSISTANT_PROJECT_ID } from '@corral/contracts';
 import type { ProjectSummary } from '@corral/core';
 import { AgentStatusIcon, Button, cn, EmptyState, focusRing, Page } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
@@ -6,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslations } from 'use-intl';
 import { projectName } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
+import { useAssistant } from '../../workbench/assistant.ts';
 import {
   type InboxPlace,
   inboxEntries,
@@ -59,6 +61,7 @@ export function InboxPage() {
   const ts = useTranslations('Sessions');
   const tpr = useTranslations('Presence');
   const { repository, workspaces } = useServices();
+  const assistant = useAssistant();
   const navigate = useNavigate();
   const returnTo = workHref(
     useRouterState({
@@ -195,6 +198,7 @@ export function InboxPage() {
   }, [moved]);
 
   const projectLabel = ({ item }: InboxPlace) => {
+    if (item.projectId === ASSISTANT_PROJECT_ID) return assistant.name;
     const project = projects?.find(({ projectId }) => projectId === item.projectId);
     return project ? projectName(project, tp('defaultName')) : null;
   };
@@ -235,7 +239,7 @@ export function InboxPage() {
   };
 
   return (
-    <main ref={main} className="flex min-h-0 flex-1 flex-col">
+    <main ref={main} className="flex h-full min-h-0 flex-col">
       <Page
         title={t('title')}
         width="narrow"

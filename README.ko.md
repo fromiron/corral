@@ -36,7 +36,7 @@
 
 > 결제에 실패하면 같은 오류가 두 번 뜹니다. 중복만 없애고 다른 오류는 처음 나타난 순서대로 보여 주세요. 회귀 테스트도 추가해 주세요.
 
-1. **설정 → 프로젝트 → 폴더 및 도구**에서 원본 폴더를 연결하세요. 프로젝트에서 공유하는 스킬, 검사와 준비 명령은 내용을 읽고 신뢰 여부를 결정하세요.
+1. **설정**의 **프로젝트** 묶음에서 프로젝트를 골라 원본 폴더를 연결하세요. 프로젝트에서 공유하는 스킬, 검사와 준비 명령은 내용을 읽고 신뢰 여부를 결정하세요.
 2. **다음 요청의 실행 위치**에서 **워크트리**를 선택하면 Git 작업 사본을 따로 만듭니다. 기본값은 커밋에 저장된 파일입니다. 로컬 편집까지 가져오려면 **원본 HEAD + 미커밋 변경**을 선택하세요. **원본 폴더**에서 실행하면 Corral의 파일 도구는 읽기만 할 수 있지만 명령은 원본을 바꿀 수 있습니다.
 3. **권한**을 확인하고 보내세요. 권한을 막 바꿨다면 Corral은 저장이 확인된 뒤 워크트리를 준비하고 새 실행을 시작합니다. 저장에 실패하면 초안을 유지합니다. 권한 저장을 다시 시도한 뒤 직접 보내세요.
 
@@ -66,7 +66,7 @@ GitHub CLI(`gh`)로 로그인하면 **이슈**와 **풀 리퀘스트**에서 연
 
 ## 계획과 자문, 회의
 
-**새 회의**에서 **블라인드 라운드**로 각자 독립적인 답을 받으세요. 화이트보드에서 제안과 이견을 비교한 뒤 결정을 채택합니다. 채택한 기준을 대화에 초안으로 넘기거나 바로 실행할 수 있습니다.
+**새 회의**에서 **따로 답하기**로 각자 독립적인 답을 받으세요. 대화 옆 결정판에서 고를 것과 이견을 정한 뒤, 작업으로 넘겨 바로 시작하거나 초안으로 남길 수 있습니다.
 
 원하는 결과를 평소처럼 말하면 에이전트가 필요한 단계와 도구를 판단합니다. 계획부터 상의하려면 메시지 앞에 `/plan`을 붙이세요. 이번 요청에서 구현과 검증, 보완까지 이어 가게 하려면 `/persistent`를 쓰세요.
 
@@ -174,7 +174,7 @@ pnpm test:e2e
 | 시작하기 | [빠른 시작(영문)](docs/guides/quickstart.md) · [모델 연결](docs/guides/models.ko.md) · [데스크톱](apps/desktop/README.md) |
 | 제품 | [비전](VISION.md) · [범위](docs/specs/product.md) · [헌장](docs/specs/constitution.md) |
 | 작업대 | [작업대](docs/specs/workbench.md) · [세션 패널](docs/specs/features/session-panel.md) · [작업 중 메시지](docs/specs/features/steering.md) |
-| 협업 | [회의](docs/specs/features/meeting-whiteboard-plan.md) · [시도 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
+| 협업 | [회의](docs/specs/features/meeting-decisions.md) · [시도 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
 | 검토 | [브리프](docs/specs/features/proof-brief.md) · [GitHub 작업](docs/specs/features/github-work.md) · [풀 리퀘스트](docs/specs/features/pull-requests.md) |
 | 실행 | [구조](docs/specs/architecture.md) · [실행과 안전](docs/specs/execution-and-safety.md) · [하네스](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
 | 기여 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [테스트 운영](docs/guides/testing.md) · [출시 절차](docs/guides/release.md) |

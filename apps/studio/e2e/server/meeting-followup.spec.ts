@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { simulatedReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
+import { decisionPanel, takeNotes } from '../meetings.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 const messages = (locale: string) =>
@@ -125,29 +126,23 @@ for (const locale of ['en', 'ko']) {
       await page.screenshot({ path: test.info().outputPath(`meeting-restored-${locale}.png`) });
       expect(corral.errors).toEqual([]);
     });
-    test('keeps a whiteboard action separate from typed words after reopening', async ({
+    test('keeps a request for minutes separate from typed words after reopening', async ({
       page,
       corral,
     }) => {
-      const m = messages(locale).Meetings;
+      const words = messages(locale);
+      const m = words.Meetings;
       const id = await createMeeting(page, corral);
       const box = page.getByRole('textbox', { name: m.message, exact: true });
-      const views = page.locator('[data-meeting-views]');
       await box.fill('@Alpha Friday?');
       await box.press('Control+Enter');
       await finish(page, id, 0);
       await box.fill('My draft');
-      await views.getByRole('button', { name: m.views.board, exact: true }).press('Enter');
-      const ask = page
-        .locator('[data-meeting-whiteboard]')
-        .getByRole('button', { name: m.summarise, exact: true });
-      await expect(ask).toBeEnabled();
-      await ask.press('Enter');
+      await takeNotes(page, words);
       await finish(page, id, 1);
-      await views.getByRole('button', { name: m.views.chat, exact: true }).press('Enter');
       await page.reload();
       const timeline = page.getByTestId('chat-timeline');
-      const action = m.selection.reason.request_minutes;
+      const action = m.selection.reason.request_minutes.replace('{name}', m.secretary);
       await expect(timeline.getByText(action, { exact: true })).toBeVisible();
       await expect(box).toHaveValue('My draft');
       const message = '@secretary ' + action;
@@ -164,7 +159,7 @@ for (const locale of ['en', 'ko']) {
       expect(rounds[2]).toMatchObject({ kind: 'secretary', message });
       expect(corral.errors).toEqual([]);
     });
-    test('formats minutes in local time and keeps decision IDs in collapsed copyable details', async ({
+    test('keeps the IDs of a handed over decision in collapsed copyable details', async ({
       page,
       corral,
     }) => {
@@ -174,42 +169,31 @@ for (const locale of ['en', 'ko']) {
       await box.fill('Discuss a plan');
       await box.press('Control+Enter');
       await finish(page, id, 0);
-      await page.getByRole('button', { name: m.Meetings.summarise, exact: true }).click();
+      await takeNotes(page, m);
       await finish(page, id, 1);
-      await page.getByRole('button', { name: m.Meetings.viewMinutes, exact: true }).first().click();
       await page
         .context()
         .grantPermissions(['clipboard-read', 'clipboard-write'], { origin: corral.server.url });
-      const minutes = (await state(page, id)).minutes[0];
-      const time = page.locator(`time[datetime="${minutes.createdAt}"]`);
-      // The expected text comes from the browser's own ICU: Node's may carry other locale data
-      // (its Korean short time reads "AM" where Chromium's reads "오전").
-      await expect(time).toHaveText(
-        await page.evaluate(
-          ([at, tag]) =>
-            new Intl.DateTimeFormat(tag, {
-              dateStyle: 'short',
-              timeStyle: 'medium',
-              timeZone: 'Asia/Tokyo',
-            }).format(new Date(at)),
-          [minutes.createdAt, locale] as const,
-        ),
-      );
+      const panel = decisionPanel(page);
+      // The secretary's line in the conversation opens its draft.
       await page
-        .getByRole('button', { name: m.MeetingsDecisions.editCandidate, exact: true })
+        .getByTestId('chat-timeline')
+        .getByRole('button')
+        .filter({ hasText: m.MeetingBoard.talk.drafted.replace('{goal}', '').trim() })
         .click();
-      await page.getByRole('button', { name: m.MeetingsDecisions.adopt, exact: true }).click();
-      await expect.poll(async () => (await state(page, id)).decisions.length).toBe(1);
+      const sheet = page.getByRole('dialog', { name: m.MeetingBoard.handOff, exact: true });
+      await sheet.getByText(m.MeetingsHandoff.options, { exact: true }).click();
+      await sheet.getByRole('button', { name: m.MeetingsHandoff.draft, exact: true }).click();
+      await expect(sheet).toBeHidden();
+      expect((await state(page, id)).decisions).toHaveLength(1);
       const decision = (await state(page, id)).decisions[0];
-      // The gate names the decision by its version and its goal; the IDs stay in its details.
-      const gate = page.locator('[data-decision-gate="decision"]');
-      await expect(gate.locator('[data-gate-state]')).toHaveText(
-        m.MeetingsDecisions.version.replace('{number}', '1'),
+      const row = panel.locator('[data-handoff]');
+      await expect(row).toContainText(m.MeetingsHandoff.state.drafted);
+      await expect(row).not.toContainText(decision.versionId, { useInnerText: true });
+      await row.getByRole('button', { name: m.MeetingsHandoff.details, exact: true }).click();
+      await expect(row.locator('[data-decision-document]')).toContainText(
+        decision.content.acceptanceCriteria[0],
       );
-      await expect(
-        gate.getByRole('heading', { name: decision.content.goal, exact: true }),
-      ).toBeVisible();
-      await expect(gate).not.toContainText(decision.versionId, { useInnerText: true });
       const diagnostic = page
         .locator('details')
         .filter({ has: page.locator('pre').filter({ hasText: decision.versionId }) })
@@ -217,7 +201,7 @@ for (const locale of ['en', 'ko']) {
       await expect(diagnostic).not.toHaveAttribute('open');
       await expect(diagnostic.locator('pre')).not.toBeVisible();
       await diagnostic.locator('summary').click();
-      await expect(diagnostic.locator('pre')).toHaveText(decision.versionId);
+      await expect(diagnostic.locator('pre')).toContainText(decision.versionId);
       await diagnostic
         .getByRole('button', { name: m.Meetings.copyDiagnostics, exact: true })
         .click();
@@ -241,12 +225,14 @@ for (const locale of ['en', 'ko']) {
                 : 'Save filters for next week.',
         },
       });
-      test('keeps the budget decision and unsent draft when reviewing the whiteboard', async ({
+      test('keeps the budget decision and unsent draft when reading the decisions', async ({
         page,
         corral,
       }) => {
         const id = await createMeeting(page, corral);
-        const m = messages(locale).Meetings;
+        const words = messages(locale);
+        const m = words.Meetings;
+        const panel = decisionPanel(page);
         const box = page.getByRole('textbox', { name: m.message, exact: true });
         await box.fill(
           locale === 'ko'
@@ -255,7 +241,13 @@ for (const locale of ['en', 'ko']) {
         );
         await box.press('Control+Enter');
         await finish(page, id, 0);
-        const action = page.getByRole('button', { name: m.budgetBoard, exact: true });
+        await panel.getByRole('button', { name: words.MeetingBoard.close, exact: true }).click();
+        // Beside the line that says the limit, the way to the decisions.
+        const limit = page
+          .getByTestId('chat-timeline')
+          .getByRole('status')
+          .filter({ hasText: /2 model calls|2회/ });
+        const action = limit.getByRole('button', { name: words.MeetingBoard.title, exact: true });
         await expect(action).toBeVisible();
         await expect
           .poll(async () => (await state(page, id)).rounds[1]?.answers[0].status)
@@ -274,11 +266,11 @@ for (const locale of ['en', 'ko']) {
           });
         }
         await action.press('Enter');
-        await expect(page.locator('[data-meeting-whiteboard]')).toBeVisible();
-        await page
-          .locator('[data-meeting-views]')
-          .getByRole('button', { name: m.views.chat, exact: true })
+        await expect(panel).toBeVisible();
+        await panel
+          .getByRole('button', { name: words.MeetingBoard.close, exact: true })
           .press('Enter');
+        await expect(panel).toBeHidden();
         await expect(box).toHaveValue(draft);
         await page.reload();
         await expect(box).toHaveValue(draft);
@@ -307,7 +299,7 @@ for (const locale of ['en', 'ko']) {
         await box.fill('Discuss a plan');
         await box.press('Control+Enter');
         await finish(page, id, 0);
-        await page.getByRole('button', { name: m.Meetings.summarise, exact: true }).click();
+        await takeNotes(page, m);
         await expect(
           page.getByText(m.Meetings.requestFailed.replace('{status}', '500'), { exact: true }),
         ).toBeVisible();

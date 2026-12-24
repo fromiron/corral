@@ -53,6 +53,7 @@ vi.mock('@tanstack/react-router', () => ({
   }: {
     select: (state: {
       location: { pathname: string; href: string; search: Record<string, unknown> };
+      matches: [];
     }) => unknown;
   }) =>
     select({
@@ -61,6 +62,7 @@ vi.mock('@tanstack/react-router', () => ({
         href: fixture.pathname,
         search: Object.fromEntries(new URLSearchParams(fixture.pathname.split('?')[1] ?? '')),
       },
+      matches: [],
     }),
 }));
 vi.mock('../services.tsx', () => ({

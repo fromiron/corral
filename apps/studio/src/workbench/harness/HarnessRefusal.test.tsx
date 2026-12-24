@@ -76,7 +76,7 @@ it.each([
     expect(container.textContent).not.toMatch(/link the project folder|폴더를 연결/i);
     expect(container.textContent).not.toMatch(/review the repository|REPOSITORY_TRUST_REQUIRED/);
     const link = container.querySelector('a');
-    expect(link?.getAttribute('href')).toBe('/settings/workspace');
+    expect(link?.getAttribute('href')).toBe('/settings/project');
     expect(link?.textContent).toBe(catalog.Errors.actions.openFolderSettings);
   },
 );
@@ -101,7 +101,7 @@ it.each([
   },
 );
 
-it('away from the policy, the same refusal leads to the Harness settings', async () => {
+it('away from the policy, the same refusal leads to the Harness in the library', async () => {
   const container = await mount('en', strict);
   expect(container.querySelector('a')?.getAttribute('href')).toBe('/settings/harness');
 });

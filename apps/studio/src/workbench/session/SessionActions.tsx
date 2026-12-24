@@ -1,8 +1,17 @@
 import { ApiError, type FileChangeView } from '@corral/client';
+import { ASSISTANT_PROJECT_ID } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Button, MenuItem, MenuSeparator, Tooltip } from '@corral/react/components';
-import { Copy, FileDiff, ListTree, PanelBottom, PanelRight, ScanEye } from '@corral/react/icons';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import {
+  Copy,
+  FileDiff,
+  History,
+  ListTree,
+  PanelBottom,
+  PanelRight,
+  ScanEye,
+} from '@corral/react/icons';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
@@ -86,6 +95,8 @@ export function SessionActions({
   } | null;
 }) {
   useShortcutBindings();
+  const withAssistant = session.projectId === ASSISTANT_PROJECT_ID;
+  const ta = useTranslations('Assistant');
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workbench');
   const td = useTranslations('Desktop');
@@ -302,59 +313,7 @@ export function SessionActions({
           }),
         )
       : [];
-  useRegisterCommands('session', [
-    ...(panelToggle
-      ? [
-          {
-            id: 'panel:toggle',
-            title: tpanel('toggle'),
-            group: panelGroup,
-            shortcutId: 'view.panel',
-            shortcut: shortcutLabel('view.panel'),
-            run: panelToggle.onToggle,
-          } satisfies AppCommand,
-        ]
-      : []),
-    ...(traceToggle
-      ? [
-          {
-            id: 'panel:trace',
-            title: tpanel('openTrace'),
-            group: panelGroup,
-            keywords: ['trace', '트레이스', '실행 기록', 'waterfall', '폭포'],
-            run: traceToggle.onTrace,
-          } satisfies AppCommand,
-        ]
-      : []),
-    ...(dockToggle
-      ? [
-          {
-            id: 'dock:toggle',
-            title: tpanel('dockToggle'),
-            group: panelGroup,
-            shortcutId: 'view.dock',
-            shortcut: shortcutLabel('view.dock'),
-            run: dockToggle.onToggle,
-          } satisfies AppCommand,
-        ]
-      : []),
-    // Every pane from the one catalog: its tab's name, its `/` name and the words other screens
-    // use for it (#70, #86).
-    // 브라우저 only where the desktop app's browser tab is (features/browser-tab.md 여는 곳).
-    ...PANE_CATALOG.filter((entry) => entry.view !== 'browser' || browser).map(
-      (entry): AppCommand => ({
-        id: `panel:${entry.view}`,
-        title: tcmd('openPanel', {
-          panel: tdock(entry.view),
-        }),
-        group: panelGroup,
-        keywords: [...entry.aliases, entry.slash],
-        slash: entry.slash,
-        icon: entry.icon,
-        run: () => onPanel(entry.view),
-      }),
-    ),
-    ...candidateCommands,
+  const projectCommands: AppCommand[] = [
     {
       id: 'git:commit',
       title: tcmd('gitCommit'),
@@ -407,17 +366,76 @@ export function SessionActions({
       },
     },
     {
+      id: 'session:criteria',
+      title: t('criteria.label'),
+      group: sessionGroup,
+      run: editCriteria,
+    },
+  ];
+  useRegisterCommands('session', [
+    ...(panelToggle
+      ? [
+          {
+            id: 'panel:toggle',
+            title: tpanel('toggle'),
+            group: panelGroup,
+            shortcutId: 'view.panel',
+            shortcut: shortcutLabel('view.panel'),
+            run: panelToggle.onToggle,
+          } satisfies AppCommand,
+        ]
+      : []),
+    ...(traceToggle
+      ? [
+          {
+            id: 'panel:trace',
+            title: tpanel('openTrace'),
+            group: panelGroup,
+            keywords: ['trace', '트레이스', '실행 기록', 'waterfall', '폭포'],
+            run: traceToggle.onTrace,
+          } satisfies AppCommand,
+        ]
+      : []),
+    ...(dockToggle
+      ? [
+          {
+            id: 'dock:toggle',
+            title: tpanel('dockToggle'),
+            group: panelGroup,
+            shortcutId: 'view.dock',
+            shortcut: shortcutLabel('view.dock'),
+            run: dockToggle.onToggle,
+          } satisfies AppCommand,
+        ]
+      : []),
+    // Every pane from the one catalog: its tab's name, its `/` name and the words other screens
+    // use for it (#70, #86).
+    // 브라우저 only where the desktop app's browser tab is (features/browser-tab.md 여는 곳).
+    ...PANE_CATALOG.filter((entry) =>
+      withAssistant
+        ? entry.view === 'run' || entry.view === 'artifacts'
+        : entry.view !== 'browser' || browser,
+    ).map(
+      (entry): AppCommand => ({
+        id: `panel:${entry.view}`,
+        title: tcmd('openPanel', {
+          panel: tdock(entry.view),
+        }),
+        group: panelGroup,
+        keywords: [...entry.aliases, entry.slash],
+        slash: entry.slash,
+        icon: entry.icon,
+        run: () => onPanel(entry.view),
+      }),
+    ),
+    ...candidateCommands,
+    ...(withAssistant ? [] : projectCommands),
+    {
       id: 'session:rename',
       title: tcmd('rename'),
       group: sessionGroup,
       slash: 'rename',
       run: () => setRenaming(session),
-    },
-    {
-      id: 'session:criteria',
-      title: t('criteria.label'),
-      group: sessionGroup,
-      run: editCriteria,
     },
     {
       id: 'session:pin',
@@ -454,7 +472,7 @@ export function SessionActions({
   const actions = (
     <>
       {details ? <MenuItem onClick={() => void details.run()}>{details.title}</MenuItem> : null}
-      <MenuItem onClick={editCriteria}>{t('criteria.label')}</MenuItem>
+      {withAssistant ? null : <MenuItem onClick={editCriteria}>{t('criteria.label')}</MenuItem>}
       {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
       {chatDensityRow()}
       <MenuSeparator />
@@ -473,15 +491,22 @@ export function SessionActions({
       <MenuItem onClick={() => void copy('link')}>{t('titleActions.copyLink')}</MenuItem>
       <MenuItem onClick={() => void copy('id')}>{t('titleActions.copyId')}</MenuItem>
       <MenuSeparator />
-      <MenuItem disabled={!canOpenSubSession || openingSub} onClick={() => void openSubSession()}>
-        {t('openSubSession')}
-        {canOpenSubSession ? null : (
-          <span className="ml-auto pl-3 text-caption text-muted-foreground">
-            {t('subSessionNeedsPaddock')}
-          </span>
-        )}
-      </MenuItem>
-      <MenuSeparator />
+      {withAssistant ? null : (
+        <>
+          <MenuItem
+            disabled={!canOpenSubSession || openingSub}
+            onClick={() => void openSubSession()}
+          >
+            {t('openSubSession')}
+            {canOpenSubSession ? null : (
+              <span className="ml-auto pl-3 text-caption text-muted-foreground">
+                {t('subSessionNeedsPaddock')}
+              </span>
+            )}
+          </MenuItem>
+          <MenuSeparator />
+        </>
+      )}
       <MenuItem onClick={() => void togglePin()}>{session.pinned ? t('unpin') : t('pin')}</MenuItem>
       {mode === 'server' && workspaces?.settleSession && !session.archivedAt ? (
         <MenuItem disabled={settling} onClick={() => void toggleSettled()}>
@@ -512,6 +537,12 @@ export function SessionActions({
         />
       </TopbarTitle>
       <TopbarActions>
+        {withAssistant ? (
+          <Button variant="ghost" size="compact" render={<Link to="/assistant" />}>
+            <History />
+            {ta('status')}
+          </Button>
+        ) : null}
         <OpenInEditorControl sessionId={session.sessionId} copy={activeCopy} />
         <span role="status" className="sr-only">
           {copiedItem ? copyLabel('copied') : ''}
@@ -607,10 +638,11 @@ export function SessionActions({
             setDeleting(false);
             projectsChanged();
             void router.invalidate();
-            void navigate({
-              to: '/projects/$projectId',
-              params: { projectId: session.projectId },
-            });
+            void navigate(
+              withAssistant
+                ? { to: '/assistant' }
+                : { to: '/projects/$projectId', params: { projectId: session.projectId } },
+            );
           }}
         />
       </TopbarActions>

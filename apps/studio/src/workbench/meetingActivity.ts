@@ -1,4 +1,5 @@
-import type { MeetingView } from '@corral/contracts';
+import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import type { PetActivity } from '@corral/react/components';
 import { startedAnswer } from './meetingTimeline.ts';
 
 // What a meeting's activity bar says (workbench.md, the meeting's composer;
@@ -155,4 +156,48 @@ export function meetingRows(view: MeetingView): MeetingRow[] {
     rows.set(answer.participantId, row);
   }
   return [...rows.values()];
+}
+
+export interface PersonActivity {
+  activity: PetActivity;
+  stopping: boolean;
+  finished: string | undefined;
+}
+
+const isSealed = (round: Round) =>
+  Boolean(round.blind) &&
+  !round.collaboration &&
+  round.answers.some(({ status }) => status === 'waiting' || status === 'running');
+
+export function personActivity(view: MeetingView, participantId: string): PersonActivity {
+  const turns = view.rounds.flatMap((round) =>
+    round.answers
+      .filter((answer) => answer.participantId === participantId)
+      .map((answer) => ({ round, answer, sealed: isSealed(round) })),
+  );
+  const running = turns.find(({ answer }) => answer.status === 'running');
+  const noting = participantId === SECRETARY_ID && Boolean(view.liveNotes?.readingRoundId);
+  const last = turns.at(-1);
+  const failed =
+    last !== undefined &&
+    view.rounds.indexOf(last.round) >=
+      view.rounds.findLastIndex((round) => round.message !== null) &&
+    startedAnswer(last.answer) &&
+    FAILED.has(last.answer.status);
+  const done = turns.findLast(({ answer, sealed }) => answer.status === 'answered' && !sealed);
+  return {
+    activity: running
+      ? running.sealed
+        ? 'drafting'
+        : 'working'
+      : noting
+        ? 'working'
+        : turns.some(({ answer, sealed }) => sealed && startedAnswer(answer))
+          ? 'sealed'
+          : failed
+            ? 'failed'
+            : 'rest',
+    stopping: Boolean(running?.round.stoppedAt),
+    finished: done?.round.roundId,
+  };
 }

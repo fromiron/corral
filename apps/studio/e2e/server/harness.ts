@@ -98,6 +98,21 @@ type AgentReply =
     }
   | null;
 
+const MET_ASSISTANT = {
+  name: 'Secretary',
+  face: 'horse',
+  revision: 1,
+  updatedAt: '2026-12-24T00:00:00.000Z',
+};
+
+/** The assistant is chosen already, so the first connected model opens no setup over the test. */
+export function meetAssistant(workspace: string) {
+  const assistant = join(workspace, '.corral-state', 'assistant.json');
+  if (existsSync(assistant)) return;
+  mkdirSync(dirname(assistant), { recursive: true });
+  writeFileSync(assistant, JSON.stringify(MET_ASSISTANT));
+}
+
 async function serve(
   workspace: string,
   replyDelayMs: number,
@@ -112,6 +127,7 @@ async function serve(
   if (!existsSync(join(STUDIO, 'index.html'))) {
     throw new Error('Studio is not built: run `pnpm build` before the server E2E tests.');
   }
+  meetAssistant(workspace);
   // Only the first start lays the fake models; a restart keeps what the test saved since.
   if (fake && !existsSync(join(workspace, '.corral-state', 'config.json'))) {
     mkdirSync(join(workspace, '.corral-state'), { recursive: true });
@@ -280,9 +296,9 @@ export const test = base.extend<{
         const token = server.bootstrapUrl.split('#')[1];
         await page.goto(`${server.url}${path}#${token}`);
         // Studio mounts only after redeeming the bootstrap cookie and checking the session. A
-        // settings address opens the modal settings dialog, which hides the banner (#88).
+        // settings address opens the settings screen, whose narrow form has a bar of its own.
         await expect(
-          page.getByRole('banner').or(page.locator('[data-settings-dialog]')).first(),
+          page.getByRole('banner').or(page.locator('[data-settings-screen]')).first(),
         ).toBeVisible();
       },
       async restart(afterClose) {

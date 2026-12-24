@@ -6,7 +6,7 @@ Corral은 로컬에서 사용자가 선택한 AI에게 개발 작업을 맡기�
 
 새 대화는 [작성창](features/composer-flow.md)에서 시작한다. 제목, 목적, 완료 기준이나 작업 절차를 먼저 구성하지 않는다. 연결이 부족하면 초안은 그대로 두고 연결 방법을 안내한다. 모델 하나가 먼저 일한다. 일반 대화에 요청 분류나 역할 배정용 호출을 추가하지 않는다. 스킬과 MCP, 작업 폴더와 사용자가 정한 권한은 유지한다.
 
-[작업 중인 대화](features/conversation-work.md)에서 계획과 진행 상황을 보고 같은 작성창으로 방향을 바꾼다. 긴 목표는 [대화 목표](features/conversation-goal.md)로 이어 간다. 방향을 논의할 때는 [회의](features/meeting-whiteboard-plan.md), 다른 접근을 비교할 때는 [실행 비교](features/compare.md)를 이용한다.
+[작업 중인 대화](features/conversation-work.md)에서 계획과 진행 상황을 보고 같은 작성창으로 방향을 바꾼다. 긴 목표는 [대화 목표](features/conversation-goal.md)로 이어 간다. 방향을 논의할 때는 [회의](features/meeting-decisions.md), 다른 접근을 비교할 때는 [실행 비교](features/compare.md)를 이용한다.
 
 ## 같은 작업을 보는 세 곳
 

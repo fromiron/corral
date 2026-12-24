@@ -20,6 +20,19 @@ export function modelChoiceFor(
   return { modelProfile: first?.profileId ?? 'model-a' };
 }
 
+export function newConversationModel(
+  chosen: ModelChoice | null,
+  profiles: ProfileInfo[] | null,
+  agents: readonly { agentId: string }[],
+): ModelChoice | null {
+  if (!chosen) return null;
+  const { externalAgent } = chosen;
+  const ready = externalAgent
+    ? agents.some((agent) => agent.agentId === externalAgent.agentId)
+    : profiles?.some((p) => p.profileId === chosen.modelProfile && p.available);
+  return ready ? chosen : null;
+}
+
 export function modelNotReady(
   choice: ModelChoice,
   profiles: ProfileInfo[] | null,

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openFolderSettings } from '../workbench.ts';
+import { openProjectSettings } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 const repositories: string[] = [];
@@ -70,11 +70,11 @@ test('reviewed packages install trusted, preserve plain text metadata, and keep 
   version('1.0.0');
   writeFileSync(join(source, 'extension.ts'), 'export default () => {};');
   await corral.open('/');
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   await folder.getByLabel('Path on this computer').fill(repository);
   await folder.getByRole('button', { name: 'Link folder' }).click();
   await expect(folder).toContainText('no uncommitted changes');
-  await page.goto(`${corral.server.url}/settings/hooks?projectId=default`);
+  await page.goto(`${corral.server.url}/library/hooks?project=default`);
   const packages = page.getByRole('region', { name: 'Packages', exact: true });
   const adding = page.getByRole('dialog', { name: 'Add package', exact: true });
   // The list is all there is until a package is being added.
@@ -102,7 +102,7 @@ test('reviewed packages install trusted, preserve plain text metadata, and keep 
   await guard.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await cancelled;
   await expect(adding).toHaveCount(0);
-  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/library\/hooks/);
   await expect(add).toBeFocused();
   await add.click();
   await expect(adding.getByLabel('Package source', { exact: true })).toHaveValue('');

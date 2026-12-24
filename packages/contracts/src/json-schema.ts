@@ -1,5 +1,13 @@
 import { z } from 'zod';
 import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
+import {
+  AcceptAssistantProposal,
+  AssistantProposalView,
+  ProposeRequest,
+  ProposeResult,
+  WorkspaceStatusRequest,
+  WorkspaceStatusResult,
+} from './assistant.ts';
 import { CodeGraphQuery, CodeResponse, CodeScan } from './code-intelligence.ts';
 import { ReadBatchArgs } from './coding.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
@@ -345,6 +353,28 @@ const SOURCES = {
   ],
   'ci-logs-request.schema.json': [CiLogsRequest, 'urn:corral:ci-logs-request:1', 'CiLogsRequest'],
   'ci-logs-result.schema.json': [CiLogsResult, 'urn:corral:ci-logs-result:1', 'CiLogsResult'],
+  'workspace-status-request.schema.json': [
+    WorkspaceStatusRequest,
+    'urn:corral:workspace-status-request:1',
+    'WorkspaceStatusRequest',
+  ],
+  'workspace-status-result.schema.json': [
+    WorkspaceStatusResult,
+    'urn:corral:workspace-status-result:1',
+    'WorkspaceStatusResult',
+  ],
+  'propose-request.schema.json': [ProposeRequest, 'urn:corral:propose-request:1', 'ProposeRequest'],
+  'propose-result.schema.json': [ProposeResult, 'urn:corral:propose-result:1', 'ProposeResult'],
+  'accept-assistant-proposal.schema.json': [
+    AcceptAssistantProposal,
+    'urn:corral:accept-assistant-proposal:1',
+    'AcceptAssistantProposal',
+  ],
+  'assistant-proposal-view.schema.json': [
+    AssistantProposalView,
+    'urn:corral:assistant-proposal-view:1',
+    'AssistantProposalView',
+  ],
   'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
   'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],
   'proof-auth-profile.schema.json': [

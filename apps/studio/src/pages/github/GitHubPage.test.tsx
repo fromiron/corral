@@ -56,7 +56,7 @@ it('offers only the way to a repository when no project has one', async () => {
   expect(container.querySelectorAll('button')).toHaveLength(0);
   const links = [...container.querySelectorAll('a')];
   expect(links.map((link) => link.textContent)).toEqual([messages.GitHubWork.connect]);
-  expect(links[0]?.getAttribute('href')).toContain('workspace');
+  expect(links[0]?.getAttribute('href')).toBe('/settings/project?projectId=default');
 });
 
 it('keeps search and filters when a repository is linked but has nothing open', async () => {

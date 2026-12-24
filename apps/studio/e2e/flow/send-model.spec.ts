@@ -2,7 +2,14 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
 import { chooseSendTo, newConversation, requestBox, sendTo } from '../workbench.ts';
-import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
+import {
+  createProbe,
+  type ItemShift,
+  type ShiftResult,
+  shiftedByResultLine,
+  waitForStill,
+} from './probe.ts';
+import { itemHeights, movedByRunGrowth } from './scene.ts';
 
 // Enter steers the current task. Alt+Enter waits for the current task to finish.
 // Earlier text remains visible if a message interrupts a response.
@@ -42,12 +49,16 @@ async function written(page: Page, text: string) {
   await waitForStill(page);
 }
 
-function expectStill(result: ShiftResult, { resultLine = false } = {}) {
+function expectStill(
+  result: ShiftResult,
+  { resultLine = false, explained = (_item: ItemShift): boolean => false } = {},
+) {
   expect(result.samples.frames, `${result.name}: frames`).toBeGreaterThan(0);
   expect(result.maxInputBottomChangePx ?? 0, `${result.name}: input`).toBe(0);
   const moved = result.items.filter(
     (item) =>
       item.kind === 'item' &&
+      !explained(item) &&
       (item.maxContainerShiftXPx > 1 ||
         (item.maxContainerShiftYPx > 1 && !(resultLine && shiftedByResultLine(item)))),
   );
@@ -155,12 +166,18 @@ test.describe('sending while a run goes', () => {
       else expect(replyHeight).toBeLessThan(30);
       await box.fill('Look at session.ts instead');
       await waitForStill(page);
+      const heights = await itemHeights(page);
       probe = createProbe(page, probeOptions);
       await probe.start('interrupt-send');
       await box.press('Enter');
       await third.reached;
       await waitForStill(page);
-      expectStill(await probe.stop());
+      // The words have ended: the run's next step takes its line under them, and the message
+      // below the run goes down by that line (composer-flow.md "튐 없는 본문" 3).
+      const grown = await itemHeights(page);
+      expectStill(await probe.stop(), {
+        explained: (item) => movedByRunGrowth(item, heights, grown),
+      });
       expect(requests[2]).toContain('Look at session.ts instead');
       expect(
         Object.values(projection(0)?.modelCalls ?? {}).some((call) => call.interrupted === true),

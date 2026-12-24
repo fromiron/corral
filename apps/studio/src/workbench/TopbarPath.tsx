@@ -17,17 +17,20 @@ import { ChevronDown, Folder, MessagesSquare } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
+import { AssistantCrumb } from './AssistantCrumb.tsx';
 import { SessionMenu } from './Breadcrumbs.tsx';
 import { useTopbarLayout } from './TopbarSlot.tsx';
 
 type OutsidePage =
   | ['Shell', 'needsYou' | 'library' | 'allProjects' | 'issues' | 'pulls']
   | ['Navigation', 'compare' | 'demo']
-  | ['ProofBrief', 'tab'];
+  | ['ProofBrief', 'tab']
+  | ['Assistant', 'title'];
 
 /** The name a screen outside any project starts its path with, or undefined inside one. */
 export function outsidePage(pathname: string): OutsidePage | undefined {
   const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`);
+  if (pathname === '/assistant') return ['Assistant', 'title'];
   if (pathname === '/inbox') return ['Shell', 'needsYou'];
   if (pathname === '/issues') return ['Shell', 'issues'];
   if (pathname === '/pulls') return ['Shell', 'pulls'];
@@ -53,6 +56,7 @@ export function TopbarPath({
   crumbs,
   title,
   titled = false,
+  assistant = false,
 }: {
   pathname: string;
   projects: ProjectSummary[];
@@ -70,6 +74,7 @@ export function TopbarPath({
   crumbs: (node: HTMLElement | null) => void;
   title?: (node: HTMLElement | null) => void;
   titled?: boolean;
+  assistant?: boolean;
 }) {
   const shell = useTranslations('Shell');
   const n = useTranslations('Navigation');
@@ -90,13 +95,17 @@ export function TopbarPath({
         onOpen={onOpenSession}
       />
     ) : null;
-  const projectCrumb = outside ? (
+  const projectCrumb = assistant ? (
+    <AssistantCrumb />
+  ) : outside ? (
     <PathCrumb>
       {outside[0] === 'Shell'
         ? shell(outside[1])
         : outside[0] === 'ProofBrief'
           ? brief(outside[1])
-          : n(outside[1])}
+          : outside[0] === 'Navigation'
+            ? n(outside[1])
+            : null}
     </PathCrumb>
   ) : (
     <ProjectSwitcher projects={projects} projectId={projectId} />
@@ -114,7 +123,7 @@ export function TopbarPath({
       {projectCrumb}
       {pageTitle && !outside ? (
         <>
-          {known ? (
+          {known || assistant ? (
             <span aria-hidden="true" className="text-muted-foreground">
               /
             </span>

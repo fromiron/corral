@@ -46,7 +46,15 @@ import {
   tabStripList,
   useSize,
 } from '@corral/react/components';
-import { ArrowRight, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
+import {
+  ArrowRight,
+  Ellipsis,
+  MessageCircle,
+  Pin,
+  Search,
+  SquarePen,
+  Users,
+} from '@corral/react/icons';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   type FormEvent,
@@ -63,6 +71,7 @@ import { projectName, projectsChanged, setCurrentProject } from '../../projects.
 import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { latestEmptySession } from '../../workbench/emptySession.ts';
+import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
 import {
   firstCreation,
   forgetFirstCreation,
@@ -100,7 +109,6 @@ import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { useWorkspaceReading } from '../../workbench/workspaceReading.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CliImportDialog } from './CliImportDialog.tsx';
-import { FirstRequest } from './FirstRequest.tsx';
 import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
@@ -186,7 +194,7 @@ export function WorkspacePage() {
                           projectId={projectId}
                           offered={!unlisted}
                         />
-                        <Button variant="secondary" onClick={() => setMeeting(true)}>
+                        <Button variant="tertiary" size="compact" onClick={() => setMeeting(true)}>
                           <Users aria-hidden />
                           {tm('new')}
                         </Button>
@@ -661,7 +669,8 @@ function NewConversation({
   return (
     <>
       {offered ? (
-        <Button variant="primary" disabled={saving} onClick={() => void create()}>
+        <Button size="compact" disabled={saving} onClick={() => void create()}>
+          <SquarePen aria-hidden />
           {tw('newConversation')}
         </Button>
       ) : null}
@@ -783,7 +792,7 @@ function EnvironmentPanel({
           <Button
             variant="tertiary"
             size="compact"
-            render={<Link {...navigation.link('workspace', projectId)} />}
+            render={<Link {...navigation.link('project', projectId)} />}
           >
             {tf('settings')}
           </Button>
@@ -1015,7 +1024,7 @@ function SessionList({
         <Button
           variant="tertiary"
           size="compact"
-          render={<Link {...navigation.link('workspace', projectId)} />}
+          render={<Link {...navigation.link('project', projectId)} />}
         >
           {linked ? tf('settings') : tp('linkAgain')}
         </Button>
@@ -1028,10 +1037,11 @@ function SessionList({
         {t('heading')}
       </h2>
       {!none ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="min-w-32 max-w-64 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <InputGroup size="compact" className="min-w-32 max-w-64 flex-1">
             <InputField
               index={0}
+              icon={Search}
               type="search"
               label={t('search')}
               labelHidden
@@ -1040,7 +1050,7 @@ function SessionList({
               onChange={setQuery}
             />
           </InputGroup>
-          {entryActions}
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">{entryActions}</div>
         </div>
       ) : null}
       {loadFailed ? (

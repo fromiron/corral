@@ -276,7 +276,7 @@ describe.each([
   });
 });
 
-describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
+describe('worktree command and preset Coordinator path', () => {
   const commandDescriptor: ToolDescriptor = {
     ...descriptor,
     source: 'corral',

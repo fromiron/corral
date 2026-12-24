@@ -8,8 +8,8 @@ import { sessionAdvisor } from './advisor-session.ts';
 import { waitForStill } from './probe.ts';
 
 // The conversation's advisor on the tool line (features/advisor.md "두는 곳" 대화, "보이는 곳";
-// features/composer-flow.md "튐 없는 본문"): turning it on and off moves neither the tool line nor
-// the input, at every width. Recovery appears where the request stopped.
+// features/composer-flow.md "튐 없는 본문"): turning it on and off moves neither the input nor the
+// line of a control that was there, at every width. Recovery appears where the request stopped.
 
 /** Where a run of this scene leaves its screenshots, when one is asked for. */
 const SHOTS = process.env.CORRAL_REFUSAL_SHOTS;
@@ -35,8 +35,13 @@ async function toolLine(page: Page) {
 
 const advisor = (page: Page) => page.locator('[data-slot="composer-advisor"]');
 
+/** Off, it is an entry of the add menu; on, it stands on the tool line. */
 async function turn(page: Page, state: 'on' | 'off') {
-  await advisor(page).click();
+  if (state === 'on') {
+    await expect(advisor(page)).toBeHidden();
+    await page.getByRole('button', { name: en.Composer.attachmentActions }).click();
+    await page.getByRole('menuitem', { name: en.Composer.advisor.name }).click();
+  } else await advisor(page).click();
   await page.getByRole('switch', { name: 'Advisor' }).click();
   await expect(advisor(page)).toHaveAttribute('data-state', state);
   await page.keyboard.press('Escape');
@@ -46,7 +51,7 @@ async function turn(page: Page, state: 'on' | 'off') {
 test.describe("the conversation's advisor", () => {
   test.use({ live: true, codexLogin: true });
 
-  test('turning it on and off moves nothing on the tool line or in the input, at 1280, 760 and 390', async ({
+  test('turning it on and off keeps the input and the tool line where they were, at 1280, 760 and 390', async ({
     page,
     corral,
   }) => {
@@ -55,12 +60,20 @@ test.describe("the conversation's advisor", () => {
     await requestBox(page).fill('Find why login is slow');
     for (const width of [1280, 760, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      await expect(advisor(page)).toBeVisible();
       await waitForStill(page);
       const off = await toolLine(page);
       await turn(page, 'on');
       await waitForStill(page);
-      expect(await toolLine(page), `${width}: on`).toEqual(off);
+      const on = await toolLine(page);
+      const others = on?.controls.filter(([name]) => name !== en.Composer.advisor.name);
+      expect(on?.controls).toHaveLength((off?.controls.length ?? 0) + 1);
+      // At 390 the line is packed from its start: the controls after it make room along the line.
+      const along = ([name, left, ...rest]: (string | number)[]) =>
+        width === 390 ? [name, ...rest] : [name, left, ...rest];
+      expect({ ...on, controls: others?.map(along) }, `${width}: on`).toEqual({
+        ...off,
+        controls: off?.controls.map(along),
+      });
       await turn(page, 'off');
       await waitForStill(page);
       expect(await toolLine(page), `${width}: off`).toEqual(off);

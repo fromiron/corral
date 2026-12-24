@@ -12,7 +12,7 @@ import { RestCorralRepository, WorkspacesApi } from '../../packages/client/src/i
 import { ROOT } from '../../tools/release/candidate.ts';
 
 // Explicit opt-in only (CORRAL_HASHLINE_LIVE=1), watched by the person or agent who starts it.
-// desktop-contract.md ABS-03: an edit that names rows the worker never saw changes nothing and
+// desktop-contract.md, Hashline: an edit that names rows the worker never saw changes nothing and
 // shows those rows; the same tag then edits them. This settles whether a real model follows it.
 const profileId = process.env.CORRAL_HASHLINE_PROFILE ?? 'deepseek-hive';
 it.skipIf(process.env.CORRAL_HASHLINE_LIVE !== '1')(

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    }
+  },
+  "additionalProperties": false,
+  "$id": "urn:corral:workspace-status-request:1",
+  "title": "WorkspaceStatusRequest"
+}

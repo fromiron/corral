@@ -9,6 +9,7 @@ import {
   type WorkTool,
 } from '@corral/contracts';
 import { ADVISOR_COLLABORATION_TOOLS, ADVISOR_WORK_TOOLS } from './advisor/tools.ts';
+import { type AssistantVoice, assistantAgent } from './assistant.ts';
 
 export type SessionFiles =
   { mode: 'copy' } | { mode: 'direct' } | { mode: 'none'; reason: 'unlinked' | 'missing' };
@@ -18,6 +19,7 @@ export interface SessionAdvisorChoice {
 }
 
 export interface RunPreparation {
+  assistant?: AssistantVoice | null;
   workspace?: SessionFiles;
   commandTools?: boolean;
   criteria?: readonly string[];
@@ -52,6 +54,7 @@ export function requestMode(text: string): 'plan' | 'persistent' | null {
 }
 
 export function mainAgent(request: CreateRunRequest, context: RunPreparation = {}): AgentConfig {
+  if (context.assistant) return assistantAgent(request, context.assistant);
   const { choice, mode } = request;
   const external = choice.externalAgent;
   const workspace = context.workspace ?? { mode: 'none', reason: 'unlinked' };

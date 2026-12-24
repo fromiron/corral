@@ -160,6 +160,23 @@ describe('model picker search and groups', () => {
     expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-label', models[0]?.name);
   });
 
+  it('is placed as it opens again, so the first pointer over it does not move its rows', async () => {
+    const user = userEvent.setup();
+    render(<Picker models={many(40)} />);
+    const trigger = screen.getByRole('button', { name: /Model/ });
+    await user.click(trigger);
+    await screen.findByRole('listbox');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    await user.click(trigger);
+    const list = await screen.findByRole('listbox');
+    act(() => {
+      list.scrollTop = 27;
+    });
+    fireEvent.pointerMove(screen.getAllByRole('option')[1] as HTMLElement);
+    expect(list.scrollTop).toBe(27);
+  });
+
   it('scrolls farther to reveal the last two-line option when text size doubles', async () => {
     const models = many(40).map((model) => ({ ...model, description: 'A second line' }));
     const root = document.documentElement;

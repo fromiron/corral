@@ -29,15 +29,17 @@ import {
   closePanel,
   closeSettings,
   newConversation,
-  openFolderSettings,
+  openHarnessPart,
   openPane,
   openPanelTab,
+  openProjectSettings,
   openReviewFile,
   panelToggle,
   requestBox,
+  saveHarness,
   stopRun,
 } from '../workbench.ts';
-import { watchErrors } from './harness.ts';
+import { meetAssistant, watchErrors } from './harness.ts';
 
 // Only the remote model response is deterministic. The Pi worker process, every
 // Coordinator approval, the native command job and managed file broker are production.
@@ -122,6 +124,7 @@ const test = base.extend<{ capability: CapabilityFixture }>({
     });
     // The same error watch as the shared harness, including its one expected 404.
     const errors = watchErrors(page);
+    meetAssistant(workspace);
     const server = await startCorralServer({
       workspace,
       worktreeRoot: worktrees,
@@ -181,19 +184,21 @@ const tools = [
 
 async function prepareSession(page: Page, capability: CapabilityFixture, useTools = true) {
   await capability.open('/');
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   await folder.getByLabel('Path on this computer').fill(capability.source);
   await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
   await closeSettings(page);
 
-  await page.goto(`${capability.server.url}/settings/harness?projectId=default`);
+  await page.goto(`${capability.server.url}/library/harness?project=default`);
   await page.getByRole('button', { name: 'New Harness', exact: true }).click();
   await page.getByLabel('Harness name', { exact: true }).fill('Native integration work');
   await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
   await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
-  await page.getByLabel('Allowed tool names', { exact: true }).fill(tools.join(', '));
-  await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-  await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+  await openHarnessPart(page, 'Allowed tool names');
+  await page
+    .getByRole('textbox', { name: 'Allowed tool names', exact: true })
+    .fill(tools.join(', '));
+  await saveHarness(page, 1);
   const response = await page.request.get(`${capability.server.url}/api/v1/harness/profiles`);
   expect(response.ok()).toBe(true);
   const profile = ((await response.json()) as HarnessProfileRevision[]).find(
@@ -249,7 +254,7 @@ async function approval(page: Page, name: string) {
   await card.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(card.getByRole('link', { name: 'Tool rules for future runs' })).toHaveAttribute(
     'href',
-    /\/settings\/harness\?returnTo=/,
+    /\/library\/harness\?returnTo=/,
   );
   return card;
 }
@@ -490,7 +495,7 @@ for (const cancelScope of ['run', 'command'] as const) {
 }
 
 // the composer no longer starts a review-only reader beside a running writer, so
-// ABS-06's same-session reader is not reachable here; the other-session writer still is.
+// A same-session reader is not reachable here; the other-session writer still is.
 test('a session writer and another session’s writer keep separate controls', async ({
   page,
   capability,

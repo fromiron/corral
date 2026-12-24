@@ -56,6 +56,7 @@ vi.mock('./useCorralChat.ts', () => ({
 }));
 vi.mock('../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
+  remembered: (_key: string, initial: unknown) => initial,
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -1696,7 +1697,7 @@ it('marks a run a schedule started with one word that opens its schedule, beside
   expect(origin).toHaveLength(1);
   expect(origin[0]?.closest('button')).toBeNull();
   expect(`${origin[0]?.getAttribute('data-to')} ${origin[0]?.getAttribute('data-search')}`).toBe(
-    '/settings/schedules {"item":"schedule_two"}',
+    '/settings/project {"item":"schedule:schedule_two"}',
   );
   expect(view.container.textContent?.match(/Scheduled/g)).toHaveLength(1);
   expect(head?.textContent).not.toContain('occurrence_one');

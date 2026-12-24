@@ -2,42 +2,46 @@ import {
   type CompletionRef,
   type MeetingAnswerReference,
   type MeetingAnswerSource,
-  type MeetingHandoffReceipt,
   type MeetingView,
   SECRETARY_ID,
 } from '@corral/contracts';
 import type { MeetingResult, WorkSession } from '@corral/core';
 import {
   Button,
-  cn,
   Dialog,
   DialogClose,
   DialogContent,
   DialogTitle,
   fontWeights,
   formatClock,
-  Tooltip,
 } from '@corral/react/components';
-import { MessagesSquare, Presentation, Undo2, X } from '@corral/react/icons';
+import { X } from '@corral/react/icons';
 import { useSearch } from '@tanstack/react-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
-import { registeredCommands } from '../../commandRegistry.ts';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
-import { OUTLINE_COMMAND } from '../../workbench/ConversationOutline.tsx';
 import type { FileReference } from '../../workbench/FilePanel.tsx';
-import { MeetingHandoffLinks, refreshHandoffs } from '../../workbench/MeetingHandoff.tsx';
+import type { HandoffFocus } from '../../workbench/MeetingHandoff.tsx';
 import { MeetingParticipants } from '../../workbench/MeetingParticipants.tsx';
 import {
   activeMeetingRound,
+  answerLabel,
   canReadStage,
   collaborationRounds,
   stageTimes,
 } from '../../workbench/meetingActivity.ts';
-import { faceIn } from '../../workbench/meetingBots.ts';
+import { refreshHandoffs, useMeetingHandoffs } from '../../workbench/meetingHandoffs.ts';
+import { useMeetingPeople } from '../../workbench/meetingPeople.ts';
 import {
   answerOrder,
   limitLines,
@@ -49,38 +53,52 @@ import { sessionRunMode } from '../../workbench/modelChoice.ts';
 import { openNewMeeting } from '../../workbench/newMeetingRequest.ts';
 import { takeMeetingArrival } from '../../workbench/quoteHome.ts';
 import { markPassage } from '../../workbench/ReplySelection.tsx';
+import { watchRefresh } from '../../workbench/refresh.ts';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
-import { nameOf } from '../../workbench/session/composer/meeting.tsx';
 import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
 import { useFolderAccess } from '../../workbench/WorkFolderNotice.tsx';
 import { useRemembered } from '../Workbench.tsx';
 import { AnswerCard } from './AnswerCard.tsx';
 import { BlindDeck } from './BlindDeck.tsx';
-import {
-  boardLanes,
-  cardForLink,
-  decisionGate,
-  decisionTrail,
-  type LaneId,
-  meetingCandidates,
-} from './board/boardModel.ts';
-import { DecisionGate } from './board/DecisionGate.tsx';
-import { AnchorWidget, type DecisionJump, DecisionStrip } from './board/DecisionRail.tsx';
-import { type BoardFocus, MeetingBoard } from './board/MeetingBoard.tsx';
-import { RoundNotes } from './board/RoundNotes.tsx';
+import { type BoardEntry, cardForLink, meetingLanes, roundNotes } from './board/boardModel.ts';
+import { DecisionPanel, noting, type PanelFocus } from './board/DecisionPanel.tsx';
+import { DecisionStrip } from './board/DecisionStrip.tsx';
+import { HandoffSheet } from './board/HandoffSheet.tsx';
 import { useBoardCommand } from './board/useBoardCommand.ts';
 import { CollaborationSources, type Reading } from './CollaborationSources.tsx';
 import { MeetingActions } from './MeetingActions.tsx';
 import { MeetingMessage } from './MeetingMessage.tsx';
 import { meetingOutline, sealed } from './meetingOutline.ts';
+import { DecidedLines, HandedLine, NoteLine, SecretaryLine } from './TalkLines.tsx';
 import { WaitingStage } from './WaitingStage.tsx';
 import { canWiden, widenedMeeting } from './widenMeeting.ts';
 
 type Round = MeetingView['rounds'][number];
 type Answer = Round['answers'][number];
 
+type PanelChoice = 'beside' | 'wide' | 'closed';
+type Act = (work: () => Promise<MeetingResult>) => Promise<MeetingResult | null>;
+
 const nextFrame = (work: () => void) => requestAnimationFrame(work);
+const STAGE_WIDE = 992;
+
+const anchorOf = (round: Round, answer: Answer) => `${round.roundId}:${answer.participantId}`;
+
+function useStageWide() {
+  const [wide, setWide] = useState(() => window.innerWidth >= STAGE_WIDE);
+  const stage = useRef<HTMLDivElement>(null);
+  const measured = useCallback((node: HTMLDivElement | null) => {
+    stage.current = node;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const read = () => setWide(node.clientWidth >= STAGE_WIDE);
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [wide, stage, measured] as const;
+}
 
 export function MeetingPage({
   session,
@@ -89,90 +107,13 @@ export function MeetingPage({
   session: WorkSession;
   onDisplayedAnswers?: (refs: CompletionRef[]) => void;
 }) {
-  const services = useServices();
-  const { meetings } = services;
+  const { meetings } = useServices();
   const t = useTranslations('Meetings');
-  const common = useTranslations('Common');
-  const tb = useTranslations('MeetingBoard');
-  const th = useTranslations('MeetingsHandoff');
-  const to = useTranslations('Outline');
   const [view, setView] = useState<MeetingView | null>(null);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const refreshId = useRef(0);
   const sessionId = session.sessionId;
-  const [sent, setSent] = useState(0);
-  const [reading, setReading] = useState<Reading | null>(null);
-  const [boardStored, rememberBoard] = useRemembered<boolean>(
-    `corral:meeting-records:v1:${sessionId}`,
-    false,
-  );
-  const [beside, rememberBeside] = useRemembered<boolean>('corral:meeting-chat-beside:v1', false);
-  const [railFolded, rememberRail] = useRemembered<boolean>('corral:meeting-rail-folded:v1', false);
-  const [deferred, rememberDeferred] = useRemembered<string[]>(
-    `corral:meeting-deferred:v1:${sessionId}`,
-    [],
-  );
-  const search = useSearch({ strict: false }) as { card?: string; item?: string };
-  const link = search.card ?? search.item ?? null;
-  const [linkSeen, setLinkSeen] = useState<string | null>(null);
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [seenCards, rememberSeenCards] = useRemembered<number>(
-    `corral:meeting-board-seen:v1:${sessionId}`,
-    0,
-  );
-  const [freshFrom, setFreshFrom] = useState(seenCards);
-  const [boardFocus, setBoardFocus] = useState<BoardFocus | null>(null);
-  const [dock, setDock] = useState<{ sessionId: string; on: boolean } | null>(null);
-  if (link && link !== linkSeen) {
-    setLinkSeen(link);
-    setBoardFocus(null);
-    setLinkOpen(true);
-  }
-  const board = boardStored === true || linkOpen;
-  const [boardKept, setBoardKept] = useState(false);
-  if (board && !boardKept) setBoardKept(true);
-  const boardHeading = useRef<HTMLHeadingElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const focusCount = useRef(0);
-  const asking = useRef<{ key: string; commandId: string } | null>(null);
-  const [requestingMinutes, setRequestingMinutes] = useState(false);
-  const [handoffFocus, setHandoffFocus] = useState<{ key: string; commandId: string }>();
-  const [left, setLeft] = useState(false);
-  const [people, setPeople] = useState(false);
-  const [handoffs, setHandoffs] = useState<{
-    sessionId: string;
-    list: MeetingHandoffReceipt[];
-    failed: boolean;
-  } | null>(null);
-  const known = handoffs?.sessionId === sessionId ? handoffs : null;
-  const heardHandoffs = (list: MeetingHandoffReceipt[] | null) =>
-    setHandoffs((current) => {
-      const before = current?.sessionId === sessionId ? current : null;
-      const next = { sessionId, list: list ?? before?.list ?? [], failed: list === null };
-      return JSON.stringify(next) === JSON.stringify(current) ? current : next;
-    });
-  const readHandoffs = () => {
-    if (!services.meetingHandoffs) return;
-    if (boardKept) return refreshHandoffs();
-    services.meetingHandoffs.list(sessionId).then(
-      (result) => heardHandoffs(result.handoffs),
-      () => heardHandoffs(null),
-    );
-  };
-  const showView = (next: 'chat' | 'board') => {
-    setLeft(false);
-    if (next === 'board' && !board) setFreshFrom(seenCards);
-    if (next === 'chat') setLinkOpen(false);
-    rememberSeenCards(view?.board?.cards.length ?? seenCards);
-    rememberBoard(next === 'board');
-  };
-  const openBoard = (target: { card: string | null; lane: LaneId | null } | null = null) => {
-    focusCount.current += 1;
-    setBoardFocus(target ? { key: `open:${focusCount.current}`, ...target } : null);
-    showView('board');
-    if (!target) nextFrame(() => boardHeading.current?.focus());
-  };
   const refresh = useCallback(async () => {
     const requestId = ++refreshId.current;
     try {
@@ -203,70 +144,15 @@ export function MeetingPage({
     }
   }, [meetings, sessionId, t, onDisplayedAnswers]);
   useEffect(() => {
-    void refresh();
+    const watch = watchRefresh(refresh, null);
     return () => {
+      watch.dispose();
       refreshId.current += 1;
     };
   }, [refresh]);
   const busy = Boolean(
     view?.rounds.some((round) => round.active) || view?.queued || view?.liveNotes?.readingRoundId,
   );
-  const command = useBoardCommand(sessionId, view?.revision ?? 1, refresh);
-  const folder = useFolderAccess(sessionId, session.projectId, '');
-  const [openFile, setOpenFile] = useState<string | null>(null);
-  const [reference, setReference] = useState<FileReference | null>(null);
-  const inStage = <T extends HTMLElement>(selector: string) =>
-    stage.current?.querySelector<T>(selector) ?? null;
-  const bringChat = (rowId: string, selector: string, passage?: string) => {
-    if (board) showView('chat');
-    nextFrame(() => {
-      placeChatRow(sessionId, rowId, 96);
-      nextFrame(() => {
-        const target = inStage<HTMLElement>(selector);
-        reveal(target);
-        target?.focus({ preventScroll: true });
-        if (target && passage) markPassage(target, passage);
-      });
-    });
-  };
-  const readStage = (roundId: string, source?: MeetingAnswerSource) => {
-    const round = view?.rounds.find((r) => r.roundId === roundId);
-    if (!view || !round || !canReadStage(round)) return;
-    setReading({
-      roundId,
-      opener: document.activeElement,
-      pending: collaborationRounds(view, round).some((r) => r.active),
-      ...(source ? { source } : {}),
-    });
-  };
-  const showConclusion = (roundId: string) => {
-    setReading(null);
-    bringChat(`${roundId}:result`, `[data-team-result="${CSS.escape(roundId)}"]`);
-  };
-  const showAnswer = (ref: MeetingAnswerReference, passage?: string) => {
-    const round = view?.rounds.find((item) => item.roundId === ref.roundId);
-    if (round?.collaboration) {
-      if (round.kind === 'synthesis') showConclusion(round.roundId);
-      else readStage(round.roundId);
-      return;
-    }
-    bringChat(
-      `${ref.roundId}:${round?.blind ? 'blind' : ref.participantId}`,
-      `[data-meeting-answer="${CSS.escape(`${ref.roundId}:${ref.participantId}`)}"]`,
-      passage,
-    );
-  };
-  const arrive = () => {
-    const arrived = view?.sessionId === sessionId ? takeMeetingArrival(sessionId) : null;
-    if (arrived) showAnswer(arrived.source, arrived.text);
-  };
-  const jump = ({ roundId, pointId, cardId }: DecisionJump) => {
-    if (!roundId) return openBoard({ card: cardId, lane: null });
-    const id = CSS.escape(pointId);
-    bringChat(`${roundId}:notes`, `[data-decision-point="${id}"], [data-raised-note="${id}"]`);
-  };
-  const pinPassage = (source: MeetingAnswerReference, text: string) =>
-    command.send({ kind: 'pin_passage', source, text });
   useEffect(() => {
     if (!busy) return;
     let mounted = true;
@@ -280,7 +166,7 @@ export function MeetingPage({
       window.clearTimeout(timer);
     };
   }, [busy, refresh]);
-  const act = async (work: () => Promise<MeetingResult>) => {
+  const act: Act = async (work) => {
     try {
       const result = await work();
       if (!result.ok) setError(result.message);
@@ -293,17 +179,183 @@ export function MeetingPage({
       await refresh();
     }
   };
-  if (!view)
+  if (view?.sessionId === sessionId)
     return (
-      <div role={loadError ? 'alert' : 'status'} className="flex flex-col gap-2 p-4 text-body">
-        <p>{loadError || '…'}</p>
-        {loadError ? (
-          <Button variant="tertiary" onClick={() => void refresh()}>
-            {t('retry')}
-          </Button>
-        ) : null}
-      </div>
+      <MeetingRoom
+        key={sessionId}
+        session={session}
+        view={view}
+        error={error || loadError}
+        refresh={refresh}
+        act={act}
+      />
     );
+  return (
+    <div role={loadError ? 'alert' : 'status'} className="flex flex-col gap-2 p-4 text-body">
+      <p>{loadError || '…'}</p>
+      {loadError ? (
+        <Button variant="tertiary" onClick={() => void refresh()}>
+          {t('retry')}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function MeetingRoom({
+  session,
+  view,
+  error,
+  refresh,
+  act,
+}: {
+  session: WorkSession;
+  view: MeetingView;
+  error: string;
+  refresh(): Promise<void>;
+  act: Act;
+}) {
+  const services = useServices();
+  const { meetings } = services;
+  const t = useTranslations('Meetings');
+  const common = useTranslations('Common');
+  const tb = useTranslations('MeetingBoard');
+  const th = useTranslations('MeetingsHandoff');
+  const { nameOf, faceOf } = useMeetingPeople(view.config);
+  const { sessionId } = session;
+  const lanes = meetingLanes(view);
+  const notes = roundNotes(view, lanes);
+  const handoffs = useMeetingHandoffs(sessionId, refresh);
+  const [sent, setSent] = useState(0);
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [people, setPeople] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const canHandOff = handoffs.available;
+  const asking = useRef<{ key: string; commandId: string } | null>(null);
+  const [requestingMinutes, setRequestingMinutes] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const [stageWide, stage, measured] = useStageWide();
+  const [choice, remember] = useRemembered<PanelChoice>('corral:meeting-decisions:v1', 'beside');
+  const [called, setCalled] = useState(false);
+  const shown = called || (stageWide && choice !== 'closed');
+  const wide = shown && stageWide && choice === 'wide';
+  const layout = !stageWide ? 'over' : wide ? 'wide' : 'beside';
+  const covered = shown && !stageWide;
+  const faceSize = wide ? 24 : 32;
+
+  const focusCount = useRef(0);
+  const [panelFocus, setPanelFocus] = useState<PanelFocus | null>(null);
+  const [handoffFocus, setHandoffFocus] = useState<HandoffFocus | null>(null);
+  const search = useSearch({ strict: false }) as { card?: string; item?: string };
+  const link = search.card ?? search.item ?? null;
+  const [linkSeen, setLinkSeen] = useState<string | null>(null);
+  if (link && link !== linkSeen) {
+    setLinkSeen(link);
+    setPanelFocus(null);
+    setHandoffFocus(null);
+    setCalled(true);
+  }
+  const linkCard = cardForLink(view, link);
+  const linkFocus: PanelFocus | null = linkCard
+    ? { key: `link:${link}`, card: linkCard, emphasis: true }
+    : null;
+  const linkDecision = linkCard
+    ? null
+    : view.decisions?.findLast((decision) =>
+        decision.itemMetadata?.some((meta) => meta.itemId === link),
+      );
+  const linkReceipt = handoffs.receipts.find(
+    (receipt) => receipt.decisionVersionId === linkDecision?.versionId,
+  );
+  const linkHandoff: HandoffFocus | null =
+    link && linkReceipt
+      ? { key: `link:${link}`, commandId: linkReceipt.commandId, item: link }
+      : null;
+
+  const bringPanel = () => {
+    if (!stageWide) setCalled(true);
+    else if (choice === 'closed') remember('beside');
+  };
+  const openPanel = (card: string | null = null) => {
+    setPanelFocus({ key: `open:${++focusCount.current}`, card });
+    bringPanel();
+    if (!card) nextFrame(() => heading.current?.focus());
+  };
+  const closePanel = () => {
+    setCalled(false);
+    if (stageWide) remember('closed');
+    nextFrame(() =>
+      (
+        document.querySelector<HTMLElement>('[data-decision-strip]') ??
+        inStage('[data-testid="chat-timeline"]')
+      )?.focus({ preventScroll: true }),
+    );
+  };
+
+  const [unfolded, setUnfolded] = useState<Readonly<Record<string, boolean>>>({});
+  const unfold = (anchor: string, open: boolean) =>
+    setUnfolded((before) => ({ ...before, [anchor]: open }));
+  const watched = view.rounds.flatMap((round) =>
+    round.answers
+      .filter((answer) => answer.status === 'running')
+      .map((answer) => anchorOf(round, answer))
+      .filter((anchor) => !(anchor in unfolded)),
+  );
+  if (watched.length)
+    setUnfolded({ ...unfolded, ...Object.fromEntries(watched.map((anchor) => [anchor, true])) });
+  const roleOf = (id: string) =>
+    view.config.participants.find((person) => person.participantId === id)?.role;
+  const command = useBoardCommand(sessionId, view.revision, refresh);
+  const folder = useFolderAccess(sessionId, session.projectId, '');
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const [reference, setReference] = useState<FileReference | null>(null);
+  const inStage = <T extends HTMLElement>(selector: string) =>
+    stage.current?.querySelector<T>(selector) ?? null;
+  const bringChat = (rowId: string, selector: string, passage?: string) => {
+    if (covered) setCalled(false);
+    nextFrame(() => {
+      placeChatRow(sessionId, rowId, 96);
+      nextFrame(() => {
+        const target = inStage<HTMLElement>(selector);
+        reveal(target);
+        target?.focus({ preventScroll: true });
+        if (target && passage) markPassage(target, passage);
+      });
+    });
+  };
+  const readStage = (roundId: string, source?: MeetingAnswerSource) => {
+    const round = view.rounds.find((r) => r.roundId === roundId);
+    if (!round || !canReadStage(round)) return;
+    setReading({
+      roundId,
+      opener: document.activeElement,
+      pending: collaborationRounds(view, round).some((r) => r.active),
+      ...(source ? { source } : {}),
+    });
+  };
+  const showConclusion = (roundId: string) => {
+    setReading(null);
+    bringChat(`${roundId}:result`, `[data-team-result="${CSS.escape(roundId)}"]`);
+  };
+  const showAnswer = (ref: MeetingAnswerReference, passage?: string) => {
+    const round = view.rounds.find((item) => item.roundId === ref.roundId);
+    if (round?.collaboration) {
+      if (round.kind === 'synthesis') showConclusion(round.roundId);
+      else readStage(round.roundId);
+      return;
+    }
+    unfold(`${ref.roundId}:${ref.participantId}`, true);
+    bringChat(
+      `${ref.roundId}:${round?.blind ? 'blind' : ref.participantId}`,
+      `[data-meeting-answer="${CSS.escape(`${ref.roundId}:${ref.participantId}`)}"]`,
+      passage,
+    );
+  };
+  const arrive = () => {
+    const arrived = takeMeetingArrival(sessionId);
+    if (arrived) showAnswer(arrived.source, arrived.text);
+  };
   const mode = sessionRunMode(services.mode, services.live);
   const active = activeMeetingRound(view);
   const activeIndex = active?.collaboration ? view.rounds.indexOf(active) : -1;
@@ -322,33 +374,6 @@ export function MeetingPage({
       </span>
     );
   };
-  const trail = decisionTrail(view);
-  const lanes = boardLanes(view).lanes;
-  const anchored = trail.anchors.length > 0;
-  if (dock?.sessionId !== sessionId) setDock({ sessionId, on: anchored });
-  else if (dock.on && !anchored) setDock({ sessionId, on: false });
-  const railOpen = anchored && dock?.sessionId === sessionId && dock.on && !railFolded;
-  const dockRail = () => {
-    rememberRail(false);
-    setDock({ sessionId, on: true });
-  };
-  const unseen = seenCards > 0 && (view.board?.cards.length ?? 0) > seenCards;
-  const linkFocus: BoardFocus | null = link
-    ? { key: `link:${link}`, card: cardForLink(view, link), lane: null, emphasis: true }
-    : null;
-  const reviewMinutes = () => {
-    if (decisionGate(view).kind === 'waiting') return openBoard({ card: null, lane: 'record' });
-    openBoard();
-    nextFrame(() => {
-      const gate = inStage<HTMLElement>('[data-decision-gate]');
-      reveal(gate);
-      gate?.focus({ preventScroll: true });
-    });
-  };
-  const onSent = () => {
-    setSent((count) => count + 1);
-    if (anchored) setDock({ sessionId, on: true });
-  };
   const minutesDisabled = Boolean(active) || requestingMinutes || !view.rounds.length;
   const askSecretary = async () => {
     if (minutesDisabled) return;
@@ -356,7 +381,7 @@ export function MeetingPage({
     if (asking.current?.key !== key) asking.current = { key, commandId: newCommandId() };
     const { commandId } = asking.current;
     setRequestingMinutes(true);
-    onSent();
+    setSent((count) => count + 1);
     try {
       const result = await act(() =>
         meetings.send(sessionId, { kind: 'request_minutes', commandId, mode }),
@@ -366,13 +391,6 @@ export function MeetingPage({
       setRequestingMinutes(false);
     }
   };
-  const minutesSummary = [
-    [tb('pulse.candidate'), meetingCandidates(view).length],
-    [tb('lanes.decide'), lanes.decide.length],
-    [tb('lanes.verify'), lanes.verify.length],
-  ]
-    .flatMap(([name, count]) => (count ? [`${name} ${count}`] : []))
-    .join(' · ');
   const widen = (round: Round, answer: Answer) => (passage: string | null) => {
     const seed = widenedMeeting({ view, round, answer, passage, title: session.title });
     if (seed) openNewMeeting(session.projectId, seed);
@@ -382,7 +400,7 @@ export function MeetingPage({
     <AnswerCard
       answer={answer}
       sourceLink={(source) => ({
-        name: nameOf(view.config, source.participantId, t('secretary')),
+        name: nameOf(source.participantId),
         stage: tb(
           view.rounds.find((item) => item.roundId === source.roundId)?.kind === 'review'
             ? 'reviewLabel'
@@ -392,30 +410,77 @@ export function MeetingPage({
       })}
       reading={round.kind === 'synthesis' ? readButton(round) : null}
       stopped={round.stoppedAt !== null}
-      face={faceIn(view.config, answer.participantId)}
-      name={
-        round.kind === 'synthesis'
-          ? tb('jointAnswer')
-          : nameOf(view.config, answer.participantId, t('secretary'))
-      }
-      anchor={`${round.roundId}:${answer.participantId}`}
+      face={faceOf(answer.participantId)}
+      faceSize={embedded ? 24 : faceSize}
+      name={round.kind === 'synthesis' ? tb('jointAnswer') : nameOf(answer.participantId)}
+      role={round.kind === 'synthesis' ? undefined : roleOf(answer.participantId)}
+      anchor={anchorOf(round, answer)}
       embedded={embedded}
+      fold={
+        embedded || round.kind === 'synthesis'
+          ? undefined
+          : {
+              open: unfolded[anchorOf(round, answer)] ?? false,
+              onOpen: (open) => {
+                unfold(anchorOf(round, answer), open);
+                if (!open)
+                  nextFrame(() =>
+                    reveal(
+                      inStage(`[data-meeting-answer="${CSS.escape(anchorOf(round, answer))}"]`),
+                    ),
+                  );
+              },
+            }
+      }
       onOpenFile={folder.access === 'direct' || folder.access === 'copy' ? setOpenFile : undefined}
       onPin={
         answer.participantId !== SECRETARY_ID && command.available
           ? (text) =>
-              pinPassage({ roundId: round.roundId, participantId: answer.participantId }, text)
+              command.send({
+                kind: 'pin_passage',
+                source: { roundId: round.roundId, participantId: answer.participantId },
+                text,
+              })
           : undefined
       }
       onWiden={canWiden(view, answer) ? widen(round, answer) : undefined}
-      minutes={
-        answer.participantId === SECRETARY_ID &&
-        view.minutes?.some((minutes) => minutes.roundId === round.roundId && minutes.document)
-          ? { summary: minutesSummary, onOpen: reviewMinutes }
-          : undefined
-      }
     />
   );
+  const minutesLine = (round: Round, answer: Answer): ReactNode => {
+    if (answer.participantId !== SECRETARY_ID) return null;
+    const asked = round.selection?.reason === 'request_minutes';
+    const written = view.minutes?.find((item) => item.roundId === round.roundId)?.document;
+    const said = { name: nameOf(SECRETARY_ID), face: faceOf(SECRETARY_ID) };
+    if (answer.status === 'running' && asked)
+      return (
+        <SecretaryLine {...said} busy={answerLabel(answer.runId ?? round.roundId)}>
+          {tb('liveNotes.reading')}
+        </SecretaryLine>
+      );
+    if (answer.status !== 'answered' || !written) return null;
+    const goal = written.candidates.at(-1)?.content.goal;
+    return (
+      <SecretaryLine
+        {...said}
+        onOpen={goal && canHandOff ? () => setSheet(true) : () => openPanel()}
+      >
+        {goal ? tb('talk.drafted', { goal }) : tb('talk.minutes')}
+      </SecretaryLine>
+    );
+  };
+  const roundEnds = view.rounds.map((round, index) =>
+    Math.max(
+      roundOrder(round, index),
+      ...round.answers.flatMap((answer, n) =>
+        startedAnswer(answer) ? [answerOrder(round, index, answer, n)] : [],
+      ),
+    ),
+  );
+  const decidedIn = new Map<string, BoardEntry[]>();
+  for (const entry of lanes.settled.toReversed()) {
+    const roundId = entry.kind === 'point' ? entry.ruledIn : entry.ruling?.roundId;
+    if (roundId) decidedIn.set(roundId, [...(decidedIn.get(roundId) ?? []), entry]);
+  }
   const waitedFor = active?.collaboration ? active : null;
   const items = [
     ...(waitedFor
@@ -424,11 +489,7 @@ export function MeetingPage({
             id: `${waitedFor.basedOnRoundId ?? waitedFor.roundId}:waiting`,
             order: roundOrder(waitedFor, activeIndex) + 0.5,
             content: (
-              <WaitingStage
-                stage={waitedFor}
-                nameOf={(id) => nameOf(view.config, id, t('secretary'))}
-                faceOf={(id) => faceIn(view.config, id)}
-              />
+              <WaitingStage stage={waitedFor} nameOf={nameOf} faceOf={faceOf} faceSize={faceSize} />
             ),
           },
         ]
@@ -450,7 +511,7 @@ export function MeetingPage({
               .map((answer) =>
                 tb('missingStage', {
                   stage: tb(part.kind === 'review' ? 'reviewLabel' : 'analysisLabel'),
-                  name: nameOf(view.config, answer.participantId, t('secretary')),
+                  name: nameOf(answer.participantId),
                 }),
               ),
           );
@@ -489,12 +550,6 @@ export function MeetingPage({
         ];
       }
       const hidden = sealed(round);
-      const notes = hidden ? undefined : trail.rounds.get(round.roundId);
-      const noted =
-        notes &&
-        (notes.points.length > 0 ||
-          notes.raised.length > 0 ||
-          Object.values(notes.counts).some((count) => count > 0));
       return [
         ...(round.message === null && round.selection?.reason !== 'request_minutes'
           ? []
@@ -528,8 +583,8 @@ export function MeetingPage({
                       <BlindDeck
                         answers={hidden ? round.answers : started.map((item) => item.answer)}
                         sealed={hidden}
-                        nameOf={(id) => nameOf(view.config, id, t('secretary'))}
-                        faceOf={(id) => faceIn(view.config, id)}
+                        nameOf={nameOf}
+                        faceOf={faceOf}
                       >
                         {(answer) => answerCard(round, answer, true)}
                       </BlindDeck>
@@ -540,36 +595,53 @@ export function MeetingPage({
             : started.map(({ answer, order }) => ({
                 id: `${round.roundId}:${answer.participantId}`,
                 order,
-                content: answerCard(round, answer, false),
+                content: minutesLine(round, answer) ?? answerCard(round, answer, false),
               }))),
-        ...(notes && noted
+      ];
+    }),
+    ...view.rounds.flatMap((round, index) => {
+      if (sealed(round)) return [];
+      const end = roundEnds[index] ?? 0;
+      const note = notes.get(round.roundId);
+      const decided = decidedIn.get(round.roundId);
+      return [
+        ...(note
           ? [
               {
                 id: `${round.roundId}:notes`,
-                order:
-                  Math.max(roundOrder(round, index), ...started.map((item) => item.order)) + 0.25,
+                order: end + 0.25,
                 content: (
-                  <RoundNotes
-                    view={view}
-                    notes={notes}
-                    command={command}
-                    deferred={deferred}
-                    onDefer={(pointId, later) =>
-                      rememberDeferred(
-                        later
-                          ? [...deferred.filter((id) => id !== pointId), pointId]
-                          : deferred.filter((id) => id !== pointId),
-                      )
-                    }
-                    onOpenBoard={(card) => openBoard(card ? { card, lane: null } : null)}
-                    onPinned={dockRail}
+                  <NoteLine
+                    note={note}
+                    name={nameOf(SECRETARY_ID)}
+                    face={faceOf(SECRETARY_ID)}
+                    onOpen={() => openPanel(note.target)}
                   />
                 ),
               },
             ]
           : []),
+        ...(decided
+          ? [
+              {
+                id: `${round.roundId}:decided`,
+                order: end + 0.3,
+                content: <DecidedLines entries={decided} />,
+              },
+            ]
+          : []),
       ];
     }),
+    ...handoffs.receipts
+      .filter((receipt) => receipt.sourceSessionId === sessionId)
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((receipt) => ({
+        id: `handoff:${receipt.commandId}`,
+        order:
+          (roundEnds[view.rounds.findLastIndex((round) => round.createdAt <= receipt.createdAt)] ??
+            0) + 0.35,
+        content: <HandedLine receipt={receipt} />,
+      })),
     ...limitLines(view).map(({ id, order, budget, chain, collaboration }) => ({
       id,
       order,
@@ -590,10 +662,11 @@ export function MeetingPage({
               { count: budget.limit },
             )}
           </span>
-          <Button variant="ghost" onClick={() => openBoard()}>
-            <Presentation />
-            {t('budgetBoard')}
-          </Button>
+          {shown ? null : (
+            <Button variant="ghost" onClick={() => openPanel()}>
+              {tb('title')}
+            </Button>
+          )}
           {collaboration ? readButton(collaboration) : null}
         </div>
       ) : (
@@ -624,35 +697,35 @@ export function MeetingPage({
   ].sort((a, b) => a.order - b.order);
   const outline = meetingOutline({
     view,
-    trail,
+    lanes,
     rows: items.map((item) => item.id),
-    handoffs: known?.list ?? [],
-    words: { none: tb('decide.none'), state: (state) => th(`state.${state}`) },
+    handoffs: handoffs.receipts,
+    words: { none: tb('none'), state: (state) => th(`state.${state}`) },
   });
-  const goToBoard = (id: string) => {
-    const item = outline.find((item) => item.id === id);
+  const goToPanel = (id: string) => {
+    const item = outline.find((entry) => entry.id === id);
     if (!item) return;
     if (item.handoff) {
-      focusCount.current += 1;
-      setHandoffFocus({ key: `open:${focusCount.current}`, commandId: item.handoff });
-      setBoardFocus(null);
-      showView('board');
-    } else openBoard({ card: item.card ?? null, lane: null });
-    setLeft(true);
-  };
-  const comeBack = () => {
-    showView('chat');
-    nextFrame(() =>
-      inStage<HTMLElement>('[data-testid="chat-timeline"]')?.focus({ preventScroll: true }),
-    );
+      setHandoffFocus({ key: `open:${++focusCount.current}`, commandId: item.handoff });
+      bringPanel();
+    } else openPanel(item.card);
   };
   return (
     <>
       <MeetingActions
         session={session}
         activeRoundId={active?.roundId ?? null}
-        board={board}
-        onView={showView}
+        decisions={
+          shown ? null : (
+            <DecisionStrip
+              lanes={lanes}
+              handed={handoffs.receipts.length}
+              noting={noting(view)}
+              onOpen={() => openPanel()}
+            />
+          )
+        }
+        onDecisions={shown ? undefined : () => openPanel()}
         onParticipants={() => setPeople(true)}
       />
       <MeetingParticipants
@@ -661,86 +734,39 @@ export function MeetingPage({
         open={people}
         onOpenChange={setPeople}
       />
+      {canHandOff ? (
+        <HandoffSheet
+          session={session}
+          view={view}
+          lanes={lanes}
+          mode={mode}
+          open={sheet}
+          onOpen={(open, done) => {
+            setSheet(open);
+            if (done) setSent((count) => count + 1);
+          }}
+          onChange={refresh}
+          minutesDisabled={minutesDisabled}
+          onMinutes={() => void askSecretary()}
+        />
+      ) : null}
       <div
-        ref={stage}
-        data-meeting-stage={board ? 'board' : 'chat'}
-        data-rail={railOpen && !board ? 'open' : undefined}
+        ref={measured}
+        data-meeting-stage={shown ? layout : 'chat'}
         className="relative flex h-full min-h-0 min-w-0 flex-1"
+        style={{ '--answer-face': `${faceSize}px` } as CSSProperties}
       >
-        {boardKept ? (
-          <div
-            data-meeting-whiteboard
-            hidden={!board}
-            className={cn('min-h-0 min-w-0 flex-1 flex-col', board ? 'flex' : 'hidden')}
-          >
-            <MeetingBoard
-              view={view}
-              mode={mode}
-              focus={boardFocus ?? linkFocus}
-              seen={freshFrom}
-              onChanged={refresh}
-              onShowAnswer={showAnswer}
-              headingRef={boardHeading}
-              actions={
-                <>
-                  {left ? (
-                    <Button variant="tertiary" leadingIcon={Undo2} onClick={comeBack}>
-                      {to('back')}
-                    </Button>
-                  ) : null}
-                  <Tooltip content={t('chatBeside')}>
-                    <Button
-                      variant={beside ? 'secondary' : 'ghost'}
-                      size="icon"
-                      data-chat-beside
-                      aria-label={t('chatBeside')}
-                      aria-pressed={beside}
-                      className="hidden lg:inline-flex"
-                      onClick={() => rememberBeside(!beside)}
-                    >
-                      <MessagesSquare />
-                    </Button>
-                  </Tooltip>
-                </>
-              }
-              final={(trailLink) => (
-                <>
-                  <DecisionGate
-                    session={session}
-                    view={view}
-                    onChange={refresh}
-                    link={trailLink}
-                    focusItem={
-                      linkFocus && !linkFocus.card && !boardFocus ? search.item : undefined
-                    }
-                    onAskSecretary={view.rounds.length ? () => void askSecretary() : undefined}
-                    askDisabled={minutesDisabled}
-                  />
-                  <MeetingHandoffLinks
-                    sessionId={sessionId}
-                    meeting={view}
-                    focus={handoffFocus}
-                    onRead={heardHandoffs}
-                    onRediscuss={refresh}
-                  />
-                </>
-              )}
-            />
-          </div>
-        ) : null}
         <div
           ref={(node) => {
             if (node) arrive();
           }}
-          data-meeting-chat={!board ? 'stage' : beside ? 'beside' : 'kept'}
-          className={cn(
-            'flex min-h-0 min-w-0 flex-col transition-none',
-            !board && 'flex-1',
-            board && 'invisible absolute inset-0 -z-10',
-            board &&
-              beside &&
-              'lg:visible lg:static lg:z-auto lg:w-104 lg:shrink-0 lg:border-l lg:border-border',
-          )}
+          data-meeting-chat
+          inert={covered}
+          className={
+            wide
+              ? 'flex min-h-0 w-93 min-w-0 shrink-0 flex-col border-l border-border/60'
+              : 'flex min-h-0 min-w-0 flex-1 flex-col'
+          }
         >
           <ChatView
             centerEmpty
@@ -748,39 +774,25 @@ export function MeetingPage({
             sent={sent}
             header={<ArchivedSessionNotice session={session} />}
             items={items}
-            outline={board ? undefined : outline}
+            outline={outline}
             outlineExtra={{
-              rail: !railOpen,
-              onOpen: readHandoffs,
-              onElsewhere: goToBoard,
-              onRetryHandoffs: known?.failed ? readHandoffs : undefined,
+              onElsewhere: goToPanel,
+              onRetryHandoffs: handoffs.failed ? refreshHandoffs : undefined,
             }}
-            tray={
-              board ? null : (
-                <DecisionStrip
-                  trail={trail}
-                  fresh={unseen}
-                  onJump={jump}
-                  onOpenBoard={() => openBoard()}
-                  onExpand={anchored && !railOpen ? dockRail : undefined}
-                />
-              )
-            }
             composer={
               <Composer
-                key={sessionId}
                 meeting={{
                   projectId: session.projectId,
                   reference,
                   onReferenceUsed: () => setReference(null),
                   view,
                   mode,
-                  error: error || loadError || command.error,
+                  error: error || (shown ? '' : command.error),
                   onReadStage: readStage,
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))
                     : undefined,
-                  onSent,
+                  onSent: () => setSent((count) => count + 1),
                   requestMinutes: askSecretary,
                   minutesDisabled,
                   send: (request) => act(() => meetings.send(sessionId, request)),
@@ -801,20 +813,25 @@ export function MeetingPage({
             ) : null}
           </ChatView>
         </div>
-        {railOpen && !board ? (
-          <AnchorWidget
-            trail={trail}
-            fresh={unseen}
-            onJump={jump}
-            onOpenBoard={() => openBoard()}
-            onOutline={() =>
-              void registeredCommands()
-                .find((command) => command.id === OUTLINE_COMMAND)
-                ?.run()
-            }
-            onCollapse={() => rememberRail(true)}
-          />
-        ) : null}
+        <DecisionPanel
+          view={view}
+          lanes={lanes}
+          layout={layout}
+          shown={shown}
+          stageWide={stageWide}
+          mode={mode}
+          command={command}
+          focus={panelFocus ?? linkFocus}
+          handoffs={handoffs}
+          handoffFocus={handoffFocus ?? linkHandoff}
+          headingRef={heading}
+          minutesDisabled={minutesDisabled}
+          onMinutes={() => void askSecretary()}
+          onLayout={remember}
+          onClose={closePanel}
+          onShowAnswer={showAnswer}
+          onHandOff={canHandOff ? () => setSheet(true) : undefined}
+        />
       </div>
       {reading ? (
         <CollaborationSources

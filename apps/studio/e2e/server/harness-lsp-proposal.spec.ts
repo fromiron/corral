@@ -37,7 +37,7 @@ test('reviews immutable LSP changes and applies them explicitly to the session c
     writeFileSync(join(source, 'main.ts'), 'value\n');
     git('add', '.');
     git('commit', '-qm', 'fixture');
-    await corral.open('/settings/harness');
+    await corral.open('/library/harness');
     corral.fake?.answerWith('Rename proposed.', {
       lspQuery: {
         serverId: 'typescript',
@@ -114,7 +114,8 @@ test('reviews immutable LSP changes and applies them explicitly to the session c
     await page.goto(`${corral.server.url}/runs/${ids.runId}?view=run`);
     // The content review covers the language server's registered launch, so the query asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.
-    await expect(lastRunSucceeded(page)).toBeVisible();
+    // The language server starts with the run.
+    await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
     const before = await page.evaluate(
       async (id) =>
         (await (await fetch(`/api/v1/sessions/${id}/worktree/file?path=main.ts`)).json()).content

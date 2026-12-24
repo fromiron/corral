@@ -114,27 +114,27 @@ export async function projectTab(page: Page, name: string) {
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-/**
- * Opens the settings dialog over the current screen, optionally at a section (by its name in the
- * dialog's sidebar), and returns the dialog.
- */
+/** The settings screen: its own list of pages in the sidebar's place, and the chosen page. */
+export const settingsScreen = (page: Page) => page.locator('[data-settings-screen]');
+
+/** Opens Settings from the sidebar and, with a name, the page of that name in its list. */
 export async function openSettings(page: Page, section?: string) {
   await page
     .getByTestId('app-sidebar')
     .getByRole('button', { name: 'Settings', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await expect(dialog).toBeVisible();
+  const screen = settingsScreen(page);
+  await expect(screen).toBeVisible();
   if (section) {
-    await dialog
+    await screen
       .getByTestId('settings-sidebar')
       .getByRole('link', { name: section, exact: true })
       .click();
     await expect(
-      dialog.getByRole('heading', { level: 2, name: section, exact: true }),
+      screen.getByRole('heading', { level: 1, name: section, exact: true }),
     ).toBeVisible();
   }
-  return dialog;
+  return screen;
 }
 
 /** Opens the command palette from the sidebar's search field; returns the palette and its field. */
@@ -171,29 +171,27 @@ export async function openTextSearch(page: Page, query = '', m: SearchLabels = e
   return dialog;
 }
 
-/** Folder linking and the project's tools live in the settings dialog. */
-export const openFolderSettings = (page: Page) => openSettings(page, 'Folders & tools');
+/** A project's own settings page: its source folder, checks, tools, schedules and worktrees. */
+export const openProjectSettings = (page: Page, project = 'My project') =>
+  openSettings(page, project);
 
-/**
- * In Settings › Models: shows one of its tabs (Connections, Profiles, Local AI, Images, Usage)
- * and returns its panel.
- */
-export async function modelSettingsTab(page: Page, name: string) {
-  const tab = page
-    .getByRole('tablist', { name: 'Model settings', exact: true })
-    .getByRole('tab', { name, exact: true });
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
-  return page.getByRole('tabpanel', { name, exact: true });
+/** In Settings › Models: one of its groups; Connections says how many there are after its name. */
+export async function modelSettingsGroup(
+  page: Page,
+  name: 'Connections' | 'Profiles' | 'Image generation' | 'Local AI',
+) {
+  const group = settingsScreen(page).getByRole('region', { name: new RegExp(`^${name}( \\d+)?$`) });
+  await expect(group).toBeVisible();
+  return group;
 }
 
 /**
- * In Settings › Models: opens Add provider from the Connections tab and returns its dialog.
+ * In Settings › Models: opens Add provider from Connections and returns its dialog.
  * With `provider` (a name in its directory, such as `OpenAI` or `OpenAI-compatible address`),
  * picks it and returns the dialog on that provider's face, which is titled by its name.
  */
 export async function addConnection(page: Page, provider?: string) {
-  const panel = await modelSettingsTab(page, 'Connections');
+  const panel = await modelSettingsGroup(page, 'Connections');
   await panel.getByRole('button', { name: 'Add provider', exact: true }).click();
   const directory = page.getByRole('dialog', { name: 'Add provider', exact: true });
   await expect(
@@ -212,15 +210,10 @@ export async function addConnection(page: Page, provider?: string) {
 }
 
 /**
- * In Settings › Models: shows the Profiles tab and returns its list of named profiles, which is
- * edited in place (each row a name and a model; Save and Cancel show once something changed).
+ * In Settings › Models: the list of named profiles, edited in place (each row a name and a model;
+ * Save and Cancel show once something changed).
  */
-export async function editModels(page: Page) {
-  const panel = await modelSettingsTab(page, 'Profiles');
-  const editor = panel.getByRole('region', { name: 'Profiles', exact: true });
-  await expect(editor).toBeVisible();
-  return editor;
-}
+export const editModels = (page: Page) => modelSettingsGroup(page, 'Profiles');
 
 /**
  * Chooses a model in a form's model field (a meeting participant,
@@ -244,11 +237,25 @@ export async function chooseModel(page: Page, field: string, option: string | Re
   await expect(list).toBeHidden();
 }
 
-/** Closes the settings dialog and waits for it to leave. */
+/**
+ * In Library › Harnesses, with a harness open: opens one of its parts (`MCP servers`, `Registered
+ * checks`, `Allowed tool names`), each a row that says what it holds until it is opened.
+ */
+export async function openHarnessPart(page: Page, name: string) {
+  const part = page.getByRole('button', { name: new RegExp(`^${name}\\b`), expanded: false });
+  await part.click();
+}
+
+/** In Library › Harnesses: saves the open harness and waits for its revision. */
+export async function saveHarness(page: Page, revision: number) {
+  await page.getByRole('main').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('harness-status')).toHaveText(`Saved revision ${revision}`);
+}
+
+/** Leaves settings and waits for the work behind them. */
 export async function closeSettings(page: Page) {
-  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await settingsScreen(page).getByRole('button', { name: 'Close settings', exact: true }).click();
+  await expect(settingsScreen(page)).toHaveCount(0);
 }
 
 export async function openQueue(page: Page) {

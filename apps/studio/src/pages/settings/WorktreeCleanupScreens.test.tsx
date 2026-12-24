@@ -159,8 +159,8 @@ const modal = () => document.querySelector<HTMLElement>('[role="alertdialog"],[r
 
 it('saves independent cleanup cards in General, starting off and enabling seven days without touching other rules', async () => {
   const view = await mount(<SettingsPage section="general" />);
-  const scope = view.querySelector('[aria-label="Automatic worktree cleanup"]') ?? view;
-  expect(scope.querySelector('[role="group"]')).not.toBeNull();
+  const scope = view.querySelector('[role="group"][aria-label="Automatic worktree cleanup"]');
+  if (!scope) throw new Error('No cleanup cards');
   const deleted = card('When a conversation is deleted', scope);
   expect(deleted?.getAttribute('aria-checked')).toBe('false');
   await click(deleted);

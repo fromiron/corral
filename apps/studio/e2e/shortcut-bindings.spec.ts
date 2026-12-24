@@ -3,10 +3,10 @@ import { globalSearchButton } from './workbench.ts';
 
 test('shortcuts edit, persist, dispatch, reset and keep Search reachable', async ({ page }) => {
   // Settings open as the dialog over work (#88); app shortcuts act once it is closed.
-  const settings = page.locator('[data-settings-dialog]');
-  const palette = page.locator('[role="dialog"]:not([data-settings-dialog])');
+  const settings = page.locator('[data-settings-screen]');
+  const palette = page.locator('[role="dialog"]');
   const openShortcuts = async () => {
-    await page.goto('/settings?section=shortcuts');
+    await page.goto('/settings/shortcuts');
     await expect(settings).toBeVisible();
   };
   const closeSettings = async () => {
@@ -47,7 +47,7 @@ test('shortcuts edit, persist, dispatch, reset and keep Search reachable', async
 test('capture rejects conflicts and editing keys, Escape leaves binding unchanged', async ({
   page,
 }) => {
-  await page.goto('/settings?section=shortcuts');
+  await page.goto('/settings/shortcuts');
   const edit = page.getByRole('button', {
     name: /, change shortcut for Command palette$/,
   });
@@ -59,6 +59,6 @@ test('capture rejects conflicts and editing keys, Escape leaves binding unchange
   await edit.press('Escape');
   await expect(edit).toHaveText('Ctrl+K');
   // Escape ends the capture only: settings stay open and no palette opens.
-  await expect(page.locator('[data-settings-dialog]')).toBeVisible();
-  await expect(page.locator('[role="dialog"]:not([data-settings-dialog])')).toHaveCount(0);
+  await expect(page.locator('[data-settings-screen]')).toBeVisible();
+  await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 });

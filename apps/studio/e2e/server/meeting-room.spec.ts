@@ -4,6 +4,15 @@ import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Gate, simulatedReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
+import {
+  chooseRecipients,
+  decisionPanel,
+  decisionStrip,
+  lane,
+  meetingStage,
+  recipients,
+  takeNotes,
+} from '../meetings.ts';
 import { chooseModel, newConversation, requestBox } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
@@ -108,25 +117,23 @@ async function finishReplies(page: Page, id: string, index: number) {
   await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
 }
 
-const viewSwitch = (page: Page, name: 'Conversation' | 'Whiteboard') =>
-  page.locator('[data-meeting-views]').getByRole('button', { name, exact: true });
-const whiteboard = (page: Page) => page.locator('[data-meeting-whiteboard]');
-
-async function adoptDecision(page: Page, id: string) {
+/** A question both participants answered, and the minutes the secretary wrote about it. */
+async function writeMinutes(page: Page, id: string) {
   await send(page, 'Should we split the service?');
   await finishReplies(page, id, 0);
-  await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
+  await takeNotes(page);
   await finishReplies(page, id, 1);
   await expect
     .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
     .toBe(1);
-  await viewSwitch(page, 'Whiteboard').click();
-  await expect(page.getByRole('button', { name: 'Hand off to work', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Review and adopt', exact: true }).click();
-  await page.locator('textarea[name="goal"]').fill('Measure before releasing');
-  await page.locator('textarea[name="actions"]').fill('Measure latency');
-  await page.getByRole('button', { name: 'Adopt decision', exact: true }).click();
-  await expect.poll(async () => (await meeting(page, id)).decisions?.length).toBe(1);
+}
+
+/** The sheet that hands the decisions over, opened from the panel. */
+async function openHandoff(page: Page) {
+  await decisionPanel(page).getByRole('button', { name: 'Hand off to work', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Hand off to work', exact: true });
+  await expect(sheet).toBeVisible();
+  return sheet;
 }
 
 test('role and secretary selection survive reopening without more calls', async ({
@@ -157,22 +164,22 @@ test('role and secretary selection survive reopening without more calls', async 
   await expect(conversation.getByRole('article')).toHaveCount(3);
   await expect(conversation.getByRole('article').last()).toHaveAttribute('aria-label', 'Builder');
   await page.screenshot({ path: test.info().outputPath('meeting-room-narrow.png') });
-  // The recipients are a row of chips above the card; the keyboard alone presses the secretary's.
-  await expect(page.getByRole('group', { name: 'Recipients: Auto', exact: true })).toBeVisible();
+  // The participants sit behind the input; the keyboard alone chooses the secretary there.
+  await expect(recipients(page, 'Auto')).toBeVisible();
   const secretary = page
-    .getByRole('group', { name: /^Recipients: / })
-    .getByRole('button', { name: 'Secretary', exact: true });
+    .getByRole('toolbar', { name: 'Choose recipients', exact: true })
+    .getByRole('button', { name: /^Secretary/ });
   await secretary.focus();
   await page.keyboard.press('Space');
   await expect(secretary).toHaveAttribute('aria-pressed', 'true');
-  await expect(
-    page.getByRole('group', { name: 'Recipients: Secretary', exact: true }),
-  ).toBeVisible();
-  // A chip pressed by the keyboard keeps the focus.
+  await expect(recipients(page, 'Secretary')).toBeVisible();
+  // One pressed by the keyboard keeps the focus.
   await expect(secretary).toBeFocused();
   await send(page, 'Record the remaining disagreement');
   await finishReplies(page, id, 2);
-  await expect(conversation.getByRole('article').last()).toHaveAttribute('aria-label', 'Secretary');
+  await expect(
+    conversation.getByText('Draft to hand off: Validate the existing service'),
+  ).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('meeting-room-minutes.png') });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const runs = corral.server.coordinator.listRuns().map((run) => run.runId);
@@ -240,11 +247,10 @@ test.describe('general chat', () => {
       { name: 'Participant 2', prompt: '', modelProfile: 'model-b' },
     ]);
     const conversation = page.getByTestId('chat-timeline');
-    // The whiteboard stays closed until asked for.
-    const records = whiteboard(page);
-    await expect(records).toHaveCount(0);
-    // The composer's blind toggle is the one control named for a round.
-    await expect(page.getByRole('button', { name: /rebuttal|(?<!blind )round/i })).toHaveCount(0);
+    // Nothing is noted until someone asks for it.
+    const panel = decisionPanel(page);
+    await expect(panel).toContainText('Nothing noted yet');
+    await expect(page.getByRole('button', { name: /rebuttal|round/i })).toHaveCount(0);
     await send(page, 'What should I eat for dinner?');
     await finishReplies(page, id, 0);
     await expect(
@@ -277,23 +283,21 @@ test.describe('general chat', () => {
     await expect(
       conversation.getByRole('article', { name: 'Participant 2', exact: true }).first(),
     ).toContainText('I would have potato soup.');
-    await expect(records).toHaveCount(0);
-    await expect(conversation.getByRole('article', { name: 'Secretary', exact: true })).toHaveCount(
-      0,
-    );
+    await expect(panel).toContainText('Nothing noted yet');
+    await expect(conversation.getByText('Wrote the minutes')).toHaveCount(0);
     expect(corral.server.coordinator.listRuns()).toHaveLength(5);
 
-    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
+    await takeNotes(page);
     await finishReplies(page, id, 3);
+    // Where the secretary says it wrote the minutes, they open for reading.
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(panel).toBeHidden();
+    await conversation.getByRole('button', { name: /Wrote the minutes/ }).click();
+    await expect(panel).toBeVisible();
+    await panel.getByText(/^Full minutes/).click();
     await expect(
-      conversation.getByRole('article', { name: 'Secretary', exact: true }),
+      panel.getByText('Initially suggested kimchi stew.', { exact: true }),
     ).toBeVisible();
-    // Where the secretary posts the minutes, they open for review in the whiteboard.
-    await conversation
-      .getByRole('article', { name: 'Secretary', exact: true })
-      .getByRole('button', { name: 'Review in the whiteboard', exact: true })
-      .click();
-    await expect(records).toBeVisible();
     expect((await meeting(page, id)).minutes?.[0]?.document?.candidates).toEqual([]);
     expect(corral.server.coordinator.listRuns()).toHaveLength(6);
     expect(corral.errors).toEqual([]);
@@ -327,7 +331,7 @@ test.describe('a long cross-review', () => {
     const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
     const draft = '@Architect Check delivery dates separately';
     const activity = page.getByTestId('activity-bar');
-    await page.getByRole('button', { name: 'Team answer', exact: true }).click();
+    await chooseRecipients(page, 'Answer together');
     await send(page, 'Evaluate the plan');
     await expect(activity).toContainText('1 of 2 answered');
     await expect
@@ -367,11 +371,12 @@ test.describe('a long cross-review', () => {
     await expect(shortcut).toBeFocused();
     await activity.getByRole('button', { name: 'Activity details' }).click();
     await expect(shortcut).toHaveCount(0);
-    await expect(activity.getByText('Cross-review', { exact: true })).toBeVisible();
-    await expect(activity).toContainText('Simulation B');
+    const details = page.getByRole('region', { name: 'Activity details', exact: true });
+    await expect(details.getByText('Cross-review', { exact: true })).toBeVisible();
+    await expect(details).toContainText('Simulation B');
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(1);
-    await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
+    await page.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
     await expect(dialog).toContainText('preliminary responses');
     await expect(dialog.getByRole('tab', { name: 'Cross-review' })).toHaveCount(0);
     await expect(dialog.getByRole('tab', { name: 'Compare stages' })).toHaveCount(0);
@@ -414,7 +419,7 @@ test.describe('project and sidebar collaboration status', () => {
     const sidebar = page.getByTestId('app-sidebar').locator(`[data-session-row="${id}"]`);
     const project = page.locator(`[data-session-row="${id}"] [data-session-kind="meeting"]`);
     try {
-      await page.getByRole('button', { name: 'Team answer', exact: true }).click();
+      await chooseRecipients(page, 'Answer together');
       await page.getByRole('button', { name: 'Verify evidence', exact: true }).click();
       await send(page, 'Check the plan');
       await expect
@@ -468,7 +473,7 @@ test.describe('reading a long analysis during synthesis', () => {
   test('the conclusion does not move the reader or its focus', async ({ page, corral }) => {
     await corral.open('/');
     const id = await createMeeting(page, corral);
-    await page.getByRole('button', { name: 'Team answer', exact: true }).click();
+    await chooseRecipients(page, 'Answer together');
     await send(page, 'Assess the venue');
     await expect
       .poll(async () => (await meeting(page, id)).rounds[2]?.answers[0]?.status)
@@ -476,7 +481,7 @@ test.describe('reading a long analysis during synthesis', () => {
     const activity = page.getByTestId('activity-bar');
     await expect(activity.getByRole('button', { name: 'Read cross-review' })).toBeVisible();
     await activity.getByRole('button', { name: 'Activity details' }).click();
-    await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
+    await page.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Analysis and reviews' });
     const panel = dialog.getByRole('tabpanel', { name: 'Independent analysis' });
     const comparison = dialog.getByRole('tabpanel', { name: 'Compare stages' });
@@ -607,7 +612,6 @@ test.describe('active meeting', () => {
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     expect(await stop.evaluate((el) => el.getBoundingClientRect().x)).toBe(stopX);
     const activity = page.getByTestId('activity-bar');
-    await activity.getByRole('button', { name: 'Activity details', exact: true }).click();
     await expect(activity.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
     await expect(page.getByTestId('composer-stop')).toHaveCount(1);
     await stop.click();
@@ -656,53 +660,67 @@ test.describe('agent mentions', () => {
   });
 });
 
-test('minutes retain dissent and only a human adopts or withdraws a decision', async ({
+test('minutes retain dissent, and only the person rules on them and hands a decision over', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
   const id = await createMeeting(page, corral);
-  await adoptDecision(page, id);
-  const state = await meeting(page, id);
-  expect(state.minutes?.[0]?.document?.remainingDissent[0]?.text).toBe(
+  await writeMinutes(page, id);
+  const before = await meeting(page, id);
+  expect(before.minutes?.[0]?.document?.remainingDissent[0]?.text).toBe(
     'Measure latency before release.',
   );
-  expect(state.decisions?.[0]?.content).toMatchObject({
+  expect(before.decisions ?? []).toEqual([]);
+  expect(before.board?.cardDispositions ?? []).toEqual([]);
+  // The dissent stays open and the unmeasured fact is one to check, whatever the draft says.
+  await expect(lane(page, 'decide')).toContainText('Measure latency before release.');
+  await expect(lane(page, 'verify')).toContainText('Production latency has not been measured.');
+  await expect(lane(page, 'settled')).toContainText('Preserve the API.');
+
+  const sheet = await openHandoff(page);
+  const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
+  await expect(goal).toHaveValue('Validate the existing service');
+  await expect(sheet.locator('[data-handoff-lines="undecided"]')).toContainText(
+    'Measure latency before release.',
+  );
+  await goal.fill('Measure before releasing');
+  await sheet.getByText('Options', { exact: true }).click();
+  await sheet.getByRole('button', { name: 'Hand off as draft', exact: true }).click();
+  await expect(sheet).toBeHidden();
+  const { decisions } = await meeting(page, id);
+  expect(decisions).toHaveLength(1);
+  expect(decisions?.[0]?.content).toMatchObject({
     goal: 'Measure before releasing',
-    actions: ['Measure latency'],
-    remainingDissent: ['Builder requires latency measurements before release.'],
+    acceptanceCriteria: ['Existing clients still work'],
+    actions: ['Measure latency', 'Publish the result'],
+    remainingDissent: [
+      'Measure latency before release.',
+      'Production latency has not been measured.',
+    ],
   });
-  // The adopted decision keeps the dissent in its content, and the board still holds the
-  // secretary's dissent card open under what is left to decide.
-  await expect(
-    page
-      .locator('[data-decision-gate="decision"] [data-gate-content]')
-      .getByText('Builder requires latency measurements before release.', { exact: true }),
-  ).toHaveCount(1);
-  await expect(
-    page
-      .locator('[data-board-lane="decide"]')
-      .getByText('Measure latency before release.', { exact: true }),
-  ).toBeVisible();
+  await expect(lane(page, 'work')).toContainText('Draft saved');
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
+
+  // On a narrow screen the panel covers the conversation and closes back to it, without a drawer.
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  // The whiteboard is a view of the page at every width, never a drawer over it.
-  await expect(whiteboard(page)).toBeVisible();
+  await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'chat');
+  await decisionStrip(page).click();
+  await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'over');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  // Revising and withdrawing sit in the menu beside the gate's one main action.
-  await page.locator('[data-decision-gate] [data-gate-menu]').click();
-  await page.getByRole('menuitem', { name: 'Withdraw decision', exact: true }).click();
-  await page
-    .getByRole('textbox', { name: 'Reason for withdrawal', exact: true })
-    .fill('Need another measurement first');
-  await page.getByRole('button', { name: 'Record withdrawal', exact: true }).click();
-  await expect
-    .poll(async () => (await meeting(page, id)).decisionWithdrawals?.[0]?.reason)
-    .toBe('Need another measurement first');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const settled = lane(page, 'settled');
+  await settled.getByRole('listitem').filter({ hasText: 'Preserve the API.' }).hover();
+  await settled.getByRole('button', { name: 'Leave out “Preserve the API.”', exact: true }).click();
+  await expect(settled).toContainText('Left out');
+  await expect.poll(async () => (await meeting(page, id)).board?.cardDispositions.length).toBe(1);
+  await settled.getByRole('button', { name: 'Undo “Preserve the API.”', exact: true }).click();
+  await expect(settled).not.toContainText('Left out');
+  await expect.poll(async () => (await meeting(page, id)).board?.cardDispositions).toEqual([]);
   await page.reload();
-  await expect(whiteboard(page)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Hand off to work', exact: true })).toHaveCount(0);
+  await decisionStrip(page).click();
+  await expect(lane(page, 'work')).toContainText('Draft saved');
+  await expect(lane(page, 'decide')).toContainText('Measure latency before release.');
   expect((await meeting(page, id)).decisions).toHaveLength(1);
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
   expect(corral.errors).toEqual([]);
@@ -718,9 +736,8 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const targetId = new URL(page.url()).pathname.split('/').at(-1) ?? '';
   await requestBox(page).fill('Keep my unsent request');
-  const targetTitle = (await session(page, targetId)).title;
   const id = await createMeeting(page, corral);
-  await adoptDecision(page, id);
+  await writeMinutes(page, id);
   const handoffs = async (): Promise<MeetingHandoffReceipt[]> => {
     const response = await page.request.get(
       new URL(`/api/v1/sessions/${id}/meeting-handoffs`, page.url()).href,
@@ -728,16 +745,21 @@ test('handoffs preserve existing input and start work only when requested', asyn
     expect(response.ok()).toBeTruthy();
     return (await response.json()).handoffs;
   };
-  await page.getByRole('button', { name: 'Hand off to work', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Target conversation', exact: true }).click();
-  // The target is the only untitled conversation here, so its option is its bare title; the
-  // value pins it to the target session, apart from "Create new conversation" above it.
+  const sheet = await openHandoff(page);
+  const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
+  const start = sheet.getByRole('button', { name: 'Start', exact: true });
+  await goal.fill('Measure before releasing');
+  await sheet.getByText('Options', { exact: true }).click();
+  await sheet.getByRole('combobox', { name: 'Target conversation', exact: true }).click();
+  // Untitled conversations read alike, so the value pins the target.
   await page
-    .getByRole('option', { name: targetTitle, exact: true })
+    .getByRole('option')
     .and(page.locator(`[data-value="${targetId}"]`))
     .click();
-  await page.getByRole('button', { name: 'Hand off and start', exact: true }).click();
+  await start.click();
+  // The target holds unsent words: the handoff waits there as a draft, and nothing runs.
   await expect.poll(async () => (await handoffs())[0]?.state).toBe('drafted');
+  await expect(sheet).toBeHidden();
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
   await page.goto(`${corral.server.url}/sessions/${targetId}`);
   await expect(requestBox(page)).toHaveValue('Keep my unsent request');
@@ -748,23 +770,21 @@ test('handoffs preserve existing input and start work only when requested', asyn
   ).toHaveAttribute('href', `/sessions/${id}`);
 
   await page.goto(`${corral.server.url}/sessions/${id}`);
-  // The whiteboard was left open here, so it comes back open.
-  await expect(viewSwitch(page, 'Whiteboard')).toHaveAttribute('aria-pressed', 'true');
-  await expect(whiteboard(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Hand off to work', exact: true }).click();
-  await page
-    .getByRole('textbox', { name: 'New conversation name', exact: true })
-    .fill('Saved handoff');
-  await page.getByRole('button', { name: 'Hand off as draft', exact: true }).click();
+  await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'beside');
+  await openHandoff(page);
+  await expect(goal).toHaveValue('Measure before releasing');
+  await sheet.getByText('Options', { exact: true }).click();
+  await sheet.getByRole('button', { name: 'Hand off as draft', exact: true }).click();
   await expect.poll(async () => (await handoffs()).length).toBe(2);
   expect((await handoffs())[0]).toMatchObject({ state: 'drafted', runId: null });
   expect((await handoffs())[0]?.targetSessionId).not.toBe(targetId);
+  // The same words are the same decision: nothing is written twice.
+  expect((await meeting(page, id)).decisions).toHaveLength(1);
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
 
-  await page
-    .getByRole('textbox', { name: 'New conversation name', exact: true })
-    .fill('Started handoff');
-  await page.getByRole('button', { name: 'Hand off and start', exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await openHandoff(page);
+  await start.click();
   await expect
     .poll(
       async () => (await handoffs()).find((receipt) => receipt.state === 'started')?.result?.status,
@@ -777,30 +797,32 @@ test('handoffs preserve existing input and start work only when requested', asyn
     expect.objectContaining({ runId: started.runId, state: 'started' }),
   );
   await expect(
-    page.locator('[data-outcome="state"]').filter({ hasText: 'Request completed' }),
+    lane(page, 'work').locator('[data-outcome="state"]').filter({ hasText: 'Request completed' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Discuss this result', exact: true }).click();
+  const row = lane(page, 'work').locator(`[data-handoff="${started.commandId}"]`);
+  // Whose words went into the work is asked first; the result is also open to everyone.
+  await expect(row.getByRole('button', { name: 'Ask Architect again', exact: true })).toBeVisible();
+  await row.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);
   const discussion = (await meeting(page, id)).rounds[2]?.message;
   expect(discussion).toContain(`Run: ${started.runId}`);
   expect(discussion).toContain(`Artifact: ${started.result?.artifactVersionId}`);
   expect(discussion).toContain('Keep one service and preserve the API.');
   const item = started.criteriaItemMap?.[0];
-  if (!item) throw new Error('Missing adopted criterion');
+  if (!item) throw new Error('Missing handed-over criterion');
   const count = corral.server.coordinator.listRuns().length;
   await page.goto(`${corral.server.url}/sessions/${started.targetSessionId}`);
   const run = page.getByTestId('run-card-' + started.runId);
   await run.getByTestId('run-result-line').click();
-  const row = run.getByTestId('run-result-criteria');
-  await expect(row).toContainText('Existing clients still work');
-  const origin = row.getByRole('link', { name: /Open the meeting card for criterion 1/ });
+  const criteria = run.getByTestId('run-result-criteria');
+  await expect(criteria).toContainText('Existing clients still work');
+  const origin = criteria.getByRole('link', { name: /Open the meeting card for criterion 1/ });
   await expect(origin).toHaveAttribute('href', `/sessions/${id}?item=${item.itemId}`);
   await origin.press('Enter');
-  await expect(whiteboard(page)).toBeVisible();
-  await expect(whiteboard(page)).toContainText('Existing clients still work');
-  await expect(
-    whiteboard(page).getByText('Existing clients still work', { exact: true }).first(),
-  ).toBeFocused();
+  // No card of the board holds this line, so its handoff opens at it.
+  await expect(lane(page, 'work').locator('li[aria-current="true"]')).toBeFocused();
+  await expect(lane(page, 'work').locator('li:focus')).toHaveText('Existing clients still work');
   await page.goBack();
   const brief = page.getByTestId('decision-brief');
   await expect(brief).toContainText('Measure before releasing');
@@ -825,19 +847,14 @@ test('unsent meeting drafts survive navigation, reload and closing their tab', a
   const meetingUrl = page.url();
   const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
   await box.fill('Meeting draft with exact punctuation!');
-  await page
-    .getByRole('group', { name: 'Recipients: Auto', exact: true })
-    .getByRole('button', { name: 'Participant 2', exact: true })
-    .click();
+  await chooseRecipients(page, 'Participant 2');
   await page.goto(workUrl);
   await expect(requestBox(page)).toHaveValue('Keep the work draft too');
   await page.goto(meetingUrl);
   await expect(box).toHaveValue('Meeting draft with exact punctuation!');
   await page.reload();
   await expect(box).toHaveValue('Meeting draft with exact punctuation!');
-  await expect(
-    page.getByRole('group', { name: 'Recipients: Participant 2', exact: true }),
-  ).toBeVisible();
+  await expect(recipients(page, 'Participant 2')).toBeVisible();
   const second = await page.context().newPage();
   await second.goto(meetingUrl);
   await second
@@ -849,20 +866,17 @@ test('unsent meeting drafts survive navigation, reload and closing their tab', a
   // The draft is cleared where each part is: the text in the box, the recipients by Auto.
   await expect(page.getByRole('button', { name: 'Clear draft', exact: true })).toHaveCount(0);
   await box.fill('');
-  await page
-    .getByRole('group', { name: 'Recipients: Participant 2', exact: true })
-    .getByRole('button', { name: 'Auto', exact: true })
-    .click();
+  await chooseRecipients(page, 'Auto');
   await page.reload();
   await expect(box).toHaveValue('');
-  await expect(page.getByRole('group', { name: 'Recipients: Auto', exact: true })).toBeVisible();
+  await expect(recipients(page, 'Auto')).toBeVisible();
   expect((await meeting(page, id)).rounds).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });
 
 test.describe('default simulation', () => {
   test.use({ agentReply: { reply: simulatedReply } });
-  test('supports minutes, adoption and handoff without exposing diagnostic input dumps', async ({
+  test('supports minutes and handoff without exposing diagnostic input dumps', async ({
     page,
     corral,
   }) => {
@@ -872,35 +886,30 @@ test.describe('default simulation', () => {
     await finishReplies(page, id, 0);
     await expect(page.getByTestId('chat-timeline')).toContainText('Simulated response');
     await expect(page.getByTestId('chat-timeline')).not.toContainText('brief@run_input');
-    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
+    await takeNotes(page);
     await finishReplies(page, id, 1);
     await expect
       .poll(async () => (await meeting(page, id)).minutes?.[0]?.document?.candidates.length)
       .toBe(1);
-    const desktop = page.viewportSize() ?? { width: 1280, height: 800 };
+    // The secretary's line opens its draft, whole, on the narrowest screen.
     await page.setViewportSize({ width: 320, height: 800 });
     await page
-      .getByRole('button', { name: 'Review in the whiteboard', exact: true })
-      .first()
+      .getByTestId('chat-timeline')
+      .getByRole('button', { name: /Draft to hand off: Try the meeting handoff in simulation/ })
       .click();
-    await page.getByRole('button', { name: 'Review and adopt', exact: true }).click();
-    await page.getByRole('button', { name: 'Adopt decision', exact: true }).press('Enter');
-    await expect.poll(async () => (await meeting(page, id)).decisions?.length).toBe(1);
-    const heading = whiteboard(page).getByRole('heading', {
-      name: 'Try the meeting handoff in simulation',
-      exact: true,
-    });
-    await expect(heading).toBeFocused();
-    await expect(heading).toBeInViewport({ ratio: 1 });
-    await expect(whiteboard(page).getByText('Decision v1', { exact: true })).toBeInViewport({
+    const sheet = page.getByRole('dialog', { name: 'Hand off to work', exact: true });
+    const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
+    await expect(goal).toHaveValue('Try the meeting handoff in simulation');
+    await expect(goal).toBeFocused();
+    await expect(goal).toBeInViewport({ ratio: 1 });
+    await expect(sheet.getByRole('button', { name: 'Start', exact: true })).toBeInViewport({
       ratio: 1,
     });
-    await page.setViewportSize(desktop);
-    await page.getByRole('button', { name: 'Hand off to work', exact: true }).click();
-    await page
-      .getByRole('textbox', { name: 'New conversation name', exact: true })
-      .fill('Simulation handoff');
-    await page.getByRole('button', { name: 'Hand off as draft', exact: true }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+    await sheet.getByText('Options', { exact: true }).click();
+    await sheet.getByRole('button', { name: 'Hand off as draft', exact: true }).press('Enter');
     await expect
       .poll(async () => {
         const response = await page.request.get(
@@ -909,6 +918,7 @@ test.describe('default simulation', () => {
         return (await response.json()).handoffs[0]?.state;
       })
       .toBe('drafted');
+    expect((await meeting(page, id)).decisions).toHaveLength(1);
     await page.screenshot({ path: test.info().outputPath('simulation-meeting-handoff.png') });
     expect(corral.errors).toEqual([]);
   });
@@ -916,22 +926,17 @@ test.describe('default simulation', () => {
 
 test.describe('secretary failure', () => {
   test.use({ agentReply: { reply: () => 'Invalid structured minutes' } });
-  test('shows one visible failure and retries while the whiteboard stays closed', async ({
-    page,
-    corral,
-  }) => {
+  test('shows one visible failure and retries from the conversation', async ({ page, corral }) => {
     await corral.open('/');
     const id = await createMeeting(page, corral, false);
     await send(page, 'Discuss an example');
     await finishReplies(page, id, 0);
-    await page.getByRole('button', { name: 'Ask secretary to summarize', exact: true }).click();
+    await takeNotes(page);
     await finishReplies(page, id, 1);
     const recovery = page
       .getByRole('alert')
-      .filter({ hasText: 'The secretary could not prepare the minutes.' });
+      .filter({ hasText: 'The minutes could not be written.' });
     await expect(recovery).toBeVisible();
-    // The failure shows in the conversation; the whiteboard stays closed.
-    await expect(whiteboard(page)).toHaveCount(0);
     await page.getByRole('button', { name: 'Request minutes again', exact: true }).click();
     await finishReplies(page, id, 2);
     await expect(recovery).toHaveCount(1);

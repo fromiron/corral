@@ -21,6 +21,7 @@ import { type FormEvent, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
+import { useAssistant } from './assistant.ts';
 import { BotPickList } from './MeetingBotEditor.tsx';
 import { facesOf, parseAliases, type TeamCard, useMeetingBots } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
@@ -51,21 +52,6 @@ const COLUMNS =
   'grid-cols-[1.75rem_minmax(0,1fr)_1.75rem] @sm:grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)_1.75rem]';
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus();
-
-/** opens a group chat; nothing runs until the person sends a message. */
-export function StartMeeting({ projectId }: { projectId: string }) {
-  const t = useTranslations('Meetings');
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <Button variant="tertiary" size="compact" onClick={() => setOpen(true)}>
-        <Users size={14} aria-hidden />
-        {t('new')}
-      </Button>
-      {open ? <NewMeetingDialog projectId={projectId} onClose={() => setOpen(false)} /> : null}
-    </div>
-  );
-}
 
 /** Hosts the dialog `openNewMeeting` asks for, once for the whole frame. */
 export function NewMeetingHost() {
@@ -106,10 +92,13 @@ export function NewMeetingDialog({
   const formId = useId();
   const [saving, setSaving] = useState(false);
   const models = useMeetingModels(saving);
+  const { profile } = useAssistant();
   const library = useMeetingBots();
   const [picking, setPicking] = useState<string[] | null>(null);
   const [picked, setPicked] = useState(seed?.addPeople ?? false);
   const [title, setTitle] = useState(seed?.title || t('defaultTitle'));
+  const offer = seed?.offer;
+  const [question, setQuestion] = useState(offer?.question ?? '');
   const [draftParticipants, setParticipants] = useState<RosterDraft[]>(() =>
     seed?.participants ? draftsFrom(seed.participants) : TEMPLATE.map((id) => blankDraft(id)),
   );
@@ -119,7 +108,7 @@ export function NewMeetingDialog({
       : wanted && models.isAvailable(wanted)
         ? wanted
         : models.pick(index);
-  const usedNames = callingsOf(draftParticipants);
+  const usedNames = callingsOf(draftParticipants, profile?.name);
   const participants = draftParticipants.map((item, index) => {
     const choice = settled(item.choice, item.wanted, index);
     if (item.name !== null) return { ...item, name: item.name, choice };
@@ -128,25 +117,31 @@ export function NewMeetingDialog({
     usedNames.add(name.toLowerCase());
     return { ...item, name, choice };
   });
-  const withFaces = participants.some((item) => item.bot);
+  const withFaces = participants.some((item) => item.bot || item.face);
   const [secretaryChoice, setSecretary] = useState<ModelChoice>(NO_MODEL);
   const [secretaryWanted, setSecretaryWanted] = useState(seed?.secretary);
-  const secretary = settled(secretaryChoice, secretaryWanted, 0);
+  const secretary = settled(secretaryChoice, secretaryWanted ?? profile?.model, 0);
   const [error, setError] = useState('');
   const { isAvailable, field } = models;
   const unavailable = participants.filter((item) => !isAvailable(item.choice));
   const problems = new Map(
-    participants.map((item) => [item.key, callingProblem(item, participants)] as const),
+    participants.map(
+      (item) => [item.key, callingProblem(item, participants, profile?.name)] as const,
+    ),
   );
   const misnamed = [...problems.values()].some((problem) => problem.name || problem.aliases);
-  const ready = unavailable.length === 0 && isAvailable(secretary) && !misnamed;
+  const ready =
+    unavailable.length === 0 &&
+    isAvailable(secretary) &&
+    !misnamed &&
+    (!offer || Boolean(question.trim()));
   const change = (key: string, patch: Partial<RosterDraft>) =>
     setParticipants((current) =>
       current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
     );
   const write = (key: string, patch: Partial<RosterDraft>) => change(key, { ...patch, kept: true });
   const callTeam = (team: TeamCard) => {
-    setParticipants(seatBots([], library.membersOf(team)));
+    setParticipants(seatBots([], library.membersOf(team), undefined, profile?.name));
     if (team.secretary) {
       setSecretary(NO_MODEL);
       setSecretaryWanted(team.secretary);
@@ -166,6 +161,7 @@ export function NewMeetingDialog({
         const role = item.role.trim();
         return {
           participantId: `p${index + 1}`,
+          ...(item.face ? { face: item.face } : {}),
           ...item.bot,
           name: item.name.trim(),
           ...(aliases.length ? { aliases } : {}),
@@ -174,11 +170,19 @@ export function NewMeetingDialog({
           ...item.choice,
         };
       }),
-      secretary,
+      secretary: { ...secretary, ...(profile ? { name: profile.name } : {}) },
     };
     setSaving(true);
     setError('');
     try {
+      if (offer) {
+        await offer.start({
+          title: title.trim() || t('defaultTitle'),
+          question: question.trim(),
+          meeting,
+        });
+        return onClose();
+      }
       const result = await repository.createSession({
         projectId,
         title: title.trim() || t('defaultTitle'),
@@ -240,7 +244,9 @@ export function NewMeetingDialog({
               </Button>
               <Button
                 onClick={() => {
-                  setParticipants((current) => seatBots(current, chosen, library.bots));
+                  setParticipants((current) =>
+                    seatBots(current, chosen, library.bots, profile?.name),
+                  );
                   closePicker();
                 }}
               >
@@ -282,6 +288,18 @@ export function NewMeetingDialog({
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </label>
+              {offer ? (
+                <label className="flex flex-col gap-1">
+                  <span className={FIELD_LABEL}>{t('firstQuestion')}</span>
+                  <Textarea
+                    value={question}
+                    maxLength={20_000}
+                    rows={3}
+                    required
+                    onChange={(event) => setQuestion(event.target.value)}
+                  />
+                </label>
+              ) : null}
               <div className="flex min-w-0 flex-col gap-1">
                 <span id={`${formId}-teams`} className={FIELD_LABEL}>
                   {tb('teams')}
@@ -350,7 +368,12 @@ export function NewMeetingDialog({
                         </Tooltip>
                         <div className="flex min-w-0 items-center gap-2">
                           {withFaces ? (
-                            <AgentAvatar name={item.name} face={item.bot?.face} size={28} round />
+                            <AgentAvatar
+                              name={item.name}
+                              face={item.bot?.face ?? item.face}
+                              size={28}
+                              round
+                            />
                           ) : null}
                           <Input
                             aria-label={t('participantName', { number })}
@@ -568,7 +591,7 @@ export function NewMeetingDialog({
                 {t('cancel')}
               </Button>
               <Button type="submit" disabled={saving || !ready}>
-                {saving ? t('creating') : t('create')}
+                {saving ? t('creating') : offer ? t('startOffered') : t('create')}
               </Button>
             </DialogFooter>
           </div>

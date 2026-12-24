@@ -1,13 +1,14 @@
 import type { HarnessApi } from '@corral/client';
 import { type ProjectToolConfigRevision, RegisteredDeployment } from '@corral/contracts';
 import { Button, Input, Textarea } from '@corral/react/components';
+import { Plus } from '@corral/react/icons';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
   SettingsFormDialog,
-  SettingsListHead,
   SettingsRow,
   SettingsRowActions,
   SettingsRowRemove,
@@ -99,19 +100,28 @@ export function DeploymentSettings({
   }
   const deployments = config?.deployments ?? [];
   return (
-    <section className="flex flex-col gap-3" aria-label={t('settingsTitle')}>
-      <SettingsListHead
-        title={t('settingsTitle')}
-        addLabel={t('add')}
-        addRef={add}
-        onAdd={() => {
-          setError('');
-          setNotice('');
-          setEditing(null);
-          setDraft(empty);
-          setDialogOpen(true);
-        }}
-      />
+    <SettingsGroup
+      title={t('settingsTitle')}
+      count={deployments.length || undefined}
+      bare
+      aside={
+        <Button
+          ref={add}
+          variant="tertiary"
+          size="compact"
+          onClick={() => {
+            setError('');
+            setNotice('');
+            setEditing(null);
+            setDraft(empty);
+            setDialogOpen(true);
+          }}
+        >
+          <Plus size={16} />
+          {t('add')}
+        </Button>
+      }
+    >
       {deployments.length ? (
         <ul
           aria-label={t('settingsTitle')}
@@ -147,7 +157,9 @@ export function DeploymentSettings({
             />
           ))}
         </ul>
-      ) : null}
+      ) : (
+        <SettingsEmpty>{t('noDeployments')}</SettingsEmpty>
+      )}
       {error && !dialogOpen ? (
         <p role="alert" className="text-body text-danger">
           {error}
@@ -218,7 +230,7 @@ export function DeploymentSettings({
           </label>
         </SettingsFormDialog>
       ) : null}
-    </section>
+    </SettingsGroup>
   );
 }
 

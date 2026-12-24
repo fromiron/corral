@@ -430,7 +430,7 @@ describe('a mention chain stopped at its limit', () => {
       expect(note?.textContent).toContain(
         kind === 'total' ? '4 model calls' : '4 simultaneous model calls',
       );
-      expect(note?.textContent).toContain('whiteboard');
+      expect(note?.textContent).toContain('Decisions');
     },
   );
 
@@ -597,20 +597,85 @@ describe('a mention chain stopped at its limit', () => {
   });
 });
 
-it('kept recipients come back pressed, and the row names them for assistive tech', async () => {
+it('kept recipients come back chosen, and the menu names them for assistive tech', async () => {
   writeComposerDraft('session_1', {
     text: 'For the two of you',
     meetingMentions: ['p2', 'p1'],
     references: [],
   });
   const f = await mount(view([round('r1')]), { compact: true });
-  const row = f.container.querySelector('[data-slot="recipient-chips"]');
-  expect(row?.getAttribute('aria-label')).toBe('Recipients: Architect, Builder');
-  expect(
-    [...(row?.querySelectorAll('button[aria-pressed="true"]') ?? [])].map((chip) =>
-      chip.getAttribute('data-recipient'),
-    ),
-  ).toEqual(['p1', 'p2']);
+  const trigger = f.container.querySelector<HTMLElement>('[data-recipients]');
+  expect(trigger?.getAttribute('aria-label')).toBe('To: Architect, Builder');
+  await act(async () => trigger?.click());
+  await vi.waitFor(() =>
+    expect(
+      [...document.body.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')].map(
+        (item) => item.getAttribute('data-recipient'),
+      ),
+    ).toEqual(['p1', 'p2']),
+  );
+});
+
+describe('the participants behind the input', () => {
+  const pet = (f: { container: HTMLElement }, name: string) => {
+    const found = [...f.container.querySelectorAll<HTMLElement>('[data-peeking]')].find((button) =>
+      button.getAttribute('aria-label')?.startsWith(name),
+    );
+    if (!found) throw new Error(`the pet of ${name}`);
+    return found;
+  };
+  const press = (f: { container: HTMLElement }, name: string) =>
+    act(async () => pet(f, name).click());
+  const chosen = (f: { container: HTMLElement }) =>
+    f.container.querySelector('[data-recipients]')?.getAttribute('data-recipients');
+  const write = async (f: { box: () => HTMLTextAreaElement | null }, text: string) =>
+    act(async () => {
+      const box = f.box();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
+      box?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  it('a press chooses and releases, answers go in the order pressed, and the secretary is asked alone', async () => {
+    const f = await mount(view([round('r1')]));
+    await press(f, 'Critic');
+    await press(f, 'Architect');
+    expect(chosen(f)).toBe('p3 p1');
+    expect(pet(f, 'Critic').getAttribute('aria-pressed')).toBe('true');
+    await press(f, m.secretary);
+    expect(chosen(f)).toBe(SECRETARY_ID);
+    await press(f, 'Builder');
+    expect(chosen(f)).toBe('p2');
+    await press(f, 'Builder');
+    expect(chosen(f)).toBe('auto');
+    expect(f.meetings.send).not.toHaveBeenCalled();
+  });
+
+  it('a name called in the text is chosen too, and releasing it takes only that call out of the text', async () => {
+    const f = await mount(view([round('r1')]));
+    await write(f, '@Builder and @Critic, is mail@Builder.dev fine?');
+    expect(chosen(f)).toBe('p2 p3');
+    await press(f, 'Builder');
+    expect(f.box()?.value).toBe('and @Critic, is mail@Builder.dev fine?');
+    expect(chosen(f)).toBe('p3');
+  });
+
+  it('a sealed round never tells who failed; once open the failure stays until the next message', async () => {
+    const failed = { ...answered('p1'), status: 'failed' as const, text: null };
+    const blind = (answers: Round['answers'], active: boolean) =>
+      round('r1', { blind: true, participantIds: ['p1', 'p2', 'p3'], active, answers });
+    const f = await mount(view([blind([failed, answered('p2'), running('p3')], true)]));
+    expect(pet(f, 'Architect').dataset.peeking).toBe('sealed');
+    expect(pet(f, 'Builder').dataset.peeking).toBe('sealed');
+    expect(pet(f, 'Architect').getAttribute('aria-label')).not.toContain(m.status.failed);
+    expect(pet(f, 'Critic').dataset.peeking).toBe('drafting');
+    const opened = blind([failed, answered('p2'), answered('p3')], false);
+    await f.refresh(view([opened]));
+    expect(pet(f, 'Architect').dataset.peeking).toBe('failed');
+    expect(pet(f, 'Architect').getAttribute('aria-label')).toContain(m.status.failed);
+    expect(pet(f, 'Critic').dataset.peeking).toBe('rest');
+    const after = await mount(view([opened, round('r2')]));
+    expect(pet(after, 'Architect').dataset.peeking).toBe('rest');
+  });
 });
 
 describe('the meeting’s activity bar', () => {
@@ -656,6 +721,11 @@ describe('the meeting’s activity bar', () => {
       '[data-activity-toggle]',
     );
     await act(async () => toggle?.click());
+    const details = document.body.querySelector<HTMLElement>(
+      `section[aria-label="${messages.Activity.details}"]`,
+    );
+    if (!details) throw new Error('the activity details');
+    return details;
   };
   const going = () =>
     view([
@@ -697,8 +767,8 @@ describe('the meeting’s activity bar', () => {
 
   it('open: one row each, the waits counted once per participant, and the line says neither', async () => {
     const f = await mount(going());
-    await open(f);
-    const rows = [...(activity(f.container)?.querySelectorAll('[data-activity-role]') ?? [])];
+    const details = await open(f);
+    const rows = [...details.querySelectorAll('[data-activity-role]')];
     expect(rows.map((row) => row.getAttribute('data-activity-role'))).toEqual(['p2', 'p1', 'p3']);
     expect(rows[2]?.textContent).toContain(ma.waitingTurns.replace('{count}', '2'));
     expect(rows[1]?.textContent).toContain(m.status.waiting);
@@ -708,7 +778,7 @@ describe('the meeting’s activity bar', () => {
     expect(said(f.container)).not.toContain('Builder');
     expect(line(f.container)?.textContent).not.toContain(ma.waiting.replace('{count}', '2'));
     // No join, no pause; with nothing written, Stop is Send's place alone.
-    const panel = activity(f.container)?.textContent ?? '';
+    const panel = (activity(f.container)?.textContent ?? '') + details.textContent;
     expect(panel).not.toContain(messages.Activity.stop);
     expect(f.container.querySelector('[data-testid="composer-stop"]')).not.toBeNull();
     expect(panel).not.toContain(messages.Activity.join);
@@ -742,10 +812,10 @@ describe('the meeting’s activity bar', () => {
         }),
       ]),
     );
-    await open(f);
-    expect(
-      activity(f.container)?.querySelector(`[data-activity-role="${SECRETARY_ID}"]`)?.textContent,
-    ).toContain(m.secretary);
+    const details = await open(f);
+    expect(details.querySelector(`[data-activity-role="${SECRETARY_ID}"]`)?.textContent).toContain(
+      m.secretary,
+    );
   });
 
   it('a long answer followed to its end, its head out of view: the line names who answers', async () => {
@@ -801,18 +871,17 @@ describe('the meeting’s activity bar', () => {
     expect(row?.textContent).not.toContain(m.status.running);
     expect(line(f.container)?.textContent).toContain(stopping);
     expect(line(f.container)?.textContent).not.toContain(m.status.running);
-    await open(f);
-    const roleRow = activity(f.container)?.querySelector('[data-activity-role="p2"]');
+    const details = await open(f);
+    const roleRow = details.querySelector('[data-activity-role="p2"]');
     expect(roleRow?.textContent).toContain(stopping);
     expect(roleRow?.textContent).not.toContain(m.status.running);
   });
 
-  it('a chain stopped at its limit: the line is at rest, with nothing to go to', async () => {
+  it('a chain stopped at its limit leaves no line: the conversation already says it', async () => {
     const f = await mount(
       view([round('r1', { chainLimit: { participantId: 'p2' }, answers: [answered('p2')] })]),
     );
-    expect(activity(f.container)?.getAttribute('data-line')).toBe('summary');
-    expect(said(f.container)).toContain('1 reply');
+    expect(said(f.container)).toBe('');
     expect(viewButton(f.container)).toBeUndefined();
   });
 
@@ -856,7 +925,6 @@ describe('the meeting’s activity bar', () => {
 
   it('an empty meeting keeps its live region silent and leaves no blank activity row', async () => {
     const f = await mount(view([]));
-    expect(activity(f.container)?.getAttribute('data-line')).toBe('none');
     expect(activity(f.container)?.querySelector('[role="status"]')?.textContent).toBe('');
     expect(activity(f.container)?.querySelector('[data-activity-bar] > .h-8')).toBeNull();
   });

@@ -1,5 +1,5 @@
 import type { UsagePoint, UsageSummary } from '@corral/contracts';
-import { fontWeights } from '@corral/react/components';
+import { cn } from '@corral/react/components';
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 
@@ -8,20 +8,14 @@ export const metricKey = (metric: Metric) => (metric === 'cost' ? 'costUsd' : 't
 export const pointValue = (point: UsagePoint, metric: Metric) =>
   point.requests ? point[metricKey(metric)] : 0;
 export const color = (i: number) => `var(--chart-${[1, 5, 2, 4, 3][i % 5]})`;
-const dashes = [undefined, '7 4', '2 4', '10 4 2 4', '1 5'];
+
 export function Swatch({ index }: { index: number }) {
   return (
-    <svg aria-hidden="true" width={18} height={12} className="shrink-0">
-      <line
-        x1="0"
-        x2="18"
-        y1="6"
-        y2="6"
-        strokeWidth="2.5"
-        stroke={color(index)}
-        strokeDasharray={dashes[index % 5]}
-      />
-    </svg>
+    <span
+      aria-hidden="true"
+      className="size-2.5 shrink-0 rounded-sm"
+      style={{ backgroundColor: color(index) }}
+    />
   );
 }
 
@@ -56,143 +50,129 @@ function axisEnd(peak: number, metric: Metric) {
   return 4 * (metric === 'tokens' ? Math.ceil(step) : step);
 }
 
+const GRID = [1, 0.5, 0] as const;
+
 export function UsageTrend({
   metric,
   buckets,
   providers,
   hourly,
   names,
+  indexOf,
 }: Pick<UsageSummary, 'buckets' | 'providers'> & {
   hourly: boolean;
   names: Map<string, string> | undefined;
   metric: Metric;
+  indexOf: (provider: string) => number;
 }) {
   const t = useTranslations('WorkspaceUsage');
+  const format = useFormatter();
   const { value, bucket } = useUsageFormat();
   const [cursor, pointAt] = useState<number | null>(null);
-  const series = providers.map((p) => ({
-    id: p.provider,
-    points: p.points.map((b) => pointValue(b, metric)),
+  if (!providers.some((p) => p.total[metricKey(metric)] !== null))
+    return <p className="text-body text-muted-foreground">{t('noValues')}</p>;
+  const columns = buckets.map((start, i) => ({
+    start,
+    parts: providers.map((p) => {
+      const point = p.points[i];
+      return { id: p.provider, amount: point ? pointValue(point, metric) : 0 };
+    }),
   }));
   const peak = axisEnd(
-    series.reduce((v, s) => Math.max(v, ...s.points.map((p) => p ?? 0)), 0),
+    Math.max(0, ...columns.map((c) => c.parts.reduce((sum, p) => sum + (p.amount ?? 0), 0))),
     metric,
   );
-  const x = (i: number) => (1000 * i) / (buckets.length - 1);
-  const y = (v: number) => (peak ? 200 - (200 * v) / peak : 200);
-  const label = (index: number) => bucket(buckets[index] ?? '', hourly);
-  const selected = cursor !== null && cursor < buckets.length ? cursor : null;
+  const axis = (n: number) =>
+    metric === 'cost'
+      ? value(n, 'cost')
+      : format.number(n, { notation: 'compact', maximumFractionDigits: 1 });
+  const every = Math.ceil(buckets.length / 7);
+  const shown = cursor === null ? undefined : columns[cursor];
   return (
-    <section className="grid min-w-0 content-start gap-4">
-      <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {t(metric === 'cost' ? 'costTrend' : 'tokensTrend')}
-      </h3>
-      {providers.some((p) => p.total[metricKey(metric)] !== null) ? (
-        <div
-          className="grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-caption text-muted-foreground tabular-nums"
-          aria-hidden="true"
-        >
-          <div className="flex h-48 flex-col justify-between text-right">
-            {(peak ? [1, 0.75, 0.5, 0.25, 0] : [0]).map((n) => (
-              <span key={n} className={peak ? '' : 'mt-auto'}>
-                {value(metric === 'tokens' ? Math.round(n * peak) : n * peak, metric)}
-              </span>
+    <div
+      aria-hidden="true"
+      className="grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-caption text-muted-foreground tabular-nums"
+    >
+      <div className="flex h-40 flex-col justify-between text-right">
+        {(peak ? GRID : [0]).map((part) => (
+          <span key={part} className={cn('leading-none', !peak && 'mt-auto')}>
+            {axis(part * peak)}
+          </span>
+        ))}
+      </div>
+      <div
+        className="relative my-1.5 min-w-0"
+        onPointerMove={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          if (!box.width) return;
+          const at = Math.floor(((event.clientX - box.left) / box.width) * buckets.length);
+          pointAt(Math.max(0, Math.min(buckets.length - 1, at)));
+        }}
+        onPointerLeave={() => pointAt(null)}
+      >
+        <div className="absolute inset-0 flex flex-col justify-between">
+          {GRID.map((part) => (
+            <span key={part} className="h-px w-full bg-border" />
+          ))}
+        </div>
+        <div className="absolute inset-0 flex">
+          {columns.map((column, i) => (
+            <div
+              key={column.start}
+              className={cn(
+                'flex min-w-0 flex-1 flex-col-reverse items-center gap-0.5 rounded-sm',
+                cursor === i && 'bg-hover',
+              )}
+            >
+              {column.parts.map(({ id, amount }) =>
+                amount && peak ? (
+                  <span
+                    key={id}
+                    className="w-3/5 max-w-6 min-w-0.5 shrink-0 last:rounded-t-sm"
+                    style={{
+                      height: `max(2px, calc(${(100 * amount) / peak}% - 2px))`,
+                      backgroundColor: color(indexOf(id)),
+                    }}
+                  />
+                ) : null,
+              )}
+            </div>
+          ))}
+        </div>
+        {shown && cursor !== null ? (
+          <div
+            className={cn(
+              'pointer-events-none absolute top-1 z-10 grid max-w-full gap-1 rounded-lg border border-border bg-background px-3 py-2 text-foreground shadow-sm',
+              cursor >= buckets.length / 2 ? 'left-1' : 'right-1',
+            )}
+          >
+            <div className="text-muted-foreground">{bucket(shown.start, hourly)}</div>
+            {shown.parts.map(({ id, amount }) => (
+              <div key={id} className="flex min-w-0 items-center justify-between gap-4">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Swatch index={indexOf(id)} />
+                  <span className="truncate">{names?.get(id) ?? id}</span>
+                </span>
+                <span>{value(amount, metric)}</span>
+              </div>
             ))}
           </div>
-          <div
-            className="relative my-2 min-w-0"
-            onPointerMove={(e) => {
-              const b = e.currentTarget.getBoundingClientRect();
-              if (b.width)
-                pointAt(
-                  Math.max(
-                    0,
-                    Math.min(
-                      buckets.length - 1,
-                      Math.round(((e.clientX - b.left) / b.width) * (buckets.length - 1)),
-                    ),
-                  ),
-                );
-            }}
-            onPointerLeave={() => pointAt(null)}
+        ) : null}
+      </div>
+      <div className="col-start-2 flex min-w-0">
+        {buckets.map((start, i) => (
+          <span
+            key={start}
+            className="min-w-0 flex-1 overflow-visible text-center whitespace-nowrap"
           >
-            <svg
-              className="absolute inset-0 size-full overflow-visible"
-              viewBox="0 0 1000 200"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              {[0, 50, 100, 150, 200].map((v) => (
-                <line
-                  key={v}
-                  y1={v}
-                  y2={v}
-                  x1={0}
-                  x2={1000}
-                  vectorEffect="non-scaling-stroke"
-                  stroke="var(--border)"
-                />
-              ))}
-              {series.map(({ id, points }, index) => {
-                const path = points
-                  .map((v, i) =>
-                    v === null
-                      ? ''
-                      : `${i === 0 || points[i - 1] === null ? 'M' : 'L'}${x(i)} ${y(v)}${(i === 0 || points[i - 1] === null) && (i === points.length - 1 || points[i + 1] === null) ? 'h0.1' : ''}`,
-                  )
-                  .join(' ');
-                return (
-                  <path
-                    key={id}
-                    d={path}
-                    stroke={color(index)}
-                    strokeWidth={2}
-                    fill="none"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeDasharray={dashes[index % 5]}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                );
-              })}
-              {selected === null ? null : (
-                <line
-                  x1={x(selected)}
-                  x2={x(selected)}
-                  y1="0"
-                  y2="200"
-                  stroke="var(--muted-foreground)"
-                  strokeDasharray="3 3"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-            </svg>
-            {selected === null ? null : (
-              <div
-                className={`pointer-events-none absolute top-1 z-10 grid max-h-full max-w-full gap-1 overflow-hidden rounded-lg border border-border bg-background px-3 py-2 text-foreground shadow-sm ${x(selected) > 500 ? 'left-0' : 'right-0'}`}
-              >
-                <div className="text-muted-foreground">{label(selected)}</div>
-                {series.map(({ id, points }, i) => (
-                  <div key={id} className="flex min-w-0 items-center justify-between gap-3">
-                    <span className="flex min-w-0 items-center gap-1">
-                      <Swatch index={i} />
-                      <span className="truncate">{names?.get(id) ?? id}</span>
-                    </span>
-                    <span>{value(points[selected] ?? null, metric)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="col-start-2 flex min-w-0 flex-wrap justify-between">
-            <span>{label(0)}</span>
-            <span className="hidden sm:block">{label(Math.floor(buckets.length / 2))}</span>
-            <span>{label(buckets.length - 1)}</span>
-          </div>
-        </div>
-      ) : (
-        <p className="text-body text-muted-foreground">{t('noValues')}</p>
-      )}
-    </section>
+            {i % every === 0 ? (
+              <span className={cn('-mx-8 inline-block', i % (every * 2) !== 0 && 'max-sm:hidden')}>
+                {bucket(start, hourly)}
+              </span>
+            ) : null}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }

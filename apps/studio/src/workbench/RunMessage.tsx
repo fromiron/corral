@@ -63,6 +63,7 @@ import { callChanges } from './callChanges.ts';
 import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
 import { LiveSteps, liveSteps } from './LiveSteps.tsx';
+import { ProposalCard, proposalCalls } from './ProposalCard.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { SessionSearch } from './panels/routes.ts';
 import { type ChatDensity, preferences } from './preferences.ts';
@@ -74,6 +75,7 @@ import { useRunEvidence } from './runEvidence.ts';
 import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
 import { failedCommands, toolTargets } from './toolFacts.ts';
 import { useCorralRun } from './useCorralChat.ts';
+import { lastStatusRef, WorkStatusCard } from './WorkStatusCard.tsx';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
 
 /** An execution that ended without its work: failed or cancelled. */
@@ -701,6 +703,8 @@ export function RunMessage({
     const sole = shownResults.length === 1 ? shownResults[0] : undefined;
     const tailResult = sole && inline(sole) ? sole : undefined;
     const changes = fileChangeCount(toolCalls);
+    const proposals = working ? [] : proposalCalls(projection);
+    const statusRef = working || proposals.length ? null : lastStatusRef(projection);
     // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
@@ -982,6 +986,10 @@ export function RunMessage({
               ]
             : resultParts),
         ]}
+        {proposals.map((callId) => (
+          <ProposalCard key={callId} runId={runId} callId={callId} />
+        ))}
+        {statusRef ? <WorkStatusCard runId={runId} resultRef={statusRef} /> : null}
         {stepsShown && recent.steps.length ? (
           <LiveSteps
             runId={runId}

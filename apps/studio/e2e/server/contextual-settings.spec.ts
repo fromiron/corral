@@ -1,12 +1,20 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import {
   addConnection,
-  modelSettingsTab,
+  closeSettings,
+  modelSettingsGroup,
   newConversation,
   openAllProjects,
+  openProjectSettings,
   requestBox,
 } from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
+
+/** Tab goes round settings and the browser's own controls, never into the work behind them. */
+const whereFocusIs = (screen: Element) =>
+  screen.contains(document.activeElement) || document.activeElement === document.body
+    ? 'settings or the browser'
+    : document.activeElement?.outerHTML.slice(0, 120);
 
 test('direct settings overlay preserves work, history and nested focus', async ({
   page,
@@ -14,11 +22,11 @@ test('direct settings overlay preserves work, history and nested focus', async (
 }) => {
   await corral.open('/projects/default');
   await page.goto(`${corral.server.url}/projects/default?settings=general#kept`);
-  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const dialog = page.locator('[data-settings-screen]');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Back to work', exact: true })).toHaveCount(0);
   await expect(dialog.locator('[data-slot="dialog-description"]')).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Close settings' })).toHaveText('');
+  await expect(dialog.getByRole('button', { name: 'Close settings' })).toContainText('Settings');
   await expect(page.getByTestId('app-sidebar')).toHaveCount(1);
   await dialog.getByRole('combobox', { name: 'Language', exact: true }).click();
   await expect(page.getByRole('option', { name: 'English', exact: true })).toBeVisible();
@@ -76,21 +84,8 @@ test('closing a pending save keeps its target and does not overwrite another pro
   });
   // Refresh the project list before opening a settings target.
   await page.reload();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  let dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await dialog.getByRole('link', { name: 'Project default Harness', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Project default', exact: true }).click();
-  await page.getByRole('option', { name: 'Modal style · r1', exact: true }).click();
-  // Browser Back is the same guarded transition as the close control.
-  await page.evaluate(() => history.back());
-  const guard = page.getByRole('dialog', { name: 'Unsaved settings' });
-  await expect(guard).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ forcedColors: 'active' });
-  await expect(guard).toHaveCSS('outline-style', 'solid');
-  await page.emulateMedia({ forcedColors: 'none' });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await guard.getByRole('button', { name: 'Keep editing' }).click();
+  const dialog = await openProjectSettings(page);
+  const choose = dialog.getByRole('combobox', { name: 'Harness for new conversations' });
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
@@ -103,18 +98,14 @@ test('closing a pending save keeps its target and does not overwrite another pro
     await route.continue();
   });
   try {
-    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    // Choosing saves at once; leaving while the reply is on its way does not cancel it.
+    await choose.click();
+    await page.getByRole('option', { name: 'Modal style', exact: true }).click();
     await expect.poll(() => started).toBe(true);
-    await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
+    await closeSettings(page);
     await expect(page.getByTestId('settings-operations')).toContainText('pending');
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
-    await dialog.getByRole('link', { name: 'Project default Harness', exact: true }).click();
-    await dialog.getByRole('combobox', { name: 'Settings for', exact: true }).click();
-    await page.getByRole('option', { name: 'Other modal project', exact: true }).click();
-    const choose = dialog.getByRole('combobox', { name: 'Project default', exact: true });
-    await expect(choose).toContainText('None');
+    await openProjectSettings(page, 'Other modal project');
+    await expect(choose).toContainText('Personal default');
     release();
     await expect
       .poll(async () =>
@@ -125,7 +116,7 @@ test('closing a pending save keeps its target and does not overwrite another pro
         ),
       )
       .toBe('modal-test');
-    await expect(choose).toContainText('None');
+    await expect(choose).toContainText('Personal default');
     expect(
       await page.evaluate(
         async (id) =>
@@ -148,7 +139,7 @@ test.describe('active work and credentials', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('link', { name: 'Models', exact: true }).click();
     // Connected: the provider's row says how it is connected and how many models it gives.
-    const connections = await modelSettingsTab(page, 'Connections');
+    const connections = await modelSettingsGroup(page, 'Connections');
     await expect(connections.getByRole('article', { name: 'OpenAI', exact: true })).toContainText(
       /Codex CLI sign-in · [1-9]\d* models?/,
     );
@@ -238,7 +229,7 @@ test.describe('active work and credentials', () => {
       const workUrl = page.url();
       const reads = traffic.length;
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+      const dialog = page.locator('[data-settings-screen]');
       await dialog.getByRole('link', { name: 'Models', exact: true }).click();
       // A key is typed on the provider's API key face of Add provider, over Settings.
       const face = await addConnection(page, 'OpenAI');
@@ -256,10 +247,9 @@ test.describe('active work and credentials', () => {
       const asked = page.locator('[data-pending-tray]').getByRole('form', {
         name: 'Waiting for you',
       });
-      // The modal deliberately hides the background from the accessibility tree.
-      const waiting = page.locator(`[data-run-response="${runId}"] [data-question] form`);
+      // The work behind settings is inert: the question is there and takes nothing.
+      const waiting = page.locator(`[inert] [data-run-response="${runId}"] [data-question] form`);
       await expect(waiting).toBeAttached();
-      await expect(asked).toHaveCount(0);
       await expect(key).toBeFocused();
       await expect(key).toHaveValue('fixture-secret');
       expect(await original?.evaluate((node) => node.isConnected)).toBe(true);
@@ -296,7 +286,7 @@ test.describe('active work and credentials', () => {
 
 test.describe('settings layout and keyboard', () => {
   test.use({ live: true, codexLogin: true });
-  test('keyboard, light/dark, narrow reflow and explicit empty project scope', async ({
+  test('keyboard, light/dark and narrow reflow, and an unknown page opens nothing', async ({
     page,
     corral,
   }) => {
@@ -316,20 +306,11 @@ test.describe('settings layout and keyboard', () => {
       await page.keyboard.press(at === 'menu' ? 'ArrowDown' : 'Tab');
     await expect(trigger).toBeFocused();
     await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+    const dialog = page.locator('[data-settings-screen]');
     await expect(dialog).toBeVisible();
     for (let step = 0; step < 20; step++) {
       await page.keyboard.press('Tab');
-      await expect
-        .poll(() =>
-          dialog.evaluate((node) =>
-            node.contains(document.activeElement)
-              ? 'inside'
-              : (document.activeElement?.getAttribute('data-slot') ??
-                document.activeElement?.tagName),
-          ),
-        )
-        .toBe('inside');
+      await expect.poll(() => dialog.evaluate(whereFocusIs)).toBe('settings or the browser');
     }
     await dialog
       .getByRole('radiogroup', { name: 'Appearance', exact: true })
@@ -351,8 +332,8 @@ test.describe('settings layout and keyboard', () => {
     await expect(dialog).toBeVisible();
     await dialog.getByRole('combobox', { name: 'Language', exact: true }).click();
     await page.getByRole('option', { name: '한국어', exact: true }).click();
-    const korean = page.getByRole('dialog', { name: '설정', exact: true });
-    await expect(korean).toBeVisible();
+    const korean = dialog;
+    await expect(korean.getByRole('combobox', { name: '설정', exact: true })).toBeVisible();
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await korean
       .getByRole('radiogroup', { name: '화면 테마', exact: true })
@@ -367,22 +348,13 @@ test.describe('settings layout and keyboard', () => {
     await expect(korean.getByRole('button', { name: '설정 닫기', exact: true })).toBeInViewport();
     for (let step = 0; step < 15; step++) {
       await page.keyboard.press('Tab');
-      await expect
-        .poll(() =>
-          korean.evaluate((node) =>
-            node.contains(document.activeElement)
-              ? 'inside'
-              : (document.activeElement?.getAttribute('data-slot') ??
-                document.activeElement?.tagName),
-          ),
-        )
-        .toBe('inside');
+      await expect.poll(() => korean.evaluate(whereFocusIs)).toBe('settings or the browser');
     }
     await page.keyboard.press('Escape');
+    // A page settings no longer have opens nothing over the work.
     await page.goto(`${corral.server.url}/projects?settings=workspace`);
-    const empty = page.getByRole('dialog');
-    await expect(empty.locator('.settings-content button')).toHaveCount(0);
-    await expect(empty.getByRole('combobox').last()).toContainText('프로젝트');
+    await expect(page.getByRole('table', { name: '프로젝트', exact: true })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
     expect(corral.errors).toEqual([]);
   });
 });
@@ -437,27 +409,28 @@ test('a late profile save cannot erase another profile lost-response receipt', a
     await pendingB;
     await route.abort('failed');
   });
-  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const views = page.getByRole('tablist', { name: 'Library views', exact: true });
+  const save = page.getByRole('main').getByRole('button', { name: 'Save', exact: true });
   const open = async (id: string) => {
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await dialog.getByRole('link', { name: 'Harnesses', exact: true }).click();
-    await dialog.getByRole('button', { name: `Style ${id} · r1`, exact: true }).click();
-    await dialog.getByLabel('Harness name', { exact: true }).fill(`Updated ${id}`);
-    await dialog.getByRole('button', { name: 'Save Harness', exact: true }).click();
+    await views.getByRole('tab', { name: 'Harnesses', exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(`^Style ${id}`) }).click();
+    await page.getByLabel('Harness name', { exact: true }).fill(`Updated ${id}`);
+    await save.click();
   };
   try {
+    await page.goto(`${corral.server.url}/library/skills`);
     await open('a');
     await expect.poll(() => aStarted).toBe(true);
-    await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
+    await views.getByRole('tab', { name: 'Skills', exact: true }).click();
+    await expect(page).toHaveURL(/\/library\/skills/);
     await open('b');
     await expect.poll(() => bApplied).toBe(true);
     finishA();
     await expect(page.getByTestId('settings-operations')).toContainText('completed');
     finishB();
-    await expect(dialog.getByRole('alert')).toBeVisible();
-    await dialog.getByRole('button', { name: 'Save Harness', exact: true }).click();
-    await expect(dialog.getByTestId('harness-status')).toContainText('Saved revision 2');
+    await expect(page.getByRole('main').getByRole('alert')).toBeVisible();
+    await save.click();
+    await expect(page.getByTestId('harness-status')).toContainText('Saved revision 2');
     expect(bCommands).toHaveLength(2);
     expect(bCommands[1]).toBe(bCommands[0]);
   } finally {

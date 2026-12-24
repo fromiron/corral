@@ -1,9 +1,11 @@
 import type { HarnessApi } from '@corral/client';
 import { type ProjectToolConfigRevision, RegisteredLspServer } from '@corral/contracts';
-import { Button, fontWeights, Input, Textarea } from '@corral/react/components';
+import { Button, Input, Textarea } from '@corral/react/components';
+import { Plus } from '@corral/react/icons';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
@@ -11,7 +13,6 @@ import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
   SettingsFormDialog,
-  SettingsListHead,
   SettingsRow,
   SettingsRowActions,
   SettingsRowRemove,
@@ -34,7 +35,6 @@ export function ProjectToolSettings({
 }) {
   const target = useSettingsRowTarget();
   const t = useTranslations('Harness');
-  const heading = useId();
   const argvHint = useId();
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
@@ -117,93 +117,93 @@ export function ProjectToolSettings({
     ['lsp', config?.lspServers ?? []],
   ];
   return (
-    <section className="flex flex-col gap-4" aria-labelledby={heading}>
-      <h3
-        id={heading}
-        className="text-subtitle text-foreground"
-        style={{ fontVariationSettings: fontWeights.semibold }}
-      >
-        {t('projectTools')}
-      </h3>
+    <div className="flex min-w-0 flex-col gap-6">
       {busy || notice ? (
         <p role="status" className="text-body">
           {busy ? t('busy') : notice}
         </p>
       ) : null}
-      {tools.map(([kind, list]) => (
-        <div
-          key={kind}
-          {...target(kind === 'check' ? 'checks' : 'lsp')}
-          className="flex flex-col gap-3"
-        >
-          <SettingsListHead
+      {tools.map(([kind, list]) =>
+        kind === 'check' && !list.length ? null : (
+          <SettingsGroup
+            key={kind}
+            {...target(kind === 'check' ? 'checks' : 'lsp')}
             title={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
-            {...(kind === 'lsp'
-              ? {
-                  addLabel: t('addLsp'),
-                  addRef: addLsp,
-                  onAdd: () => {
+            count={list.length || undefined}
+            bare
+            aside={
+              kind === 'lsp' ? (
+                <Button
+                  ref={addLsp}
+                  variant="tertiary"
+                  size="compact"
+                  onClick={() => {
                     setError('');
                     setNotice('');
                     setEditing(null);
                     setDraft(empty);
                     setDialogOpen(true);
-                  },
-                }
-              : {})}
-          />
-          {list.length ? (
-            <ul
-              aria-label={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
-              className="settings-list divide-y divide-border overflow-hidden"
-            >
-              {list.map((tool) => (
-                <ToolRow
-                  key={`${kind}:${tool.id}`}
-                  name={tool.name}
-                  id={tool.id}
-                  launch={launches[`${kind}:${tool.id}`]}
-                  unread={Boolean(unread[`${kind}:${tool.id}`])}
-                  busy={busy}
-                  onRead={() => inspect(kind, tool.id)}
-                  {...(kind === 'lsp' && 'languageIds' in tool
-                    ? {
-                        onEdit: () => {
-                          const server = tool as RegisteredLspServer;
-                          setError('');
-                          setEditing(server.id);
-                          const values = {
-                            id: server.id,
-                            name: server.name,
-                            argv: server.argv.join('\n'),
-                            languages: server.languageIds.join(', '),
-                            extensions: server.fileExtensions.join(', '),
-                            seconds: String(server.timeoutMs / 1000),
-                          };
-                          setOpened(values);
-                          setDraft(values);
-                          setDialogOpen(true);
-                        },
-                        onRemove: async () => {
-                          const saved = await work(() =>
-                            save(
-                              (config?.lspServers ?? []).filter((server) => server.id !== tool.id),
-                            ),
-                          );
-                          if (saved) addLsp.current?.focus();
-                        },
-                      }
-                    : {})}
-                />
-              ))}
-            </ul>
-          ) : (
-            <p className="text-caption text-muted-foreground">
-              {t(kind === 'check' ? 'noProjectChecks' : 'noProjectLsp')}
-            </p>
-          )}
-        </div>
-      ))}
+                  }}
+                >
+                  <Plus size={16} />
+                  {t('addLsp')}
+                </Button>
+              ) : null
+            }
+          >
+            {list.length ? (
+              <ul
+                aria-label={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
+                className="settings-list divide-y divide-border overflow-hidden"
+              >
+                {list.map((tool) => (
+                  <ToolRow
+                    key={`${kind}:${tool.id}`}
+                    name={tool.name}
+                    id={tool.id}
+                    launch={launches[`${kind}:${tool.id}`]}
+                    unread={Boolean(unread[`${kind}:${tool.id}`])}
+                    busy={busy}
+                    onRead={() => inspect(kind, tool.id)}
+                    {...(kind === 'lsp' && 'languageIds' in tool
+                      ? {
+                          onEdit: () => {
+                            const server = tool as RegisteredLspServer;
+                            setError('');
+                            setEditing(server.id);
+                            const values = {
+                              id: server.id,
+                              name: server.name,
+                              argv: server.argv.join('\n'),
+                              languages: server.languageIds.join(', '),
+                              extensions: server.fileExtensions.join(', '),
+                              seconds: String(server.timeoutMs / 1000),
+                            };
+                            setOpened(values);
+                            setDraft(values);
+                            setDialogOpen(true);
+                          },
+                          onRemove: async () => {
+                            const saved = await work(() =>
+                              save(
+                                (config?.lspServers ?? []).filter(
+                                  (server) => server.id !== tool.id,
+                                ),
+                              ),
+                            );
+                            if (saved) addLsp.current?.focus();
+                          },
+                        }
+                      : {})}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <SettingsEmpty>{t('noProjectLsp')}</SettingsEmpty>
+            )}
+          </SettingsGroup>
+        ),
+      )}
       {error && !dialogOpen ? (
         <p role="alert" className="text-body text-danger">
           {error}
@@ -277,7 +277,7 @@ export function ProjectToolSettings({
         </SettingsFormDialog>
       ) : null}
       <DeploymentSettings api={api} projectId={projectId} config={config} onChange={onChange} />
-    </section>
+    </div>
   );
 }
 

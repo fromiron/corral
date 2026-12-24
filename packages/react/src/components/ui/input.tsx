@@ -3,7 +3,8 @@
 import { Input as InputPrimitive } from '@base-ui/react/input';
 import type * as React from 'react';
 
-import { useSizeVariant } from '../../lib/size-context.tsx';
+import { useIcons } from '../../lib/icon-context.tsx';
+import { useSize, useSizeVariant } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, 'size'> & {
@@ -23,6 +24,9 @@ function Input({
 }: InputProps) {
   // No size takes the step of the surrounding size scope (the person's interface density).
   const scope = useSizeVariant();
+  const iconSize = useSize().icon;
+  const SearchIcon = useIcons().search;
+  const searches = props.type === 'search' && !unstyled;
   const size = sizeProp ?? scope;
   const inputClassName = cn(
     'w-full min-w-0 rounded-[inherit] px-3 text-body outline-none placeholder:text-muted-foreground pointer-coarse:text-base',
@@ -33,6 +37,7 @@ function Input({
     ],
     props.type === 'search' &&
       '[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none [&::-webkit-search-results-button]:appearance-none [&::-webkit-search-results-decoration]:appearance-none',
+    searches && 'pl-8',
     props.type === 'number' &&
       '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
     props.type === 'file' &&
@@ -77,6 +82,14 @@ function Input({
       data-size={size}
       data-slot="input-control"
     >
+      {searches ? (
+        <SearchIcon
+          aria-hidden
+          size={iconSize}
+          strokeWidth={1.5}
+          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+        />
+      ) : null}
       {inputElement}
     </span>
   );

@@ -2,6 +2,7 @@ import { type MeetingConfig, MeetingState } from '@corral/contracts';
 import { FakeClock } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { createKeyValueCorralRepository, decisionBrief, decisionSections } from '../src/index.ts';
+import { meetingBoardDraft } from '../src/meeting-board.ts';
 import {
   activeMeetingDecision,
   MeetingDecisionsService,
@@ -261,6 +262,33 @@ describe('structured minutes and human decisions', () => {
         candidateId: 'keep',
         content,
       }),
+    ).toMatchObject({ ok: false, error: 'invalid' });
+  });
+
+  it('saves a decision the person hands over without a secretary draft, agreements included', async () => {
+    const f = await setup();
+    await f.record();
+    const { board } = await f.state();
+    if (!board) throw new Error('fixture board missing');
+    const agreement = board.cards.find((card) => card.kind === 'agreement');
+    if (!agreement) throw new Error('fixture agreement missing');
+    const draft = meetingBoardDraft({ ...content, scope: [] }, board);
+    expect(draft.content.scope).toEqual([agreement.text]);
+    const saved = await f.service.adopt('meeting', {
+      commandId: 'by_hand',
+      content: draft.content,
+      itemMetadata: draft.itemMetadata,
+    });
+    expect(saved).toMatchObject({ ok: true, decision: { content: { scope: [agreement.text] } } });
+    if (!saved.ok) return;
+    expect(saved.decision.itemMetadata?.find((item) => item.field === 'scope')?.boardCardId).toBe(
+      agreement.cardId,
+    );
+    expect(activeMeetingDecision(await f.state(), saved.decision.versionId)).toEqual(
+      saved.decision,
+    );
+    expect(
+      await f.service.adopt('meeting', { commandId: 'half', minutesId: 'r2', content }),
     ).toMatchObject({ ok: false, error: 'invalid' });
   });
 

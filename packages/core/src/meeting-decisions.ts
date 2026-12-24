@@ -13,7 +13,7 @@ import {
   MeetingWithdrawDecisionRequest,
   SECRETARY_ID,
 } from '@corral/contracts';
-import { boardWithMinutes, meetingCommandHash } from './meeting-board.ts';
+import { boardRulings, boardWithMinutes, meetingCommandHash } from './meeting-board.ts';
 import type { CorralRepository, SessionResult } from './repository/index.ts';
 import type { RuntimeTransport } from './transport.ts';
 
@@ -33,7 +33,7 @@ export interface MeetingDecisionsServiceDeps {
 
 export const SECRETARY_MINUTES_INSTRUCTIONS = `Return only one JSON object (no prose or Markdown fences), with exactly these fields:
 {"issues":[{"title":"short label","text":"issue"}],"claims":[{"roundId":"source round ID","participantId":"speaker ID","title":"short label","text":"claim"}],"agreements":[{"title":"short label","text":"agreement","supporters":[{"roundId":"source round ID","participantId":"speaker ID"}]}],"remainingDissent":[{"roundId":"source round ID","participantId":"speaker ID","title":"short label","text":"remaining disagreement"}],"unverifiedFacts":[{"title":"short label","text":"fact to check"}],"decisionPoints":[{"title":"the open choice as a short question","topic":"what is being chosen, in one to three words","options":[{"title":"the alternative itself in a few words","text":"what choosing this means","sources":[{"roundId":"source round ID","participantId":"speaker ID"}]}]}],"candidates":[{"candidateId":"candidate_1","content":{"goal":"goal","scope":["scope"],"excludedScope":["excluded scope"],"acceptanceCriteria":["completion criterion"],"remainingDissent":["remaining disagreement"],"evidence":["who said what, in plain words"],"risks":["risk"],"actions":["proposed action"],"rejectedAlternatives":["rejected background"]}}]}
-Use the actual roundId and participantId references supplied with the messages. Claims, agreements, remaining dissent and decision point options may only cite participants whose answers succeeded; silence or failure is never agreement. A title is at most eight words and its text one or two sentences; write each point once. The IDs belong only in the roundId and participantId fields: every title, text and candidate line, evidence included, names the speaker in plain words and never contains a round ID, a participant ID or a whiteboard reference. A goal is one plain sentence of at most twenty words naming what will be done, with no words about the meeting or the proposal itself. A decision point is a choice still open between two to six alternatives, each recommended by at least one participant and citing only those who recommended it; what every participant recommends is an agreement, not a decision point. Leave decisionPoints empty when there is none. Preserve all unresolved disagreements in remainingDissent and relevant decision candidates. Keep uncertain statements in unverifiedFacts. Use empty arrays when nothing is supported, including candidates when the conversation has not reached a proposed conclusion. For a requested development plan, actions describe implementation steps supported by the discussion; an everyday conversation does not need software architecture or verification sections. An agreement is what participants themselves said they share, with at least one supporter; what the person chose on the whiteboard is not an agreement and is not listed as one. When the conversation is followed by the person’s decisions from the meeting whiteboard, they are settled: build each candidate on what was chosen, never list a decided point in decisionPoints again, and do not restate the chosen or unchosen options in scope, excludedScope or rejectedAlternatives, which receive those lines from the whiteboard when the person adopts the candidate. When the conversation is followed by lines already written on the whiteboard, leave those out of agreements, remainingDissent and unverifiedFacts entirely: your minutes are added to the same whiteboard, so listing one again, even reworded, makes a duplicate. When an everyday conversation has reached a conclusion, the candidate states that conclusion in goal and its reasons in evidence, and leaves acceptanceCriteria and actions empty. Candidates and actions are proposals, never adopted decisions or instructions to execute. Do not invent sources, evidence or agreements.`;
+Use the actual roundId and participantId references supplied with the messages. Claims, agreements, remaining dissent and decision point options may only cite participants whose answers succeeded; silence or failure is never agreement. A title is at most eight words and its text one or two sentences; write each point once. The IDs belong only in the roundId and participantId fields: every title, text and candidate line, evidence included, names the speaker in plain words and never contains a round ID, a participant ID or a whiteboard reference. A goal is one plain sentence of at most twenty words naming what will be done, with no words about the meeting or the proposal itself. A decision point is a choice still open between two to six alternatives, each recommended by at least one participant and citing only those who recommended it; what every participant recommends is an agreement, not a decision point. Leave decisionPoints empty when there is none. Preserve all unresolved disagreements in remainingDissent and relevant decision candidates. Keep uncertain statements in unverifiedFacts. Use empty arrays when nothing is supported, including candidates when the conversation has not reached a proposed conclusion. For a requested development plan, actions describe implementation steps supported by the discussion; an everyday conversation does not need software architecture or verification sections. An agreement is what participants themselves said they share, with at least one supporter; what the person chose on the whiteboard is not an agreement and is not listed as one. When the conversation is followed by the person’s decisions from the meeting whiteboard, they are settled: build each candidate on what was chosen, never list a decided point in decisionPoints again, and do not restate the chosen or unchosen options, or anything the participants agree on, in scope, excludedScope or rejectedAlternatives, which receive those lines and every agreement from the whiteboard when the person hands the work over. When the conversation is followed by lines already written on the whiteboard, leave those out of agreements, remainingDissent and unverifiedFacts entirely: your minutes are added to the same whiteboard, so listing one again, even reworded, makes a duplicate. When an everyday conversation has reached a conclusion, the candidate states that conclusion in goal and its reasons in evidence, and leaves acceptanceCriteria and actions empty. Candidates and actions are proposals, never adopted decisions or instructions to execute. Do not invent sources, evidence or agreements.`;
 
 type Loose = Record<string, unknown>;
 const empty = (value: unknown) => Array.isArray(value) && value.length === 0;
@@ -231,6 +231,7 @@ function decisionItems(
   const previous = meeting.decisions?.find((d) => d.versionId === request.supersedesVersionId);
   const prior = previous?.itemMetadata ?? [];
   const claims = request.itemMetadata ?? [];
+  const rulings = meeting.board ? boardRulings(meeting.board) : [];
   const byId = new Set(claims.map((m) => m.itemId));
   if (
     byId.size !== claims.length ||
@@ -239,7 +240,7 @@ function decisionItems(
     return null;
   for (const m of claims) {
     const old = prior.find((i) => i.itemId === m.itemId);
-    const disposition = meeting.board?.cardDispositions.find((d) => d.itemId === m.itemId);
+    const disposition = rulings.find((d) => d.itemId === m.itemId);
     if (
       !old &&
       (!disposition ||
@@ -273,8 +274,7 @@ function decisionItems(
               previous?.content[field].length === request.content[field].length &&
               !request.content[field].includes(previous.content[field][m.index]!),
           ));
-      const disposition =
-        claim && meeting.board?.cardDispositions.find((d) => d.itemId === claim.itemId);
+      const disposition = claim && rulings.find((d) => d.itemId === claim.itemId);
       const boardCardId = old?.boardCardId ?? disposition?.cardId;
       const card = meeting.board?.cards.find((c) => c.cardId === boardCardId);
       const itemId =
@@ -336,7 +336,10 @@ export class MeetingDecisionsService {
       if (meeting.decisionWithdrawals?.some((item) => item.commandId === request.commandId))
         return failure('conflict', 'This command already withdrew a decision.');
       const source = meeting.minutes?.find((item) => item.minutesId === request.minutesId);
-      if (!source?.document?.candidates.some((item) => item.candidateId === request.candidateId))
+      if (
+        (request.minutesId || request.candidateId) &&
+        !source?.document?.candidates.some((item) => item.candidateId === request.candidateId)
+      )
         return failure(
           'invalid',
           'Choose a candidate from valid meeting minutes before adopting it.',

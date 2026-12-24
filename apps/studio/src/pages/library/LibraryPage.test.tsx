@@ -16,20 +16,14 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { setCurrentProject } from '../../projects.ts';
 import {
-  SettingsNavigationContext,
-  settingsItemOf,
-  settingsOpenState,
-} from '../../workbench/navigation.ts';
-import {
   LIBRARY_VIEWS,
-  LibraryPage,
   type LibraryView,
-  validateLibrarySearch,
-} from './LibraryPage.tsx';
-import { ResourceTable } from './LibraryResources.tsx';
+  libraryLink,
+  SettingsNavigationContext,
+} from '../../workbench/navigation.ts';
+import { LibraryPage, validateLibrarySearch } from './LibraryPage.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -59,7 +53,6 @@ function memoryRepository(): CorralRepository {
   );
 }
 
-/** Root layout's overlay link: the same work address with the settings dialog search added. */
 function SettingsBridge({ children }: { children: ReactNode }) {
   const location = useRouterState({ select: (state) => state.location });
   return (
@@ -68,13 +61,8 @@ function SettingsBridge({ children }: { children: ReactNode }) {
         projects: [],
         returnTo: location.href,
         search: {},
-        link: (section, projectId, item) => ({
-          to: location.pathname,
-          search: { ...location.search, settings: section, settingsProject: projectId },
-          resetScroll: false,
-          state: (previous) =>
-            settingsOpenState(previous, { overlay: false, owner: 'library', oneShot: false, item }),
-        }),
+        link: (view, project, item) =>
+          libraryLink(view as LibraryView, project ? { project } : {}, item),
       }}
     >
       {children}
@@ -82,7 +70,7 @@ function SettingsBridge({ children }: { children: ReactNode }) {
   );
 }
 
-async function render(url: string, children?: ReactNode, locale: 'en' | 'ko' = 'en') {
+async function render(url: string) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRootRoute({
     component: () => (
@@ -101,7 +89,7 @@ async function render(url: string, children?: ReactNode, locale: 'en' | 'ko' = '
     createRoute({
       getParentRoute: () => root,
       path: `/library/${view}`,
-      component: () => children ?? <LibraryPage view={view} />,
+      component: () => <LibraryPage view={view} />,
     }),
   );
   const router = createRouter({
@@ -121,7 +109,7 @@ async function render(url: string, children?: ReactNode, locale: 'en' | 'ko' = '
   });
   await act(async () => {
     reactRoot.render(
-      <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <RouterProvider router={router} />
       </IntlProvider>,
     );
@@ -138,15 +126,13 @@ async function settle() {
     });
 }
 
+const pending = () => new Promise<never>(() => {});
 const byText = (container: HTMLElement, selector: string, text: string | RegExp) =>
   [...container.querySelectorAll<HTMLElement>(selector)].find((element) =>
     typeof text === 'string'
       ? element.textContent?.trim() === text
       : text.test(element.textContent ?? ''),
   );
-
-const groupOf = (container: HTMLElement, group: string) =>
-  container.querySelector<HTMLElement>(`[data-resource-group="${group}"]`);
 
 const resource = {
   license: null,
@@ -233,6 +219,19 @@ const mcp: ProjectToolConfigRevision = {
   ],
 } as unknown as ProjectToolConfigRevision;
 
+const profile = {
+  profileId: 'writer',
+  revision: 1,
+  name: 'Writer',
+  policy: 'strict',
+  resources: [],
+  allowedTools: ['read'],
+  startupCommands: [],
+  managementRevision: 0,
+  archivedAt: null,
+  usages: [],
+};
+
 function harnesses(overrides: Record<string, unknown> = {}) {
   return {
     entries: vi.fn(async () => [
@@ -250,6 +249,22 @@ function harnesses(overrides: Record<string, unknown> = {}) {
       }),
     ]),
     projectTools: vi.fn(async () => mcp),
+    mcpHistory: vi.fn(async () => []),
+    mcpUsages: vi.fn(async () => []),
+    mcpAddReceipts: vi.fn(async () => ({ receipts: [] })),
+    resources: vi.fn(async () => []),
+    resource: vi.fn(pending),
+    readEntry: vi.fn(pending),
+    skillEvaluations: vi.fn(pending),
+    skillAdoptions: vi.fn(pending),
+    skillPreview: vi.fn(pending),
+    profileManagement: vi.fn(async () => [profile]),
+    default: vi.fn(async (scope: string, scopeId = 'default') => ({
+      scope,
+      scopeId,
+      revision: 0,
+      binding: null,
+    })),
     ...overrides,
   };
 }
@@ -292,12 +307,12 @@ it.each(LIBRARY_VIEWS)('frames the %s view with the library title and its tab', 
   );
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
   const name = (tab: HTMLElement) => tab.querySelector('span > span:last-child')?.textContent;
-  expect(tabs.map(name)).toEqual(['Skills', 'Bots', 'Resources']);
+  expect(tabs.map(name)).toEqual(LIBRARY_VIEWS.map((each) => messages.Library.view[each]));
   expect(
     name(tabs.find((tab) => tab.getAttribute('aria-selected') === 'true') as HTMLElement),
-  ).toBe(view[0]?.toUpperCase() + view.slice(1));
+  ).toBe(messages.Library.view[view]);
   if (view === 'skills') {
-    expect(container.querySelector('table')?.textContent).toContain('Code review');
+    expect(container.textContent).toContain('Code review');
     expect(byText(container, 'button', 'Create skill')).toBeTruthy();
     expect(byText(container, 'button', 'Import')).toBeTruthy();
   }
@@ -320,185 +335,80 @@ it('uses the last opened project without a filter and offers a project filter', 
   ).toBeTruthy();
 });
 
-it('adds the settings dialog to the current library address from Manage', async () => {
-  const { container, router } = await render(
-    '/library/resources?project=project_1&returnTo=%2Fsessions%2Fsession_a',
-  );
-  const manage = container.querySelector<HTMLAnchorElement>('a[aria-label="Manage Local tools"]');
-  expect(manage).toBeTruthy();
-  await act(async () => manage?.click());
-  await settle();
-  expect(router.state.location.pathname).toBe('/library/resources');
-  expect(router.state.location.search).toMatchObject({
-    project: 'project_1',
-    returnTo: '/sessions/session_a',
-    settings: 'mcp',
-    settingsProject: 'project_1',
-  });
-  expect(container.textContent).not.toContain('Code review');
-  const hook = container.querySelector<HTMLAnchorElement>(
-    'a[aria-label="Manage Notify on finish"]',
-  );
-  expect(new URL(hook?.href ?? '', 'http://x').searchParams.get('settings')).toBe('hooks');
-});
-
-// features/library.md: Manage opens the dialog with that resource chosen. The row's key rides in
-// history state; the address carries only the section and project.
-it('carries the managed row’s key to the dialog, outside the address', async () => {
-  const { container, router } = await render('/library/resources?project=project_1');
-  const open = async (label: string) => {
-    const link = container.querySelector<HTMLAnchorElement>(`a[aria-label="Manage ${label}"]`);
-    expect(link).toBeTruthy();
-    await act(async () => link?.click());
-    await settle();
-    const { location } = router.state;
-    const carried = settingsItemOf(location.state);
-    expect(location.href).not.toContain(encodeURIComponent(String(carried)));
-    expect(Object.values(location.search)).not.toContain(carried);
-    await act(async () => router.history.back());
-    await settle();
-    expect(router.state.location.search).not.toHaveProperty('settings');
-    expect(settingsItemOf(router.state.location.state)).toBeUndefined();
-    return { section: (location.search as { settings?: string }).settings, carried };
+it('opens a Harness from the skill that uses it, chosen, with nothing of it in the address', async () => {
+  const used = {
+    ...entry('skill', 'Code review', 'Created in Corral', 1),
+    profiles: [{ profileId: 'writer', revision: 1, name: 'Writer' }],
   };
-  expect(await open('Notify on finish')).toEqual({
-    section: 'hooks',
-    carried: `${hash(2)}:extensions/hook.ts`,
-  });
-  expect(await open('Local tools')).toEqual({ section: 'mcp', carried: 'mcp_local' });
-  expect(await open('lint-pack')).toEqual({ section: 'hooks', carried: hash(3) });
-});
-
-it('shows a failed group with its failure and a retry while the other groups stay', async () => {
-  const packages = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValue([packageView('lint-pack', 3)]);
-  fixture.services = { ...fixture.services, harnesses: harnesses({ packages }) };
-  const { container } = await render('/library/resources?project=project_1');
-  const group = groupOf(container, 'packages') as HTMLElement;
-  expect(group.textContent).toContain('Could not load Packages.');
-  expect(group.textContent).not.toContain('None');
-  expect(group.querySelector('[role="alert"]')).toBeTruthy();
-  expect(groupOf(container, 'hooks')?.textContent).toContain('Notify on finish');
-  expect(groupOf(container, 'mcp')?.textContent).toContain('Local tools');
-  const retry = byText(group, 'button', 'Try again');
-  await act(async () => retry?.click());
-  await settle();
-  expect(packages).toHaveBeenCalledTimes(2);
-  expect(groupOf(container, 'packages')?.textContent).toContain('lint-pack');
-  expect(groupOf(container, 'packages')?.textContent).not.toContain('Could not load');
-});
-
-it('shows a refused package with its limit reason and the next step', async () => {
-  const { container } = await render(
-    '/library/resources',
-    <ResourceTable
-      group="packages"
-      projectId="project_1"
-      rows={[
-        {
-          key: 'refused',
-          name: 'huge-pack',
-          scope: 'personal',
-          state: 'refused',
-          issue: 'package_limit',
-        },
-      ]}
-    />,
-  );
-  expect(container.textContent).toContain('Not installed');
-  expect(container.textContent).toContain(
-    'Install refused: the package is over the size or file-count limit.',
-  );
-  expect(container.textContent).toContain(
-    'Leave out files it does not need or split the package, then review it again.',
-  );
-});
-
-it('says when a package with a root SKILL.md was read as one Skill', async () => {
-  const { container } = await render('/library/resources?project=project_1');
-  const packages = groupOf(container, 'packages') as HTMLElement;
-  const row = [...packages.querySelectorAll('tr')].find((tr) =>
-    tr.textContent?.includes('writing-skill'),
-  );
-  expect(row?.textContent).toContain('read as one Skill');
-  expect(row?.textContent).toContain('move SKILL.md into a skills folder');
-});
-
-it('shows the browser demo one empty state that says resources need the local server', async () => {
-  fixture.services = { ...fixture.services, mode: 'browser', harnesses: null };
-  const { container } = await render('/library/resources');
-  const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
-  expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
-  expect(panel.textContent?.match(/Available with the local server/g)).toHaveLength(1);
-  for (const group of ['skills', 'hooks', 'extensions', 'packages', 'mcp'])
-    expect(groupOf(container, group)).toBeNull();
-  expect(panel.textContent).not.toContain('None');
-  expect(panel.querySelector('[role="alert"]')).toBeNull();
-});
-
-it('shows one empty state with a way to add each kind when nothing is installed', async () => {
   fixture.services = {
     ...fixture.services,
-    harnesses: harnesses({
-      entries: vi.fn(async () => []),
-      packages: vi.fn(async () => []),
-      projectTools: vi.fn(async () => ({ ...mcp, mcpServers: [] })),
-    }),
+    harnesses: harnesses({ entries: vi.fn(async () => [used]) }),
   };
-  const { container } = await render('/library/resources?project=project_1');
-  const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
-  expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
-  expect(panel.textContent).not.toContain('None');
-  for (const group of ['skills', 'hooks', 'extensions', 'packages', 'mcp'])
-    expect(groupOf(container, group)).toBeNull();
-  const sections = [...panel.querySelectorAll<HTMLAnchorElement>('a[aria-label^="Manage "]')].map(
-    (link) => new URL(link.href, 'http://x').searchParams.get('settings'),
-  );
-  expect(new Set(sections)).toEqual(new Set(['hooks', 'mcp']));
-});
-
-it('lists only the groups that have items or failed, and keeps the others one click away', async () => {
-  const packages = vi.fn().mockRejectedValue(new Error('offline'));
-  fixture.services = {
-    ...fixture.services,
-    harnesses: harnesses({
-      entries: vi.fn(async () => [entry('skill', 'Code review', 'Created in Corral', 1)]),
-      packages,
-      projectTools: vi.fn(async () => ({ ...mcp, mcpServers: [] })),
-    }),
-  };
-  const { container, router } = await render('/library/resources?project=project_1');
-  expect(groupOf(container, 'skills')).toBeNull();
-  expect(container.textContent).not.toContain('Code review');
-  expect(groupOf(container, 'packages')?.textContent).toContain('Could not load Packages.');
-  for (const group of ['hooks', 'extensions', 'mcp']) expect(groupOf(container, group)).toBeNull();
-  expect(container.textContent).not.toContain('None');
-  const mcpManage = container.querySelector<HTMLAnchorElement>(
-    'a[aria-label="Manage MCP servers"]',
-  );
-  expect(new URL(mcpManage?.href ?? '', 'http://x').searchParams.get('settings')).toBe('mcp');
-  const hooksManage = container.querySelector<HTMLAnchorElement>('a[aria-label="Manage Hooks"]');
-  expect(new URL(hooksManage?.href ?? '', 'http://x').searchParams.get('settings')).toBe('hooks');
-  // An empty group's Add opens the section with nothing to choose.
-  await act(async () => hooksManage?.click());
+  const { container, router } = await render('/library/skills?project=project_1');
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-library-item]')?.click());
   await settle();
-  expect(router.state.location.search).toMatchObject({ settings: 'hooks' });
-  expect(settingsItemOf(router.state.location.state)).toBeUndefined();
+  await act(async () => byText(container, 'aside a', 'Writer')?.click());
+  await settle();
+  expect(router.state.location.href).toBe('/library/harness?project=project_1');
+  expect(container.querySelector('aside')?.getAttribute('aria-label')).toBe('Writer');
 });
 
-it('never shows local paths or tokens in resource rows', async () => {
-  const { container } = await render('/library/resources?project=project_1');
-  const text = container.textContent ?? '';
-  expect(text).toContain('lint-pack');
-  expect(text).toContain('Remote search');
-  expect(text).not.toMatch(/\/home\/|\/usr\/|token|abc123|npm:/);
+it('keeps an unsaved harness when settings search points at a row of the same view', async () => {
+  const { container, router } = await render('/library/harness?project=project_1');
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-library-item]')?.click());
+  await settle();
+  const name = [...container.querySelectorAll<HTMLInputElement>('aside input')].find(
+    (input) => input.value === 'Writer',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Mine');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    void router.navigate(libraryLink('harness', { project: 'project_1' }, 'row:harness-list'));
+  });
+  await settle();
+  expect(name.isConnected).toBe(true);
+  expect(name.value).toBe('Mine');
 });
+
+it('closes the open detail with Escape from the row that opened it', async () => {
+  const { container } = await render('/library/skills?project=project_1');
+  const row = container.querySelector<HTMLButtonElement>('[data-library-item]')!;
+  row.focus();
+  await act(async () => row.click());
+  await settle();
+  expect(container.querySelector('aside')).not.toBeNull();
+  await act(async () => {
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await settle();
+  expect(container.querySelector('aside')).toBeNull();
+});
+
+it.each([
+  ['mcp', 'Remote search'],
+  ['hooks', 'Notify on finish'],
+  ['harness', 'Writer'],
+] as const)('lists what the %s view holds, without local paths or tokens', async (view, name) => {
+  const { container } = await render(`/library/${view}?project=project_1`);
+  expect(container.textContent).toContain(name);
+  expect(container.textContent).not.toMatch(/\/home\/|\/usr\/|token|abc123/);
+});
+
+it.each(['mcp', 'hooks', 'harness'] as const)(
+  'says once that the %s view needs the local server in the browser demo',
+  async (view) => {
+    fixture.services = { ...fixture.services, mode: 'browser', harnesses: null };
+    const { container } = await render(`/library/${view}`);
+    expect(container.textContent?.split(messages.Library.localOnly)).toHaveLength(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  },
+);
 
 it('preserves project and return path when changing library views', async () => {
   const { container, router } = await render(
-    '/library/resources?project=project_1&returnTo=%2Fsessions%2Fs',
+    '/library/mcp?project=project_1&returnTo=%2Fsessions%2Fs',
   );
   const tab = container.querySelector<HTMLElement>('[role="tab"][data-view="skills"]');
   await act(async () => tab?.click());

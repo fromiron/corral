@@ -29,8 +29,10 @@ import { Ellipsis } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type Ref, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { DecisionDocument } from './DecisionDocument.tsx';
 import { useHandoffChecks } from './handoffChecks.ts';
 import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
+import { faceIn } from './meetingBots.ts';
 import { useSessionAge } from './useSessionAge.ts';
 
 const PHASE_ICON: Partial<Record<WorkPhase, AgentStatus>> = {
@@ -108,9 +110,11 @@ function useOutcome(receipt: MeetingHandoffReceipt, outgoing: boolean) {
   };
 }
 
-function useReason({ reason, detail, state }: MeetingHandoffReceipt) {
+export function useReason(receipt: MeetingHandoffReceipt | null) {
   const t = useTranslations('MeetingsHandoff');
   const failure = useFailureText();
+  if (!receipt) return null;
+  const { reason, detail, state } = receipt;
   if (state === 'cancelled') return null;
   const known = MeetingHandoffReason.safeParse(reason);
   if (known.success) return t(`reason.${known.data}`);
@@ -124,6 +128,8 @@ export function HandoffRow({
   namesDecision,
   busy,
   rowRef,
+  focusItem,
+  itemRef,
   onAct,
 }: {
   receipt: MeetingHandoffReceipt;
@@ -131,7 +137,9 @@ export function HandoffRow({
   meeting?: MeetingView | undefined;
   namesDecision: boolean;
   busy: boolean;
-  rowRef: Ref<HTMLLIElement>;
+  rowRef?: Ref<HTMLLIElement> | undefined;
+  focusItem?: string | undefined;
+  itemRef?: ((node: HTMLLIElement | null) => void) | undefined;
   onAct: (action: HandoffAction, askedId?: string) => void;
 }) {
   const t = useTranslations('MeetingsHandoff');
@@ -139,13 +147,17 @@ export function HandoffRow({
   const age = useSessionAge();
   const details = useId();
   const [open, setOpen] = useState(false);
+  const [shownFor, setShownFor] = useState<string>();
+  if (focusItem !== shownFor) {
+    setShownFor(focusItem);
+    if (focusItem) setOpen(true);
+  }
   const { ended, words, rows, icon } = useOutcome(receipt, outgoing);
   const gone = outgoing ? receipt.targetDeleted : receipt.sourceDeleted;
   const intact = !receipt.sourceDeleted && !receipt.targetDeleted;
   const other = (outgoing ? receipt.targetTitle : receipt.sourceTitle) || t('untitledSession');
-  const goal = namesDecision
-    ? meeting?.decisions?.find((item) => item.versionId === receipt.decisionVersionId)?.content.goal
-    : undefined;
+  const decision = meeting?.decisions?.find((item) => item.versionId === receipt.decisionVersionId);
+  const goal = namesDecision ? decision?.content.goal : undefined;
   const subject = gone ? t('deletedSession', { title: other }) : other;
   const why = useReason(receipt);
   const criteria = receipt.criteria ?? [];
@@ -181,7 +193,12 @@ export function HandoffRow({
       )}
     >
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
-        <div className="flex min-w-48 flex-1 items-start gap-2.5">
+        <div
+          className={cn(
+            'flex flex-1 items-start gap-2.5',
+            startable || stoppable || askable ? 'min-w-48' : 'min-w-0',
+          )}
+        >
           <span className="grid h-5 shrink-0 place-items-center">
             <AgentStatusIcon status={icon} />
           </span>
@@ -249,7 +266,7 @@ export function HandoffRow({
               {t('cancel')}
             </Button>
           ) : null}
-          {first ? (
+          {first && meeting ? (
             <Button
               variant="tertiary"
               size="compact"
@@ -257,7 +274,12 @@ export function HandoffRow({
               disabled={busy}
               onClick={() => onAct('rediscuss', first.participantId)}
             >
-              <AgentAvatar name={first.name} face={first.face} size={18} round />
+              <AgentAvatar
+                name={first.name}
+                face={faceIn(meeting.config, first.participantId)}
+                size={18}
+                round
+              />
               <span className="truncate">{t('askAgain', { name: first.name })}</span>
             </Button>
           ) : askable ? (
@@ -332,7 +354,14 @@ export function HandoffRow({
       </div>
       <Collapse open={open} id={details}>
         <div className="flex flex-col gap-3 pt-1 pl-6">
-          {criteria.length ? (
+          {decision ? (
+            <DecisionDocument
+              content={decision.content}
+              items={decision.itemMetadata ?? []}
+              focusItem={focusItem}
+              lineRef={itemRef}
+            />
+          ) : criteria.length ? (
             <section className="grid gap-1">
               <h3 className="text-caption text-muted-foreground">{t('criteria')}</h3>
               <ol className="list-decimal pl-5 marker:text-muted-foreground">

@@ -25,6 +25,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { connectedModels, isIdentifier, modelKey, profileNameFor } from './modelConnections.ts';
 
@@ -499,17 +500,21 @@ export function ModelProfilesEditor({
   useSettingsForm({ dirty, pending: saving, save });
 
   return (
-    <section aria-label={t('heading')} className="flex flex-col gap-3">
-      <div className="flex min-h-9 items-center justify-end gap-3">
+    <SettingsGroup
+      bare
+      title={t('heading')}
+      count={rows.length || undefined}
+      aside={
         <Button ref={addRef} variant="tertiary" size="compact" onClick={add} disabled={saving}>
           <Plus aria-hidden />
           {t('add')}
         </Button>
-      </div>
-      {rows.length === 0 ? (
-        <p className="m-0 text-body text-muted-foreground">{t('empty')}</p>
-      ) : null}
-      <div ref={listRef} className="flex flex-col">
+      }
+    >
+      <div ref={listRef} className="settings-box">
+        {rows.length === 0 ? (
+          <p className="m-0 px-4 py-3 text-body text-muted-foreground">{t('empty')}</p>
+        ) : null}
         {rows.map((row, index) => {
           const name = row.id.trim() || t('nameOf', { n: index + 1 });
           const resolution = resolutionOf(row);
@@ -527,7 +532,7 @@ export function ModelProfilesEditor({
               key={row.uid}
               data-profile-row={row.uid}
               data-profile-id={row.original?.id}
-              className={index > 0 ? 'border-t border-border py-2' : 'py-2'}
+              className="px-4 py-2"
             >
               {/* Narrow, the name takes its own line and the model field the full width under it. */}
               <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
@@ -715,7 +720,7 @@ export function ModelProfilesEditor({
       {dirty || conflict ? (
         <div
           data-save-bar=""
-          className="sticky bottom-0 z-10 -mx-2 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-2 py-2"
+          className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-2 py-2"
         >
           {conflict ? (
             <p
@@ -750,6 +755,6 @@ export function ModelProfilesEditor({
           </Button>
         </div>
       ) : null}
-    </section>
+    </SettingsGroup>
   );
 }

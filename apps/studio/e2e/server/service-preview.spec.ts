@@ -9,9 +9,9 @@ import {
   closePanel,
   closeSettings,
   newConversation,
-  openFolderSettings,
   openPane,
   openPanelTab,
+  openProjectSettings,
   requestBox,
   stopRun,
 } from '../workbench.ts';
@@ -119,7 +119,7 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
   try {
     // a linked folder's session runs commands in the built-in work style.
     await corral.open('/');
-    const folder = await openFolderSettings(page);
+    const folder = await openProjectSettings(page);
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
     await closeSettings(page);

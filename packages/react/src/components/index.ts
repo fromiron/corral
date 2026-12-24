@@ -1,4 +1,5 @@
 export { useControllable } from '../hooks/use-controllable.ts';
+export { useFluidHover, useRegisterFluidHoverItem } from '../hooks/use-fluid-hover.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
 export { Elevated } from '../lib/elevated.tsx';
@@ -97,7 +98,7 @@ export {
   type AgentTreeLabels,
   type AgentTreeNode,
 } from './agent/agent-tree.tsx';
-export { BotFace, isPetFace } from './agent/bot-face.tsx';
+export { BotFace, BotFigure, isPetFace } from './agent/bot-face.tsx';
 export { BotFaces, type BotFacesProps } from './agent/bot-faces.tsx';
 export {
   ConnectedMark,
@@ -150,6 +151,7 @@ export {
   type ModelPickerReasoning,
   type ModelPickerSearch,
 } from './agent/model-picker.tsx';
+export { type PeekingPet, PeekingPets, type PetActivity } from './agent/peeking-pets.tsx';
 export { type PetPose, PetSprite } from './agent/pet-sprite.tsx';
 export {
   type PlanStep,
@@ -348,6 +350,7 @@ export {
 } from './ui/command-menu.tsx';
 export * from './ui/dialog.tsx';
 export { FileThumbnail } from './ui/file-thumbnail.tsx';
+export { FluidHoverHighlight } from './ui/fluid-hover-highlight.tsx';
 export * from './ui/input.tsx';
 export {
   InputCopy,

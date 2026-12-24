@@ -732,9 +732,12 @@ describe('role skill snapshots at the SDK boundary', () => {
     },
   );
 
+  const roleTools = WorkTool.options.filter(
+    (name) => name !== 'workspace_status' && name !== 'propose',
+  );
   it.each([
-    ['pi', WorkTool.options],
-    ['hashline', WorkTool.options],
+    ['pi', roleTools],
+    ['hashline', roleTools],
     ['hashline', ['read_file']],
     ['pi', []],
     ['hashline', ['run_command', 'preview_app', 'preview_action']],

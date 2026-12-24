@@ -7,9 +7,9 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@corral/react/components';
-import { Ellipsis, MessagesSquare, Presentation } from '@corral/react/icons';
+import { Ellipsis } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands, useRegisteredCommands } from '../../commandRegistry.ts';
 import { projectsChanged } from '../../projects.ts';
@@ -24,20 +24,21 @@ import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 export function MeetingActions({
   session,
   activeRoundId,
-  board,
-  onView,
+  decisions,
+  onDecisions,
   onParticipants,
 }: {
   session: WorkSession;
   activeRoundId: string | null;
-  board: boolean;
-  onView(view: 'chat' | 'board'): void;
+  decisions: ReactNode;
+  onDecisions?: (() => void) | undefined;
   onParticipants(): void;
 }) {
   const { repository, sessionDeletion } = useServices();
   const router = useRouter();
   const t = useTranslations('Sessions');
   const tm = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const td = useTranslations('Desktop');
   const chatDensityRow = useChatDensityRow();
   const command = useTranslations('Commands');
@@ -88,6 +89,9 @@ export function MeetingActions({
       group,
       run: onParticipants,
     },
+    ...(onDecisions
+      ? [{ id: 'session:decisions', title: tb('title'), group, run: onDecisions }]
+      : []),
     {
       id: 'session:rename',
       title: command('rename'),
@@ -134,27 +138,7 @@ export function MeetingActions({
           {error}
         </p>
       ) : null}
-      <fieldset data-meeting-views className="flex shrink-0 gap-0.5">
-        <legend className="sr-only">{tm('views.label')}</legend>
-        <Button
-          variant={board ? 'ghost' : 'secondary'}
-          size="compact"
-          aria-pressed={!board}
-          onClick={() => onView('chat')}
-        >
-          <MessagesSquare />
-          {tm('views.chat')}
-        </Button>
-        <Button
-          variant={board ? 'secondary' : 'ghost'}
-          size="compact"
-          aria-pressed={board}
-          onClick={() => onView('board')}
-        >
-          <Presentation />
-          {tm('views.board')}
-        </Button>
-      </fieldset>
+      {decisions}
       <Menu>
         <MenuTrigger
           render={
@@ -170,6 +154,7 @@ export function MeetingActions({
         <MenuPopup align="end" className="min-w-52">
           {chatDensityRow()}
           {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
+          {onDecisions ? <MenuItem onClick={onDecisions}>{tb('title')}</MenuItem> : null}
           <MenuItem onClick={onParticipants}>{tm('participants')}</MenuItem>
           <MenuSeparator />
           <MenuItem disabled={busy} onClick={() => setRenaming(session)}>

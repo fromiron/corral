@@ -816,7 +816,7 @@ test('the quote key binds in settings, and a browser’s Alt key is refused', as
   page,
   corral,
 }) => {
-  await corral.open('/settings?section=shortcuts');
+  await corral.open('/settings/shortcuts');
   const row = page.getByRole('button', {
     name: /, change shortcut for Quote the selected reply text$/,
   });

@@ -40,7 +40,7 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
   const active = useRouterState({
     select: ({ location }) =>
       location.pathname.startsWith('/settings') ||
-      location.pathname === '/library/skills' ||
+      location.pathname.startsWith('/library') ||
       Boolean((location.search as Record<string, unknown>).settings),
   });
   const forms = useRef(new Set<Entry>()).current;
@@ -62,25 +62,11 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
   };
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
-      // The project picker changes preview tools, not the server-owned profile draft.
-      if (
-        current.pathname === next.pathname &&
-        (current.pathname === '/settings/harness' ||
-          (current.search as Record<string, unknown>).settings === 'harness')
-      ) {
-        const {
-          projectId: _a,
-          settingsProject: _b,
-          returnTo: _returnA,
-          ...before
-        } = current.search as Record<string, unknown>;
-        const {
-          projectId: _c,
-          settingsProject: _d,
-          returnTo: _returnB,
-          ...after
-        } = next.search as Record<string, unknown>;
-        if (JSON.stringify(before) === JSON.stringify(after)) return false;
+      // A harness is kept by the server for every project; the picker only changes its preview.
+      if (current.pathname === '/library/harness' && next.pathname === current.pathname) {
+        const rest = (search: object) =>
+          JSON.stringify({ ...search, project: undefined, returnTo: undefined });
+        if (rest(current.search) === rest(next.search)) return false;
       }
       if (
         current.pathname === next.pathname &&

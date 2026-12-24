@@ -1049,10 +1049,9 @@ it.each([
     };
     const page = await renderPage();
     await settle();
-    expect(page.querySelector('h2 + a')?.getAttribute('href')).toBe(href);
-    expect(page.querySelector('h2 + a')?.textContent).toBe(
-      projectId ? messages.Compare.back : 'Choose a project',
-    );
+    const home = projectId ? messages.Compare.back : 'Choose a project';
+    const links = [...page.querySelectorAll('a')].filter((link) => link.textContent === home);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([href]);
   },
 );
 
