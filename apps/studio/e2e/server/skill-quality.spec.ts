@@ -125,6 +125,8 @@ test('evaluate, review, retry a lost adoption response and roll back after reloa
   await expect(
     panel.getByRole('button', { name: 'Roll back this adoption', exact: true }),
   ).toBeEnabled();
+  // The list of choices leaves the page a moment after a choice, its focus guards with it.
+  await expect(page.locator('[data-base-ui-focus-guard]')).toHaveCount(0);
   expect(
     (await new AxeBuilder({ page }).include('[data-testid="skill-quality"]').analyze()).violations,
   ).toEqual([]);
