@@ -1,5 +1,6 @@
 import { ApiError } from '@corral/client';
 import {
+  type MeetingDecisionContent,
   type MeetingHandoffReceipt,
   MeetingHandoffRequest,
   type MeetingView,
@@ -155,7 +156,7 @@ export function HandoffSheet({
   const written = sent ? sent.acceptanceCriteria.join('\n') : criteriaOf(criteriaEdit, base, view);
   const criteria = linesOf(written);
   const { goal: _goal, ...restLines } = base.rest;
-  const restCount = Object.values(restLines).reduce((sum, lines) => sum + lines.length, 0);
+  const restCount = linesIn(base.rest);
   const restKept = withoutRest !== base.key;
   const overLimit = planCriteriaLimit(criteria);
   const decided = decidedLines(lanes);
@@ -315,6 +316,16 @@ export function HandoffSheet({
           <DialogTitle>{tb('handOff')}</DialogTitle>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-4 text-body">
+          {pending ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="min-w-0 flex-1 basis-60">
+                {t('pending')}
+              </p>
+              <Button variant="tertiary" disabled={busy} onClick={() => void retry(pending)}>
+                {t('retry')}
+              </Button>
+            </div>
+          ) : null}
           <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4">
             <div className="grid gap-1">
               <div className="flex min-h-7 items-center gap-2">
@@ -400,7 +411,14 @@ export function HandoffSheet({
               ) : null}
             </div>
             {sent ? (
-              <DecisionDocument content={{ ...sent, acceptanceCriteria: [] }} />
+              <details data-draft-rest className="min-w-0">
+                <summary className="text-caption text-muted-foreground">
+                  {t('rest', { count: linesIn({ ...sent, acceptanceCriteria: [] }) })}
+                </summary>
+                <div className="mt-2">
+                  <DecisionDocument content={{ ...sent, acceptanceCriteria: [] }} />
+                </div>
+              </details>
             ) : restCount ? (
               <details data-draft-rest className="min-w-0">
                 <summary className="text-caption text-muted-foreground">
@@ -504,16 +522,6 @@ export function HandoffSheet({
               {t('modelUnavailable')}
             </p>
           ) : null}
-          {pending ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="status" className="min-w-0 flex-1 basis-60">
-                {t('pending')}
-              </p>
-              <Button variant="tertiary" disabled={busy} onClick={() => void retry(pending)}>
-                {t('retry')}
-              </Button>
-            </div>
-          ) : null}
           {error || why ? (
             <p role="alert" className="text-danger wrap-anywhere">
               {error || why}
@@ -548,6 +556,9 @@ export function HandoffSheet({
     </Dialog>
   );
 }
+
+const linesIn = ({ goal: _goal, ...lines }: MeetingDecisionContent) =>
+  Object.values(lines).reduce((sum, field) => sum + field.length, 0);
 
 const linesOf = (text: string) =>
   text
