@@ -3,7 +3,7 @@ import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import { checkCoverage, resultSummary } from './runResult.ts';
+import { checkCoverage, checksWaiting, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
   verdict,
@@ -66,7 +66,12 @@ export function RunVerdictLine({
       if (incomplete) notes.push(t('incomplete', { count: incomplete }));
       if (earlier.length) notes.push(t('earlierOnly', { count: earlier.length }));
       if (checks.kind === 'running')
-        parts.push(t('running', { completed: checks.completed, total: checks.total }));
+        parts.push(
+          t(checksWaiting(bundle) ? 'queued' : 'running', {
+            completed: checks.completed,
+            total: checks.total,
+          }),
+        );
       else if (notes.length) {
         if (pass) parts.push(results('checks.pass', { count: pass }));
       } else if (checks.kind === 'evaluated')

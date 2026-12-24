@@ -95,6 +95,7 @@ function useOutcome(receipt: MeetingHandoffReceipt, outgoing: boolean) {
           alarm: checks.files === 'changed',
         });
     } else if (checks?.kind === 'running') words.push({ key: 'checks', text: t('checksRunning') });
+    else if (checks?.kind === 'waiting') words.push({ key: 'checks', text: t('checksWaiting') });
     else if (read.state === 'failed') words.push({ key: 'checks', text: t('checksUnread') });
     else if (checks?.kind === 'none' && !NO_CHECKS_EXPECTED.has(phase))
       words.push({ key: 'checks', text: t('checksNone') });
