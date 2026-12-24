@@ -242,13 +242,13 @@ export function HarnessManager({
   };
   const [toolNames, setToolNames] = useState(emptyProfile().allowedTools.join(', '));
   const [commands, setCommands] = useState('');
-  const [previewState, setPreviewState] = useState<{
-    projectId: string | undefined;
-    value: HarnessPreview;
-  } | null>(null);
-  const preview = previewState?.projectId === projectId ? (previewState?.value ?? null) : null;
+  const [previewState, setPreviewState] = useState<{ of: string; value: HarnessPreview } | null>(
+    null,
+  );
+  const previewOf = JSON.stringify([projectId, selected?.profileId, selected?.revision]);
+  const preview = previewState?.of === previewOf ? previewState.value : null;
   const setPreview = (value: HarnessPreview | null) =>
-    setPreviewState(value ? { projectId, value } : null);
+    setPreviewState(value ? { of: previewOf, value } : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [refusal, setRefusal] = useState<HarnessRefusalState | null>(null);
@@ -1054,14 +1054,16 @@ export function HarnessManager({
                   onChange={(e) => setSearch(e.target.value)}
                 />
               ) : null}
-              <Button
-                {...settingsRowTarget(navigation.item, 'harness-list')}
-                size="compact"
-                disabled={busy}
-                onClick={() => void create()}
-              >
-                {t('newProfile')}
-              </Button>
+              {profiles.length ? (
+                <Button
+                  {...settingsRowTarget(navigation.item, 'harness-list')}
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => void create()}
+                >
+                  {t('newProfile')}
+                </Button>
+              ) : null}
             </>,
             toolbar,
           )

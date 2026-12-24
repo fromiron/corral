@@ -2,7 +2,7 @@ import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import { PeekingPets } from '@corral/react/components';
 import { type ReactNode, type Ref, useCallback, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { type PersonActivity, personActivity } from '../../meetingActivity.ts';
+import { personActivity } from '../../meetingActivity.ts';
 import { useMeetingPeople } from '../../meetingPeople.ts';
 
 const SEAT = 60;
@@ -42,8 +42,11 @@ export function MeetingPets({
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
   const { nameOf, faceOf } = useMeetingPeople(view.config);
-  const words = (id: string, activity: PersonActivity['activity']) => {
+  const tp = useTranslations('Presence');
+  const words = (id: string) => {
+    const { activity, stopping } = personActivity(view, id);
     if (activity === 'rest') return undefined;
+    if (stopping) return tp('state.stopping');
     if (activity === 'sealed') return tb('deck.sealedAnswer');
     if (activity === 'failed') return t('status.failed');
     return id === SECRETARY_ID && view.liveNotes?.readingRoundId
@@ -66,7 +69,7 @@ export function MeetingPets({
           (id === SECRETARY_ID && nameOf(id) !== t('secretary') ? t('secretary') : undefined),
         face,
         activity,
-        status: words(id, activity),
+        status: words(id),
         finished,
         chosen: chosen.includes(id),
         apart: id === SECRETARY_ID,

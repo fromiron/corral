@@ -160,6 +160,7 @@ export function meetingRows(view: MeetingView): MeetingRow[] {
 
 export interface PersonActivity {
   activity: PetActivity;
+  stopping: boolean;
   finished: string | undefined;
 }
 
@@ -196,6 +197,7 @@ export function personActivity(view: MeetingView, participantId: string): Person
           : failed
             ? 'failed'
             : 'rest',
+    stopping: Boolean(running?.round.stoppedAt),
     finished: done?.round.roundId,
   };
 }

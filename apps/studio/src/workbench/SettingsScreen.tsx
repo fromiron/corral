@@ -75,7 +75,16 @@ function holdScreen(screen: HTMLElement | null) {
       screen
     ).focus({ preventScroll: true });
   }
+  const leaveWithoutFocus = (event: globalThis.KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.target !== document.body) return;
+    screen.focus({ preventScroll: true });
+    screen.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  };
+  document.addEventListener('keydown', leaveWithoutFocus);
   return () => {
+    document.removeEventListener('keydown', leaveWithoutFocus);
     release();
     returnFocus(opener);
   };

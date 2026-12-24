@@ -134,13 +134,14 @@ export function FirstRequest({
   const disabled = busy || reading;
   const canSend =
     !disabled && text.trim().length > 0 && !tooLong && !blocked && binding !== undefined && !!level;
+  const [focusOnArrival] = useState(focus);
   const attached = useCallback(
     (node: HTMLDivElement | null) => {
       present.current = node !== null;
-      if (node && focus && document.activeElement === document.body)
+      if (node && focusOnArrival && document.activeElement === document.body)
         input.current?.focus({ preventScroll: true });
     },
-    [focus],
+    [focusOnArrival],
   );
   const edit = (body: string, files: TextAttachment[]) => {
     if (sending.current) return;

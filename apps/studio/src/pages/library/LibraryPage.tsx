@@ -9,6 +9,7 @@ import {
   TabPanel,
   Tabs,
   TabsList,
+  TermTooltip,
   tabStripItem,
   tabStripList,
 } from '@corral/react/components';
@@ -147,16 +148,25 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
           className="grid min-w-0 gap-6"
         >
           <div className="@container flex min-w-0 flex-wrap items-center justify-between gap-3">
-            <TabsList aria-label={t('views')} className={tabStripList}>
-              {LIBRARY_VIEWS.map((value) => (
-                <TabItem
-                  key={value}
-                  value={value}
-                  label={t(`view.${value}`)}
-                  data-view={value}
-                  className={tabStripItem}
-                />
-              ))}
+            <TabsList activateOnFocus={false} aria-label={t('views')} className={tabStripList}>
+              {LIBRARY_VIEWS.map((value) => {
+                const tab = (
+                  <TabItem
+                    key={value}
+                    value={value}
+                    label={t(`view.${value}`)}
+                    data-view={value}
+                    className={tabStripItem}
+                  />
+                );
+                return value === 'harness' ? (
+                  <TermTooltip key={value} term="harness" value={value} side="bottom">
+                    {tab}
+                  </TermTooltip>
+                ) : (
+                  tab
+                );
+              })}
             </TabsList>
             <div className="flex flex-wrap items-center gap-2">
               {returnTo ? (

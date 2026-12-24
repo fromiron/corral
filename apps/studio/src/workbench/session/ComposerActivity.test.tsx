@@ -662,6 +662,21 @@ it('reads the plan Todo only in the open panel, once, above the line and outside
   expect(view.toggle()?.getAttribute('aria-expanded')).toBe('false');
 });
 
+it('keeps the open panel and the count, without the old step, while the next plan is read', async () => {
+  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
+  const view = await mount(model({ live: true }), { ownActive: ownRun, rowShown: true });
+  const count = () => view.line()?.querySelector('[data-testid="activity-plan"]')?.textContent;
+  const before = count();
+  expect(before).toBeTruthy();
+  await act(async () => view.toggle()?.click());
+  await view.update(model({ live: true }, { status: { state: 'loading' } }));
+  expect(view.toggle()?.getAttribute('aria-expanded')).toBe('true');
+  expect(count()).toBe(before);
+  await act(async () => view.toggle()?.click());
+  expect(view.line()?.querySelector('[data-testid="activity-step"]')).toBeNull();
+  expect(visibleText(view.line())).not.toContain('Plan item 2');
+});
+
 it('marks the step in progress as the current step, with the kit plan rows', async () => {
   const view = await mount(model({ live: true }));
   await act(async () => view.toggle()?.click());

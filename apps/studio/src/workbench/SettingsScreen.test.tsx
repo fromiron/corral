@@ -116,3 +116,15 @@ it('leaves on Escape, but not on the Escape that clears its search or closes a p
     await shell.unmount();
   }
 });
+
+it('leaves on Escape after focus fell to the page, as from a button that turned off', async () => {
+  const { shell } = await openOverWork();
+  try {
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    await pressEscape(document.body);
+    await vi.waitFor(() => expect(screen()).toBeNull());
+  } finally {
+    await shell.unmount();
+  }
+});

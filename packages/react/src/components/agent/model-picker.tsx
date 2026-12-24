@@ -657,6 +657,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const triggerRef = useRef<HTMLButtonElement>(null);
     const popupRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const [, renderWithList] = useState(false);
+    const attachList = useCallback((node: HTMLDivElement | null) => {
+      listRef.current = node;
+      renderWithList(node !== null);
+    }, []);
     const searchRef = useRef<HTMLInputElement>(null);
 
     const current = models[selectedIndex];
@@ -1306,7 +1311,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                         )}
 
                         <div
-                          ref={listRef}
+                          ref={attachList}
                           id={`${id}-list`}
                           role="listbox"
                           tabIndex={searching ? -1 : 0}

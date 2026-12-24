@@ -1,6 +1,6 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
-import { answerLabel, meetingLine, meetingRows } from './meetingActivity.ts';
+import { answerLabel, meetingLine, meetingRows, personActivity } from './meetingActivity.ts';
 
 // The meeting's activity bar (workbench.md, the meeting's composer): what the closed line says
 // and which rows open below it, read from the meeting and from what is on screen.
@@ -144,7 +144,7 @@ describe('the rows', () => {
     ]);
   });
 
-  it('stopped, an answer still running is stopping, on its row and on the line', () => {
+  it('stopped, an answer still running is stopping, on its row, on the line and on its face', () => {
     const stopping = view([
       round('r1', [answer('p2', 'running'), answer('p3', 'stopped', '')], { stoppedAt: 'y' }),
     ]);
@@ -156,12 +156,14 @@ describe('the rows', () => {
       participantId: 'p2',
       stopping: true,
     });
+    expect(personActivity(stopping, 'p2').stopping).toBe(true);
     // Not stopped: answering.
     const going = view([round('r1', [answer('p2', 'running')])]);
     expect(meetingRows(going)).toEqual([
       { participantId: 'p2', runId: 'run_p2', waiting: 0, stopping: false },
     ]);
     expect(meetingLine(going, nothing)).toMatchObject({ kind: 'answering', stopping: false });
+    expect(personActivity(going, 'p2').stopping).toBe(false);
   });
 
   it('the secretary has its row like anyone', () => {

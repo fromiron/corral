@@ -46,7 +46,7 @@ export function LiveSteps({
   return (
     <ul
       data-testid="live-steps"
-      data-presence-label={`run:${runId}`}
+      data-presence-place={`run:${runId}`}
       className="m-0 flex list-none flex-col p-0 text-body"
     >
       {steps.map((row) => (
