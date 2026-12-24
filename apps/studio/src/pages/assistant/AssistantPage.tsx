@@ -1,12 +1,18 @@
 import { ASSISTANT_PROJECT_ID, type WorkspaceStatus } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import { Button, cn, focusRingInset, fontWeights, useSize } from '@corral/react/components';
+import {
+  BotFigure,
+  Button,
+  cn,
+  focusRingInset,
+  fontWeights,
+  useSize,
+} from '@corral/react/components';
 import { MessageCircle } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { AssistantPortrait } from '../../workbench/AssistantFace.tsx';
 import { AssistantSetup } from '../../workbench/AssistantSettings.tsx';
 import { useAssistant, useWorkspaceStatus } from '../../workbench/assistant.ts';
 import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
@@ -55,7 +61,7 @@ export function AssistantPage() {
       >
         <section aria-labelledby="assistant-heading" className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col items-center gap-3 text-center">
-            <AssistantPortrait face={face} size={first ? 112 : 64} />
+            <BotFigure face={face} size={first ? 144 : 88} />
             <h2
               id="assistant-heading"
               className={cn(size.type.display, 'm-0 text-balance text-foreground')}

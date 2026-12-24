@@ -12,6 +12,7 @@ import { canonicalJson } from '@corral/core';
 import {
   AgentAvatar,
   BotFace,
+  BotFigure,
   Button,
   CheckboxGroup,
   CheckboxItem,
@@ -32,7 +33,6 @@ import { Plus, X } from '@corral/react/icons';
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { AssistantPortrait } from './AssistantFace.tsx';
 import { useAssistant } from './assistant.ts';
 import { downloadJson, jsonFileName } from './jsonFile.ts';
 import {
@@ -505,12 +505,12 @@ export function FaceField({
       >
         {beside ? (
           <div className="flex min-w-0 items-center gap-4">
-            <AssistantPortrait face={value} size={72} />
+            <BotFigure face={value} size={72} />
             {beside}
           </div>
         ) : (
           <span className="grid size-28 shrink-0 place-items-center">
-            <AssistantPortrait face={value} size={isPetFace(value) ? 100 : 80} />
+            <BotFigure face={value} size={100} />
           </span>
         )}
         <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
