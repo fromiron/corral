@@ -48,15 +48,15 @@ Corral을 처음 켠 사람을 맞고, 평소에는 전체 상황을 답하고, 
 
 | 참고한 부분 | 파일 | Corral에서 |
 |---|---|---|
-| 대표 봇이 없을 때 할 일 하나만 보인다. 설정 창은 요청할 때만 뜬다 | `사례-익명본2/apps/desktop/src/renderer/mixy-first.tsx` | 비서가 없다고 확인됐을 때만 첫 실행으로 본다. 창은 모델을 연결한 뒤 한 번만 띄운다 |
-| 이름·얼굴·상태를 한 곳에서 읽어 모든 화면이 함께 쓴다. 읽기 실패와 "아직 없음"을 구별한다 | `사례-익명본2/apps/desktop/src/renderer/mixy-identity.ts` | 비서 프로필 하나를 사이드바·대화·회의가 함께 읽는다 |
+| 대표 봇이 없을 때 할 일 하나만 보인다. 설정 창은 요청할 때만 뜬다 | `사례-익명본2/apps/desktop/src/renderer/`의 첫 실행 화면(`*-first.tsx`) | 비서가 없다고 확인됐을 때만 첫 실행으로 본다. 창은 모델을 연결한 뒤 한 번만 띄운다 |
+| 이름·얼굴·상태를 한 곳에서 읽어 모든 화면이 함께 쓴다. 읽기 실패와 "아직 없음"을 구별한다 | `사례-익명본2/apps/desktop/src/renderer/`의 대표 봇 정보(`*-identity.ts`) | 비서 프로필 하나를 사이드바·대화·회의가 함께 읽는다 |
 | 대표 봇은 이름·얼굴·소개가 채워진 채 시작한다. 모델이 없으면 인사 실행을 하지 않는다 | `사례-익명본2/apps/desktop/src/renderer/agent-create-dialog.tsx` | 채워진 구성 창. 소개를 빼고 이름, 얼굴, 모델만 남긴다 |
 | 첫 인사: 환영, 한 번에 한 단계, 질문 하나, 실제 설정 상태 | `사례-익명본2/apps/desktop/src/shared/agent-greeting.ts`, `사례-익명본2/apps/desktop/src/renderer/setup-facts.ts` | 순서와 말의 양만 가져온다. 샘플은 숨은 실행으로 모델이 쓰게 하지만 우리는 고정 문장을 쓴다 |
 | 첫 말로 쓸 수 있는 제안 셋까지 | `사례-익명본2/apps/desktop/src/shared/greeting-suggestions.ts` | 입력창 아래의 버튼. 누르면 입력창에 채우고 보내지는 않는다 |
 | 실제 설정을 읽고 끝난 단계는 건너뛴다. 한 메시지에 질문 하나 | `사례-익명본2/src/defaults/skills/setup-guide/SKILL.md` | 이미 모델이나 프로젝트가 있으면 그 단계를 보이지 않는다 |
-| 대표 봇의 일과 말투: 상태를 물으면 먼저 도구로 읽는다, 한두 문장, 사람이 할 일을 먼저, 대기 중인 일을 끝났다고 하지 않는다 | `사례-익명본2/src/rules/agent-mode/MIXY.md`, `사례-익명본2/src/rules/agent-mode/AGENT_MODE.md` | 비서의 기본 지침 |
+| 대표 봇의 일과 말투: 상태를 물으면 먼저 도구로 읽는다, 한두 문장, 사람이 할 일을 먼저, 대기 중인 일을 끝났다고 하지 않는다 | `사례-익명본2/src/rules/agent-mode/`의 대표 봇 규칙과 `AGENT_MODE.md` | 비서의 기본 지침 |
 | 연락처 줄에 승인·질문·실행 중을 보인다 | `사례-익명본2/apps/desktop/src/renderer/agent-contacts-model.ts` | 사이드바의 비서 줄. 비서 자신이 답을 기다릴 때만 표시한다 |
-| 상태 읽기 도구: 개수 한도, 자세히 보기, 읽은 글은 지시가 아니라는 표시 | `사례-익명본2/native/core/crates/argos-core/src/run_host/tool_pool/session_bots.rs` | 상태 읽기 도구의 모양 |
+| 상태 읽기 도구: 개수 한도, 자세히 보기, 읽은 글은 지시가 아니라는 표시 | `사례-익명본2/native/core/crates/`의 `run_host/tool_pool/session_bots.rs` | 상태 읽기 도구의 모양 |
 
 ### 사례3 — 제안 카드와 일의 상태
 
@@ -76,7 +76,7 @@ Corral을 처음 켠 사람을 맞고, 평소에는 전체 상황을 답하고, 
 
 | 샘플의 기능 | 파일 | 이유 |
 |---|---|---|
-| 정해진 시간마다 스스로 깨어 둘러보기 | `사례-익명본2/native/core/crates/argos-services/src/bots/beat`, `사례-익명본3/src/main/bots/bot-look-around-prompt.ts` | 사람이 부르지 않은 비용이 생기고, 알림은 이미 확인 필요가 한다 |
+| 정해진 시간마다 스스로 깨어 둘러보기 | `사례-익명본2/native/core/crates/`의 `bots/beat`, `사례-익명본3/src/main/bots/bot-look-around-prompt.ts` | 사람이 부르지 않은 비용이 생기고, 알림은 이미 확인 필요가 한다 |
 | 답할 때마다 다음 말 제안을 위한 추가 모델 호출 | `사례-익명본2/apps/desktop/src/renderer/next-message-suggestion.ts` | 매 답에 비용과 지연이 붙는다 |
 | 화면을 가리키며 도는 첫 사용 안내 | `사례-익명본2/apps/desktop/src/renderer/StarterGuide.tsx` | 비서가 직접 일을 하나 끝내 주는 편이 낫다 |
 | 봇 견본 스물네 개 | `사례-익명본3/src/shared/bots/bot-templates.ts` | 기본 봇 여덟이 이미 있고, 필요하면 비서가 제안한다 |
@@ -162,4 +162,4 @@ Corral을 처음 켠 사람을 맞고, 평소에는 전체 상황을 답하고, 
 - [x] 단계 3: 작업 카드. 시작한 작업의 상태, 바뀐 파일, 검사 실패가 카드에 이어진다
 - [x] 단계 4: 외부 에이전트를 비서로. 실제 Codex로 상태 읽기, 봇 제안, 명령 거절을 확인했다. 읽기 전용 모드를 알리지 않는 에이전트는 고를 수 없다
 - [x] 캐릭터 그림: 사용자가 만든 열한 마리로 내장 얼굴을 바꿨다. 작은 자리는 머리, 비서 화면과 얼굴 고르기는 전신이다.
-- [ ] 캐릭터 움직임: Codex 펫으로 옮긴다. 말은 끝나 앱에서 움직인다. 나머지 열 마리는 만드는 중이다.
+- [x] 캐릭터 움직임: Codex 펫으로 옮겼다. 내장 얼굴 열한 개가 모두 앱에서 움직인다.

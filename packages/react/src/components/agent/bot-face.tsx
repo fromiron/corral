@@ -6,68 +6,94 @@ interface Motion {
   head: { left: number; top: number; side: number };
 }
 
-const FACES: Record<
-  DrawnFace,
-  { background: string; head: string; figure: string; motion?: Motion }
-> = {
+const FACES: Record<DrawnFace, { background: string; head: string; motion: Motion }> = {
   horse: {
     background: '#cfe0f7',
     head: new URL('./faces/horse.webp', import.meta.url).href,
-    figure: new URL('./figures/horse.webp', import.meta.url).href,
     motion: {
       sheet: new URL('./sheets/horse.webp', import.meta.url).href,
-      head: { left: 40.9, top: 22.7, side: 110.2 },
+      head: { left: 25.5, top: 19, side: 143 },
     },
   },
   rabbit: {
     background: '#f6cfa3',
     head: new URL('./faces/rabbit.webp', import.meta.url).href,
-    figure: new URL('./figures/rabbit.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/rabbit.webp', import.meta.url).href,
+      head: { left: 24, top: 18, side: 144 },
+    },
   },
   cat: {
     background: '#bfe1d6',
     head: new URL('./faces/cat.webp', import.meta.url).href,
-    figure: new URL('./figures/cat.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/cat.webp', import.meta.url).href,
+      head: { left: 24, top: 15, side: 143 },
+    },
   },
   bear: {
     background: '#cbd7f8',
     head: new URL('./faces/bear.webp', import.meta.url).href,
-    figure: new URL('./figures/bear.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/bear.webp', import.meta.url).href,
+      head: { left: 26.5, top: 22, side: 139 },
+    },
   },
   owl: {
     background: '#eed2e9',
     head: new URL('./faces/owl.webp', import.meta.url).href,
-    figure: new URL('./figures/owl.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/owl.webp', import.meta.url).href,
+      head: { left: 24.5, top: 23, side: 143 },
+    },
   },
   penguin: {
     background: '#c9e4f3',
     head: new URL('./faces/penguin.webp', import.meta.url).href,
-    figure: new URL('./figures/penguin.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/penguin.webp', import.meta.url).href,
+      head: { left: 27, top: 20, side: 139 },
+    },
   },
   fox: {
     background: '#fbdcc4',
     head: new URL('./faces/fox.webp', import.meta.url).href,
-    figure: new URL('./figures/fox.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/fox.webp', import.meta.url).href,
+      head: { left: 28, top: 19, side: 138 },
+    },
   },
   turtle: {
     background: '#e1ecbf',
     head: new URL('./faces/turtle.webp', import.meta.url).href,
-    figure: new URL('./figures/turtle.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/turtle.webp', import.meta.url).href,
+      head: { left: 27.5, top: 23, side: 138 },
+    },
   },
   dog: {
     background: '#f3e2c4',
     head: new URL('./faces/dog.webp', import.meta.url).href,
-    figure: new URL('./figures/dog.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/dog.webp', import.meta.url).href,
+      head: { left: 22, top: 17, side: 148 },
+    },
   },
   frog: {
     background: '#d2efc9',
     head: new URL('./faces/frog.webp', import.meta.url).href,
-    figure: new URL('./figures/frog.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/frog.webp', import.meta.url).href,
+      head: { left: 19.5, top: 9, side: 153 },
+    },
   },
   koala: {
     background: '#dedbf2',
     head: new URL('./faces/koala.webp', import.meta.url).href,
-    figure: new URL('./figures/koala.webp', import.meta.url).href,
+    motion: {
+      sheet: new URL('./sheets/koala.webp', import.meta.url).href,
+      head: { left: 18.5, top: 10, side: 153 },
+    },
   },
 };
 
@@ -141,25 +167,14 @@ function MovingHead({
 }
 
 export function BotFigure({ face, size, pose = 'idle' }: BotFaceProps) {
-  const sheet = isPetFace(face) ? petSheetPath(face) : FACES[face].motion?.sheet;
+  const sheet = isPetFace(face) ? petSheetPath(face) : FACES[face].motion.sheet;
   return (
     <span
       aria-hidden
       className="pet-greets grid shrink-0 place-items-center"
       style={{ width: size, height: size }}
     >
-      {sheet ? (
-        <PetSprite src={sheet} size={size} pose={pose} />
-      ) : isPetFace(face) ? null : (
-        <img
-          src={FACES[face].figure}
-          alt=""
-          width={size}
-          height={size}
-          draggable={false}
-          className="block max-w-none"
-        />
-      )}
+      <PetSprite src={sheet} size={size} pose={pose} />
     </span>
   );
 }
