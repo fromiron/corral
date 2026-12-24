@@ -48,8 +48,8 @@ const missing = (
 export const noCriteria = ({ criteriaMatrix }: ProofBriefView) =>
   !shownCriteria(criteriaMatrix.rows).length &&
   !criteriaMatrix.latestVerdict &&
-  !criteriaMatrix.unlinkedChecks.length &&
-  (criteriaMatrix.rows.length > 0 || missing(criteriaMatrix.provenance, 'not_run'));
+  (criteriaMatrix.rows.length > 0 ||
+    (!criteriaMatrix.unlinkedChecks.length && missing(criteriaMatrix.provenance, 'not_run')));
 const noVisual = ({ visualCompare }: ProofBriefView) =>
   !visualCompare.pairs.length && missing(visualCompare.provenance, 'scenario_not_configured');
 
