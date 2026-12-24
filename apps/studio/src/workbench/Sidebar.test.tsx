@@ -981,12 +981,13 @@ it.each([
 
 it('says one short thing at a row’s end: what a person has to act on, else a draft, the project or the time', async () => {
   const at = '2026-11-01T00:00:00Z';
+  const updatedAt = new Date(Date.now() - 7_500_000).toISOString();
   const container = await mount({
     sessions: [
       ...sessions.slice(0, 7),
       { ...sessions[7]!, pinned: true },
       { ...sessions[8]!, pinned: true },
-    ].map((session) => ({ ...session, updatedAt: new Date(Date.now() - 7_500_000).toISOString() })),
+    ].map((session) => ({ ...session, updatedAt })),
     runs: [
       run('session_0', 'awaiting_user', at),
       run('session_1', 'awaiting_user', at),
