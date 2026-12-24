@@ -21,6 +21,7 @@ export const SecretRequest = z.strictObject({
   effectId: Identifier,
   operationId: Identifier,
   workspaceRef: WorkspaceRef,
+  workspaceKind: z.enum(['project_folder', 'worktree']),
   copyGeneration: z.int().nonnegative(),
   planFingerprint: ContentHash,
   commandPreview: z.string().min(1).max(32000),

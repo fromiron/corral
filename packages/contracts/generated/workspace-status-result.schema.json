@@ -45,6 +45,51 @@
                   "cancelled"
                 ]
               },
+              "result": {
+                "type": "object",
+                "properties": {
+                  "changedFiles": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "checks": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "pass",
+                          "partial",
+                          "fail",
+                          "waiting"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unapplied": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "changedFiles",
+                  "checks",
+                  "unapplied"
+                ],
+                "additionalProperties": false
+              },
               "runId": {
                 "anyOf": [
                   {
@@ -131,6 +176,51 @@
                   "cancelled"
                 ]
               },
+              "result": {
+                "type": "object",
+                "properties": {
+                  "changedFiles": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "checks": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "pass",
+                          "partial",
+                          "fail",
+                          "waiting"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unapplied": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "changedFiles",
+                  "checks",
+                  "unapplied"
+                ],
+                "additionalProperties": false
+              },
               "runId": {
                 "anyOf": [
                   {
@@ -216,6 +306,51 @@
                   "interrupted",
                   "cancelled"
                 ]
+              },
+              "result": {
+                "type": "object",
+                "properties": {
+                  "changedFiles": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "checks": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "pass",
+                          "partial",
+                          "fail",
+                          "waiting"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unapplied": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "changedFiles",
+                  "checks",
+                  "unapplied"
+                ],
+                "additionalProperties": false
               },
               "runId": {
                 "anyOf": [
