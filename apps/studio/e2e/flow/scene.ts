@@ -8,6 +8,7 @@ import {
   countVisibleLabels,
   createProbe,
   duplicateLabels,
+  type ItemShift,
   measureChrome,
   type ShiftResult,
   shiftedByResultLine,
@@ -300,26 +301,36 @@ export interface MeasureOptions {
   bodyGrows?: boolean;
 }
 
-/** The height of each conversation item, in the order they stand. */
+/** The height of each conversation item in the order they stand, and whether it holds a run. */
 export const itemHeights = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('[data-testid="chat-timeline"] [data-chat-item]')].map(
       (node) => ({
         id: node.getAttribute('data-chat-item') ?? '',
         height: node.getBoundingClientRect().height,
+        run: node.querySelector('[data-testid^="run-card-"]') !== null,
       }),
     ),
   );
 
 type Heights = Awaited<ReturnType<typeof itemHeights>>;
 
-/** How much the items above the probed item `id` grew from `before` to `after`. */
-export function growthAbove(before: Heights, after: Heights, id: string) {
-  const at = after.findIndex((item) => `data-chat-item=${item.id}` === id);
-  return after.slice(0, Math.max(0, at)).reduce((sum, item) => {
-    const was = before.find((other) => other.id === item.id);
-    return was ? sum + Math.max(0, item.height - was.height) : sum;
+/**
+ * Whether `item` went straight down by what the runs above it grew between the two readings, and
+ * nowhere else.
+ */
+export function movedByRunGrowth(item: ItemShift, before: Heights, after: Heights) {
+  const at = after.findIndex(({ id }) => `data-chat-item=${id}` === item.id);
+  const growth = after.slice(0, Math.max(0, at)).reduce((sum, { id, height, run }) => {
+    const was = run && before.find((other) => other.id === id);
+    return was ? sum + height - was.height : sum;
   }, 0);
+  return (
+    growth > 0 &&
+    item.maxContainerShiftXPx <= 1 &&
+    Math.abs(item.finalContainerShiftYPx - growth) <= 1 &&
+    item.maxContainerShiftYPx <= growth + 1
+  );
 }
 
 export interface Measured {
@@ -399,10 +410,9 @@ export async function measure(
     ? Math.max(...kept.flatMap((item) => [item.maxViewportShiftYPx, item.maxViewportShiftXPx]))
     : null;
   const movedInContainer = moved(result, MARKS.shiftPx, 'container', options.resultLine).filter(
-    (item) => {
-      const shifted = result.items.find((other) => `${other.kind} ${other.id}` === item.element);
-      const growth = shifted ? growthAbove(heights, grown, shifted.id) : 0;
-      return growth === 0 || item.px > growth + MARKS.shiftPx;
+    ({ element }) => {
+      const item = result.items.find((other) => `${other.kind} ${other.id}` === element);
+      return !(options.bodyGrows && item && movedByRunGrowth(item, heights, grown));
     },
   );
   const movedOnScreen =

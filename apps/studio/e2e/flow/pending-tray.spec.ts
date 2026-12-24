@@ -74,7 +74,13 @@ function hold() {
 }
 
 /** The largest move of the items there at the start, over an interval that `happen` makes. */
-async function measure(page: Page, name: string, happen: () => Promise<void>) {
+async function measure(
+  page: Page,
+  name: string,
+  happen: () => Promise<void>,
+  { waits = false } = {},
+) {
+  const waiting = waits ? await runRow(page).last().getAttribute('data-chat-item') : null;
   const probe = createProbe(page, probeOptions);
   await probe.start(name);
   await happen();
@@ -85,10 +91,10 @@ async function measure(page: Page, name: string, happen: () => Promise<void>) {
   expect(result.samples.tracked.item, `${name}: items tracked`).toBeGreaterThan(0);
   // A run that waits on the person holds no tail line: the card comes right under its last step
   // (composer-flow.md "튐 없는 본문" 3).
-  expect(
-    result.lost.filter((id) => !id.endsWith('data-chat-part=tail')),
-    `${name}: lost`,
-  ).toEqual([]);
+  expect(result.lost, `${name}: lost`).toEqual(
+    waiting ? [`part data-chat-item=${waiting}/data-chat-part=tail`] : [],
+  );
+  if (!waits) await expect(runRow(page).last().locator('[data-chat-part="tail"]')).toHaveCount(1);
   return result;
 }
 
@@ -156,6 +162,8 @@ const question = () =>
     questions: [{ id: 'format', kind: 'text', prompt: 'Which format should I use?' }],
   });
 
+const runRow = (page: Page) =>
+  page.locator('[data-chat-item]').filter({ has: page.locator('[data-testid^="run-card-"]') });
 const tray = (page: Page) => page.locator('[data-pending-tray]');
 
 /** Buttons with exactly this text anywhere in the page, shown or kept hidden in another view. */
@@ -234,10 +242,15 @@ test('the tray takes an approval and a question at the end and folds them once a
 
     // The approval arrives: at the end, once, and nothing already there moves.
     const card = tray(page).locator('[data-testid^="approval-"]');
-    const arrived = await measure(page, 'approval-arrives', async () => {
-      asked.open();
-      await expect(card).toBeVisible({ timeout: 30_000 });
-    });
+    const arrived = await measure(
+      page,
+      'approval-arrives',
+      async () => {
+        asked.open();
+        await expect(card).toBeVisible({ timeout: 30_000 });
+      },
+      { waits: true },
+    );
     expect(arrived.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
     expect(await trayAtTheEnd(page)).toEqual({
@@ -276,10 +289,15 @@ test('the tray takes an approval and a question at the end and folds them once a
 
     // The question comes to the same place.
     const form = tray(page).getByRole('form', { name: 'Waiting for you' });
-    const asking = await measure(page, 'question-arrives', async () => {
-      questioned.open();
-      await expect(form).toBeVisible({ timeout: 30_000 });
-    });
+    const asking = await measure(
+      page,
+      'question-arrives',
+      async () => {
+        questioned.open();
+        await expect(form).toBeVisible({ timeout: 30_000 });
+      },
+      { waits: true },
+    );
     expect(asking.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
     await expect(page.getByRole('form', { name: 'Waiting for you' })).toHaveCount(1);
@@ -340,12 +358,17 @@ test('a card arriving while the person reads above leaves their place; Respond g
     expect(await gap()).toBeGreaterThan(400);
     const before = await timeline.evaluate((box) => box.scrollTop);
 
-    const arrived = await measure(page, 'approval-arrives-reading', async () => {
-      asked.open();
-      await expect(tray(page).locator('[data-testid^="approval-"]')).toHaveCount(1, {
-        timeout: 30_000,
-      });
-    });
+    const arrived = await measure(
+      page,
+      'approval-arrives-reading',
+      async () => {
+        asked.open();
+        await expect(tray(page).locator('[data-testid^="approval-"]')).toHaveCount(1, {
+          timeout: 30_000,
+        });
+      },
+      { waits: true },
+    );
     // The reader's rows stay where they were on screen, and so does the scroll position.
     expect(arrived.maxViewportShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     expect(arrived.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);

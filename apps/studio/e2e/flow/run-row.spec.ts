@@ -115,7 +115,7 @@ async function measure(
   await page.screenshot({ path: join(SHOTS, `${name}-after.png`) });
   // The line of the step at work comes under the words and leaves with the run: the tail, under
   // the body, goes by that and no more.
-  const bodyChange = Math.abs((await bodyHeight()) - before);
+  const bodyChange = (await bodyHeight()) - before;
   const shifts = partShifts(result, item);
   record(name, shifts);
   expect(result.samples.frames, `${name}: frames`).toBeGreaterThan(0);
@@ -132,7 +132,11 @@ async function measure(
       .toBe(result.samples.frames);
     expect
       .soft(shift?.y ?? Number.POSITIVE_INFINITY, `${name}: ${part} vertical`)
-      .toBeLessThanOrEqual(part === 'tail' ? bodyChange + 1 : 1);
+      .toBeLessThanOrEqual(part === 'tail' ? Math.abs(bodyChange) + 1 : 1);
+    if (part === 'tail')
+      expect
+        .soft(track?.finalContainerShiftYPx, `${name}: the tail goes with the end of the body`)
+        .toBeCloseTo(bodyChange, 0);
     expect
       .soft(shift?.x ?? Number.POSITIVE_INFINITY, `${name}: ${part} horizontal`)
       .toBeLessThanOrEqual(1);
