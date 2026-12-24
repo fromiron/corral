@@ -30,8 +30,8 @@ it('keeps two same-model slots in selection order until the user names the slot 
   toggle('first');
   expect(pair()).toEqual(['second', 'first']);
   for (const [id, number, role] of [
-    ['second', 2, 'Baseline A'],
-    ['first', 1, 'Comparison B'],
+    ['second', 2, /^A · /],
+    ['first', 1, /^B · /],
   ] as const) {
     for (const item of [
       row(id).getByRole('rowheader'),
@@ -43,12 +43,12 @@ it('keeps two same-model slots in selection order until the user names the slot 
     }
   }
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#3' } });
-  expect(screen.getByRole('status')).toHaveTextContent(/Baseline A.*#2/);
-  expect(screen.getByRole('status')).toHaveTextContent(/Comparison B.*#1/);
+  expect(screen.getByRole('status')).toHaveTextContent(/A · .*#2/);
+  expect(screen.getByRole('status')).toHaveTextContent(/B · .*#1/);
   toggle('third');
   expect(pair()).toEqual(['second', 'first']);
-  expect(row('third').getByRole('button', { name: 'Replace baseline A' })).toBeVisible();
-  fireEvent.click(row('third').getByRole('button', { name: 'Replace comparison B' }));
+  expect(row('third').getByRole('button', { name: 'Replace A' })).toBeVisible();
+  fireEvent.click(row('third').getByRole('button', { name: 'Replace B' }));
   expect(pair()).toEqual(['second', 'third']);
 });
 
@@ -174,7 +174,7 @@ it('links each run by name once, and offers its changes where its files are list
   );
   expect(
     screen
-      .getAllByRole('link', { name: 'Baseline A · #1 · First' })
+      .getAllByRole('link', { name: 'A · First · #1' })
       .map((link) => link.getAttribute('href')),
   ).toEqual(['/runs/run_first']);
   expect(

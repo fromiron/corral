@@ -212,9 +212,9 @@ export function RunComparison({
       const role = slot === 0 ? ta('baselineA') : slot === 1 ? ta('comparisonB') : null;
       const label = [
         role,
-        ta('ordinal', { number: i + 1 }),
         attempt.model,
-        attempt.name !== attempt.model ? attempt.name : null,
+        (request && attempt.model) || attempt.name === attempt.model ? null : attempt.name,
+        ta('ordinal', { number: i + 1 }),
       ]
         .filter(Boolean)
         .join(' · ');

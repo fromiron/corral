@@ -94,20 +94,19 @@ async function renderPage() {
 }
 
 it.each([{}, { runs: 'run_one' }])(
-  'guides an incomplete comparison to the existing project Runs list without querying empty IDs (%j)',
+  'leads an incomplete comparison to its project home without querying empty IDs (%j)',
   async (search) => {
     fixture.search = search;
     fixture.services = { transport: { getSnapshot: fixture.getSnapshot }, repository: {} };
     const container = await renderPage();
     expect(fixture.getSnapshot).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    // One empty state: its title line, and inside the box the one way to the Runs list.
     const state = container.querySelector('[data-slot="empty-state"]') as HTMLElement;
     expect(state.querySelector('b')?.textContent).toBe(messages.Compare.empty);
     expect(state.querySelectorAll('p')).toHaveLength(0);
-    const toRuns = [...container.querySelectorAll('a[href="/projects/project_current#runs"]')];
-    expect(toRuns.map((link) => link.textContent)).toEqual([messages.Compare.chooseRuns]);
-    expect(state.contains(toRuns[0] as Element)).toBe(true);
+    const ways = [...container.querySelectorAll('a[href="/projects/project_current"]')];
+    expect(ways.map((link) => link.textContent)).toEqual([messages.Compare.back]);
+    expect(state.contains(ways[0] as Element)).toBe(true);
     expect(container.querySelectorAll('main p')).toHaveLength(0);
   },
 );
@@ -204,8 +203,8 @@ it('names each side by its model when two sibling runs share a conversation name
   await settle();
   const heads = [...container.querySelectorAll('[data-part="run"] h4')].map((h) => h.textContent);
   expect(heads).toEqual([
-    'Baseline A · #1 · gpt-test-a · Same request · Run #1',
-    'Comparison B · #2 · gpt-test-b · Same request · Run #1',
+    'A · gpt-test-a · #1',
+    'B · gpt-test-b · #2',
   ]);
   const columns = [...figures(container).querySelectorAll('th[scope="col"]')].map(
     (cell) => cell.firstElementChild?.textContent,
@@ -397,7 +396,7 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
 });
 
 const chooseLink = (container: HTMLElement) =>
-  container.querySelector('a[href="/projects/project_current#runs"]');
+  container.querySelector('a[href="/projects/project_current"]');
 const named = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((button) => button.textContent === name);
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -544,7 +543,7 @@ it('shows the kit loading presentation while the two runs are read', async () =>
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('names each run that is not found and offers the run picker, with no retry', async () => {
+it('names each run that is not found and offers the project home, with no retry', async () => {
   fixture.search = { runs: 'run_gone,run_lost' };
   fixture.services = {
     transport: {
@@ -561,11 +560,11 @@ it('names each run that is not found and offers the run picker, with no retry', 
   const alert = container.querySelector('[role="alert"]');
   expect(alert?.textContent).toContain(messages.Compare.notFound.replace('{runId}', 'run_gone'));
   expect(alert?.textContent).toContain(messages.Compare.notFound.replace('{runId}', 'run_lost'));
-  expect(chooseLink(container)?.textContent).toBe(messages.Compare.chooseRuns);
+  expect(chooseLink(container)?.textContent).toBe(messages.Compare.back);
   expect(named(container, messages.Compare.retry)).toBeUndefined();
 });
 
-it('says a failed read failed, offers the run picker and Try again, which reads again', async () => {
+it('says a failed read failed, offers the project home and Try again, which reads again', async () => {
   fixture.search = { runs: 'run_a,run_b' };
   let offline = true;
   const getSnapshot = vi.fn(async (runId: string) => {

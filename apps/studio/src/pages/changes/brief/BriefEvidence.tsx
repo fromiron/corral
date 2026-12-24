@@ -24,6 +24,7 @@ import {
   CriterionHarnessActions,
   useHarnessActionsShown,
 } from '../../../workbench/HarnessActions.tsx';
+import { shownCriteria } from '../../../workbench/runResult.ts';
 import { EvidenceRow, type EvidenceTone } from '../EvidenceRow.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
@@ -44,11 +45,11 @@ const missing = (
   reason: Extract<ProofProvenance, { kind: 'unavailable' }>['reason'],
 ) => provenance.kind === 'unavailable' && provenance.reason === reason;
 
-const noCriteria = ({ criteriaMatrix }: ProofBriefView) =>
-  !criteriaMatrix.rows.length &&
+export const noCriteria = ({ criteriaMatrix }: ProofBriefView) =>
+  !shownCriteria(criteriaMatrix.rows).length &&
   !criteriaMatrix.latestVerdict &&
   !criteriaMatrix.unlinkedChecks.length &&
-  missing(criteriaMatrix.provenance, 'not_run');
+  (criteriaMatrix.rows.length > 0 || missing(criteriaMatrix.provenance, 'not_run'));
 const noVisual = ({ visualCompare }: ProofBriefView) =>
   !visualCompare.pairs.length && missing(visualCompare.provenance, 'scenario_not_configured');
 
@@ -195,7 +196,11 @@ function BriefRows({
   const { openFile } = useContext(AnswerHostContext);
   const { loaded, guideActions, setupAction } = reading;
   const workingHead = loaded?.workingHead;
-  const { criteriaMatrix, checksCompare, visualCompare, guideContext, reviewGuide } = brief;
+  const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
+  const criteriaMatrix = {
+    ...brief.criteriaMatrix,
+    rows: shownCriteria(brief.criteriaMatrix.rows),
+  };
 
   const standing = checkStanding(brief);
   const [name = ''] = standing.names;

@@ -73,6 +73,7 @@ export const EntryCard = memo(function EntryCard({
   arriving = false,
   superseded = false,
   failedStarts,
+  readWithin,
 }: {
   projectId: string;
   sessionId: string;
@@ -100,6 +101,7 @@ export const EntryCard = memo(function EntryCard({
   arriving?: boolean;
   superseded?: boolean;
   failedStarts?: readonly SessionEntry[] | undefined;
+  readWithin?: ReactNode;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -185,6 +187,7 @@ export const EntryCard = memo(function EntryCard({
         resultRef={resultRef}
         run={run}
         nested
+        readWithin={readWithin}
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
@@ -406,6 +409,7 @@ export const RunCard = memo(function RunCard({
   runs = [],
   onPanel,
   endActions,
+  readWithin,
 }: {
   run: RunSummary;
   artifactMetadataVersion: string;
@@ -415,6 +419,7 @@ export const RunCard = memo(function RunCard({
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
+  readWithin?: ReactNode;
 }) {
   const { harnesses, transport, live } = useServices();
   const t = useTranslations('Sessions');
@@ -469,6 +474,7 @@ export const RunCard = memo(function RunCard({
             }
           : {})}
         endActions={endActions}
+        midway={readWithin}
         reviewAction={review.reviewAction}
         answer={review.answer}
       />

@@ -142,6 +142,22 @@ it('gathers what has nothing to show in one last line instead of empty rows', as
   expect(names.slice(-2)).toEqual(['writes', 'absent']);
 });
 
+it('leaves out the criterion Corral filled in until something is recorded against it', async () => {
+  const filled = {
+    index: 1,
+    text: 'Do what the request asks.',
+    isDefault: true as const,
+    linkedChecks: [],
+    reviewFindings: [],
+    counterFindings: [],
+  };
+  const { container } = await mount(
+    briefView({ criteriaMatrix: criteriaBlock({ rows: [filled] }) }),
+  );
+  expect(row(container, 'criteria')).toBeNull();
+  expect(container.textContent).not.toContain(filled.text);
+});
+
 it('opens the criteria when a link asks for one, again after they were closed', async () => {
   const { container } = await mount(briefView());
   const open = () => head(container, 'criteria')?.getAttribute('aria-expanded');

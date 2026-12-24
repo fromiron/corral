@@ -40,6 +40,7 @@ const approval = (envSlots: string[]) =>
       commandPreview: 'npm publish',
       shell: 'bash',
       cwd: '.',
+      workspaceKind: 'worktree',
       envSlots,
       reason: '',
       revision: 3,

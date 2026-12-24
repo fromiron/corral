@@ -1383,8 +1383,7 @@
     "back": "Back to project home",
     "noOtherFinishedRuns": "No other finished runs to compare yet.",
     "viewProjectRuns": "View project runs",
-    "chooseRuns": "Choose runs",
-    "empty": "Runs to compare aren’t chosen yet",
+    "empty": "Fewer than two attempts to compare",
     "unnamedRun": "Run",
     "loading": "Reading the runs",
     "readFailed": "The runs could not be read.",
@@ -5975,6 +5974,14 @@
       "editWork": "Edit work",
       "title": "Name",
       "request": "Request"
+    },
+    "fact": {
+      "files": "{count, plural, one {# file changed} other {# files changed}}",
+      "checksFailed": "Check failed",
+      "unapplied": "Not applied",
+      "checksPartial": "Some checks not passed",
+      "checksWaiting": "Checks waiting",
+      "checksPassed": "Checks passed"
     }
   },
   "MeetingBots": {
@@ -8096,10 +8103,10 @@
   },
   "Attempts": {
     "ordinal": "#{number, number}",
-    "baselineA": "Baseline A",
-    "comparisonB": "Comparison B",
-    "replaceA": "Replace baseline A",
-    "replaceB": "Replace comparison B",
+    "baselineA": "A",
+    "comparisonB": "B",
+    "replaceA": "Replace A",
+    "replaceB": "Replace B",
     "hiddenSelection": "Selected outside this filter · {names}",
     "backToConversation": "Back to the starting conversation",
     "launch": "Compare models",

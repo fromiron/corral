@@ -38,6 +38,7 @@ import {
   type IntegrationState,
   latestChecks,
   resultSummary,
+  shownCriteria,
 } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
@@ -719,14 +720,15 @@ function Criteria({
   onOpen: ((criterion: number) => void) | undefined;
 }) {
   const t = useTranslations('RunResult');
-  if (!criteria.rows.length) return null;
+  const rows = shownCriteria(criteria.rows);
+  if (!rows.length) return null;
   return (
     <ol
       aria-label={t('group.criteria')}
       data-testid="run-result-criteria"
       className="m-0 flex list-none flex-col gap-1 p-0"
     >
-      {criteria.rows.map((row) => {
+      {rows.map((row) => {
         const required = row.reviewFindings.filter((finding) => finding.severity === 'required');
         const advisory = row.reviewFindings.length - required.length + row.counterFindings.length;
         const said = (
