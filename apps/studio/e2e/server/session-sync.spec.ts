@@ -136,6 +136,7 @@ test('an idle second tab discovers a remote request and answer without replacing
     );
     await expect(firstSidebarSession).toHaveAttribute('href', originalPath);
     await expect(page.getByRole('navigation', { name: 'Session tabs' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
     await expect(
       page
         .getByRole('navigation', { name: 'Workspace navigation' })

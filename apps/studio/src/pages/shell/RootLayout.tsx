@@ -72,7 +72,7 @@ import {
   SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
-import { outsidePage, showsProjectSidebar, TopbarPath } from '../../workbench/TopbarPath.tsx';
+import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
 import { personalThemes } from '../../workbench/themes/storage.ts';
@@ -332,36 +332,34 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   const pageTitle = outside ? '' : (data?.session?.title ?? (selectedRun ? tn('runDetails') : ''));
   const [sidebarLayout, setSidebarLayout] = useState(readSidebarLayout);
   const narrow = sidebarLayout === 'drawer';
-  const eligible = showsProjectSidebar(location.pathname);
-  const canToggle = narrow || eligible;
-  const desktopPaneOpen = !narrow && eligible && prefs.sidebarOpen;
+  const desktopPaneOpen = !narrow && prefs.sidebarOpen;
   const showTopbarConnection = narrow ? !mobileOpen : !desktopPaneOpen;
   const connection = useConnectionState();
   const toggleSidebar = () => {
     if (narrow) setMobileOpen((open) => !open);
-    else if (eligible) setSidebarOpen(!prefs.sidebarOpen);
+    else setSidebarOpen(!prefs.sidebarOpen);
   };
   const sidebarWidth = prefs.sidebarWidth ?? (sidebarLayout === 'compact' ? 220 : 256);
   const shape = useShape();
   useRegisterCommands('sidebar', [
     { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
-    ...(canToggle
-      ? [
-          {
-            id: 'view:sidebar',
-            title: (narrow ? mobileOpen : prefs.sidebarOpen)
-              ? commands('hideSidebar')
-              : commands('showSidebar'),
-            group: commands('groups.view'),
-            shortcutId: 'view.sidebar' as const,
-            shortcut: shortcutLabel('view.sidebar'),
-            run: toggleSidebar,
-          },
-        ]
-      : []),
+    {
+      id: 'view:sidebar',
+      title: (narrow ? mobileOpen : prefs.sidebarOpen)
+        ? commands('hideSidebar')
+        : commands('showSidebar'),
+      group: commands('groups.view'),
+      shortcutId: 'view.sidebar',
+      shortcut: shortcutLabel('view.sidebar'),
+      run: toggleSidebar,
+    },
   ]);
   const sidebarTrigger = useRef<HTMLButtonElement>(null);
-  const topbarSearch = useRef<HTMLButtonElement>(null);
+  const paletteFallback = useCallback(
+    () =>
+      narrow ? sidebarTrigger.current : document.querySelector<HTMLElement>('[data-app-search]'),
+    [narrow],
+  );
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
@@ -506,7 +504,6 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                 <Sidebar
                   model={navigation}
                   railProps={railProps}
-                  showProjects={eligible}
                   connection={desktopPaneOpen ? connection : null}
                 />
               )}
@@ -528,20 +525,18 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                 <TopbarBar className="app-topbar" onDoubleClick={onTopbarDoubleClick}>
                   {/* The outline's one h1: a list page's own title stands in for it (index.css). */}
                   <h1 className="app-name sr-only">{t('title')}</h1>
-                  {canToggle && (
-                    <Tooltip content={tw('expandSidebar')} shortcut={shortcutLabel('view.sidebar')}>
-                      <Button
-                        ref={sidebarTrigger}
-                        variant="ghost"
-                        size="icon-compact"
-                        aria-label={tw('expandSidebar')}
-                        className="app-sidebar-trigger"
-                        onClick={toggleSidebar}
-                      >
-                        <PanelLeft />
-                      </Button>
-                    </Tooltip>
-                  )}
+                  <Tooltip content={tw('expandSidebar')} shortcut={shortcutLabel('view.sidebar')}>
+                    <Button
+                      ref={sidebarTrigger}
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label={tw('expandSidebar')}
+                      className="app-sidebar-trigger"
+                      onClick={toggleSidebar}
+                    >
+                      <PanelLeft />
+                    </Button>
+                  </Tooltip>
                   <TopbarPath
                     pathname={location.pathname}
                     projects={sidebar.projects}
@@ -563,18 +558,19 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                     className="app-topbar-actions ml-auto flex shrink-0 items-center gap-1"
                   />
                   {showTopbarConnection && <ConnectionIndicator state={connection} />}
-                  <Tooltip content={tp('button')} shortcut={shortcutLabel('palette')}>
-                    <Button
-                      variant="ghost"
-                      size="icon-compact"
-                      ref={topbarSearch}
-                      className="app-topbar-search"
-                      aria-label={tp('button')}
-                      onClick={() => window.dispatchEvent(new Event('corral:open-palette'))}
-                    >
-                      <Search />
-                    </Button>
-                  </Tooltip>
+                  {narrow && (
+                    <Tooltip content={tp('button')} shortcut={shortcutLabel('palette')}>
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        data-app-search=""
+                        aria-label={tp('button')}
+                        onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE))}
+                      >
+                        <Search />
+                      </Button>
+                    </Tooltip>
+                  )}
                 </TopbarBar>
                 <SettingsOperationStatus />
                 {sessionMissing ? (
@@ -596,7 +592,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                 sessions={sidebar.sessions}
                 projects={sidebar.projects}
                 projectId={projectId}
-                fallbackFocus={narrow ? sidebarTrigger : topbarSearch}
+                fallbackFocus={paletteFallback}
               />
               <NewMeetingHost />
               {usageOpen ? (

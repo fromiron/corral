@@ -111,9 +111,8 @@ export function useRegisteredCommands(): AppCommand[] {
   );
 }
 
-/** How the palette opens: every command, or session search with a query already typed. */
+/** How the palette opens: with a query already typed, or empty. */
 export interface PaletteRequest {
-  mode?: 'commands' | 'sessions';
   query?: string;
 }
 

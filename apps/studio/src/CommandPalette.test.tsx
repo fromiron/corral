@@ -171,7 +171,7 @@ const scopeButton = (container: HTMLElement, name: string) => {
 };
 
 it('searches the current project first and finds another project’s session by purpose in all projects', async () => {
-  const container = await mount({ mode: 'sessions', initialQuery: 'moonstone' });
+  const container = await mount({ initialQuery: 'moonstone' });
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
   expect(input?.value).toBe('moonstone');
   expect(scopeButton(container, 'Alpha').getAttribute('aria-pressed')).toBe('true');
@@ -180,12 +180,10 @@ it('searches the current project first and finds another project’s session by 
   expect(scopeButton(container, 'All projects').getAttribute('aria-pressed')).toBe('true');
   const found = options(container).find((text) => text?.includes('Survey notes'));
   expect(found).toContain('Beta');
-  // Session search lists sessions only, never the palette's other commands.
-  expect(options(container).some((text) => text?.includes('Open all projects'))).toBe(false);
 });
 
 it('opens a conversation it finds with neither panel nor compose, so the conversation restores its panel', async () => {
-  const container = await mount({ mode: 'sessions', initialQuery: 'Release checklist' });
+  const container = await mount({ initialQuery: 'Release checklist' });
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
   if (!input) throw new Error('Missing palette input');
   await act(async () => {
@@ -198,27 +196,24 @@ it('opens a conversation it finds with neither panel nor compose, so the convers
 });
 
 it('starts on all projects outside a project', async () => {
-  const container = await mount({ mode: 'sessions', initialQuery: 'survey', projectId: undefined });
+  const container = await mount({ initialQuery: 'survey', projectId: undefined });
   expect(scopeButton(container, 'All projects').getAttribute('aria-pressed')).toBe('true');
   expect(options(container).some((text) => text?.includes('Survey notes'))).toBe(true);
 });
 
-it('names the global search scope before a long query in either palette mode', async () => {
+it('names the global search scope before a long query', async () => {
   const query = 'moonstone'.repeat(20);
-  const en = await mount({ mode: 'sessions', initialQuery: query });
+  const en = await mount({ initialQuery: query });
   expect(scopeButton(en, 'Alpha').getAttribute('aria-pressed')).toBe('true');
   expect(options(en).at(-1)).toBe(`Search all projects for “${query}”`);
-  const kr = await mount(
-    { mode: 'commands', initialQuery: query },
-    { locale: 'ko', catalogue: ko },
-  );
+  const kr = await mount({ initialQuery: query }, { locale: 'ko', catalogue: ko });
   expect(options(kr).at(-1)).toBe(`모든 프로젝트에서 “${query}” 검색`);
-  const empty = await mount({ mode: 'sessions' });
+  const empty = await mount();
   expect(options(empty).at(-1)).toBe('Search all projects');
 });
 
 it('continues the same query into message and result search in server mode only', async () => {
-  const container = await mount({ mode: 'sessions', initialQuery: 'north wing' });
+  const container = await mount({ initialQuery: 'north wing' });
   const searched: unknown[] = [];
   const listen = (event: Event) => searched.push((event as CustomEvent).detail);
   window.addEventListener('corral:search-sessions', listen);
@@ -235,7 +230,7 @@ it('continues the same query into message and result search in server mode only'
     window.removeEventListener('corral:search-sessions', listen);
   }
   fixture.mode = 'browser';
-  const browser = await mount({ mode: 'sessions', initialQuery: 'north wing' });
+  const browser = await mount({ initialQuery: 'north wing' });
   expect(options(browser).some((text) => text === 'Search all projects for “north wing”')).toBe(
     false,
   );
@@ -352,7 +347,7 @@ it('lists recently visited or changed conversations first while nothing is typed
     { ...session('c', 'alpha', 'Quiet and pinned'), updatedAt: at(1), pinned: true },
   ];
   window.localStorage.clear();
-  const container = await mount({ mode: 'sessions', sessions: used });
+  const container = await mount({ sessions: used });
   const titles = options(container)
     .map((text) => text?.split(' ')[0])
     .filter((word) => word === 'Opened' || word === 'Changed' || word === 'Quiet');
@@ -362,7 +357,7 @@ it('lists recently visited or changed conversations first while nothing is typed
 
 it('closes on Escape from any control inside it, not only from the search field', async () => {
   const onClose = vi.fn();
-  await mount({ onClose, mode: 'sessions' });
+  await mount({ onClose });
   const scope = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
     (button) => button.textContent === 'All projects',
   );

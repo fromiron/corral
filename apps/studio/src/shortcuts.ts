@@ -117,7 +117,7 @@ const COMPOSER_ALSO_HEARS: readonly ShortcutId[] = [
 export function passesTyping(id: ShortcutId, target: Element | null): boolean {
   if (id === 'search.conversation')
     return Boolean(target?.closest('[data-composer-input], [data-conversation-find]'));
-  if (id === 'search.contents') return true;
+  if (id === 'search.contents' || target?.closest('[data-app-search]')) return true;
   if (WHILE_TYPING.includes(id)) return true;
   if (COMPOSER_ALSO_HEARS.includes(id) && target?.closest('[data-composer-input]')) return true;
   return id === 'view.dock' && Boolean(target?.closest('[data-terminal-screen]'));

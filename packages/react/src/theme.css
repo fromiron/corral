@@ -63,7 +63,7 @@
   --control-height: 2.25rem;
   --control-height-compact: 1.75rem;
   --chat-content-max-width: 46rem;
-  --workspace-topbar-height: 52px;
+  --workspace-topbar-height: 44px;
   --app-scrollbar-thumb: color-mix(in srgb, var(--foreground) 18%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 30%, transparent);
 
