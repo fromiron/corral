@@ -28,10 +28,12 @@ import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useServices } from '../../services.tsx';
 import { firstLine } from '../../workbench/conversationOutline.ts';
+import { Grounds } from '../../workbench/Grounds.tsx';
 import type { InboxPlace } from '../../workbench/inbox.ts';
 import { type InboxDestination, inboxDestination } from '../../workbench/notifications.ts';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { useReading } from '../../workbench/reading.ts';
+import { TextAction } from '../../workbench/TextAction.tsx';
 
 export type Outcome = 'approved' | 'denied' | 'answered' | 'resumed';
 
@@ -41,6 +43,13 @@ interface Shown {
   project: string | null;
   waited: string | null;
 }
+
+const CARD = 'min-w-0 rounded-xl bg-card shadow-surface-2';
+const FLAT = [
+  '[&_[data-request-card]]:overflow-visible [&_[data-request-card]]:rounded-none [&_[data-request-card]]:bg-transparent [&_[data-request-card]]:shadow-none',
+  '[&_[data-request-head]]:px-0 [&_[data-request-head]]:pt-0 [&_[data-request-head]>svg]:hidden',
+  '[&_[data-request-body]]:px-0 [&_[data-request-foot]]:-ml-2.5 [&_[data-request-foot]]:px-0 [&_[data-request-foot]]:pb-0',
+];
 
 export function WaitingItem({
   place: { key, item },
@@ -63,14 +72,15 @@ export function WaitingItem({
       tabIndex={-1}
       onFocus={onFocus}
       className={cn(
-        'grid min-w-0 scroll-my-6 grid-cols-[minmax(0,1fr)] gap-3 rounded-xl',
+        CARD,
+        'grid scroll-my-6 grid-cols-[minmax(0,1fr)] gap-2.5 px-4 py-3.5',
         focusRing,
       )}
     >
       <header className="flex min-w-0 items-baseline justify-between gap-4">
         <h2
           id={id}
-          className="m-0 min-w-0 text-title text-foreground [overflow-wrap:anywhere]"
+          className="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]"
           style={{ fontVariationSettings: fontWeights.semibold }}
         >
           <ProjectName name={project} />
@@ -82,7 +92,7 @@ export function WaitingItem({
               {item.sessionTitle}
               <ChevronRight
                 aria-hidden
-                className="ml-0.5 inline size-4 align-[-2px] text-muted-foreground group-hover/title:text-foreground"
+                className="ml-0.5 inline size-3.5 align-[-2px] text-muted-foreground group-hover/title:text-foreground"
               />
             </DestinationLink>
           ) : (
@@ -122,7 +132,7 @@ export function WaitingRow({
   const call = useWaitingCall(item);
   const waits = [line, call].filter(Boolean).join(' · ');
   return (
-    <CardGroup orientation="inline" className="-mx-4 max-sm:-mx-3">
+    <CardGroup orientation="inline" className={CARD}>
       <Card
         data-inbox-row={key}
         label={[project, item.sessionTitle, waits, waited].filter(Boolean).join(' · ')}
@@ -182,7 +192,7 @@ function Waited({ waited, since }: { waited: string | null; since: string | unde
 
 function Slot({ text, children }: { text: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 text-body shadow-surface-2">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-body">
       <span className="min-w-0">{text}</span>
       {children}
     </div>
@@ -211,11 +221,16 @@ function DestinationLink({
 
 const CALLS_LOOKED_BACK = 8;
 
+function askingExecution([first]: readonly InteractionView[]) {
+  if (!first) return undefined;
+  return first.kind === 'approval'
+    ? first.approval.tool?.executionId
+    : (first.event.payload.executionId ?? undefined);
+}
+
 function finishedCalls(projection: RunProjection | null, pending: readonly InteractionView[]) {
-  const [first] = pending;
-  if (!projection || !first) return [];
-  const executionId =
-    first.kind === 'approval' ? first.approval.tool?.executionId : first.event.payload.executionId;
+  if (!projection || !pending.length) return [];
+  const executionId = askingExecution(pending);
   const calls = executionId
     ? (projection.executions[executionId]?.modelCallIds ?? []).map(
         (id) => projection.modelCalls[id],
@@ -346,23 +361,33 @@ function Decision({
   return (
     <>
       {request && request !== title ? (
-        <p className="m-0 -mt-2 truncate text-body text-muted-foreground" title={request}>
+        <p className="m-0 -mt-1.5 truncate text-body text-muted-foreground" title={request}>
           {request}
         </p>
       ) : null}
       {words ? <LastWords key={words} text={words} /> : null}
-      <AnswerDraftTarget.Provider value={sessionId}>
-        <RunResponseArea
+      {projection ? (
+        <Grounds
+          runId={runId}
+          executionId={askingExecution(asked) ?? projection.executionOrder[0]}
+          projection={projection}
           session={session}
-          receipts
-          onOpenArtifact={(artifact) =>
-            void navigate({
-              to: '/sessions/$sessionId',
-              params: { sessionId },
-              search: { panel: 'run', view: 'run', run: runId, artifact },
-            })
-          }
         />
+      ) : null}
+      <AnswerDraftTarget.Provider value={sessionId}>
+        <div className={cn(FLAT, pending.length > 0 && 'border-t border-border pt-3')}>
+          <RunResponseArea
+            session={session}
+            receipts
+            onOpenArtifact={(artifact) =>
+              void navigate({
+                to: '/sessions/$sessionId',
+                params: { sessionId },
+                search: { panel: 'run', view: 'run', run: runId, artifact },
+              })
+            }
+          />
+        </div>
       </AnswerDraftTarget.Provider>
       {paused ? (
         <Slot text={pausedLine}>
@@ -402,17 +427,9 @@ function LastWords({ text }: { text: string }) {
         <SafeMarkdown text={text} size="chat" proseOnly />
       </div>
       {long ? (
-        <button
-          type="button"
-          aria-expanded={whole}
-          onClick={() => setWhole(!whole)}
-          className={cn(
-            'rounded-sm text-caption text-muted-foreground hover:text-foreground',
-            focusRing,
-          )}
-        >
+        <TextAction aria-expanded={whole} onClick={() => setWhole(!whole)}>
           {t(whole ? 'less' : 'more')}
-        </button>
+        </TextAction>
       ) : null}
     </div>
   );

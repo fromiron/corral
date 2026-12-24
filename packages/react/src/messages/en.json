@@ -906,6 +906,13 @@
     "more": "Show more",
     "less": "Show less"
   },
+  "Grounds": {
+    "label": "What the agent did before asking",
+    "failed": "failed",
+    "earlier": "{count, plural, one {Show # earlier step} other {Show # earlier steps}}",
+    "whole": "Full output",
+    "excerpt": "Show less"
+  },
   "Usage": {
     "heading": "Usage",
     "outputTokens": "Output tokens",

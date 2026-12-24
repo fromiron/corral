@@ -906,6 +906,13 @@
     "more": "더 보기",
     "less": "접기"
   },
+  "Grounds": {
+    "label": "요청하기 전에 한 일",
+    "failed": "실패",
+    "earlier": "앞의 {count, number}개 더 보기",
+    "whole": "전체 출력",
+    "excerpt": "일부만 보기"
+  },
   "Usage": {
     "heading": "사용량",
     "outputTokens": "출력 토큰",

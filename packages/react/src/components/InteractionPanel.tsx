@@ -472,6 +472,7 @@ function ExtensionPrompt({
   }
   return (
     <AgentCard
+      data-request-card
       ref={card}
       role="article"
       aria-labelledby={titleId}
@@ -489,7 +490,7 @@ function ExtensionPrompt({
         owner={[t('extensionUi'), askedBy()].filter(Boolean).join(' · ')}
         action={action}
       />
-      <div className={requestCard.body}>
+      <div data-request-body className={requestCard.body}>
         {!request && loadFailed ? (
           <span>
             <Button variant="tertiary" onClick={retry}>
@@ -959,6 +960,7 @@ function UserQuestionPrompt({
   if (readOnly)
     return (
       <AgentCard
+        data-request-card
         role="article"
         aria-labelledby={headingId}
         data-question={event.payload.requestId}
@@ -966,7 +968,7 @@ function UserQuestionPrompt({
       >
         {head}
         {request ? (
-          <div className={requestCard.body}>
+          <div data-request-body className={requestCard.body}>
             {request.questions.map((q, index) => (
               <div key={q.id} className="flex flex-col gap-1">
                 {/* The first question is the title; the others read in turn below it. */}
@@ -991,6 +993,7 @@ function UserQuestionPrompt({
     );
   return (
     <AgentCard
+      data-request-card
       data-question={event.payload.requestId}
       hidden={
         !!page &&
@@ -1039,7 +1042,7 @@ function UserQuestionPrompt({
           .join(' · ')}
       >
         {head}
-        <div className={requestCard.body}>
+        <div data-request-body className={requestCard.body}>
           {!request ? (
             <span>
               <Button type="button" variant="tertiary" onClick={retry}>

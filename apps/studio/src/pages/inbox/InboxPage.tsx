@@ -299,8 +299,8 @@ export function InboxPage() {
                   key={key}
                   className={cn(
                     'min-w-0',
-                    previous && (form === 'open' || formOf(previous) === 'open') && 'mt-10',
-                    previous && form === 'done' && formOf(previous) === 'done' && 'mt-2',
+                    previous &&
+                      (form === 'done' && formOf(previous) === 'done' ? 'mt-2' : 'mt-3.5'),
                   )}
                 >
                   {form === 'open' ? (

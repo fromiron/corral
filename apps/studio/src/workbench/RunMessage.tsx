@@ -72,6 +72,7 @@ import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { useRunEvidence } from './runEvidence.ts';
 import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
+import { failedCommands, toolTargets } from './toolFacts.ts';
 import { useCorralRun } from './useCorralChat.ts';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
 
@@ -231,30 +232,9 @@ export function RunMessage({
     evidenceRead?.state === 'ready' && evidenceRead.evidence.runId === runId
       ? evidenceRead.evidence
       : null;
-  const toolTargets = useMemo(() => {
-    const paths = new Map<string, string>();
-    for (const read of evidence?.reads ?? [])
-      if (read.toolCallId) paths.set(read.toolCallId, read.path);
-    for (const target of evidence?.toolPaths ?? []) paths.set(target.toolCallId, target.path);
-    if (evidence?.commands.length && state.projection) {
-      const byEffect = new Map(evidence.commands.map((c) => [c.effectId, c]));
-      for (const call of Object.values(state.projection.toolCalls)) {
-        const command = call.effectId ? byEffect.get(call.effectId) : undefined;
-        if (command)
-          paths.set(call.toolCallId, [command.program, command.action].filter(Boolean).join(' '));
-      }
-    }
-    return paths;
-  }, [evidence, state.projection]);
-  const failedCommands = useMemo(
-    () =>
-      new Map(
-        (evidence?.commands ?? []).flatMap((command) =>
-          command.effectId && command.exitCode ? [[command.effectId, command.exitCode]] : [],
-        ),
-      ),
-    [evidence],
-  );
+  const calls = state.projection?.toolCalls;
+  const targets = useMemo(() => toolTargets(evidence, calls ?? {}), [evidence, calls]);
+  const exitCodes = useMemo(() => failedCommands(evidence, calls ?? {}), [evidence, calls]);
   // The last words a finishing conversation turn showed, kept while its answer is still on the way.
   const heldWords = useRef<[string, (typeof state.streams)[string]] | null>(null);
   // The answers' texts this row has read, by result version: what it drew does not go while it
@@ -844,7 +824,7 @@ export function RunMessage({
             readSkillBody={readSkillBody}
             onOpenArtifact={onOpenArtifact}
             toolBody={toolBody}
-            toolTargets={toolTargets}
+            toolTargets={targets}
             {...(onPanel
               ? {
                   onTrace: () => onPanel('run', { run: runId, trace: true }),
@@ -1007,10 +987,8 @@ export function RunMessage({
             runId={runId}
             steps={recent.steps}
             events={state.events}
-            toolTargets={toolTargets}
-            exitCodeOf={(toolCallId) =>
-              failedCommands.get(projection.toolCalls[toolCallId]?.effectId ?? '')
-            }
+            toolTargets={targets}
+            exitCodeOf={(toolCallId) => exitCodes.get(toolCallId)}
             simulated={projection.mode === 'mock'}
           />
         ) : null}

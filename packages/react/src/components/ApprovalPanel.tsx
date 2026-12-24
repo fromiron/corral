@@ -647,6 +647,7 @@ export function ApprovalPanel({
           ) : null;
           return (
             <AgentCard
+              data-request-card
               key={approval.approvalId}
               data-testid={`approval-${approval.approvalId}`}
               data-approval={approval.approvalId}
