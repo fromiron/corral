@@ -21,6 +21,7 @@ import { type FormEvent, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
+import { useAssistant } from './assistant.ts';
 import { BotPickList } from './MeetingBotEditor.tsx';
 import { facesOf, parseAliases, type TeamCard, useMeetingBots } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
@@ -106,6 +107,7 @@ export function NewMeetingDialog({
   const formId = useId();
   const [saving, setSaving] = useState(false);
   const models = useMeetingModels(saving);
+  const { profile } = useAssistant();
   const library = useMeetingBots();
   const [picking, setPicking] = useState<string[] | null>(null);
   const [picked, setPicked] = useState(seed?.addPeople ?? false);
@@ -119,7 +121,7 @@ export function NewMeetingDialog({
       : wanted && models.isAvailable(wanted)
         ? wanted
         : models.pick(index);
-  const usedNames = callingsOf(draftParticipants);
+  const usedNames = callingsOf(draftParticipants, profile?.name);
   const participants = draftParticipants.map((item, index) => {
     const choice = settled(item.choice, item.wanted, index);
     if (item.name !== null) return { ...item, name: item.name, choice };
@@ -131,12 +133,14 @@ export function NewMeetingDialog({
   const withFaces = participants.some((item) => item.bot);
   const [secretaryChoice, setSecretary] = useState<ModelChoice>(NO_MODEL);
   const [secretaryWanted, setSecretaryWanted] = useState(seed?.secretary);
-  const secretary = settled(secretaryChoice, secretaryWanted, 0);
+  const secretary = settled(secretaryChoice, secretaryWanted ?? profile?.model, 0);
   const [error, setError] = useState('');
   const { isAvailable, field } = models;
   const unavailable = participants.filter((item) => !isAvailable(item.choice));
   const problems = new Map(
-    participants.map((item) => [item.key, callingProblem(item, participants)] as const),
+    participants.map(
+      (item) => [item.key, callingProblem(item, participants, profile?.name)] as const,
+    ),
   );
   const misnamed = [...problems.values()].some((problem) => problem.name || problem.aliases);
   const ready = unavailable.length === 0 && isAvailable(secretary) && !misnamed;
@@ -146,7 +150,7 @@ export function NewMeetingDialog({
     );
   const write = (key: string, patch: Partial<RosterDraft>) => change(key, { ...patch, kept: true });
   const callTeam = (team: TeamCard) => {
-    setParticipants(seatBots([], library.membersOf(team)));
+    setParticipants(seatBots([], library.membersOf(team), undefined, profile?.name));
     if (team.secretary) {
       setSecretary(NO_MODEL);
       setSecretaryWanted(team.secretary);
@@ -174,7 +178,7 @@ export function NewMeetingDialog({
           ...item.choice,
         };
       }),
-      secretary,
+      secretary: { ...secretary, ...(profile ? { name: profile.name } : {}) },
     };
     setSaving(true);
     setError('');
@@ -240,7 +244,9 @@ export function NewMeetingDialog({
               </Button>
               <Button
                 onClick={() => {
-                  setParticipants((current) => seatBots(current, chosen, library.bots));
+                  setParticipants((current) =>
+                    seatBots(current, chosen, library.bots, profile?.name),
+                  );
                   closePicker();
                 }}
               >

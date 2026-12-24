@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { SaveTeamDialog } from './MeetingBotEditor.tsx';
+import { useMeetingPeople } from './meetingPeople.ts';
 import { sessionRunMode } from './modelChoice.ts';
 import { openNewMeeting } from './newMeetingRequest.ts';
 import { useModelProfiles } from './useModels.ts';
@@ -59,6 +60,8 @@ export function MeetingParticipants({
   const [savingTeam, setSavingTeam] = useState(false);
   const { mode, live } = useServices();
   const model = useMeetingModelLabel(sessionRunMode(mode, live));
+  const { nameOf, faceOf } = useMeetingPeople(view.config);
+  const secretary = nameOf(SECRETARY_ID);
   const people = [
     ...view.config.participants.map((participant) => ({
       id: participant.participantId,
@@ -69,10 +72,10 @@ export function MeetingParticipants({
     })),
     {
       id: SECRETARY_ID,
-      name: t('secretary'),
+      name: secretary,
       role: undefined,
-      face: undefined,
-      model: model(view.config.secretary, t('secretary')),
+      face: faceOf(SECRETARY_ID),
+      model: model(view.config.secretary, secretary),
     },
   ];
   return (

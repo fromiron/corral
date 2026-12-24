@@ -1,8 +1,14 @@
-import type { MeetingConfig, MeetingView, TextAttachment } from '@corral/contracts';
+import {
+  type MeetingConfig,
+  type MeetingView,
+  SECRETARY_ID,
+  type TextAttachment,
+} from '@corral/contracts';
 import { ChatMessage, CopyTextButton } from '@corral/react/components';
 import { useFormatter, useTranslations } from 'use-intl';
 import { ImageAttachmentList } from '../../workbench/ImageAttachments.tsx';
 import { MeetingRoundStatus } from '../../workbench/MeetingRoundStatus.tsx';
+import { useMeetingPeople } from '../../workbench/meetingPeople.ts';
 import { useQuoteHome } from '../../workbench/quoteHome.ts';
 import { SentQuotes } from '../../workbench/ReplySelection.tsx';
 import { isQuote, TextAttachmentList } from '../../workbench/TextAttachments.tsx';
@@ -33,6 +39,7 @@ export function MeetingMessage({
 }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
+  const { nameOf } = useMeetingPeople(config);
   const format = useFormatter();
   const files = round.attachments?.filter((item) => !isQuote(item)) ?? [];
   const created = new Date(round.createdAt);
@@ -52,7 +59,7 @@ export function MeetingMessage({
   if (round.selection?.reason === 'request_minutes')
     return (
       <p className="mb-5 flex flex-wrap items-center justify-center gap-x-2 text-caption text-muted-foreground">
-        <span>{t('selection.reason.request_minutes')}</span>
+        <span>{t('selection.reason.request_minutes', { name: nameOf(SECRETARY_ID) })}</span>
         {time}
       </p>
     );

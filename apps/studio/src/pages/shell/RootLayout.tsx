@@ -44,6 +44,7 @@ import { useServices } from '../../services.tsx';
 import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
+import { useWithAssistant } from '../../workbench/assistant.ts';
 import { ConnectionIndicator, useConnectionState } from '../../workbench/ConnectionIndicator.tsx';
 import { documentStore } from '../../workbench/documents/store.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
@@ -184,10 +185,11 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
     (run) => location.pathname === `/runs/${encodeURIComponent(run.runId)}`,
   );
   const outside = outsidePage(location.pathname);
+  const withAssistant = useWithAssistant();
   const projectId =
     location.pathname === '/compare'
       ? (data?.projectId ?? undefined)
-      : outside
+      : outside || withAssistant
         ? undefined
         : (data?.project?.projectId ??
           data?.session?.projectId ??
@@ -254,6 +256,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       close: overlay ? closeSettings : undefined,
       finishFirstModel: async () => {
         const origin = router.state.location;
+        if (origin.pathname === '/assistant') return closeSettings();
         if (!overlay || !entryProjectId || origin.search.settings !== 'models') return;
         const empty = await repository
           .listProjects()
@@ -567,6 +570,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                     crumbs={setCrumbsSlot}
                     title={setTitleSlot}
                     titled={titled}
+                    assistant={withAssistant}
                   />
                   <div
                     ref={setSlot}

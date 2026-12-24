@@ -5821,7 +5821,7 @@
     "message": "Meeting message",
     "placeholder": "Write a message",
     "send": "Send",
-    "summarise": "Ask secretary to summarize",
+    "summarise": "Ask {name} to summarize",
     "queued": "Waiting message",
     "sendQueued": "Send now",
     "empty": "Bring up a topic",
@@ -5884,7 +5884,7 @@
         "fallback": "The meeting could not score this message, so it picked another way."
       },
       "reason": {
-        "request_minutes": "Minutes requested from the secretary",
+        "request_minutes": "Minutes requested from {name}",
         "composer_recipients": "You chose the recipients in the composer.",
         "rebuttal": "You asked the previous round’s participants for a rebuttal.",
         "saved_recipients": "It went to the recipients saved with the message.",
@@ -5923,7 +5923,56 @@
     },
     "chatBeside": "Conversation alongside"
   },
+  "Assistant": {
+    "title": "Assistant",
+    "defaultName": "Cori",
+    "greeting": "Hi, I’m {name}.",
+    "heading": "Where should we start?",
+    "label": "Message to the assistant",
+    "ask": "Write a message",
+    "askFirst": "What can I help with?",
+    "connect": "Connect a model",
+    "demo": "See the demo without a model",
+    "suggest": {
+      "canDo": "What can you do for me?",
+      "today": "What needs me right now?",
+      "finished": "What finished recently?"
+    },
+    "status": "Status",
+    "nothing": "Nothing is in progress.",
+    "statusFailed": "The status could not be read.",
+    "readAt": "Last read: {when}",
+    "again": "Read again",
+    "more": "{count, plural, one {# more} other {# more}}",
+    "others": "{count, plural, one {# other} other {# others}}",
+    "less": "Show less",
+    "past": "Past conversations",
+    "unreadable": "The assistant’s settings could not be read.",
+    "settings": "Assistant settings",
+    "openSettings": "{name} settings",
+    "start": "Start",
+    "later": "Later",
+    "instructions": "Tone and instructions",
+    "instructionsPlaceholder": "For example: lead with the conclusion, and tell me first what needs my answer.",
+    "nameTaken": "A bot already uses this name.",
+    "state": {
+      "approval": "Approval",
+      "question": "Question",
+      "secret": "Secret",
+      "continue": "Continue?",
+      "paused": "Paused",
+      "attention": "Awaiting response",
+      "uncertain_write": "Check changes",
+      "uncertain_terminal": "Check terminal",
+      "running": "Working",
+      "succeeded": "Done",
+      "failed": "Failed",
+      "interrupted": "Stopped",
+      "cancelled": "Cancelled"
+    }
+  },
   "MeetingBots": {
+    "nameTaken": "The assistant already has this name.",
     "bots": "Bots",
     "teams": "Teams",
     "newBot": "New bot",
@@ -5934,6 +5983,7 @@
     "editTeam": "Edit team",
     "face": "Face",
     "faces": {
+      "horse": "Horse",
       "rabbit": "Rabbit",
       "cat": "Cat",
       "bear": "Bear",
@@ -6153,7 +6203,7 @@
       "interrupted": "Interrupted"
     },
     "soFar": "Decided so far",
-    "askSecretary": "Ask secretary to summarize",
+    "askSecretary": "Ask {name} to summarize",
     "decideAsIs": "Decide as written",
     "copyDecision": "Copy decision",
     "copied": "Copied",
@@ -6468,7 +6518,8 @@
       "await_tasks": "Wait",
       "ask": "Ask",
       "reply": "Reply",
-      "ask_advisor": "Consult the advisor"
+      "ask_advisor": "Consult the advisor",
+      "workspace_status": "Read work status"
     },
     "statRuns": "{count, plural, one {# run} other {# runs}}",
     "statSteps": "{count, plural, one {# tool or agent step} other {# tool and agent steps}}",

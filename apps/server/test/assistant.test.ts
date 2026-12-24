@@ -262,6 +262,29 @@ it('puts each conversation in one group, waiting before running before finished'
   expect(ids((await read()).finished)).toEqual([]);
 });
 
+it('says a conversation stopped when its last run did, whatever finished before', async () => {
+  const s = await fixture();
+  const talk = await s.session('default', '멈춘 일');
+  await s.until(await s.ask(talk, 'answer'), 'succeeded');
+  const asked = await s.ask(talk, 'wait for person');
+  await s.until(asked, 'awaiting_user');
+  const { runId } = asked.body as { runId: string };
+  s.server.coordinator.submit({
+    schemaVersion: SCHEMA_VERSION,
+    commandId: 'cmd_stop',
+    runId,
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'stop' },
+  });
+  await s.until(asked, 'cancelled');
+  const read = async () => (await s.call('/assistant/status')).body as WorkspaceStatus;
+  expect((await read()).finished.rows).toMatchObject([
+    { sessionId: talk, state: 'cancelled', runId },
+  ]);
+  await s.until(await s.ask(talk, 'answer'), 'succeeded');
+  expect((await read()).finished.rows).toMatchObject([{ sessionId: talk, state: 'succeeded' }]);
+});
+
 it('sends a message held by a usage limit after a restart', async () => {
   const s = await fixture();
   const talk = await s.session('assistant', '상황');

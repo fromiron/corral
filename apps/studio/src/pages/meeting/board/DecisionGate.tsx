@@ -1,7 +1,8 @@
-import type {
-  MeetingDecisionContent,
-  MeetingDecisionItemMeta,
-  MeetingView,
+import {
+  type MeetingDecisionContent,
+  type MeetingDecisionItemMeta,
+  type MeetingView,
+  SECRETARY_ID,
 } from '@corral/contracts';
 import { meetingBoardDraft, planCriteriaLimit, type WorkSession } from '@corral/core';
 import {
@@ -27,6 +28,7 @@ import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { MeetingDiagnostics } from '../../../workbench/MeetingDiagnostics.tsx';
 import { MeetingHandoff } from '../../../workbench/MeetingHandoff.tsx';
+import { useMeetingPeople } from '../../../workbench/meetingPeople.ts';
 import { reveal } from '../../../workbench/reviewNavigation.ts';
 import {
   adoptedFrom,
@@ -106,6 +108,7 @@ export function DecisionGate({
   const returnFocus = useRef(false);
   const adoptedVersion = useRef<string | null>(null);
   const versionLabelId = useId();
+  const { nameOf } = useMeetingPeople(view.config);
   const gate = decisionGate(view);
   const shape = useShape();
   const chosenVersion = focusItem
@@ -513,7 +516,7 @@ export function DecisionGate({
     const ask = onAskSecretary ? (
       <div>
         <Button data-gate-ask disabled={askDisabled} onClick={onAskSecretary}>
-          {t('askSecretary')}
+          {t('askSecretary', { name: nameOf(SECRETARY_ID) })}
         </Button>
       </div>
     ) : null;

@@ -28,6 +28,9 @@ const RESERVED = [
   ...Array.from({ length: TEAM_BOTS_MAX }, (_, index) => `p${index + 1}`),
 ];
 
+const reserved = (secretary?: string) =>
+  secretary ? [...RESERVED, secretary.toLowerCase()] : RESERVED;
+
 const newKey = () => `person_${crypto.randomUUID()}`;
 
 export const blankDraft = (key = newKey(), kept = false): RosterDraft => ({
@@ -41,9 +44,9 @@ export const blankDraft = (key = newKey(), kept = false): RosterDraft => ({
   open: false,
 });
 
-export const callingsOf = (drafts: readonly RosterDraft[]) =>
+export const callingsOf = (drafts: readonly RosterDraft[], secretary?: string) =>
   new Set([
-    ...RESERVED,
+    ...reserved(secretary),
     ...drafts.flatMap((draft) =>
       draft.name === null
         ? []
@@ -56,11 +59,12 @@ export const callingsOf = (drafts: readonly RosterDraft[]) =>
 export function callingProblem(
   item: { key: string; name: string; aliases: string },
   drafts: readonly { key: string; name: string; aliases: string }[],
+  secretary?: string,
 ) {
   const aliases = parseAliases(item.aliases, item.name);
   const others = drafts.filter((draft) => draft.key !== item.key);
   const taken = new Set([
-    ...RESERVED,
+    ...reserved(secretary),
     ...others.flatMap((draft) =>
       [draft.name.trim(), ...parseAliases(draft.aliases, draft.name)].map((calling) =>
         calling.toLowerCase(),
@@ -99,6 +103,7 @@ export function seatBots(
   current: readonly RosterDraft[],
   bots: readonly BotCard[],
   offered: readonly BotCard[] = bots,
+  secretary?: string,
 ) {
   const chosen = new Set(bots.map((bot) => bot.botId));
   const staying = current.filter((draft) =>
@@ -107,7 +112,7 @@ export function seatBots(
       : draft.kept || !bots.length,
   );
   const seated = new Set(staying.map((draft) => draft.bot?.botId));
-  const taken = callingsOf(staying);
+  const taken = callingsOf(staying, secretary);
   const named = bots
     .filter((bot) => !seated.has(bot.botId))
     .map((bot) => {

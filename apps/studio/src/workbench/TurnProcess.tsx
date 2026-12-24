@@ -61,6 +61,7 @@ type IconName =
 export const STEP_ICONS: Record<string, IconName> = {
   load_tools: 'sliders-horizontal',
   ci_logs: 'terminal',
+  workspace_status: 'search',
   read_batch: 'file',
   read: 'file',
   write: 'pencil',

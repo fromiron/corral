@@ -24,6 +24,33 @@ const smile = (y: number, color = INK) => (
 );
 
 const FACES: Record<DrawnFace, { background: string; drawing: ReactNode }> = {
+  horse: {
+    background: '#cfe0f7',
+    drawing: (
+      <>
+        <g fill="#8b5b3e">
+          <path d="M14.6 17.4 13.6 7.6c4 .5 6.6 2.6 7.6 6z" />
+          <path d="M33.4 17.4 34.4 7.6c-4 .5-6.6 2.6-7.6 6z" />
+          <path d="M24 11.4c7.2 0 11.6 4.6 11.4 11-.2 5-1.8 8.2-2.7 12-.9 4.2-4.1 7.2-8.7 7.2s-7.8-3-8.7-7.2c-.9-3.8-2.5-7-2.7-12-.2-6.4 4.2-11 11.4-11z" />
+        </g>
+        <g fill="#c48d6c">
+          <path d="m15.7 14.6-.5-4.6c1.9.5 3.2 1.5 3.9 3z" />
+          <path d="m32.3 14.6.5-4.6c-1.9.5-3.2 1.5-3.9 3z" />
+        </g>
+        <path
+          d="M24.2 7.4c3.9 1.4 5.6 5.4 4 11.4-1.7-1-3.2-2.2-4.2-4.2-.9 2.2-2.2 3.5-4.2 4.4-1.3-5.9.5-10.1 4.4-11.6z"
+          fill="#33251f"
+        />
+        <ellipse cx="24" cy="34.2" rx="8" ry="6.6" fill={CREAM} />
+        {eyes(17.8, 30.2, 24.6)}
+        <g fill="#d9a58e">
+          <ellipse cx="21" cy="32.2" rx="1.1" ry="1.4" />
+          <ellipse cx="27" cy="32.2" rx="1.1" ry="1.4" />
+        </g>
+        {smile(36)}
+      </>
+    ),
+  },
   rabbit: {
     background: '#f6cfa3',
     drawing: (

@@ -10,12 +10,13 @@ import { externalModelOptionId, useExternalModelOptions } from './externalModelO
 import { sessionRunMode } from './modelChoice.ts';
 import { useModelProfiles } from './useModels.ts';
 
-export function useMeetingModels(disabled: boolean) {
+export function useMeetingModels(disabled: boolean, { external = true } = {}) {
   const { mode, live } = useServices();
   const profiles = useModelProfiles();
   const modelName = useModelDisplayName();
   const liveModels = sessionRunMode(mode, live) === 'live';
-  const agents = useExternalAgents().value?.agents ?? [];
+  const known = useExternalAgents().value?.agents;
+  const agents = external ? (known ?? []) : [];
   const { options: externalOptions } = useExternalModelOptions(liveModels ? agents : [], true);
   const available = liveModels
     ? (profiles ?? []).filter((profile) => profile.available).map((p) => p.profileId)

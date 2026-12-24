@@ -1,4 +1,5 @@
 import {
+  BotFace,
   Button,
   CorralSymbol,
   cn,
@@ -28,6 +29,7 @@ import { useTranslations } from 'use-intl';
 import { openPalette } from '../commandRegistry.ts';
 import { newConversationTarget } from '../compareEntry.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { useAssistant, useWithAssistant } from './assistant.ts';
 import { CHOSEN_BUTTON_ROW } from './chosenRow.ts';
 import { useSettingsNavigation } from './navigation.ts';
 
@@ -84,6 +86,15 @@ function usePlaces(path: string, waiting: number): Place[] {
   ];
 }
 
+function AssistantRowFace() {
+  const { state, face } = useAssistant();
+  return (
+    <span aria-hidden="true" className="-mx-0.5 flex size-5 shrink-0 [--icon-size:1.25rem]">
+      {state === 'loading' ? null : <BotFace face={face} size={20} />}
+    </span>
+  );
+}
+
 function useNewConversation(path: string, current: string) {
   const shell = useTranslations('Shell');
   const { projectId } = useSettingsNavigation();
@@ -109,6 +120,8 @@ export function SidebarPlaces({
   const shell = useTranslations('Shell');
   const places = usePlaces(path, waiting);
   const create = useNewConversation(path, current);
+  const assistant = useAssistant();
+  const withAssistant = useWithAssistant();
   const newConversation = (
     <SidebarMenuButton icon={SquarePen} render={create.link}>
       {create.title}
@@ -117,6 +130,14 @@ export function SidebarPlaces({
   return (
     <nav aria-label={shell('navigation')} className="min-h-0 overflow-y-auto px-2 pb-1">
       <SidebarMenu>
+        {assistant.client ? (
+          <SidebarMenuItem>
+            <SidebarMenuButton isActive={withAssistant} render={<Link to="/assistant" />}>
+              <AssistantRowFace />
+              {assistant.name}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        ) : null}
         <SidebarMenuItem>
           {create.shortcut ? (
             <Tooltip escapeThrough content={null} shortcut={create.shortcut}>
@@ -252,6 +273,8 @@ export function SidebarStrip({
   const navigate = useNavigate();
   const places = usePlaces(path, waiting);
   const create = useNewConversation(path, current);
+  const assistant = useAssistant();
+  const withAssistant = useWithAssistant();
   return (
     <nav
       aria-label={shell('navigation')}
@@ -273,6 +296,14 @@ export function SidebarStrip({
         data-app-search=""
       />
       <div aria-hidden="true" className="h-2 shrink-0" />
+      {assistant.client ? (
+        <StripItem
+          title={assistant.name}
+          icon={<AssistantRowFace />}
+          selected={withAssistant}
+          link={<Link to="/assistant" />}
+        />
+      ) : null}
       <StripItem
         title={create.title}
         icon={SquarePen}
@@ -306,7 +337,9 @@ export function SidebarStrip({
               ? shell('chatsUnread')
               : undefined
         }
-        selected={path.startsWith('/sessions/') || path.startsWith('/projects/')}
+        selected={
+          (path.startsWith('/sessions/') && !withAssistant) || path.startsWith('/projects/')
+        }
         link={
           recent ? (
             <Link to="/sessions/$sessionId" params={{ sessionId: recent }} />

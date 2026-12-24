@@ -18,6 +18,7 @@ const meetingModel = {
 };
 
 export const MEETING_BOT_FACES = [
+  'horse',
   'rabbit',
   'cat',
   'bear',

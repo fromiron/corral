@@ -68,6 +68,7 @@ import {
   shortcutKeys,
   shortcutLabel,
 } from './shortcuts.ts';
+import { useAssistant } from './workbench/assistant.ts';
 import { ANNOTATE_SHORTCUT } from './workbench/browser/annotate.tsx';
 import { holdPages } from './workbench/browser/overlap.ts';
 import { returnFocusToPage } from './workbench/browser/pageFocus.ts';
@@ -459,6 +460,7 @@ export function Palette({
   const format = useFormatter();
   const navigate = useNavigate();
   const services = useServices();
+  const assistant = useAssistant();
   const [query, setQuery] = useState(initialQuery);
   // Inside a project, session search starts there; anywhere else it starts on all projects.
   const here = projectId ?? currentProject();
@@ -587,6 +589,17 @@ export function Palette({
         ]
       : [];
     const go: AppCommand[] = [
+      ...(assistant.client
+        ? [
+            {
+              id: 'go:assistant',
+              title: assistant.name,
+              group: t('groups.go'),
+              keywords: ['assistant', '비서'],
+              run: () => navigate({ to: '/assistant' }),
+            } satisfies AppCommand,
+          ]
+        : []),
       {
         id: 'go:inbox',
         title: t('needsYou'),
@@ -666,6 +679,8 @@ export function Palette({
     hereProject,
     dynamic,
     pullRequestsIn,
+    assistant.client,
+    assistant.name,
     registered,
     services,
     navigate,

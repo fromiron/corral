@@ -261,7 +261,7 @@ const keptSmall: { file: string; near: RegExp }[] = [
   // Narrow, the plan request is the kit composer's icon slot control.
   {
     file: 'apps/studio/src/workbench/session/composer/meeting.tsx',
-    near: /aria-label=\{t\('summarise'\)\}/,
+    near: /aria-label=\{summarise\}/,
   },
   // An icon button inside a chip.
   { file: 'apps/studio/src/workbench/session/composer/meeting.tsx', near: /'removeEvidence'/ },

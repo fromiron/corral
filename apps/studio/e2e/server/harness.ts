@@ -98,6 +98,13 @@ type AgentReply =
     }
   | null;
 
+const MET_ASSISTANT = {
+  name: 'Secretary',
+  face: 'horse',
+  revision: 1,
+  updatedAt: '2026-12-24T00:00:00.000Z',
+};
+
 async function serve(
   workspace: string,
   replyDelayMs: number,
@@ -111,6 +118,11 @@ async function serve(
 ) {
   if (!existsSync(join(STUDIO, 'index.html'))) {
     throw new Error('Studio is not built: run `pnpm build` before the server E2E tests.');
+  }
+  const assistant = join(workspace, '.corral-state', 'assistant.json');
+  if (!existsSync(assistant)) {
+    mkdirSync(dirname(assistant), { recursive: true });
+    writeFileSync(assistant, JSON.stringify(MET_ASSISTANT));
   }
   // Only the first start lays the fake models; a restart keeps what the test saved since.
   if (fake && !existsSync(join(workspace, '.corral-state', 'config.json'))) {

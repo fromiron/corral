@@ -395,6 +395,18 @@ async function mount(
   };
 }
 
+it('calls the secretary by the name the meeting was made with, and only by its place without one', async () => {
+  const older = await mount(view());
+  expect(older.recipientItem('secretary')).toBeDefined();
+  const named = view();
+  const f = await mount({
+    ...named,
+    config: { ...named.config, secretary: { ...named.config.secretary, name: '코리' } },
+  });
+  await f.chooseRecipient('코리');
+  expect(f.chosen()).toBe('코리');
+});
+
 it('shows each answer in participant order and sends a conversational follow-up with mentions', async () => {
   const f = await mount(view());
   const articles = [...f.container.querySelectorAll('article')].map((a) =>
@@ -1815,7 +1827,9 @@ it('a chip chooses whom the message is for and writes nothing into the box', asy
   expect(f.chosen()).toBe('Builder');
   expect(f.meetings.send).not.toHaveBeenCalled();
   // The row holds only the chips; who is in the meeting opens from the meeting's own actions.
-  expect(f.recipients()?.querySelectorAll('button:not([data-recipient]), svg')).toHaveLength(0);
+  expect(
+    f.recipients()?.querySelectorAll('button:not([data-recipient]), svg:not([data-recipient] svg)'),
+  ).toHaveLength(0);
   expect(document.body.querySelector('ul[aria-label="participants"]')).toBeNull();
   const people = must(
     registeredCommands().find((command) => command.id === 'session:participants'),

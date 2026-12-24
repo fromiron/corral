@@ -71,11 +71,23 @@ export function readWorkspaceStatus(
   const finished = firstOf(
     db
       .prepare<{ projectId: string | null; since: string }, WorkRow>(`
-      ${listed} SELECT s.*, e.outcome AS state, e.run_id AS runId, e.at AS at
-      FROM conversation_completions e JOIN listed s ON s.sessionId=e.session_id
-      WHERE e.position=(SELECT max(position) FROM conversation_completions WHERE session_id=s.sessionId)
-        AND e.at>=@since
-      ORDER BY e.at DESC, e.position DESC`)
+      ${listed}, stopped AS (
+        SELECT r.session_id AS sessionId, r.status AS state, r.id AS runId,
+          strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(e.event_json,'$.recordedAt')) AS at
+        FROM runs r JOIN run_events e ON e.run_id=r.id AND e.seq=r.last_seq
+        JOIN work_sessions w ON w.id=r.session_id AND w.meeting_json IS NULL
+        WHERE r.status IN ('interrupted','cancelled') AND r.rowid=(
+          SELECT rowid FROM runs WHERE session_id=r.session_id
+            AND coalesce(json_extract(snapshot_json,'$.aside'),0)=0
+          ORDER BY started_at DESC, rowid DESC LIMIT 1)),
+      ended AS (
+        SELECT session_id AS sessionId, outcome AS state, run_id AS runId, at
+        FROM conversation_completions c WHERE position=(
+          SELECT max(position) FROM conversation_completions WHERE session_id=c.session_id)
+          AND NOT EXISTS (SELECT 1 FROM stopped WHERE sessionId=c.session_id)
+        UNION ALL SELECT * FROM stopped)
+      SELECT s.*, e.state, e.runId, e.at FROM ended e JOIN listed s ON s.sessionId=e.sessionId
+      WHERE e.at>=@since ORDER BY e.at DESC, e.runId DESC`)
       .all({ projectId, since }),
   );
   const whole = (rows: WorkRow[]) => ({ rows, more: 0 });

@@ -5821,7 +5821,7 @@
     "message": "회의 메시지",
     "placeholder": "메시지를 입력하세요",
     "send": "보내기",
-    "summarise": "비서에게 정리 요청",
+    "summarise": "{name}에게 정리 요청",
     "queued": "대기 중인 메시지",
     "sendQueued": "지금 보내기",
     "empty": "안건을 꺼내 보세요",
@@ -5884,7 +5884,7 @@
         "fallback": "이 메시지에 점수를 매기지 못해 다른 방법으로 골랐습니다."
       },
       "reason": {
-        "request_minutes": "비서에게 회의록을 요청했습니다",
+        "request_minutes": "{name}에게 회의록을 요청했습니다",
         "composer_recipients": "입력란에서 받는 사람을 골랐습니다.",
         "rebuttal": "앞 응답 묶음의 참가자에게 반론을 요청했습니다.",
         "saved_recipients": "메시지와 함께 저장된 받는 사람에게 보냈습니다.",
@@ -5923,7 +5923,56 @@
     },
     "chatBeside": "대화 함께 보기"
   },
+  "Assistant": {
+    "title": "비서",
+    "defaultName": "코리",
+    "greeting": "안녕하세요, {name}입니다.",
+    "heading": "무엇부터 시작할까요?",
+    "label": "비서에게 보낼 말",
+    "ask": "메시지를 입력하세요",
+    "askFirst": "어떤 일을 도와드릴까요?",
+    "connect": "모델 연결",
+    "demo": "모델 없이 데모 보기",
+    "suggest": {
+      "canDo": "무엇을 맡길 수 있어?",
+      "today": "지금 챙길 일을 알려 줘",
+      "finished": "최근에 끝난 일을 알려 줘"
+    },
+    "status": "현황",
+    "nothing": "진행 중인 일이 없습니다.",
+    "statusFailed": "현황을 읽지 못했습니다.",
+    "readAt": "마지막 확인: {when}",
+    "again": "다시 읽기",
+    "more": "{count, number}개 더 보기",
+    "others": "이 밖에 {count, number}개",
+    "less": "접기",
+    "past": "지난 대화",
+    "unreadable": "비서 설정을 읽지 못했습니다.",
+    "settings": "비서 설정",
+    "openSettings": "{name} 설정",
+    "start": "이대로 시작",
+    "later": "나중에",
+    "instructions": "말투와 지침",
+    "instructionsPlaceholder": "예: 결론부터 짧게 말하고, 제가 답할 일을 먼저 알려 주세요.",
+    "nameTaken": "같은 이름이나 호칭을 쓰는 봇이 있습니다.",
+    "state": {
+      "approval": "승인",
+      "question": "질문",
+      "secret": "비밀 값",
+      "continue": "계속 여부",
+      "paused": "일시정지됨",
+      "attention": "응답 대기",
+      "uncertain_write": "변경 확인",
+      "uncertain_terminal": "터미널 확인",
+      "running": "작업 중",
+      "succeeded": "완료",
+      "failed": "실패",
+      "interrupted": "중단됨",
+      "cancelled": "취소됨"
+    }
+  },
   "MeetingBots": {
+    "nameTaken": "비서와 이름이 겹칩니다.",
     "bots": "봇",
     "teams": "팀",
     "newBot": "봇 만들기",
@@ -5934,6 +5983,7 @@
     "editTeam": "팀 편집",
     "face": "얼굴",
     "faces": {
+      "horse": "말",
       "rabbit": "토끼",
       "cat": "고양이",
       "bear": "곰",
@@ -6153,7 +6203,7 @@
       "interrupted": "중단됨"
     },
     "soFar": "지금까지 정한 것",
-    "askSecretary": "비서에게 정리 요청",
+    "askSecretary": "{name}에게 정리 요청",
     "decideAsIs": "이대로 결정",
     "copyDecision": "결정 복사",
     "copied": "복사됨",
@@ -6468,7 +6518,8 @@
       "await_tasks": "대기",
       "ask": "질문",
       "reply": "답변",
-      "ask_advisor": "어드바이저에게 질문"
+      "ask_advisor": "어드바이저에게 질문",
+      "workspace_status": "작업 현황 읽기"
     },
     "statRuns": "실행 {count}개",
     "statSteps": "도구·에이전트 {count}단계",

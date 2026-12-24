@@ -1,5 +1,6 @@
 import type {
   AcpRegistryCatalog,
+  AssistantProfile,
   CallChangeEvidence,
   CheckpointRestore,
   CheckpointRestorePlan,
@@ -93,6 +94,7 @@ import type {
   RegressionEval,
   RemoveMeetingItem,
   RestoreCheckpoint,
+  SaveAssistant,
   SaveMeetingBot,
   SaveMeetingTeam,
   SecretResponseSubmission,
@@ -117,6 +119,7 @@ import type {
   TerminalResize,
   TerminalView,
   UserTaskView,
+  WorkspaceStatus,
   WorkspaceTarget,
 } from '@corral/contracts';
 import { commandRecoveryRecord, sameRecoveryCommand } from '@corral/core';
@@ -701,6 +704,29 @@ export class MeetingHandoffsApi {
     );
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as T;
+  }
+}
+
+export interface AssistantClient {
+  profile(): Promise<AssistantProfile | null>;
+  save(request: SaveAssistant): Promise<AssistantProfile>;
+  status(): Promise<WorkspaceStatus>;
+}
+
+export class AssistantApi implements AssistantClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async profile() {
+    const { profile } = await this.http.json<{ profile: AssistantProfile | null }>('/assistant');
+    return profile;
+  }
+  save(request: SaveAssistant): Promise<AssistantProfile> {
+    return this.http.json('/assistant', { method: 'PUT', body: JSON.stringify(request) });
+  }
+  status(): Promise<WorkspaceStatus> {
+    return this.http.json('/assistant/status');
   }
 }
 

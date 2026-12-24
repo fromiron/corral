@@ -48,6 +48,7 @@ import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
 import { useMeetingModelLabel } from '../../MeetingParticipants.tsx';
 import { activeMeetingRound } from '../../meetingActivity.ts';
+import { useMeetingPeople } from '../../meetingPeople.ts';
 import { usePreferences } from '../../preferences.ts';
 import {
   CARRY_ANSWER,
@@ -73,11 +74,6 @@ import { useFileReference } from './useComposerDraft.ts';
 /** An answer that is not a reply. */
 export const FAILED_ANSWER = new Set(['failed', 'refused', 'interrupted', 'not_started']);
 
-export const nameOf = (config: MeetingConfig, id: string, secretary: string) =>
-  id === SECRETARY_ID
-    ? secretary
-    : (config.participants.find((p) => p.participantId === id)?.name ?? id);
-
 export interface MeetingComposerProps {
   projectId: string;
   view: MeetingView;
@@ -101,9 +97,10 @@ export interface MeetingComposerProps {
 /** The people a message can be for: the participants, then the secretary on its own. */
 function recipientsOf(
   config: MeetingConfig,
-  secretary: string,
+  { nameOf, faceOf }: ReturnType<typeof useMeetingPeople>,
   model?: ReturnType<typeof useMeetingModelLabel>,
 ) {
+  const secretary = nameOf(SECRETARY_ID);
   return [
     ...config.participants.map((participant) => ({
       id: participant.participantId,
@@ -117,6 +114,7 @@ function recipientsOf(
       id: SECRETARY_ID,
       name: secretary,
       detail: model?.(config.secretary, secretary, true) ?? undefined,
+      face: faceOf(SECRETARY_ID),
     },
   ];
 }
@@ -138,7 +136,10 @@ function restoredRecipients(
   draft: ReturnType<typeof readComposerDraft>,
   config: MeetingConfig,
 ): Recipients {
-  const known = new Set(recipientsOf(config, '').map((person) => person.id));
+  const known = new Set([
+    ...config.participants.map((person) => person.participantId),
+    SECRETARY_ID,
+  ]);
   const kept = (draft.meetingMentions ?? []).filter((id) => known.has(id));
   return kept.length ? kept : 'auto';
 }
@@ -184,6 +185,8 @@ export function MeetingSend({
   const blind = method === 'blind';
   const collaboration = method === 'synthesize' || method === 'verify' ? method : null;
   const broadcast = method !== 'chat';
+  const people = useMeetingPeople(view.config);
+  const summarise = t('summarise', { name: people.nameOf(SECRETARY_ID) });
   const everyone = view.config.participants.map((participant) => participant.participantId);
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
@@ -351,7 +354,7 @@ export function MeetingSend({
   const [editing, setEditing] = useState<string | null>(null);
   const queued = view.queued;
   const editingQueued = queued && editing === queued.commandId;
-  const names = queued?.mentions.map((id) => nameOf(view.config, id, t('secretary'))).join(', ');
+  const names = queued?.mentions.map((id) => people.nameOf(id)).join(', ');
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
     badge: null,
@@ -368,7 +371,7 @@ export function MeetingSend({
         <RecipientChips
           id={recipientsId}
           {...chipsFor(view.config, broadcast ? everyone : recipients, setRecipients)}
-          people={recipientsOf(view.config, t('secretary'), model)}
+          people={recipientsOf(view.config, people, model)}
           alone={SECRETARY_ID}
           disabled={sending || broadcast}
           {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
@@ -378,7 +381,7 @@ export function MeetingSend({
       <MeetingActivity
         view={view}
         onReadStage={onReadStage}
-        name={(id) => nameOf(view.config, id, t('secretary'))}
+        name={people.nameOf}
         stopping={stopping}
         queue={
           queued && !editingQueued
@@ -546,11 +549,11 @@ export function MeetingSend({
               </>
             )}
             {compact ? (
-              <Tooltip content={t('summarise')}>
+              <Tooltip content={summarise}>
                 <Button
                   size="icon-compact"
                   variant="ghost"
-                  aria-label={t('summarise')}
+                  aria-label={summarise}
                   disabled={cannotRequestMinutes}
                   onClick={requestMinutes}
                 >
@@ -564,7 +567,7 @@ export function MeetingSend({
                 disabled={cannotRequestMinutes}
                 onClick={requestMinutes}
               >
-                {t('summarise')}
+                {summarise}
               </Button>
             )}
           </>
@@ -683,6 +686,7 @@ function QueuedMessageEditor({
   onDone(): void;
 }) {
   const t = useTranslations('Meetings');
+  const people = useMeetingPeople(config);
   const [text, setText] = useState(queued.text);
   const [mentions, setMentions] = useState(queued.mentions);
   const [attachments, setAttachments] = useState(queued.attachments ?? []);
@@ -697,7 +701,7 @@ function QueuedMessageEditor({
         {...chipsFor(config, mentions.length ? mentions : 'auto', (next) =>
           setMentions(next === 'auto' ? [] : [...next]),
         )}
-        people={recipientsOf(config, t('secretary'))}
+        people={recipientsOf(config, people)}
         alone={SECRETARY_ID}
         disabled={saving}
       />

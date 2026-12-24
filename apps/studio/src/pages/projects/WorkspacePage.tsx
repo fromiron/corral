@@ -63,6 +63,7 @@ import { projectName, projectsChanged, setCurrentProject } from '../../projects.
 import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { latestEmptySession } from '../../workbench/emptySession.ts';
+import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
 import {
   firstCreation,
   forgetFirstCreation,
@@ -100,7 +101,6 @@ import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { useWorkspaceReading } from '../../workbench/workspaceReading.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CliImportDialog } from './CliImportDialog.tsx';
-import { FirstRequest } from './FirstRequest.tsx';
 import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the

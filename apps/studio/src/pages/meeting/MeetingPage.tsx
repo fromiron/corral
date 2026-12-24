@@ -37,7 +37,7 @@ import {
   collaborationRounds,
   stageTimes,
 } from '../../workbench/meetingActivity.ts';
-import { faceIn } from '../../workbench/meetingBots.ts';
+import { useMeetingPeople } from '../../workbench/meetingPeople.ts';
 import {
   answerOrder,
   limitLines,
@@ -51,7 +51,6 @@ import { takeMeetingArrival } from '../../workbench/quoteHome.ts';
 import { markPassage } from '../../workbench/ReplySelection.tsx';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
-import { nameOf } from '../../workbench/session/composer/meeting.tsx';
 import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
 import { useFolderAccess } from '../../workbench/WorkFolderNotice.tsx';
 import { useRemembered } from '../Workbench.tsx';
@@ -97,6 +96,7 @@ export function MeetingPage({
   const th = useTranslations('MeetingsHandoff');
   const to = useTranslations('Outline');
   const [view, setView] = useState<MeetingView | null>(null);
+  const { nameOf, faceOf } = useMeetingPeople(view?.config);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const refreshId = useRef(0);
@@ -382,7 +382,7 @@ export function MeetingPage({
     <AnswerCard
       answer={answer}
       sourceLink={(source) => ({
-        name: nameOf(view.config, source.participantId, t('secretary')),
+        name: nameOf(source.participantId),
         stage: tb(
           view.rounds.find((item) => item.roundId === source.roundId)?.kind === 'review'
             ? 'reviewLabel'
@@ -392,12 +392,8 @@ export function MeetingPage({
       })}
       reading={round.kind === 'synthesis' ? readButton(round) : null}
       stopped={round.stoppedAt !== null}
-      face={faceIn(view.config, answer.participantId)}
-      name={
-        round.kind === 'synthesis'
-          ? tb('jointAnswer')
-          : nameOf(view.config, answer.participantId, t('secretary'))
-      }
+      face={faceOf(answer.participantId)}
+      name={round.kind === 'synthesis' ? tb('jointAnswer') : nameOf(answer.participantId)}
       anchor={`${round.roundId}:${answer.participantId}`}
       embedded={embedded}
       onOpenFile={folder.access === 'direct' || folder.access === 'copy' ? setOpenFile : undefined}
@@ -423,13 +419,7 @@ export function MeetingPage({
           {
             id: `${waitedFor.basedOnRoundId ?? waitedFor.roundId}:waiting`,
             order: roundOrder(waitedFor, activeIndex) + 0.5,
-            content: (
-              <WaitingStage
-                stage={waitedFor}
-                nameOf={(id) => nameOf(view.config, id, t('secretary'))}
-                faceOf={(id) => faceIn(view.config, id)}
-              />
-            ),
+            content: <WaitingStage stage={waitedFor} nameOf={nameOf} faceOf={faceOf} />,
           },
         ]
       : []),
@@ -450,7 +440,7 @@ export function MeetingPage({
               .map((answer) =>
                 tb('missingStage', {
                   stage: tb(part.kind === 'review' ? 'reviewLabel' : 'analysisLabel'),
-                  name: nameOf(view.config, answer.participantId, t('secretary')),
+                  name: nameOf(answer.participantId),
                 }),
               ),
           );
@@ -528,8 +518,8 @@ export function MeetingPage({
                       <BlindDeck
                         answers={hidden ? round.answers : started.map((item) => item.answer)}
                         sealed={hidden}
-                        nameOf={(id) => nameOf(view.config, id, t('secretary'))}
-                        faceOf={(id) => faceIn(view.config, id)}
+                        nameOf={nameOf}
+                        faceOf={faceOf}
                       >
                         {(answer) => answerCard(round, answer, true)}
                       </BlindDeck>

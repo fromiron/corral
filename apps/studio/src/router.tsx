@@ -18,6 +18,7 @@ import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shel
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
 import { SessionScreen } from './sessionPageEntry.ts';
+import { assistantShelf } from './workbench/assistant.ts';
 import {
   type SettingsSearch,
   validateSettingsOverlay,
@@ -47,11 +48,31 @@ const draftSearch = (search: Record<string, unknown>): { newSession?: boolean } 
   ...(search.newSession === true || search.newSession === 'true' ? { newSession: true } : {}),
 });
 
+export const assistantRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/assistant',
+  beforeLoad: ({ context }) => {
+    if (!context.services.assistant) throw redirect({ to: '/projects', replace: true });
+  },
+  loader: async ({ context }) => {
+    await assistantShelf(context.services.assistant).met();
+  },
+  component: lazyRouteComponent(
+    () => import('./pages/assistant/AssistantPage.tsx'),
+    'AssistantPage',
+  ),
+});
+
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   validateSearch: draftSearch,
-  beforeLoad: ({ search }) => {
+  beforeLoad: async ({ context: { services }, search }) => {
+    if (services.assistant && !services.sessionMissing && !search.newSession) {
+      const held = await assistantShelf(services.assistant).met();
+      if (held.state !== 'ready' || !held.profile)
+        throw redirect({ to: '/assistant', replace: true });
+    }
     throw redirect({
       to: '/projects/$projectId',
       params: { projectId: currentProject() },
@@ -422,6 +443,7 @@ export function createStudioRouter(
   return createRouter({
     routeTree: rootRoute.addChildren([
       indexRoute,
+      assistantRoute,
       inboxRoute,
       issuesRoute,
       pullsRoute,

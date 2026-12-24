@@ -129,3 +129,10 @@ it('says which calling the meeting would refuse before it is sent', () => {
   expect(problem('Loop', 'a,b,c,d,e,f,g,h,i').aliases).toBe('tooManyAliases');
   expect(problem('Loop', 'x'.repeat(41)).aliases).toBe('longAlias');
 });
+
+it('renames a called bot that would answer to the assistant’s name', () => {
+  expect(names(seatBots(defaults(), [bot('코리')], undefined, '코리'))).toEqual(['코리 (2)']);
+  const drafts = [{ key: 'a', name: '코리', aliases: '' }];
+  expect(callingProblem(drafts[0]!, drafts, '코리').name).toBe('nameTaken');
+  expect(callingProblem(drafts[0]!, drafts).name).toBeNull();
+});

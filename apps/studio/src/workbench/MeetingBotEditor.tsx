@@ -6,7 +6,6 @@ import {
   type MeetingConfig,
   type ModelChoice,
   type PetFace,
-  petSheetPath,
   TEAM_BOTS_MAX,
 } from '@corral/contracts';
 import { canonicalJson } from '@corral/core';
@@ -25,7 +24,6 @@ import {
   fontWeights,
   Input,
   isPetFace,
-  PetSprite,
   ScrollArea,
   Textarea,
   Tooltip,
@@ -34,6 +32,8 @@ import { Plus, X } from '@corral/react/icons';
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { AssistantPortrait } from './AssistantFace.tsx';
+import { useAssistant } from './assistant.ts';
 import { downloadJson, jsonFileName } from './jsonFile.ts';
 import {
   aliasProblem,
@@ -419,12 +419,16 @@ export function EditorDialog({
   );
 }
 
-function FaceField({
+export function FaceField({
   value,
   onChange,
+  beside,
+  imports = true,
 }: {
   value: MeetingBotFace;
   onChange: (face: MeetingBotFace, name?: string) => void;
+  beside?: ReactNode;
+  imports?: boolean;
 }) {
   const t = useTranslations('MeetingBots');
   const { pets } = useServices();
@@ -482,7 +486,8 @@ function FaceField({
       {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping is a shortcut for the import button. */}
       <div
         className={cn(
-          'flex min-w-0 items-center gap-4 rounded-xl',
+          'flex min-w-0 gap-4 rounded-xl',
+          beside ? 'flex-col' : 'items-center',
           over && 'outline-2 outline-dashed outline-focus-ring',
         )}
         onDragOver={(event) => {
@@ -498,13 +503,16 @@ function FaceField({
           void take([...event.dataTransfer.files]);
         }}
       >
-        <span className="pet-greets grid size-28 shrink-0 place-items-center">
-          {isPetFace(value) ? (
-            <PetSprite src={petSheetPath(value)} size={100} pose="idle" />
-          ) : (
-            <BotFace face={value} size={80} />
-          )}
-        </span>
+        {beside ? (
+          <div className="flex min-w-0 items-center gap-4">
+            <AssistantPortrait face={value} size={72} />
+            {beside}
+          </div>
+        ) : (
+          <span className="grid size-28 shrink-0 place-items-center">
+            <AssistantPortrait face={value} size={isPetFace(value) ? 100 : 80} />
+          </span>
+        )}
         <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
           <fieldset className="flex min-w-0 flex-wrap gap-1">
             <legend className="sr-only">{t('face')}</legend>
@@ -530,7 +538,7 @@ function FaceField({
               </label>
             ))}
           </fieldset>
-          {pets ? (
+          {pets && imports ? (
             <>
               <input
                 ref={files}
@@ -568,7 +576,7 @@ function FaceField({
   );
 }
 
-const blankBot = (bots: readonly BotCard[], name: string): MeetingBotDraft => ({
+const blankBot = (bots: readonly { face: MeetingBotFace }[], name: string): MeetingBotDraft => ({
   name: name.slice(0, 40),
   prompt: '',
   face: MEETING_BOT_FACES.find((face) => !bots.some((bot) => bot.face === face)) ?? 'rabbit',
@@ -608,14 +616,20 @@ export function BotEditor({
     botId: bot?.revision ? bot.botId : newBotId(),
     revision: bot?.revision ?? 0,
   }));
-  const [first] = useState<MeetingBotDraft>(() => bot ?? blankBot(bots, name));
+  const assistant = useAssistant();
+  const [first] = useState<MeetingBotDraft>(() => bot ?? blankBot([assistant, ...bots], name));
   const [draft, setDraft] = useState(first);
   const [copied, setCopied] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
   const [aliases, setAliases] = useState(listed(bot?.aliases));
   const [opened, setOpened] = useState(() => writtenBot(first, listed(first.aliases)));
   const written = writtenBot(draft, aliases);
-  const misnamed = aliasProblem(written.aliases ?? []);
+  const isAssistant = (calling: string) =>
+    assistant.profile?.name.toLowerCase() === calling.toLowerCase();
+  const nameTaken = isAssistant(written.name);
+  const misnamed =
+    aliasProblem(written.aliases ?? []) ??
+    (written.aliases?.some(isAssistant) ? 'nameTaken' : null);
   const { busy, problem, setProblem, act } = useSaving<MeetingBot | undefined>(reload, (saved) => {
     if (saved) onSaved?.(saved.botId);
     onClose();
@@ -662,7 +676,7 @@ export function BotEditor({
       )}
       busy={busy}
       dirty={canonicalJson(written) !== canonicalJson(opened)}
-      ready={Boolean(client && written.name && !misnamed)}
+      ready={Boolean(client && written.name && !misnamed && !nameTaken)}
       problem={problem}
       removal={
         target.revision
@@ -688,10 +702,11 @@ export function BotEditor({
         }
       />
       <div className="flex min-w-0 gap-3">
-        <Labelled label={t('name')}>
+        <Labelled label={t('name')} problem={nameTaken ? t('nameTaken') : undefined}>
           <Input
             ref={nameField}
             value={draft.name}
+            aria-invalid={nameTaken}
             maxLength={40}
             required
             onChange={(event) => change({ name: event.target.value })}
@@ -870,7 +885,7 @@ export function SaveTeamDialog({
       },
     };
   });
-  const { prompt: _prompt, ...secretary } = config.secretary;
+  const { prompt: _prompt, name: _name, ...secretary } = config.secretary;
   const save = async () =>
     client?.saveTeam(teamId, {
       expectedRevision: 0,

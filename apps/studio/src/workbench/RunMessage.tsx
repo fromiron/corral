@@ -74,6 +74,7 @@ import { useRunEvidence } from './runEvidence.ts';
 import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
 import { failedCommands, toolTargets } from './toolFacts.ts';
 import { useCorralRun } from './useCorralChat.ts';
+import { lastStatusRef, WorkStatusCard } from './WorkStatusCard.tsx';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
 
 /** An execution that ended without its work: failed or cancelled. */
@@ -701,6 +702,7 @@ export function RunMessage({
     const sole = shownResults.length === 1 ? shownResults[0] : undefined;
     const tailResult = sole && inline(sole) ? sole : undefined;
     const changes = fileChangeCount(toolCalls);
+    const statusRef = lastStatusRef(projection);
     // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
@@ -982,6 +984,7 @@ export function RunMessage({
               ]
             : resultParts),
         ]}
+        {statusRef && !working ? <WorkStatusCard runId={runId} resultRef={statusRef} /> : null}
         {stepsShown && recent.steps.length ? (
           <LiveSteps
             runId={runId}

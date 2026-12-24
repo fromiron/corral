@@ -12,52 +12,73 @@ import {
   Tooltip,
   useSize,
 } from '@corral/react/components';
-import { MessagesSquare, Paperclip, Plus, Shield } from '@corral/react/icons';
-import { useRouter } from '@tanstack/react-router';
+import {
+  ArrowRight,
+  CircleCheck,
+  CircleHelp,
+  Inbox,
+  MessagesSquare,
+  Paperclip,
+  Plus,
+  Shield,
+} from '@corral/react/icons';
+import { Link, useRouter } from '@tanstack/react-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { projectsChanged } from '../../projects.ts';
-import { useServices } from '../../services.tsx';
-import { prepareSessionScreen } from '../../sessionPageEntry.ts';
-import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
-import { useExternalAgents } from '../../workbench/automation.ts';
+import { useRemembered } from '../pages/Workbench.tsx';
+import { projectsChanged } from '../projects.ts';
+import { useServices } from '../services.tsx';
+import { prepareSessionScreen } from '../sessionPageEntry.ts';
+import { AutoModelMenu } from './AutoModelMenu.tsx';
+import { useExternalAgents } from './automation.ts';
 import {
   beginFirstSend,
   firstCreation,
   firstDraftKey,
   forgetFirstCreation,
   transferFirstDraft,
-} from '../../workbench/firstRequest.ts';
+} from './firstRequest.ts';
 import {
   modelChoiceFor,
   modelNotReady,
   reasoningUnsupported,
   sessionRunMode,
-} from '../../workbench/modelChoice.ts';
-import { usePreferences } from '../../workbench/preferences.ts';
-import { ComposerCard } from '../../workbench/session/composer/ComposerCard.tsx';
-import { parseComposerDraft, serializeComposerDraft } from '../../workbench/sessionDraft.ts';
-import { TextAttachmentPicker } from '../../workbench/TextAttachments.tsx';
-import type { ProfileInfo } from '../../workbench/useModels.ts';
-import { usePermissionSetting } from '../../workbench/usePermissionSetting.ts';
-import { useRemembered } from '../Workbench.tsx';
+} from './modelChoice.ts';
+import { useSettingsNavigation } from './navigation.ts';
+import { usePreferences } from './preferences.ts';
+import { ComposerCard } from './session/composer/ComposerCard.tsx';
+import { parseComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
+import { TextAttachmentPicker } from './TextAttachments.tsx';
+import type { ProfileInfo } from './useModels.ts';
+import { usePermissionSetting } from './usePermissionSetting.ts';
+
+const FIRST_WORDS = [{ key: 'canDo', icon: CircleHelp }] as const;
+const WORDS = [
+  { key: 'today', icon: Inbox },
+  { key: 'finished', icon: CircleCheck },
+  ...FIRST_WORDS,
+] as const;
 
 export function FirstRequest({
   projectId,
   profiles,
   binding,
   focus,
+  assistant,
 }: {
   projectId: string;
   profiles: ProfileInfo[] | null;
   binding: WorkspaceBindingView | null | undefined;
   focus: boolean;
+  assistant?: { first: boolean; model: ModelChoice | undefined };
 }) {
   const services = useServices();
   const router = useRouter();
   const t = useTranslations('FirstRequest');
   const td = useTranslations('Desktop');
   const size = useSize();
+  const ta = useTranslations('Assistant');
+  const navigation = useSettingsNavigation();
   const tc = useTranslations('Composer');
   const ts = useTranslations('Sessions');
   const policy = useTranslations('Composer.permissionMode');
@@ -89,11 +110,17 @@ export function FirstRequest({
     : null;
   const runMode = sessionRunMode(mode, live);
   const external = useExternalAgents();
-  const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
-  const choice = modelChoiceFor(selected, profiles);
+  const agents = mode === 'server' && !assistant ? (external.value?.agents ?? []) : [];
+  const chosen = selected ?? assistant?.model ?? null;
+  const choice = modelChoiceFor(chosen, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const blocked =
     modelNotReady(choice, profiles, runMode) || reasoningUnsupported(choice, profiles, runMode);
+  const unconnected =
+    Boolean(assistant) &&
+    runMode === 'live' &&
+    profiles !== null &&
+    !profiles.some((entry) => entry.available);
   const command = text.trimStart().startsWith('/') && !requestMode(text);
   const tooLong = text.length > REQUEST_TEXT_MAX;
   const disabled = busy || reading;
@@ -125,7 +152,7 @@ export function FirstRequest({
       if (blocked && profiles) {
         fail(t('model'));
         input.current
-          ?.closest('[data-slot="empty-state"]')
+          ?.closest('[data-slot="empty-state"], [data-testid="project-request"]')
           ?.querySelector<HTMLAnchorElement>('a[data-connect-model]')
           ?.focus();
       }
@@ -158,10 +185,10 @@ export function FirstRequest({
         if (current()) fail(t('hold'));
         return;
       }
-      if (selected && current()) {
+      if (chosen && current()) {
         working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
-          choice: selected,
+          choice: chosen,
           expectedRevision: session.revision,
         });
         if (!saved.ok) throw new Error();
@@ -208,22 +235,38 @@ export function FirstRequest({
   const problem =
     failure ??
     (tooLong ? t('over', { max: REQUEST_TEXT_MAX }) : permission.error ? t('permissions') : null);
+  const said = (
+    <>
+      {stage ? (
+        <p role="status" className="text-center text-caption text-muted-foreground">
+          {t(stage)}
+        </p>
+      ) : null}
+      {problem ? (
+        <div role="alert" className="text-center text-body text-destructive">
+          {problem}
+        </div>
+      ) : null}
+    </>
+  );
   return (
     <div
       ref={attached}
       data-testid="project-request"
       className="mx-auto grid w-full min-w-0 max-w-2xl gap-3 text-left"
     >
-      <h3
-        className={cn(size.type.display, 'mb-2 text-balance text-center text-foreground')}
-        style={{ fontVariationSettings: fontWeights.bold }}
-      >
-        {td('homeTitle')}
-      </h3>
+      {assistant ? null : (
+        <h3
+          className={cn(size.type.display, 'mb-2 text-balance text-center text-foreground')}
+          style={{ fontVariationSettings: fontWeights.bold }}
+        >
+          {td('homeTitle')}
+        </h3>
+      )}
       <fieldset disabled={busy} className="min-w-0">
         <ComposerCard
-          label={t('label')}
-          placeholder={t('placeholder')}
+          label={assistant ? ta('label') : t('label')}
+          placeholder={assistant ? ta(assistant.first ? 'askFirst' : 'ask') : t('placeholder')}
           inputRef={input}
           text={text}
           onText={(next) => edit(next, attachments)}
@@ -231,7 +274,16 @@ export function FirstRequest({
           sendLabel={command ? t('check') : ts('send')}
           target={{
             badge: null,
-            menu: null,
+            menu: unconnected ? (
+              <Button
+                size="compact"
+                render={<Link data-connect-model="" {...navigation.link('models')} />}
+              >
+                {ta('connect')}
+                <ArrowRight aria-hidden />
+              </Button>
+            ) : null,
+            hideSend: unconnected,
             meaning: command ? t('check') : ts('send'),
             sendDisabled: !canSend,
             send: (role) => {
@@ -276,28 +328,30 @@ export function FirstRequest({
             </Menu>
           }
           beforeTarget={
-            <Tooltip content={t('openHint')}>
-              <Button
-                size="icon-compact"
-                variant="ghost"
-                disabled={disabled || (!text.trim() && !attachments.length)}
-                aria-label={t('open')}
-                onClick={() => void open(false)}
-              >
-                <MessagesSquare aria-hidden="true" />
-              </Button>
-            </Tooltip>
+            assistant ? null : (
+              <Tooltip content={t('openHint')}>
+                <Button
+                  size="icon-compact"
+                  variant="ghost"
+                  disabled={disabled || (!text.trim() && !attachments.length)}
+                  aria-label={t('open')}
+                  onClick={() => void open(false)}
+                >
+                  <MessagesSquare aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            )
           }
           settings={
             <>
-              {profiles?.length || agents.length || selected ? (
+              {unconnected ? null : profiles?.length || agents.length || chosen ? (
                 <AutoModelMenu
                   limitShortcut
                   value={choice}
                   profiles={profiles ?? []}
                   agents={agents}
-                  simulation={runMode === 'mock' && !selected ? 'server' : null}
-                  {...(!selected && !profile ? { missingName: tc('modelPicker.unavailable') } : {})}
+                  simulation={runMode === 'mock' && !chosen ? 'server' : null}
+                  {...(!chosen && !profile ? { missingName: tc('modelPicker.unavailable') } : {})}
                   showReasoning={!!profile || !!choice.externalAgent}
                   disabled={busy}
                   open={picking}
@@ -307,7 +361,7 @@ export function FirstRequest({
               ) : runMode === 'mock' ? (
                 <span className="text-caption text-muted-foreground">{tc('modelPicker.demo')}</span>
               ) : null}
-              {level ? (
+              {level && !assistant ? (
                 <Tooltip content={policy(`${level}Hint`)}>
                   <span className="inline-flex items-center gap-1 whitespace-nowrap px-1 text-caption text-muted-foreground">
                     <Shield className="size-3.5" aria-hidden="true" />
@@ -319,16 +373,44 @@ export function FirstRequest({
           }
         />
       </fieldset>
-      {stage ? (
-        <p role="status" className="text-center text-caption text-muted-foreground">
-          {t(stage)}
-        </p>
-      ) : null}
-      {problem ? (
-        <div role="alert" className="text-center text-body text-destructive">
-          {problem}
+      {assistant ? (
+        <div className="flex min-h-8 flex-wrap items-center justify-center gap-1">
+          {problem || stage || text.trim() ? null : (
+            <>
+              {(assistant.first ? FIRST_WORDS : WORDS).map(({ key, icon: Icon }) => (
+                <Button
+                  key={key}
+                  variant="ghost"
+                  size="compact"
+                  className="text-muted-foreground"
+                  disabled={busy}
+                  onClick={() => {
+                    edit(ta(`suggest.${key}`), attachments);
+                    input.current?.focus();
+                  }}
+                >
+                  <Icon aria-hidden />
+                  {ta(`suggest.${key}`)}
+                </Button>
+              ))}
+              {unconnected ? (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="text-muted-foreground"
+                  onClick={() => window.location.assign('/demo')}
+                >
+                  {ta('demo')}
+                  <ArrowRight aria-hidden />
+                </Button>
+              ) : null}
+            </>
+          )}
+          {said}
         </div>
-      ) : null}
+      ) : (
+        said
+      )}
       {binding && !binding.missing ? (
         <div className="text-center text-caption text-muted-foreground">
           {t('solo')} · {t(binding.isGit ? 'worktree' : 'source')}

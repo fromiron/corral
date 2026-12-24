@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { MeetingBotBook, MeetingConfig } from '@corral/contracts';
+import type { AssistantProfile, MeetingBotBook, MeetingConfig } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -88,6 +88,7 @@ async function mount(
   profiles: ProfileInfo[] | null,
   live = true,
   book: MeetingBotBook | Error = { bots: [], teams: [] },
+  assistant: AssistantProfile | null = null,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const createSession = vi.fn(async (_input: { meeting: MeetingConfig }) => ({
@@ -99,6 +100,7 @@ async function mount(
     mode: live ? 'server' : 'browser',
     live,
     repository: { createSession },
+    assistant: { profile: async () => assistant },
     meetingBots: {
       list: async () => {
         if (book instanceof Error) throw book;
@@ -693,4 +695,31 @@ it('has the opening question and its attachment in the new meeting before going 
   );
   expect(f.createSession).toHaveBeenCalledTimes(1);
   expect(held).toMatchObject({ text: 'Which of these?', attachments: [attachment] });
+});
+
+it('gives the meeting the assistant’s name and model, and seats nobody under that name', async () => {
+  const bot = { botId: 'b', revision: 1, name: '코리', prompt: '', face: 'cat' } as const;
+  const f = await mount(
+    [profile('one'), profile('two')],
+    true,
+    { bots: [bot], teams: [] } as never,
+    {
+      name: '코리',
+      face: 'horse',
+      model: { modelProfile: 'two' },
+      instructions: '짧게.',
+      revision: 1,
+      updatedAt: '2026-12-24T00:00:00.000Z',
+    },
+  );
+  const name = f.container.querySelector<HTMLInputElement>('[aria-label="participantName1"]')!;
+  const write = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, text);
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  await write('코리');
+  expect(await submit(f)).toBeUndefined();
+  await write('Moa');
+  expect((await submit(f))?.secretary).toEqual({ modelProfile: 'two', name: '코리' });
 });

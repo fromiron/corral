@@ -1,5 +1,6 @@
 import type { TextAttachment, TextRange } from '@corral/contracts';
 import {
+  ASSISTANT_PROJECT_ID,
   latestCompletion,
   TERMINAL_RUN_STATUSES,
   type TextAttachmentProvenance,
@@ -316,7 +317,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     session.entries,
     session.goalRevision,
   );
-  useEffect(() => setCurrentProject(session.projectId), [session.projectId]);
+  const withAssistant = session.projectId === ASSISTANT_PROJECT_ID;
+  useEffect(() => {
+    if (!withAssistant) setCurrentProject(session.projectId);
+  }, [session.projectId, withAssistant]);
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const [pendingReference, setReference] = useState<{
     sessionId: string;
@@ -1502,7 +1506,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 }
               : null
           }
-          dockToggle={dockArea.toggle}
+          dockToggle={withAssistant ? undefined : dockArea.toggle}
           canOpenSubSession={Boolean(copyNow.copy)}
           activeCopy={copyNow.copy}
           previews={livePreviews}
@@ -1659,18 +1663,20 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                   sessionId: session.sessionId,
                                 })}
                                 aside={
-                                  <SessionDetailsCard
-                                    sessionId={session.sessionId}
-                                    projectId={session.projectId}
-                                    folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
-                                    mode={workspaceMode()}
-                                    waiting={active?.status === 'awaiting_user'}
-                                    origin={session.reviewPrOrigin}
-                                    workArea={workArea}
-                                    panelOpen={onScreen}
-                                    version={runStates(runs)}
-                                    onOpen={open}
-                                  />
+                                  withAssistant ? undefined : (
+                                    <SessionDetailsCard
+                                      sessionId={session.sessionId}
+                                      projectId={session.projectId}
+                                      folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
+                                      mode={workspaceMode()}
+                                      waiting={active?.status === 'awaiting_user'}
+                                      origin={session.reviewPrOrigin}
+                                      workArea={workArea}
+                                      panelOpen={onScreen}
+                                      version={runStates(runs)}
+                                      onOpen={open}
+                                    />
+                                  )
                                 }
                                 openBrowserLink={browserTabs?.openMessageLink}
                                 connection={connection}
@@ -1679,7 +1685,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 active={active}
                                 liveRunId={liveRunId}
                                 canOpenDelegation={Boolean(copyNow.copy)}
-                                canOfferBranches={binding === null || binding?.isGit === true}
+                                canOfferBranches={
+                                  !withAssistant && (binding === null || binding?.isGit === true)
+                                }
                                 conversationInoperable={!operable}
                                 onChange={refresh}
                                 sessionReads={sessionReads}

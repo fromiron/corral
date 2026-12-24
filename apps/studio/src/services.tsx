@@ -1,4 +1,6 @@
 import {
+  AssistantApi,
+  type AssistantClient,
   HarnessApi,
   HttpSseTransport,
   hasSession,
@@ -105,6 +107,7 @@ export interface StudioServices {
   meetings: MeetingsClient;
   meetingHandoffs?: MeetingHandoffsApi;
   meetingBots?: MeetingBotsClient;
+  assistant?: AssistantClient;
   pets?: PetsClient;
   /** User PTYs exist only on the authenticated host, never in the browser demo. */
   terminals?: TerminalsApi | null;
@@ -250,6 +253,7 @@ export async function createStudioServices(): Promise<StudioServices> {
       meetings: new MeetingsApi(http),
       meetingHandoffs: new MeetingHandoffsApi(http),
       meetingBots: new MeetingBotsApi(http),
+      assistant: new AssistantApi(http),
       pets: new PetsApi(http),
       terminals: new TerminalsApi(http),
       browser: window.corralDesktop?.browser ?? null,

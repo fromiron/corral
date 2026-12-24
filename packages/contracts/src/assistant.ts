@@ -42,6 +42,8 @@ export const WorkState = z.enum([
   'running',
   'succeeded',
   'failed',
+  'interrupted',
+  'cancelled',
 ]);
 export type WorkState = z.infer<typeof WorkState>;
 

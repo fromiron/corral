@@ -40,7 +40,9 @@
                   "uncertain_terminal",
                   "running",
                   "succeeded",
-                  "failed"
+                  "failed",
+                  "interrupted",
+                  "cancelled"
                 ]
               },
               "runId": {
@@ -124,7 +126,9 @@
                   "uncertain_terminal",
                   "running",
                   "succeeded",
-                  "failed"
+                  "failed",
+                  "interrupted",
+                  "cancelled"
                 ]
               },
               "runId": {
@@ -208,7 +212,9 @@
                   "uncertain_terminal",
                   "running",
                   "succeeded",
-                  "failed"
+                  "failed",
+                  "interrupted",
+                  "cancelled"
                 ]
               },
               "runId": {

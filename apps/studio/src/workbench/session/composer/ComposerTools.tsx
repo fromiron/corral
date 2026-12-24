@@ -67,12 +67,12 @@ export function AttachMenu({
   onAttachImages: () => void;
   onAttachText: () => void;
   onPasteInline?: () => void;
-  onAttachMaterials: () => void;
+  onAttachMaterials?: (() => void) | undefined;
   onStash?: () => void;
   stashDisabled?: boolean;
-  onPlan?: () => void;
+  onPlan?: (() => void) | undefined;
   onCompare?: (() => void) | undefined;
-  onAdvisor?: () => void;
+  onAdvisor?: (() => void) | undefined;
 }) {
   const attempts = useTranslations('Attempts');
   const tc = useTranslations('Composer');
@@ -116,7 +116,7 @@ export function AttachMenu({
         {onPasteInline ? (
           <MenuItem onClick={onPasteInline}>{tc('paste.inlineAction')}</MenuItem>
         ) : null}
-        {serverMode ? (
+        {serverMode && onAttachMaterials ? (
           <MenuItem disabled={textDisabled} onClick={onAttachMaterials}>
             {materialMessages('attachPlaceholder')}
           </MenuItem>

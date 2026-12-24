@@ -1,6 +1,7 @@
 import { ApiError, parseGoalCommand } from '@corral/client';
-import type { ConversationBranchDraft } from '@corral/contracts';
 import {
+  ASSISTANT_PROJECT_ID,
+  type ConversationBranchDraft,
   type GitHubPinDeniedReason,
   IMAGE_MAX_COUNT,
   type ModelChoice,
@@ -228,6 +229,7 @@ function SessionComposer({
   useShortcutBindings();
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
+  const ta = useTranslations('Assistant');
   const tGoal = useTranslations('Goal');
   const format = useFormatter();
   const destinationId = useId();
@@ -238,6 +240,7 @@ function SessionComposer({
   const tApprovals = useTranslations('Approvals');
   const services = useServices();
   const { mode, live } = services;
+  const withAssistant = session.projectId === ASSISTANT_PROJECT_ID;
   const prefs = usePreferences();
   const router = useRouter();
   const invalidate = () => router.invalidate();
@@ -1337,7 +1340,7 @@ function SessionComposer({
       hint: tc('stash.empty'),
       run: (value) => void stashText(value ?? ''),
     },
-    ...(services.mode === 'server'
+    ...(services.mode === 'server' && !withAssistant
       ? [
           {
             id: GOAL_COMMAND,
@@ -1352,19 +1355,21 @@ function SessionComposer({
           },
         ]
       : []),
-    ...(['plan', 'persistent', 'next'] as const).map((slash) => ({
-      id: `composer:${slash}`,
-      title: tc(`actions.${slash}`),
-      group: tc('groupRequest'),
-      slash,
-      icon: slash === 'plan' ? ListChecks : slash === 'persistent' ? Repeat2 : ListEnd,
-      takesValue: 'required' as const,
-      multiline: true,
-      run: () => {
-        onText(`/${slash} ${text}`);
-        input.current?.focus();
-      },
-    })),
+    ...(withAssistant ? (['next'] as const) : (['plan', 'persistent', 'next'] as const)).map(
+      (slash) => ({
+        id: `composer:${slash}`,
+        title: tc(`actions.${slash}`),
+        group: tc('groupRequest'),
+        slash,
+        icon: slash === 'plan' ? ListChecks : slash === 'persistent' ? Repeat2 : ListEnd,
+        takesValue: 'required' as const,
+        multiline: true,
+        run: () => {
+          onText(`/${slash} ${text}`);
+          input.current?.focus();
+        },
+      }),
+    ),
   ];
   useRegisterCommands('composer-context', contextCommands);
   useRegisterCommands(
@@ -1396,26 +1401,28 @@ function SessionComposer({
     }),
   );
   const slashCommands = useRegisteredCommands();
-  const permissionChip = loading ? null : (
-    <RequestPermission
-      intent={intent}
-      busy={busy}
-      permission={permission}
-      grantCount={grants.grants?.length ?? 0}
-      onOpen={grants.load}
-      {...(services.mode === 'browser'
-        ? {}
-        : {
-            onOpenGrants: (from: HTMLElement | null) => {
-              grantsFrom.current = from;
-              setGrantsOpen(true);
-            },
-          })}
-      projectId={session.projectId}
-      harnesses={services.harnesses}
-    />
-  );
+  const permissionChip =
+    loading || withAssistant ? null : (
+      <RequestPermission
+        intent={intent}
+        busy={busy}
+        permission={permission}
+        grantCount={grants.grants?.length ?? 0}
+        onOpen={grants.load}
+        {...(services.mode === 'browser'
+          ? {}
+          : {
+              onOpenGrants: (from: HTMLElement | null) => {
+                grantsFrom.current = from;
+                setGrantsOpen(true);
+              },
+            })}
+        projectId={session.projectId}
+        harnesses={services.harnesses}
+      />
+    );
   const comparable =
+    !withAssistant &&
     runMode === 'live' &&
     !loading &&
     !recovering &&
@@ -1506,7 +1513,7 @@ function SessionComposer({
     <ComposerCard
       stop={stop}
       label={t('requestLabel')}
-      placeholder={tc('placeholder')}
+      placeholder={withAssistant ? ta('ask') : tc('placeholder')}
       describedBy={destinationId}
       inputRef={input}
       text={text}
@@ -1696,21 +1703,25 @@ function SessionComposer({
       attach={
         <>
           <AttachMenu
-            onRequestTools={mode === 'server' ? tools.open : undefined}
+            onRequestTools={mode === 'server' && !withAssistant ? tools.open : undefined}
             toolsDisabled={busy || admission.busy}
             onAddReference={() => insertMentionTrigger(input.current, text, write)}
             onStash={() => void stashDraft()}
             stashDisabled={busy || stashing || !canStash}
-            onPlan={() => {
-              onText(`/plan ${text}`);
-              input.current?.focus();
-            }}
+            onPlan={
+              withAssistant
+                ? undefined
+                : () => {
+                    onText(`/plan ${text}`);
+                    input.current?.focus();
+                  }
+            }
             onCompare={
               comparable && text.trim() && !attachBusy && !permission.saving && !permissionBlocked
                 ? () => openCompare.current?.()
                 : undefined
             }
-            onAdvisor={openAdvisorControl}
+            onAdvisor={withAssistant ? undefined : openAdvisorControl}
             serverMode={mode === 'server'}
             imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
             textDisabled={attachBusy || !textAttachable}
@@ -1720,7 +1731,7 @@ function SessionComposer({
               setPasteStatus('inline');
               backToInput();
             }}
-            onAttachMaterials={() => setMaterialsOpen(true)}
+            onAttachMaterials={withAssistant ? undefined : () => setMaterialsOpen(true)}
           />
           <PromptStash
             sessionId={session.sessionId}
@@ -1733,24 +1744,26 @@ function SessionComposer({
         </>
       }
       beforeTarget={
-        <>
-          {permissionChip}
-          {/* A session setting for the next requests: it stays in view while a run goes. */}
-          <AdvisorControl
-            value={advisor}
-            unknown={advisorUnknown}
-            onRecheck={() => void recheckAdvisor()}
-            defaultModel={choice.modelProfile}
-            profiles={profiles}
-            saving={advisorSaving}
-            disabled={busy && !advisorSaving}
-            problem={advisorProblem}
-            onChange={async (next) => {
-              if (await updateAdvisor(next))
-                setRefusal((current) => (current?.field === 'advisor' ? null : current));
-            }}
-          />
-        </>
+        withAssistant ? null : (
+          <>
+            {permissionChip}
+            {/* A session setting for the next requests: it stays in view while a run goes. */}
+            <AdvisorControl
+              value={advisor}
+              unknown={advisorUnknown}
+              onRecheck={() => void recheckAdvisor()}
+              defaultModel={choice.modelProfile}
+              profiles={profiles}
+              saving={advisorSaving}
+              disabled={busy && !advisorSaving}
+              problem={advisorProblem}
+              onChange={async (next) => {
+                if (await updateAdvisor(next))
+                  setRefusal((current) => (current?.field === 'advisor' ? null : current));
+              }}
+            />
+          </>
+        )
       }
       settings={
         loading ? null : (
@@ -1758,7 +1771,7 @@ function SessionComposer({
             intent={intent}
             browserMode={services.mode === 'browser'}
             simulatedDefault={runMode === 'mock' && !session.choice}
-            externalAgents={services.mode === 'server'}
+            externalAgents={services.mode === 'server' && !withAssistant}
             choice={choice}
             profiles={profiles}
             busy={busy}
@@ -1769,27 +1782,29 @@ function SessionComposer({
         )
       }
       base={
-        <>
-          <WorkFolderEntry
-            external={Boolean(choice.externalAgent)}
-            folder={folder}
-            place={going ? 'direct' : workPlace}
-            placeDisabled={busy || Boolean(going)}
-            baseChoice={{
-              projectId: session.projectId,
-              ref: admission.baseRef,
-              onChange: admission.chooseBase,
-            }}
-            onPlace={(value) => {
-              setWorkPlace(value);
-              admission.clear();
-            }}
-            onAction={onFolderAction}
-            onWorkFolder={onWorkFolder}
-          />
-          <RunningChanges />
-          <OverviewAccess />
-        </>
+        withAssistant ? null : (
+          <>
+            <WorkFolderEntry
+              external={Boolean(choice.externalAgent)}
+              folder={folder}
+              place={going ? 'direct' : workPlace}
+              placeDisabled={busy || Boolean(going)}
+              baseChoice={{
+                projectId: session.projectId,
+                ref: admission.baseRef,
+                onChange: admission.chooseBase,
+              }}
+              onPlace={(value) => {
+                setWorkPlace(value);
+                admission.clear();
+              }}
+              onAction={onFolderAction}
+              onWorkFolder={onWorkFolder}
+            />
+            <RunningChanges />
+            <OverviewAccess />
+          </>
+        )
       }
       above={
         <>
