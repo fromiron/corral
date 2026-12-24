@@ -25,8 +25,9 @@ const terminal = [...TERMINAL_RUN_STATUSES].map((status) => `'${status}'`).join(
 const listed = `WITH listed AS (
   SELECT s.id AS sessionId, s.project_id AS projectId, p.name AS projectName, s.title
   FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id
-  WHERE s.archived_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL
-    AND p.id<>'${ASSISTANT_PROJECT_ID}' AND (@projectId IS NULL OR p.id=@projectId))`;
+  WHERE s.id=@sessionId OR (@sessionId IS NULL
+    AND s.archived_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL
+    AND p.id<>'${ASSISTANT_PROJECT_ID}' AND (@projectId IS NULL OR p.id=@projectId)))`;
 
 export function readWorkspaceStatus(
   db: Db,
@@ -34,8 +35,14 @@ export function readWorkspaceStatus(
   {
     shares = false,
     projectId = null,
+    sessionId = null,
     days = FINISHED_DAYS,
-  }: { shares?: boolean; projectId?: string | null; days?: number | null } = {},
+  }: {
+    shares?: boolean;
+    projectId?: string | null;
+    sessionId?: string | null;
+    days?: number | null;
+  } = {},
 ): WorkspaceStatus {
   const names = new Map(
     db
@@ -48,7 +55,10 @@ export function readWorkspaceStatus(
     rows.filter(({ sessionId }) => !seen.has(sessionId) && seen.add(sessionId));
   const waiting = firstOf(
     readInboxWaits(db, { shares, ...(projectId ? { projectId } : {}) })
-      .filter((item) => item.projectId !== ASSISTANT_PROJECT_ID)
+      .filter(
+        (item) =>
+          item.projectId !== ASSISTANT_PROJECT_ID && (!sessionId || item.sessionId === sessionId),
+      )
       .sort((a, b) => (a.since ?? '').localeCompare(b.since ?? '')),
   ).map(
     (item): WorkRow => ({
@@ -64,17 +74,17 @@ export function readWorkspaceStatus(
   );
   const running = firstOf(
     db
-      .prepare<{ projectId: string | null }, WorkRow>(`
+      .prepare<{ projectId: string | null; sessionId: string | null }, WorkRow>(`
       ${listed} SELECT s.*, 'running' AS state, r.id AS runId, r.started_at AS at
       FROM runs r JOIN listed s ON s.sessionId=r.session_id
       WHERE r.status NOT IN (${terminal}) AND coalesce(json_extract(r.snapshot_json,'$.aside'),0)=0
       ORDER BY r.started_at DESC, r.rowid DESC`)
-      .all({ projectId }),
+      .all({ projectId, sessionId }),
   );
   const since = days === null ? '' : new Date(Date.parse(now) - days * 86_400_000).toISOString();
   const finished = firstOf(
     db
-      .prepare<{ projectId: string | null; since: string }, WorkRow>(`
+      .prepare<{ projectId: string | null; sessionId: string | null; since: string }, WorkRow>(`
       ${listed}, stopped AS (
         SELECT r.session_id AS sessionId, r.status AS state, r.id AS runId,
           strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(e.event_json,'$.recordedAt')) AS at
@@ -92,7 +102,7 @@ export function readWorkspaceStatus(
         UNION ALL SELECT * FROM stopped)
       SELECT s.*, e.state, e.runId, e.at FROM ended e JOIN listed s ON s.sessionId=e.sessionId
       WHERE e.at>=@since ORDER BY e.at DESC, e.runId DESC`)
-      .all({ projectId, since }),
+      .all({ projectId, sessionId, since }),
   );
   const whole = (rows: WorkRow[]) => ({ rows, more: 0 });
   return {

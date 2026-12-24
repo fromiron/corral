@@ -41,9 +41,5 @@ export function useBoardCommand(
       await onChanged();
     }
   };
-  const run = async (actions: readonly MeetingBoardAction[]) => {
-    for (const action of actions) if (!(await send(action))) return false;
-    return true;
-  };
-  return { available: Boolean(meetings.board), busy, error, send, run };
+  return { available: Boolean(meetings.board), busy, error, send };
 }

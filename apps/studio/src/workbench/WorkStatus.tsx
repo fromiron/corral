@@ -7,6 +7,7 @@ import {
   focusRingInset,
   fontWeights,
   presenceTextClass,
+  useSize,
 } from '@corral/react/components';
 import { ChevronDown, ChevronRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -17,6 +18,7 @@ import { inboxDestination } from './notifications.ts';
 import { useSessionAge } from './useSessionAge.ts';
 
 const SHOWN = 3;
+export const ROW_INSET = { default: 'gap-3 px-4 py-3', compact: 'gap-2.5 px-3 py-2' } as const;
 
 type Look = [icon: ComponentProps<typeof AgentStatusIcon>['status'], tone: PresenceTone];
 export const WORK_LOOK: Record<WorkState, Look> = {
@@ -61,8 +63,9 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
   const t = useTranslations('Assistant');
   const projects = useTranslations('Projects');
   const ago = useSessionAge();
+  const { variant, type } = useSize();
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl bg-card shadow-surface-2">
+    <div className="min-w-0 overflow-hidden rounded-xl bg-card shadow-surface-3">
       <ul className="m-0 list-none divide-y divide-border p-0">
         {rows.map((row) => {
           const [icon, tone] = WORK_LOOK[row.state];
@@ -72,19 +75,20 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
                 {...placeOf(row)}
                 data-work-state={row.state}
                 className={cn(
-                  'flex min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-hover motion-reduce:transition-none',
+                  'flex min-w-0 items-center transition-colors hover:bg-hover motion-reduce:transition-none',
+                  ROW_INSET[variant],
                   focusRingInset,
                 )}
               >
                 <AgentStatusIcon status={icon} size={16} />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span
-                    className="truncate text-body text-foreground"
+                    className={cn('truncate text-foreground', type.body)}
                     style={{ fontVariationSettings: fontWeights.semibold }}
                   >
                     {row.title}
                   </span>
-                  <span className="truncate text-caption text-muted-foreground">
+                  <span className={cn('truncate text-muted-foreground', type.caption)}>
                     {[
                       projectName(
                         { projectId: row.projectId, name: row.projectName },
@@ -96,7 +100,7 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
                       .join(' · ')}
                   </span>
                 </span>
-                <span className={cn('shrink-0 text-caption', presenceTextClass(tone))}>
+                <span className={cn('shrink-0', type.caption, presenceTextClass(tone))}>
                   {t(`state.${row.state}`)}
                 </span>
                 <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />

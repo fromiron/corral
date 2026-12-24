@@ -78,7 +78,7 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
   ),
 }));
 // The searchable model field, as a native select over the same rows.
-const { NewMeetingHost, StartMeeting } = await import('./NewMeeting.tsx');
+const { NewMeetingHost } = await import('./NewMeeting.tsx');
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -111,7 +111,7 @@ async function mount(
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = async () => act(async () => root.render(<StartMeeting projectId="project_1" />));
+  const render = async () => act(async () => root.render(<NewMeetingHost />));
   cleanups.push(async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -119,7 +119,7 @@ async function mount(
   await render();
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find((item) => item.textContent === label);
-  await act(async () => button('new')!.click());
+  await act(async () => openNewMeeting('project_1'));
   return { container, button, render, createSession };
 }
 const profile = (profileId: string, available = true): ProfileInfo => ({

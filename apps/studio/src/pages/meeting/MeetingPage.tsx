@@ -53,6 +53,7 @@ import { sessionRunMode } from '../../workbench/modelChoice.ts';
 import { openNewMeeting } from '../../workbench/newMeetingRequest.ts';
 import { takeMeetingArrival } from '../../workbench/quoteHome.ts';
 import { markPassage } from '../../workbench/ReplySelection.tsx';
+import { watchRefresh } from '../../workbench/refresh.ts';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
 import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
@@ -143,8 +144,9 @@ export function MeetingPage({
     }
   }, [meetings, sessionId, t, onDisplayedAnswers]);
   useEffect(() => {
-    void refresh();
+    const watch = watchRefresh(refresh, null);
     return () => {
+      watch.dispose();
       refreshId.current += 1;
     };
   }, [refresh]);

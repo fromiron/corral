@@ -230,9 +230,12 @@ it('keeps the defaults when the setup is put off after a change', async () => {
   expect(dialog()).toBeNull();
 });
 
-it('does not save a name a bot is already called by', async () => {
+it('does not save a name a bot is already called by, in either language', async () => {
   const f = await open({ profiles: [connected] });
   await f.write(dialog()!.querySelector('input')!, '고리');
+  expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(words.nameTaken);
+  expect((button(words.start) as HTMLButtonElement).disabled).toBe(true);
+  await f.write(dialog()!.querySelector('input')!, 'Moa');
   expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(words.nameTaken);
   expect((button(words.start) as HTMLButtonElement).disabled).toBe(true);
 });

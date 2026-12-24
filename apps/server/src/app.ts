@@ -675,7 +675,7 @@ async function createCorralServer(
      WHERE archived_at IS NULL AND deleted_at IS NULL AND id<>? ORDER BY updated_at DESC`,
   );
   let proposals: AssistantProposals | null = null;
-  const workStatus = (request?: WorkspaceStatusRequest & { days?: null }) =>
+  const workStatus = (request?: WorkspaceStatusRequest & { sessionId?: string; days?: null }) =>
     readWorkspaceStatus(db, clock.nowIso(), {
       shares: files.sharedDevelopment,
       ...request,
@@ -2841,10 +2841,8 @@ async function createCorralServer(
     artifact: (runId, ref) => coordinator.getArtifactText(runId, ref),
     lastSaid: (runId) => store.getConversationTurn(runId)?.answer ?? null,
     row: (projectId, sessionId) => {
-      const { waiting, running, finished } = workStatus({ projectId, days: null });
-      return [...waiting.rows, ...running.rows, ...finished.rows].find(
-        (row) => row.sessionId === sessionId,
-      );
+      const { waiting, running, finished } = workStatus({ projectId, sessionId, days: null });
+      return [...waiting.rows, ...running.rows, ...finished.rows][0];
     },
     startWork: (work, { title, choice, workingCopy, permissionMode }, mode) =>
       acceptOutsideWork({ ...outsideWork, mode }, work, {

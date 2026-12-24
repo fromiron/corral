@@ -119,14 +119,6 @@ export function withoutSettings(search: object) {
   } = search as SettingsOverlaySearch & Record<string, unknown>;
   return work;
 }
-export function settingsOnlyTransition(
-  current: { pathname: string; search: object },
-  next: { pathname: string; search: object },
-) {
-  const sorted = (search: object) =>
-    JSON.stringify(Object.entries(withoutSettings(search)).sort(([a], [b]) => a.localeCompare(b)));
-  return current.pathname === next.pathname && sorted(current.search) === sorted(next.search);
-}
 type HistoryState = import('@tanstack/react-router').ParsedLocation['state'];
 /** What settings keep in history state; none of it is in the address. */
 type SettingsHistoryState = HistoryState & {

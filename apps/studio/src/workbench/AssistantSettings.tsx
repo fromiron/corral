@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { ASSISTANT_FACE, useAssistant } from './assistant.ts';
 import { EditorDialog, FaceField, Labelled, problemOf, useSaving } from './MeetingBotEditor.tsx';
-import { useMeetingBots } from './meetingBots.ts';
+import { isStarterName, useMeetingBots } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
 
 const written = ({ name, face, model, instructions }: AssistantDraft): AssistantDraft => ({
@@ -30,9 +30,11 @@ function useAssistantDraft(first: AssistantDraft, revision: number, onDone: () =
   const [draft, setDraft] = useState(first);
   const saving = useSaving<AssistantProfile | undefined>(reload, onDone);
   const wanted = draft.name.trim().toLocaleLowerCase();
-  const taken = bots.some((bot) =>
-    [bot.name, ...(bot.aliases ?? [])].some((name) => name.toLocaleLowerCase() === wanted),
-  );
+  const taken =
+    isStarterName(wanted) ||
+    bots.some((bot) =>
+      [bot.name, ...(bot.aliases ?? [])].some((name) => name.toLocaleLowerCase() === wanted),
+    );
   return {
     ...saving,
     draft,

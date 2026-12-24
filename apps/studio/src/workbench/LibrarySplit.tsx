@@ -7,6 +7,7 @@ import {
   SectionLabel,
   useFluidHover,
   useRegisterFluidHoverItem,
+  useSize,
 } from '@corral/react/components';
 import { ArrowLeft, X } from '@corral/react/icons';
 import {
@@ -22,6 +23,15 @@ import {
 import { useTranslations } from 'use-intl';
 
 const visible = (element: Element | null) => Boolean(element?.getClientRects().length);
+
+function keepPlace(element: Element) {
+  const top = element.getBoundingClientRect().top;
+  return () => {
+    if (!visible(element)) return;
+    for (let scroller = element.parentElement; scroller; scroller = scroller.parentElement)
+      scroller.scrollTop += element.getBoundingClientRect().top - top;
+  };
+}
 
 export function LibrarySplit({
   list,
@@ -44,12 +54,16 @@ export function LibrarySplit({
   wide?: boolean;
 }) {
   const t = useTranslations('Library');
+  const settle = useRef<(() => void) | null>(null);
   const close = async (split: Element | null) => {
-    const item = detail?.id;
+    const row = [...(split?.querySelectorAll<HTMLElement>('[data-library-item]') ?? [])].find(
+      (item) => item.dataset.libraryItem === detail?.id,
+    );
+    const back = visible(row ?? null) && row ? keepPlace(row) : null;
     if ((await onClose()) === false) return;
     requestAnimationFrame(() => {
-      for (const row of split?.querySelectorAll<HTMLElement>('[data-library-item]') ?? [])
-        if (row.dataset.libraryItem === item) row.focus();
+      back?.();
+      row?.focus({ preventScroll: Boolean(back) });
     });
   };
   const splitOf = (element: Element) => element.closest('[data-library-split]');
@@ -60,7 +74,16 @@ export function LibrarySplit({
     void close(splitOf(event.currentTarget));
   };
   return (
-    <div data-library-split className="@container min-w-0">
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the open detail from the list too.
+    <div
+      data-library-split
+      className="@container min-w-0"
+      onKeyDown={detail ? onKeyDown : undefined}
+      onClickCapture={({ target }) => {
+        const item = target instanceof Element && target.closest('[data-library-item]');
+        settle.current = item ? keepPlace(item) : null;
+      }}
+    >
       <div className="flex min-w-0 items-start gap-6">
         <div
           className={cn(
@@ -72,12 +95,14 @@ export function LibrarySplit({
           {list}
         </div>
         {detail ? (
-          // biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the panel from anywhere in it.
           <aside
             key={detail.id}
             aria-label={detail.label}
-            onKeyDown={onKeyDown}
             ref={(panel) => {
+              if (panel) {
+                settle.current?.();
+                settle.current = null;
+              }
               const focused = document.activeElement;
               if (panel && !panel.contains(focused) && !visible(focused))
                 panel.querySelector<HTMLElement>('[data-library-close]')?.focus();
@@ -112,7 +137,11 @@ export function LibrarySplit({
               )}
               {detail.actions}
             </div>
-            {detail.children}
+            {wide ? (
+              detail.children
+            ) : (
+              <div className="@container/detail flex min-w-0 flex-col gap-4">{detail.children}</div>
+            )}
           </aside>
         ) : null}
       </div>
@@ -170,6 +199,7 @@ export function LibraryTiles({
 export function LibraryTile({ className, ref, ...props }: ComponentProps<'button'>) {
   const button = useRef<HTMLButtonElement | null>(null);
   const item = useContext(HoverItem);
+  const compact = useSize().variant === 'compact';
   useRegisterFluidHoverItem(item?.register, item?.index, button);
   return (
     <li className="min-w-0 rounded-xl bg-card">
@@ -182,7 +212,8 @@ export function LibraryTile({ className, ref, ...props }: ComponentProps<'button
           else if (ref) ref.current = element;
         }}
         className={cn(
-          'relative z-2 flex size-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/60 p-3 text-left',
+          'relative z-2 flex size-full min-w-0 cursor-pointer items-center rounded-xl border border-border/60 text-left',
+          compact ? 'gap-2.5 p-2.5' : 'gap-3 p-3',
           'transition-colors duration-(--duration-fast) aria-pressed:border-border aria-pressed:bg-active motion-reduce:transition-none',
           focusRing,
           className,
@@ -227,6 +258,7 @@ export function LibraryItem({
   status?: ReactNode;
   chosen: boolean;
 }) {
+  const { type } = useSize();
   return (
     <LibraryTile data-library-item={id} aria-pressed={chosen} {...props}>
       <span
@@ -238,14 +270,16 @@ export function LibraryItem({
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
           <span
-            className="min-w-0 truncate text-body text-foreground"
+            className={cn('min-w-0 truncate text-foreground', type.body)}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {name}
           </span>
           {status}
         </span>
-        {note ? <span className="truncate text-caption text-muted-foreground">{note}</span> : null}
+        {note ? (
+          <span className={cn('truncate text-muted-foreground', type.caption)}>{note}</span>
+        ) : null}
       </span>
     </LibraryTile>
   );

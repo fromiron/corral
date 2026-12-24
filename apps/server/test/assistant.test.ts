@@ -477,4 +477,14 @@ it('starts proposed work once and follows it to its end', async () => {
   );
   s.clock.advance(8 * 86_400_000);
   expect((await quick.view()).target).toMatchObject({ status: 'succeeded' });
+  const { target } = await quick.view();
+  if (target?.kind !== 'conversation') throw new Error('no conversation');
+  const kept = await s.call(`/sessions/${target.sessionId}`);
+  const archived = await s.call(`/sessions/${target.sessionId}`, 'PATCH', {
+    archived: true,
+    expectedRevision: (kept.body as { revision: number }).revision,
+  });
+  expect(archived.status).toBe(200);
+  expect((await quick.view()).target).toEqual(target);
+  expect(JSON.stringify(await status())).not.toContain(target.sessionId);
 });

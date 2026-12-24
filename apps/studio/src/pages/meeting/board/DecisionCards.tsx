@@ -196,13 +196,15 @@ function useCardMenu(tools: PanelTools) {
   };
 }
 
-function EntryTools({ children }: { children: ReactNode }) {
+function EntryTools({ beside = false, children }: { beside?: boolean; children: ReactNode }) {
   return (
     <Elevated
       offset={0}
       data-entry-tools
       className={cn(
-        'absolute top-1 right-1 flex rounded-lg pointer-coarse:static pointer-coarse:shrink-0 pointer-coarse:shadow-none',
+        beside
+          ? '-my-1 flex shrink-0'
+          : 'absolute top-1 right-1 flex rounded-lg pointer-coarse:static pointer-coarse:shrink-0 pointer-coarse:shadow-none',
         quiet,
       )}
     >
@@ -450,10 +452,10 @@ export function OpenCard({ entry, tools }: { entry: CardEntry; tools: PanelTools
             <p className="text-caption text-muted-foreground wrap-anywhere">{card.text}</p>
           ) : null}
         </div>
-        <Backers tools={tools} cards={[card]} />
-        <EntryTools>
+        <EntryTools beside>
           <EntryMenu name={cardName(card)}>{cardMenu(card, false)}</EntryMenu>
         </EntryTools>
+        <Backers tools={tools} cards={[card]} />
       </div>
       <div className={acts}>
         {card.kind === 'unverified' ? (

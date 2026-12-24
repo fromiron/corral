@@ -17,6 +17,7 @@ import {
   MessageBody,
   presenceTextClass,
   Skeleton,
+  useSize,
 } from '@corral/react/components';
 import {
   ChevronRight,
@@ -43,15 +44,15 @@ import { useReading } from './reading.ts';
 import { checkCoverage } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
 import { WorkOfferDialog } from './WorkOfferDialog.tsx';
-import { OPENS_CONVERSATION, placeOf, WORK_LOOK } from './WorkStatus.tsx';
+import { OPENS_CONVERSATION, placeOf, ROW_INSET, WORK_LOOK } from './WorkStatus.tsx';
 import { serverResult } from './workspaceReading.ts';
 
 type Of<K extends AssistantProposal['kind']> = Extract<AssistantProposal, { kind: K }>;
 type Conversation = Extract<AssistantProposalView['target'], { kind: 'conversation' }>;
 
-const CARD = 'flex min-w-0 flex-col rounded-xl bg-card shadow-surface-2';
+const CARD = 'flex min-w-0 flex-col rounded-xl bg-card shadow-surface-3';
 const ROW = cn(
-  'flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors hover:bg-hover motion-reduce:transition-none',
+  'flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left transition-colors hover:bg-hover motion-reduce:transition-none',
   focusRingInset,
 );
 const FILES_SHOWN = 6;
@@ -346,12 +347,13 @@ function MadeBot({
   target: Extract<AssistantProposalView['target'], { kind: 'bot' }>;
   onClosed: () => void;
 }) {
+  const { variant } = useSize();
   const [open, setOpen] = useState(false);
   const { bots } = useMeetingBots();
   const bot = bots.find(({ botId }) => botId === target.botId);
   return (
     <div className={CARD}>
-      <button type="button" className={ROW} onClick={() => setOpen(true)}>
+      <button type="button" className={cn(ROW, ROW_INSET[variant])} onClick={() => setOpen(true)}>
         <BotSummary bot={bot ?? target} />
         <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
@@ -380,6 +382,7 @@ function ConversationRow({
 }) {
   const t = useTranslations('Assistant');
   const project = useProjectName(proposal.projectId);
+  const { variant, type } = useSize();
   const [icon, tone] = WORK_LOOK[target.status ?? 'running'];
   const facts = [
     project,
@@ -388,20 +391,24 @@ function ConversationRow({
   ];
   return (
     <div className={CARD}>
-      <Link {...placeOfTarget(target)} data-work-state={target.status} className={ROW}>
+      <Link
+        {...placeOfTarget(target)}
+        data-work-state={target.status}
+        className={cn(ROW, ROW_INSET[variant])}
+      >
         <AgentStatusIcon status={icon} size={16} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span
-            className="truncate text-body text-foreground"
+            className={cn('truncate text-foreground', type.body)}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {target.title}
           </span>
-          <span className="truncate text-caption text-muted-foreground empty:hidden">
+          <span className={cn('truncate text-muted-foreground empty:hidden', type.caption)}>
             {facts.filter(Boolean).join(' · ')}
           </span>
         </span>
-        <span className={cn('shrink-0 text-caption', presenceTextClass(tone))}>
+        <span className={cn('shrink-0', type.caption, presenceTextClass(tone))}>
           {target.status ? t(`state.${target.status}`) : t('offer.starting')}
         </span>
         <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />

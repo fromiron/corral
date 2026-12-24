@@ -1,4 +1,4 @@
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { ASSISTANT_PROJECT_ID, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import {
   type DirectiveView,
   type RunSummary,
@@ -246,7 +246,10 @@ export const EntryCard = memo(function EntryCard({
           actions={
             <SizeScope size="compact">
               <CopyTextButton text={entry.text} />
-              {!reply && !entry.meetingHandoff && text.trim() ? (
+              {!reply &&
+              !entry.meetingHandoff &&
+              projectId !== ASSISTANT_PROJECT_ID &&
+              text.trim() ? (
                 <Tooltip content={tc('discussSelection')}>
                   <Button
                     size="icon"

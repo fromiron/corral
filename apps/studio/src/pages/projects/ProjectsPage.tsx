@@ -148,7 +148,7 @@ export function ProjectsPage() {
   };
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col">
+    <main className="flex h-full min-h-0 flex-col">
       <Page
         title={shell('allProjects')}
         toolbar={

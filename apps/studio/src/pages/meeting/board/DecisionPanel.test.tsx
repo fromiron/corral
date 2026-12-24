@@ -142,7 +142,7 @@ async function mount(first: MeetingView, options: { layout?: PanelLayout } = {})
           shown
           stageWide
           mode="mock"
-          command={{ available: true, busy: false, error: '', send, run: async () => true }}
+          command={{ available: true, busy: false, error: '', send }}
           focus={focus}
           handoffs={none}
           handoffFocus={null}
@@ -212,6 +212,27 @@ it('one press on an option settles the point; undo opens it again', async () => 
     kind: 'clear_card_disposition',
     cardIds: ['a', 'b'],
   });
+});
+
+it('brings the control that takes focus after a choice into view', async () => {
+  const seen: Element[] = [];
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+    this: Element,
+  ) {
+    seen.push(this);
+  });
+  const panel = await mount(meeting());
+  const saved = Promise.withResolvers<boolean>();
+  panel.send.mockReturnValueOnce(saved.promise);
+  await panel.press(panel.entry('g'), 'Device first');
+  await panel.show(meeting({ cardDispositions: [ruled('a', null), ruled('b', 'scope')] }));
+  await act(async () => {
+    saved.resolve(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(document.activeElement?.closest('[data-decision]')).toBe(panel.entry('g'));
+  expect(seen).toEqual([document.activeElement]);
+  scroll.mockRestore();
 });
 
 it('an answer in the person’s own words settles the point, and Escape puts the box away', async () => {

@@ -19,9 +19,9 @@ import {
   type WorkRow,
 } from '@corral/contracts';
 import {
-  activeMeetingDecision,
   type MeetingBots,
   type MeetingService,
+  meetingLanes,
   type RunProjection,
   type RunSnapshot,
 } from '@corral/core';
@@ -250,10 +250,7 @@ export class AssistantProposals {
       status: row?.state ?? null,
       runId: row?.runId ?? null,
       answers: meeting ? answersIn(meeting) : 0,
-      decisions: meeting
-        ? (meeting.decisions ?? []).filter((one) => activeMeetingDecision(meeting, one.versionId))
-            .length
-        : 0,
+      decisions: meeting ? meetingLanes(meeting).decided : 0,
       said:
         proposal.kind === 'work' && row?.runId && ENDED.has(row.state)
           ? (this.deps.lastSaid(row.runId)?.slice(0, SAID_MAX) ?? null)

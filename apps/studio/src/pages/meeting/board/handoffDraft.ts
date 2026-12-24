@@ -69,7 +69,7 @@ function restOf(view: MeetingView, content: MeetingDecisionContent, linked: Read
   };
 }
 
-const ruledCriteria = (view: MeetingView) =>
+export const ruledCriteria = (view: MeetingView) =>
   meetingBoardDraft(NOTHING, boardOf(view)).content.acceptanceCriteria;
 
 const withRuled = (view: MeetingView, lines: readonly string[]) => [
@@ -122,6 +122,20 @@ export function handoffBases(view: MeetingView, title: string): [HandoffBase, ..
   return first
     ? [first, ...others]
     : [{ key: 'title', goal: title, criteria: ruledCriteria(view), rest: NOTHING }];
+}
+
+export interface CriteriaEdit {
+  text: string;
+  ruled: readonly string[];
+}
+
+export function editedCriteria(edit: CriteriaEdit, view: MeetingView) {
+  const ruled = ruledCriteria(view);
+  const added = ruled.filter((line) => !edit.ruled.includes(line));
+  const undone = edit.ruled.filter((line) => !ruled.includes(line));
+  if (!added.length && !undone.length) return edit.text;
+  const kept = edit.text.split('\n').filter((line) => !undone.includes(line.trim()));
+  return [...kept, ...added.filter((line) => !kept.includes(line))].join('\n');
 }
 
 export function undecidedLines(view: MeetingView) {

@@ -88,6 +88,7 @@ export {
   meetingDecisionCriteria,
   recordMeetingMinutes,
 } from './meeting-decisions.ts';
+export * from './meeting-lanes.ts';
 export {
   type MeetingNotesRequest,
   readLiveNotes,

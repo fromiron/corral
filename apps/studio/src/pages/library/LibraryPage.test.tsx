@@ -353,6 +353,39 @@ it('opens a Harness from the skill that uses it, chosen, with nothing of it in t
   expect(container.querySelector('aside')?.getAttribute('aria-label')).toBe('Writer');
 });
 
+it('keeps an unsaved harness when settings search points at a row of the same view', async () => {
+  const { container, router } = await render('/library/harness?project=project_1');
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-library-item]')?.click());
+  await settle();
+  const name = [...container.querySelectorAll<HTMLInputElement>('aside input')].find(
+    (input) => input.value === 'Writer',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Mine');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    void router.navigate(libraryLink('harness', { project: 'project_1' }, 'row:harness-list'));
+  });
+  await settle();
+  expect(name.isConnected).toBe(true);
+  expect(name.value).toBe('Mine');
+});
+
+it('closes the open detail with Escape from the row that opened it', async () => {
+  const { container } = await render('/library/skills?project=project_1');
+  const row = container.querySelector<HTMLButtonElement>('[data-library-item]')!;
+  row.focus();
+  await act(async () => row.click());
+  await settle();
+  expect(container.querySelector('aside')).not.toBeNull();
+  await act(async () => {
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await settle();
+  expect(container.querySelector('aside')).toBeNull();
+});
+
 it.each([
   ['mcp', 'Remote search'],
   ['hooks', 'Notify on finish'],

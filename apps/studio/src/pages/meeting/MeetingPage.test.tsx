@@ -420,6 +420,13 @@ it('calls the secretary by the name the meeting was made with, and only by its p
   expect(f.recipients()?.textContent).toBe('코리');
 });
 
+it('reads a resting meeting again on coming back to it', async () => {
+  const f = await mount(view());
+  f.meetings.view.mockClear();
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(f.meetings.view).toHaveBeenCalledOnce();
+});
+
 it('shows each answer in participant order and sends a conversational follow-up with mentions', async () => {
   const f = await mount(view());
   const articles = [...f.container.querySelectorAll('article')].map((a) =>

@@ -112,11 +112,11 @@ export function DecisionPanel({
       requestAnimationFrame(() => {
         const held = document.activeElement;
         if (held && held !== document.body && !root.current?.contains(held)) return;
-        root.current
-          ?.querySelector<HTMLElement>(
-            `[data-decision="${CSS.escape(landing.id)}"] ${landing.selector}`,
-          )
-          ?.focus({ preventScroll: true });
+        const next = root.current?.querySelector<HTMLElement>(
+          `[data-decision="${CSS.escape(landing.id)}"] ${landing.selector}`,
+        );
+        next?.focus({ preventScroll: true });
+        reveal(next);
       });
     return done;
   };
@@ -208,7 +208,7 @@ export function DecisionPanel({
       onOpen={setRecordOpen}
     />
   );
-  const list = 'flex min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain';
+  const list = 'flex min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain scroll-py-3';
   const lane = 'min-h-0 rounded-xl bg-hover px-1.5 pt-2.5 pb-1.5';
   const copy = () => navigator.clipboard.writeText(decidedText(lanes)).catch(() => {});
 

@@ -110,6 +110,17 @@
       flex-direction: row;
     }
   }
+  @container detail (max-width: 480px) {
+    .settings-row {
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .settings-row:has([role="switch"]):not(:has([role="combobox"])) {
+      align-items: center;
+      flex-direction: row;
+    }
+  }
   .settings-surface,
   .settings-list,
   .settings-box {

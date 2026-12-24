@@ -32,9 +32,7 @@ describe('settings navigation boundaries', () => {
 
 describe('contextual settings navigation', () => {
   it('validates settings independently of work selection and strips only settings navigation values', async () => {
-    const { validateSettingsOverlay, withoutSettings, settingsOnlyTransition } = await import(
-      './navigation.ts'
-    );
+    const { validateSettingsOverlay, withoutSettings } = await import('./navigation.ts');
     expect(
       validateSettingsOverlay({ settings: 'models', settingsProject: 'a', run: 'old' }),
     ).toEqual({ settings: 'models', settingsProject: 'a' });
@@ -42,20 +40,6 @@ describe('contextual settings navigation', () => {
     expect(
       withoutSettings({ settings: 'models', settingsProject: 'a', run: 'old', panel: 'changes' }),
     ).toEqual({ run: 'old', panel: 'changes' });
-    const current = { pathname: '/projects/a', search: { fromSession: 'session_a' } };
-    expect(
-      settingsOnlyTransition(current, {
-        ...current,
-        search: { ...current.search, settings: 'models' },
-      }),
-    ).toBe(true);
-    expect(
-      settingsOnlyTransition(current, {
-        ...current,
-        pathname: '/projects/b',
-        search: { settings: 'models' },
-      }),
-    ).toBe(false);
     expect(workHref('/sessions/a?settings=models&settingsProject=b&run=old#result')).toBe(
       '/sessions/a?run=old#result',
     );

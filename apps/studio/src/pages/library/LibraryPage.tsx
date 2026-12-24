@@ -97,7 +97,11 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
   const returnTo = search.returnTo;
   const linked = navigation.overlay ? undefined : settingsItemOf(location.state);
   const [item, setItem] = useState(linked);
-  if (linked && linked !== item) setItem(linked);
+  const [opened, setOpened] = useState(linked);
+  if (linked && linked !== item) {
+    setItem(linked);
+    if (!linked.startsWith('row:')) setOpened(linked);
+  }
   const scoped = {
     ...navigation,
     projectId,
@@ -113,7 +117,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
     ) : !harnesses ? (
       <EmptyState title={t('localOnly')} />
     ) : view === 'hooks' ? (
-      <HookManager key={item} api={harnesses} toolbar={toolbar} />
+      <HookManager key={opened} api={harnesses} toolbar={toolbar} />
     ) : data.state === 'failed' ? (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-destructive">
         <span>{t('loadFailed')}</span>
@@ -123,17 +127,17 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
       </div>
     ) : data.state === 'loading' ? null : view === 'mcp' ? (
       <McpManager
-        key={`${projectId}:${item ?? ''}`}
+        key={`${projectId}:${opened ?? ''}`}
         api={harnesses}
         projectId={projectId}
         toolbar={toolbar}
       />
     ) : (
-      <HarnessManager key={item} api={harnesses} projectId={projectId} toolbar={toolbar} />
+      <HarnessManager key={opened} api={harnesses} projectId={projectId} toolbar={toolbar} />
     );
 
   return (
-    <main data-library-view={view} className="flex min-h-0 flex-1 flex-col">
+    <main data-library-view={view} className="flex h-full min-h-0 flex-col">
       <Page title={t('title')}>
         <Tabs
           value={view}

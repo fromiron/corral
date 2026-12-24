@@ -81,6 +81,7 @@ const api = {
     trustedAt: '2026-01-01T00:00:00Z',
     configRevision: 2,
   })),
+  trustMcpServer: vi.fn(async () => ({})),
   mcpAuthStatus: vi.fn(async () => ({ state: 'none' })),
   saveMcpBearer: vi.fn(async () => ({ state: 'ready' })),
   previewMcpAdd: vi.fn(async (_project: string, request: ProjectMcpAddPreviewRequest) => ({
@@ -416,6 +417,34 @@ it('shows a previous successful receipt as a recorded operation rather than curr
   const record = view.querySelector('details');
   expect(record?.open).toBe(false);
   expect(record?.textContent).toContain('Usable at the time');
+});
+
+it('takes the launch trust back from the menu, and offers it again in place', async () => {
+  api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts.mockResolvedValue({ receipts: [receipt] });
+  navigation.item = 'docs';
+  const view = await open();
+  const words = messages.Harness;
+  expect(view.querySelector('aside')?.textContent).not.toContain(words.revokeCheckTrust);
+  const trusted = await api.inspectMcpServer();
+  api.inspectMcpServer.mockResolvedValueOnce({ ...trusted, trustedAt: '' });
+  await act(async () =>
+    view
+      .querySelector<HTMLElement>(`aside button[aria-label="${messages.Library.skills.more}"]`)
+      ?.click(),
+  );
+  const revoke = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.startsWith(words.revokeCheckTrust),
+  );
+  await act(async () => revoke?.click());
+  expect(api.trustMcpServer).toHaveBeenCalledExactlyOnceWith(
+    'p1',
+    'docs',
+    trusted.fingerprint,
+    false,
+    's1',
+  );
+  expect(view.querySelector('aside')?.textContent).toContain(words.trustCheck);
 });
 
 it('finishes private sign-in on a saved server and resumes its receipt without putting the credential in the add', async () => {

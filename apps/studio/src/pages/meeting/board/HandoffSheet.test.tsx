@@ -37,8 +37,8 @@ vi.mock('../../../workbench/AutoModelMenu.tsx', () => ({
   ),
 }));
 vi.mock('../../../workbench/PermissionModePicker.tsx', () => ({
-  PermissionModePicker: ({ onChange }: { onChange(mode: string): void }) => (
-    <button type="button" onClick={() => onChange('accept_checks')}>
+  PermissionModePicker: ({ value, onChange }: { value?: string; onChange(mode: string): void }) => (
+    <button type="button" data-permission={value} onClick={() => onChange('accept_checks')}>
       acceptChecks
     </button>
   ),
@@ -181,9 +181,11 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
     message: '',
     decision: { versionId: 'v1' },
   }));
+  let current = first;
+  const latest = vi.fn(async () => current);
   fixture.services = {
     mode: 'server',
-    meetings: { adopt },
+    meetings: { adopt, view: latest },
     meetingHandoffs: api,
     repository: {
       listSessions: vi.fn(async () =>
@@ -199,8 +201,9 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
   const root = createRoot(container);
   const onOpen = vi.fn();
   const onMinutes = vi.fn();
-  const show = (view: MeetingView) =>
-    act(async () =>
+  const show = (view: MeetingView) => {
+    current = view;
+    return act(async () =>
       root.render(
         <HandoffSheet
           session={{ sessionId: 'meeting', projectId: 'project', title: 'Recovery' } as WorkSession}
@@ -215,6 +218,7 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
         />,
       ),
     );
+  };
   await show(first);
   cleanup.push(async () => {
     await act(async () => root.unmount());
@@ -259,6 +263,7 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
     adopt,
     onOpen,
     onMinutes,
+    latest,
     show,
     button,
     press,
@@ -428,6 +433,71 @@ it('a lost answer is checked first and repeated as the same command, also after 
   expect(again.api.receipt).toHaveBeenCalledTimes(1);
   expect(again.api.send.mock.calls[0]?.[1]).toEqual(first);
   expect(again.adopt).not.toHaveBeenCalled();
+});
+
+const criterion = {
+  cards: [...board.cards, card('late', { text: 'Survives a restart' })],
+  cardDispositions: [
+    ...board.cardDispositions,
+    { cardId: 'late', itemId: 'il', disposition: 'adopted', field: 'acceptanceCriteria' },
+  ],
+};
+
+it('hands off the board as it is now, with what was written here kept', async () => {
+  const sheet = await mount(meeting({ board: { ...board, cardDispositions: [] } }));
+  await sheet.write('goal', 'My own words');
+  await sheet.write('criteria', 'My criterion');
+  sheet.latest.mockResolvedValue(meeting({ board: { ...board, ...criterion } }));
+  await sheet.press('start');
+  const content = sheet.adopt.mock.calls[0]?.[1].content;
+  expect(content).toMatchObject({
+    goal: 'My own words',
+    acceptanceCriteria: ['My criterion', 'Survives a restart'],
+    rejectedAlternatives: ['Text of b'],
+    remainingDissent: ['Clocks agree'],
+  });
+  expect(content?.scope).toContain('Text of a');
+});
+
+it('shows a criterion settled elsewhere, and takes one away that was undone there', async () => {
+  const sheet = await mount();
+  await sheet.write('criteria', 'My criterion');
+  await sheet.show(meeting({ board: { ...board, ...criterion } }));
+  expect(sheet.field('criteria').value).toBe('My criterion\nSurvives a restart');
+  await sheet.write('criteria', 'My criterion\nSurvives a restart\nAnother');
+  await sheet.show(meeting());
+  expect(sheet.field('criteria').value).toBe('My criterion\nAnother');
+});
+
+it('shows the handoff that is still being checked, not the defaults', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockRejectedValueOnce(new Error('connection lost'));
+  sheet.api.receipt.mockRejectedValueOnce(new Error('offline'));
+  await sheet.write('goal', 'My own words');
+  await sheet.write('criteria', 'My criterion');
+  await sheet.details();
+  await sheet.aim('work');
+  await sheet.press('acceptChecks');
+  await act(async () => document.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await sheet.press('draft');
+  const { commandId: _command, ...adopted } = sheet.adopt.mock.calls[0]![1];
+  for (const done of cleanup.splice(0)) await done();
+  const again = await mount(
+    meeting({
+      decisions: [{ ...adopted, versionId: 'v1', createdAt: '2026-12-23T01:00:00.000Z' }],
+      minutes: [minutes('later', 'A newer draft')],
+    }),
+  );
+  expect(document.querySelector<HTMLDetailsElement>('[data-handoff-details]')?.open).toBe(true);
+  await again.details();
+  expect(again.target().value).toBe('work');
+  expect(again.target().selectedOptions[0]?.textContent).toBe('Work');
+  expect(document.querySelector('[data-permission]')?.getAttribute('data-permission')).toBe(
+    'accept_checks',
+  );
+  expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+  expect(again.field('goal').value).toBe('My own words');
+  expect(again.field('criteria').value).toBe('My criterion');
 });
 
 it('a pending start does not overtake input written in the target since', async () => {

@@ -59,6 +59,7 @@ export function McpManager({
   const [config, setConfig] = useState<ProjectToolConfigRevision | null>(null),
     [loaded, setLoaded] = useState(false);
   const [history, setHistory] = useState<Awaited<ReturnType<HarnessApi['mcpHistory']>>>([]);
+  const [revoke, setRevoke] = useState<(() => void) | null>(null);
   const [search, setSearch] = useState(''),
     [selection, setSelection] = useState('');
   const [editor, setEditor] = useState<{ server?: RegisteredMcpServer; resume?: McpResume } | null>(
@@ -341,6 +342,9 @@ export function McpManager({
                       <MenuItem onClick={() => setEditor({ server: selected })}>
                         {t('edit')}
                       </MenuItem>
+                      {revoke ? (
+                        <MenuItem onClick={revoke}>{h('revokeCheckTrust')}</MenuItem>
+                      ) : null}
                       <MenuItem
                         onClick={() =>
                           confirmation.request(
@@ -414,6 +418,7 @@ export function McpManager({
                         onEdit={() => setEditor({ server: selected })}
                         onRoles={(receipt) => setEditor({ resume: { server: selected, receipt } })}
                         onProbe={setProbe}
+                        onTrusted={(revoke) => setRevoke(() => revoke)}
                       />
                     ) : null}
                     {legacy ? (

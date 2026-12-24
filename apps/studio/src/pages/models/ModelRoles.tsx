@@ -6,7 +6,7 @@ import { useTranslations } from 'use-intl';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
 import { useAssistant } from '../../workbench/assistant.ts';
 import { useExternalAgents } from '../../workbench/automation.ts';
-import { modelChoiceFor } from '../../workbench/modelChoice.ts';
+import { modelChoiceFor, newConversationModel } from '../../workbench/modelChoice.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -35,7 +35,7 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
     await reload();
     setSaving(false);
   };
-  const started = modelChoiceFor(newModel, profiles);
+  const started = modelChoiceFor(newConversationModel(newModel, profiles, agents), profiles);
   return (
     <SettingsGroup title={t('title')}>
       <Role name={t('new')}>
@@ -54,6 +54,7 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
             value={modelChoiceFor(assistant.model ?? null, profiles)}
             profiles={profiles}
             agents={agents}
+            readOnly
             disabled={saving}
             onChange={(model) => void assistantModel(model)}
           />
@@ -116,6 +117,7 @@ function RoleModel({
   profiles,
   agents,
   plain = false,
+  readOnly = false,
   disabled = false,
   onChange,
 }: {
@@ -124,6 +126,7 @@ function RoleModel({
   profiles: ProfileInfo[];
   agents?: Parameters<typeof AutoModelMenu>[0]['agents'];
   plain?: boolean;
+  readOnly?: boolean;
   disabled?: boolean;
   onChange: (model: ModelChoice) => void;
 }) {
@@ -135,6 +138,7 @@ function RoleModel({
       profiles={profiles}
       {...(agents ? { agents } : {})}
       showReasoning={!plain}
+      readOnly={readOnly}
       disabled={disabled}
       open={open}
       onOpenChange={setOpen}

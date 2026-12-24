@@ -279,6 +279,14 @@ it('a chosen passage opens a new meeting named by its opening, and leaves the re
   expect(toolbar()).toBeNull();
 });
 
+it('offers no meeting about what the assistant said, which has no project to hold one', async () => {
+  const page = await mount(replies());
+  await page.render({ ...target, projectId: 'assistant' });
+  await select(text('first'), 0, text('first'), 7);
+  expect(quoteButton()).toBeTruthy();
+  expect(toolbar()?.textContent).not.toContain(messages.Composer.discussSelection);
+});
+
 // The way back from a sent quote.
 const sent = (quoted = 'quick brown', start = 4, end = 15) =>
   createTextAttachment('quote.txt', 'text/plain', quoted, {

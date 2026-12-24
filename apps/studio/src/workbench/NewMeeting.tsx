@@ -53,21 +53,6 @@ const COLUMNS =
 
 const focusOnMount = (element: HTMLElement | null) => element?.focus();
 
-/** opens a group chat; nothing runs until the person sends a message. */
-export function StartMeeting({ projectId }: { projectId: string }) {
-  const t = useTranslations('Meetings');
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <Button variant="tertiary" size="compact" onClick={() => setOpen(true)}>
-        <Users size={14} aria-hidden />
-        {t('new')}
-      </Button>
-      {open ? <NewMeetingDialog projectId={projectId} onClose={() => setOpen(false)} /> : null}
-    </div>
-  );
-}
-
 /** Hosts the dialog `openNewMeeting` asks for, once for the whole frame. */
 export function NewMeetingHost() {
   const [request, setRequest] = useState<NewMeetingRequest | null>(null);

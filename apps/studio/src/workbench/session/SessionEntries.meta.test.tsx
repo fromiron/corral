@@ -208,6 +208,7 @@ async function show(
     runs?: RunSummary[];
     resendDropped?: SessionEntryDismissal;
     superseded?: boolean;
+    projectId?: string;
   } = {},
 ) {
   const onPanel = vi.fn();
@@ -227,7 +228,7 @@ async function show(
         now={new Date('2026-11-09T12:00:00Z')}
       >
         <EntryCard
-          projectId="project"
+          projectId={options.projectId ?? 'project'}
           sessionId="session_meta"
           entry={value}
           runs={options.runs ?? ended}
@@ -287,6 +288,10 @@ it('opens a meeting with the question and its files, and nothing else of the con
     entry({ intent: 'next', state: 'started', meetingHandoff: {} as never }),
   );
   expect(handoff.button(discuss)).toBeUndefined();
+  const assistant = await show(entry({ intent: 'next', state: 'started' }), {
+    projectId: 'assistant',
+  });
+  expect(assistant.button(discuss)).toBeUndefined();
 });
 
 const m = messages.Sessions.meta;

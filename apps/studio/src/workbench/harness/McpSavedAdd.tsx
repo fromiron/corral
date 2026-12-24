@@ -30,6 +30,7 @@ export function McpSavedAdd({
   onEdit,
   onRoles,
   onProbe,
+  onTrusted,
 }: {
   projectId: string;
   api: HarnessApi;
@@ -41,6 +42,7 @@ export function McpSavedAdd({
   onEdit(): void;
   onRoles(value: ProjectMcpAddReceipt): void;
   onProbe(result: McpProbeResult | null): void;
+  onTrusted(revoke: (() => void) | null): void;
 }) {
   const t = useTranslations('ProjectMcpAdd');
   const navigation = useSettingsNavigation();
@@ -163,6 +165,7 @@ export function McpSavedAdd({
       authentication={Boolean(auth)}
       disabled={busy || sending}
       onProbe={onProbe}
+      onTrusted={onTrusted}
       onTrustChange={() => setTrustTouched(true)}
       onAuthenticated={() => {
         if (current) void complete(current);

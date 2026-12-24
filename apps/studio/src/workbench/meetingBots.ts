@@ -8,6 +8,7 @@ import {
   type MeetingTeamDraft,
   STARTER_BOT_PREFIX,
 } from '@corral/contracts';
+import { enMessages, koMessages } from '@corral/react';
 import { useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -84,6 +85,14 @@ function shelfOf(client: MeetingBotsClient | undefined) {
   shelves.set(client, known);
   return known;
 }
+
+const STARTER_NAMES = new Set(
+  [enMessages, koMessages].flatMap(({ MeetingBots: { starterBot } }) =>
+    STARTERS.map(([id]) => starterBot[id].name.toLocaleLowerCase()),
+  ),
+);
+
+export const isStarterName = (name: string) => STARTER_NAMES.has(name.toLocaleLowerCase());
 
 export function useMeetingBots() {
   const { meetingBots } = useServices();

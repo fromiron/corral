@@ -3285,10 +3285,10 @@
     },
     "action": {
       "needs_sign_in": "Sign in",
-      "needs_content_review": "Test again",
+      "needs_content_review": "Resume adding",
       "workspace_unavailable": "Open folder settings",
-      "discovery_failed": "Test again",
-      "no_tools": "Test again",
+      "discovery_failed": "Resume adding",
+      "no_tools": "Resume adding",
       "no_eligible_role": "Choose roles"
     },
     "block": {
@@ -3627,7 +3627,6 @@
     "tooLong": "Shorten this criterion ({length}/200).",
     "leftOut": "Left out ({count})",
     "edit": "Edit",
-    "editLine": "Edit criterion",
     "save": "Save",
     "cancel": "Cancel",
     "undo": "Undo",

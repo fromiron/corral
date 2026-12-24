@@ -40,7 +40,11 @@ const SECTION_ICONS = {
   usage: Activity,
 } satisfies Record<Exclude<SettingsSection, 'project'>, typeof Settings>;
 
-const showActive = (row: HTMLElement | null) => row?.scrollIntoView?.({ block: 'nearest' });
+const showActive = (row: HTMLElement | null) => {
+  row?.scrollIntoView?.({ block: 'nearest' });
+  if (row && document.activeElement?.matches('[data-settings-screen]'))
+    row.querySelector<HTMLElement>('[data-sidebar="menu-button"]')?.focus({ preventScroll: true });
+};
 
 export function SettingsNavigation({
   inbox,

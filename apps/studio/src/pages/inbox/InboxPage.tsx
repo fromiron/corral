@@ -239,7 +239,7 @@ export function InboxPage() {
   };
 
   return (
-    <main ref={main} className="flex min-h-0 flex-1 flex-col">
+    <main ref={main} className="flex h-full min-h-0 flex-col">
       <Page
         title={t('title')}
         width="narrow"

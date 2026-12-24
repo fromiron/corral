@@ -3285,10 +3285,10 @@
     },
     "action": {
       "needs_sign_in": "로그인",
-      "needs_content_review": "다시 검사",
+      "needs_content_review": "추가 이어서 하기",
       "workspace_unavailable": "폴더 설정 열기",
-      "discovery_failed": "다시 검사",
-      "no_tools": "다시 검사",
+      "discovery_failed": "추가 이어서 하기",
+      "no_tools": "추가 이어서 하기",
       "no_eligible_role": "역할 선택"
     },
     "block": {
@@ -3627,7 +3627,6 @@
     "tooLong": "기준을 줄여 주세요 ({length}/200).",
     "leftOut": "제외됨 ({count})",
     "edit": "편집",
-    "editLine": "기준 편집",
     "save": "저장",
     "cancel": "취소",
     "undo": "되돌리기",
