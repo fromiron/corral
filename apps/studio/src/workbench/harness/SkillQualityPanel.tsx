@@ -559,12 +559,11 @@ export function SkillQualityPanel({
           disabled={busy || running}
         />
         {!target?.binding ? (
-          // The chosen scope's own defaults screen, not the shared work style editor (#79).
           <Link
             className="text-body underline"
             {...(scope.startsWith('project:')
-              ? navigation.link('project-defaults', scope.slice('project:'.length))
-              : navigation.link('defaults'))}
+              ? navigation.link('project', scope.slice('project:'.length), 'row:default:project')
+              : navigation.link('harness'))}
           >
             {t('configureDefaults')}
           </Link>

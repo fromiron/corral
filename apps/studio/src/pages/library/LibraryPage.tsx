@@ -2,6 +2,7 @@ import type { ProjectSummary } from '@corral/core';
 
 import {
   Button,
+  EmptyState,
   Page,
   Select,
   TabItem,
@@ -22,14 +23,19 @@ import {
   useProjectsVersion,
 } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
-import { workHref } from '../../workbench/navigation.ts';
-
+import {
+  LIBRARY_VIEWS,
+  type LibraryView,
+  SettingsNavigationContext,
+  settingsItemOf,
+  useSettingsNavigation,
+  workHref,
+} from '../../workbench/navigation.ts';
+import { HarnessManager } from './HarnessManager.tsx';
+import { HookManager } from './HookManager.tsx';
 import { LibraryBots } from './LibraryBots.tsx';
-import { LibraryResources } from './LibraryResources.tsx';
 import { LibrarySkills } from './LibrarySkills.tsx';
-
-export const LIBRARY_VIEWS = ['skills', 'bots', 'resources'] as const;
-export type LibraryView = (typeof LIBRARY_VIEWS)[number];
+import { McpManager } from './McpManager.tsx';
 
 export interface LibrarySearch {
   project?: string;
@@ -46,12 +52,6 @@ export function validateLibrarySearch(search: Record<string, unknown>): LibraryS
   };
 }
 
-const VIEW_ROUTES = {
-  skills: '/library/skills',
-  bots: '/library/bots',
-  resources: '/library/resources',
-} as const satisfies Record<LibraryView, string>;
-
 type LibraryData =
   { state: 'loading' } | { state: 'failed' } | { state: 'ready'; projects: ProjectSummary[] };
 
@@ -62,7 +62,8 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
   const search = validateLibrarySearch(location.search as Record<string, unknown>);
   const remembered = useCurrentProject();
   const projectsVersion = useProjectsVersion();
-  const { repository } = useServices();
+  const { repository, harnesses } = useServices();
+  const navigation = useSettingsNavigation();
   const navigate = useNavigate();
   const [reloads, reload] = useReducer((count: number) => count + 1, 0);
   const [data, setData] = useState<LibraryData>({ state: 'loading' });
@@ -94,11 +95,25 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
     ...(search.returnTo ? { returnTo: search.returnTo } : {}),
   };
   const returnTo = search.returnTo;
+  const linked = navigation.overlay ? undefined : settingsItemOf(location.state);
+  const [item, setItem] = useState(linked);
+  if (linked && linked !== item) setItem(linked);
+  const scoped = {
+    ...navigation,
+    projectId,
+    item,
+    link: ((section, target = projectId, chosen) =>
+      navigation.link(section, target, chosen)) as typeof navigation.link,
+  };
   const content =
     view === 'skills' ? (
-      <LibrarySkills key={projectId} projectId={projectId} toolbar={toolbar} />
+      <LibrarySkills key={projectId} toolbar={toolbar} />
     ) : view === 'bots' ? (
       <LibraryBots toolbar={toolbar} />
+    ) : !harnesses ? (
+      <EmptyState title={t('localOnly')} />
+    ) : view === 'hooks' ? (
+      <HookManager key={item} api={harnesses} toolbar={toolbar} />
     ) : data.state === 'failed' ? (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-destructive">
         <span>{t('loadFailed')}</span>
@@ -106,8 +121,15 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
           {t('retry')}
         </Button>
       </div>
-    ) : data.state === 'loading' ? null : (
-      <LibraryResources key={projectId} projectId={projectId} />
+    ) : data.state === 'loading' ? null : view === 'mcp' ? (
+      <McpManager
+        key={`${projectId}:${item ?? ''}`}
+        api={harnesses}
+        projectId={projectId}
+        toolbar={toolbar}
+      />
+    ) : (
+      <HarnessManager key={item} api={harnesses} projectId={projectId} toolbar={toolbar} />
     );
 
   return (
@@ -116,7 +138,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
         <Tabs
           value={view}
           onValueChange={(next) =>
-            void navigate({ to: VIEW_ROUTES[next as LibraryView], search: kept })
+            void navigate({ to: `/library/${next as LibraryView}`, search: kept })
           }
           className="grid min-w-0 gap-6"
         >
@@ -143,7 +165,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
                   {t('back')}
                 </Button>
               ) : null}
-              {projects.length > 1 && view !== 'bots' ? (
+              {projects.length > 1 && view !== 'bots' && view !== 'hooks' ? (
                 <Select
                   label={t('project')}
                   variant="chip"
@@ -164,13 +186,14 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
                   }))}
                 />
               ) : null}
-              {/* Each list view puts its own actions here, at the end of the one toolbar row. */}
-              {view !== 'resources' ? (
-                <div className="flex flex-wrap items-center gap-2 empty:hidden" ref={setToolbar} />
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2 empty:hidden" ref={setToolbar} />
             </div>
           </div>
-          <TabPanel value={view}>{content}</TabPanel>
+          <TabPanel value={view}>
+            <SettingsNavigationContext.Provider value={scoped}>
+              {content}
+            </SettingsNavigationContext.Provider>
+          </TabPanel>
         </Tabs>
       </Page>
     </main>

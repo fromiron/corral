@@ -47,11 +47,11 @@ it.each([
             ? m.InAppNotifications.title
             : m.RunNotifications.title;
       const input = () =>
-        document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
+        document.querySelector<HTMLInputElement>('[data-settings-screen] input[type="search"]');
       await vi.waitFor(() => expect(input()).toBeInstanceOf(HTMLInputElement));
       await enterText(input(), label(other));
       const result = [
-        ...document.querySelectorAll<HTMLButtonElement>('[data-settings-dialog] button'),
+        ...document.querySelectorAll<HTMLButtonElement>('[data-settings-screen] button'),
       ].find((b) => b.getAttribute('aria-label')?.startsWith(`${label(shown)} (`));
       assert(result, label(shown));
       await act(async () => {
@@ -140,6 +140,12 @@ it('keeps the shortcut editable after unbinding it and restores it from Settings
 it('honours the theme editor’s unsaved changes when revealing another general setting', async () => {
   const shell = await mountShell(await createShellWorld(), ['/projects/default?settings=general']);
   try {
+    const every = () =>
+      document.querySelector<HTMLButtonElement>(
+        `button[aria-label="${enMessages.Themes.showAll}"]`,
+      );
+    await vi.waitFor(() => expect(every()).toBeInstanceOf(HTMLButtonElement));
+    await act(async () => every()?.click());
     const create = () => document.querySelector<HTMLButtonElement>('[data-theme-new]');
     await vi.waitFor(() => expect(create()).toBeInstanceOf(HTMLButtonElement));
     const preset = document.querySelectorAll<HTMLElement>('[data-appearance] [role="radio"]')[3];
@@ -149,7 +155,7 @@ it('honours the theme editor’s unsaved changes when revealing another general 
     const name = document.querySelector<HTMLInputElement>('[data-theme-editor] input');
     await enterText(name, 'Working draft');
     const search = document.querySelector<HTMLInputElement>(
-      '[data-settings-dialog] input[type="search"]',
+      '[data-settings-screen] input[type="search"]',
     );
     const choose = async () => {
       await enterText(search, enMessages.Preferences.density);
@@ -184,7 +190,7 @@ it('opens the project permission row from a Korean search without changing its s
   ]);
   try {
     const field = () =>
-      document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
+      document.querySelector<HTMLInputElement>('[data-settings-screen] input[type="search"]');
     await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLInputElement));
     await enterText(field(), koMessages.PermissionDefaults.projectTitle);
     const result = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
@@ -218,7 +224,7 @@ it('reveals a cleanup rule and the project history by their other-language names
   try {
     const pick = async (query: string, label: string) => {
       const field = () =>
-        document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
+        document.querySelector<HTMLInputElement>('[data-settings-screen] input[type="search"]');
       await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLInputElement));
       await enterText(field(), query);
       const result = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
@@ -244,7 +250,7 @@ it('reveals a cleanup rule and the project history by their other-language names
           ?.getAttribute('aria-selected'),
       ).toBe('true'),
     );
-    expect(document.querySelector('[data-settings-dialog]')?.textContent).toContain(
+    expect(document.querySelector('[data-settings-screen]')?.textContent).toContain(
       enMessages.WorktreeCleanup.noHistory,
     );
     expect(posts).toEqual([]);
@@ -253,7 +259,7 @@ it('reveals a cleanup rule and the project history by their other-language names
   }
 });
 
-it('reveals the same model setting again after switching model tabs by hand', async () => {
+it('reveals the same model setting again after focus moved elsewhere on the page', async () => {
   const world = await createShellWorld({ server: true });
   const unavailable = vi.fn(async () => Response.json({}, { status: 503 }));
   vi.stubGlobal('fetch', unavailable);
@@ -263,32 +269,26 @@ it('reveals the same model setting again after switching model tabs by hand', as
   try {
     const field = () => document.querySelector<HTMLInputElement>('input[type="search"]');
     await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLInputElement));
-    const chooseUsage = async (visit: string) => {
-      await enterText(field(), enMessages.Models.tabs.usage);
+    const name = enMessages.Models.parts.localAi;
+    const chooseLocalAi = async (visit: string) => {
+      await enterText(field(), name);
       const button = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
-        (b) =>
-          b.getAttribute('aria-label') ===
-          `${enMessages.Models.tabs.usage} (${enMessages.Desktop.models})`,
+        (b) => b.getAttribute('aria-label') === `${name} (${enMessages.Desktop.models})`,
       );
       assert(button);
       await act(async () => button.click());
       await vi.waitFor(
         () => {
           expect(document.activeElement?.getAttribute('data-settings-match'), visit).toBe(
-            'models:usage',
+            'models:localAi',
           );
         },
         { timeout: 10_000 },
       );
     };
-    await chooseUsage('first visit');
-    const tab = document.querySelectorAll<HTMLButtonElement>(
-      '[data-settings-section="models"] [role="tab"]',
-    )[1];
-    assert(tab);
-    await act(async () => tab.click());
-    expect(tab.getAttribute('aria-selected')).toBe('true');
-    await chooseUsage('second visit');
+    await chooseLocalAi('first visit');
+    await act(async () => field()?.focus());
+    await chooseLocalAi('second visit');
   } finally {
     await shell.unmount();
   }
@@ -327,7 +327,7 @@ it('finds the workspace auto-resume switch in Korean, preserves focus and reconc
   const shell = await mountShell(world, ['/projects/default?settings=shortcuts']);
   try {
     await enterText(
-      document.querySelector('[data-settings-dialog] input[type="search"]'),
+      document.querySelector('[data-settings-screen] input[type="search"]'),
       '중단된 실행 자동으로 이어 가기',
     );
     const item = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(

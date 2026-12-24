@@ -125,7 +125,7 @@ function labelKey(key: ColorKey): string {
  * (docs/specs/features/themes.md, 개인 테마). The sample of the app in the draft sits beside the
  * colors (above them on a narrow screen); each color is a tile that opens the kit color picker.
  * Every change is drawn across the app at once as a draft; nothing is stored until Save. Cancel,
- * Escape, closing settings and leaving the section all go through the settings dialog's
+ * Escape, closing settings and leaving the section all go through settings'
  * unsaved-changes prompt when something changed, and the draft never outlives the editor.
  */
 export function ThemeEditor({
@@ -217,7 +217,7 @@ export function ThemeEditor({
     )
       return;
     event.preventDefault();
-    // The settings dialog would close on the same key; this Escape belongs to the editor.
+    // Settings would close on the same key; this Escape belongs to the editor.
     event.stopPropagation();
     void cancel();
   }

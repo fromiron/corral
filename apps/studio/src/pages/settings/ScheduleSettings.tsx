@@ -25,11 +25,12 @@ import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { modelChoiceFor, sessionRunMode } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useScheduleOccurrences, useSchedules } from '../../workbench/scheduleData.ts';
+import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { useModelProfiles } from '../../workbench/useModels.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
 import { useWorkspaceReading } from '../../workbench/workspaceReading.ts';
-import { SettingsLayout } from './SettingsPage.tsx';
 import {
   SettingsFormDialog,
   SettingsRow,
@@ -58,23 +59,6 @@ interface Form {
   where: string;
   condition: ScheduleCondition;
   model: string;
-}
-
-export function ScheduleSettingsPage() {
-  const { mode } = useServices();
-  const { projectId } = useSettingsNavigation();
-  const t = useTranslations('Schedules');
-  return (
-    <SettingsLayout active="schedules">
-      <main className="settings-content">
-        {mode !== 'server' ? (
-          <p className="text-body text-muted-foreground">{t('localOnly')}</p>
-        ) : projectId ? (
-          <Schedules key={projectId} projectId={projectId} />
-        ) : null}
-      </main>
-    </SettingsLayout>
-  );
 }
 
 function problemOf(error: unknown): Problem {
@@ -141,7 +125,8 @@ export function Schedules({ projectId }: { projectId: string }) {
   const read = useSchedules(version);
   const [held, setHeld] = useState<Record<string, Schedule>>({});
   const { item } = useSettingsNavigation();
-  const [openId, setOpenId] = useState<string | null>(item ?? null);
+  const scheduled = item?.startsWith('schedule:') ? item.slice('schedule:'.length) : null;
+  const [openId, setOpenId] = useState<string | null>(scheduled);
   const [editor, setEditor] = useState<{
     schedule?: Schedule;
     opener: RefObject<HTMLElement | null>;
@@ -159,17 +144,23 @@ export function Schedules({ projectId }: { projectId: string }) {
   const refresh = () => reread((n) => n + 1);
   if (!api) return null;
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-end gap-3">
+    <SettingsGroup
+      {...settingsRowTarget(item, 'schedule-list')}
+      title={t('section')}
+      count={schedules.length || undefined}
+      bare
+      aside={
         <Button
           ref={add}
           variant="tertiary"
+          size="compact"
           onClick={() => setEditor({ opener: add as RefObject<HTMLElement | null> })}
         >
           <Plus size={16} />
           {t('new')}
         </Button>
-      </div>
+      }
+    >
       {read.state === 'failed' && !read.value ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-body">
@@ -220,7 +211,7 @@ export function Schedules({ projectId }: { projectId: string }) {
           onStale={refresh}
         />
       ) : null}
-    </div>
+    </SettingsGroup>
   );
 }
 
@@ -311,7 +302,7 @@ function ScheduleRow({
           aria-busy={busy === 'switch'}
           aria-disabled={busy !== null}
           aria-describedby={problem ? errorId : undefined}
-          className="[&>span:last-child]:sr-only"
+          className="-mr-3 [&>span:last-child]:sr-only"
           onToggle={() =>
             void perform('switch', async () =>
               onSaved(await api.setEnabled(schedule.id, schedule.revision, !schedule.enabled)),

@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
+
+import type { HarnessApi } from '@corral/client';
 import type { HarnessEntryView } from '@corral/contracts';
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { SkillSettingsPage } from './ResourceSettingsPage.tsx';
+import { HookManager } from './HookManager.tsx';
 
-const SKILL = {
-  kind: 'skill',
+const HOOK = {
+  kind: 'extension',
   resourceHash: 'h1',
-  entry: 'skills/SKILL.md',
+  entry: 'extensions/hook.ts',
   name: 'Review',
   description: '',
   profiles: [],
@@ -31,9 +33,6 @@ const api = {
   resource: vi.fn(pending),
 };
 vi.mock('../../services.tsx', () => ({ useServices: () => ({ harnesses: api }) }));
-vi.mock('../settings/SettingsPage.tsx', () => ({
-  SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
 vi.mock('../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/' }) }),
@@ -47,8 +46,8 @@ vi.mock('../../workbench/harness/ConfirmAction.tsx', () => ({
 // The editor saves the one skill the library then lists.
 vi.mock('../../workbench/harness/ResourceEditor.tsx', () => ({
   ResourceEditor: ({ onSaved }: { onSaved: (hash: string, entry?: string) => void }) => (
-    <button type="button" onClick={() => onSaved('h1', 'skills/SKILL.md')}>
-      Save skill
+    <button type="button" onClick={() => onSaved('h1', 'extensions/hook.ts')}>
+      Save hook
     </button>
   ),
 }));
@@ -57,6 +56,7 @@ vi.mock('../../workbench/harness/PackageManager.tsx', () => ({ PackageManager: (
 
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
   library = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -66,14 +66,18 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dispose of cleanup.splice(0)) act(dispose);
   vi.unstubAllGlobals();
 });
 
 async function open() {
   const container = document.createElement('div');
+  const toolbar = document.createElement('div');
+  const host = document.createElement('div');
+  container.append(toolbar, host);
   document.body.append(container);
-  const root = createRoot(container);
+  const root = createRoot(host);
   cleanup.push(() => {
     root.unmount();
     container.remove();
@@ -81,7 +85,7 @@ async function open() {
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <SkillSettingsPage />
+        <HookManager api={api as unknown as HarnessApi} toolbar={toolbar} />
       </IntlProvider>,
     ),
   );
@@ -89,27 +93,23 @@ async function open() {
 }
 const adds = (container: HTMLElement) =>
   [...container.querySelectorAll('button')].filter(
-    (button) => button.textContent === 'Create skill',
+    (button) =>
+      button.textContent === messages.Resources.add ||
+      button.textContent === messages.Resources.addHook,
   );
 
-it('offers create and import above the empty skills manager', async () => {
+it('has one Add while the library is empty, and moves focus to the one above the list once it is not', async () => {
   const container = await open();
-  const empty = container.querySelector('[data-slot="empty-state"]');
-  expect(empty?.textContent).toContain(messages.Resources.emptySkills);
+  expect(container.querySelector('[data-slot="empty-state"]')?.textContent).toContain(
+    messages.Resources.emptyHooks,
+  );
   expect(adds(container)).toHaveLength(1);
-  expect(container.textContent).toContain('Import');
-});
-
-it('moves focus to the Add above the list once the first saved skill replaces the empty state', async () => {
-  const container = await open();
   await act(async () => adds(container)[0]?.click());
-  library = [SKILL];
-  const save = [...container.querySelectorAll('button')].find(
-    (b) => b.textContent === 'Save skill',
-  );
+  library = [HOOK];
+  const save = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Save hook');
   await act(async () => save?.click());
   expect(container.querySelector('[data-slot="empty-state"]')).toBeNull();
-  expect(container.querySelector('table')?.textContent).toContain('Review');
+  expect(container.querySelector('aside h2')?.textContent).toBe('Review');
   expect(adds(container)).toHaveLength(1);
   expect(document.activeElement).toBe(adds(container)[0]);
 });

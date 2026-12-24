@@ -1,9 +1,11 @@
 import type { ModelProfileView } from '@corral/client';
 import { ImageGenerationProfile } from '@corral/contracts';
 import { Button, fontWeights, Input, Select } from '@corral/react/components';
+import { Plus } from '@corral/react/icons';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type ImageProfilesView, imageProfilesApi } from '../../image-profiles-api.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useConfirmFocus } from '../../workbench/useConfirmFocus.ts';
 import { imageProfilesChanged } from '../../workbench/useImageProfiles.ts';
@@ -12,7 +14,6 @@ import { imageProfileIdFor } from './modelConnections.ts';
 /** Image operations have their own explicit provider model and spend limits. */
 export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelProfileView[] }) {
   const t = useTranslations('ImageProfiles');
-  const heading = useId();
   const ids = useId();
   const [data, setData] = useState<ImageProfilesView | null>(null);
   const [draft, setDraft] = useState<ImageGenerationProfile | null>(null);
@@ -78,14 +79,33 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
   }
 
   return (
-    <section aria-labelledby={heading} className="settings-surface flex flex-col gap-3">
-      <h3
-        id={heading}
-        className="text-subtitle"
-        style={{ fontVariationSettings: fontWeights.semibold }}
-      >
-        {t('heading')}
-      </h3>
+    <SettingsGroup
+      bare
+      title={t('heading')}
+      count={data?.profiles.length || undefined}
+      aside={
+        <Button
+          variant="tertiary"
+          size="compact"
+          disabled={busy || !data || draft !== null}
+          onClick={() => {
+            setDraft({
+              profileId: '',
+              modelProfileId: '',
+              modelId: '',
+              api: 'openai-images',
+              timeoutMs: 120000,
+            });
+            setEditingId(null);
+            setDeleteId(null);
+            setSaved(false);
+          }}
+        >
+          <Plus aria-hidden />
+          {t('add')}
+        </Button>
+      }
+    >
       {error ? (
         <p role="alert" className="text-body text-danger">
           {error}
@@ -101,92 +121,96 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
           {t('loading')}
         </p>
       ) : null}
-      {data && !data.profiles.length ? (
-        <p className="text-body text-muted-foreground">{t('empty')}</p>
+      {data && !data.profiles.length && !draft ? (
+        <div className="settings-box">
+          <p className="px-4 py-3 text-body text-muted-foreground">{t('empty')}</p>
+        </div>
       ) : null}
-      <ul className="flex flex-col gap-2">
-        {data?.profiles.map((profile) => (
-          <li
-            key={profile.profileId}
-            className="flex flex-wrap items-center gap-2 rounded-sm border border-border p-2 text-body"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="break-words" style={{ fontVariationSettings: fontWeights.semibold }}>
-                {profile.profileId}
-              </p>
-              <p className="break-words text-caption text-muted-foreground">
-                {profile.modelId} · {profile.modelProfileId}
-              </p>
-              {data.statuses?.[profile.profileId]?.available === false ? (
-                <p className="text-caption text-warning">
-                  {data.statuses[profile.profileId]?.reason ?? t('unavailable')}
-                </p>
-              ) : null}
-            </div>
-            <Button
-              variant="tertiary"
-              size="compact"
-              disabled={busy}
-              onClick={() => {
-                setDraft(profile);
-                setEditingId(profile.profileId);
-                setDeleteId(null);
-                setSaved(false);
-              }}
+      {data?.profiles.length ? (
+        <ul className="settings-box m-0 list-none p-0">
+          {data.profiles.map((profile) => (
+            <li
+              key={profile.profileId}
+              className="flex flex-wrap items-center gap-2 px-4 py-3 text-body"
             >
-              {t('edit')}
-            </Button>
-            {deleteId === profile.profileId ? (
-              <>
-                <Button
-                  variant="tertiary"
-                  size="compact"
-                  disabled={busy}
-                  onClick={() =>
-                    void act(async () => {
-                      await imageProfilesApi.remove(profile.profileId);
-                      setData(await imageProfilesApi.list());
-                      imageProfilesChanged();
+              <div className="min-w-0 flex-1">
+                <p className="break-words" style={{ fontVariationSettings: fontWeights.semibold }}>
+                  {profile.profileId}
+                </p>
+                <p className="break-words text-caption text-muted-foreground">
+                  {profile.modelId} · {profile.modelProfileId}
+                </p>
+                {data.statuses?.[profile.profileId]?.available === false ? (
+                  <p className="text-caption text-warning">
+                    {data.statuses[profile.profileId]?.reason ?? t('unavailable')}
+                  </p>
+                ) : null}
+              </div>
+              <Button
+                variant="tertiary"
+                size="compact"
+                disabled={busy}
+                onClick={() => {
+                  setDraft(profile);
+                  setEditingId(profile.profileId);
+                  setDeleteId(null);
+                  setSaved(false);
+                }}
+              >
+                {t('edit')}
+              </Button>
+              {deleteId === profile.profileId ? (
+                <>
+                  <Button
+                    variant="tertiary"
+                    size="compact"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(async () => {
+                        await imageProfilesApi.remove(profile.profileId);
+                        setData(await imageProfilesApi.list());
+                        imageProfilesChanged();
+                        setDeleteId(null);
+                        if (editingId === profile.profileId) {
+                          setDraft(null);
+                          setEditingId(null);
+                        }
+                      })
+                    }
+                  >
+                    {t('confirmDelete')}
+                  </Button>
+                  <Button
+                    ref={focus.answer}
+                    variant="ghost"
+                    size="compact"
+                    disabled={busy}
+                    onClick={() => {
+                      focus.cancelled();
                       setDeleteId(null);
-                      if (editingId === profile.profileId) {
-                        setDraft(null);
-                        setEditingId(null);
-                      }
-                    })
-                  }
-                >
-                  {t('confirmDelete')}
-                </Button>
+                    }}
+                  >
+                    {t('cancel')}
+                  </Button>
+                </>
+              ) : (
                 <Button
-                  ref={focus.answer}
+                  ref={focus.opener}
                   variant="ghost"
                   size="compact"
                   disabled={busy}
-                  onClick={() => {
-                    focus.cancelled();
-                    setDeleteId(null);
-                  }}
+                  onClick={() => setDeleteId(profile.profileId)}
                 >
-                  {t('cancel')}
+                  {t('delete')}
                 </Button>
-              </>
-            ) : (
-              <Button
-                ref={focus.opener}
-                variant="ghost"
-                size="compact"
-                disabled={busy}
-                onClick={() => setDeleteId(profile.profileId)}
-              >
-                {t('delete')}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {draft ? (
         <form
-          className="flex flex-col gap-3"
+          className="settings-box flex flex-col gap-3 !p-4"
           onSubmit={(event) => {
             event.preventDefault();
             void saveDraft();
@@ -283,30 +307,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
             </Button>
           </div>
         </form>
-      ) : (
-        <Button
-          variant="tertiary"
-          size="compact"
-          className="self-start"
-          disabled={busy || !data}
-          onClick={() => {
-            setDraft({
-              profileId: '',
-              modelProfileId: '',
-              modelId: '',
-              api: 'openai-images',
-              timeoutMs: 120000,
-            });
-            setEditingId(null);
-            setDeleteId(null);
-            setSaved(false);
-          }}
-        >
-          {t('add')}
-        </Button>
-      )}
-      <p className="text-caption text-muted-foreground">{t('reasoningNote')}</p>
-      <p className="text-caption text-muted-foreground">{t('toolsHint')}</p>
-    </section>
+      ) : null}
+    </SettingsGroup>
   );
 }

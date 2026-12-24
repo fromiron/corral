@@ -7,7 +7,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { Schedules } from './ScheduleSettingsPage.tsx';
+import { Schedules } from './ScheduleSettings.tsx';
 
 // features/scheduled-runs.md "화면".
 
@@ -357,9 +357,9 @@ it('opens the schedule a Run came from, and only the list when that schedule is 
     [...view.container.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')].map((el) =>
       el.getAttribute('aria-expanded'),
     );
-  const opened = await shown([schedule(), two], [], 'schedule_two');
+  const opened = await shown([schedule(), two], [], 'schedule:schedule_two');
   await vi.waitFor(() => expect(rows(opened)).toEqual(['false', 'true']));
-  const gone = await shown([schedule(), two], [], 'schedule_removed');
+  const gone = await shown([schedule(), two], [], 'schedule:schedule_removed');
   await vi.waitFor(() => expect(rows(gone)).toEqual(['false', 'false']));
 });
 

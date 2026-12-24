@@ -783,7 +783,7 @@ function EnvironmentPanel({
           <Button
             variant="tertiary"
             size="compact"
-            render={<Link {...navigation.link('workspace', projectId)} />}
+            render={<Link {...navigation.link('project', projectId)} />}
           >
             {tf('settings')}
           </Button>
@@ -1015,7 +1015,7 @@ function SessionList({
         <Button
           variant="tertiary"
           size="compact"
-          render={<Link {...navigation.link('workspace', projectId)} />}
+          render={<Link {...navigation.link('project', projectId)} />}
         >
           {linked ? tf('settings') : tp('linkAgain')}
         </Button>

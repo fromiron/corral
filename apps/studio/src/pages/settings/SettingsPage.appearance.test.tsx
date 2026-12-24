@@ -63,6 +63,10 @@ async function show() {
   );
   const gallery = container.querySelector<HTMLElement>('[data-appearance]');
   if (!gallery) throw new Error('No appearance gallery');
+  const more = [...gallery.querySelectorAll('button')].find(
+    (each) => each.getAttribute('aria-label') === messages.Themes.showAll,
+  );
+  if (more) await act(async () => more.click());
   const radios = () => [...gallery.querySelectorAll<HTMLElement>('[role="radio"]')];
   const names = (within: Element) =>
     [...within.querySelectorAll('[role="radio"]')].map((radio) => radio.getAttribute('aria-label'));

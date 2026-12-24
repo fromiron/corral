@@ -80,6 +80,7 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
+  useNavigate: () => vi.fn(),
   useRouter: () => ({ invalidate: async () => {} }),
   useSearch: () => search.current,
 }));

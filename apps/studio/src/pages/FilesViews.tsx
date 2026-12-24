@@ -26,7 +26,9 @@ import {
   worktreeFailure,
 } from '../workbench/gitBrowseData.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
+import { SettingsGroup } from '../workbench/SettingsGroup.tsx';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
+import { useSettingsRowTarget } from '../workbench/settingsRowTarget.ts';
 import {
   readSharedConfigAgain,
   readWorkspaceAgain,
@@ -113,6 +115,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   const [setup, setSetup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const target = useSettingsRowTarget();
   const runSettingsTask = useSettingsTask(`work-folder:${projectId}`);
   const folderRefusal = useFolderRefusal();
   useSettingsForm({
@@ -162,95 +165,113 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
     <fieldset disabled={pending} className="flex min-w-0 flex-col gap-6">
       {mode === 'browser' ? <p className="text-body text-warning">{t('demoFolder')}</p> : null}
       {!binding ? (
-        <form onSubmit={link} className="settings-row">
-          <div className="min-w-0">
-            <h3>{t('pathLabel')}</h3>
-            {path && mode !== 'browser' ? (
-              <p className="truncate" title={path}>
-                {path}
-              </p>
-            ) : null}
-            {/* What linking grants, beside the action that grants it. */}
-            <p>{t('linkObservesOnly')}</p>
-          </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
-            {mode === 'server' && !desktop ? (
-              <Input
-                value={path}
-                onChange={(e) => choosePath(e.target.value)}
-                spellCheck={false}
-                aria-label={t('pathLabel')}
-                className="font-mono sm:w-80"
-              />
-            ) : null}
-            <div className="flex gap-2">
-              {mode === 'browser' ? (
-                <Button variant="tertiary" type="submit">
-                  {t('linkExample')}
-                </Button>
-              ) : desktop ? (
-                <>
-                  <Button
-                    variant="tertiary"
-                    type="button"
-                    onClick={() => {
-                      if (!desktop) return;
-                      void desktop.pickFolder().then((folder) => {
-                        if (folder) choosePath(folder);
-                      });
-                    }}
-                  >
-                    {t('chooseFolder')}
+        <SettingsGroup {...target('folder')} title={t('folder')}>
+          <form onSubmit={link} className="settings-row">
+            <div className="min-w-0">
+              {path && mode !== 'browser' ? (
+                <p className="truncate" title={path}>
+                  {path}
+                </p>
+              ) : null}
+              {/* What linking grants, beside the action that grants it. */}
+              <p>{t('linkObservesOnly')}</p>
+            </div>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
+              {mode === 'server' && !desktop ? (
+                <Input
+                  value={path}
+                  onChange={(e) => choosePath(e.target.value)}
+                  spellCheck={false}
+                  aria-label={t('pathLabel')}
+                  className="font-mono sm:w-80"
+                />
+              ) : null}
+              <div className="flex gap-2">
+                {mode === 'browser' ? (
+                  <Button variant="tertiary" type="submit">
+                    {t('linkExample')}
                   </Button>
+                ) : desktop ? (
+                  <>
+                    <Button
+                      variant="tertiary"
+                      type="button"
+                      onClick={() => {
+                        if (!desktop) return;
+                        void desktop.pickFolder().then((folder) => {
+                          if (folder) choosePath(folder);
+                        });
+                      }}
+                    >
+                      {t('chooseFolder')}
+                    </Button>
+                    <Button variant="tertiary" type="submit" disabled={!path.trim()}>
+                      {t('link')}
+                    </Button>
+                  </>
+                ) : (
                   <Button variant="tertiary" type="submit" disabled={!path.trim()}>
                     {t('link')}
                   </Button>
-                </>
-              ) : (
-                <Button variant="tertiary" type="submit" disabled={!path.trim()}>
-                  {t('link')}
-                </Button>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        </SettingsGroup>
       ) : (
         <>
-          <section className="settings-row">
-            <div className="min-w-0 wrap-anywhere">
-              <h3>{t('pathLabel')}</h3>
-              <p title={binding.path}>{binding.path}</p>
-              {binding.missing ? (
-                <p role="alert" className="text-danger">
-                  {t('folderMissing', { path: binding.path })}
-                </p>
-              ) : null}
-              {binding.isGit && binding.status ? (
-                <p>
-                  {t('gitStatus', {
-                    branch: binding.status.branch ?? '—',
-                    head: binding.status.head ?? '—',
-                    changed: binding.status.changed,
-                  })}
-                </p>
-              ) : null}
-              {!binding.isGit ? <p className="text-warning">{t('notGit')}</p> : null}
+          <SettingsGroup {...target('folder')} title={t('folder')}>
+            <div className="settings-row">
+              <div className="min-w-0 wrap-anywhere">
+                <h3 title={binding.path}>{binding.path}</h3>
+                {binding.missing ? (
+                  <p role="alert" className="text-danger">
+                    {t('folderMissing', { path: binding.path })}
+                  </p>
+                ) : null}
+                {binding.isGit && binding.status ? (
+                  <p>
+                    {t('gitStatus', {
+                      branch: binding.status.branch ?? '—',
+                      head: binding.status.head ?? '—',
+                      changed: binding.status.changed,
+                    })}
+                  </p>
+                ) : null}
+                {!binding.isGit ? <p className="text-warning">{t('notGit')}</p> : null}
+              </div>
+              <Button
+                variant="tertiary"
+                type="button"
+                onClick={() => void act(() => workspaces.unbind(projectId))}
+              >
+                {t('unlink')}
+              </Button>
             </div>
-            <Button
-              variant="tertiary"
-              type="button"
-              onClick={() => void act(() => workspaces.unbind(projectId))}
-            >
-              {t('unlink')}
-            </Button>
-          </section>
-          <section className="settings-surface flex flex-col gap-3">
-            <div>
-              <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
-                {t('checksHeading')}
-              </h3>
-              <p className="mt-1 text-caption text-muted-foreground">{t('checksHint')}</p>
-            </div>
+          </SettingsGroup>
+          <SettingsGroup
+            title={t('checksHeading')}
+            bare
+            aside={
+              <Button
+                variant="tertiary"
+                type="button"
+                disabled={checks === null}
+                onClick={() =>
+                  void act(async () => {
+                    await workspaces.configure(projectId, {
+                      verifyCommands: parseChecks(checks ?? ''),
+                    });
+                    readSharedConfigAgain();
+                    setChecks((current) => (current === checks ? null : current));
+                  })
+                }
+              >
+                {t('saveChecks')}
+              </Button>
+            }
+          >
+            <p className="text-caption text-muted-foreground">{t('checksHint')}</p>
             <Textarea
               rows={3}
               value={checks ?? formatChecks(binding.verifyCommands)}
@@ -260,29 +281,30 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               aria-label={t('checksHeading')}
               className="font-mono"
             />
-            <Button
-              variant="tertiary"
-              type="button"
-              disabled={checks === null}
-              onClick={() =>
-                void act(async () => {
-                  await workspaces.configure(projectId, {
-                    verifyCommands: parseChecks(checks ?? ''),
-                  });
-                  readSharedConfigAgain();
-                  setChecks((current) => (current === checks ? null : current));
-                })
-              }
-              className="self-start"
-            >
-              {t('saveChecks')}
-            </Button>
-          </section>
+          </SettingsGroup>
           {mode === 'server' ? (
-            <section className="settings-surface flex flex-col gap-3">
-              <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
-                {t('setupHeading')}
-              </h3>
+            <SettingsGroup
+              title={t('setupHeading')}
+              bare
+              aside={
+                <Button
+                  variant="tertiary"
+                  type="button"
+                  disabled={setup === null}
+                  onClick={() =>
+                    void act(async () => {
+                      await workspaces.configure(projectId, {
+                        setupCommand: setup?.trim() ? setup : null,
+                        setupRevision: binding.setupRevision,
+                      });
+                      setSetup((current) => (current === setup ? null : current));
+                    })
+                  }
+                >
+                  {t('saveSetup')}
+                </Button>
+              }
+            >
               <Textarea
                 rows={3}
                 value={setup ?? binding.setupCommand ?? ''}
@@ -295,7 +317,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                 className="font-mono"
               />
               <p className="m-0 text-caption text-muted-foreground">{t('setupCache')}</p>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="-ml-3 flex flex-wrap items-center gap-2">
                 {(
                   [
                     ['pnpm install', 'pnpm install --frozen-lockfile --prefer-offline'],
@@ -322,24 +344,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                   </Button>
                 ))}
               </div>
-              <Button
-                variant="tertiary"
-                type="button"
-                disabled={setup === null}
-                onClick={() =>
-                  void act(async () => {
-                    await workspaces.configure(projectId, {
-                      setupCommand: setup?.trim() ? setup : null,
-                      setupRevision: binding.setupRevision,
-                    });
-                    setSetup((current) => (current === setup ? null : current));
-                  })
-                }
-                className="self-start"
-              >
-                {t('saveSetup')}
-              </Button>
-            </section>
+            </SettingsGroup>
           ) : null}
         </>
       )}
@@ -464,7 +469,7 @@ export function WorkingCopyPanel({
   // Without a copy this is an empty view with its one next step: link the folder or make the
   // copy.
   if (!worktree) {
-    const folderSettings = <Link {...navigation.link('workspace', projectId)} />;
+    const folderSettings = <Link {...navigation.link('project', projectId)} />;
     const left = binding?.status?.changed ?? 0;
     const next: { text?: string; action: EmptyViewAction } = !binding
       ? { text: t('noFolder'), action: { label: t('openFolderSettings'), render: folderSettings } }

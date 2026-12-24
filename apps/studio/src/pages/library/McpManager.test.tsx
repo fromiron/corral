@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
-import { ApiError } from '@corral/client';
+import { ApiError, type HarnessApi } from '@corral/client';
 import type {
   ProjectMcpAddPreviewRequest,
   ProjectMcpAddReceipt,
   ProjectMcpAddRequest,
   ProjectToolConfigRevision,
 } from '@corral/contracts';
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { McpSettingsPage } from './McpSettingsPage.tsx';
+import { McpManager } from './McpManager.tsx';
 
 const config = (mcpServers: ProjectToolConfigRevision['mcpServers']) =>
   ({
@@ -115,10 +115,6 @@ vi.mock('../../services.tsx', () => ({
     },
   }),
 }));
-vi.mock('../settings/SettingsPage.tsx', async (original) => ({
-  ...(await original<typeof import('../settings/SettingsPage.tsx')>()),
-  SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
 const navigation = vi.hoisted(() => ({
   item: undefined as string | undefined,
@@ -142,6 +138,7 @@ vi.mock('../../workbench/harness/ConfirmAction.tsx', () => ({
 }));
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
   vi.clearAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Element.prototype.getAnimations ??= () => [];
@@ -171,8 +168,11 @@ afterEach(() => {
 
 async function open() {
   const container = document.createElement('div');
+  const toolbar = document.createElement('div');
+  const host = document.createElement('div');
+  container.append(toolbar, host);
   document.body.append(container);
-  const root = createRoot(container);
+  const root = createRoot(host);
   cleanup.push(() => {
     root.unmount();
     container.remove();
@@ -180,7 +180,7 @@ async function open() {
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <McpSettingsPage />
+        <McpManager api={api as unknown as HarnessApi} projectId="p1" toolbar={toolbar} />
       </IntlProvider>,
     ),
   );
@@ -188,7 +188,9 @@ async function open() {
 }
 const adds = (container: HTMLElement) =>
   [...container.querySelectorAll('button')].filter(
-    (button) => button.textContent === messages.Resources.add,
+    (button) =>
+      button.textContent === messages.Resources.add ||
+      button.textContent === messages.Resources.addMcp,
   );
 
 it('lets the empty server list carry its Add, with no button row of its own above it', async () => {
@@ -248,6 +250,24 @@ it('chooses the server Manage carried once the project’s config has loaded', a
   const container = await open();
   expect(pressedServers(container)).toEqual(['Search']);
   expect(api.mcpUsages).toHaveBeenCalledWith('p1', 'search');
+});
+
+it('lists servers without the command or address that starts them', async () => {
+  api.projectTools.mockResolvedValue(
+    config([
+      {
+        id: 'local',
+        name: 'Local tools',
+        timeoutMs: 30_000,
+        exposure: 'direct',
+        transport: 'stdio',
+        argv: ['/usr/local/bin/tool-server', '--token=abc123'],
+      },
+    ]),
+  );
+  const container = await open();
+  expect(container.textContent).toContain('Local tools');
+  expect(container.textContent).not.toMatch(/usr|abc123/);
 });
 
 it('opens only the section when the carried server is gone', async () => {

@@ -15,6 +15,7 @@ export function Checkbox({
   disabled = false,
   iconOnly = false,
   className,
+  'aria-describedby': describedBy,
 }: {
   label: string;
   checked: boolean;
@@ -22,6 +23,7 @@ export function Checkbox({
   disabled?: boolean;
   iconOnly?: boolean;
   className?: string;
+  'aria-describedby'?: string | undefined;
 }) {
   return (
     <CheckboxGroup
@@ -35,6 +37,7 @@ export function Checkbox({
         onToggle={onToggle}
         disabled={disabled}
         iconOnly={iconOnly}
+        aria-describedby={describedBy}
       />
     </CheckboxGroup>
   );

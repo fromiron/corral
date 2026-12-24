@@ -1942,7 +1942,7 @@ it('attaches a paste beyond the remaining budget and preserves the draft on refu
 
 it('opens the redacted diagnostic summary as an editable new conversation draft', async () => {
   const world = await createShellWorld();
-  const mounted = await open(world, `/sessions/${world.sessionId}?settings=diagnostics`);
+  const mounted = await open(world, `/sessions/${world.sessionId}?settings=about`);
   const start = () => buttons('Start investigation draft')[0];
   await until(() => Boolean(start()));
   await press(start());
@@ -2628,7 +2628,7 @@ it('대화 A의 기억은 파일 탭이 있는 열린 패널이다 → 다른 �
   expect(search(shell)).toMatchObject({ settings: 'shortcuts', panel: 'files' });
 });
 
-it('설정 대화상자가 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 설정은 주소에 남고 대화상자는 열려 있다', async () => {
+it('설정이 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 설정은 주소에 남고 열려 있다', async () => {
   const { world } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
@@ -2643,17 +2643,17 @@ it('설정 대화상자가 열린 채 실행 #1 탭이 옆에 있다 → 패널 
     });
   });
   await settle();
-  await until(() => Boolean(document.querySelector('[data-settings-dialog]')));
+  await until(() => Boolean(document.querySelector('[data-settings-screen]')));
   expect(search(shell).settings).toBe('shortcuts');
 
   await press(toggleButton());
   await until(() => search(shell).compose === true);
 
   expect(search(shell)).toMatchObject({ settings: 'shortcuts', compose: true });
-  expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+  expect(document.querySelector('[data-settings-screen]')).not.toBeNull();
 });
 
-it('저장하지 않은 바뀐 값이 있는 설정 대화상자가 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 떠날지 묻지 않고, 대화상자는 열려 있으며 주소는 패널을 말한다', async () => {
+it('저장하지 않은 바뀐 값이 있는 설정이 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 떠날지 묻지 않고, 설정은 열려 있으며 주소는 패널을 말한다', async () => {
   unsavedSettings.dirty = true;
   const { world } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
@@ -2675,7 +2675,7 @@ it('저장하지 않은 바뀐 값이 있는 설정 대화상자가 열린 채 �
   await settle();
 
   expect(document.querySelector('[data-settings-guard]')).toBeNull();
-  expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+  expect(document.querySelector('[data-settings-screen]')).not.toBeNull();
   expect(presentation()).toBe('closed');
   await until(() => search(shell).compose === true);
   expect(search(shell)).toMatchObject({ settings: 'general', compose: true });

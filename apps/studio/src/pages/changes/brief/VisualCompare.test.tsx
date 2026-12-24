@@ -172,9 +172,7 @@ it('points to the scenario setup instead of a slider or a zero when none is conf
   );
   const note = container.querySelector('[data-testid="unavailable-visual"]');
   expect(textOf(note)).toContain('Comparison unavailable');
-  expect(textOf(note)).toContain(
-    'No visual scenario is set up for this project. Add one under Folders & tools.',
-  );
+  expect(textOf(note)).toContain('No visual scenario is set up for this project.');
   expect(note?.querySelector('a[href="/tools"]')).not.toBeNull();
   expect(container.querySelector('input[type="range"]')).toBeNull();
   expect(container.querySelector('[data-testid="pixel-share"]')).toBeNull();

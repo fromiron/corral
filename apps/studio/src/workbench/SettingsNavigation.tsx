@@ -1,9 +1,5 @@
 import type { enMessages } from '@corral/react';
 import {
-  cn,
-  DialogTitle,
-  fontWeights,
-  Select,
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -13,132 +9,132 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarProvider,
 } from '@corral/react/components';
 import {
   Activity,
-  BookOpen,
+  ArrowLeft,
   Bot,
-  Clock3,
   FolderOpen,
-  GitBranch,
-  GitPullRequest,
   Inbox,
   Info,
   Keyboard,
-  LayoutGrid,
   Settings,
-  Terminal,
-  Users,
 } from '@corral/react/icons';
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useRef } from 'react';
+import { Link } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 import { useMessages, useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
 import {
+  isLibraryView,
+  type LibraryView,
   SETTINGS_GROUPS,
-  SETTINGS_SECTIONS,
   type SettingsSection,
   useSettingsNavigation,
 } from './navigation.ts';
-
-export function settingsSection(path: string, section?: unknown): string {
-  const value = path !== '/settings' ? path.split('/')[2] : section;
-  return typeof value === 'string' && SETTINGS_SECTIONS.includes(value as SettingsSection)
-    ? value
-    : 'general';
-}
 
 const SECTION_ICONS = {
   general: Settings,
   shortcuts: Keyboard,
   about: Info,
-  workspace: FolderOpen,
-  'pull-requests': GitPullRequest,
   models: Bot,
-  harness: Terminal,
-  skills: BookOpen,
-  hooks: GitBranch,
-  mcp: LayoutGrid,
-  defaults: Settings,
-  'project-defaults': Users,
-  schedules: Clock3,
-  diagnostics: Activity,
-} satisfies Record<SettingsSection, typeof Settings>;
+  usage: Activity,
+} satisfies Record<Exclude<SettingsSection, 'project'>, typeof Settings>;
 
-export function SettingsNavigation({ inbox }: { inbox: number }) {
+const showActive = (row: HTMLElement | null) => row?.scrollIntoView?.({ block: 'nearest' });
+
+export function SettingsNavigation({
+  inbox,
+  onLeave,
+  find,
+}: {
+  inbox: number;
+  onLeave: () => void;
+  find: ReactNode;
+}) {
   const t = useTranslations('Navigation');
-  const td = useTranslations('Desktop');
+  const s = useTranslations('SettingsDialog');
   const w = useTranslations('Workbench');
+  const p = useTranslations('Projects');
   const navigation = useSettingsNavigation();
-  const location = useRouterState({ select: (state) => state.location });
-  const active = navigation.section ?? settingsSection(location.pathname, location.search.section);
   const label = useSettingsSectionLabel();
-  const nav = useRef<HTMLElement>(null);
-  // The list scrolls on its own (its edges fade); the current section is always in view.
-  useEffect(() => {
-    void active;
-    nav.current
-      ?.querySelector<HTMLElement>('[data-sidebar="menu-button"][data-active="true"]')
-      ?.scrollIntoView?.({ block: 'nearest' });
-  }, [active]);
-  // `/settings/*` replaces into the dialog (#88), so the header holds only the title.
-  const sidebar = (
-    <nav
-      ref={nav}
-      data-testid="settings-sidebar"
-      aria-label={td('settings')}
-      className="h-full min-h-0"
-    >
-      <Sidebar
-        collapsible="none"
-        rail={false}
-        bordered={false}
-        className="h-full bg-[rgb(var(--overlay)/0.03)]"
+  const row = (
+    key: string,
+    icon: typeof Settings,
+    text: string,
+    active: boolean,
+    link: ReturnType<typeof navigation.link>,
+  ) => (
+    <SidebarMenuItem key={key} ref={active ? showActive : undefined}>
+      <SidebarMenuButton
+        icon={icon}
+        isActive={active}
+        render={
+          <Link
+            {...link}
+            activeOptions={{ exact: true, includeSearch: true, includeHash: true }}
+            activeProps={{ 'aria-current': active ? 'page' : undefined }}
+            inactiveProps={{ 'aria-current': active ? 'page' : undefined }}
+          />
+        }
       >
-        <SidebarHeader className="gap-3 px-4 pt-5 pb-2">
-          {navigation.overlay ? (
-            // Normal weight, as the kit's, so the title does not out-shout the sections.
-            <DialogTitle
-              className="text-title"
-              style={{ fontVariationSettings: fontWeights.normal }}
-            >
-              {td('settings')}
-            </DialogTitle>
-          ) : (
-            <h2 className="text-title" style={{ fontVariationSettings: fontWeights.normal }}>
-              {td('settings')}
-            </h2>
-          )}
+        {text}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+  const projects = navigation.projects.filter(
+    (project) => !project.archivedAt || project.projectId === navigation.projectId,
+  );
+  return (
+    <nav
+      data-testid="settings-sidebar"
+      data-focus-region="sidebar"
+      aria-label={s('title')}
+      className="flex h-full min-h-0 shrink-0"
+    >
+      <Sidebar variant="inset" collapsible="none" rail={false} className="h-full min-h-0">
+        <SidebarHeader>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton icon={ArrowLeft} aria-label={s('close')} onClick={onLeave}>
+                {s('title')}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+          {find}
         </SidebarHeader>
         <SidebarContent>
           {SETTINGS_GROUPS.map((group) => (
             <SidebarGroup key={group.id} aria-label={t(group.id)}>
               <SidebarGroupLabel>{t(group.id)}</SidebarGroupLabel>
-              {/* The one place the settings target project is chosen (#80). */}
-              {group.id === 'project' ? <SettingsProjectPicker className="px-2 pb-2" /> : null}
               <SidebarMenu focusRing={false}>
-                {group.items.map((key) => (
-                  <SidebarMenuItem key={key}>
-                    <SidebarMenuButton
-                      icon={SECTION_ICONS[key]}
-                      isActive={active === key}
-                      render={
-                        <Link
-                          {...navigation.link(key)}
-                          activeOptions={{ exact: true, includeSearch: true, includeHash: true }}
-                          activeProps={{ 'aria-current': active === key ? 'page' : undefined }}
-                          inactiveProps={{ 'aria-current': active === key ? 'page' : undefined }}
-                        />
-                      }
-                    >
-                      {label(key)}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
+                {group.items.map((key) =>
+                  row(
+                    key,
+                    SECTION_ICONS[key],
+                    label(key),
+                    navigation.section === key,
+                    navigation.link(key),
+                  ),
+                )}
               </SidebarMenu>
             </SidebarGroup>
           ))}
+          {projects.length ? (
+            <SidebarGroup aria-label={t('project')}>
+              <SidebarGroupLabel>{t('project')}</SidebarGroupLabel>
+              <SidebarMenu focusRing={false}>
+                {projects.map((project) =>
+                  row(
+                    project.projectId,
+                    FolderOpen,
+                    projectName(project, p('defaultName')),
+                    navigation.section === 'project' && navigation.projectId === project.projectId,
+                    navigation.link('project', project.projectId),
+                  ),
+                )}
+              </SidebarMenu>
+            </SidebarGroup>
+          ) : null}
         </SidebarContent>
         {inbox > 0 ? (
           <SidebarFooter>
@@ -158,81 +154,20 @@ export function SettingsNavigation({ inbox }: { inbox: number }) {
       </Sidebar>
     </nav>
   );
-  return navigation.overlay ? (
-    sidebar
-  ) : (
-    <SidebarProvider persist={false} shortcut={null} width="100%" className="h-full min-h-0">
-      {sidebar}
-    </SidebarProvider>
-  );
 }
 
-/** A settings section's name, the same in the sidebar, the narrow menu and the page. */
+/** A section's name, the same in the navigation, the narrow menu, search and the page. */
 export function useSettingsSectionLabel() {
   const messages = useMessages() as typeof enMessages;
-  return (key: SettingsSection) => settingsSectionTitle(messages, key);
+  return (key: SettingsSection | LibraryView) => settingsSectionTitle(messages, key);
 }
 
-export function settingsSectionTitle(m: typeof enMessages, key: SettingsSection): string {
-  switch (key) {
-    case 'project-defaults':
-      return m.Navigation.projectDefaults;
-    case 'defaults':
-      return m.Navigation.personalDefaults;
-    case 'harness':
-      return m.Harness.heading;
-    case 'schedules':
-      return m.Schedules.section;
-    case 'workspace':
-      return m.Navigation.projectFolder;
-    case 'pull-requests':
-      return m.Navigation.pullRequests;
-    case 'skills':
-    case 'hooks':
-    case 'mcp':
-      return m.Resources[key];
-    default:
-      return m.Desktop[key];
-  }
-}
-
-/**
- * The settings target ("Settings for", its accessible name; the Project group above names it on
- * screen). This changes the settings target, not the current work location, and it is the only
- * project choice in settings.
- */
-export function SettingsProjectPicker({ className }: { className?: string }) {
-  const t = useTranslations('Navigation');
-  const p = useTranslations('Projects');
-  const navigation = useSettingsNavigation();
-  const navigate = useNavigate();
-  return (
-    <div className={cn('flex min-w-0 flex-col', className)}>
-      <Select
-        label={t('settingsFor')}
-        value={navigation.projectId ?? ''}
-        placeholder={t('chooseProject')}
-        className="w-full"
-        options={[
-          ...(navigation.projectId ? [] : [{ value: '', label: t('chooseProject') }]),
-          ...navigation.projects.map((project) => ({
-            value: project.projectId,
-            label: projectName(project, p('defaultName')),
-          })),
-        ]}
-        onValueChange={(projectId) =>
-          navigation.selectProject
-            ? navigation.selectProject(projectId)
-            : void navigate({
-                to: '.',
-                search: (previous) => ({
-                  ...previous,
-                  ...navigation.search,
-                  projectId: projectId || undefined,
-                }),
-              })
-        }
-      />
-    </div>
-  );
+export function settingsSectionTitle(
+  m: typeof enMessages,
+  key: SettingsSection | LibraryView,
+): string {
+  if (isLibraryView(key)) return m.Library.view[key];
+  if (key === 'project') return m.Navigation.project;
+  if (key === 'usage') return m.Usage.heading;
+  return m.Desktop[key];
 }

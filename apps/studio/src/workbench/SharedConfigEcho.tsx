@@ -27,7 +27,7 @@ export function SharedConfigEcho({ projectId }: { projectId: string }) {
           variant="tertiary"
           size="compact"
           className="ms-auto"
-          render={<Link {...navigation.link('workspace', projectId)} />}
+          render={<Link {...navigation.link('project', projectId)} />}
         >
           {t(action)}
         </Button>

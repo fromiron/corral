@@ -111,6 +111,7 @@ export interface ConnectionsProps extends Omit<HTMLAttributes<HTMLDivElement>, '
   actions?: ReactNode;
   /** Keeps the heading for assistive tech only, where the page already names the list. */
   titleHidden?: boolean;
+  titleOutside?: boolean;
   labels: ConnectionsLabels;
   /** Density step for the panel and everything inside it. */
   size?: SizeVariant;
@@ -368,6 +369,7 @@ const ConnectionsBody = forwardRef<HTMLDivElement, Omit<ConnectionsProps, 'size'
       addOpen = false,
       actions,
       titleHidden = false,
+      titleOutside = false,
       labels,
       className,
       ...props
@@ -452,50 +454,55 @@ const ConnectionsBody = forwardRef<HTMLDivElement, Omit<ConnectionsProps, 'size'
 
     const gutter = size.variant === 'compact' ? 'px-4' : 'px-5';
 
-    return (
-      <AgentCard
-        ref={ref}
-        role="region"
-        aria-labelledby={titleId}
-        className={cn('@container', className)}
-        {...props}
+    const header = (
+      <header
+        className={cn(
+          'flex items-center justify-between gap-3 pt-3.5 @max-[480px]:px-4',
+          gutter,
+          titleHidden && 'pt-3',
+          titleOutside && 'min-h-8 px-0 pt-0 @max-[480px]:px-0',
+        )}
       >
-        <header
+        <h2
+          id={titleId}
           className={cn(
-            'flex items-center justify-between gap-3 pt-3.5 @max-[480px]:px-4',
-            gutter,
-            titleHidden && 'pt-3',
+            titleOutside ? size.type.body : size.type.subtitle,
+            'm-0 flex min-w-0 items-center gap-2 text-foreground',
+            titleHidden && 'sr-only',
           )}
+          style={{ fontVariationSettings: fontWeights.semibold }}
         >
-          <h2
-            id={titleId}
-            className={cn(
-              size.type.subtitle,
-              'm-0 flex min-w-0 items-center gap-2 text-foreground',
-              titleHidden && 'sr-only',
-            )}
-            style={{ fontVariationSettings: fontWeights.semibold }}
-          >
-            <span className="truncate">{labels.title}</span>
-          </h2>
-          <div className={cn('flex shrink-0 items-center gap-1', titleHidden && 'ml-auto')}>
-            {actions}
-            {onAdd && (
-              <Button
-                ref={addRef}
-                variant="tertiary"
-                leadingIcon={icons.plus}
-                aria-haspopup="dialog"
-                aria-expanded={addOpen}
-                onClick={onAdd}
-                className="shrink-0"
-              >
-                {labels.add}
-              </Button>
-            )}
-          </div>
-        </header>
-
+          <span className="truncate">{labels.title}</span>
+          {titleOutside && connections.length ? (
+            <span
+              className={cn(size.type.caption, 'text-muted-foreground tabular-nums')}
+              style={{ fontVariationSettings: fontWeights.normal }}
+            >
+              {connections.length}
+            </span>
+          ) : null}
+        </h2>
+        <div className={cn('flex shrink-0 items-center gap-1', titleHidden && 'ml-auto')}>
+          {actions}
+          {onAdd && (
+            <Button
+              ref={addRef}
+              variant="tertiary"
+              {...(titleOutside ? { size: 'compact' as const } : {})}
+              leadingIcon={icons.plus}
+              aria-haspopup="dialog"
+              aria-expanded={addOpen}
+              onClick={onAdd}
+              className="shrink-0"
+            >
+              {labels.add}
+            </Button>
+          )}
+        </div>
+      </header>
+    );
+    const list = (
+      <>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: Arrow keys move between the row toggles; each row keeps its own button. */}
         <div
           ref={listRef}
@@ -561,6 +568,30 @@ const ConnectionsBody = forwardRef<HTMLDivElement, Omit<ConnectionsProps, 'size'
           {said.text}
           {said.n % 2 ? ' ' : ''}
         </p>
+      </>
+    );
+    if (titleOutside)
+      return (
+        <section
+          ref={ref}
+          aria-labelledby={titleId}
+          className={cn('@container flex min-w-0 flex-col gap-2', className)}
+          {...props}
+        >
+          {header}
+          <AgentCard className="shadow-none">{list}</AgentCard>
+        </section>
+      );
+    return (
+      <AgentCard
+        ref={ref}
+        role="region"
+        aria-labelledby={titleId}
+        className={cn('@container', className)}
+        {...props}
+      >
+        {header}
+        {list}
       </AgentCard>
     );
   },

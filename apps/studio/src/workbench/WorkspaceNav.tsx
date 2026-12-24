@@ -195,7 +195,7 @@ export function SidebarFoot() {
           variant="ghost"
           size="icon-compact"
           aria-label={usage('heading')}
-          onClick={settings.showUsage}
+          onClick={() => void navigate(settings.link('usage'))}
         >
           <Activity />
         </Button>
@@ -359,7 +359,11 @@ export function SidebarStrip({
         ) : null}
       </StripItem>
       <div className="min-h-2 flex-1" />
-      <StripItem title={usage('heading')} icon={Activity} onClick={settings.showUsage} />
+      <StripItem
+        title={usage('heading')}
+        icon={Activity}
+        onClick={() => void navigate(settings.link('usage'))}
+      />
       <StripItem
         title={t('settings')}
         icon={Settings}

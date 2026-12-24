@@ -269,7 +269,7 @@ export function useProofBrief({
         <Button
           variant="ghost"
           size="compact"
-          render={<Link {...navigation.link('workspace', session.projectId)} />}
+          render={<Link {...navigation.link('project', session.projectId)} />}
         >
           {tk('openProjectTools')}
         </Button>

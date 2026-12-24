@@ -10,6 +10,7 @@ import {
 import { useEffect, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { formatDownload } from './download-size.ts';
 
 const MB = 1_000_000;
@@ -129,106 +130,110 @@ export function LocalAiPanel({ pollMs = 1000 }: { pollMs?: number }) {
     view.state !== 'installing';
 
   return (
-    <section className="settings-row" aria-labelledby="local-ai-heading">
-      <div>
-        <h3 id="local-ai-heading">{t('heading')}</h3>
-        {view ? (
-          <>
-            <ul>
-              <li>{t('model.meeting', { name: view.models.meeting })}</li>
-            </ul>
-            <p role="status">{t(`state.${view.state}`)}</p>
-            {view.state !== 'unsupported' ? (
-              <>
-                <Select<'cpu' | 'gpu' | 'auto'>
-                  label={t('device')}
-                  value={view.device.requested}
-                  onValueChange={(device) => void setDevice(device)}
-                  options={[
-                    { value: 'cpu', label: t('devices.cpu') },
-                    { value: 'gpu', label: t('devices.gpu'), hint: t('notVerified') },
-                    { value: 'auto', label: t('devices.auto'), hint: t('notVerified') },
-                  ]}
-                  className="w-fit min-w-32"
-                />
-                <p>
-                  {view.device.actual
+    <SettingsGroup title={t('heading')}>
+      <div className="settings-row">
+        <div>
+          <h3>{view ? view.models.meeting : t('meeting')}</h3>
+          {view ? (
+            <>
+              <p role="status">
+                {[
+                  t('meeting'),
+                  t(`state.${view.state}`),
+                  view.device.actual
                     ? t('running', { device: t(`devices.${view.device.actual}`) })
-                    : t('notRunning')}
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              {canInstall && download ? <p id={downloadHint}>{t('download', download)}</p> : null}
+              {installing && view.progress ? (
+                <p>
+                  {t('progress', {
+                    percent: Math.floor((view.progress.received / view.progress.total) * 100),
+                    received: mb(view.progress.received),
+                    total: mb(view.progress.total),
+                  })}
                 </p>
-              </>
+              ) : null}
+              {view.error && view.state !== 'unsupported' ? (
+                <p role="alert" className="text-danger">
+                  {view.error}
+                </p>
+              ) : view.error ? (
+                <p>{view.error}</p>
+              ) : null}
+            </>
+          ) : null}
+          {loadFailed ? (
+            <p role="alert" className="text-danger">
+              {t('loadFailed')}
+            </p>
+          ) : null}
+          {actionFailed ? (
+            <p role="alert" className="text-danger">
+              {t('actionFailed')}
+            </p>
+          ) : null}
+          {refusal ? (
+            <p role="alert" className="text-danger">
+              {t(refusal)}
+            </p>
+          ) : null}
+        </div>
+        {models && (canInstall || installing || canRemove) ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {canInstall ? (
+              <Button
+                variant="secondary"
+                size="compact"
+                type="button"
+                disabled={busy}
+                aria-describedby={download ? downloadHint : undefined}
+                onClick={() => void run(() => models.installLocalAi())}
+              >
+                {view.state === 'stale' ? t('update') : t('install')}
+              </Button>
             ) : null}
-            {canInstall && download ? <p id={downloadHint}>{t('download', download)}</p> : null}
-            {installing && view.progress ? (
-              <p>
-                {t('progress', {
-                  percent: Math.floor((view.progress.received / view.progress.total) * 100),
-                  received: mb(view.progress.received),
-                  total: mb(view.progress.total),
-                })}
-              </p>
+            {installing ? (
+              <Button
+                variant="tertiary"
+                size="compact"
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => models.cancelLocalAiInstall())}
+              >
+                {t('cancel')}
+              </Button>
             ) : null}
-            {view.error && view.state !== 'unsupported' ? (
-              <p role="alert" className="text-danger">
-                {view.error}
-              </p>
-            ) : view.error ? (
-              <p>{view.error}</p>
+            {canRemove ? (
+              <Button
+                variant="tertiary"
+                size="compact"
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirming(true)}
+              >
+                {t('remove')}
+              </Button>
             ) : null}
-          </>
-        ) : null}
-        {loadFailed ? (
-          <p role="alert" className="text-danger">
-            {t('loadFailed')}
-          </p>
-        ) : null}
-        {actionFailed ? (
-          <p role="alert" className="text-danger">
-            {t('actionFailed')}
-          </p>
-        ) : null}
-        {refusal ? (
-          <p role="alert" className="text-danger">
-            {t(refusal)}
-          </p>
+          </div>
         ) : null}
       </div>
-      {models && (canInstall || installing || canRemove) ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {canInstall ? (
-            <Button
-              variant="secondary"
-              size="compact"
-              type="button"
-              disabled={busy}
-              aria-describedby={download ? downloadHint : undefined}
-              onClick={() => void run(() => models.installLocalAi())}
-            >
-              {view.state === 'stale' ? t('update') : t('install')}
-            </Button>
-          ) : null}
-          {installing ? (
-            <Button
-              variant="tertiary"
-              size="compact"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => models.cancelLocalAiInstall())}
-            >
-              {t('cancel')}
-            </Button>
-          ) : null}
-          {canRemove ? (
-            <Button
-              variant="tertiary"
-              size="compact"
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirming(true)}
-            >
-              {t('remove')}
-            </Button>
-          ) : null}
+      {view && view.state !== 'unsupported' ? (
+        <div className="settings-row">
+          <h3>{t('device')}</h3>
+          <Select<'cpu' | 'gpu' | 'auto'>
+            label={t('device')}
+            value={view.device.requested}
+            onValueChange={(device) => void setDevice(device)}
+            options={[
+              { value: 'cpu', label: t('devices.cpu') },
+              { value: 'gpu', label: t('devices.gpu'), hint: t('notVerified') },
+              { value: 'auto', label: t('devices.auto'), hint: t('notVerified') },
+            ]}
+          />
         </div>
       ) : null}
       <Dialog open={confirming} onOpenChange={setConfirming}>
@@ -256,6 +261,6 @@ export function LocalAiPanel({ pollMs = 1000 }: { pollMs?: number }) {
           </div>
         </DialogContent>
       </Dialog>
-    </section>
+    </SettingsGroup>
   );
 }

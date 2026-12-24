@@ -42,6 +42,7 @@ import { useFirstExternalChoice } from './meetingModels.tsx';
 import {
   modelChoiceFor,
   modelNotReady,
+  newConversationModel,
   reasoningUnsupported,
   sessionRunMode,
 } from './modelChoice.ts';
@@ -83,7 +84,7 @@ export function FirstRequest({
   const tc = useTranslations('Composer');
   const ts = useTranslations('Sessions');
   const policy = useTranslations('Composer.permissionMode');
-  const { sendKey } = usePreferences();
+  const { sendKey, newModel, newAdvisor } = usePreferences();
   const { repository, mode, live } = services;
   const [raw, remember] = useRemembered<string | null>(firstDraftKey(services, projectId), null);
   const draft = useMemo(() => parseComposerDraft(typeof raw === 'string' ? raw : null), [raw]);
@@ -114,7 +115,14 @@ export function FirstRequest({
   const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
   const managed = !profiles || profiles.some((entry) => entry.available);
   const spare = useFirstExternalChoice(assistant && !managed ? agents : []);
-  const chosen = selected ?? assistant?.model ?? spare;
+  const chosen =
+    selected ??
+    (assistant ? assistant.model : newConversationModel(newModel, profiles, agents)) ??
+    spare;
+  const advisor =
+    !assistant && profiles?.some((p) => p.profileId === newAdvisor && p.available)
+      ? newAdvisor
+      : null;
   const choice = modelChoiceFor(chosen, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const blocked =
@@ -185,10 +193,11 @@ export function FirstRequest({
         if (current()) fail(t('hold'));
         return;
       }
-      if (chosen && current()) {
+      if ((chosen || advisor) && current()) {
         working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
-          choice: chosen,
+          ...(chosen ? { choice: chosen } : {}),
+          ...(advisor ? { advisor: { modelProfile: advisor } } : {}),
           expectedRevision: session.revision,
         });
         if (!saved.ok) throw new Error();

@@ -12,7 +12,7 @@ const fixture = vi.hoisted(() => ({
   models: {} as ModelsApi,
   live: true,
   applied: [] as number[],
-  // The providers the Connections tab was first drawn with.
+  // The providers the connections were first drawn with.
   firstProviders: null as number | null,
 }));
 vi.mock('../../services.tsx', () => ({
@@ -23,27 +23,9 @@ vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
   useSettingsTask: () => async (task: () => Promise<unknown>) => task(),
 }));
 vi.mock('../settings/SettingsPage.tsx', () => ({
-  // The frame's description line, as SettingsLayout draws it under the section title.
-  SettingsLayout: ({
-    children,
-    description,
-    descriptionId,
-  }: {
-    children: ReactNode;
-    description?: ReactNode;
-    descriptionId?: string;
-  }) => (
-    <>
-      {description ? (
-        <p data-description="" data-testid={descriptionId}>
-          {description}
-        </p>
-      ) : null}
-      {children}
-    </>
-  ),
+  SettingsLayout: ({ children }: { children: ReactNode }) => children,
 }));
-// The tabs' own screens have their own tests; here they only show what the page hands them.
+// Each part has its own test; here they only show what the page hands them.
 vi.mock('./ModelConnections.tsx', async () => {
   const { useModelSettingsRefresh } = await import('../../workbench/modelSettings.tsx');
   return {
@@ -106,7 +88,7 @@ vi.mock('./ModelProfilesEditor.tsx', () => ({
 }));
 vi.mock('./ImageProfileSettings.tsx', () => ({ ImageProfileSettings: () => <p>image panel</p> }));
 vi.mock('./LocalAiPanel.tsx', () => ({ LocalAiPanel: () => <p>local ai panel</p> }));
-vi.mock('./ModelUsagePanel.tsx', () => ({ ModelUsagePanel: () => <p>usage panel</p> }));
+vi.mock('./ModelRoles.tsx', () => ({ ModelRoles: () => <p>roles</p> }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -154,9 +136,6 @@ async function render() {
   );
   return {
     container,
-    tabs: () => [...container.querySelectorAll<HTMLElement>('[role="tab"]')],
-    panelOf: (selector: string) =>
-      container.querySelector(selector)?.closest<HTMLElement>('[role="tabpanel"]'),
     button: (text: string) =>
       [...container.querySelectorAll<HTMLButtonElement>('button')].find(
         (item) => item.textContent === text,
@@ -168,69 +147,38 @@ async function render() {
   };
 }
 
-// The kit keeps an invisible bold copy of each label for its width; read the visible one.
-const visible = (node: HTMLElement) => {
-  const copy = node.cloneNode(true) as HTMLElement;
-  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
-  return copy.textContent;
-};
-
-it('splits Models into tabs, Connections first, that keep every section and its unsaved input', async () => {
+it('shows what is used where, then every part of the models, on one page', async () => {
   const page = await render();
   try {
-    const { container, tabs, panelOf } = page;
-    // The heading names the section alone: no intro line under it.
-    expect(container.querySelector('[data-description]')).toBeNull();
-    expect(tabs().map(visible)).toEqual(['Connections', 'Profiles', 'Local AI', 'Images', 'Usage']);
-    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(5);
-    expect(panelOf('[data-testid="connections"]')?.hidden).toBe(false);
-    expect(panelOf('[data-testid="profiles"]')?.hidden).toBe(true);
-    for (const text of ['image panel', 'local ai panel', 'usage panel'])
-      expect(container.textContent).toContain(text);
-
-    // An unsaved profile edit survives a tab change.
-    await act(async () => tabs()[1]?.click());
-    const draft = container.querySelector<HTMLInputElement>('input[aria-label="draft"]');
-    await act(async () => {
-      if (!draft) return;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
-        draft,
-        'typed-but-unsaved',
-      );
-      draft.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await act(async () => tabs()[3]?.click());
-    expect(panelOf('#models-images')?.hidden).toBe(false);
-    await act(async () => tabs()[1]?.click());
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="draft"]')?.value).toBe(
-      'typed-but-unsaved',
+    const { container } = page;
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+    const parts = ['roles', 'make o9', 'image panel', 'local ai panel'].map((text) =>
+      container.textContent?.indexOf(text),
     );
+    expect(parts).not.toContain(-1);
+    expect(parts).toEqual([...parts].sort((a, b) => Number(a) - Number(b)));
   } finally {
     await page.unmount();
   }
 });
 
-it('a model made into a profile, or a profile opened, takes the person to the Profiles tab', async () => {
+it('hands the profiles a model to make into one, or a profile to open', async () => {
   const page = await render();
   try {
-    const { container, tabs, panelOf, button } = page;
+    const { container, button } = page;
     await act(async () => button('make o9')?.click());
-    expect(tabs()[1]?.getAttribute('aria-selected')).toBe('true');
-    expect(panelOf('[data-testid="profiles"]')?.hidden).toBe(false);
     expect(container.querySelector('[data-testid="request"]')?.textContent).toBe('openai/o9');
-    await act(async () => tabs()[0]?.click());
     await act(async () => button('open model-a')?.click());
-    expect(tabs()[1]?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('[data-testid="focus"]')?.textContent).toBe('model-a');
   } finally {
     await page.unmount();
   }
 });
 
-it('keeps the Profiles tab and its draft when one read of the config fails, and makes a request once', async () => {
+it('keeps an unsaved profile when one read of the config fails, and makes a request once', async () => {
   const page = await render();
   try {
-    const { container, tabs, button } = page;
+    const { container, button } = page;
     await act(async () => button('make o9')?.click());
     expect(fixture.applied).toHaveLength(1);
     const draft = () => container.querySelector<HTMLInputElement>('input[aria-label="draft"]');
@@ -247,7 +195,6 @@ it('keeps the Profiles tab and its draft when one read of the config fails, and 
     fixture.models.config = async () => {
       throw new Error('offline');
     };
-    await act(async () => tabs()[0]?.click());
     await act(async () => button('read the lists again')?.click());
     expect(draft()?.value).toBe('typed-but-unsaved');
     fixture.models.config = config;
@@ -260,7 +207,7 @@ it('keeps the Profiles tab and its draft when one read of the config fails, and 
   }
 });
 
-it('draws the Connections tab once the lists are read, so its first rows are not news', async () => {
+it('draws the connections once the lists are read, so its first rows are not news', async () => {
   const page = await render();
   try {
     expect(fixture.firstProviders).toBe(1);
@@ -272,7 +219,6 @@ it('draws the Connections tab once the lists are read, so its first rows are not
 it('on a server started with models off, says so in one line and how to connect one, naming no option', async () => {
   fixture.live = false;
   const page = await render();
-  expect(page.tabs()).toHaveLength(0);
   const state = page.container.querySelector('[data-slot="empty-state"]') as HTMLElement;
   expect(state.textContent).toBe(messages.Models.noLive);
   expect(state.querySelectorAll('p')).toHaveLength(0);

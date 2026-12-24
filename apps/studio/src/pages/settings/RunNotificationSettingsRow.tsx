@@ -66,7 +66,6 @@ export function RunNotificationSettingsRow({
       </div>
       <Select
         label={t('title')}
-        size="compact"
         align="end"
         describedBy={message ? errorId : undefined}
         value={settings?.mode ?? 'off'}

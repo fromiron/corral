@@ -8,7 +8,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import koMessages from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import type { WorkspacesClient } from '../../demo/workspaces-client.ts';
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { DiagnosticsSettingsPage } from './DiagnosticsSettingsPage.tsx';
+import { DiagnosticsSettings } from './DiagnosticsSettings.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -58,7 +58,7 @@ async function mount(projectId?: string, locale: 'en' | 'ko' = 'en') {
               link: (section) => ({ to: `/settings/${section}`, search: {}, resetScroll: false }),
             }}
           >
-            <DiagnosticsSettingsPage />
+            <DiagnosticsSettings />
           </SettingsNavigationContext.Provider>
         </IntlProvider>,
       ),

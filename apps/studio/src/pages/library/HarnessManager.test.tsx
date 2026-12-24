@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import type { HarnessApi } from '@corral/client';
 import type { HarnessProfileRevision, HarnessResourceView } from '@corral/contracts';
-import { BUILTIN_SKILLS } from '@corral/core';
+import { BUILTIN_SKILLS, type ProjectSummary } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { HarnessSettingsPage } from './HarnessSettingsPage.tsx';
+import { HarnessManager } from './HarnessManager.tsx';
 
 const fixture = vi.hoisted(() => ({ api: {} as HarnessApi }));
 const lifecycle = vi.hoisted(() => ({ leave: true, asked: 0 }));
@@ -23,9 +23,6 @@ vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
       return lifecycle.leave;
     },
   useSettingsTask: () => async (task: () => Promise<unknown>) => task(),
-}));
-vi.mock('../settings/SettingsPage.tsx', () => ({
-  SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 const mcpTools = vi.hoisted(() => ({ mounts: 0 }));
 vi.mock('./HarnessMcpTools.tsx', async () => {
@@ -138,10 +135,13 @@ function api(
   return { publish };
 }
 
-async function show() {
+async function show(projects: { projectId: string; name: string }[] = []) {
   const container = document.createElement('div');
+  const toolbar = document.createElement('div');
+  const host = document.createElement('div');
+  container.append(toolbar, host);
   document.body.append(container);
-  const root = createRoot(container);
+  const root = createRoot(host);
   cleanup.push(async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -151,7 +151,7 @@ async function show() {
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <SettingsNavigationContext.Provider
           value={{
-            projects: [],
+            projects: projects as ProjectSummary[],
             projectId: 'a',
             returnTo: '/projects',
             search: {},
@@ -160,7 +160,7 @@ async function show() {
             selectProject: vi.fn(),
           }}
         >
-          <HarnessSettingsPage />
+          <HarnessManager api={fixture.api} projectId="a" toolbar={toolbar} />
         </SettingsNavigationContext.Provider>
       </IntlProvider>,
     ),
@@ -197,17 +197,39 @@ async function type(input: HTMLInputElement | null, value: string) {
     input?.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
-async function openHarness(container: HTMLElement, name: string) {
-  await click(button(container, `${name} · r1`));
-}
+const row = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[data-library-item]')].find((item) =>
+    item.textContent?.includes(name),
+  );
+const openHarness = (container: HTMLElement, name: string) => click(row(container, name));
+const part = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>('aside button[aria-controls]')].find(
+    (item) => item.querySelector('span')?.textContent === name,
+  );
+const inside = (container: HTMLElement, name: string) =>
+  document.getElementById(part(container, name)?.getAttribute('aria-controls') ?? '');
+const menuItem = async (container: HTMLElement, name: string) => {
+  const more = container.querySelector<HTMLElement>(
+    `[aria-label="${messages.Library.skills.more}"]`,
+  );
+  await act(async () => {
+    more?.click();
+    await new Promise((done) => setTimeout(done, 10));
+  });
+  await click(
+    [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent?.includes(name),
+    ),
+  );
+};
 
 it('arrives on the list alone', async () => {
   api({ profiles: [revision('Existing')] });
   const container = await show();
   expect(field(container, H.name)).toBeNull();
   expect(button(container, H.save)).toBeUndefined();
-  expect(field(container, R.profileSearch)).toBeTruthy();
-  expect(button(container, 'Existing · r1')).toBeTruthy();
+  expect(field(container, R.profileSearch)).toBeNull();
+  expect(row(container, 'Existing')).toBeTruthy();
   expect(button(container, H.newProfile)).toBeTruthy();
   expect(dialog()).toBeNull();
 });
@@ -238,7 +260,7 @@ it('New Harness opens the editor on an empty draft with its name in focus, and o
   expect(container.querySelector('[data-testid="harness-status"]')?.textContent).toBe(
     'Saved revision 1',
   );
-  expect(button(container, 'Fresh writer · r1')?.getAttribute('aria-pressed')).toBe('true');
+  expect(row(container, 'Fresh writer')?.getAttribute('aria-pressed')).toBe('true');
 });
 
 it('asks before leaving a new draft whose name was typed', async () => {
@@ -247,11 +269,11 @@ it('asks before leaving a new draft whose name was typed', async () => {
   await click(button(container, H.newProfile));
   await type(field(container, H.name), 'Half typed');
   lifecycle.leave = false;
-  await click(button(container, 'Existing · r1'));
+  await click(row(container, 'Existing'));
   expect(lifecycle.asked).toBe(1);
   expect(field(container, H.name)?.value).toBe('Half typed');
   lifecycle.leave = true;
-  await click(button(container, 'Existing · r1'));
+  await click(row(container, 'Existing'));
   expect(lifecycle.asked).toBe(2);
   expect(field(container, H.name)?.value).toBe('Existing');
 });
@@ -261,104 +283,117 @@ it('opens a chosen Harness in the editor, and Duplicate keeps its unsaved copy t
   const container = await show();
   await openHarness(container, 'Existing');
   expect(field(container, H.name)?.value).toBe('Existing');
-  await click(button(container, R.copy));
+  await menuItem(container, R.copy);
   expect(field(container, H.name)?.value).toBe('Copy of Existing');
   expect(button(container, H.save)?.disabled).toBe(false);
 });
 
-it('switches between Skills, Hooks & extensions and MCP servers with tabs', async () => {
-  api({ profiles: [revision('Existing')], resources: [writingPack] });
+it('says how much of each part a Harness holds, and opens one part at a time in place', async () => {
+  api({
+    profiles: [
+      revision('Existing', {
+        resources: [
+          { resourceHash: 'hash_w', entry: 'skills/writing/SKILL.md', kind: 'skill' },
+        ] as HarnessProfileRevision['resources'],
+      }),
+    ],
+    resources: [writingPack],
+  });
   const container = await show();
+  expect(row(container, 'Existing')?.textContent).toContain('1 skill');
   await openHarness(container, 'Existing');
-  const tablist = container.querySelector('[role="tablist"]');
-  expect(tablist).toBeTruthy();
-  const tabs = [...(tablist?.querySelectorAll('[role="tab"]') ?? [])];
+  expect(part(container, R.skills)?.textContent).toContain('1');
+  expect(part(container, R.hooks)?.textContent).toContain(H.none);
+  expect(part(container, R.skills)?.getAttribute('aria-expanded')).toBe('false');
+  await click(part(container, R.skills));
+  expect(part(container, R.skills)?.getAttribute('aria-expanded')).toBe('true');
+  const writing = inside(container, R.skills)?.querySelector('[aria-label="writing"]');
+  expect(writing?.getAttribute('aria-checked')).toBe('true');
   expect(
-    tabs.map((tab) => tab.querySelector(':scope > span > span:last-child')?.textContent),
-  ).toEqual([R.skills, R.hooks, R.mcp]);
-  expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
-  expect(container.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
-  for (const name of [R.skills, R.hooks, R.mcp])
-    expect([...container.querySelectorAll('a')].some((link) => link.textContent === name)).toBe(
-      false,
-    );
-  const panel = () => container.querySelector('[role="tabpanel"]:not([hidden])');
-  expect(panel()?.querySelector('[role="checkbox"][aria-label="writing"]')).toBeTruthy();
-
-  await click(tabs[1]);
-  expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
-  expect(panel()?.querySelector('[role="checkbox"][aria-label="writing"]')).toBeNull();
-  expect(
-    panel()?.querySelector(
-      `[role="checkbox"][aria-label="${H.useExtension.replace('{name}', 'extensions/lint.ts')}"]`,
-    ),
-  ).toBeTruthy();
-
-  await click(tabs[2]);
-  expect(panel()?.textContent).toContain(H.selectMcp);
-  expect(panel()?.textContent).not.toContain(H.selectChecks);
-  expect(container.textContent).toContain(H.selectChecks);
+    document.getElementById(writing?.getAttribute('aria-describedby') ?? '')?.textContent,
+  ).toBe(writingPack.skills[0]?.description);
+  expect(inside(container, R.hooks)?.querySelector('[role="checkbox"]')).toBeTruthy();
+  expect(inside(container, R.mcp)?.textContent).toContain(H.selectMcp);
 });
 
-it('keeps the chosen tab through a save, and opens the next Harness on Skills', async () => {
-  const { publish } = api({ profiles: [revision('Existing'), revision('Other')] });
-  const container = await show();
-  await openHarness(container, 'Existing');
-  const selectedTab = () =>
-    container.querySelector('[role="tab"][aria-selected="true"] > span > span:last-child')
-      ?.textContent;
-  await click(
-    [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent?.includes(R.mcp)),
-  );
-  await type(field(container, H.name), 'Existing, renamed');
-  await click(button(container, H.save));
-  expect(publish).toHaveBeenCalledTimes(1);
-  for (const hostTool of ['write_artifact', 'submit_result']) {
-    expect(publish.mock.calls[0]?.[0]).not.toMatchObject({
-      profile: { allowedTools: expect.arrayContaining([hostTool]) },
-    });
-  }
-  expect(container.querySelector('[data-testid="harness-status"]')?.textContent).toBe(
-    'Saved revision 2',
-  );
-  expect(selectedTab()).toBe(R.mcp);
-
-  await openHarness(container, 'Other');
-  expect(selectedTab()).toBe(R.skills);
-});
-
-it('keeps the MCP tools part mounted while another tab is shown', async () => {
+it('keeps the MCP tools mounted while their part is folded', async () => {
   api({
     profiles: [revision('Native', { policy: 'trusted-native' })],
     projectTools: { revision: 1, checks: [], lspServers: [], mcpServers: [] },
   });
   const container = await show();
   await openHarness(container, 'Native');
-  const tabs = [...container.querySelectorAll('[role="tab"]')];
-  await click(tabs[2]);
-  expect(container.querySelector('[data-testid="mcp-tools"]')).toBeTruthy();
-  expect(mcpTools.mounts).toBe(1);
-  await click(tabs[0]);
-  await click(tabs[2]);
+  await click(part(container, R.mcp));
+  await click(part(container, R.mcp));
+  await click(part(container, R.mcp));
   expect(container.querySelector('[data-testid="mcp-tools"]')).toBeTruthy();
   expect(mcpTools.mounts).toBe(1);
 });
 
-it('names each skill once, under one legend, with its description as the checkbox description', async () => {
-  api({ profiles: [revision('Existing')], resources: [writingPack] });
+it('is used where its switch is on: it sets that default, clears it, and moves an older revision', async () => {
+  api({ profiles: [revision('Existing', { revision: 3 })] });
+  const usages = [{ id: 'project:a', scope: 'project', name: 'Alpha', revision: 2 }];
+  const management = fixture.api.profileManagement;
+  const setDefault = vi.fn(
+    async (current: { scope: string; scopeId: string }, binding: { revision: number } | null) => {
+      const id = `${current.scope}:${current.scopeId}`;
+      const at = usages.findIndex((usage) => usage.id === id);
+      if (at >= 0) usages.splice(at, 1);
+      if (binding) usages.push({ id, scope: current.scope, name: '', revision: binding.revision });
+    },
+  );
+  Object.assign(fixture.api, {
+    profileManagement: async () => (await management()).map((item) => ({ ...item, usages })),
+    default: async (scope: string, scopeId: string) => ({ scope, scopeId, revision: 7 }),
+    setDefault,
+  });
+  const container = await show([
+    { projectId: 'a', name: 'Alpha' },
+    { projectId: 'b', name: 'Beta' },
+  ]);
+  await openHarness(container, 'Existing');
+  const at = (name: string) =>
+    [...container.querySelectorAll<HTMLElement>('[role="switch"]')].find(
+      (item) =>
+        document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent ===
+        `Use in ${name}`,
+    );
+  expect(at('Alpha')?.getAttribute('aria-checked')).toBe('true');
+  expect(at('Beta')?.getAttribute('aria-checked')).toBe('false');
+
+  await click(container.querySelector('[aria-label="Move Alpha to r3"]'));
+  expect(setDefault).toHaveBeenLastCalledWith(
+    { scope: 'project', scopeId: 'a', revision: 7 },
+    { profileId: 'id_Existing', revision: 3 },
+  );
+  expect(container.querySelector('[aria-label="Move Alpha to r3"]')).toBeNull();
+
+  await click(at('Beta'));
+  expect(at('Beta')?.getAttribute('aria-checked')).toBe('true');
+  await click(at('Alpha'));
+  expect(setDefault).toHaveBeenLastCalledWith(
+    { scope: 'project', scopeId: 'a', revision: 7 },
+    null,
+  );
+  expect(at('Alpha')?.getAttribute('aria-checked')).toBe('false');
+  await click(at(H.personal));
+  expect(setDefault).toHaveBeenLastCalledWith(
+    { scope: 'personal', scopeId: 'default', revision: 7 },
+    { profileId: 'id_Existing', revision: 3 },
+  );
+});
+
+it('stays on a draft the person chose not to leave when it is closed', async () => {
+  api({ profiles: [revision('Existing')] });
   const container = await show();
   await openHarness(container, 'Existing');
-  const checkbox = container.querySelector('[role="checkbox"][aria-label="writing"]');
-  expect(checkbox).toBeTruthy();
-  expect(container.textContent).not.toContain('Use skill');
-  const legend = checkbox?.closest('fieldset')?.querySelector(':scope > legend');
-  expect(legend?.textContent).toBe(H.skillChoices);
-  expect(legend?.classList.contains('sr-only')).toBe(false);
-  expect(container.textContent?.split(H.skillChoices)).toHaveLength(2);
-  const described = document.getElementById(checkbox?.getAttribute('aria-describedby') ?? '');
-  expect(described?.textContent).toBe(writingPack.skills[0]?.description);
-  expect(described?.classList.contains('line-clamp-2')).toBe(true);
-  expect(described?.classList.contains('text-muted-foreground')).toBe(true);
+  await type(field(container, H.name), 'Renamed');
+  lifecycle.leave = false;
+  await click(container.querySelector('[data-library-close]'));
+  expect(field(container, H.name)?.value).toBe('Renamed');
+  lifecycle.leave = true;
+  await click(container.querySelector('[data-library-close]'));
+  expect(container.querySelector('aside')).toBeNull();
 });
 
 it("describes a built-in skill in the screen's words, and any other skill, a changed copy included, as written", async () => {

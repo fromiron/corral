@@ -36,7 +36,7 @@ Open **New conversation** and pick a model. A question can start without a folde
 
 > A failed payment shows the same error twice. Remove duplicates, keep distinct errors in order, and add a regression test.
 
-1. Link the project folder in **Settings → Project → Folders & tools**. Review any shared skills, checks and setup commands before trusting them.
+1. Open **Settings**, select your project under **Project** and link its folder. Review any shared skills, checks and setup commands before trusting them.
 2. In **Where the next request runs**, choose **Worktree** for a separate Git working copy. It starts from a commit by default. Select **Source HEAD + uncommitted changes** to include eligible local edits. With **Source folder**, managed file tools can only read, but commands can change the original files.
 3. Check **Permissions** and send. If you just changed permissions, Corral waits for confirmation before preparing the worktree or starting a new run. If saving fails, the draft stays put. Retry the setting, then send again.
 

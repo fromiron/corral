@@ -174,7 +174,7 @@ export function McpSavedAdd({
       <Button
         size="compact"
         variant="tertiary"
-        render={<Link {...navigation.link('workspace', projectId, 'row:folder')} />}
+        render={<Link {...navigation.link('project', projectId, 'row:folder')} />}
       >
         {t('action.workspace_unavailable')}
       </Button>

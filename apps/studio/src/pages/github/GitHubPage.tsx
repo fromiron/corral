@@ -220,7 +220,7 @@ function Results({
         title={t('noRepositories')}
         action={{
           label: t('connect'),
-          render: <Link {...navigation.link('workspace', project)} />,
+          render: <Link {...navigation.link('project', project)} />,
         }}
       />
     );

@@ -189,7 +189,7 @@ describe('diagnostic rows', () => {
     });
     const row = (id: string) => rows.find((value) => value.id === id);
     expect(row('models')).toMatchObject({ status: 'noModel', tone: 'attention', action: 'models' });
-    expect(row('folder')).toMatchObject({ status: 'unbound', action: 'workspace' });
+    expect(row('folder')).toMatchObject({ status: 'unbound', action: 'project' });
     expect(row('localAi')).toMatchObject({ status: 'missing', action: 'models' });
     expect(row('pathEngine')).toMatchObject({ status: 'builtIn', tone: 'ok' });
   });

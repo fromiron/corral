@@ -74,6 +74,7 @@ import { holdPages } from './workbench/browser/overlap.ts';
 import { returnFocusToPage } from './workbench/browser/pageFocus.ts';
 import { modalConfirmationOpen } from './workbench/modalConfirmation.ts';
 import {
+  LIBRARY_VIEWS,
   SETTINGS_GROUPS,
   sessionIdInPath,
   settingsInteractionBlocked,
@@ -330,6 +331,8 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
   const navigation = useSettingsNavigation();
   const t = useTranslations('Commands');
   const th = useTranslations('Harness');
+  const projectsText = useTranslations('Projects');
+  const libraryText = useTranslations('Library');
   const panels = useTranslations('Docking');
   const navigate = useNavigate();
   const { runFor, sessionFor } = useServices();
@@ -387,7 +390,6 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
       group: t('groups.settings'),
       run: () => navigate(navigation.link('general', navigation.projectId, 'row:theme')),
     },
-    // Every settings section is found by its name and opens in the settings dialog (#92).
     ...SETTINGS_GROUPS.flatMap((group) =>
       group.items.map(
         (section): AppCommand => ({
@@ -398,6 +400,24 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
           run: () => navigate(navigation.link(section, navigation.projectId)),
         }),
       ),
+    ),
+    ...navigation.projects.map(
+      (project): AppCommand => ({
+        id: `settings:project:${project.projectId}`,
+        title: t('projectSettings', { name: projectName(project, projectsText('defaultName')) }),
+        group: t('groups.settings'),
+        keywords: [t('settings')],
+        run: () => navigate(navigation.link('project', project.projectId)),
+      }),
+    ),
+    ...LIBRARY_VIEWS.map(
+      (view): AppCommand => ({
+        id: `library:${view}`,
+        title: sectionLabel(view),
+        group: libraryText('title'),
+        keywords: [libraryText('title'), t('settings')],
+        run: () => navigate(navigation.link(view)),
+      }),
     ),
     {
       id: 'go:back',

@@ -254,7 +254,7 @@ export function Checks({
   // Checks are registered with the project's folder, in its settings.
   const tools =
     mode === 'server' && projectId ? (
-      <Link {...navigation.link('workspace', projectId)} />
+      <Link {...navigation.link('project', projectId, 'row:checks')} />
     ) : undefined;
   return (
     <section

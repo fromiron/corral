@@ -1,3 +1,4 @@
+import { ModelChoice } from '@corral/contracts';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { isPaletteId, type PaletteId } from './themes/palette.ts';
@@ -22,6 +23,8 @@ export interface Preferences {
   inAppNotifications: boolean;
   chatDensity: ChatDensity;
   density: InterfaceDensity;
+  newModel: ModelChoice | null;
+  newAdvisor: string | null;
 }
 
 export const PREFERENCES_KEY = 'corral:workbench:v1';
@@ -37,6 +40,8 @@ const defaults: Preferences = {
   inAppNotifications: true,
   chatDensity: 'basic',
   density: 'default',
+  newModel: null,
+  newAdvisor: null,
 };
 
 export function parsePreferences(raw: string | null): Preferences {
@@ -61,6 +66,9 @@ export function parsePreferences(raw: string | null): Preferences {
           ? value.chatDensity
           : 'basic',
       density: value.density === 'compact' ? 'compact' : 'default',
+      newModel: ModelChoice.safeParse(value.newModel).data ?? null,
+      newAdvisor:
+        typeof value.newAdvisor === 'string' && value.newAdvisor ? value.newAdvisor : null,
     };
   } catch {
     return { ...defaults };

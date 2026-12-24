@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from 'react';
+import type { HarnessApi } from '@corral/client';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider, useTranslations } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
-import { HookSettingsPage } from './ResourceSettingsPage.tsx';
+import { HookManager } from './HookManager.tsx';
 
 const api = {
   entries: vi.fn(async (): Promise<unknown[]> => []),
@@ -15,9 +15,6 @@ const api = {
 };
 const navigation = vi.hoisted(() => ({ item: undefined as string | undefined }));
 vi.mock('../../services.tsx', () => ({ useServices: () => ({ harnesses: api }) }));
-vi.mock('../settings/SettingsPage.tsx', () => ({
-  SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
 vi.mock('../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ item: navigation.item, link: () => ({ to: '/' }) }),
@@ -58,17 +55,20 @@ afterEach(() => {
   api.entries.mockImplementation(async () => []);
 });
 
-async function show(locale: 'en' | 'ko' = 'en') {
+async function show() {
   const container = document.createElement('div');
+  const toolbar = document.createElement('div');
+  const host = document.createElement('div');
+  container.append(toolbar, host);
   document.body.append(container);
-  const root = createRoot(container);
+  const root = createRoot(host);
   cleanup.push(() => {
     root.unmount();
     container.remove();
   });
   const page = () => (
-    <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
-      <HookSettingsPage />
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <HookManager api={api as unknown as HarnessApi} toolbar={toolbar} />
     </IntlProvider>
   );
   await act(async () => root.render(page()));
@@ -90,63 +90,45 @@ const hook = {
   resource: { name: 'format-pack', trustedAt: null, sourceKind: 'local', version: '1.0.0' },
 };
 
-// workbench.md: a name shows once per screen. With an empty hook library the packages section
-// sits right below, named by its own heading, so no row of links above the page names it again.
-it('names the hook page’s packages once, by their heading, while the library is empty', async () => {
+it('keeps the packages under an empty library, with one empty state that carries Add', async () => {
   const container = await show();
+  expect(container.textContent).toContain(messages.Resources.emptyHooks);
   expect(container.querySelector('h3')?.textContent).toBe(messages.Packages.title);
-  expect(container.querySelector('nav')).toBeNull();
-  expect(container.textContent?.split(messages.Packages.title)).toHaveLength(2);
-  expect(container.textContent).not.toContain('On this page');
+  expect(container.querySelector('input')).toBeNull();
 });
 
-// #82 (SET-S04): with hooks listed, package management sits below a long library, so the top of
-// the page says it is there and lets a keyboard user jump to it.
-it('heads a page with hooks with an On this page row that jumps to the library and the packages', async () => {
-  api.entries.mockResolvedValueOnce([hook]);
-  const container = await show();
-  const index = container.querySelector('nav');
-  expect(index?.getAttribute('aria-label')).toBe(messages.Navigation.onThisPage);
-  const jumps = [...(index?.querySelectorAll('button') ?? [])];
-  expect(jumps.map((button) => button.textContent)).toEqual([
-    messages.Resources.library,
-    messages.Packages.title,
+it('tells what was written here from what came as an extension', async () => {
+  api.entries.mockResolvedValueOnce([
+    hook,
+    {
+      ...hook,
+      resourceHash: 'hash_4',
+      name: 'My notifier',
+      resource: { ...hook.resource, sourceLabel: 'Created in Corral' },
+    },
   ]);
-  Element.prototype.scrollIntoView ??= () => {};
-  await act(async () => jumps[1]?.click());
-  const packages = document.activeElement;
-  expect(packages?.id).toBe('resources-packages');
-  expect(packages?.querySelector('h3')?.textContent).toBe(messages.Packages.title);
-  await act(async () => jumps[0]?.click());
-  expect(document.activeElement?.id).toBe('resources-library');
-  expect(document.activeElement?.getAttribute('aria-label')).toBe(messages.Resources.library);
-});
-
-// The row names each section as a place, in Korean as in English ("Library", not "View library").
-it('names the Korean row’s sections as places', async () => {
-  api.entries.mockResolvedValueOnce([hook]);
-  const container = await show('ko');
-  const jumps = [...(container.querySelector('nav')?.querySelectorAll('button') ?? [])];
-  expect(jumps.map((button) => button.textContent)).toEqual(['라이브러리', '패키지']);
-});
-
-it('moves to the packages section without scrolling animation when motion is reduced', async () => {
-  api.entries.mockResolvedValueOnce([hook]);
   const container = await show();
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query.includes('prefers-reduced-motion'),
-  }));
-  const packages = container.querySelector<HTMLElement>('#resources-packages');
-  if (!packages) throw new Error('Missing packages section');
-  const scrollIntoView = vi.fn();
-  packages.scrollIntoView = scrollIntoView;
-  const jump = [...container.querySelectorAll<HTMLButtonElement>('nav button')].find(
-    (button) => button.textContent === messages.Packages.title,
-  );
-  if (!jump) throw new Error('Missing packages shortcut');
-  await act(async () => jump.click());
-  expect(document.activeElement).toBe(packages);
-  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+  const shelf = (name: string) =>
+    container.querySelector(`section[aria-label="${name}"]`)?.textContent ?? '';
+  expect(shelf(messages.Resources.hookGroup)).toContain('My notifier');
+  expect(shelf(messages.Resources.hookGroup)).not.toContain('Format on save');
+  expect(shelf(messages.Resources.extensionGroup)).toContain('Format on save');
+});
+
+it('closes the chosen hook with Escape and returns to its row', async () => {
+  api.entries.mockResolvedValue([hook, second]);
+  const container = await show();
+  const row = container.querySelector<HTMLButtonElement>('[data-library-item]');
+  await act(async () => row?.click());
+  expect(details(container)).toBe('Format on save');
+  await act(async () => {
+    container
+      .querySelector('aside button')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((done) => requestAnimationFrame(done));
+  });
+  expect(container.querySelector('aside')).toBeNull();
+  expect(document.activeElement).toBe(row);
 });
 
 const second = { ...hook, resourceHash: 'hash_2', name: 'Notify on finish' };
@@ -160,8 +142,7 @@ const NAMES = ['Format on save', 'Notify on finish', 'Old formatter'];
 const nameOf = (button: Element) => NAMES.find((name) => button.textContent?.includes(name));
 const pressed = (container: HTMLElement) =>
   [...container.querySelectorAll('button[aria-pressed="true"]')].map(nameOf);
-const details = (container: HTMLElement) =>
-  container.querySelector(`section[aria-label="${messages.Resources.details}"] h3`)?.textContent;
+const details = (container: HTMLElement) => container.querySelector('aside h2')?.textContent;
 // The page's one switch: Show archived items.
 const archivedSwitch = (container: HTMLElement) => container.querySelector('[role="switch"]');
 
@@ -190,7 +171,7 @@ it('opens only the section when the carried resource is gone or is a package', a
     const container = await show();
     expect(pressed(container)).toEqual([]);
     expect(details(container)).toBeUndefined();
-    expect(archivedSwitch(container)?.getAttribute('aria-checked')).toBe('false');
+    expect(archivedSwitch(container)).toBeNull();
     expect(container.querySelector('[role="alert"]')).toBeNull();
     for (const dispose of cleanup.splice(0)) act(dispose);
   }

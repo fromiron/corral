@@ -17,11 +17,11 @@ import {
 } from '../../workbench/diagnostics.ts';
 import { useModelSettings } from '../../workbench/modelSettings.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
-import { SettingsLayout } from './SettingsPage.tsx';
 
 const TONE_COLOR = {
   ok: 'green',
@@ -41,8 +41,8 @@ const LOCAL_AI_STATES = new Set<string>([
   'error',
 ]);
 
-/** Settings › Diagnostics: each part's state, its cause, and the screen that fixes it. */
-export function DiagnosticsSettingsPage() {
+/** Settings › About's diagnostics: each part's state, its cause, and the screen that fixes it. */
+export function DiagnosticsSettings() {
   const t = useTranslations('Diagnostics');
   const tm = useTranslations('Models');
   const tc = useTranslations('Connections');
@@ -220,62 +220,11 @@ export function DiagnosticsSettingsPage() {
   };
 
   return (
-    <SettingsLayout active="diagnostics">
-      <main className="settings-content">
-        <div className="flex flex-col">
-          {rows.map((row) => (
-            <section
-              key={row.id}
-              {...target(`diagnostic:${row.id}`)}
-              data-diagnostic={row.id}
-              aria-labelledby={`diagnostic-${row.id}`}
-              className="settings-row"
-            >
-              <div className="flex min-w-0 flex-col items-start gap-1.5">
-                <h3 id={`diagnostic-${row.id}`}>{t(`rows.${row.id}`)}</h3>
-                <Badge variant="dot" size="compact" color={TONE_COLOR[row.tone]}>
-                  {status(row)}
-                </Badge>
-                {row.causes.map((value) => {
-                  const text = cause(value);
-                  return text ? (
-                    <p
-                      key={
-                        value.kind === 'endpointFetch' ? `endpointFetch:${value.fetch}` : value.kind
-                      }
-                    >
-                      {text}
-                    </p>
-                  ) : null;
-                })}
-              </div>
-              {row.action === 'retry' ? (
-                <Button variant="tertiary" size="compact" onClick={retry}>
-                  {t('action.retry')}
-                </Button>
-              ) : row.action ? (
-                <Button
-                  variant="tertiary"
-                  size="compact"
-                  render={<Link {...navigation.link(row.action)} />}
-                >
-                  {t(`action.${row.action}`)}
-                </Button>
-              ) : null}
-            </section>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="secondary" onClick={() => void copySummary()}>
-            {t('copy')}
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={draft === 'creating'}
-            onClick={() => void startDraft()}
-          >
-            {t('startDraft')}
-          </Button>
+    <SettingsGroup
+      title={td('diagnostics')}
+      bare
+      aside={
+        <>
           <p role="status" className="text-caption text-muted-foreground">
             {draft === 'failed'
               ? t('draftFailed')
@@ -285,8 +234,63 @@ export function DiagnosticsSettingsPage() {
                   ? t('copyFailed')
                   : ''}
           </p>
-        </div>
-      </main>
-    </SettingsLayout>
+          <Button variant="ghost" size="compact" onClick={() => void copySummary()}>
+            {t('copy')}
+          </Button>
+          <Button
+            variant="tertiary"
+            size="compact"
+            disabled={draft === 'creating'}
+            onClick={() => void startDraft()}
+          >
+            {t('startDraft')}
+          </Button>
+        </>
+      }
+    >
+      <div className="settings-box">
+        {rows.map((row) => (
+          <section
+            key={row.id}
+            {...target(`diagnostic:${row.id}`)}
+            data-diagnostic={row.id}
+            aria-labelledby={`diagnostic-${row.id}`}
+            className="settings-row"
+          >
+            <div className="flex min-w-0 flex-col items-start gap-1.5">
+              <h3 id={`diagnostic-${row.id}`}>{t(`rows.${row.id}`)}</h3>
+              <Badge variant="dot" size="compact" color={TONE_COLOR[row.tone]}>
+                {status(row)}
+              </Badge>
+              {row.causes.map((value) => {
+                const text = cause(value);
+                return text ? (
+                  <p
+                    key={
+                      value.kind === 'endpointFetch' ? `endpointFetch:${value.fetch}` : value.kind
+                    }
+                  >
+                    {text}
+                  </p>
+                ) : null;
+              })}
+            </div>
+            {row.action === 'retry' ? (
+              <Button variant="tertiary" size="compact" onClick={retry}>
+                {t('action.retry')}
+              </Button>
+            ) : row.action ? (
+              <Button
+                variant="tertiary"
+                size="compact"
+                render={<Link {...navigation.link(row.action)} />}
+              >
+                {t(`action.${row.action}`)}
+              </Button>
+            ) : null}
+          </section>
+        ))}
+      </div>
+    </SettingsGroup>
   );
 }

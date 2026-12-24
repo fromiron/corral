@@ -75,7 +75,7 @@ export function RecoverySettingsRow() {
           aria-busy={busy}
           aria-disabled={!ready}
           aria-describedby={problem ? errorId : undefined}
-          className="[&>span:last-child]:sr-only"
+          className="-mr-3 [&>span:last-child]:sr-only"
           onToggle={() => void toggle()}
         />
       ) : read.state === 'loading' ? (

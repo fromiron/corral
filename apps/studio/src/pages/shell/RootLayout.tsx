@@ -30,7 +30,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
@@ -50,7 +50,11 @@ import { documentStore } from '../../workbench/documents/store.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import { NewMeetingHost } from '../../workbench/NewMeeting.tsx';
 import {
+  isLibraryView,
+  type LibraryView,
+  libraryLink,
   SettingsNavigationContext,
+  type SettingsSection,
   sessionIdInPath,
   settingsClosedState,
   settingsItemOf,
@@ -65,13 +69,13 @@ import { NEW_MEETING } from '../../workbench/newMeetingRequest.ts';
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';
-import { SettingsDialog } from '../../workbench/SettingsDialog.tsx';
 import {
   SettingsLeavePrompt,
   SettingsLifecycle,
   SettingsOperationStatus,
   SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
+import { SettingsScreen } from '../../workbench/SettingsScreen.tsx';
 import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
 import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
@@ -79,8 +83,6 @@ import { appliedAppearance, applyAppearance } from '../../workbench/themes/appea
 import { personalThemes } from '../../workbench/themes/storage.ts';
 import { SessionListUpdates } from '../../workbench/useConversationSignals.ts';
 import { useRemembered } from '../Workbench.tsx';
-
-const UsageDialog = lazy(() => import('../usage/UsagePage.tsx'));
 
 const ROOT_ANSWER_HOST: AnswerHost = { canvas: renderCanvas };
 
@@ -208,6 +210,9 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       )?.projectId
     : projectId;
   const workLocation = workHref(location.href) ?? '/projects';
+  const libraryReturn = location.pathname.startsWith('/library')
+    ? workHref((location.search as Record<string, unknown>).returnTo)
+    : undefined;
   const [mobileOpen, setMobileOpen] = useState(false);
   const handedOff = useRef(false);
   const closeSettings = useCallback(() => {
@@ -234,19 +239,9 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       });
     }
   }, [location, navigate, router, settingsOwner]);
-  const [usageOpen, setUsageOpen] = useState<{ provider?: string; trigger?: HTMLElement } | null>(
-    null,
-  );
   const usage = useTranslations('Usage');
-  const showUsage = useCallback(() => {
-    handedOff.current = true;
-    setMobileOpen(false);
-    setUsageOpen({});
-  }, []);
   const settingsNavigation = useMemo(
     () => ({
-      showUsage,
-      showLimits: (provider: string, trigger: HTMLElement) => setUsageOpen({ provider, trigger }),
       projects: sidebar.projects,
       projectId: entryProjectId,
       returnTo: workLocation,
@@ -279,9 +274,22 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
           });
       },
       item: overlay ? settingsItemOf(location.state) : undefined,
-      link: (section: string, targetProject = entryProjectId, item?: string) => {
-        // A screen that cannot hold the dialog takes the settings address,
-        // which the router replaces with the dialog over Projects.
+      link: (
+        section: SettingsSection | LibraryView,
+        targetProject = entryProjectId,
+        item?: string,
+      ) => {
+        if (isLibraryView(section))
+          return libraryLink(
+            section,
+            {
+              ...(targetProject ? { project: targetProject } : {}),
+              returnTo: libraryReturn ?? workLocation,
+            },
+            item,
+          );
+        // A screen that cannot hold settings takes the settings address,
+        // which the router replaces with settings over Projects.
         if (!workHref(location.href))
           return standaloneSettingsLink(section, {
             ...(targetProject ? { projectId: targetProject } : {}),
@@ -319,6 +327,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
     [
       closeSettings,
       entryProjectId,
+      libraryReturn,
       location,
       navigate,
       overlay,
@@ -326,7 +335,6 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       repository,
       router,
       settingsOwner,
-      showUsage,
       sidebar.projects,
       workLocation,
     ],
@@ -345,7 +353,12 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   const sidebarWidth = prefs.sidebarWidth ?? (sidebarLayout === 'compact' ? 220 : 256);
   const shape = useShape();
   useRegisterCommands('sidebar', [
-    { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
+    {
+      id: 'view:usage',
+      title: usage('heading'),
+      group: commands('groups.view'),
+      run: () => void navigate(settingsNavigation.link('usage')),
+    },
     {
       id: 'view:sidebar',
       title: (narrow ? mobileOpen : prefs.sidebarOpen)
@@ -495,116 +508,120 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               minWidth={220}
               maxWidth={420}
             >
-              {match?.status === 'success' &&
-              (match.routeId === '/projects/$projectId' ||
-                match.routeId === '/sessions/$sessionId') ? (
-                <Button
-                  render={<a href="#studio-main" />}
-                  className="fixed start-3 top-3 z-50 -translate-y-[calc(100%+1rem)] focus:translate-y-0"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    document.getElementById('studio-main')?.focus();
-                  }}
-                >
-                  {tw('skipToMain')}
-                </Button>
-              ) : null}
-              {narrow ? (
-                <SidebarDrawer
-                  model={navigation}
-                  connection={connection}
-                  open={mobileOpen}
-                  onOpenChange={setMobileOpen}
-                  finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
-                />
-              ) : (
-                <Sidebar
-                  model={navigation}
-                  railProps={railProps}
-                  connection={desktopPaneOpen ? connection : null}
-                />
-              )}
-              {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
-                  the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
-              <div
-                data-focus-region="page"
-                className={cn(
-                  'app-main relative overflow-hidden bg-background',
-                  'peer-data-[variant=inset]:m-2 peer-data-[variant=inset]:peer-data-[side=left]:ml-0',
-                  'transition-[margin] duration-(--duration-fast)',
-                  shape.bgRadius >= 20
-                    ? 'peer-data-[variant=inset]:rounded-3xl'
-                    : 'peer-data-[variant=inset]:rounded-xl',
-                  'peer-data-[variant=inset]:bg-surface-2 peer-data-[variant=inset]:shadow-surface-2',
+              <div inert={overlay} className="contents">
+                {match?.status === 'success' &&
+                (match.routeId === '/projects/$projectId' ||
+                  match.routeId === '/sessions/$sessionId') ? (
+                  <Button
+                    render={<a href="#studio-main" />}
+                    className="fixed start-3 top-3 z-50 -translate-y-[calc(100%+1rem)] focus:translate-y-0"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      document.getElementById('studio-main')?.focus();
+                    }}
+                  >
+                    {tw('skipToMain')}
+                  </Button>
+                ) : null}
+                {narrow ? (
+                  <SidebarDrawer
+                    model={navigation}
+                    connection={connection}
+                    open={mobileOpen}
+                    onOpenChange={setMobileOpen}
+                    finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
+                  />
+                ) : (
+                  <Sidebar
+                    model={navigation}
+                    railProps={railProps}
+                    connection={desktopPaneOpen ? connection : null}
+                  />
                 )}
-              >
-                {/* A title bar's double click is a pointer convenience; the window menu does the same. */}
-                <TopbarBar className="app-topbar" onDoubleClick={onTopbarDoubleClick}>
-                  {/* The outline's one h1: a list page's own title stands in for it (index.css). */}
-                  <h1 className="app-name sr-only">{t('title')}</h1>
-                  <Tooltip content={tw('expandSidebar')} shortcut={shortcutLabel('view.sidebar')}>
-                    <Button
-                      ref={sidebarTrigger}
-                      variant="ghost"
-                      size="icon-compact"
-                      aria-label={tw('expandSidebar')}
-                      className="app-sidebar-trigger"
-                      onClick={toggleSidebar}
-                    >
-                      <PanelLeft />
-                    </Button>
-                  </Tooltip>
-                  <TopbarPath
-                    pathname={location.pathname}
-                    projects={sidebar.projects}
-                    projectId={projectId}
-                    project={project}
-                    pageTitle={pageTitle}
-                    sessions={sidebar.sessions}
-                    runs={sidebar.runs}
-                    sessionId={
-                      openSessionId && data?.session ? decodeURIComponent(openSessionId) : undefined
-                    }
-                    parentSessionId={data?.session?.parentSessionId}
-                    onOpenSession={openSession}
-                    crumbs={setCrumbsSlot}
-                    title={setTitleSlot}
-                    titled={titled}
-                    assistant={withAssistant}
-                  />
-                  <div
-                    ref={setSlot}
-                    data-topbar-part="actions"
-                    className="app-topbar-actions ml-auto flex shrink-0 items-center gap-1"
-                  />
-                  {showTopbarConnection && <ConnectionIndicator state={connection} />}
-                  {narrow && (
-                    <Tooltip content={tp('button')} shortcut={shortcutLabel('palette')}>
+                {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
+                  the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
+                <div
+                  data-focus-region="page"
+                  className={cn(
+                    'app-main relative overflow-hidden bg-background',
+                    'peer-data-[variant=inset]:m-2 peer-data-[variant=inset]:peer-data-[side=left]:ml-0',
+                    'transition-[margin] duration-(--duration-fast)',
+                    shape.bgRadius >= 20
+                      ? 'peer-data-[variant=inset]:rounded-3xl'
+                      : 'peer-data-[variant=inset]:rounded-xl',
+                    'peer-data-[variant=inset]:bg-surface-2 peer-data-[variant=inset]:shadow-surface-2',
+                  )}
+                >
+                  {/* A title bar's double click is a pointer convenience; the window menu does the same. */}
+                  <TopbarBar className="app-topbar" onDoubleClick={onTopbarDoubleClick}>
+                    {/* The outline's one h1: a list page's own title stands in for it (index.css). */}
+                    <h1 className="app-name sr-only">{t('title')}</h1>
+                    <Tooltip content={tw('expandSidebar')} shortcut={shortcutLabel('view.sidebar')}>
                       <Button
+                        ref={sidebarTrigger}
                         variant="ghost"
                         size="icon-compact"
-                        data-app-search=""
-                        aria-label={tp('button')}
-                        onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE))}
+                        aria-label={tw('expandSidebar')}
+                        className="app-sidebar-trigger"
+                        onClick={toggleSidebar}
                       >
-                        <Search />
+                        <PanelLeft />
                       </Button>
                     </Tooltip>
-                  )}
-                </TopbarBar>
-                <SettingsOperationStatus />
-                {sessionMissing ? (
-                  <Banner status="warning" size="compact">
-                    <BannerTitle>{t('sessionMissing')}</BannerTitle>
-                  </Banner>
-                ) : null}
-                <div className="app-outlet">
-                  <DelegationNavigation.Provider value={delegationLinks}>
-                    <SessionListUpdates.Provider value={sidebar}>
-                      <Outlet />
-                    </SessionListUpdates.Provider>
-                  </DelegationNavigation.Provider>
-                  {!overlay ? <SettingsLeavePrompt /> : null}
+                    <TopbarPath
+                      pathname={location.pathname}
+                      projects={sidebar.projects}
+                      projectId={projectId}
+                      project={project}
+                      pageTitle={pageTitle}
+                      sessions={sidebar.sessions}
+                      runs={sidebar.runs}
+                      sessionId={
+                        openSessionId && data?.session
+                          ? decodeURIComponent(openSessionId)
+                          : undefined
+                      }
+                      parentSessionId={data?.session?.parentSessionId}
+                      onOpenSession={openSession}
+                      crumbs={setCrumbsSlot}
+                      title={setTitleSlot}
+                      titled={titled}
+                      assistant={withAssistant}
+                    />
+                    <div
+                      ref={setSlot}
+                      data-topbar-part="actions"
+                      className="app-topbar-actions ml-auto flex shrink-0 items-center gap-1"
+                    />
+                    {showTopbarConnection && <ConnectionIndicator state={connection} />}
+                    {narrow && (
+                      <Tooltip content={tp('button')} shortcut={shortcutLabel('palette')}>
+                        <Button
+                          variant="ghost"
+                          size="icon-compact"
+                          data-app-search=""
+                          aria-label={tp('button')}
+                          onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE))}
+                        >
+                          <Search />
+                        </Button>
+                      </Tooltip>
+                    )}
+                  </TopbarBar>
+                  <SettingsOperationStatus />
+                  {sessionMissing ? (
+                    <Banner status="warning" size="compact">
+                      <BannerTitle>{t('sessionMissing')}</BannerTitle>
+                    </Banner>
+                  ) : null}
+                  <div className="app-outlet">
+                    <DelegationNavigation.Provider value={delegationLinks}>
+                      <SessionListUpdates.Provider value={sidebar}>
+                        <Outlet />
+                      </SessionListUpdates.Provider>
+                    </DelegationNavigation.Provider>
+                    {!overlay ? <SettingsLeavePrompt /> : null}
+                  </div>
                 </div>
               </div>
               <CommandLayer
@@ -615,27 +632,17 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                 fallbackFocus={paletteFallback}
               />
               <NewMeetingHost />
-              {usageOpen ? (
-                <Suspense fallback={null}>
-                  <UsageDialog
-                    sessions={sidebar.sessions}
-                    initialProvider={usageOpen.provider}
-                    onClose={() => setUsageOpen(null)}
-                    finalFocus={
-                      usageOpen.trigger || narrow
-                        ? () =>
-                            usageOpen.trigger?.isConnected
-                              ? usageOpen.trigger
-                              : sidebarTrigger.current
-                        : undefined
-                    }
-                  />
-                </Suspense>
-              ) : null}
               <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
                 <SettingsOverlay value>
-                  <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
+                  <SessionListUpdates.Provider value={sidebar}>
+                    <SettingsScreen
+                      section={overlaySearch.settings}
+                      inbox={sidebar.inbox}
+                      narrow={narrow}
+                      width={sidebarWidth}
+                    />
+                  </SessionListUpdates.Provider>
                 </SettingsOverlay>
               ) : null}
             </SidebarProvider>

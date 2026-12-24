@@ -457,7 +457,7 @@ it('keeps the connection and workspace settings when conversations exist', async
   expect(
     links.find((link) => link.textContent === messages.Sessions.connectModel)?.search,
   ).toContain('settings=models');
-  expect(links.some((link) => link.search.includes('settings=workspace'))).toBe(true);
+  expect(links.some((link) => link.search.includes('settings=project'))).toBe(true);
 });
 
 it('opens the newest empty conversation instead of making another', async () => {
@@ -544,10 +544,10 @@ it('shows the source folder and each working copy, saying where nothing is known
   expect(panel.textContent).toContain('Source folder');
   expect(panel.textContent).toContain('main');
   const settings = [...panel.querySelectorAll('a')].find(
-    (link) => link.textContent === 'Open Folders & tools',
+    (link) => link.textContent === 'Open project settings',
   );
   const href = new URL(settings?.getAttribute('href') ?? '', 'http://x');
-  expect(href.searchParams.get('settings')).toBe('workspace');
+  expect(href.searchParams.get('settings')).toBe('project');
   expect(href.searchParams.get('settingsProject')).toBe('alpha');
   const row = [...panel.querySelectorAll('tr')].find((tr) =>
     tr.textContent?.includes('Fix the build'),

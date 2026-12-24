@@ -36,7 +36,7 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     if (
       sameSection &&
       item.section === 'general' &&
-      document.querySelector('[data-settings-dialog] [data-theme-editor]')
+      document.querySelector('[data-settings-screen] [data-theme-editor]')
     ) {
       if (!(await confirmLeave())) return;
       reopenGeneral();
@@ -47,14 +47,14 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     const key = `row:${item.id}`;
     if (navigation.item === key && navigation.section === item.section) {
       const target = document.querySelector<HTMLElement>(
-        '[data-settings-dialog] [data-settings-match]',
+        '[data-settings-screen] [data-settings-match]',
       );
       if (target) {
         focusSettingsRow(target);
         return;
       }
       const tab = document.querySelector<HTMLButtonElement>(
-        `[data-settings-dialog] [data-settings-tab="${item.id}"]`,
+        `[data-settings-screen] [data-settings-tab="${item.id}"]`,
       );
       if (tab) {
         const panel = tab.getAttribute('aria-controls');
@@ -93,10 +93,7 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
     }
   };
   return (
-    <search
-      aria-label={t('findSetting')}
-      className="relative z-10 mx-6 mt-4 mr-14 max-sm:mt-3 max-sm:mr-6"
-    >
+    <search aria-label={t('findSetting')} className="relative z-10">
       <Input
         onKeyDown={onKeyDown}
         ref={input}
@@ -107,7 +104,7 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
         onChange={(event) => setQuery(event.target.value)}
       />
       {query.trim() ? (
-        <div className="absolute inset-x-0 top-full mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-background p-1 shadow-lg">
+        <div className="absolute top-full left-0 mt-1 max-h-96 w-full min-w-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-lg">
           {results.length ? (
             <ul ref={list} className="m-0 list-none p-0">
               {sections.map((section) => (

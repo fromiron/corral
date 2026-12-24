@@ -1,37 +1,37 @@
 import type { PrBodySettings, PrOpenVia, PullRequestImagesConfig } from '@corral/contracts';
-import { Button, fontWeights, SafeMarkdown, Switch } from '@corral/react/components';
-import { useMemo, useRef, useState } from 'react';
+import {
+  Button,
+  Collapse,
+  cn,
+  DisclosureChevron,
+  focusRingInset,
+  fontWeights,
+  SafeMarkdown,
+  Switch,
+} from '@corral/react/components';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useReading } from '../../workbench/reading.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
 import { type SamplePart, type SampleSection, samplePrBody } from './prBodySample.ts';
-import { SettingsLayout } from './SettingsPage.tsx';
 
 type SwitchKey = keyof PrBodySettings;
 const VIEWS = [
   ['one_click', 'commitPushPr'],
   ['dialog', 'pr'],
 ] as const satisfies readonly (readonly [PrOpenVia, string])[];
-const SWITCH_ONLY = '[&>span:last-child]:sr-only';
+const SWITCH_ONLY = '-mr-3 [&>span:last-child]:sr-only';
 
-export function PullRequestBodySettingsPage() {
-  const { projectId } = useSettingsNavigation();
-  return (
-    <SettingsLayout active="pull-requests">
-      <main className="settings-content">
-        {projectId ? <PullRequestBodySettings key={projectId} projectId={projectId} /> : null}
-      </main>
-    </SettingsLayout>
-  );
-}
-
-export function PullRequestBodySettings({ projectId }: { projectId: string }) {
+export function PullRequestSettings({ projectId }: { projectId: string }) {
   const t = useTranslations('PullRequestBody');
+  const n = useTranslations('Navigation');
   const ship = useTranslations('Git.ship');
+  const [open, setOpen] = useState(false);
+  const sample = useId();
   const { automation, mode } = useServices();
   const target = useSettingsRowTarget();
   const runTask = useSettingsTask(`pr-body:${projectId}`);
@@ -141,61 +141,74 @@ export function PullRequestBodySettings({ projectId }: { projectId: string }) {
     </section>
   );
   return (
-    <>
-      <div className="flex min-w-0 flex-col gap-4">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <fieldset className="flex min-w-0 flex-wrap items-center gap-1">
-            <legend className="sr-only">{t('route')}</legend>
-            {VIEWS.map(([value, label]) => (
-              <Button
-                key={value}
-                size="compact"
-                variant={via === value ? 'secondary' : 'ghost'}
-                aria-pressed={via === value}
-                onClick={() => setVia(value)}
-              >
-                {ship(label)}
-              </Button>
-            ))}
-          </fieldset>
-          {failed ? (
-            <p role="alert" className="flex items-center gap-2 text-body text-danger">
-              {t('saveFailed')}
-              <Button size="compact" variant="tertiary" onClick={() => change(failed)}>
-                {t('retry')}
-              </Button>
-            </p>
-          ) : null}
+    <SettingsGroup {...target('pull-requests')} title={n('pullRequests')}>
+      <section {...target('pr-rewrite')} className="settings-row">
+        <div>
+          <h3>{t('rewriteOnNewHead')}</h3>
         </div>
-        <article
-          data-pr-body-sample={via}
-          className="settings-surface flex min-w-0 flex-col gap-6 [&_:is(th,td)]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"
-        >
-          {sections.map(section)}
-        </article>
+        {toggle('rewriteOnNewHead', t('rewriteOnNewHead'))}
+      </section>
+      <div {...target('pr-images')}>
+        <PullRequestImagesSettings
+          projectId={projectId}
+          onConfig={(config) => setCapture(config.mode)}
+        />
       </div>
-      <div className="flex flex-col">
-        <section {...target('pr-rewrite')} className="settings-row">
+      {captureMode === 'off' ? null : (
+        <section {...target('pr-report')} className="settings-row">
           <div>
-            <h3>{t('rewriteOnNewHead')}</h3>
+            <h3>{t('reportCommit')}</h3>
           </div>
-          {toggle('rewriteOnNewHead', t('rewriteOnNewHead'))}
+          {toggle('reportCommit', t('reportCommit'))}
         </section>
-        <div {...target('pr-images')}>
-          <PullRequestImagesSettings
-            projectId={projectId}
-            onConfig={(config) => setCapture(config.mode)}
-          />
-        </div>
-        {captureMode === 'off' ? null : (
-          <section {...target('pr-report')} className="settings-row">
-            <div>
-              <h3>{t('reportCommit')}</h3>
-            </div>
-            {toggle('reportCommit', t('reportCommit'))}
-          </section>
-        )}
+      )}
+      <div>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={sample}
+          className={cn(
+            'flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-body transition-colors hover:bg-hover motion-reduce:transition-none',
+            focusRingInset,
+          )}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="min-w-0 flex-1">{t('body')}</span>
+          <DisclosureChevron open={open} />
+        </button>
+        {failed ? (
+          <p role="alert" className="flex items-center gap-2 px-4 pb-3 text-body text-danger">
+            {t('saveFailed')}
+            <Button size="compact" variant="tertiary" onClick={() => change(failed)}>
+              {t('retry')}
+            </Button>
+          </p>
+        ) : null}
+        <Collapse id={sample} open={open} hideWhenClosed>
+          <div className="flex min-w-0 flex-col gap-4 px-4 pt-1 pb-5">
+            <fieldset className="flex min-w-0 flex-wrap items-center gap-1">
+              <legend className="sr-only">{t('route')}</legend>
+              {VIEWS.map(([value, label]) => (
+                <Button
+                  key={value}
+                  size="compact"
+                  variant={via === value ? 'secondary' : 'ghost'}
+                  aria-pressed={via === value}
+                  onClick={() => setVia(value)}
+                >
+                  {ship(label)}
+                </Button>
+              ))}
+            </fieldset>
+            <article
+              data-pr-body-sample={via}
+              className="flex min-w-0 flex-col gap-6 [&_:is(th,td)]:[overflow-wrap:normal] [&_th]:whitespace-nowrap"
+            >
+              {sections.map(section)}
+            </article>
+          </div>
+        </Collapse>
       </div>
-    </>
+    </SettingsGroup>
   );
 }

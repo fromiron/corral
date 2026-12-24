@@ -4,38 +4,35 @@ import { BUILTIN_SKILLS } from '@corral/core';
 import {
   Badge,
   Button,
-  CardTitle,
-  cn,
   EmptyState,
   Input,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
   Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from '@corral/react/components';
+import { Ellipsis } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
-import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../chosenRow.ts';
+import { LibraryGroup, LibraryItem, LibrarySplit } from '../LibrarySplit.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
 import { useSettingsTask } from '../SettingsLifecycle.tsx';
 import { settingsRowTarget } from '../settingsRowTarget.ts';
-import { STACKED_CHOSEN_ROW, STACKED_TABLE } from '../stackedTable.ts';
 import { useManagementConfirmation } from './ConfirmAction.tsx';
 import { EntryContent, entryId, entryKey } from './EntryContent.tsx';
 import { ResourceEditor } from './ResourceEditor.tsx';
 import { SkillQualityPanel } from './SkillQualityPanel.tsx';
 import { loadSkillCatalog, type SkillCatalog, skillState, versionsOf } from './skillCatalog.ts';
+import { bundledSkill, skillIcon, useSkillDescription, useSkillName } from './skillText.ts';
 import { operationId } from './Target.tsx';
 
 type Editor = { importing?: boolean; entry?: HarnessEntryView };
 
-/** The bundled pack each bundled version is, by its hash (docs/specs/features/builtin-skills.md). */
-const BUNDLED_PACKS = new Map(BUILTIN_SKILLS.map((skill) => [skill.resourceHash, skill.pack]));
+const PACKS = [...new Set(BUILTIN_SKILLS.map((skill) => skill.pack))];
+const packOf = (entry: HarnessEntryView) => bundledSkill(entry.resourceHash, entry.entry)?.pack;
 
 const STATE_COLOR = {
   archived: 'gray',
@@ -80,11 +77,11 @@ function UsageGroup({
 }) {
   const l = useTranslations('Library');
   return (
-    <section aria-label={label}>
-      <h4 className="text-caption text-muted-foreground">{label}</h4>
+    <section aria-label={label} className="flex min-w-0 flex-col gap-2">
+      <h3 className="text-caption text-muted-foreground">{label}</h3>
       {state === 'loading' ? (
         <p role="status" className="text-muted-foreground">
-          {l('resources.loading')}
+          {l('loading')}
         </p>
       ) : state === 'failed' ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
@@ -124,42 +121,43 @@ function SkillUsages({
   const [policies, retry] = useUsageData(loadPolicies, revision);
   const profiles = policies.state === 'ready' ? policies.value.get(entryId(selected)) : undefined;
   return (
-    <section className="grid gap-2 text-body" aria-label={t('usage')}>
-      <h3 className="text-subtitle">{t('usage')}</h3>
-      <UsageGroup
-        label={t('policies')}
-        state={policies.state === 'ready' && !profiles ? 'failed' : policies.state}
-        failure={l('policiesFailed')}
-        retry={retry}
-      >
-        {profiles?.length ? (
-          <ul>
-            {profiles.map((profile) => {
-              const id = `${profile.profileId}:${profile.revision}`;
-              return (
-                <li key={id}>
-                  <Link
-                    {...navigation.link('harness', navigation.projectId, id)}
-                    className="underline"
-                  >
-                    {profile.name} · r{profile.revision}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="text-muted-foreground">{t('noPolicies')}</p>
-        )}
-      </UsageGroup>
-    </section>
+    <UsageGroup
+      label={t('usedBy')}
+      state={policies.state === 'ready' && !profiles ? 'failed' : policies.state}
+      failure={l('policiesFailed')}
+      retry={retry}
+    >
+      {profiles?.length ? (
+        <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+          {profiles.map((profile) => {
+            const id = `${profile.profileId}:${profile.revision}`;
+            return (
+              <li key={id}>
+                <Button
+                  variant="tertiary"
+                  size="compact"
+                  render={<Link {...navigation.link('harness', navigation.projectId, id)} />}
+                >
+                  {profile.name}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">{t('unused')}</p>
+      )}
+    </UsageGroup>
   );
 }
 
-export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTMLElement | null }) {
+export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLElement | null }) {
   const t = useTranslations('Resources'),
     l = useTranslations('Library'),
     h = useTranslations('Harness');
+  const skills = useTranslations('Library.skills');
+  const describe = useSkillDescription();
+  const nameOf = useSkillName();
   const navigation = useSettingsNavigation();
   const confirmation = useManagementConfirmation();
   const run = useSettingsTask('resources:skill');
@@ -173,6 +171,7 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
   const [actionFailed, setActionFailed] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const carried = useRef(navigation.item);
   useEffect(() => {
     let active = true;
@@ -235,239 +234,250 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
     setSearch('');
     choose(entry);
   }
-  // In the library's toolbar row the actions take its compact step, the main one last.
-  const size = toolbar ? 'compact' : 'default';
-  const controls = (
-    <>
-      <Button
-        variant="tertiary"
-        size={size}
-        {...(!toolbar ? settingsRowTarget(navigation.item, 'skill-import') : {})}
-        onClick={(event) => open({ importing: true }, event.currentTarget)}
-      >
-        {t('importSkills')}
-      </Button>
-      <Button
-        {...(!toolbar ? settingsRowTarget(navigation.item, 'skill-create') : {})}
-        size={size}
-        onClick={(event) => open({}, event.currentTarget)}
-      >
-        {t('createSkill')}
-      </Button>
-    </>
-  );
   const entries = catalog?.entries ?? [];
   const query = search.trim().toLocaleLowerCase();
   const filtered = entries.filter(
     (entry) =>
       (archived || !entry.archivedAt) &&
-      `${entry.name} ${entry.description} ${entry.resource.name}`
+      `${nameOf(entry)} ${entry.name} ${describe(entry.resourceHash, entry.entry, entry.description)} ${entry.resource.name}`
         .toLocaleLowerCase()
         .includes(query),
   );
-  const chosen = filtered.findIndex((entry) => entryId(entry) === selection);
-  const selected = filtered[chosen];
+  const selected = filtered.find((entry) => entryId(entry) === selection);
   const names = new Map<string, number>();
   for (const entry of entries) names.set(entry.name, (names.get(entry.name) ?? 0) + 1);
   const versions = selected ? versionsOf(selected, entries) : null;
   const previous = versions?.chain[versions.index - 1],
     next = versions?.chain[versions.index + 1];
+  const own = filtered.filter((entry) => !packOf(entry) && entry.resource.sourceKind === 'local');
+  const installed = Map.groupBy(
+    filtered.filter((entry) => entry.resource.sourceKind !== 'local'),
+    (entry) => entry.resource.name,
+  );
+  const shelves: [string, HarnessEntryView[]][] = [
+    [skills('mine'), own],
+    ...PACKS.map((pack): [string, HarnessEntryView[]] => [
+      skills(`packs.${pack}`),
+      filtered.filter((entry) => packOf(entry) === pack),
+    ]),
+    ...installed,
+  ];
+  const stateBadge = (entry: HarnessEntryView) => {
+    const state = skillState(entry, catalog?.disabled ?? new Set());
+    return state ? (
+      <Badge variant="dot" size="compact" color={STATE_COLOR[state]} className="shrink-0">
+        {t(state)}
+      </Badge>
+    ) : null;
+  };
+  const tileOf = (entry: HarnessEntryView) => {
+    const Icon = skillIcon(entry);
+    return <Icon />;
+  };
+  const archive = (entry: HarnessEntryView) => {
+    const save = () =>
+      void work(() =>
+        api.archiveEntry(
+          entryKey(entry),
+          entry.managementRevision,
+          !entry.archivedAt,
+          operationId(),
+        ),
+      );
+    if (entry.archivedAt) save();
+    else confirmation.request(t('archiveConfirm'), save);
+  };
+  const trust = (entry: HarnessEntryView) =>
+    void work(() => api.trust(entry.resourceHash, !entry.resource.trustedAt));
+  const list = (
+    <div className="flex min-w-0 flex-col gap-6">
+      {shelves.map(([title, shelf]) =>
+        shelf.length ? (
+          <LibraryGroup key={title} title={title} count={shelf.length}>
+            {shelf.map((entry) => {
+              const about = describe(entry.resourceHash, entry.entry, entry.description);
+              return (
+                <LibraryItem
+                  key={entryId(entry)}
+                  id={entryId(entry)}
+                  tile={tileOf(entry)}
+                  name={nameOf(entry)}
+                  note={
+                    (names.get(entry.name) ?? 0) > 1 ? `${entry.resource.name} · ${about}` : about
+                  }
+                  status={stateBadge(entry)}
+                  chosen={selected === entry}
+                  onClick={() => choose(entry)}
+                />
+              );
+            })}
+          </LibraryGroup>
+        ) : null,
+      )}
+    </div>
+  );
+  const pack = selected ? packOf(selected) : undefined;
   return (
-    <div className="@container grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-center gap-3 empty:hidden">
-        {entries.length ? (
-          <>
-            <Input
-              aria-label={t('skillSearch')}
-              placeholder={t('skillSearch')}
-              className="min-w-0 flex-1 sm:max-w-72"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <Switch
-              label={t('showArchived')}
-              checked={archived}
-              onToggle={() => setArchived(!archived)}
-            />
-          </>
-        ) : null}
-        {toolbar ? (
-          createPortal(controls, toolbar)
-        ) : (
-          <div className="ml-auto flex flex-wrap gap-2">{controls}</div>
-        )}
-      </div>
+    <div className="grid min-w-0 gap-4">
+      {toolbar
+        ? createPortal(
+            <>
+              {entries.some((entry) => entry.archivedAt) ? (
+                <Switch
+                  label={t('showArchived')}
+                  size="compact"
+                  checked={archived}
+                  onToggle={() => setArchived(!archived)}
+                />
+              ) : null}
+              {entries.length ? (
+                <Input
+                  aria-label={t('skillSearch')}
+                  placeholder={t('skillSearch')}
+                  size="compact"
+                  className="w-44"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              ) : null}
+              <Button
+                {...settingsRowTarget(navigation.item, 'skill-import')}
+                variant="tertiary"
+                size="compact"
+                onClick={(event) => open({ importing: true }, event.currentTarget)}
+              >
+                {t('importSkills')}
+              </Button>
+              <Button
+                {...settingsRowTarget(navigation.item, 'skill-create')}
+                size="compact"
+                onClick={(event) => open({}, event.currentTarget)}
+              >
+                {t('createSkill')}
+              </Button>
+            </>,
+            toolbar,
+          )
+        : null}
       {failed ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-destructive">
-          {l('resources.loadFailed', { group: t('skills') })}
-          <Button variant="tertiary" onClick={() => refresh((n) => n + 1)}>
+          {l('listFailed')}
+          <Button variant="tertiary" size="compact" onClick={() => refresh((n) => n + 1)}>
             {l('retry')}
           </Button>
         </div>
       ) : !catalog ? (
         <p role="status" className="text-body text-muted-foreground">
-          {h('busy')}
+          {l('loading')}
         </p>
       ) : !filtered.length ? (
         <EmptyState
           title={t(!entries.length ? 'emptySkills' : query ? 'noMatches' : 'onlyArchived')}
         />
       ) : (
-        <div className={selected ? 'grid min-w-0 items-start gap-6 @3xl:grid-cols-2' : 'min-w-0'}>
-          <Table aria-label={t('skills')} className={cn('table-fixed', STACKED_TABLE.table)}>
-            <TableHeader className={STACKED_TABLE.head}>
-              <TableRow className={chosen === 0 ? ABOVE_CHOSEN_TABLE_ROW : undefined}>
-                <TableHead className="w-1/3">{l('resources.name')}</TableHead>
-                <TableHead>{t('whenToUse')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className={STACKED_TABLE.body}>
-              {filtered.map((entry, i) => {
-                const state = skillState(entry, catalog.disabled);
-                const pack = BUNDLED_PACKS.get(entry.resourceHash);
-                const source = pack
-                  ? t(`builtinPacks.${pack}`)
-                  : entry.resource.sourceLabel === 'Created in Corral'
-                    ? t('savedCopy')
-                    : entry.resource.sourceLabel === 'Edited copy'
-                      ? t('editedCopy')
-                      : entry.resource.sourceKind === 'local'
-                        ? t('importedCopy')
-                        : entry.resource.sourceKind === 'npm'
-                          ? 'npm'
-                          : 'Git';
-                return (
-                  <TableRow
-                    key={entryId(entry)}
-                    index={i}
-                    data-selected={chosen === i}
-                    className={cn(
-                      STACKED_TABLE.row,
-                      chosen === i
-                        ? [CHOSEN_TABLE_ROW, STACKED_CHOSEN_ROW]
-                        : chosen === i + 1 && ABOVE_CHOSEN_TABLE_ROW,
-                    )}
+        <LibrarySplit
+          list={list}
+          onClose={() => setSelection('')}
+          detail={
+            selected && {
+              id: entryId(selected),
+              label: nameOf(selected),
+              actions: (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        ref={more}
+                        variant="ghost"
+                        size="icon-compact"
+                        aria-label={skills('more')}
+                        disabled={busy}
+                      />
+                    }
                   >
-                    <TableCell className={STACKED_TABLE.wide}>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <button
-                          className="block min-w-0 break-words text-left text-foreground after:absolute after:inset-0 after:content-['']"
-                          type="button"
-                          aria-pressed={chosen === i}
-                          onClick={() => choose(entry)}
-                        >
-                          {entry.name}
-                          {(names.get(entry.name) ?? 0) > 1 ? (
-                            <small className="block text-caption text-muted-foreground">
-                              {entry.resource.name} · {source}
-                            </small>
-                          ) : null}
-                        </button>
-                        {state ? (
-                          <Badge variant="dot" size="compact" color={STATE_COLOR[state]}>
-                            {t(state)}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell className={cn('break-words', STACKED_TABLE.wide)}>
-                      <span className="line-clamp-2">{entry.description}</span>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-          {selected ? (
-            <section aria-label={t('details')} className="grid min-w-0 content-start gap-4">
-              <h2>
-                <CardTitle>{selected.name}</CardTitle>
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="tertiary"
-                  disabled={busy}
-                  onClick={(event) => open({ entry: selected }, event.currentTarget)}
-                >
-                  {t('edit')}
-                </Button>
-                <Button
-                  variant="tertiary"
-                  disabled={busy}
-                  onClick={() =>
-                    void work(() => api.trust(selected.resourceHash, !selected.resource.trustedAt))
-                  }
-                >
-                  {t(selected.resource.trustedAt ? 'revokeSkill' : 'trustSkill')}
-                </Button>
-                <Button
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    const archive = () =>
-                      void work(() =>
-                        api.archiveEntry(
-                          entryKey(selected),
-                          selected.managementRevision,
-                          !selected.archivedAt,
-                          operationId(),
-                        ),
-                      );
-                    if (selected.archivedAt) archive();
-                    else confirmation.request(t('archiveConfirm'), archive);
-                  }}
-                >
-                  {t(selected.archivedAt ? 'restoreSkill' : 'archiveSkill')}
-                </Button>
-              </div>
-              {selected.resource.fileCount > 1 ? (
-                <p className="text-caption text-muted-foreground">{t('packageTrust')}</p>
-              ) : null}
-              {actionFailed ? (
-                <p role="alert" className="text-body text-destructive">
-                  {h('error')}
-                </p>
-              ) : null}
-              <section className="grid gap-1">
-                <h3 className="text-subtitle">{t('whenToUse')}</h3>
-                <p className="break-words text-body">{selected.description}</p>
-              </section>
-              <div className="grid min-w-0 gap-2">
-                <EntryContent key={entryId(selected)} api={api} entry={selected} />
-              </div>
-              {versions && versions.chain.length > 1 ? (
-                <div className="flex flex-wrap items-center gap-2 text-body">
-                  <span>{t('versionNumber', { number: versions.index + 1 })}</span>
-                  {previous ? (
-                    <Button variant="tertiary" onClick={() => walk(previous)}>
-                      {t('previousVersion')}
-                    </Button>
+                    <Ellipsis />
+                  </MenuTrigger>
+                  <MenuPopup align="end" className="w-44">
+                    <MenuItem
+                      onClick={() => {
+                        trigger.current = more.current;
+                        setEditor({ entry: selected });
+                      }}
+                    >
+                      {t('edit')}
+                    </MenuItem>
+                    {selected.resource.trustedAt ? (
+                      <MenuItem onClick={() => trust(selected)}>{t('revokeSkill')}</MenuItem>
+                    ) : null}
+                    <MenuItem onClick={() => archive(selected)}>
+                      {t(selected.archivedAt ? 'restoreSkill' : 'archiveSkill')}
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ),
+              children: (
+                <>
+                  <div className="-mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+                    <span className="[overflow-wrap:anywhere]">
+                      {pack ? skills(`packs.${pack}`) : selected.resource.name} · /{selected.name}
+                    </span>
+                    {stateBadge(selected)}
+                  </div>
+                  <p className="break-words">
+                    {describe(selected.resourceHash, selected.entry, selected.description)}
+                  </p>
+                  {selected.resource.trustedAt ? null : (
+                    <div className="flex flex-col items-start gap-2">
+                      <Button size="compact" disabled={busy} onClick={() => trust(selected)}>
+                        {t('trustSkill')}
+                      </Button>
+                      {selected.resource.fileCount > 1 ? (
+                        <p className="text-caption text-muted-foreground">{t('packageTrust')}</p>
+                      ) : null}
+                    </div>
+                  )}
+                  {actionFailed ? (
+                    <p role="alert" className="text-destructive">
+                      {h('error')}
+                    </p>
                   ) : null}
-                  {next ? (
-                    <Button variant="tertiary" onClick={() => walk(next)}>
-                      {t('nextVersion')}
-                    </Button>
+                  <SkillUsages
+                    key={navigation.projectId}
+                    api={api}
+                    selected={selected}
+                    revision={attempt}
+                  />
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <EntryContent api={api} entry={selected} />
+                  </div>
+                  {versions && versions.chain.length > 1 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{t('versionNumber', { number: versions.index + 1 })}</span>
+                      {previous ? (
+                        <Button variant="tertiary" size="compact" onClick={() => walk(previous)}>
+                          {t('previousVersion')}
+                        </Button>
+                      ) : null}
+                      {next ? (
+                        <Button variant="tertiary" size="compact" onClick={() => walk(next)}>
+                          {t('nextVersion')}
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
-              ) : null}
-              <SkillUsages
-                key={navigation.projectId}
-                api={api}
-                selected={selected}
-                revision={attempt}
-              />
-              {!selected.archivedAt ? (
-                <SkillQualityPanel
-                  key={entryId(selected)}
-                  api={api}
-                  entry={selected}
-                  entries={entries}
-                  onChanged={changed}
-                />
-              ) : null}
-            </section>
-          ) : null}
-        </div>
+                  {!selected.archivedAt ? (
+                    <SkillQualityPanel
+                      api={api}
+                      entry={selected}
+                      entries={entries}
+                      onChanged={changed}
+                    />
+                  ) : null}
+                </>
+              ),
+            }
+          }
+        />
       )}
       {editor ? (
         <ResourceEditor

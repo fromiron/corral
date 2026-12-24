@@ -1,16 +1,7 @@
 import type { ModelsApi } from '@corral/client';
 import type { ProviderQuotaWindow } from '@corral/contracts';
-import {
-  AgentAvatar,
-  Banner,
-  BannerDescription,
-  BannerTitle,
-  Button,
-  fontWeights,
-  Meter,
-  providerMark,
-} from '@corral/react/components';
-import { type ReactNode, useState } from 'react';
+import { AgentAvatar, Button, fontWeights, Meter, providerMark } from '@corral/react/components';
+import { useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useReading } from '../../workbench/reading.ts';
 
@@ -63,47 +54,35 @@ function Limit({ window, now }: { window: ProviderQuotaWindow; now: Date }) {
     .slice(0, 2)
     .map(([unit, n]) => format.number(n, { style: 'unit', unit, unitDisplay: 'long' }))
     .join(' ');
+  const reset = date
+    ? q('resetAt', { time: format.dateTime(date, { dateStyle: 'medium', timeStyle: 'short' }) })
+    : undefined;
   return (
-    <li className="grid min-w-0 gap-3 rounded-xl border border-border p-4 sm:grid-cols-[minmax(14rem,1fr)_2fr] sm:items-center sm:gap-6">
-      <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
-        <p className="text-body">{name}</p>
-        {percent ? (
-          <p
-            className="text-title tabular-nums"
-            style={{ fontVariationSettings: fontWeights.semibold }}
-          >
-            {percent}
-          </p>
-        ) : null}
-        {unit !== '%' || !percent ? (
-          <p className="text-caption text-muted-foreground">{numbers}</p>
-        ) : null}
-      </div>
-      <div className="grid gap-2">
-        {ratio !== null ? (
-          <Meter
-            label={name}
-            value={ratio}
-            aria-valuetext={unit === '%' ? (percent ?? numbers) : [percent, numbers].join(' · ')}
-            color={ratio <= 0.1 ? 'var(--warning)' : 'var(--chart-1)'}
-            className="h-3"
-          />
-        ) : null}
+    <li className="grid min-w-0 gap-1.5">
+      <p className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 text-body tabular-nums">
+        <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{name}</span>
+        <span className="text-foreground">{percent ?? numbers}</span>
+      </p>
+      {ratio !== null ? (
+        <Meter
+          label={name}
+          value={ratio}
+          aria-valuetext={unit === '%' ? (percent ?? numbers) : [percent, numbers].join(' · ')}
+          color={ratio <= 0.1 ? 'var(--warning)' : 'var(--chart-1)'}
+        />
+      ) : null}
+      <p className="flex flex-wrap justify-between gap-x-3 text-caption text-muted-foreground empty:hidden">
+        {percent && unit !== '%' ? <span>{numbers}</span> : null}
         {date ? (
-          <p className="flex flex-wrap justify-between gap-x-3 text-caption text-muted-foreground">
-            <time dateTime={date.toISOString()}>
-              {q('resetAt', {
-                time: format.dateTime(date, { dateStyle: 'medium', timeStyle: 'short' }),
-              })}
-            </time>
-            {expired ? (
-              <span className="text-warning">{t('outdated')}</span>
-            ) : (
-              <span>{minutes ? t('until', { duration }) : t('underMinute')}</span>
-            )}
-          </p>
+          <time
+            dateTime={date.toISOString()}
+            title={reset}
+            className={expired ? 'text-warning' : ''}
+          >
+            {expired ? t('outdated') : minutes ? t('until', { duration }) : t('underMinute')}
+          </time>
         ) : null}
-      </div>
+      </p>
     </li>
   );
 }
@@ -126,46 +105,50 @@ function Provider({
   const format = useFormatter();
   const mark = providerMark(id);
   const snapshot = read.state === 'ready' ? read.value : null;
+  const quiet = 'text-caption text-muted-foreground';
   return (
-    <section className="grid min-w-0 gap-3" aria-busy={read.state === 'loading'}>
-      <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+    <section
+      aria-label={name}
+      aria-busy={read.state === 'loading'}
+      className="settings-surface flex min-w-0 flex-col gap-3"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <AgentAvatar name={name} size={20} {...(mark ? { logo: mark } : {})} />
         <h3
-          className="flex min-w-0 items-center gap-2 text-subtitle"
+          className="min-w-0 truncate text-body text-foreground"
           style={{ fontVariationSettings: fontWeights.semibold }}
         >
-          <AgentAvatar name={name} size={24} {...(mark ? { logo: mark } : {})} />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+          {name}
         </h3>
-        {snapshot && (snapshot.status === 'reported' || snapshot.status === 'not_reported') ? (
-          <p className="text-caption text-muted-foreground">
-            {q(`source.${snapshot.source}`)} ·{' '}
-            {q('observedAt', {
-              time: format.dateTime(new Date(snapshot.observedAt), {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              }),
+        {snapshot?.status === 'reported' ? (
+          <time
+            dateTime={snapshot.observedAt}
+            title={q(`source.${snapshot.source}`)}
+            className={`ml-auto shrink-0 ${quiet}`}
+          >
+            {t('current', {
+              time: format.dateTime(new Date(snapshot.observedAt), { timeStyle: 'short' }),
             })}
-          </p>
+          </time>
         ) : null}
       </div>
       {read.state === 'loading' ? (
-        <p role="status">{q('checking')}</p>
+        <p role="status" className={quiet}>
+          {q('checking')}
+        </p>
       ) : !snapshot || snapshot.status === 'failed' ? (
-        <Banner status="error">
-          <BannerTitle>{q('failed')}</BannerTitle>
-          <BannerDescription>
-            {q('failedNext')}{' '}
-            <Button variant="tertiary" size="compact" onClick={() => setRevision((v) => v + 1)}>
-              {t('retry')}
-            </Button>
-          </BannerDescription>
-        </Banner>
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-caption text-danger">
+          {q('failed')}
+          <Button variant="tertiary" size="compact" onClick={() => setRevision((v) => v + 1)}>
+            {t('retry')}
+          </Button>
+        </p>
       ) : snapshot.status === 'unsupported' ? (
-        <p className="text-body text-muted-foreground">{q('unsupported')}</p>
+        <p className={quiet}>{q('unsupported')}</p>
       ) : snapshot.status === 'not_reported' || !snapshot.windows.length ? (
-        <p className="text-body text-muted-foreground">{q('notReported')}</p>
+        <p className={quiet}>{q('notReported')}</p>
       ) : (
-        <ul className="grid list-none gap-2 p-0">
+        <ul className="grid list-none gap-3 p-0">
           {snapshot.windows.map((w) => (
             <Limit key={JSON.stringify(w)} window={w} now={now} />
           ))}
@@ -179,26 +162,20 @@ export function UsageLimits({
   models,
   providers,
   provider,
-  connect,
 }: {
   models: ModelsApi;
   providers: Map<string, string>;
   provider: string;
-  connect: ReactNode;
 }) {
-  const t = useTranslations('WorkspaceUsage');
   const now = useNow({ updateInterval: 60_000 });
   const visible = Array.from(providers).filter(([id]) => !provider || provider === id);
-  return visible.length ? (
-    <div className="grid min-w-0 gap-9">
-      {visible.map(([id, name]) => (
-        <Provider key={id} models={models} id={id} name={name} now={now} />
-      ))}
-    </div>
-  ) : (
-    <div className="grid justify-items-center gap-4 py-16">
-      <p>{t('noProviders')}</p>
-      {connect}
+  return (
+    <div className="@container">
+      <div className="grid min-w-0 items-start gap-2 @lg:grid-cols-2">
+        {visible.map(([id, name]) => (
+          <Provider key={id} models={models} id={id} name={name} now={now} />
+        ))}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { SharedConfigStatus, SharedItem } from '@corral/contracts';
 import { Badge, Button, fontWeights, TrustMark } from '@corral/react/components';
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import {
@@ -10,6 +10,7 @@ import {
   trustOf,
   useSharedConfig,
 } from '../../workbench/automation.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { SettingsRow, SettingsRowActions } from './SettingsRow.tsx';
@@ -31,7 +32,6 @@ const semibold = { fontVariationSettings: fontWeights.semibold };
 export function SharedConfigSettings({ projectId }: { projectId: string }) {
   const t = useTranslations('SharedConfig');
   const th = useTranslations('Harness');
-  const heading = useId();
   const { automation } = useServices();
   const runTask = useSettingsTask(`shared-config:${projectId}`);
   const [tick, setTick] = useState(0);
@@ -47,15 +47,14 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
   if (!status) {
     if (read.state !== 'failed') return null;
     return (
-      <section className="flex flex-col gap-2" aria-labelledby={heading}>
-        <Head id={heading} />
+      <SettingsGroup title={t('title')} bare>
         <p role="alert" className="text-body text-danger">
           {t('readFailed', { message: read.message })}
         </p>
         <Button variant="secondary" className="self-start" onClick={again}>
           {t('readAgain')}
         </Button>
-      </section>
+      </SettingsGroup>
     );
   }
   const trust = trustOf(status);
@@ -100,22 +99,28 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
           ? t('readFailed', { message: status.reason ?? '' })
           : '');
   return (
-    <section
-      className="flex flex-col gap-3"
-      aria-labelledby={heading}
+    <SettingsGroup
+      title={t('title')}
+      bare
       aria-busy={busy || read.state === 'loading' || undefined}
       data-shared-config={status.state}
+      aside={
+        <>
+          <TrustMark trust={trust} />
+          {action ? (
+            <Button
+              ref={opener}
+              variant="tertiary"
+              size="compact"
+              disabled={busy}
+              onClick={action.run}
+            >
+              {action.label}
+            </Button>
+          ) : null}
+        </>
+      }
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Head id={heading} />
-        <code className="text-caption">.corral/</code>
-        <TrustMark trust={trust} className="ms-auto" />
-        {action ? (
-          <Button ref={opener} variant="secondary" disabled={busy} onClick={action.run}>
-            {action.label}
-          </Button>
-        ) : null}
-      </div>
       <p role="status" className="text-body text-muted-foreground empty:hidden">
         {line}
       </p>
@@ -131,7 +136,7 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
         {status.notLoaded.length ? <NotLoadedRow paths={status.notLoaded} /> : null}
       </ul>
       {status.state === 'trusted' || status.state === 'changed' ? (
-        <SettingsRowActions>
+        <div className="flex flex-wrap gap-2">
           <Button variant="tertiary" size="compact" disabled={busy} onClick={again}>
             {t('checkAgain')}
           </Button>
@@ -145,7 +150,7 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
           >
             {th('revoke')}
           </Button>
-        </SettingsRowActions>
+        </div>
       ) : null}
       {reviewing ? (
         <SharedConfigReview
@@ -172,16 +177,7 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
           }}
         />
       ) : null}
-    </section>
-  );
-}
-
-function Head({ id }: { id: string }) {
-  const t = useTranslations('SharedConfig');
-  return (
-    <h3 id={id} className="text-subtitle text-foreground" style={semibold}>
-      {t('title')}
-    </h3>
+    </SettingsGroup>
   );
 }
 

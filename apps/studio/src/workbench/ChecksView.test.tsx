@@ -136,8 +136,7 @@ it('with no checks, the empty state opens the project tools settings of this pro
   const link = empty?.querySelector('a');
   expect(link?.textContent).toBe('Checks.openProjectTools');
   const url = new URL(link?.getAttribute('href') ?? '', 'http://corral.local');
-  expect(url.pathname).toBe('/settings');
-  expect(url.searchParams.get('section')).toBe('workspace');
+  expect(url.pathname).toBe('/settings/project');
   expect(url.searchParams.get('projectId')).toBe('project_a');
   // One empty state, and nothing else to read.
   expect(container.querySelectorAll('[data-testid="check-result"]')).toHaveLength(0);

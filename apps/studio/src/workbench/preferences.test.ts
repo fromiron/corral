@@ -25,6 +25,8 @@ describe('DW-02 workbench preferences', () => {
       inAppNotifications: true,
       chatDensity: 'basic',
       density: 'default',
+      newModel: null,
+      newAdvisor: null,
     });
   });
   it('honors an explicit sidebar width even when it matches the wide default', () => {
@@ -49,6 +51,8 @@ describe('DW-02 workbench preferences', () => {
         inAppNotifications: true,
         chatDensity: 'basic',
         density: 'default',
+        newModel: null,
+        newAdvisor: null,
       });
     }
   });
@@ -63,6 +67,18 @@ describe('DW-02 workbench preferences', () => {
     expect(parsePreferences('{"version":1,"theme":"dark"}').palette).toBeNull();
     for (const palette of ['monokai', 'builtin:', 'custom:Bad Id', 'theme:x', 7, { id: 'x' }])
       expect(parsePreferences(JSON.stringify({ version: 1, palette })).palette).toBeNull();
+  });
+  it('keeps the model and the advisor a new conversation starts with, and reads anything else as none', () => {
+    const read = (value: object) => parsePreferences(JSON.stringify({ version: 1, ...value }));
+    expect(read({ newModel: { modelProfile: 'sol' }, newAdvisor: 'terra' })).toMatchObject({
+      newModel: { modelProfile: 'sol' },
+      newAdvisor: 'terra',
+    });
+    for (const value of ['sol', 3, {}, { modelProfile: 7 }])
+      expect(read({ newModel: value, newAdvisor: { id: 'terra' } })).toMatchObject({
+        newModel: null,
+        newAdvisor: null,
+      });
   });
   it('keeps the chosen send key and reads anything else as Enter', () => {
     expect(parsePreferences('{"version":1,"sendKey":"mod-enter"}').sendKey).toBe('mod-enter');

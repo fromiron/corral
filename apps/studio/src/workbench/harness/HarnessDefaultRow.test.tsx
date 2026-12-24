@@ -3,23 +3,17 @@ import type { HarnessApi } from '@corral/client';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { HarnessDefaultsPage } from './HarnessDefaultsPage.tsx';
+import { HarnessDefaultRow } from './HarnessDefaultRow.tsx';
 
 const fixture = vi.hoisted(() => ({ api: {} as HarnessApi, text: (key: string) => key }));
 vi.mock('use-intl', () => ({ useTranslations: () => fixture.text }));
 vi.mock('../../services.tsx', () => ({ useServices: () => ({ harnesses: fixture.api }) }));
-vi.mock('../../workbench/navigation.ts', () => ({
-  useSettingsNavigation: () => ({ projectId: 'project', link: () => ({}) }),
+vi.mock('../navigation.ts', () => ({
+  useSettingsNavigation: () => ({ link: () => ({ to: '/library/harness' }) }),
 }));
-vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
+vi.mock('../SettingsLifecycle.tsx', () => ({
   useSettingsForm: () => {},
   useSettingsTask: () => async (task: () => Promise<unknown>) => task(),
-}));
-vi.mock('../../workbench/ScopeLadder.tsx', () => ({
-  ScopeLadder: ({ children }: { children?: React.ReactNode }) => <div data-ladder>{children}</div>,
-}));
-vi.mock('../settings/SettingsPage.tsx', () => ({
-  SettingsLayout: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
 vi.mock('@corral/react/components', () => ({
@@ -67,7 +61,7 @@ it.each([1, 2])(
     for (let reload = 0; reload < 2; reload++) {
       const container = document.createElement('div');
       const root = createRoot(container);
-      await act(async () => root.render(<HarnessDefaultsPage scope="project" />));
+      await act(async () => root.render(<HarnessDefaultRow projectId="project" />));
       const select = container.querySelector('select')!;
       expect(select.value).toBe(`harness_named:${revision}`);
       expect(select.selectedOptions[0]?.textContent).toBe(`Original ${revision} · r${revision}`);
@@ -78,17 +72,36 @@ it.each([1, 2])(
   },
 );
 
-it('puts the choice in the ladder and does not name the default a second time beside it', async () => {
+it('saves the chosen Harness for the project and puts the old one back when saving fails', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const empty = { scope: 'project', scopeId: 'project', revision: 1, binding: null };
+  const binding = { profileId: 'writer', revision: 2 };
+  const setDefault = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ...empty, revision: 2, binding });
   fixture.api = {
-    default: async () => ({ scope: 'personal', scopeId: 'default', revision: 1, binding: null }),
-    profileManagement: async () => [],
+    default: async () => empty,
+    profileManagement: async () => [{ ...binding, name: 'Writer', archivedAt: null }],
+    setDefault,
   } as unknown as HarnessApi;
   const container = document.createElement('div');
   const root = createRoot(container);
-  await act(async () => root.render(<HarnessDefaultsPage scope="personal" />));
-  expect(container.querySelector('[data-ladder] select')).not.toBeNull();
-  expect(container.querySelectorAll('select')).toHaveLength(1);
-  expect(container.querySelector('h3')).toBeNull();
+  await act(async () => root.render(<HarnessDefaultRow projectId="project" />));
+  const select = container.querySelector('select')!;
+  const choose = () =>
+    act(async () => {
+      select.value = 'writer:2';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  document.body.append(container);
+  await choose();
+  expect(select.value).toBe('');
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  await choose();
+  expect(setDefault).toHaveBeenLastCalledWith(empty, binding);
+  expect(select.value).toBe('writer:2');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
   await act(async () => root.unmount());
+  container.remove();
 });

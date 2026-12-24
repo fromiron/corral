@@ -189,7 +189,7 @@ async function flush() {
 }
 
 /** Settings › General inside the settings lifecycle, open while `?settings=` is in the URL. */
-async function show() {
+async function show({ all: every = true } = {}) {
   function Shell() {
     const open = useRouterState({
       select: (state) => Boolean((state.location.search as Record<string, unknown>).settings),
@@ -228,6 +228,8 @@ async function show() {
     await router.load();
   });
   await flush();
+  const more = button(T.showAll);
+  if (every && more) await click(more);
   return { container, router };
 }
 
@@ -376,6 +378,27 @@ function importReason() {
 const SLOW = { timeout: 10_000 };
 
 describe('the personal themes in the gallery', () => {
+  it('stay behind one tile while the app follows system, light or dark and none was made', async () => {
+    await show({ all: false });
+    expect(all('[data-appearance] [role="radio"]')).toHaveLength(3);
+    expect(document.querySelector('[data-personal-themes]')).toBeNull();
+    await click(button(T.showAll));
+    expect(button(T.showAll)).toBeNull();
+    expect(document.querySelector('[data-personal-themes]')).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('aria-label')).toBe(
+        BUILTIN_THEMES[0]?.palette.name,
+      ),
+    );
+  });
+
+  it('are open from the start when a theme is applied', async () => {
+    chooseAppearance('builtin:monokai');
+    await show({ all: false });
+    expect(button(T.showAll)).toBeNull();
+    expect(checked()).toEqual(['Monokai']);
+  });
+
   it('are their label, Import and the New theme tile while there are none', async () => {
     await show();
     const group = must(document.querySelector('[data-personal-themes]'), 'personal group');

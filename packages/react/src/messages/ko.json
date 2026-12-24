@@ -136,15 +136,13 @@
     "model": "이미지 모델 ID",
     "modelHint": "이미지 모델 목록이 없어, 이미지 API에 보낼 모델 이름을 직접 입력합니다.",
     "timeout": "제한 시간(초)",
-    "reasoningNote": "현재 텍스트 모델이 이번 요청의 추론 설정에 따라 이미지 프롬프트를 작성합니다.",
     "idPending": "연결 모델과 이미지 모델 ID를 정하면 정해집니다.",
     "invalid": "모든 항목에 유효한 값을 입력하세요.",
     "duplicate": "이미 사용 중인 이미지 프로필 ID입니다. 기존 프로필을 수정하세요.",
     "save": "이미지 프로필 저장",
     "saving": "저장 중…",
-    "add": "이미지 프로필 추가",
-    "needsApiKey": "이 프로필은 구독 로그인을 씁니다. 이미지 생성에는 API 키가 필요합니다.",
-    "toolsHint": "대화에서 내장 모델을 선택한 뒤 첨부(＋) → 이번 요청의 도구 → 이미지 프로필을 여세요."
+    "add": "프로필 추가",
+    "needsApiKey": "이 프로필은 구독 로그인을 씁니다. 이미지 생성에는 API 키가 필요합니다."
   },
   "Studio": {
     "title": "Corral Studio",
@@ -317,8 +315,6 @@
     "cacheShare": "입력 중 캐시 읽기",
     "typeCosts": "유형별 비용",
     "typeTokens": "유형별 토큰",
-    "costTrend": "비용 추이",
-    "tokensTrend": "처리 토큰 추이",
     "subscriptions": "구독 {count, number}건",
     "retries": "재시도 {count, number}건",
     "compactions": "문맥 요약 {count, number}건",
@@ -334,7 +330,9 @@
     "selectProvider": "{provider}만 보기",
     "openConversation": "{title} 열기",
     "details": "자세히 보기",
-    "unavailableSession": "대화 정보 없음"
+    "unavailableSession": "대화 정보 없음",
+    "remainingLimits": "남은 한도",
+    "used": "쓴 양"
   },
   "FirstRequest": {
     "label": "첫 요청",
@@ -562,7 +560,7 @@
       "missing": "원본 폴더를 찾을 수 없음",
       "ready": "연결한 원본 폴더",
       "unknown": "원본 폴더 상태를 확인할 수 없음",
-      "settings": "폴더 및 도구 열기"
+      "settings": "프로젝트 설정 열기"
     },
     "environment": {
       "folder": "원본 폴더",
@@ -664,14 +662,6 @@
   "Models": {
     "loadFailed": "모델 설정을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.",
     "loading": "모델 설정을 불러오는 중…",
-    "tabs": {
-      "label": "모델 설정",
-      "profiles": "프로필",
-      "localAi": "로컬 AI",
-      "images": "이미지",
-      "usage": "사용량",
-      "connections": "연결"
-    },
     "browserOnly": "모델 설정은 로컬 서버가 필요합니다. 브라우저 데모는 항상 시뮬레이션 에이전트를 씁니다.",
     "noLive": "이 서버는 모델을 끄고 시작했습니다. 모델을 켜고 다시 시작하면 연결할 수 있습니다.",
     "endpointChanged": "키를 넣은 뒤 엔드포인트 주소가 바뀌었습니다. 키를 다시 넣으세요.",
@@ -683,7 +673,20 @@
     "profile": "프로필",
     "model": "모델",
     "status": "상태",
-    "ready": "준비됨"
+    "ready": "준비됨",
+    "parts": {
+      "connections": "연결",
+      "profiles": "프로필",
+      "images": "이미지",
+      "localAi": "로컬 AI"
+    },
+    "roles": {
+      "title": "어디에 무엇을 쓰는지",
+      "new": "새 대화",
+      "advisor": "어드바이저",
+      "advisorModel": "어드바이저 모델",
+      "failed": "저장하지 못했습니다. 다시 시도하세요."
+    }
   },
   "MessageBody": {
     "agentAsked": "에이전트 질문",
@@ -1809,7 +1812,7 @@
     "copyHeading": "워크트리",
     "noFolder": "이 대화에 워크트리를 만들려면 프로젝트 원본 폴더를 연결하세요.",
     "notGitCopy": "워크트리는 Git 저장소에서만 만듭니다. 이 폴더는 Git 저장소가 아닙니다.",
-    "openFolderSettings": "폴더 및 도구 열기",
+    "openFolderSettings": "프로젝트 설정 열기",
     "create": "{head}에서 워크트리 만들기",
     "includeHint": "스테이징 여부를 유지합니다. 무시한 파일과 추적하지 않는 비밀 파일은 원본 폴더에만 남습니다.",
     "createHint": "원본 폴더의 커밋하지 않은 변경 {changed, plural, other {#개}}는 들어가지 않습니다.",
@@ -1992,7 +1995,8 @@
     "writeState": {
       "planned": "시작함",
       "failed": "실패"
-    }
+    },
+    "folder": "폴더"
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2370,7 +2374,6 @@
     "save": "저장",
     "settings": "설정",
     "general": "일반",
-    "workspace": "폴더 및 도구",
     "shortcuts": "단축키",
     "about": "앱 정보",
     "diagnostics": "진단",
@@ -2473,7 +2476,8 @@
     "developmentBuild": "개발 빌드",
     "manualUpdates": "이 빌드는 스스로 업데이트하지 않습니다. 새 릴리스는 직접 설치하세요.",
     "homeTitle": "무엇을 할지 알려 주세요",
-    "agentActivity": "에이전트 활동"
+    "agentActivity": "에이전트 활동",
+    "notifyGroup": "알림"
   },
   "Composer": {
     "branchInputsUnavailable": "일부 입력을 가져올 수 없습니다.",
@@ -2861,7 +2865,8 @@
     "makeCopy": "워크트리 만들기",
     "copyExists": "이 대화에는 이미 워크트리가 있습니다",
     "noFolder": "먼저 프로젝트 원본 폴더를 연결하세요",
-    "gitCommit": "스테이지한 변경 커밋"
+    "gitCommit": "스테이지한 변경 커밋",
+    "projectSettings": "{name} 설정"
   },
   "Refusal": {
     "signin": "이 요청이 쓰는 모델이 연결되어 있지 않습니다. 설정 › 모델에서 로그인하거나 시뮬레이션 에이전트로 보내세요.",
@@ -2898,8 +2903,6 @@
   },
   "Harness": {
     "heading": "하네스",
-    "sharedScope": "공유 하네스를 저장하면 이 하네스를 사용하는 모든 기본 설정에 반영됩니다.",
-    "localOnly": "하네스는 로컬 Corral 서버에서 사용할 수 있습니다.",
     "resources": "리소스",
     "sourceKind": "소스 종류",
     "local": "로컬 폴더",
@@ -2914,7 +2917,6 @@
     "trust": "이 내용 신뢰",
     "revoke": "신뢰 해제",
     "nativeWarning": "네이티브 확장은 파일·네트워크·프로세스에 접근할 수 있습니다. Corral은 확장의 직접 동작을 샌드박스로 통제하지 않습니다. 검토한 코드만 신뢰하세요.",
-    "skillScripts": "스킬 스크립트는 자동 실행되지 않습니다.",
     "profile": "저장된 하네스",
     "newProfile": "새 하네스",
     "name": "하네스 이름",
@@ -2926,14 +2928,12 @@
     "toolsHint": "이름을 쉼표로 구분하세요. 상위 설정의 제한은 유지됩니다.",
     "commands": "시작 명령",
     "commandsHint": "한 줄에 확장 명령 하나를 입력하세요. 첫 모델 요청 전에 실행합니다. 리소스 다시 로드와 실행 중 명령은 지원하지 않습니다.",
-    "skillChoices": "이 하네스가 쓰는 스킬",
-    "useExtension": "확장 {name} 사용",
     "skillMode": "스킬 적용 방식 {name}",
     "auto": "자동 · 필요할 때 읽기",
     "explicit": "명시 · 스킬 명령으로 적용",
     "mandatory": "필수 · 매 요청 적용",
     "required": "필수 로드 {name}",
-    "save": "하네스 저장",
+    "save": "저장",
     "saved": "revision {revision} 저장됨",
     "preview": "적용 설정 미리보기",
     "previewHeading": "적용 설정",
@@ -2946,7 +2946,6 @@
     "run": "실행",
     "none": "없음",
     "defaults": "다음 실행의 기본값",
-    "defaultSaved": "기본값을 저장했습니다.",
     "basic": "기본 · 스킬·확장 없음",
     "manage": "하네스 관리",
     "manageShort": "관리",
@@ -3131,13 +3130,17 @@
     "permissionAddCondition": "인자 조건 추가",
     "permissionRemoveRule": "규칙 삭제",
     "permissionAddRule": "규칙 추가",
-    "ladderTitle": "실행이 쓰는 하네스",
-    "ladder": {
-      "personal": "개인 기본값",
-      "project": "프로젝트 기본값",
-      "run": "이번 실행"
-    },
-    "ladderRule": "뒤에서 선택한 설정이 앞선 기본값보다 우선합니다. 더 엄격한 제한과 필수 리소스는 유지됩니다."
+    "newConversations": "새 대화에서 쓸 하네스",
+    "openInLibrary": "라이브러리에서 열기",
+    "usedIn": "쓰는 곳",
+    "useIn": "{name}에서 쓰기",
+    "useRevision": "r{revision, number}로 바꾸기",
+    "useRevisionIn": "{name}에서 r{revision, number}로 바꾸기",
+    "contents": "들어 있는 것",
+    "allowedWork": "할 수 있는 일",
+    "countSkills": "스킬 {count, number}개",
+    "countMcp": "MCP {count, number}개",
+    "countHooks": "Hook·확장 {count, number}개"
   },
   "LspProposals": {
     "heading": "언어 서버 변경 제안",
@@ -3203,9 +3206,6 @@
   },
   "LocalAi": {
     "heading": "로컬 AI",
-    "model": {
-      "meeting": "회의 분석: {name}"
-    },
     "state": {
       "unsupported": "이 환경에서 사용할 수 없음",
       "missing": "설치 안 됨",
@@ -3238,8 +3238,8 @@
       "auto": "자동"
     },
     "running": "실행 중: {device}",
-    "notRunning": "실행 중이 아님",
-    "notVerified": "이 컴퓨터에서 확인되지 않음"
+    "notVerified": "이 컴퓨터에서 확인되지 않음",
+    "meeting": "회의 분석"
   },
   "ProjectMcpAdd": {
     "readFailed": "추가 기록을 읽지 못했습니다.",
@@ -3309,7 +3309,6 @@
     "importSkills": "가져오기",
     "skillSaveFailed": "스킬을 저장하지 못했습니다. 다시 시도하세요.",
     "readFailed": "내용을 불러오지 못했습니다.",
-    "whenToUse": "언제 쓰는지",
     "skillSearch": "스킬 검색",
     "needsTrust": "사용 승인 필요",
     "skillDisabled": "꺼짐",
@@ -3323,7 +3322,6 @@
     "restoreSkill": "복원",
     "usage": "사용처",
     "policies": "실행 정책",
-    "noPolicies": "이 버전을 사용하는 실행 정책이 없습니다.",
     "addHook": "Hook·확장 추가",
     "create": "새로 작성",
     "editCopy": "사본 편집",
@@ -3367,7 +3365,6 @@
     "target": "사용 설정 대상",
     "personal": "개인 기본 하네스",
     "project": "프로젝트 기본 하네스",
-    "manageProfiles": "하네스 관리",
     "reload": "저장값 새로 읽기",
     "search": "이름·설명 검색",
     "archived": "보관됨",
@@ -3378,17 +3375,14 @@
     "loadingContent": "내용을 불러오는 중…",
     "useInProfile": "{name}에서 사용",
     "nextRun": "진행 중인 실행은 바뀌지 않습니다. 독립 하네스를 수정했다면 역할에서 새 revision을 선택하세요.",
-    "trustBeforeUse": "내용을 확인하고 신뢰해야 하네스에서 선택할 수 있습니다.",
     "packageTrust": "신뢰는 이 패키지의 모든 파일에 적용됩니다. 목록에서 제거해도 신뢰가 철회되지는 않습니다.",
     "archive": "목록에서 제거",
     "restore": "복구",
     "archiveConfirm": "목록에서 제거하시겠습니까? 현재 사용하는 설정과 과거 실행에서는 계속 사용됩니다. 보관 목록에서 복구할 수 있습니다.",
     "usages": "설정에서 사용 중인 버전",
-    "usageDiagnostics": "진단 정보",
     "usageUnknownProject": "확인할 수 없는 프로젝트",
     "unused": "참조하는 하네스가 없습니다.",
     "usedBy": "사용 중인 하네스",
-    "newCopy": "편집한 후속 버전이 있습니다.",
     "viewCopy": "새 사본 보기",
     "advanced": "고급 상세 · 파일과 내용 해시",
     "copy": "복제",
@@ -3403,7 +3397,6 @@
     "serverName": "서버 이름",
     "enabled": "프로젝트에서 사용 허용",
     "disabled": "비활성",
-    "mcpEnableHint": "다음 실행부터 적용됩니다. 역할의 하네스에서도 서버와 도구를 선택해야 합니다.",
     "command": "실행 파일",
     "arguments": "인자 · 한 줄에 하나",
     "argsHint": "셸 따옴표 없이 실제 인자를 입력합니다. 공백이 포함된 경로도 한 줄에 입력하세요.",
@@ -3429,7 +3422,6 @@
     "selectTools": "하네스에 사용할 도구",
     "allowTools": "선택한 도구와 서버 사용",
     "toolDiscoveryHint": "도구 선택은 허용 목록을 바꿉니다. 상위 설정의 제한과 실행 시 승인은 유지됩니다.",
-    "mcpUsageEmpty": "현재 기본 설정에서 사용하지 않습니다.",
     "refresh": "새로고침",
     "replaceVersion": "이 하네스의 이전 버전 {count}개를 새 사본으로 교체하시겠습니까? 이전 실행과 다른 하네스는 바뀌지 않습니다.",
     "connectionOptions": "고급 연결 설정",
@@ -3472,7 +3464,11 @@
     "emptyMcp": "아직 MCP 서버가 없습니다",
     "noArchived": "보관한 항목이 없습니다.",
     "onlyArchived": "모든 항목이 보관됐습니다. 보관한 항목을 보이면 나타납니다.",
-    "checkTools": "도구 확인"
+    "checkTools": "도구 확인",
+    "hookGroup": "Hook",
+    "extensionGroup": "확장",
+    "connectedServers": "등록한 서버",
+    "emptyHarness": "아직 하네스가 없습니다"
   },
   "BuiltinSkills": {
     "corral-change-report": "바꾼 파일을 실제 확인 결과·적용 상태와 함께 보고합니다.",
@@ -3513,93 +3509,81 @@
     "verify-content": "주장이 출처에 기대도록 근거 있는 콘텐츠 목록을 만듭니다.",
     "corral-browser-verification": "신뢰한 로컬 브라우저 픽스처에서 Playwright 관찰로 변경이 동작함을 보입니다."
   },
+  "BuiltinSkillNames": {
+    "corral-change-report": "변경 보고",
+    "corral-delegation": "조사 나누기",
+    "corral-evidence": "근거 대기",
+    "corral-handoff": "넘기는 글",
+    "corral-interactive-plan": "계획 고르기",
+    "corral-review": "결과 검토",
+    "corral-review-brief": "검토 브리프",
+    "corral-verification": "검사 결과 확인",
+    "corral-visual-blocks": "차트와 비교",
+    "ask-the-record": "기록에서 이유 찾기",
+    "behavior-pin": "지금 동작 고정",
+    "break-it": "부숴 보기",
+    "change-impact": "변경 영향",
+    "comment-hygiene": "주석 정리",
+    "doc-writing": "기술 문서 쓰기",
+    "engineering-principles": "엔지니어링 원칙",
+    "failing-test-first": "실패하는 테스트 먼저",
+    "measure-first": "재고 나서 고치기",
+    "pick-and-graft": "답을 비교해 합치기",
+    "plain-prose": "쉬운 글",
+    "prove-it": "끝난 일 확인",
+    "root-cause": "원인 찾기",
+    "shape-first": "구조 먼저 정하기",
+    "smallest-change": "가장 작은 변경",
+    "trace-the-code": "코드 따라가기",
+    "audit-design": "디자인 점검",
+    "check-accessibility": "접근성 확인",
+    "design-workflow": "디자인 진행",
+    "edit-copy": "문구 다듬기",
+    "map-flows": "흐름 그리기",
+    "plan-structure": "화면 구조 잡기",
+    "review-components": "컴포넌트 점검",
+    "review-motion": "움직임 점검",
+    "review-visuals": "시각 값 점검",
+    "verify-changes": "변경 확인",
+    "verify-content": "내용 근거 확인",
+    "corral-browser-verification": "브라우저 확인"
+  },
   "Library": {
     "title": "라이브러리",
     "views": "라이브러리 보기",
     "view": {
       "skills": "스킬",
       "bots": "봇",
-      "resources": "리소스"
+      "mcp": "MCP 서버",
+      "hooks": "Hook·확장",
+      "harness": "하네스"
     },
     "project": "프로젝트",
     "back": "돌아가기",
     "loadFailed": "라이브러리를 불러오지 못했습니다.",
     "retry": "다시 시도",
     "skills": {
-      "policiesFailed": "실행 정책을 확인하지 못했습니다."
+      "policiesFailed": "실행 정책을 확인하지 못했습니다.",
+      "mine": "내가 만든 것",
+      "packs": {
+        "core": "Corral",
+        "coding": "코딩",
+        "design": "디자인",
+        "browser": "브라우저"
+      },
+      "more": "다른 동작"
     },
-    "resources": {
-      "group": {
-        "hooks": "Hook",
-        "extensions": "확장",
-        "packages": "패키지",
-        "mcp": "MCP 서버"
-      },
-      "name": "이름",
-      "scope": "범위",
-      "status": "상태",
-      "cause": "원인과 다음 행동",
-      "actions": "동작",
-      "scopes": {
-        "personal": "개인",
-        "project": "프로젝트"
-      },
-      "states": {
-        "ready": "사용 가능",
-        "untrusted": "신뢰 필요",
-        "archived": "보관됨",
-        "enabled": "사용",
-        "disabled": "사용 안 함",
-        "removed": "제거됨",
-        "refused": "설치 안 됨",
-        "failed": "실패"
-      },
-      "trustNext": "사용하기 전에 검토하고 신뢰하세요.",
-      "manage": "관리",
-      "manageNamed": "{name} 관리",
-      "loading": "불러오는 중…",
-      "loadFailed": "{group} 목록을 불러오지 못했습니다.",
-      "retry": "다시 시도",
-      "localOnly": "로컬 서버에서 사용",
-      "issue": {
-        "package_limit": {
-          "cause": "설치 거부: 패키지가 크기 또는 파일 수 한도를 넘었습니다.",
-          "next": "필요 없는 파일을 빼거나 패키지를 나눈 뒤 다시 검토하세요."
-        },
-        "root_skill": {
-          "cause": "패키지 루트에 SKILL.md가 있어 패키지 전체를 Skill 하나로 읽었고, 확장은 불러오지 않았습니다.",
-          "next": "확장을 쓰려면 SKILL.md를 하위 Skill 폴더로 옮기고 패키지를 다시 설치하세요."
-        },
-        "extension_load_failed": {
-          "cause": "실행을 시작할 때 확장을 불러오지 못했습니다.",
-          "next": "설정에서 확장의 신뢰와 버전을 확인한 뒤 다시 실행하세요."
-        },
-        "resource_invalid": {
-          "cause": "리소스 내용이 올바르지 않습니다.",
-          "next": "리소스를 다시 검토하거나 사본을 편집하세요."
-        },
-        "policy_denied": {
-          "cause": "하네스의 정책이 이 리소스를 허용하지 않습니다.",
-          "next": "하네스의 정책을 바꾸거나 이 리소스를 빼세요."
-        },
-        "sdk_start_failed": {
-          "cause": "이 리소스로 에이전트 런타임을 시작하지 못했습니다.",
-          "next": "진단을 확인한 뒤 다시 실행하세요."
-        }
-      },
-      "emptyTitle": "아직 리소스가 없습니다",
-      "addKinds": "리소스 추가"
-    }
+    "localOnly": "로컬 서버에서 사용",
+    "closeDetail": "목록으로 돌아가기",
+    "loading": "불러오는 중…",
+    "listFailed": "목록을 불러오지 못했습니다.",
+    "openHarnesses": "하네스에서 고르기"
   },
   "Navigation": {
     "app": "앱",
     "agents": "에이전트 구성",
     "project": "프로젝트",
-    "projectFolder": "폴더 및 도구",
     "pullRequests": "풀 리퀘스트",
-    "settingsFor": "설정 대상",
-    "onThisPage": "이 화면에서",
-    "chooseProject": "프로젝트 선택",
     "projectRequired": "설정을 관리할 프로젝트를 선택하세요.",
     "location": "현재 위치",
     "switchProject": "프로젝트 바꾸기: {name}",
@@ -3609,20 +3593,17 @@
     "openRunDetails": "실행 상세 열기",
     "closeControls": "제어 닫기",
     "firstRequestHint": "대화에서 필요한 작업을 요청하세요.",
-    "addToWorkStyle": "하네스에서 연결하기",
-    "connectWorkStyle": "하네스에 연결",
     "finishConnecting": "사용 설정 닫기",
-    "projectDefaults": "프로젝트 기본 하네스",
-    "chooseProjectDefaults": "프로젝트를 선택해 기본 하네스 관리",
     "design": "설계",
     "testRun": "실행 시험",
     "prepareExecution": "실행 준비",
     "closeResult": "결과 닫기",
-    "personalDefaults": "개인 기본 하네스",
     "conversation": "대화",
     "switchSession": "대화 바꾸기",
     "switchNamedSession": "대화 바꾸기: {name}",
-    "openParent": "부모 대화 열기: {title}"
+    "openParent": "부모 대화 열기: {title}",
+    "screen": "화면",
+    "models": "모델"
   },
   "WorkPlan": {
     "heading": "작업 계획",
@@ -4012,8 +3993,8 @@
     },
     "action": {
       "models": "모델 열기",
-      "workspace": "폴더 및 도구 열기",
-      "retry": "다시 시도"
+      "retry": "다시 시도",
+      "project": "프로젝트 설정 열기"
     },
     "copy": "진단 정보 복사",
     "copied": "진단 정보를 복사했습니다",
@@ -4124,7 +4105,8 @@
       "brightMagenta": "밝은 자홍",
       "brightCyan": "밝은 청록",
       "brightWhite": "밝은 흰색"
-    }
+    },
+    "showAll": "테마 모두 보기"
   },
   "SessionSearch": {
     "title": "모든 프로젝트의 대화·결과 검색",
@@ -4475,7 +4457,6 @@
     "removed": "제거됨",
     "remove": "제거",
     "removeConfirm": "이후 실행에서 이 패키지를 제거하시겠습니까? 기존 실행의 스냅샷은 보존됩니다.",
-    "nextRun": "변경은 이후 실행에 적용됩니다. 기존 실행은 고정된 리소스를 유지합니다.",
     "added": "추가한 파일",
     "changed": "변경한 파일",
     "deleted": "제거한 파일",
@@ -4483,9 +4464,10 @@
     "busy": "패키지를 불러오는 중…",
     "openStyles": "신뢰와 하네스 관리",
     "registerMcp": "비활성 상태로 등록",
-    "registeredMcp": "비활성 상태로 등록했습니다. MCP 설정에서 인증 정보와 활성화를 설정하세요.",
+    "registeredMcp": "비활성 상태로 등록했습니다. MCP 서버에서 인증 정보와 활성화를 설정하세요.",
     "mcpSettings": "MCP 설정 열기",
-    "chooseProject": "MCP 서버를 등록할 프로젝트를 선택하세요."
+    "chooseProject": "MCP 서버를 등록할 프로젝트를 선택하세요.",
+    "readAsOneSkill": "루트에 SKILL.md가 있어 패키지 전체를 스킬 하나로 읽었습니다. 확장까지 쓰려면 SKILL.md를 하위 폴더로 옮기고 다시 설치하세요."
   },
   "SkillQuality": {
     "title": "평가·채택·롤백",
@@ -4796,7 +4778,7 @@
     "proofLoginHelp": "{origin}의 테스트 계정을 사용하세요. 앱에 필요한 항목 이름을 쉼표로 구분해 입력하세요. 값은 입력하지 마세요.",
     "proofLoginWarning": "쿠키는 포트가 달라도 공유될 수 있습니다. 이 앱의 테스트 데이터만 선택하세요. 로그인 상태로 캡처하면 두 버전의 앱이 이 데이터를 읽습니다. 이 시나리오에 저장된 로그인은 새 로그인으로 바뀝니다.",
     "proofLoginReading": "시나리오를 불러오는 중…",
-    "proofLoginMissing": "워크트리를 만들고 폴더 및 도구에서 시각 비교 시나리오를 등록하세요.",
+    "proofLoginMissing": "워크트리를 만들고 프로젝트 설정에서 시각 비교 시나리오를 등록하세요.",
     "proofLoginSaved": "이 기기에 최대 24시간 저장합니다. Proof Brief에서 로그인 상태로 캡처를 선택하세요.",
     "proofLoginFailed": "테스트 로그인을 저장할 수 없습니다. 페이지와 항목 이름, 워크트리를 확인하세요.",
     "proofDone": "완료",
@@ -5249,7 +5231,7 @@
     "current": "현재 기준",
     "output": "출력",
     "draftFix": "수정 요청 작성",
-    "openProjectTools": "폴더 및 도구 열기"
+    "openProjectTools": "프로젝트 설정 열기"
   },
   "Materials": {
     "heading": "지침·메모리",
@@ -5348,7 +5330,7 @@
         "source_drift": "캡처하는 동안 파일이 바뀌었습니다."
       },
       "next": {
-        "scenario_not_configured": "폴더 및 도구에서 시나리오를 추가하세요.",
+        "scenario_not_configured": "프로젝트 설정에서 시나리오를 추가하세요.",
         "browser_unavailable": "Chrome이나 Chromium을 설치한 뒤 다시 캡처하세요.",
         "build_failed": "시나리오의 서비스 명령을 확인한 뒤 다시 캡처하세요.",
         "readiness_failed": "시나리오의 준비 조건을 확인한 뒤 다시 캡처하세요.",
@@ -5671,7 +5653,7 @@
     "title": "배포",
     "profile": "배포 구성",
     "review": "배포 검토",
-    "empty": "폴더 및 도구에서 배포 구성을 등록하세요.",
+    "empty": "프로젝트 설정에서 배포 구성을 등록하세요.",
     "unsaved": "이 워크트리의 미저장 변경을 저장하거나 닫은 뒤 다시 검토하세요.",
     "noCopy": "먼저 워크트리를 만드세요.",
     "changed": "워크트리나 검토 내용이 바뀌었습니다. 다시 확인하세요.",
@@ -5924,10 +5906,10 @@
     "title": "비서",
     "defaultName": "코리",
     "greeting": "안녕하세요, {name}입니다.",
-    "heading": "무엇부터 시작할까요?",
+    "heading": "할 일을 알려 주세요",
     "label": "비서에게 보낼 말",
     "ask": "메시지를 입력하세요",
-    "askFirst": "어떤 일을 도와드릴까요?",
+    "askFirst": "도울 일을 적어 주세요",
     "connect": "모델 연결",
     "demo": "모델 없이 데모 보기",
     "suggest": {
@@ -6439,21 +6421,6 @@
     "estimatedCost": "추정 {value}",
     "reportedCost": "보고 {value}",
     "more": "이전 요청 더 보기",
-    "chart": {
-      "caption": "불러온 요청 {requests}건, 모델 {models}개",
-      "excluded": "토큰 수를 모르는 값이 있는 요청 {count}건",
-      "partial": "{value} · 미확인 {count}건",
-      "time": "시간순 요청",
-      "subscription": "구독 {count}건",
-      "unknownCost": "가격 미확인 {count}건",
-      "reportedZero": "보고 {value} · {count}건",
-      "estimatedZero": "추정 {value} · {count}건",
-      "models": "모델별 토큰 합계",
-      "input": "입력 토큰, 채움",
-      "output": "출력 토큰, 빗금",
-      "cache": "캐시 읽기, 점",
-      "unknownMark": "미확인, 빈 마름모"
-    },
     "purpose": {
       "turn": "대화",
       "retry": "재시도",
@@ -6591,7 +6558,6 @@
     "runInfo": "실행 정보",
     "steer": "지시하기",
     "relations": "작업 관계",
-    "settings": "설정",
     "views": "실행 보기",
     "graph": "관계도",
     "events": "이벤트",
@@ -6787,7 +6753,7 @@
     "unreachable": "Corral 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.",
     "other": "일을 끝내지 못했습니다. 다시 시도하세요.",
     "actions": {
-      "openFolderSettings": "폴더 및 도구 열기",
+      "openFolderSettings": "프로젝트 설정 열기",
       "changePolicy": "정책 바꾸기",
       "openHarness": "하네스 열기"
     }
@@ -7373,7 +7339,7 @@
         "alt": "{side} · {scenario}, {width, number}×{height, number}, {theme}",
         "stale": "낡은 캡처 쌍 {count}개는 올리지 않습니다.",
         "headingRemoved": "설명에 {heading} 절이 없으면 캡처를 올리지 않습니다.",
-        "notReady": "설정 → 풀 리퀘스트 → PR에 올리는 캡처 쌍에서 업로드 위치를 확인하세요.",
+        "notReady": "프로젝트 설정의 PR에 올리는 캡처 쌍에서 업로드 위치를 확인하세요.",
         "unavailable": {
           "uncommitted": "워크트리에 커밋하지 않은 변경이 있어 캡처가 이 커밋의 것이 아닙니다.",
           "base_differs": "브리프의 Base가 이 PR의 Base와 달라 캡처를 올리지 않습니다."
@@ -7431,7 +7397,8 @@
     "reportCommit": "증거 보고서 커밋",
     "route": "PR을 여는 길",
     "saveFailed": "저장하지 못했습니다.",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "body": "본문 미리 보기"
   },
   "PullRequestImages": {
     "title": "PR에 올리는 캡처 쌍",
@@ -8419,7 +8386,7 @@
     "off": "사용 안 함",
     "unavailable": "{name} (사용할 수 없음)",
     "missingImage": "사용할 수 있는 이미지 프로필을 선택하거나 이미지 생성을 꺼 주세요.",
-    "addImage": "이미지를 생성하려면 설정 → 모델 → 이미지에서 프로필을 추가하세요.",
+    "addImage": "이미지를 생성하려면 설정 → 모델에서 프로필을 추가하세요.",
     "default": "대화 설정 따르기",
     "missingHarness": "하네스를 사용할 수 없습니다. 저장된 버전을 확인하거나 대화 설정을 선택하세요.",
     "clear": "초기화",
@@ -8427,11 +8394,11 @@
     "apply": "이번만 적용",
     "mcpCount": "MCP 도구 {count}개",
     "mcpHint": "프로젝트와 개인 설정의 제한이 적용됩니다.",
-    "mcpEmpty": "설정 → MCP 서버에서 연결을 추가하세요.",
+    "mcpEmpty": "라이브러리 → MCP 서버에서 연결을 추가하세요.",
     "mcpFailed": "프로젝트의 MCP 연결을 불러오지 못했습니다.",
     "loading": "연결 불러오는 중…",
     "noTools": "이 연결에서 제공하는 도구가 없습니다.",
-    "mcpDisabled": "설정 → MCP 서버에서 사용할 연결을 켜세요."
+    "mcpDisabled": "라이브러리 → MCP 서버에서 사용할 연결을 켜세요."
   },
   "WorkResult": {
     "conditions": "완료 조건",

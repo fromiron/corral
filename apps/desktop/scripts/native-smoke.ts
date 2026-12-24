@@ -195,7 +195,6 @@ try {
     'NotAllowedError',
   );
   console.log('Native permission boundary: microphone and camera denied.');
-  // Folder linking and trust are in the settings dialog's Folders & tools.
   const folder = await openFolderSettings(page);
   await application.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });

@@ -1,0 +1,144 @@
+import type { ModelProfileView } from '@corral/client';
+import type { ModelChoice } from '@corral/contracts';
+import { Switch } from '@corral/react/components';
+import { type ReactNode, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
+import { useAssistant } from '../../workbench/assistant.ts';
+import { useExternalAgents } from '../../workbench/automation.ts';
+import { modelChoiceFor } from '../../workbench/modelChoice.ts';
+import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
+import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
+
+export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] }) {
+  const t = useTranslations('Models.roles');
+  const profiles = useModelProfiles();
+  const agents = useExternalAgents().value?.agents ?? [];
+  const { newModel, newAdvisor } = usePreferences();
+  const { client, profile: assistant, reload } = useAssistant();
+  const run = useSettingsTask('assistant-model');
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!profiles || (!listed.length && !agents.length)) return null;
+  const assistantModel = async (model: ModelChoice) => {
+    if (!client || !assistant) return;
+    setSaving(true);
+    setFailed(false);
+    const { revision, updatedAt: _, ...draft } = assistant;
+    try {
+      await run(() => client.save({ expectedRevision: revision, draft: { ...draft, model } }));
+    } catch {
+      setFailed(true);
+    }
+    await reload();
+    setSaving(false);
+  };
+  const started = modelChoiceFor(newModel, profiles);
+  return (
+    <SettingsGroup title={t('title')}>
+      <Role name={t('new')}>
+        <RoleModel
+          label={t('new')}
+          value={started}
+          profiles={profiles}
+          agents={agents}
+          onChange={(model) => changePreferences({ newModel: model })}
+        />
+      </Role>
+      {assistant ? (
+        <Role name={assistant.name} problem={failed ? t('failed') : null}>
+          <RoleModel
+            label={assistant.name}
+            value={modelChoiceFor(assistant.model ?? null, profiles)}
+            profiles={profiles}
+            agents={agents}
+            disabled={saving}
+            onChange={(model) => void assistantModel(model)}
+          />
+        </Role>
+      ) : null}
+      <Role name={t('advisor')}>
+        {newAdvisor ? (
+          <RoleModel
+            label={t('advisorModel')}
+            value={{ modelProfile: newAdvisor }}
+            profiles={profiles}
+            plain
+            onChange={(model) => changePreferences({ newAdvisor: model.modelProfile })}
+          />
+        ) : null}
+        <Switch
+          label={t('advisor')}
+          className="-mr-3 [&>span:last-child]:sr-only"
+          checked={Boolean(newAdvisor)}
+          onToggle={() =>
+            changePreferences({
+              newAdvisor: newAdvisor ? null : modelChoiceFor(null, profiles).modelProfile,
+            })
+          }
+        />
+      </Role>
+    </SettingsGroup>
+  );
+}
+
+function Role({
+  name,
+  problem = null,
+  children,
+}: {
+  name: string;
+  problem?: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="settings-row">
+      <div className="shrink-0">
+        <h3>{name}</h3>
+        {problem ? (
+          <p role="alert" className="text-danger">
+            {problem}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex w-full min-w-0 items-center justify-end gap-2 has-[>[role=switch]:only-child]:w-auto sm:max-w-96">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function RoleModel({
+  label,
+  value,
+  profiles,
+  agents,
+  plain = false,
+  disabled = false,
+  onChange,
+}: {
+  label: string;
+  value: ModelChoice;
+  profiles: ProfileInfo[];
+  agents?: Parameters<typeof AutoModelMenu>[0]['agents'];
+  plain?: boolean;
+  disabled?: boolean;
+  onChange: (model: ModelChoice) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <AutoModelMenu
+      field={{ kind: 'compare', label }}
+      value={value}
+      profiles={profiles}
+      {...(agents ? { agents } : {})}
+      showReasoning={!plain}
+      disabled={disabled}
+      open={open}
+      onOpenChange={setOpen}
+      onChange={onChange}
+    />
+  );
+}

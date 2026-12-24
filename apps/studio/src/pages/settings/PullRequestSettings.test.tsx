@@ -12,7 +12,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { PullRequestBodySettingsPage } from './PullRequestBodySettingsPage.tsx';
+import { PullRequestSettings } from './PullRequestSettings.tsx';
 import { prBlockInner, SAMPLE_INPUT, SAMPLE_RENDER, samplePrBody } from './prBodySample.ts';
 
 // docs/specs/features/pull-requests.md, "PR에 싣는 것": the pane is the sample, and its
@@ -84,7 +84,7 @@ async function mount({
               link: (section) => ({ to: '/settings', search: { section }, resetScroll: false }),
             }}
           >
-            <PullRequestBodySettingsPage />
+            <PullRequestSettings projectId={projectId} />
           </SettingsNavigationContext.Provider>
         </IntlProvider>,
       );
