@@ -369,8 +369,6 @@
     "allProjects": "All projects",
     "newProject": "New project",
     "search": "Search…",
-    "searchSessions": "Sidebar conversation filter",
-    "filterHint": "Conversation filter",
     "newConversation": "New conversation",
     "needsYou": "Needs you",
     "needsYouCount": "{count, plural, one {# waits for you} other {# wait for you}}",
@@ -835,14 +833,19 @@
     "approveTool": "Allow once",
     "approveToolConversation": "Allow for this conversation",
     "rejectTool": "Deny",
-    "toolIdentity": "Call details",
+    "toolIdentity": "Details",
     "toolPolicyRevision": "Policy revision {revision}",
+    "ask": {
+      "run": "Allow <target>{subject}</target> to run?",
+      "command": "Allow this command to run?",
+      "write": "Allow writing <target>{subject}</target>?",
+      "edit": "Allow changing <target>{subject}</target>?",
+      "call": "Allow {tool} <target>{subject}</target>?",
+      "tool": "Allow {tool}?"
+    },
     "toolSummary": {
       "seconds": "{count} s",
       "gitLogin": "Use local Git settings and GitHub login for this command",
-      "proposedFileContent": "Proposed file content",
-      "requestedReplacements": "Requested replacements",
-      "runCommand": "Run command",
       "shell": "Shell",
       "workingDirectory": "Working directory",
       "workingCopyRoot": "Worktree root",
@@ -850,8 +853,8 @@
       "service": "Service",
       "foreground": "Foreground",
       "timeout": "Timeout",
-      "editFile": "Edit file",
-      "sourceFolder": "Source folder"
+      "sourceFolder": "Source folder",
+      "runCommand": "Run command"
     },
     "continueHeading": "{count, plural, one {# decision} other {# decisions}}",
     "continueAnswered": "Answered",
@@ -902,6 +905,13 @@
     },
     "more": "Show more",
     "less": "Show less"
+  },
+  "Grounds": {
+    "label": "What the agent did before asking",
+    "failed": "failed",
+    "earlier": "{count, plural, one {Show # earlier step} other {Show # earlier steps}}",
+    "whole": "Full output",
+    "excerpt": "Show less"
   },
   "Usage": {
     "heading": "Usage",
@@ -1229,8 +1239,6 @@
       "projects": "Projects",
       "sessions": "Open a conversation"
     },
-    "sessionSearch": "Sidebar conversation filter",
-    "sessionPlaceholder": "Filter conversations by title or purpose…",
     "scope": "Find conversations in",
     "allProjects": "All projects",
     "searchText": "Search all projects for “{query}”",
@@ -1708,6 +1716,7 @@
     },
     "restoreNamed": "Restore conversation: {title}",
     "listSessionUnavailable": "This conversation is no longer available.",
+    "terminalShort": "Terminal",
     "terminalNeedsAttention": "Terminal needs attention",
     "pendingMessages": "{count, plural, one {# message queued} other {# messages queued}}",
     "nextMessage": "Next: {text}",
@@ -1958,7 +1967,6 @@
     "removalUncertain": "{count, plural, one {# file write with unknown outcome} other {# file writes with unknown outcome}}",
     "removalRuns": "{count, plural, one {# run not finished} other {# runs not finished}}",
     "noCopyReadOnly": "Read-only: this conversation has no worktree.",
-    "operationDetails": "Write details",
     "tree": "Folder tree",
     "folderTruncated": "First 500 files",
     "folderLoading": "Loading…",
@@ -1975,7 +1983,16 @@
     "mergeReadFailed": "Could not read the merge into the parent conversation: {message}",
     "checksReadFailed": "The check records could not be read: {message}",
     "listReadFailed": "The file list could not be read: {message}",
-    "setupRun": "Run setup command"
+    "setupRun": "Run setup command",
+    "write": {
+      "write": "Write",
+      "move": "Move",
+      "delete": "Delete"
+    },
+    "writeState": {
+      "planned": "Started",
+      "failed": "Failed"
+    }
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2145,7 +2162,7 @@
       "before": "Before",
       "after": "After"
     },
-    "openBrief": "Open Brief",
+    "openBrief": "View changes and evidence",
     "guideSession": "AI review guide · All changes ({count, number})",
     "guidePr": "AI review guide · Entire PR ({count, number})",
     "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
@@ -2634,7 +2651,7 @@
     "imageUploading": "Uploading image…",
     "imageLimit": "Attach up to 3 images per request.",
     "imageFailed": "Image upload failed. Use PNG, JPEG, WebP or GIF (first frame) up to 10 MiB and 16 million pixels; the normalized PNG must fit 1 MiB. The conversation also needs available image storage.",
-    "attachmentActions": "Attachments",
+    "attachmentActions": "Add to request",
     "templateActions": "Templates",
     "unsupportedReasoning": "Unsupported",
     "reasoningUnsupportedHint": "This model does not support the requested reasoning policy. Choose a supported effort before sending a new request.",
@@ -2714,7 +2731,6 @@
     "changeSend": "Change",
     "changeSendLabel": "Change how to send this draft",
     "thisMessage": "This message only",
-    "queueOptions": "Next request settings",
     "queueDestination": "Queue for next run",
     "sendMenu": "Send as",
     "needsRunning": "Only a running request can be paused.",
@@ -2807,6 +2823,13 @@
     "returnCompaction": {
       "label": "Compact",
       "hint": "Summarize earlier turns, then send"
+    },
+    "sendTo": {
+      "label": "Send to",
+      "now": "Add to this work",
+      "nowHint": "The running work reads it.",
+      "next": "As the next request",
+      "nextHint": "It starts after this work ends. Alt+Enter"
     }
   },
   "Commands": {
@@ -2869,7 +2892,9 @@
     "image": "This model has no confirmed image input support. Remove the image or choose a model that supports images.",
     "capability": "This operation needs a capability that is unavailable in the current environment. Check the diagnostics before trying again.",
     "chooseAdvisor": "Change or turn off",
-    "chooseImageModel": "Choose an image model"
+    "chooseImageModel": "Choose an image model",
+    "sameNotStarted": "{count, plural, one {The same request did not start} other {The same request did not start # times}}",
+    "checksNeedCopy": "There is no worktree to run the required checks in. Set one up, then send it again."
   },
   "Harness": {
     "heading": "Harnesses",
@@ -4204,7 +4229,6 @@
     "context": "Context",
     "contextPending": "Context · awaiting request",
     "contextPercent": "Context about {percent}%",
-    "contextAbout": "about {percent}%",
     "contextMessages": "Messages ~{count}",
     "contextPartial": "Partial context",
     "contextError": "Context needs attention",
@@ -6185,6 +6209,7 @@
     "checksPassed": "{count, plural, one {# check} other {# checks}} passed",
     "checksFailed": "{failed, number} of {count, plural, one {# check} other {# checks}} failed",
     "checksRunning": "Checks running",
+    "checksWaiting": "Checks waiting to start",
     "checksNone": "No checks recorded",
     "checksUnread": "Couldn’t read the checks",
     "filesChanged": "files changed since",
@@ -6999,7 +7024,7 @@
     "pause": "Pause",
     "resume": "Resume",
     "stop": "Stop",
-    "waiting": "{count} waiting",
+    "waiting": "{count, plural, one {# request waiting} other {# requests waiting}}",
     "rolesWorking": "{count, plural, one {# role working} other {# roles working}}",
     "roleActivity": "{name}: {activity}",
     "connectionLost": "Connection lost",
@@ -7008,8 +7033,12 @@
     "commandUnconfirmed": "Not confirmed: press again to check",
     "lastUpdate": "Last update {time}",
     "viewRecord": "View record",
-    "checkRun": "Check run",
-    "reviewing": "Reviewing"
+    "reviewing": "Reviewing",
+    "waitingFor": {
+      "approval": "Waiting for approval",
+      "question": "Waiting for an answer",
+      "extension": "Waiting for an answer"
+    }
   },
   "Terms": {
     "about": "About {term}",
@@ -8195,6 +8224,7 @@
     "passed": "Checks passed",
     "evaluated": "{passed}/{total} checks passed",
     "running": "Checks in progress · {completed}/{total} completed",
+    "queued": "Checks waiting to start · {completed}/{total} completed",
     "recovered": "Succeeded after retry",
     "unresolved": "{count, plural, one {# unresolved tool failure} other {# unresolved tool failures}}",
     "aggregating": "Aggregating steps",
@@ -8216,7 +8246,6 @@
     "checks": "Checks",
     "visual": "Visual comparison",
     "review": "Review changes",
-    "runSteps": "Total steps",
     "roundFinished": "Round {round} finished"
   },
   "RunSummary": {
@@ -8268,7 +8297,6 @@
     "toolCall": "Tool call",
     "expandCalls": "{count, plural, one {# call} other {# calls}} of {name}",
     "previousAttempts": "Previous attempts and rounds ({count})",
-    "callsCount": "{count, plural, one {# call} other {# calls}}",
     "workLog": "Work log",
     "failedCalls": "{count, plural, one {# failed call} other {# failed calls}}",
     "openFirstFailure": "Inspect first failed call",
@@ -8287,18 +8315,30 @@
     "openTrace": "Open trace",
     "call": {
       "noFailureReason": "No failure reason was recorded for this call.",
-      "position": "In this run",
       "outcomeUnknown": "Outcome unknown",
       "progressMessages": "Progress messages",
-      "started": "Started",
       "duration": "Duration",
       "execution": "Execution",
       "status": "Status",
       "openExecution": "Open execution",
-      "openRecord": "Open in Events"
+      "openRecord": "Open in Events",
+      "startedAt": "Started at {time}"
     },
     "seconds": "{value}s",
-    "milliseconds": "{value}ms"
+    "milliseconds": "{value}ms",
+    "mix": {
+      "model": "Model",
+      "tool": "Tools",
+      "wait": "Waiting"
+    },
+    "approval": {
+      "allowed": "Allowed",
+      "declined": "Declined",
+      "unanswered": "No answer"
+    },
+    "commandFailed": "Failed",
+    "commandPassed": "Passed",
+    "moreViews": "More"
   },
   "TraceProviderUsage": {
     "heading": "Provider metrics",
@@ -8483,5 +8523,64 @@
     },
     "cancelExecution": "Cancel",
     "cancelExecutionNamed": "Cancel: {name}"
+  },
+  "ReviewEvidence": {
+    "heading": "Evidence",
+    "reading": "Reading the evidence…",
+    "readFailed": "Could not read the evidence: {message}",
+    "criteria": "Completion criteria",
+    "criteriaCount": "{count, plural, one {# criterion} other {# criteria}}",
+    "criteriaFlagged": "{flagged, number} of {count, number} with findings",
+    "checkPassed": "{name} passed",
+    "checkFailed": "{name} failed",
+    "checksPassed": "{count, number} passed",
+    "checksFailed": "{count, number} failed",
+    "checksOpen": "{count, number} without a verdict",
+    "checksStale": "Earlier version only",
+    "checksNone": "Not run",
+    "openChecks": "Open check records",
+    "captures": "{count, plural, one {# pair} other {# pairs}}",
+    "capturesNone": "Not captured",
+    "guideCovered": "{covered, number} of {total, plural, one {# file} other {# files}}",
+    "guideNone": "Not generated",
+    "guideStale": "Out of date",
+    "commitMoved": "Recorded at another commit",
+    "writes": "{count, plural, one {# write} other {# writes}}",
+    "writesUncertain": "{count, number} unconfirmed",
+    "external": "External agent",
+    "structural": "Structural checks",
+    "commentsWaiting": "{count, number} sent",
+    "commentsDone": "{count, number} settled",
+    "proposalsWaiting": "{count, number} to review",
+    "proposalsDone": "{count, number} settled"
+  },
+  "ReviewBar": {
+    "area": "Decision",
+    "approve": "Approve",
+    "approved": "Approved",
+    "changesRequested": "Changes requested",
+    "requestChanges": "Request changes",
+    "requestCount": "Request changes ({count, number})",
+    "noteLabel": "What to change",
+    "notePlaceholder": "Describe what to change",
+    "send": "Send",
+    "cancel": "Cancel",
+    "recordOnly": "Record without sending",
+    "sent": "Sent to this conversation.",
+    "more": "More ways to apply",
+    "git": "Commit or open a pull request",
+    "apply": "Apply {count, plural, one {# file} other {# files}}",
+    "earlierApplies": "{count, plural, one {# earlier apply} other {# earlier applies}}",
+    "closePart": "Close partial apply",
+    "steer": "Goes to the run in progress",
+    "applyPending": "Apply to source"
+  },
+  "ReviewFiles": {
+    "find": "Find files",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "comments": "{count, plural, one {# comment} other {# comments}}",
+    "back": "Changes",
+    "menuChecks": "Check records"
   }
 }

@@ -367,7 +367,7 @@ test('the source folder follows the selected agent policy and disabled MCP serve
       'external agent controls file access',
     );
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('button', { name: 'Add to request', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Request tools' }).click();
     const dialog = page.getByRole('dialog', { name: 'Request tools' });
     await expect(dialog).toContainText('Enable a connection in Settings → MCP servers.');
@@ -396,7 +396,7 @@ test('an external agent receives only the tool explicitly selected for this requ
     await page.getByRole('button', { name: /^Model: / }).click();
     await page.getByRole('option', { name: /^External runner/ }).click();
     await requestBox(page).fill('Find the page.');
-    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('button', { name: 'Add to request', exact: true }).click();
     const tools = page.getByRole('menuitem', { name: 'Request tools' });
     await expect(tools).toBeVisible();
     await tools.click();

@@ -217,13 +217,15 @@ it('refreshes a run review with late writes from that run and deduplicates only 
     initialSearch: { scope: 'run', runId: 'run_a' },
     fileOperations: async () => [...writes],
   });
-  const rows = () => [...view.container.querySelectorAll('[aria-labelledby="ops-heading"] li')];
+  const record = view.container.querySelector<HTMLElement>('[data-evidence="writes"]');
+  await act(async () => record?.querySelector('button')?.click());
+  const rows = () => [...(record?.querySelectorAll('li') ?? [])];
   expect(rows()).toHaveLength(1);
   writes.push(first, { ...first, id: 'two' }, { ...first, id: 'foreign', run_id: 'run_b' });
   await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
   expect(rows().map((row) => row.querySelector('code')?.textContent)).toEqual([
-    'one · run_a',
-    'two · run_a',
+    expect.stringContaining(' · one · run_a'),
+    expect.stringContaining(' · two · run_a'),
   ]);
 });
 

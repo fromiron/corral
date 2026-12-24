@@ -3,6 +3,7 @@ import {
   lastRunSucceeded,
   newConversation,
   requestBox,
+  sendTo,
   stopRun,
 } from '../workbench.ts';
 import { expect, test } from './harness.ts';
@@ -35,7 +36,7 @@ test.describe('saved requests with a stale instruction draft', () => {
         // it when the run ends unless the session's auto start is off.
 
         await box.fill('Saved queued request');
-        await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
+        await expect(sendTo(page)).toBeVisible();
         await box.press('Alt+Enter');
         // With auto start on, the card has no Start now while the run works.
         await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(
@@ -185,9 +186,7 @@ test.describe('queued request destination', () => {
           const timeline = page.getByTestId('chat-timeline');
 
           await box.fill('Keep the summary short');
-          await expect(
-            page.getByRole('button', { name: 'Send as the next request' }),
-          ).toBeVisible();
+          await expect(sendTo(page)).toBeVisible();
           await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
           await box.press('Enter');
           await expect(timeline).toContainText('Keep the summary short');

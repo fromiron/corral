@@ -43,6 +43,7 @@ import { PresenceMark } from '../PresenceMark.tsx';
 import {
   AgentsDetail,
   ContextDetail,
+  ContextGauge,
   chipClass,
   compactNumber,
   contextLabel,
@@ -60,39 +61,23 @@ import {
 import { type ChatWidgetModel, useChatWidget } from './useChatWidgets.tsx';
 
 /** Supporting run information stays available on demand at every conversation width. */
-export function OverviewAccess({
-  toolbar = false,
-  compact = false,
-}: {
-  toolbar?: boolean;
-  compact?: boolean;
-}) {
+export function OverviewAccess() {
   const model = useChatWidget();
   const previews = useLivePreviews();
   if (!model) return null;
   const showsPreview = Boolean(previews?.leases.length || previews?.state === 'failed');
-  return (toolbar ? (model.runId ? !model.live : showsPreview) : Boolean(model.runId)) ? (
-    <OverviewPopover model={model} compact={compact} />
-  ) : null;
+  return model.runId || showsPreview ? <OverviewPopover model={model} /> : null;
 }
 
 /** The widgets whose detail opens in Overview's own place. */
 export type OverviewDetail = 'context' | 'usage' | 'agents';
 
 /** A single explicit entry to supporting information, without a permanent side column. */
-export function OverviewPopover({
-  model,
-  compact = false,
-}: {
-  model: ChatWidgetModel;
-  compact?: boolean;
-}) {
+export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
   const t = useTranslations('Widgets');
   const locale = useLocale();
   const [detail, setDetail] = useState<OverviewDetail | null>(null);
   const popup = useRef<{ close(): void; unmount(): void } | null>(null);
-  // The occupancy pill's click sets this before the popover opens, so that open shows the detail.
-  const fromOccupancy = useRef(false);
   const occupancy = model.context.percent;
   const occupancyName = occupancy != null ? contextLabel(model.context, t, locale) : null;
   return (
@@ -100,10 +85,8 @@ export function OverviewPopover({
       <Popover
         actionsRef={popup}
         onOpenChange={(open, change) => {
-          const occupancyPressed = fromOccupancy.current;
-          fromOccupancy.current = false;
           if (open) {
-            setDetail(occupancyPressed ? 'context' : null);
+            setDetail(null);
             return;
           }
           // Escape steps back from a detail to the widgets first; the next one closes Overview.
@@ -113,30 +96,29 @@ export function OverviewPopover({
           }
         }}
       >
-        {!compact && occupancyName != null && occupancy != null ? (
+        {occupancyName != null && occupancy != null ? (
           <Tooltip content={occupancyName}>
             <PopoverTrigger
               id="composer-context-occupancy"
               data-testid="composer-context-occupancy"
               className={chipClass}
               aria-label={occupancyName}
-              onClick={() => {
-                fromOccupancy.current = true;
-              }}
             >
-              {t('contextAbout', { percent: occupancy })}
+              <ContextGauge percent={model.context.barPercent ?? occupancy} size={14} />
+              <span className="tabular-nums">{occupancy}%</span>
             </PopoverTrigger>
           </Tooltip>
-        ) : null}
-        <Tooltip content={t('overview.heading')}>
-          <PopoverTrigger
-            data-testid="session-summary-trigger"
-            aria-label={t('overview.heading')}
-            className={chipClass}
-          >
-            <LayoutGrid size={15} aria-hidden="true" className="shrink-0" />
-          </PopoverTrigger>
-        </Tooltip>
+        ) : (
+          <Tooltip content={t('overview.heading')}>
+            <PopoverTrigger
+              data-testid="session-summary-trigger"
+              aria-label={t('overview.heading')}
+              className={chipClass}
+            >
+              <LayoutGrid size={15} aria-hidden="true" className="shrink-0" />
+            </PopoverTrigger>
+          </Tooltip>
+        )}
         <PopoverPopup
           data-testid="session-summary-popup"
           align="end"

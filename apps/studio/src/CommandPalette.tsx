@@ -132,7 +132,7 @@ export function CommandLayer({
 }: SessionSource & {
   runs: readonly RunSummary[];
   /** Where focus returns when the opener has gone, as the narrow sidebar's field does. */
-  fallbackFocus?: RefObject<HTMLElement | null>;
+  fallbackFocus?: () => HTMLElement | null;
 }) {
   const bindings = useShortcutBindings();
   const [palette, setPalette] = useState<PaletteRequest | null>(null);
@@ -152,7 +152,7 @@ export function CommandLayer({
     const target = returnTo.current;
     queueMicrotask(() => {
       const opener = target?.isConnected && target !== document.body && !target.closest('[inert]');
-      (opener ? target : fallbackFocus?.current)?.focus();
+      (opener ? target : fallbackFocus?.())?.focus();
     });
   }, [fallbackFocus]);
   const close = useCallback(() => {
@@ -298,7 +298,6 @@ export function CommandLayer({
     <>
       {palette ? (
         <Palette
-          mode={palette.mode}
           initialQuery={palette.query}
           sessions={sessions}
           projects={projects}
@@ -437,14 +436,10 @@ function HoldPages() {
   return null;
 }
 
-/**
- * The palette itself. `sessions` mode lists only sessions, as the sidebar's search field asks;
- * either mode can widen session search from the open project to all projects.
- */
+/** The palette itself. It can widen session search from the open project to all projects. */
 export function Palette({
   onClose,
   onHelp,
-  mode = 'commands',
   initialQuery = '',
   sessions = NO_SESSIONS,
   projects = NO_PROJECTS,
@@ -452,7 +447,6 @@ export function Palette({
 }: SessionSource & {
   onClose: () => void;
   onHelp: () => void;
-  mode?: PaletteRequest['mode'];
   initialQuery?: string | undefined;
 }) {
   const navigation = useSettingsNavigation();
@@ -581,7 +575,6 @@ export function Palette({
   );
 
   const commands = useMemo<AppCommand[]>(() => {
-    if (mode === 'sessions') return sessionCommands;
     const meeting: AppCommand[] = hereProject
       ? [
           {
@@ -668,7 +661,6 @@ export function Palette({
       ...(help ? [{ ...help, run: onHelp }] : []),
     ];
   }, [
-    mode,
     sessionCommands,
     here,
     hereProject,
@@ -699,7 +691,7 @@ export function Palette({
         ]
       : [];
   const automation = services.mode === 'server' ? services.automation : undefined;
-  const prNumber = mode === 'commands' ? PR_NUMBER.exec(query)?.[1] : undefined;
+  const prNumber = PR_NUMBER.exec(query)?.[1];
   const openReview = async (projectId: string, number: number) => {
     if (!automation) return;
     setReviewOpening({ number, failure: null });
@@ -753,7 +745,6 @@ export function Palette({
     if (command.id !== PR_REVIEW) onClose();
     await command.run();
   };
-  const placeholder = mode === 'sessions' ? t('sessionPlaceholder') : t('placeholder');
 
   return (
     <CommandMenuDialog
@@ -763,7 +754,7 @@ export function Palette({
       }}
       shortcut={null}
       title={t('label')}
-      description={placeholder}
+      description={t('placeholder')}
     >
       <HoldPages />
       <CommandMenu
@@ -775,11 +766,7 @@ export function Palette({
         onSelect={(item) => void runCommand(byId.get(item.value))}
         onHighlightChange={(item) => setHighlighted(item?.value ?? null)}
       >
-        <CommandMenuInput
-          ref={inputRef}
-          aria-label={mode === 'sessions' ? t('sessionSearch') : t('search')}
-          placeholder={placeholder}
-        />
+        <CommandMenuInput ref={inputRef} aria-label={t('search')} placeholder={t('placeholder')} />
         <CommandMenuFilters role="group" aria-label={t('scope')}>
           {hereProject ? (
             <Button

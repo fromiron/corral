@@ -56,8 +56,8 @@ export function waitingToolPlan(text: string | undefined, fingerprint: string) {
 /**
  * A call in one line, as its card and the activity bar name it: its tool, then its main subject
  * (the command it runs, the file it touches, or where a file moves from and to) when it has one.
- * `whole` says the line holds every argument of the call, on one line and not cut: only then may
- * the line decide it (features/composer-flow.md "활동 바").
+ * `whole` says the line holds every argument of the call, on one line and not cut: only then does
+ * the card's title stand for the call without its body (features/permission-surface.md).
  */
 export function callLine(plan: ToolPermissionPlan, toolLabel: (name: string) => string) {
   const found = callSubject(plan);
@@ -262,6 +262,7 @@ export function ApprovalPanel({
   const [sending, setBusy] = useState(false);
   const busy = sending || Boolean(page?.held);
   const [refused, setRefused] = useState<Receipt | null>(null);
+  const [detailed, setDetailed] = useState<string | null>(null);
   const [toolPlans, setToolPlans] = useState<Record<string, ToolPermissionPlan | null>>({});
   const [checkPlans, setCheckPlans] = useState<Record<string, CheckPlan | null>>({});
 
@@ -324,7 +325,7 @@ export function ApprovalPanel({
   } | null>(null);
   useEffect(() => {
     const owned = handoff.current;
-    if (!owned || busy || approvals.some((approval) => approval.approvalId === owned.approvalId))
+    if (!owned || sending || approvals.some((approval) => approval.approvalId === owned.approvalId))
       return;
     const frame = requestAnimationFrame(() => {
       handoff.current = null;
@@ -334,7 +335,7 @@ export function ApprovalPanel({
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [approvals, busy]);
+  }, [approvals, sending]);
   // The area itself left with the decision (its run waits on nothing else): the same hand-off,
   // from the response place the card stood in.
   useEffect(
@@ -564,13 +565,26 @@ export function ApprovalPanel({
     }
     setBusy(false);
   };
+  const detailsToggle = (approval: ApprovalView) =>
+    approval.tool && toolPlans[approval.tool.bodyRef] ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact"
+        aria-expanded={detailed === approval.approvalId}
+        aria-controls={`${headingId}-${approval.approvalId}-details`}
+        onClick={() =>
+          setDetailed((current) => (current === approval.approvalId ? null : approval.approvalId))
+        }
+      >
+        {t('toolIdentity')}
+        <DisclosureChevron open={detailed === approval.approvalId} />
+      </Button>
+    ) : null;
   const decisionRow = (approval: (typeof approvals)[number]) =>
     approval.tool?.purpose === 'tool' ? (
       <>
-        {policySettingsAction ? (
-          // The rules of later runs are a way out of the card, apart from its decisions.
-          <span className="-ml-3 mr-auto flex">{policySettingsAction}</span>
-        ) : null}
+        <span className="mr-auto flex">{detailsToggle(approval)}</span>
         {/* The decisions wrap as one group, so a narrow card never parts them. */}
         <span className="flex flex-wrap justify-end gap-2">{answers(approval)}</span>
       </>
@@ -621,7 +635,7 @@ export function ApprovalPanel({
           const plan =
             approval.tool?.purpose === 'tool' ? toolPlans[approval.tool.bodyRef] : undefined;
           const summary = plan
-            ? (permissionSummary(plan, t) ?? lineSummary(plan, toolLabel))
+            ? (permissionSummary(plan, t) ?? lineSummary(plan, t, toolLabel))
             : null;
           const title = summary?.title ?? headingText(approval);
           const detail = summary ? (
@@ -633,15 +647,14 @@ export function ApprovalPanel({
           ) : null;
           return (
             <AgentCard
+              data-request-card
               key={approval.approvalId}
               data-testid={`approval-${approval.approvalId}`}
               data-approval={approval.approvalId}
               hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
               role="article"
               // Named by its own title: several waiting cards are told apart.
-              {...(compact
-                ? { 'aria-label': title }
-                : { 'aria-labelledby': `${headingId}-${approval.approvalId}` })}
+              aria-labelledby={`${headingId}-${approval.approvalId}`}
               className="text-caption"
             >
               {compact ? (
@@ -649,6 +662,7 @@ export function ApprovalPanel({
                   <AgentStatusIcon status="waiting" size={14} />
                   <div className="grid min-w-0 flex-1">
                     <p
+                      id={`${headingId}-${approval.approvalId}`}
                       className="text-body text-foreground [overflow-wrap:anywhere]"
                       style={{ fontVariationSettings: fontWeights.semibold }}
                     >
@@ -674,10 +688,23 @@ export function ApprovalPanel({
               )}
               <div
                 data-request-body
-                className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}
+                className={
+                  compact
+                    ? 'flex min-w-0 flex-col gap-2 px-3 pb-2'
+                    : approval.tool?.purpose === 'tool' && !readOnly
+                      ? `flex min-w-0 flex-col gap-1 pr-4 pl-10 ${summary && !summary.body ? '' : 'pt-3'}`
+                      : requestCard.body
+                }
               >
                 {approval.tool?.purpose === 'tool' ? (
-                  <PermissionDetails plan={plan} body={summary?.body} />
+                  <PermissionDetails
+                    id={`${headingId}-${approval.approvalId}-details`}
+                    plan={plan}
+                    summary={summary}
+                    open={detailed === approval.approvalId}
+                    toggle={compact || readOnly ? detailsToggle(approval) : null}
+                    settings={policySettingsAction}
+                  />
                 ) : approval.tool ? (
                   <div className="flex min-w-0 flex-col gap-1">
                     {checkPlans[approval.tool.bodyRef] ? (
@@ -764,7 +791,14 @@ export function ApprovalPanel({
                 ) : null}
               </div>
               {compact || readOnly ? null : (
-                <div data-request-foot className={requestCard.foot}>
+                <div
+                  data-request-foot
+                  className={
+                    approval.tool?.purpose === 'tool'
+                      ? 'flex flex-wrap items-center justify-end gap-2 pt-2 pr-4 pb-3.5 pl-7.5'
+                      : requestCard.foot
+                  }
+                >
                   {decisionButtons(approval)}
                 </div>
               )}
@@ -795,16 +829,24 @@ export function ApprovalPanel({
 const CODE =
   'max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted px-3 py-2 font-mono';
 
+type Summary = { title: ReactNode; facts: ReactNode; body: ReactNode };
+
 function PermissionDetails({
+  id,
   plan,
-  body,
+  summary,
+  open,
+  toggle,
+  settings,
 }: {
+  id: string;
   plan: ToolPermissionPlan | null | undefined;
-  body: ReactNode;
+  summary: Summary | null;
+  open: boolean;
+  toggle: ReactNode;
+  settings: ReactNode;
 }) {
   const t = useTranslations('Approvals');
-  const [open, setOpen] = useState(false);
-  const id = useId();
   if (!plan)
     return (
       <p role={plan === null ? 'alert' : 'status'}>
@@ -813,36 +855,26 @@ function PermissionDetails({
     );
   const raw = <pre className={CODE}>{JSON.stringify(plan.arguments, null, 2)}</pre>;
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      {body ?? raw}
-      <div>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={id}
-          className="focus-ring inline-flex items-center gap-1 rounded-lg text-muted-foreground hover:text-foreground"
-          onClick={() => setOpen(!open)}
-        >
-          {t('toolIdentity')}
-          <DisclosureChevron open={open} />
-        </button>
-        <Collapse id={id} open={open} hideWhenClosed>
-          <div className="flex flex-col gap-1 pt-2 text-muted-foreground">
-            {body ? (
-              <>
-                <p>
-                  {plan.descriptor.name} · {plan.descriptor.source}
-                </p>
-                {raw}
-              </>
-            ) : null}
-            <p className="break-all font-mono">{plan.descriptorHash}</p>
-            <p>{t('toolPolicyRevision', { revision: plan.policyRevision })}</p>
-            <p className="break-all font-mono">{plan.fingerprint}</p>
-          </div>
-        </Collapse>
-      </div>
-    </div>
+    <>
+      {summary ? summary.body : raw}
+      {toggle ? <span className="-ml-2 flex">{toggle}</span> : null}
+      <Collapse id={id} open={open} hideWhenClosed>
+        <div className="flex flex-col gap-1 pt-2 text-muted-foreground">
+          {summary ? (
+            <>
+              <p>
+                {plan.descriptor.name} · {plan.descriptor.source}
+              </p>
+              {raw}
+            </>
+          ) : null}
+          <p className="break-all font-mono">{plan.descriptorHash}</p>
+          <p>{t('toolPolicyRevision', { revision: plan.policyRevision })}</p>
+          <p className="break-all font-mono">{plan.fingerprint}</p>
+          {settings ? <span className="-ml-3 flex">{settings}</span> : null}
+        </div>
+      </Collapse>
+    </>
   );
 }
 
@@ -878,11 +910,24 @@ export const shellNames: Record<string, string> = {
   sh: 'Shell',
 };
 
-function lineSummary(plan: ToolPermissionPlan, toolLabel: (name: string) => string) {
+const target = {
+  target: (chunks: ReactNode) => <span className="font-mono">{chunks}</span>,
+};
+
+function lineSummary(
+  plan: ToolPermissionPlan,
+  t: ReturnType<typeof useTranslations<'Approvals'>>,
+  toolLabel: (name: string) => string,
+): Summary | null {
   const { tool, subject, whole } = callLine(plan, toolLabel);
-  if (whole) return { title: tool, facts: null, body: <pre className={CODE}>{subject}</pre> };
+  if (whole)
+    return {
+      title: t.rich('ask.call', { ...target, tool, subject: subject ?? '' }),
+      facts: null,
+      body: null,
+    };
   return plan.descriptor.source === 'corral' && !Object.keys(plan.arguments ?? {}).length
-    ? { title: tool, facts: null, body: <></> }
+    ? { title: t('ask.tool', { tool }), facts: null, body: null }
     : null;
 }
 
@@ -890,7 +935,7 @@ function lineSummary(plan: ToolPermissionPlan, toolLabel: (name: string) => stri
 function permissionSummary(
   plan: ToolPermissionPlan,
   t: ReturnType<typeof useTranslations<'Approvals'>>,
-): { title: string; facts: ReactNode; body: ReactNode } | null {
+): Summary | null {
   if (plan.descriptor.source !== 'corral') return null;
   if (plan.descriptor.name === 'write_file' || plan.descriptor.name === 'write') {
     const args = plan.arguments;
@@ -904,8 +949,8 @@ function permissionSummary(
     );
     if (!parsed.success) return null;
     return {
-      title: t('toolSummary.proposedFileContent'),
-      facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
+      title: t.rich('ask.write', { ...target, subject: parsed.data.path }),
+      facts: null,
       body: (
         <pre data-testid="file-approval-content" className={CODE}>
           {parsed.data.content}
@@ -917,8 +962,8 @@ function permissionSummary(
     const parsed = PiEditInput.safeParse(plan.arguments);
     if (!parsed.success) return null;
     return {
-      title: t('toolSummary.requestedReplacements'),
-      facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
+      title: t.rich('ask.edit', { ...target, subject: parsed.data.path }),
+      facts: null,
       body: (
         <ol className="max-h-80 space-y-2 overflow-auto rounded-lg">
           {parsed.data.edits.map((edit, index) => (
@@ -943,6 +988,7 @@ function permissionSummary(
     const command = parsed.data;
     const source = command.command ?? command.request?.command;
     if (!source) return null;
+    const whole = !command.request?.gitArgs && callLine(plan, (name) => name).whole;
     const folder =
       command.workspaceKind === 'project_folder'
         ? t('toolSummary.sourceFolder')
@@ -950,7 +996,11 @@ function permissionSummary(
           ? t('toolSummary.workingCopyRoot')
           : null;
     return {
-      title: t(command.request?.gitArgs ? 'toolSummary.gitLogin' : 'toolSummary.runCommand'),
+      title: command.request?.gitArgs
+        ? t('toolSummary.gitLogin')
+        : whole
+          ? t.rich('ask.run', { ...target, subject: source.trim() })
+          : t('ask.command'),
       facts: (
         <PermissionFacts
           items={[
@@ -985,7 +1035,7 @@ function permissionSummary(
           ]}
         />
       ),
-      body: (
+      body: whole ? null : (
         <pre data-testid="command-approval-summary" className={CODE}>
           {source}
         </pre>
@@ -996,8 +1046,8 @@ function permissionSummary(
     const parsed = HashlineEditInput.safeParse(plan.arguments);
     if (!parsed.success) return null;
     return {
-      title: t('toolSummary.editFile'),
-      facts: <p className="break-words font-mono text-muted-foreground">{parsed.data.path}</p>,
+      title: t.rich('ask.edit', { ...target, subject: parsed.data.path }),
+      facts: null,
       body: (
         <pre data-testid="hashline-approval-summary" className={CODE}>
           {parsed.data.ops}

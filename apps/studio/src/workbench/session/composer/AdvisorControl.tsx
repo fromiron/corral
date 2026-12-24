@@ -2,6 +2,7 @@ import type { SessionAdvisor } from '@corral/core';
 
 import {
   Button,
+  cn,
   LiveDot,
   Popover,
   PopoverPopup,
@@ -16,7 +17,7 @@ import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 
 // The conversation's advisor on the tool line (features/advisor.md "두는 곳" 대화, "보이는 곳"):
-// a small control that is quiet while off and plainly on once on, and a
+// opened from the add menu, plainly there once on, and a
 // small popover to turn it on or off and choose its model from the conversation's model list.
 // Its tooltip names it Advisor with its state and says what an advisor is (features/term-hints.md);
 // the popover's switch is named Advisor too.
@@ -69,6 +70,8 @@ export function AdvisorControl({
   }, []);
   const on = !unknown && value !== null;
   const held = saving || disabled;
+  // Off, it is an entry of the add menu; it stands here while it is on, being set or in doubt.
+  const shown = on || unknown || open || saving || problem !== null;
   // A profile no longer listed is named as unavailable, never by its id. Without a model list
   // (the browser demo) no model is named.
   const model =
@@ -96,10 +99,11 @@ export function AdvisorControl({
               data-state={unknown ? 'unknown' : on ? 'on' : 'off'}
               aria-label={name}
               disabled={disabled}
-              // On, it reads at a glance; off, it only holds its place. Its size never changes.
-              className={
-                on ? 'relative shrink-0 text-emphasis' : 'relative shrink-0 text-muted-foreground'
-              }
+              className={cn(
+                'relative shrink-0',
+                on ? 'text-emphasis' : 'text-muted-foreground',
+                !shown && 'hidden',
+              )}
             />
           }
         >

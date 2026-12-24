@@ -19,6 +19,10 @@ export function checkTone(check: Pick<BundleCheck, 'state' | 'verdict'>): CheckT
   return check.state === 'completed' && check.verdict === 'pass' ? 'pass' : 'open';
 }
 
+export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>
+  !checks.some((check) => check.matchesFinalTree && checkTone(check) === 'running') &&
+  !checkQueue.some((entry) => entry.state === 'running');
+
 export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
   const latest = new Map<string, BundleCheck>();
   for (const check of checks) {

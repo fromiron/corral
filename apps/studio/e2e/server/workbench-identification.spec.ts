@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { newConversation, openLibrary, openProject, openSessionSearch } from '../workbench.ts';
+import { newConversation, openLibrary, openProject, openSidebarSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Measure rendered affordances, including alpha-composited borders and kit focus rings.
@@ -196,7 +196,7 @@ test('the project filter announces the switch to a wider search before Enter', a
     await post('sessions', { projectId: project.projectId, title: 'Release calendar' });
   });
   await page.reload();
-  const { palette, input } = await openSessionSearch(page);
+  const { palette, input } = await openSidebarSearch(page);
   await input.fill('Release calendar');
   const scope = palette.getByRole('group', { name: 'Find conversations in' });
   await expect(scope.getByRole('button', { name: 'My project', exact: true })).toHaveAttribute(
@@ -227,7 +227,7 @@ test('list filtering is named separately from private text search', async ({ pag
   await corral.open('/projects/default');
   // The sidebar's search field finds sessions by title and purpose in the palette; the search of
   // message and result text is its own entry at the end of the list.
-  const { palette, input } = await openSessionSearch(page);
+  const { palette, input } = await openSidebarSearch(page);
   await input.fill('no-match-for-this-filter');
   const textSearch = palette.getByRole('option', {
     name: 'Search all projects for “no-match-for-this-filter”',
@@ -252,7 +252,7 @@ test('list filtering is named separately from private text search', async ({ pag
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   // #92: one entry point. Enter in the same field opens the full search with what was typed.
-  const again = await openSessionSearch(page);
+  const again = await openSidebarSearch(page);
   await again.input.fill('no-match-for-this-filter');
   await again.input.press('Enter');
   await expect(dialog.getByRole('textbox', { name: 'Search text' })).toHaveValue(
@@ -346,7 +346,7 @@ for (const locale of ['en', 'ko'] as const) {
             const mark = header
               .querySelector('[data-testid="sidebar-connection"]')
               ?.getBoundingClientRect();
-            const search = header.querySelector('.app-topbar-search')?.getBoundingClientRect();
+            const search = header.querySelector('[data-app-search]')?.getBoundingClientRect();
             const trigger = header.querySelector('.app-sidebar-trigger')?.getBoundingClientRect();
             const current = header.querySelector('[data-crumb="current"] [data-crumb-label]');
             const path = header.querySelector('nav')?.getBoundingClientRect();

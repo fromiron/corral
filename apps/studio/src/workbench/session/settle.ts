@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 
 /**
  * How long a button that just took another's place stays unpressable (features/composer-flow.md
- * "활동 바"): Stop right after a send, the next approval right after another was on the line. A
+ * "지금 필요한 것"): Stop right after a send, the next request right after another. A
  * second press on the same place is not taken as a press on what came there.
  */
 export const SETTLE_MS = 600;
@@ -32,38 +32,18 @@ export function useSettledAppearance(shown: boolean | string): boolean {
 type Hold = { round: number; counting: boolean };
 
 /**
- * Whether the activity line's place holds its press (features/composer-flow.md "활동 바"): for the
- * settle wait after what stands there changes to
- *
- * - another request than the one before on the line, its View or its buttons (the first request
- *   ever on the line is taken at once);
- * - a request's buttons where a frame painted View alone (its own, or a count line's) since the
- *   line last waited on nothing;
- * - anything at all while a wait runs: buttons that leave and come back are counted again.
+ * Whether the shown request holds its press (features/composer-flow.md "지금 필요한 것"): for the
+ * settle wait after another request comes where one stood. The first ever shown is taken at once.
  *
  * The wait counts from the frame that paints what came, never from before it, however late the
- * frame. What a frame paints is read from that frame's own callback, which a later render does not
- * take back: a View judged away in the same task is never counted, one painted always is.
+ * frame, and starts again when the request leaves and comes back.
  */
-export function useLineHold({
-  requestKey,
-  decide,
-  waiting,
-}: {
-  /** The identity of the current request, if any. */
-  requestKey: string | null;
-  /** Its buttons are on the line. */
-  decide: boolean;
-  /** The line says something waits (a request or a count of them). */
-  waiting: boolean;
-}): boolean {
+export function useRequestHold(requestKey: string | null): boolean {
   const ms = useContext(SettleContext);
   const [hold, setHold] = useState<Hold | null>(null);
-  const place = requestKey ? `${requestKey}:${decide ? 'decide' : 'view'}` : null;
-  const now = useRef({ waiting, viewAlone: waiting && !decide, hold });
+  const current = useRef(hold);
   const shown = useRef<string | null>(null);
   const last = useRef<string | null>(null);
-  const painted = useRef(false);
   const frame = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Attached and detached: on mount, and again whenever the effects are cleaned up and run again
@@ -79,28 +59,24 @@ export function useLineHold({
     };
   }, []);
   useLayoutEffect(() => {
-    now.current = { waiting, viewAlone: waiting && !decide, hold };
-    if (place !== shown.current && place !== null) {
-      const another = last.current !== null && last.current !== requestKey;
-      if (hold || another || (decide && painted.current))
+    current.current = hold;
+    if (requestKey !== shown.current && requestKey !== null) {
+      if (hold || (last.current !== null && last.current !== requestKey))
         setHold({ round: (hold?.round ?? 0) + 1, counting: false });
       last.current = requestKey;
     }
-    shown.current = place;
-    if (frame.current !== null || typeof requestAnimationFrame === 'undefined') return;
+    shown.current = requestKey;
+    if (frame.current !== null || !hold || hold.counting) return;
     // One frame waited for at a time, never cancelled by a render: it reads what it paints.
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      const painting = now.current;
-      if (painting.viewAlone) painted.current = true;
-      else if (!painting.waiting) painted.current = false;
-      const counting = painting.hold;
-      if (!counting || counting.counting) return;
-      setHold({ ...counting, counting: true });
+      const painted = current.current;
+      if (!painted || painted.counting) return;
+      setHold({ ...painted, counting: true });
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
         timer.current = null;
-        setHold((current) => (current?.round === counting.round ? null : current));
+        setHold((now) => (now?.round === painted.round ? null : now));
       }, ms);
     });
   });

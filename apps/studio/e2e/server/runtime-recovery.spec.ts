@@ -1,5 +1,6 @@
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
+import { chooseInRecordMenu } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 /** A live single-agent Run that failed before its output, with recovery next to the reply. */
@@ -43,7 +44,7 @@ async function failedRunRecovery(page: Page, corral: Harness) {
   );
   await page.reload();
   const detail = page.getByTestId('run-monitor');
-  await detail.getByRole('button', { name: 'Run info', exact: true }).click();
+  await chooseInRecordMenu(page, 'Run info');
   await detail
     .getByTestId('status-context')
     .getByRole('button', { name: /^Context and cost/ })

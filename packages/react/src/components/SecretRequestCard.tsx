@@ -163,6 +163,7 @@ function SecretCard({
   const one = request.envSlots.length === 1;
   return (
     <AgentCard
+      data-request-card
       ref={card}
       role="article"
       aria-labelledby={`${id}-title`}

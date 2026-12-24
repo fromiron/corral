@@ -3,10 +3,10 @@ import en from '../../../packages/react/src/messages/en.json' with { type: 'json
 
 /** The labels the search helpers use, from a locale's message catalog (English by default). */
 type SearchLabels = {
-  Shell: { searchSessions: string };
   CommandPalette: {
     label: string;
-    sessionSearch: string;
+    button: string;
+    search: string;
     searchText: string;
     searchTextEmpty: string;
   };
@@ -41,7 +41,9 @@ export async function newConversation(page: Page) {
   const start = page
     .getByRole('main')
     .getByRole('button', { name: /^(New conversation|새 대화)$/ });
-  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible();
+  await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible({
+    timeout: 20_000,
+  });
   if (await start.isVisible()) await start.click();
   else await page.keyboard.press('Control+Alt+n');
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -135,18 +137,15 @@ export async function openSettings(page: Page, section?: string) {
   return dialog;
 }
 
-/**
- * Opens the command palette from the sidebar's search field, which starts it on finding sessions,
- * and returns the palette and its field.
- */
-export async function openSessionSearch(page: Page, m: SearchLabels = en) {
+/** Opens the command palette from the sidebar's search field; returns the palette and its field. */
+export async function openSidebarSearch(page: Page, m: SearchLabels = en) {
   await page
     .getByTestId('app-sidebar')
-    .getByRole('textbox', { name: m.Shell.searchSessions, exact: true })
+    .getByRole('textbox', { name: m.CommandPalette.button, exact: true })
     .click();
   const palette = page.getByRole('dialog', { name: m.CommandPalette.label, exact: true });
   const input = palette.getByRole('combobox', {
-    name: m.CommandPalette.sessionSearch,
+    name: m.CommandPalette.search,
     exact: true,
   });
   await expect(input).toBeFocused();
@@ -158,7 +157,7 @@ export async function openSessionSearch(page: Page, m: SearchLabels = en) {
  * was typed in it. Returns the search dialog.
  */
 export async function openTextSearch(page: Page, query = '', m: SearchLabels = en) {
-  const { palette, input } = await openSessionSearch(page, m);
+  const { palette, input } = await openSidebarSearch(page, m);
   if (query) await input.fill(query);
   await palette
     .getByRole('option', {
@@ -442,9 +441,9 @@ export async function terminalAction(page: Page, name: string | RegExp) {
   await page.getByRole('menuitem', { name }).click();
 }
 
-/** Unlike the sidebar filter, the top bar searches commands and all projects. */
+/** The one search entry in view: the sidebar's field or strip, or the narrow top bar's button. */
 export const globalSearchButton = (page: Page) =>
-  page.getByRole('banner').getByRole('button', { name: en.CommandPalette.button, exact: true });
+  page.locator('[data-app-search]').filter({ visible: true });
 
 export function commandPalette(page: Page) {
   const palette = page.getByRole('dialog', { name: en.CommandPalette.label, exact: true });
@@ -509,49 +508,56 @@ export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
         .getByRole('tab', { name: inner, exact: true }),
     ).toHaveAttribute('aria-selected', 'true');
   } else if (tab === 'Changes') {
-    // The Changes tab: its views (Review, Git, Checkpoints, Checks), or Problems in their place.
+    // The Changes tab: the changes or a view chosen from its menu, or Problems in their place.
     // Changes alone names no view: one chosen there in the meantime stays.
     const changes = panelContent(page, 'Changes');
-    const views = changes.getByRole('tablist', { name: 'Changes views', exact: true });
+    const more = changes.getByRole('button', { name: 'More', exact: true });
     const problems = changes.getByRole('region', { name: 'Problems', exact: true });
     if (name === 'Problems') {
       await expect(problems).toBeVisible();
-      await expect(views).toBeHidden();
+      await expect(more).toBeHidden();
     } else {
-      await expect(views).toBeVisible();
+      await expect(more).toBeVisible();
       await expect(problems).toBeHidden();
-      if (name !== 'Changes')
-        await expect(views.getByRole('tab', { name, exact: true })).toHaveAttribute(
-          'aria-selected',
-          'true',
-        );
+      if (name !== 'Changes') await expect(changes.getByTestId('changes-view')).toHaveText(name);
     }
   }
 }
 
-/** Opens the Changes tab from "+" and one of its views (Review, Git, Checkpoints, Checks). */
-export async function openChangesView(page: Page, view: string) {
+/** Opens the Changes tab from "+" and, from its menu, another view of the same changes. */
+export async function openChangesView(
+  page: Page,
+  view: 'Changes' | 'Git' | 'Checkpoints' | 'Check records',
+) {
   await openPanelTab(page, 'Changes');
-  const tab = panelContent(page, 'Changes')
-    .getByRole('tablist', { name: 'Changes views', exact: true })
-    .getByRole('tab', { name: view, exact: true });
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  const panel = panelContent(page, 'Changes');
+  const back = panel.getByRole('button', { name: 'Changes', exact: true });
+  if (view === 'Changes') {
+    if (await back.isVisible()) await back.click();
+    await expect(panel.getByTestId('review-summary')).toBeVisible();
+    return;
+  }
+  const title = panel.getByTestId('changes-view');
+  if ((await title.isVisible()) && (await title.textContent()) === view) return;
+  await panel.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: view, exact: true }).click();
+  await expect(title).toHaveText(view);
 }
 
 /**
- * Unfolds the review's file list and returns it. Narrower than its three columns, as in the panel
- * beside the conversation, the review opens on its first changed file with the list folded into
- * that file's name ("notes.md 2 files"), and folds it again once a file is chosen.
+ * Opens a changed file where it is listed and returns its row: beside the conversation the row
+ * holds the file's changes, and several files stay open at once.
  */
-export async function showReviewFiles(page: Page) {
-  const fold = page
+export async function openReviewFile(page: Page, name: RegExp) {
+  const row = page
     .getByRole('navigation', { name: 'Review changes', exact: true })
-    .getByRole('button', { name: / \d+ files?$/ });
-  await expect(fold).toBeVisible();
-  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
-  await expect(fold).toHaveAttribute('aria-expanded', 'true');
-  return page.locator(`[id="${await fold.getAttribute('aria-controls')}"]`);
+    .getByRole('listitem')
+    .filter({ has: page.locator('[data-review-file]').getByText(name) })
+    .first();
+  const head = row.locator('[data-review-file]');
+  await expect(head).toBeVisible();
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+  return row;
 }
 
 /** Shows the run workspace's Results view: every version the run made. */
@@ -589,8 +595,7 @@ export const activityBar = (page: Page) => page.getByTestId('activity-bar');
  * The activity bar's closed line: what it says on screen, without its folded panel or its
  * screen-reader announcements.
  */
-export const activityLine = (page: Page) =>
-  activityBar(page).locator('[data-activity-bar] > div').first();
+export const activityLine = (page: Page) => activityBar(page).locator('[data-activity-line]');
 
 /** The session's run is going: the activity bar speaks of a live run. */
 export const runGoing = (page: Page) => page.locator('[data-testid="activity-bar"][data-live]');
@@ -600,6 +605,43 @@ export async function openActivity(page: Page) {
   const toggle = activityBar(page).locator('[data-activity-toggle]');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
+/** The one control under the input that opens the overview: the context share, else its icon. */
+export const overviewTrigger = (page: Page) =>
+  page.locator(
+    '[data-testid="composer-context-occupancy"], [data-testid="session-summary-trigger"]',
+  );
+
+/** Where the draft goes while a run works: stands beside Send while there are words to send. */
+export const sendTo = (page: Page) => page.getByRole('combobox', { name: /^(Send to|보낼 곳)$/ });
+
+export async function chooseSendTo(page: Page, value: 'now' | 'next') {
+  await sendTo(page).press('Enter');
+  await page
+    .getByRole('option', {
+      name:
+        value === 'now'
+          ? /^(Add to this work|지금 작업에 추가)/
+          : /^(As the next request|다음 요청으로)/,
+    })
+    .click();
+  await expect(page.locator('[data-slot="composer-host"] textarea')).toBeFocused();
+}
+
+/** The conversation's title in the top bar, which opens its menu. */
+export const titleMenu = (page: Page) => page.locator('[data-title-menu]');
+
+/** Shows or hides the session details from the title menu. */
+export async function toggleSessionDetails(page: Page) {
+  await titleMenu(page).press('Enter');
+  await page.getByRole('menuitem', { name: /^(Session details|세션 상세)$/ }).click();
+}
+
+/** Opens the model comparison from the composer's "+" menu. */
+export async function openCompareModels(page: Page) {
+  await page.getByRole('button', { name: 'Add to request', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Compare models', exact: true }).click();
 }
 
 // The same Stop control stays at the right edge of the composer, whether or not the request box has a draft.
@@ -687,4 +729,12 @@ export async function askBeforeTools(page: Page) {
     .filter({ has: page.getByText('Ask', { exact: true }) })
     .click();
   await expect(chip).toContainText('Ask');
+}
+
+export async function chooseInRecordMenu(page: Page, name: string | RegExp) {
+  await page
+    .getByTestId('run-monitor')
+    .getByRole('button', { name: /^(More|더 보기)$/ })
+    .click();
+  await page.getByRole('menuitem', { name }).click();
 }

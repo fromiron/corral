@@ -4,25 +4,21 @@ import type { WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
+  fontWeights,
   Menu,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
+  MenuSeparator,
   MenuTrigger,
-  TabItem,
-  TabPanel,
-  Tabs,
-  TabsList,
   Tooltip,
-  tabStripItem,
-  tabStripList,
 } from '@corral/react/components';
-import { Ellipsis, GitBranch } from '@corral/react/icons';
+import { ArrowLeft, Ellipsis, GitBranch } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { Checks, ProofBriefPanel, ReviewContent } from '../pages/changes/ReviewPage.tsx';
+import { Checks, ReviewContent } from '../pages/changes/ReviewPage.tsx';
 import { useBinding, WorkingCopyPanel } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
 import { CheckpointPanel } from './CheckpointPanel.tsx';
@@ -34,8 +30,7 @@ import type { ReviewSearch } from './panels/routes.ts';
 import { ReviewSetup } from './ReviewSetup.tsx';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
-/** The Changes tab's sub-views. All but Checkpoints have addresses. */
-export type ChangesView = 'brief' | 'review' | 'git' | 'checkpoints' | 'checks';
+export type ChangesView = 'review' | 'git' | 'checkpoints' | 'checks';
 
 interface CopyState {
   copyGeneration?: number | undefined;
@@ -63,6 +58,8 @@ const NOTHING_READ = {
   gitFailure: null,
   mergeFailure: null,
 } as const;
+
+const WHOLE: ReviewSearch = {};
 
 const failureOf = (cause: unknown): Failed => ({ cause });
 
@@ -229,13 +226,6 @@ function ChecksView({
   );
 }
 
-/**
- * The Changes tab. One header row: the sub-views, the review's compare range and a menu that
- * names the copy's branch and holds "mark all read". With a worktree it opens on the Brief; Review (files, changes
- * and the decision area), Git, Checkpoints and Checks are the other sub-views. Each stays
- * mounted once opened, so moving between them keeps drafts, selections and reads. A session
- * without a working copy shows the copy's setup once, above whichever sub-view is open.
- */
 export function SessionChangesPanel({
   session,
   reviewSearch,
@@ -254,12 +244,9 @@ export function SessionChangesPanel({
   visible?: boolean;
   /** Changes whenever a run of the session starts or ends, which may change the copy. */
   copyChanged?: string | undefined;
-  /** The review's address; present while the address names the Review sub-view. */
   reviewSearch?: ReviewSearch | undefined;
-  /** A sub-view the address names other than Review (Brief, Git or Checks). */
-  requestedView?: ChangesView | undefined;
+  requestedView?: ChangesView | 'brief' | undefined;
   onReviewChange(search: ReviewSearch | undefined): void;
-  /** Moves the address to another sub-view; without it, leaving Review clears the review. */
   onViewChange?: ((view: Exclude<ChangesView, 'review'>) => void) | undefined;
   onSessionChange?: () => void | Promise<void>;
   /** Puts a captured text (check output, fix request) into the session composer. */
@@ -268,9 +255,9 @@ export function SessionChangesPanel({
   const tr = useTranslations('Review');
   const tg = useTranslations('Git');
   const tp = useTranslations('Checkpoints');
-  const tk = useTranslations('Checks');
   const tf = useTranslations('Files');
   const tb = useTranslations('ProofBrief');
+  const tl = useTranslations('ReviewFiles');
   const failureText = useFailureText();
   const { workspaces } = useServices();
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
@@ -285,15 +272,10 @@ export function SessionChangesPanel({
   const reviewing = reviewSearch !== undefined;
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
   if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
-  const search = reviewSearch ?? remembered ?? {};
-  // The address picks Brief, Review, Git or Checks. Without one the view opens on the Brief
-  // (Review while there is no worktree), and leaving the sub-view the address picked returns
-  // there, while a sub-view chosen here in the meantime stays.
-  const entry: ChangesView | null = reviewing
-    ? 'review'
-    : requestedView === 'brief' || requestedView === 'checks' || requestedView === 'git'
-      ? requestedView
-      : null;
+  const briefed = requestedView === 'brief' && !reviewSearch;
+  const search = briefed ? WHOLE : (reviewSearch ?? remembered ?? WHOLE);
+  const entry =
+    reviewing || briefed ? 'review' : requestedView === 'brief' ? null : (requestedView ?? null);
   const [view, setView] = useState<ChangesView | null>(entry);
   const [seen, setSeen] = useState(entry);
   let chosen = view;
@@ -302,7 +284,7 @@ export function SessionChangesPanel({
     setSeen(entry);
     setView(chosen);
   }
-  const shown: ChangesView = chosen ?? (copy.state === 'none' ? 'review' : 'brief');
+  const shown: ChangesView = chosen ?? 'review';
   const [visited, setVisited] = useState<ReadonlySet<ChangesView>>(() => new Set([shown]));
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
@@ -331,26 +313,31 @@ export function SessionChangesPanel({
   const ready = copy.state === 'ready';
   const missing = copy.state === 'none';
   const failed = copy.state === 'failed';
+  const titles = { git: tg('title'), checkpoints: tp('tab'), checks: tl('menuChecks') };
   return (
-    <Tabs
-      value={shown}
-      onValueChange={(value) => choose(value as ChangesView)}
-      className="flex h-full min-h-0 min-w-0 flex-col"
-    >
-      <div className="@container flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border px-2 py-2 sm:gap-x-2 sm:px-3">
-        <TabsList aria-label={tr('changesViews')} className={tabStripList}>
-          <TabItem value="brief" label={tb('tab')} className={tabStripItem} />
-          <TabItem value="review" label={tr('tabReview')} className={tabStripItem} />
-          <TabItem value="git" label={tg('title')} className={tabStripItem} />
-          <TabItem value="checkpoints" label={tp('tab')} className={tabStripItem} />
-          <TabItem value="checks" label={tk('title')} className={tabStripItem} />
-        </TabsList>
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="@container flex min-h-11 shrink-0 items-center gap-x-1 gap-y-1.5 border-b border-border px-2 py-1.5">
+        {shown === 'review' ? null : (
+          <>
+            <Button variant="ghost" onClick={() => choose('review')}>
+              <ArrowLeft aria-hidden />
+              {tl('back')}
+            </Button>
+            <h3
+              data-testid="changes-view"
+              className="m-0 min-w-0 truncate text-body"
+              style={{ fontVariationSettings: fontWeights.semibold }}
+            >
+              {titles[shown]}
+            </h3>
+          </>
+        )}
         <div
           ref={setRangeSlot}
           hidden={shown !== 'review' || !(ready || missing)}
-          className="flex min-w-0 items-center"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1"
         />
-        <div className="ml-auto flex min-w-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1 self-start">
           {parentLink && shown !== 'git' ? (
             <Button variant="secondary" render={parentLink}>
               {tg('mergeIntoParent')}
@@ -374,8 +361,12 @@ export function SessionChangesPanel({
                   </MenuGroupLabel>
                 </MenuGroup>
               ) : null}
-              {/* The baseline always covers the whole current copy (#78 IA-07); the item names
-                  it, and the longer note is its tooltip. */}
+              {(['git', 'checkpoints', 'checks'] as const).map((next) => (
+                <MenuItem key={next} disabled={shown === next} onClick={() => choose(next)}>
+                  {next === 'checks' ? tl('menuChecks') : titles[next]}
+                </MenuItem>
+              ))}
+              <MenuSeparator />
               <MenuItem
                 disabled={!ready || !workspaces}
                 title={tf('reviewedNote')}
@@ -479,23 +470,11 @@ export function SessionChangesPanel({
         </div>
       ) : null}
       {missing && (shown !== 'checkpoints' || sourcePoints === false) ? (
-        // The copy's setup: the shared empty view, laid out as the sub-views lay out theirs.
         <div className="shrink-0 p-3">
           <WorkingCopyPanel sessionId={session.sessionId} projectId={session.projectId} />
         </div>
       ) : null}
-      <TabPanel value="brief" keepMounted className="min-h-0 flex-1 overflow-auto">
-        {visible && visited.has('brief') && ready ? (
-          <ProofBriefPanel
-            key={session.sessionId}
-            session={session}
-            shown={visible && shown === 'brief'}
-            copyChanged={childCopyChanged}
-            prRefresh={latestPr.offered && session.reviewPrOrigin ? latestPr : undefined}
-          />
-        ) : null}
-      </TabPanel>
-      <TabPanel value="review" keepMounted className="min-h-0 flex-1">
+      <div data-view="review" hidden={shown !== 'review'} className="min-h-0 flex-1">
         {visited.has('review') && (ready || missing) ? (
           <ReviewContent
             session={session}
@@ -507,10 +486,13 @@ export function SessionChangesPanel({
             shown={visible && shown === 'review'}
             copyChanged={childCopyChanged}
             onAttach={onAttach}
+            evidence={ready && visible}
+            prRefresh={latestPr.offered && session.reviewPrOrigin ? latestPr : undefined}
+            onOpenView={choose}
           />
         ) : null}
-      </TabPanel>
-      <TabPanel value="git" keepMounted className="min-h-0 flex-1 overflow-auto">
+      </div>
+      <div data-view="git" hidden={shown !== 'git'} className="min-h-0 flex-1 overflow-auto">
         {visited.has('git') ? (
           <div className="flex flex-col gap-4 p-3">
             {missing || failed ? null : (
@@ -532,8 +514,12 @@ export function SessionChangesPanel({
             />
           </div>
         ) : null}
-      </TabPanel>
-      <TabPanel value="checkpoints" keepMounted className="min-h-0 flex-1 overflow-auto p-3">
+      </div>
+      <div
+        data-view="checkpoints"
+        hidden={shown !== 'checkpoints'}
+        className="min-h-0 flex-1 overflow-auto p-3"
+      >
         {visited.has('checkpoints') ? (
           <CheckpointPanel
             key={session.sessionId}
@@ -542,12 +528,16 @@ export function SessionChangesPanel({
             onRead={setSourcePoints}
           />
         ) : null}
-      </TabPanel>
-      <TabPanel value="checks" keepMounted className="min-h-0 flex-1 overflow-auto p-3">
+      </div>
+      <div
+        data-view="checks"
+        hidden={shown !== 'checks'}
+        className="min-h-0 flex-1 overflow-auto p-3"
+      >
         {visited.has('checks') ? (
           <ChecksView session={session} onAttach={onAttach} copy={copy.state} />
         ) : null}
-      </TabPanel>
-    </Tabs>
+      </div>
+    </div>
   );
 }

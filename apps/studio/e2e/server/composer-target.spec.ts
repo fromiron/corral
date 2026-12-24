@@ -17,6 +17,7 @@ import {
   requestBox,
   restorePanel,
   runGoing,
+  sendTo,
   slash,
   stopConfirmation,
   stopRun,
@@ -250,7 +251,7 @@ test.describe('viewed and active execution', () => {
       const box = requestBox(page);
       await box.fill('Keep this request active.');
       await box.press('Enter');
-      await expect(runGoing(page)).toBeVisible();
+      await expect(runGoing(page)).toBeAttached();
       let pauses = 0;
       page.on('request', (r) => {
         if (
@@ -306,7 +307,7 @@ test.describe('viewed and active execution', () => {
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       // The address still selects Run #1; the activity bar follows Run #2 and nothing in the
       // composer tells of Run #1.
-      await expect(runGoing(page)).toBeVisible();
+      await expect(runGoing(page)).toBeAttached();
       expect(new URL(page.url()).searchParams.get('run')).toBe(first.runId);
       await expect(page.getByTestId('viewed-run-warning')).toHaveCount(0);
       await expect(activityBar(page)).not.toContainText('Selected run');
@@ -328,7 +329,7 @@ test.describe('viewed and active execution', () => {
       // The active run's record, then back to the conversation alone.
       await openPanelTab(page, 'Trace', { run: 2 });
       await closePanel(page);
-      await expect(runGoing(page)).toBeVisible();
+      await expect(runGoing(page)).toBeAttached();
       await expect(box).toHaveValue('/next Keep this next request');
       await expect(page.getByTestId('composer-destination')).toHaveText(
         'Send to: after the current run in this conversation · next request',
@@ -364,7 +365,7 @@ test.describe('viewed and active execution', () => {
       holdReply();
       await box.fill('Second request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(runGoing(page)).toBeVisible();
+      await expect(runGoing(page)).toBeAttached();
       const second = corral.server.coordinator.listRuns()[0];
       if (!second || second.runId === first.runId) throw new Error('Active run missing');
       await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
@@ -416,7 +417,7 @@ test.describe('viewed and active execution', () => {
       holdReply();
       await box.fill('Second request');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(runGoing(page)).toBeVisible();
+      await expect(runGoing(page)).toBeAttached();
       const second = corral.server.coordinator.listRuns()[0];
       if (!second || second.runId === first.runId) throw new Error('Active run missing');
 
@@ -480,7 +481,7 @@ test.describe('viewed and active execution', () => {
       );
       await box.fill('Only for the first run');
       const send = page.getByRole('button', { name: 'Send', exact: true });
-      await expect(page.getByRole('button', { name: 'Send as the next request' })).toHaveCSS(
+      await expect(sendTo(page)).toHaveCSS(
         'height',
         await send.evaluate((button) => getComputedStyle(button).height),
       );

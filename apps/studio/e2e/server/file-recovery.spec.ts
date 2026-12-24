@@ -145,11 +145,7 @@ for (const locale of ['en', 'ko'] as const) {
         if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'false');
         await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
-        await expect(
-          page
-            .getByRole('tablist', { name: m.Review.changesViews })
-            .getByRole('tab', { name: m.Review.tabReview, exact: true }),
-        ).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByTestId('review-decision')).toBeVisible();
       };
       const latest = readPlan(latestRun);
       await openReview();
@@ -166,21 +162,18 @@ for (const locale of ['en', 'ko'] as const) {
       const changes = (plan: WholeCopyPlan) =>
         plan.files.map(({ origins: _origins, ...file }) => file);
       expect(changes(reviewPlan)).toEqual(changes(historyPlan));
-      const applying = page
-        .getByRole('complementary', { name: m.Review.decisionArea })
-        .getByTestId('run-apply');
-      await expect(applying).toContainText(m.RunResult.wholeWorktree);
-      const plan = await openPlan(applying);
-      await expect(plan).toContainText('a.txt');
-      await expect(plan).toContainText('b.txt');
-      await expect(plan).toContainText(m.RunResult.origin.person);
+      // The files it would write are the ones listed above it, so the bar does not list them again.
+      const applying = page.getByTestId('review-decision');
+      const changed = page.getByRole('navigation', { name: m.Files.reviewHeading });
+      await expect(changed).toContainText('a.txt');
+      await expect(changed).toContainText('b.txt');
+      await expect(applying.getByTestId('apply-original')).toBeVisible();
+      await expect(applying.getByTestId('apply-own')).toHaveCount(0);
       for (const width of [1440, 1080, 390]) {
         await page.setViewportSize({ width, height: 900 });
         const [visiblePlan] = await Promise.all([readPlan(latestRun), openReview()]);
         expect(visiblePlan).toEqual(currentPlan);
         await expect(applying.getByTestId('apply-original')).toBeVisible();
-        await openPlan(applying);
-        await expect(plan).toContainText('b.txt');
         await page.screenshot({
           path: test.info().outputPath(`direct-review-${locale}-${width}.png`),
         });
@@ -261,7 +254,11 @@ for (const locale of ['en', 'ko'] as const) {
           label,
         });
       }
-      await page.getByRole('tab', { name: m.Checkpoints.tab, exact: true }).click();
+      await page
+        .locator('[role="tabpanel"]')
+        .getByRole('button', { name: m.Review.more, exact: true })
+        .click();
+      await page.getByRole('menuitem', { name: m.Checkpoints.tab, exact: true }).click();
       const checkpoints = page.getByRole('region', { name: m.Checkpoints.heading, exact: true });
       const second = checkpoints
         .getByTestId('checkpoint-row')

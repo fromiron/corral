@@ -32,6 +32,12 @@ describe('refused start (UX-04)', () => {
     expect(refusalKind({ message: 'Choose an item before continuing.' })).toBe('other');
   });
 
+  it('says that required checks need a working copy, in place of the server’s words', () => {
+    expect(
+      refusalKind({ code: 'POLICY_DENIED', message: 'Required checks need a working copy' }),
+    ).toBe('checksNeedCopy');
+  });
+
   it('calls a lost answer a network failure, not a refusal', () => {
     expect(refusalKind({ network: true, message: 'Failed to fetch' })).toBe('network');
   });

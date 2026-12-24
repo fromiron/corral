@@ -9,7 +9,8 @@ import {
 } from '../../../../apps/studio/src/workbench/session/composer/ComposerCard.tsx';
 import {
   AttachMenu,
-  RequestTools,
+  RequestModel,
+  RequestPermission,
 } from '../../../../apps/studio/src/workbench/session/composer/ComposerTools.tsx';
 import type { ProfileInfo } from '../../../../apps/studio/src/workbench/useModels.ts';
 import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widgets/OverviewWidgets.story-fixture.tsx';
@@ -77,10 +78,36 @@ function ToolLine({
               onAttachMaterials={fn()}
             />
           }
-          afterTarget={
+          beforeTarget={
             <>
+              <RequestPermission
+                projectId="demo"
+                harnesses={null}
+                intent="next"
+                busy={false}
+                permission={{
+                  sessionId: 'session',
+                  default: { mode: 'auto', source: 'builtin' },
+                  effective: {
+                    mode: policy ?? 'auto',
+                    source: policy ? 'conversation' : 'builtin',
+                  },
+                  mode: policy ?? 'auto',
+                  chosen: policy !== undefined,
+                  saving: false,
+                  unread: false,
+                  failed: false,
+                  dismissFailure: () => {},
+                  retry: () => {},
+                  reload: async () => {},
+                  choose: () => {},
+                  remembered: async () => policy ?? null,
+                }}
+                grantCount={0}
+                onOpen={() => {}}
+              />
               <AdvisorControl
-                value={null}
+                value={{ modelProfile: 'first' }}
                 unknown={false}
                 onRecheck={fn()}
                 defaultModel="first"
@@ -93,9 +120,7 @@ function ToolLine({
             </>
           }
           settings={
-            <RequestTools
-              projectId="demo"
-              harnesses={null}
+            <RequestModel
               intent="next"
               browserMode={false}
               simulatedDefault={false}
@@ -103,26 +128,9 @@ function ToolLine({
               choice={choice}
               profiles={profiles}
               busy={false}
-              modelOpen={false}
-              onModelOpenChange={() => {}}
-              onChoiceChange={setChoice}
-              permission={{
-                sessionId: 'session',
-                default: { mode: 'auto', source: 'builtin' },
-                effective: { mode: policy ?? 'auto', source: policy ? 'conversation' : 'builtin' },
-                mode: policy ?? 'auto',
-                chosen: policy !== undefined,
-                saving: false,
-                unread: false,
-                failed: false,
-                dismissFailure: () => {},
-                retry: () => {},
-                reload: async () => {},
-                choose: () => {},
-                remembered: async () => policy ?? null,
-              }}
-              grantCount={0}
-              onPermissionOpen={() => {}}
+              open={false}
+              onOpenChange={() => {}}
+              onChange={setChoice}
             />
           }
         />
@@ -143,7 +151,7 @@ function parts(canvasElement: HTMLElement) {
   const canvas = within(canvasElement);
   const model = canvas.getByRole('button', { name: /^Model(: .+)?$/ });
   return {
-    attach: canvas.getByRole('button', { name: 'Attachments' }).getBoundingClientRect(),
+    attach: canvas.getByRole('button', { name: 'Add to request' }).getBoundingClientRect(),
     advisor: canvasElement.querySelector('[data-slot="composer-advisor"]')?.getBoundingClientRect(),
     model: model.getBoundingClientRect(),
     name: model.querySelector<HTMLElement>('[data-slot="model-picker-name"]'),
@@ -205,7 +213,7 @@ export const ChosenPolicyKeepsItsName: Story = {
       lineEnd(canvasElement) + 0.5,
     );
     const canvas = within(canvasElement);
-    const attachments = canvas.getByRole('button', { name: 'Attachments' });
+    const attachments = canvas.getByRole('button', { name: 'Add to request' });
     attachments.focus();
     await userEvent.keyboard('{Enter}');
     const popup = within(canvasElement.ownerDocument.body);
@@ -287,7 +295,7 @@ export const LongModelName: Story = {
     const model = canvas.getByRole('button', { name: /^Model(: .+)?$/ }).getBoundingClientRect();
     expect(model.width).toBeGreaterThanOrEqual(56);
     // One row.
-    const attach = canvas.getByRole('button', { name: 'Attachments' }).getBoundingClientRect();
+    const attach = canvas.getByRole('button', { name: 'Add to request' }).getBoundingClientRect();
     for (const box of [model, permission])
       expect(box.top + box.height / 2).toBeCloseTo(attach.top + attach.height / 2, 0);
   },

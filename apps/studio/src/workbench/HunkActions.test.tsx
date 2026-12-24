@@ -55,10 +55,7 @@ it('explicitly attaches only selected hunks with the frozen comparison, without 
         />,
       ),
     );
-    // The part names its own button; no heading stands over that one control.
-    expect(container.querySelector('h3')).toBeNull();
     expect(container.querySelector('section')?.getAttribute('aria-label')).toBe('Hunks.heading');
-    await act(async () => button('Hunks.heading')?.click());
     const attach = button('Hunks.attachSelected');
     expect(attach).toBeDefined();
     expect(attach?.disabled).toBe(true);
@@ -138,11 +135,6 @@ it('names each part by the lines the diff shows for it, keeps its hash for suppo
         />,
       ),
     );
-    await act(async () =>
-      [...container.querySelectorAll('button')]
-        .find((item) => item.textContent === 'Hunks.heading')
-        ?.click(),
-    );
     const parts = [...container.querySelectorAll('li')];
     expect(
       parts.map((part) => part.querySelector('[role=checkbox]')?.getAttribute('aria-label')),
@@ -212,7 +204,6 @@ it('keeps the result line of an applied part when the comparison reads again and
     [...container.querySelectorAll('button')].find((item) => item.textContent === label);
   try {
     await act(async () => root.render(<Page />));
-    await act(async () => button('Hunks.heading')?.click());
     await act(async () => container.querySelector<HTMLElement>('[role=checkbox]')?.click());
     await act(async () => button('Hunks.planRevert')?.click());
     await act(async () => button('Hunks.revertCopy')?.click());

@@ -134,8 +134,11 @@ describe('a tool permission card', () => {
       ['Allow for this conversation', 'conversation'],
       ['Allow once', 'primary'],
     ]);
-    // The rules of later runs stay reachable from the card, outside its decisions.
-    expect(within(card).getByRole('link', { name: en.Run.permissionSettings })).toBeVisible();
+    // The rules of later runs stay reachable from the card's details, outside its decisions.
+    fireEvent.click(within(card).getByRole('button', { name: en.Approvals.toolIdentity }));
+    await vi.waitFor(() =>
+      expect(within(card).getByRole('link', { name: en.Run.permissionSettings })).toBeVisible(),
+    );
     // The buttons say the reach of each decision; the card repeats it nowhere.
     expect(card.textContent).not.toContain(en.Approvals.toolOnce);
     expect(visibleText(container)).not.toMatch(RAW_ID);
@@ -424,10 +427,8 @@ describe('where a command runs', () => {
       undefined,
       plan,
     );
-    const summary = (await screen.findByTestId('command-approval-summary')).closest<HTMLElement>(
-      '[data-approval]',
-    );
-    if (!summary) throw new Error('no card');
+    const summary = screen.getByTestId('approval-approval_tool');
+    await within(summary).findByText((locale === 'ko' ? ko : en).Approvals.toolSummary.mode);
     const words = (locale === 'ko' ? ko : en).Approvals.toolSummary;
     const label = within(summary).getByText(words.workingDirectory);
     expect(label.nextElementSibling?.textContent).toBe(said);

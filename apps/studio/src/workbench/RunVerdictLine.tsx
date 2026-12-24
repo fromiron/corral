@@ -1,14 +1,16 @@
 import type { ObservationLevel, RunResultBundle, RunVerdictSummary } from '@corral/contracts';
 import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
+import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import { checkCoverage, resultSummary } from './runResult.ts';
+import { checkCoverage, checksWaiting, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
   verdict,
   bundle,
   workRound,
   compact = false,
+  lead = false,
   stateShown = false,
   checksShown = false,
   modelObservation,
@@ -17,6 +19,7 @@ export function RunVerdictLine({
   verdict: RunVerdictSummary;
   workRound?: number | undefined;
   compact?: boolean;
+  lead?: boolean;
   stateShown?: boolean;
   checksShown?: boolean;
   modelObservation?: ObservationLevel | undefined;
@@ -25,7 +28,7 @@ export function RunVerdictLine({
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
-  const parts: string[] = [];
+  const parts: ReactNode[] = [];
   if (!compact && !stateShown) {
     parts.push(
       workRound && verdict.runStatus === 'succeeded'
@@ -38,15 +41,18 @@ export function RunVerdictLine({
   if (verdict.unresolvedToolFailures)
     parts.push(t('unresolved', { count: verdict.unresolvedToolFailures }));
   if (verdict.retriedBeforeSuccess) parts.push(t('recovered'));
-  if (verdict.changedFilesCount !== null) {
+  if (verdict.changedFilesCount !== null && !(lead && !verdict.changedFilesCount)) {
     const files = bundle && !compact ? resultSummary(bundle).files : null;
+    const changed = t('changed', { count: verdict.changedFilesCount });
     parts.push(
-      [
-        t('changed', { count: verdict.changedFilesCount }),
-        files?.counted && files.count ? `+${files.additions} −${files.deletions}` : null,
-      ]
-        .filter(Boolean)
-        .join(' '),
+      files?.counted && files.count ? (
+        <>
+          {changed} <span className="text-success">+{files.additions}</span>{' '}
+          <span className="text-destructive">−{files.deletions}</span>
+        </>
+      ) : (
+        changed
+      ),
     );
   }
   const checks = verdict.checks;
@@ -60,7 +66,12 @@ export function RunVerdictLine({
       if (incomplete) notes.push(t('incomplete', { count: incomplete }));
       if (earlier.length) notes.push(t('earlierOnly', { count: earlier.length }));
       if (checks.kind === 'running')
-        parts.push(t('running', { completed: checks.completed, total: checks.total }));
+        parts.push(
+          t(checksWaiting(bundle) ? 'queued' : 'running', {
+            completed: checks.completed,
+            total: checks.total,
+          }),
+        );
       else if (notes.length) {
         if (pass) parts.push(results('checks.pass', { count: pass }));
       } else if (checks.kind === 'evaluated')
@@ -80,8 +91,15 @@ export function RunVerdictLine({
   else if (compact && level === 'observed' && noRequests) parts.push(t('noRequests'));
   if (!parts.length && !notes.length) return null;
   return (
-    <span>
-      {parts.join(' · ')}
+    <span className="min-w-0">
+      {lead ? '· ' : null}
+      {parts.map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed order of plain words
+        <Fragment key={index}>
+          {index ? ' · ' : null}
+          {part}
+        </Fragment>
+      ))}
       {notes.length ? (
         <span className="text-warning">
           {parts.length ? ' · ' : null}

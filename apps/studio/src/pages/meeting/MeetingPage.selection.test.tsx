@@ -858,7 +858,7 @@ describe('the meeting’s activity bar', () => {
     const f = await mount(view([]));
     expect(activity(f.container)?.getAttribute('data-line')).toBe('none');
     expect(activity(f.container)?.querySelector('[role="status"]')?.textContent).toBe('');
-    expect(activity(f.container)?.querySelector('[data-activity-bar]')).toBeNull();
+    expect(activity(f.container)?.querySelector('[data-activity-bar] > .h-8')).toBeNull();
   });
 });
 

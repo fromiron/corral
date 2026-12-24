@@ -1,6 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { modelSettingsTab, openPanelTab, openSettings, requestBox } from '../workbench.ts';
+import {
+  modelSettingsTab,
+  openPanelTab,
+  openSettings,
+  overviewTrigger,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -88,7 +94,7 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   await requestBox(page).fill('Continue this work.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByTestId('chat-timeline')).toContainText('A fresh Corral reply.');
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   await page.getByTestId('session-summary-popup').getByTestId('context-usage-chip').click();
   const inspector = page.getByTestId('context-inspector');
   const handoff = inspector.getByRole('region', { name: 'Provider Handoff' });
@@ -182,10 +188,7 @@ test('the composer opens only the selected provider limits and restores the exac
   expect(history).toEqual([]);
   await expect(requestBox(page)).toHaveValue('I am still writing this request.');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page
-    .getByRole('navigation', { name: 'Workspace navigation' })
-    .getByRole('button', { name: 'Usage', exact: true })
-    .click();
+  await page.getByTestId('app-sidebar').getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(dialog.getByRole('tab', { name: 'Cost', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -256,7 +259,7 @@ test('workspace usage aggregates past 50, keeps the project draft, and reads lim
     if (req.url().includes('/usage-summary?')) reads++;
   });
   const trigger = page
-    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByTestId('app-sidebar')
     .getByRole('button', { name: 'Usage', exact: true });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: 'Usage', exact: true });

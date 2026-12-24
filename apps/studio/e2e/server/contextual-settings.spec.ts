@@ -164,7 +164,7 @@ test.describe('active work and credentials', () => {
       .getByRole('link', { name: 'My project', exact: true })
       .boundingBox();
     if (!library || !project) throw new Error('Missing sidebar navigation');
-    expect(project.x).toBeGreaterThanOrEqual(library.x + library.width);
+    expect(project.y).toBeGreaterThanOrEqual(library.y + library.height);
     // All projects is in the workspace menu at the top of the sidebar.
     await openAllProjects(page);
     await expect(page.getByRole('table', { name: 'Projects', exact: true })).toBeVisible();

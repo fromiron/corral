@@ -216,7 +216,11 @@ async function mount({
       })),
     },
     transport: { getArtifactText: vi.fn(async (_run: string, ref: string) => words[ref] ?? null) },
-    workspaces: { inbox: perProject, allInbox },
+    workspaces: {
+      inbox: perProject,
+      allInbox,
+      runEvidence: vi.fn(async (_run: string): Promise<unknown> => null),
+    },
     runFor: vi.fn((runId: string) => {
       let run = stores.get(runId);
       if (!run) {
@@ -381,6 +385,81 @@ it('shows what a decision needs without a press: the request, the agent’s reas
   expect(buttonIn(shown, 'Continue with this version')).toBeTruthy();
   expect([...(shown?.querySelectorAll('h1, h2, h3, h4') ?? [])]).toHaveLength(1);
   expect(services.retainRun.mock.calls).toEqual([['run_a']]);
+});
+
+it('shows between the reason and the answers what the agent did, and unfolds the failure behind the ask', async () => {
+  const failure = { exitCode: 1, output: { text: 'setup\n✖ second token\n  false !== true\n' } };
+  const { stores, services, openItem, buttonIn, click } = await mount({
+    inbox: async () => [decisionA],
+    words: { result_test: JSON.stringify(failure) },
+  });
+  services.workspaces.runEvidence.mockResolvedValue({
+    runId: 'run_a',
+    reads: [],
+    commands: [{ effectId: 'eff_test', program: 'npm', action: 'test', exitCode: 1 }],
+  });
+  const calls = [
+    ['load', 'load_tools', {}],
+    ['one', 'read_file', { path: 'src/login.js' }],
+    ['two', 'read_file', { path: 'test/login.test.js' }],
+    ['test', 'run_command', {}],
+    ['fix', 'edit', { path: 'src/login.js' }],
+  ] as const;
+  const events = calls.flatMap(([id, name, validatedArgs], index) =>
+    (['tool.requested', 'tool.finished'] as const).slice(0, id === 'fix' ? 1 : 2).map((type, end) =>
+      RunEvent.parse({
+        schemaVersion: '0.1',
+        eventId: `evt_${id}_${end}`,
+        runId: 'run_a',
+        runSeq: index * 2 + end + 1,
+        recordedAt: `2026-12-24T00:00:0${index + end}Z`,
+        actor: { kind: 'agent', id: 'exec_lead' },
+        executionId: 'exec_lead',
+        causedByEventIds: [],
+        type,
+        payload: {
+          executionId: 'exec_lead',
+          toolCallId: id,
+          ...(type === 'tool.requested'
+            ? { name, validatedArgs }
+            : { resultRef: `result_${id}`, error: null }),
+        },
+      }),
+    ),
+  );
+  await act(async () =>
+    stores.get('run_a')?.store.setState({
+      events,
+      projection: {
+        ...waiting('run_a'),
+        executionOrder: ['exec_lead'],
+        toolCalls: {
+          test: {
+            toolCallId: 'test',
+            effectId: 'eff_test',
+            name: 'run_command',
+            phase: 'finished',
+          },
+        } as unknown as RunProjection['toolCalls'],
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(openItem()?.textContent).toContain('npm test'));
+  const grounds = () => openItem()?.querySelector<HTMLElement>('[data-grounds]') ?? null;
+  const line = grounds()?.querySelector('button');
+  expect(line?.textContent).toBe('2 reads·npm testfailed');
+  expect(line?.getAttribute('aria-expanded')).toBe('false');
+  expect(services.transport.getArtifactText).not.toHaveBeenCalledWith('run_a', 'result_test');
+  await click(line);
+  expect(
+    [...(grounds()?.querySelectorAll('[data-step] code') ?? [])].map(
+      (target) => target.textContent,
+    ),
+  ).toEqual(['src/login.js', 'test/login.test.js', 'npm test']);
+  expect(grounds()?.querySelector('pre')?.textContent).toBe('✖ second token\n  false !== true');
+  await click(buttonIn(grounds(), 'Full output'));
+  expect(grounds()?.querySelector('pre')?.textContent).toContain('setup');
+  expect(buttonIn(openItem(), 'Continue with this version')).toBeTruthy();
 });
 
 it('does not say a request its title already says, and answers without the texts it cannot read', async () => {

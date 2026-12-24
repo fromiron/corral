@@ -74,7 +74,7 @@ async function menuItem(canOpenSubSession: boolean) {
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
+        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null, title: bar }}>
           <SessionActions
             session={session}
             changes={null}

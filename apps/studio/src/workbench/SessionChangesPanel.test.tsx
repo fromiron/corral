@@ -71,14 +71,18 @@ vi.mock('./CheckpointPanel.tsx', () => ({
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: ({
     search,
+    shown,
+    evidence,
     onPrepareCopy,
   }: {
     search: ReviewSearch;
+    shown: boolean;
+    evidence: boolean;
     onPrepareCopy?: () => void;
   }) => {
     fixture.reviewSearches.push(search);
     return (
-      <div>
+      <div data-testid="review-content" data-shown={shown} data-evidence-read={evidence}>
         <textarea aria-label="review draft" />
         <button type="button" onClick={onPrepareCopy}>
           prepare copy
@@ -96,11 +100,6 @@ vi.mock('../pages/changes/ReviewPage.tsx', () => ({
     <p>
       check records{folderFailed ? `, folder ${folderFailed}` : ''}
       {readFailureSaid ? ', said above' : ''}
-    </p>
-  ),
-  ProofBriefPanel: ({ shown }: { shown: boolean }) => (
-    <p data-testid="proof-brief-panel" data-shown={shown}>
-      proof brief
     </p>
   ),
 }));
@@ -142,11 +141,11 @@ afterEach(async () => {
 });
 
 async function mount(
-  initial: { review?: ReviewSearch; requested?: ChangesView } = {},
+  initial: { review?: ReviewSearch; requested?: ChangesView | 'brief' } = {},
   routed = false,
 ) {
   const views: ChangesView[] = [];
-  let address: ((view: ChangesView) => void) | undefined;
+  let address: ((view: ChangesView | 'brief') => void) | undefined;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -159,7 +158,9 @@ async function mount(
     const [visible, setVisible] = useState(true);
     hide = () => setVisible(false);
     const [search, setSearch] = useState<ReviewSearch | undefined>(initial.review);
-    const [requested, setRequested] = useState<ChangesView | undefined>(initial.requested);
+    const [requested, setRequested] = useState<ChangesView | 'brief' | undefined>(
+      initial.requested,
+    );
     address = (view) => {
       setSearch(undefined);
       setRequested(view);
@@ -180,7 +181,7 @@ async function mount(
               onViewChange: (view: Exclude<ChangesView, 'review'>) => {
                 views.push(view);
                 setSearch(undefined);
-                setRequested(view === 'checks' || view === 'brief' ? view : undefined);
+                setRequested(view === 'checks' ? view : undefined);
               },
             }
           : {})}
@@ -189,53 +190,60 @@ async function mount(
   }
   await act(async () => root.render(<Fixture />));
   for (let i = 0; i < 3; i++) await act(async () => {});
-  const tabs = () => [...container.querySelectorAll<HTMLElement>('[role="tab"]')];
-  const tab = (name: string) => tabs().find((item) => tabName(item) === name);
-  const choose = async (name: string) => {
-    const item = tab(name);
-    if (!item) throw new Error(`Missing tab ${name}`);
+  const press = async (item: HTMLElement | undefined, name: string) => {
+    if (!item) throw new Error(`Missing ${name}`);
     await act(async () => item.click());
   };
-  const selected = () => {
-    const item = container.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    return item ? tabName(item) : null;
+  const back = () =>
+    [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'ReviewFiles.back',
+    );
+  const choose = async (next: ChangesView) => {
+    if (next === 'review') return press(back(), 'the way back');
+    await openMore({ container });
+    const name = {
+      git: 'Git.title',
+      checkpoints: 'Checkpoints.tab',
+      checks: 'ReviewFiles.menuChecks',
+    }[next];
+    await press(
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+        item.textContent?.includes(name),
+      ),
+      name,
+    );
   };
-  const ask = async (view: ChangesView) => {
+  const selected = () =>
+    container.querySelector<HTMLElement>('[data-view]:not([hidden])')?.dataset.view;
+  const title = () => container.querySelector('[data-testid="changes-view"]')?.textContent ?? null;
+  const ask = async (view: ChangesView | 'brief') => {
     await act(async () => address?.(view));
     for (let i = 0; i < 3; i++) await act(async () => {});
   };
-  return { container, tabs, tab, choose, selected, views, ask, hide: () => hide() };
+  return { container, choose, selected, title, back, views, ask, hide: () => hide() };
 }
 
-/** The kit draws each label twice: a hidden bold sizer and the visible text. */
-const tabName = (item: HTMLElement) =>
-  [...item.querySelectorAll('span')].find(
-    (span) => span.children.length === 0 && !span.closest('[aria-hidden="true"]'),
-  )?.textContent ?? null;
-
-it('keeps commit, review and checkpoint drafts while moving between the sub-views', async () => {
+it('keeps commit, review and checkpoint drafts while moving between the views', async () => {
   const view = await mount();
-  await view.choose('Review.tabReview');
   const draft = view.container.querySelector<HTMLTextAreaElement>('textarea');
   if (!draft) throw new Error('Missing review draft');
   draft.value = 'retain my review';
 
-  await view.choose('Git.title');
+  await view.choose('git');
   const commit = view.container.querySelector<HTMLInputElement>(
     'input[aria-label="commit message"]',
   );
   if (!commit) throw new Error('Missing commit input');
   commit.value = 'retain my commit message';
-  await view.choose('Checkpoints.tab');
+  await view.choose('checkpoints');
   const name = view.container.querySelector<HTMLInputElement>(
     'input[aria-label="checkpoint name"]',
   );
   if (!name) throw new Error('Missing checkpoint name');
   name.value = 'retain my checkpoint name';
-  await view.choose('Checks.title');
+  await view.choose('checks');
   expect(view.container.textContent).toContain('check records');
-  await view.choose('ProofBrief.tab');
-  await view.choose('Review.tabReview');
+  await view.choose('review');
 
   expect(view.container.querySelector('textarea')).toBe(draft);
   expect(draft.value).toBe('retain my review');
@@ -248,62 +256,59 @@ it('keeps commit, review and checkpoint drafts while moving between the sub-view
     (button) => button.textContent === 'prepare copy',
   );
   await act(async () => prepare?.click());
-  expect(view.selected()).toBe('Git.title');
+  expect(view.selected()).toBe('git');
 });
 
-it('opens on the Brief, ahead of Review, while the session has a worktree', async () => {
+it('opens on the changes with their evidence, and every other view has one way back', async () => {
   const view = await mount();
-  expect(view.tabs().map(tabName)).toEqual([
-    'ProofBrief.tab',
-    'Review.tabReview',
-    'Git.title',
-    'Checkpoints.tab',
-    'Checks.title',
-  ]);
-  expect(view.selected()).toBe('ProofBrief.tab');
-  const panel = view.container.querySelector('[data-testid="proof-brief-panel"]');
-  expect(panel?.getAttribute('data-shown')).toBe('true');
-  await view.choose('Git.title');
-  expect(panel?.isConnected).toBe(true);
-  expect(panel?.getAttribute('data-shown')).toBe('false');
+  const content = () => view.container.querySelector<HTMLElement>('[data-testid="review-content"]');
+  expect(view.selected()).toBe('review');
+  expect(view.container.querySelector('[role="tab"]')).toBeNull();
+  expect(view.title()).toBeNull();
+  expect(view.back()).toBeUndefined();
+  expect(content()?.dataset).toMatchObject({ shown: 'true', evidenceRead: 'true' });
+  await view.choose('git');
+  expect(view.title()).toBe('Git.title');
+  expect(content()?.dataset.shown).toBe('false');
+  await view.choose('review');
+  expect(view.selected()).toBe('review');
+  expect(content()?.dataset.shown).toBe('true');
 });
 
-it('opens an existing review address on the Review sub-view with its selection', async () => {
+it('opens an existing review address on the changes with its selection', async () => {
   const review: ReviewSearch = { scope: 'run', runId: 'run_2', file: 'a.ts' };
   const view = await mount({ review }, true);
-  expect(view.selected()).toBe('Review.tabReview');
+  expect(view.selected()).toBe('review');
   expect(fixture.reviewSearches.at(-1)).toEqual(review);
-  await view.choose('Git.title');
+  await view.choose('git');
   expect(view.views).toEqual(['git']);
-  await view.choose('Review.tabReview');
-  expect(view.selected()).toBe('Review.tabReview');
+  await view.choose('review');
+  expect(view.selected()).toBe('review');
   expect(fixture.reviewSearches.at(-1)).toEqual(review);
 });
 
-it('opens Checks when the address asks for it and reports each sub-view it moves to', async () => {
+it('opens Checks when the address asks for it and reports each view it moves to', async () => {
   const view = await mount({ requested: 'checks' }, true);
-  expect(view.selected()).toBe('Checks.title');
+  expect(view.selected()).toBe('checks');
   expect(view.container.textContent).toContain('check records');
-  await view.choose('Checkpoints.tab');
-  expect(view.selected()).toBe('Checkpoints.tab');
-  await view.choose('Git.title');
-  await view.choose('Checks.title');
+  await view.choose('checkpoints');
+  expect(view.selected()).toBe('checkpoints');
+  await view.choose('git');
+  await view.choose('checks');
   expect(view.views).toEqual(['checkpoints', 'git', 'checks']);
-  expect(view.selected()).toBe('Checks.title');
+  expect(view.selected()).toBe('checks');
 });
 
-it('opens the Brief whenever the address asks for it, whichever sub-view was chosen before', async () => {
-  const view = await mount({ review: { scope: 'session' } }, true);
-  expect(view.selected()).toBe('Review.tabReview');
+it('opens the changes, the whole conversation, whenever the address asks for the brief', async () => {
+  const view = await mount({ review: { scope: 'run', runId: 'run_2' } }, true);
   await view.ask('brief');
-  expect(view.selected()).toBe('ProofBrief.tab');
-  await view.choose('Checkpoints.tab');
-  expect(view.selected()).toBe('Checkpoints.tab');
+  expect(view.selected()).toBe('review');
+  expect(fixture.reviewSearches.at(-1)).toEqual({});
+  await view.choose('checkpoints');
+  expect(view.selected()).toBe('checkpoints');
   await view.ask('brief');
-  expect(view.selected()).toBe('ProofBrief.tab');
-  await view.choose('Review.tabReview');
-  await view.choose('ProofBrief.tab');
-  expect(view.views).toEqual(['checkpoints', 'brief']);
+  expect(view.selected()).toBe('review');
+  expect(view.views).toEqual(['checkpoints']);
 });
 
 it('tells Checks when the folder link could not be read', async () => {
@@ -414,12 +419,12 @@ it('says in one line under the head when the link could not be copied', async ()
   expect(said).not.toContain('ProofBrief.linkCopied');
 });
 
-it("shows the setup and only the original folder's checkpoints on Checkpoints while there is no worktree, and keeps the sub-views and the Git view", async () => {
+it("shows the setup and only the original folder's checkpoints on Checkpoints while there is no worktree, and keeps the Git view and the check records", async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const checkpointForm = () => view.container.querySelector('input[aria-label="checkpoint name"]');
-  await view.choose('Checkpoints.tab');
-  expect(view.selected()).toBe('Checkpoints.tab');
+  await view.choose('checkpoints');
+  expect(view.selected()).toBe('checkpoints');
   // The setup stands over this view only once the view has read that it has nothing to list.
   const press = (name: string) =>
     act(async () =>
@@ -434,33 +439,37 @@ it("shows the setup and only the original folder's checkpoints on Checkpoints wh
   expect(view.container.textContent).not.toContain('copy preparation');
   expect(view.container.textContent).toContain('original folder checkpoints');
   expect(checkpointForm()).toBeNull();
-  expect(view.tabs()).toHaveLength(5);
-  await view.choose('Git.title');
+  await view.choose('git');
   expect(view.container.querySelector('input[aria-label="commit message"]')).not.toBeNull();
-  await view.choose('Checks.title');
+  await view.choose('checks');
   expect(view.container.textContent).toContain('check records');
   expect(checkpointForm()).toBeNull();
 });
 
-it('shows the working copy setup once, whichever sub-view is open, while there is no copy', async () => {
+it('shows the working copy setup once, whichever view is open, while there is no copy', async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const setups = () => view.container.textContent?.split('copy preparation').length ?? 0;
-  // Without a worktree there is no brief to read, so the view opens on Review.
-  expect(view.selected()).toBe('Review.tabReview');
-  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).toBeNull();
+  expect(view.selected()).toBe('review');
+  expect(
+    view.container.querySelector<HTMLElement>('[data-testid="review-content"]')?.dataset
+      .evidenceRead,
+  ).toBe('false');
   expect(setups()).toBe(2);
   // A direct conversation has a review too: it reads what the conversation kept, under the setup.
   expect(view.container.querySelector('textarea[aria-label="review draft"]')).not.toBeNull();
-  for (const tab of ['Git.title', 'Checks.title']) {
-    await view.choose(tab);
+  for (const next of ['git', 'checks'] as const) {
+    await view.choose(next);
     expect(setups()).toBe(2);
   }
 });
 
-it('does not mount a second Brief reader while Changes is behind a PR', async () => {
+it('reads no evidence while Changes is behind a PR', async () => {
   const view = await mount();
-  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).not.toBeNull();
+  const read = () =>
+    view.container.querySelector<HTMLElement>('[data-testid="review-content"]')?.dataset
+      .evidenceRead;
+  expect(read()).toBe('true');
   await act(async () => view.hide());
-  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).toBeNull();
+  expect(read()).toBe('false');
 });

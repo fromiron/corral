@@ -11,7 +11,7 @@ interface TrayState {
   placement: TrayPlacement;
   /** Requests waiting in the tray, over all of the session's runs. */
   waiting: number;
-  /** The tray that last wrote `placement` and `waiting`: only it clears them when it leaves. */
+  recover: string | null;
   owner: object | null;
   /** A request to bring a session's tray into view and focus it, once (`respond`). */
   reveal: { sessionId: string; at: number; runId?: string | undefined } | null;
@@ -21,7 +21,13 @@ interface TrayState {
 export type PendingTrayStore = StoreApi<TrayState>;
 
 export const createPendingTrayStore = (): PendingTrayStore =>
-  createStore<TrayState>(() => ({ placement: 'unknown', waiting: 0, owner: null, reveal: null }));
+  createStore<TrayState>(() => ({
+    placement: 'unknown',
+    waiting: 0,
+    recover: null,
+    owner: null,
+    reveal: null,
+  }));
 
 /**
  * Asks the session's tray to come into view and take focus, once, as soon as it shows what waits.

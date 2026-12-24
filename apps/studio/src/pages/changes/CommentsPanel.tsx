@@ -6,11 +6,18 @@ import {
   type SessionEntryStart,
   type WorkSession,
 } from '@corral/core';
-import { Button, Checkbox, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
+import {
+  Button,
+  Checkbox,
+  cn,
+  fontWeights,
+  Textarea,
+  Tooltip,
+  useSize,
+} from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { createPendingSessionCommands } from '../../pendingCommands.ts';
 import { useServices } from '../../services.tsx';
@@ -95,6 +102,17 @@ function CommentPlace({ comment }: { comment: ReviewCommentView }) {
   );
 }
 
+export interface ReviewRequest {
+  note: string;
+  onNote(note: string): void;
+  onSent(): Promise<void>;
+  onCancel(): void;
+  onRecordOnly?: (() => void) | undefined;
+}
+
+export const reviewRequestPending = (sessionId: string) =>
+  pendingReviewCommands.get(sessionId) !== undefined;
+
 export function CommentsPanel({
   session,
   runs,
@@ -103,11 +121,11 @@ export function CommentsPanel({
   comments,
   current,
   composer,
-  stepBack = false,
-  sendSlot,
+  request,
   className,
   onChange,
 }: {
+  request?: ReviewRequest | undefined;
   session: WorkSession;
   runs: RunSummary[];
   runsReady?: boolean;
@@ -115,17 +133,15 @@ export function CommentsPanel({
   comments: ReviewCommentView[];
   current: ChangeSetView | null;
   composer?: ReactNode;
-  stepBack?: boolean;
-  sendSlot?: HTMLElement | null | undefined;
   className?: string;
   onChange: () => Promise<void>;
 }) {
   const t = useTranslations('Review');
   const ts = useTranslations('Sessions');
   const tc = useTranslations('Composer');
+  const tb = useTranslations('ReviewBar');
   const td = useTranslations('Docking');
   const widgets = useTranslations('Widgets');
-  const stateInset = useSize().variant === 'compact' ? '-ml-1.5' : '-ml-2.5';
   const navigation = useSettingsNavigation();
   const services = useServices();
   const { workspaces } = services;
@@ -171,11 +187,8 @@ export function CommentsPanel({
       if (!next.delete(commentId)) next.add(commentId);
       return next;
     });
-  const sentComments = comments.filter((c) => c.state !== 'draft');
-  const earlier = sentComments.filter(
-    (c) => !current || c.from !== current.from || c.to !== current.to,
-  );
-  const movedRanges = useMovedRanges(session.sessionId, current, comments);
+  const words = request?.note.trim() ?? '';
+  const something = chosen.length > 0 || words !== '';
   const steering = Boolean(active) && !pending;
   const steerTo = target?.runId === activeRunId ? target : null;
   const [attempt, retryRead] = useState(0);
@@ -190,7 +203,7 @@ export function CommentsPanel({
     !pending &&
     !waiting &&
     runsReady &&
-    drafts.length &&
+    (drafts.length || request) &&
     reviewed &&
     (reviewed.work || reviewed.round > 1)
       ? reviewed.requestId
@@ -212,13 +225,18 @@ export function CommentsPanel({
     waiting || absent || modelBlocked || reasoningBlocked || (!pending && !runsReady);
 
   const send = async () => {
-    if (!workspaces || busy || startBlocked || (!pending && chosen.length === 0)) return;
+    if (!workspaces || busy || startBlocked || (!pending && !something)) return;
     setBusy(true);
     setNote(null);
     try {
-      const ids = pending ? pending.key.split('\0') : chosen.map((c) => c.commentId);
+      const ids = pending
+        ? pending.key.split('\0').filter(Boolean)
+        : chosen.map((c) => c.commentId);
       const text =
-        pending?.request?.brief ?? (await workspaces.feedbackText(session.sessionId, ids));
+        pending?.request?.brief ??
+        [ids.length ? await workspaces.feedbackText(session.sessionId, ids) : '', words]
+          .filter(Boolean)
+          .join('\n\n');
       let runId: string | null = null;
       let executionId: string | null = null;
       let sent = false;
@@ -269,15 +287,16 @@ export function CommentsPanel({
         setNote(tc('targetNone'));
         return;
       }
-      await workspaces.recordFeedback(session.sessionId, {
-        commentIds: ids,
-        intent: next ? 'next' : 'steer',
-        runId,
-        executionId,
-        text,
-        sent,
-        detail,
-      });
+      if (ids.length)
+        await workspaces.recordFeedback(session.sessionId, {
+          commentIds: ids,
+          intent: next ? 'next' : 'steer',
+          runId,
+          executionId,
+          text,
+          sent,
+          detail,
+        });
       const recorded = await services.repository.addSessionEntry(session.sessionId, {
         intent: next ? 'next' : 'steer',
         text,
@@ -295,6 +314,7 @@ export function CommentsPanel({
       }
       setNote(sent ? t('sent') : detail);
       await onChange();
+      if (sent) await request?.onSent();
     } catch (failure) {
       setNote(
         pendingReviewCommands.get(session.sessionId)
@@ -334,119 +354,96 @@ export function CommentsPanel({
 
   const sendButton = (
     <Button
-      variant={stepBack ? 'tertiary' : 'primary'}
+      variant="primary"
       type="button"
-      disabled={
-        busy || startBlocked || (!pending && (!chosen.length || (Boolean(active) && !steerTo)))
-      }
+      disabled={busy || startBlocked || (!pending && (!something || (Boolean(active) && !steerTo)))}
       onClick={() => void send()}
-      className={sendSlot === undefined ? 'self-start' : undefined}
+      className={request ? undefined : 'self-start'}
     >
-      {t(pending ? 'retrySend' : 'sendReview')}
+      {pending ? t('retrySend') : request ? tb('send') : t('sendReview')}
     </Button>
   );
-
-  const headed = drafts.length > 0 || sentComments.length > 0 || Boolean(pending);
-  return (
-    <section
-      aria-label={t('commentsHeading')}
-      data-testid="review-comments"
-      className={cn('flex flex-col gap-2', className)}
-    >
-      {headed ? (
-        <h3 className="m-0 flex items-center gap-2 text-body" style={semibold}>
-          {t('commentsHeading')}
-          {drafts.length > 0 ? (
-            <span className="text-muted-foreground tabular-nums">{drafts.length}</span>
+  const discussButton =
+    pending || !drafts.length ? null : (
+      <Button
+        variant="tertiary"
+        type="button"
+        disabled={busy || !chosen.length}
+        onClick={() => void discuss()}
+        className={request ? undefined : 'self-start'}
+      >
+        {t('discuss')}
+      </Button>
+    );
+  const draftList = drafts.length ? (
+    <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
+      {drafts.map((c) => (
+        <li key={c.commentId} className="flex items-start gap-1 fill-group py-1.5 pr-1 pl-2.5">
+          {(drafts.length > 1 || request) && !pending ? (
+            <Checkbox
+              iconOnly
+              label={`${c.path}:${c.startLine}`}
+              checked={!left.has(c.commentId)}
+              disabled={busy}
+              onToggle={() => choose(c.commentId)}
+            />
           ) : null}
-        </h3>
-      ) : null}
-      {composer}
-      {drafts.length > 0 || pending ? (
-        <>
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
-            {drafts.map((c) => (
-              <li
-                key={c.commentId}
-                className="flex items-start gap-1 fill-group py-1.5 pr-1 pl-2.5"
-              >
-                {drafts.length > 1 && !pending ? (
-                  <Checkbox
-                    iconOnly
-                    label={`${c.path}:${c.startLine}`}
-                    checked={!left.has(c.commentId)}
-                    disabled={busy}
-                    onToggle={() => choose(c.commentId)}
-                  />
-                ) : null}
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 wrap-anywhere">
-                  <CommentPlace comment={c} />
-                  <CommentBody body={c.body} />
-                </span>
-                <Tooltip content={t('deleteDraft')}>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t('deleteDraft')}
-                    disabled={busy || Boolean(pending)}
-                    onClick={() =>
-                      void workspaces
-                        ?.setCommentState(session.sessionId, c.commentId, 'deleted')
-                        .then(onChange)
-                    }
-                  >
-                    <Trash2 aria-hidden />
-                  </Button>
-                </Tooltip>
-              </li>
-            ))}
-          </ul>
-          {pending ? null : (
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 wrap-anywhere">
+            <CommentPlace comment={c} />
+            <CommentBody body={c.body} />
+          </span>
+          <Tooltip content={t('deleteDraft')}>
             <Button
-              variant="tertiary"
-              type="button"
-              disabled={busy || !chosen.length}
-              onClick={() => void discuss()}
-              className="self-start"
+              variant="ghost"
+              size="icon"
+              aria-label={t('deleteDraft')}
+              disabled={busy || Boolean(pending)}
+              onClick={() =>
+                void workspaces
+                  ?.setCommentState(session.sessionId, c.commentId, 'deleted')
+                  .then(onChange)
+              }
             >
-              {t('discuss')}
+              <Trash2 aria-hidden />
             </Button>
-          )}
-          {waiting ? (
-            <p role="status" className="m-0 text-caption text-muted-foreground">
-              {t('waitForResult')}
-            </p>
-          ) : absent ? (
-            <div role="status" className="text-caption text-muted-foreground">
-              {detail.state === 'loading' ? (
-                widgets('runLoading')
-              ) : (
-                <>
-                  {t('originalUnavailable')}{' '}
-                  <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
-                    {ts('retry')}
-                  </Button>
-                </>
-              )}
-            </div>
-          ) : !steering && runsReady ? (
-            <div className="text-caption text-muted-foreground wrap-anywhere">
-              {t('sendNext')} · {modelName}
-            </div>
-          ) : null}
-          {sendSlot === undefined
-            ? sendButton
-            : sendSlot
-              ? createPortal(sendButton, sendSlot)
-              : null}
+          </Tooltip>
+        </li>
+      ))}
+    </ul>
+  ) : null;
+  const asking = drafts.length > 0 || Boolean(pending) || Boolean(request);
+  const destination = !asking ? null : waiting ? (
+    <p role="status" className="m-0 text-caption text-muted-foreground">
+      {t('waitForResult')}
+    </p>
+  ) : absent ? (
+    <div role="status" className="text-caption text-muted-foreground">
+      {detail.state === 'loading' ? (
+        widgets('runLoading')
+      ) : (
+        <>
+          {t('originalUnavailable')}{' '}
+          <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
+            {ts('retry')}
+          </Button>
         </>
-      ) : null}
-      {!runsReady && !pending && drafts.length > 0 ? (
+      )}
+    </div>
+  ) : !steering && runsReady ? (
+    <div className="text-caption text-muted-foreground wrap-anywhere">
+      {t('sendNext')} · {modelName}
+    </div>
+  ) : steering && request ? (
+    <div className="text-caption text-muted-foreground">{tb('steer')}</div>
+  ) : null;
+  const blocked = !asking ? null : (
+    <>
+      {!runsReady && !pending ? (
         <p role="status" className="m-0 text-caption text-muted-foreground">
           {widgets('runLoading')}
         </p>
       ) : null}
-      {(modelBlocked || reasoningBlocked) && drafts.length > 0 ? (
+      {modelBlocked || reasoningBlocked ? (
         <div role="status" className="flex flex-wrap items-center gap-2 text-caption">
           <span>
             {modelBlocked
@@ -473,51 +470,158 @@ export function CommentsPanel({
           </Button>
         </div>
       ) : null}
-      {note ? (
-        <p role="status" className="m-0 text-caption">
-          {note}
-        </p>
+    </>
+  );
+  const said = note ? (
+    <p role="status" className="m-0 text-caption">
+      {note}
+    </p>
+  ) : null;
+
+  if (request)
+    return (
+      <section
+        aria-label={tb('requestChanges')}
+        data-testid="review-request"
+        className={cn('flex flex-col gap-2', className)}
+      >
+        {draftList}
+        {pending ? null : (
+          <Textarea
+            ref={focusOnce}
+            aria-label={tb('noteLabel')}
+            placeholder={tb('notePlaceholder')}
+            value={request.note}
+            onChange={(event) => request.onNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') request.onCancel();
+            }}
+            rows={3}
+            className="w-full"
+          />
+        )}
+        {blocked}
+        {said}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <div className="min-w-32 flex-1">{destination}</div>
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            {discussButton}
+            {request.onRecordOnly && !pending ? (
+              <Button
+                variant="tertiary"
+                type="button"
+                disabled={busy}
+                onClick={request.onRecordOnly}
+              >
+                {tb('recordOnly')}
+              </Button>
+            ) : null}
+            <Button variant="tertiary" type="button" disabled={busy} onClick={request.onCancel}>
+              {tb('cancel')}
+            </Button>
+            {sendButton}
+          </div>
+        </div>
+      </section>
+    );
+
+  const sent = comments.some((c) => c.state !== 'draft');
+  return (
+    <section
+      aria-label={t('commentsHeading')}
+      data-testid="review-comments"
+      className={cn('flex flex-col gap-2', className)}
+    >
+      {asking || sent ? (
+        <h3 className="m-0 flex items-center gap-2 text-body" style={semibold}>
+          {t('commentsHeading')}
+          {drafts.length > 0 ? (
+            <span className="text-muted-foreground tabular-nums">{drafts.length}</span>
+          ) : null}
+        </h3>
       ) : null}
-      {sentComments.length > 0 ? (
-        <details open={earlier.length > 0} className="text-caption">
-          <summary className="cursor-pointer text-muted-foreground">{t('earlier')}</summary>
-          <ul className="m-0 mt-1.5 flex list-none flex-col gap-1.5 p-0">
-            {sentComments.map((c) => (
-              <li key={c.commentId} className="flex flex-col gap-1 fill-group px-2.5 py-2">
-                <span className="wrap-anywhere">
-                  <CommentPlace comment={c} /> · {t(`commentState.${c.state}`)}
-                  {movedRanges.has(c.commentId) ? (
-                    <span className="text-warning"> · {t('rangeChanged')}</span>
-                  ) : null}
-                </span>
-                <blockquote className="m-0 border-l-2 border-border pl-2 font-mono text-muted-foreground wrap-anywhere">
-                  {c.quote}
-                </blockquote>
-                <p className="m-0 wrap-anywhere">
-                  <CommentBody body={c.body} />
-                </p>
-                {c.state === 'submitted' ? (
-                  <div className={`${stateInset} flex gap-1`}>
-                    {(['addressed', 'obsolete'] as const).map((state) => (
-                      <Button
-                        key={state}
-                        variant="ghost"
-                        onClick={() =>
-                          void workspaces
-                            ?.setCommentState(session.sessionId, c.commentId, state)
-                            .then(onChange)
-                        }
-                      >
-                        {state === 'addressed' ? t('markAddressed') : t('markObsolete')}
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      {composer}
+      {draftList}
+      {discussButton}
+      {destination}
+      {asking ? sendButton : null}
+      {blocked}
+      {said}
+      <SentComments
+        sessionId={session.sessionId}
+        comments={comments}
+        current={current}
+        onChange={onChange}
+      />
     </section>
+  );
+}
+
+const focusOnce = (node: HTMLTextAreaElement | null) => node?.focus({ preventScroll: true });
+
+export function SentComments({
+  sessionId,
+  comments,
+  current,
+  bare = false,
+  onChange,
+}: {
+  bare?: boolean;
+  sessionId: string;
+  comments: ReviewCommentView[];
+  current: ChangeSetView | null;
+  onChange: () => Promise<void>;
+}) {
+  const t = useTranslations('Review');
+  const { workspaces } = useServices();
+  const stateInset = useSize().variant === 'compact' ? '-ml-1.5' : '-ml-2.5';
+  const sentComments = comments.filter((c) => c.state !== 'draft');
+  const earlier = sentComments.filter(
+    (c) => !current || c.from !== current.from || c.to !== current.to,
+  );
+  const movedRanges = useMovedRanges(sessionId, current, comments);
+  if (!sentComments.length) return null;
+  const list = (
+    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+      {sentComments.map((c) => (
+        <li key={c.commentId} className="flex flex-col gap-1 fill-group px-2.5 py-2">
+          <span className="wrap-anywhere">
+            <CommentPlace comment={c} /> · {t(`commentState.${c.state}`)}
+            {movedRanges.has(c.commentId) ? (
+              <span className="text-warning"> · {t('rangeChanged')}</span>
+            ) : null}
+          </span>
+          <blockquote className="m-0 border-l-2 border-border pl-2 font-mono text-muted-foreground wrap-anywhere">
+            {c.quote}
+          </blockquote>
+          <p className="m-0 wrap-anywhere">
+            <CommentBody body={c.body} />
+          </p>
+          {c.state === 'submitted' ? (
+            <div className={`${stateInset} flex gap-1`}>
+              {(['addressed', 'obsolete'] as const).map((state) => (
+                <Button
+                  key={state}
+                  variant="ghost"
+                  onClick={() =>
+                    void workspaces?.setCommentState(sessionId, c.commentId, state).then(onChange)
+                  }
+                >
+                  {state === 'addressed' ? t('markAddressed') : t('markObsolete')}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+  return bare ? (
+    <div className="text-caption">{list}</div>
+  ) : (
+    <details open={earlier.length > 0} className="text-caption">
+      <summary className="mb-1.5 cursor-pointer text-muted-foreground">{t('earlier')}</summary>
+      {list}
+    </details>
   );
 }

@@ -78,6 +78,8 @@ describe('shortcut table', () => {
       // Other keys keep their rule in a terminal: the panel's toggle stays quiet there.
       expect(passesTyping('view.panel', terminalInput)).toBe(false);
       expect(passesTyping('palette', composer)).toBe(true);
+      field.dataset.appSearch = '';
+      expect(passesTyping('view.dock', field)).toBe(true);
     } finally {
       composer.remove();
       field.remove();

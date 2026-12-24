@@ -75,58 +75,43 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   expect(corral.errors).toEqual([]);
 });
 
-test('desktop navigation keeps its icons, focus and tooltip as the project list widens', async ({
+test('the collapsed sidebar keeps every destination as an icon with its focus and tooltip', async ({
   page,
   corral,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await corral.open('/projects/default');
   const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
-  const chats = nav.getByRole('link', { name: 'Chats', exact: true });
   const issues = nav.getByRole('link', { name: 'Issues', exact: true });
+  const chats = nav.getByRole('link', { name: 'Chats', exact: true });
+  await expect(issues.getByText('Issues', { exact: true }).last()).toBeInViewport({ ratio: 1 });
+  await expect(chats).toHaveCount(0);
+  await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
+  await expect(chats).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(nav).toHaveCount(1);
+  expect((await nav.boundingBox())?.width).toBeLessThanOrEqual(52);
   const label = page.getByRole('tooltip', { name: 'Issues', exact: true });
-  await nav.getByRole('link', { name: 'Needs you' }).press('Tab');
-  for (const [width, height] of [
-    [1280, 800],
-    [1440, 900],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await expect(chats).toHaveAttribute('aria-current', 'page');
-    await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-    await expect(issues).toBeFocused();
-    await expect(issues).toHaveCSS('outline-style', 'solid');
-    await expect(label).toBeVisible();
-    expect((await nav.boundingBox())?.width).toBeLessThanOrEqual(52);
-    expect(
-      (await nav.getByText('Issues', { exact: true }).boundingBox())?.width,
-    ).toBeLessThanOrEqual(1);
-    const target = await issues.boundingBox();
-    expect(target?.width).toBeGreaterThanOrEqual(40);
-    expect(target?.height).toBeGreaterThanOrEqual(40);
-  }
+  await nav.getByRole('link', { name: 'Needs you' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(issues).toBeFocused();
+  await expect(issues).toHaveCSS('outline-style', 'solid');
+  await expect(label).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(label).toBeHidden();
-  await expect(issues).toBeFocused();
-  await page.keyboard.press('Tab');
-  await issues.hover();
-  await expect(label).toBeVisible();
   await chats.hover();
-  await expect(label).toBeHidden();
   await expect(page.getByRole('tooltip', { name: 'Chats', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('tooltip')).toHaveCount(0);
   await page.getByRole('button', { name: 'Show the sidebar' }).click();
-  const drawerLabel = issues.getByText('Issues', { exact: true });
-  await expect(drawerLabel).toBeInViewport({ ratio: 1 });
-  expect((await drawerLabel.boundingBox())?.width).toBeGreaterThan(1);
-  await expect(chats).toHaveAttribute('aria-current', 'page');
+  await expect(issues.getByText('Issues', { exact: true }).last()).toBeInViewport({ ratio: 1 });
   const menu = page.getByRole('button', { name: /^Corral menu · / });
   await expect(menu.locator('[data-brand="symbol"]')).toBeInViewport({ ratio: 1 });
   await expect(menu.locator('[data-brand="wordmark"]')).toBeInViewport({ ratio: 1 });
   expect(corral.errors).toEqual([]);
 });
 
-test('the largest Needs you badge fits the rail and keeps the full count on focus', async ({
+test('the largest Needs you badge fits the row and the strip, and keeps the full count on focus', async ({
   page,
   corral,
 }) => {
@@ -146,10 +131,14 @@ test('the largest Needs you badge fits the rail and keeps the full count on focu
   const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
   const inbox = nav.getByRole('link', { name: 'Needs you', exact: true });
   await expect(inbox).toHaveAttribute('aria-description', '100 wait for you');
-  const badge = inbox.getByText('99+', { exact: true });
+  const badge = nav.getByText('99+', { exact: true }).filter({ visible: true });
+  await expect(badge).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
+  await expect(nav.getByRole('link', { name: 'Chats', exact: true })).toBeVisible();
+  await expect(nav).toHaveCount(1);
   await expect(badge).toBeInViewport({ ratio: 1 });
   expect(await nav.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
-  await nav.getByRole('link', { name: 'Chats', exact: true }).press('Tab');
+  await nav.getByRole('link', { name: 'New conversation', exact: true }).press('Tab');
   await expect(inbox).toBeFocused();
   await expect(page.getByRole('tooltip', { name: /Needs you/ })).toBeVisible();
   await expect(inbox).toHaveAccessibleDescription(/100 wait for you/);
@@ -341,7 +330,7 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   const pinned = sidebar.getByRole('link', { name: /Pinned conversation/ });
   await expect(pinned).toBeFocused();
   await expect(pinned).toBeInViewport({ ratio: 1 });
-  await expect(pinned).toContainText('My project ·');
+  await expect(pinned).toContainText('My project');
   await expect(pinned).toHaveCount(1);
   await pinned.press('ArrowDown');
   await expect(project).toBeFocused();
@@ -361,51 +350,46 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   expect(corral.errors).toEqual([]);
 });
 
-test('focused pages keep only the rail, preserve desktop preferences and return focus', async ({
+test('every page keeps the same sidebar, its preference and its search', async ({
   page,
   corral,
 }) => {
   await corral.open('/projects/default');
   const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+  const sidebar = page.getByTestId('app-sidebar');
   const rail = page.getByRole('separator', { name: 'Sidebar width' });
   await rail.press('ArrowRight');
   await expect.poll(() => savedSidebar(page)).toEqual({ open: true, width: 236 });
   await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const session = new URL(page.url()).pathname;
-  const inbox = nav.getByRole('link', { name: 'Needs you', exact: true });
-  await inbox.click();
-  await expect(inbox).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('[data-sidebar="header"], .app-sidebar-trigger')).toHaveCount(0);
-  await expect(page.getByTestId('sidebar-connection')).toHaveCount(1);
+  const row = sidebar.locator(`[data-session-row] a[href="${session}"]`);
+  for (const [name, url] of [
+    ['Needs you', /\/inbox/],
+    ['Issues', /\/issues/],
+    ['Library', /\/library/],
+  ] as const) {
+    const place = nav.getByRole('link', { name, exact: true });
+    await place.click();
+    await expect(page).toHaveURL(url);
+    await expect(place).toHaveAttribute('aria-current', 'page');
+    await expect(row).toBeVisible();
+    await expect(rail).toHaveAttribute('aria-valuenow', '236');
+    await expect(sidebar.getByTestId('sidebar-connection')).toHaveText('Simulated');
+    await expect(page.getByTestId('sidebar-connection')).toHaveCount(1);
+  }
+  const library = nav.getByRole('link', { name: 'Library', exact: true });
+  await library.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(library).toBeFocused();
+  await library.press('Control+b');
+  await expect.poll(() => savedSidebar(page)).toEqual({ open: false, width: 236 });
+  await expect(row).toBeHidden();
+  await expect(library).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
-  expect((await page.getByRole('banner').boundingBox())?.x).toBeLessThanOrEqual(52);
-  const search = page
-    .getByRole('banner')
-    .getByRole('button', { name: 'Commands and global search' });
-  await search.press('Control+b');
-  await expect.poll(() => savedSidebar(page)).toEqual({ open: true, width: 236 });
-  await search.press('F6');
-  await expect(inbox).toBeFocused();
-  await inbox.blur();
-  await page.keyboard.press('Control+k');
-  const palette = page.getByRole('dialog', { name: 'Command palette' });
-  await expect(palette).toBeVisible();
-  await expect(palette.getByRole('option', { name: /the sidebar/i })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(search).toBeFocused();
-  await search.blur();
-  await page.keyboard.press('Control+,');
-  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(inbox).toBeFocused();
   await nav.getByRole('link', { name: 'Chats', exact: true }).click();
   await expect.poll(() => new URL(page.url()).pathname).toBe(session);
-  await expect(rail).toHaveAttribute('aria-valuenow', '236');
-  await expect(page.getByTestId('app-sidebar').getByTestId('sidebar-connection')).toHaveText(
-    'Simulated',
-  );
-  await expect(page.getByTestId('sidebar-connection')).toHaveCount(1);
   expect(corral.errors).toEqual([]);
 });
 
@@ -427,7 +411,7 @@ test('drawer controls and Escape preserve both desktop preferences', async ({ pa
   await trigger.click();
   await expect(drawer.getByTestId('sidebar-connection')).toHaveText('Simulated');
   await expect(connection).toHaveCount(1);
-  await expect(drawer.getByRole('link', { name: 'Chats', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('link', { name: 'Library', exact: true })).toBeVisible();
   expect(await savedSidebar(page)).toEqual(saved);
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();

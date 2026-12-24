@@ -16,10 +16,11 @@ import {
   RunTabShownContext,
   showRunView,
 } from '../shownRunView.ts';
+import { ChangesTabShownContext, RunningChanges } from '../widgets/ChatWidgets.tsx';
+import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
-import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
-import type { PanelResponse } from './PendingTray.tsx';
+import { ComposerActivity } from './ComposerActivity.tsx';
 import { createPendingTrayStore, PendingTrayContext } from './pendingTrayState.ts';
 import { SessionConnectionContext } from './SessionConnection.tsx';
 import { stubViewport } from './viewport.testing.ts';
@@ -200,7 +201,6 @@ async function mount(
     floating = false,
     changesShown = false,
     centeredEmpty = false,
-    unsent = false,
     besideRun = null,
     snapshot,
   }: {
@@ -209,8 +209,6 @@ async function mount(
     snapshot?: ReactNode;
     /** Nothing was sent: the composer stands under the centered title. */
     centeredEmpty?: boolean;
-    /** Nothing was sent in this conversation, centered or not (an imported one). */
-    unsent?: boolean;
     /** The composer floats over the timeline's bottom edge. */
     floating?: boolean;
     /** The session panel shows its changes tab (features/composer-flow.md 활동 바, rule 4). */
@@ -231,7 +229,6 @@ async function mount(
   const onResume = vi.fn();
   let conversation: ReactNode = timeline;
   let active = ownActive;
-  let response: PanelResponse | null = null;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -262,22 +259,24 @@ async function mount(
                     data-testid="chat-composer"
                     {...(floating ? { 'data-composer-surface': 'floating' } : {})}
                   >
-                    <ChangesTabShownContext.Provider value={changesShown}>
-                      <RunTabShownContext.Provider value={besideRun}>
-                        <ComposerActivity
-                          sessionId="session_plan"
-                          ownActive={active}
-                          response={response}
-                          onResume={onResume}
-                          unsent={unsent}
-                          {...(onViewRun ? { onViewRun } : {})}
-                          {...(revealRun ? { revealRun } : {})}
-                        />
-                      </RunTabShownContext.Provider>
-                    </ChangesTabShownContext.Provider>
+                    <RunTabShownContext.Provider value={besideRun}>
+                      <ComposerActivity
+                        sessionId="session_plan"
+                        ownActive={active}
+                        onResume={onResume}
+                        {...(onViewRun ? { onViewRun } : {})}
+                        {...(revealRun ? { revealRun } : {})}
+                      />
+                    </RunTabShownContext.Provider>
                     <div data-testid="input-surface">
                       <textarea aria-label="Request" />
                     </div>
+                    <ChangesTabShownContext.Provider value={changesShown}>
+                      <div data-testid="input-base">
+                        <RunningChanges />
+                        <OverviewAccess />
+                      </div>
+                    </ChangesTabShownContext.Provider>
                   </div>
                 </div>
                 {snapshot}
@@ -297,16 +296,14 @@ async function mount(
     onResume,
     bar,
     /** The closed line: the bar without its panel. */
-    line: () => bar()?.querySelector<HTMLElement>('[data-activity-bar] > div'),
+    line: () => bar()?.querySelector<HTMLElement>('[data-activity-bar] > .h-8') ?? null,
+    /** The strip under the input: the run's changes and Overview. */
+    base: () => container.querySelector<HTMLElement>('[data-testid="input-base"]'),
     toggle: () => bar()?.querySelector<HTMLButtonElement>('[data-activity-toggle]'),
     panel: () => bar()?.querySelector<HTMLElement>('section[aria-label="Activity details"]'),
     rows: () => container.querySelectorAll('[data-plan-item]'),
     /** Paints again with the same model, as a store change would. */
     repaint: () => paint(lost),
-    setResponse: (next: PanelResponse | null) => {
-      response = next;
-      return paint(lost);
-    },
     /** The conversation's rows change: rows mount or leave. */
     setTimeline: (next: ReactNode) => {
       conversation = next;
@@ -355,8 +352,7 @@ it('collapses the successful run even when its fixed comparison has changes', as
     }),
   );
   expect(view.container.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
-  expect(visibleText(view.line())).toBe('');
-  expect(view.line()?.classList.contains('h-0')).toBe(true);
+  expect(view.line()).toBeNull();
   expect(view.toggle()).toBeNull();
 });
 
@@ -387,7 +383,7 @@ it('shows signed line counts in a quiet live readout and dismisses its list at c
     { runStatus: 'running' },
   );
   const view = await mount(changed, { ownActive: ownRun });
-  const chip = view.line()?.querySelector<HTMLButtonElement>(filePicker);
+  const chip = view.base()?.querySelector<HTMLButtonElement>(filePicker);
   expect(visibleText(chip)).toBe('1 change+1−12');
   expect(chip?.querySelectorAll('svg')).toHaveLength(1);
   expect(chip?.classList.contains('rounded-full')).toBe(false);
@@ -406,7 +402,7 @@ it('shows signed line counts in a quiet live readout and dismisses its list at c
     }),
   );
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(view.line()?.classList.contains('h-0')).toBe(true);
+  expect(view.line()).toBeNull();
 });
 
 it('opens the live file list without inventing binary counts and closes it when the run changes', async () => {
@@ -434,10 +430,10 @@ it('opens the live file list without inventing binary counts and closes it when 
     { runStatus: 'running' },
   );
   const view = await mount(changed);
-  const trigger = view.line()?.querySelector<HTMLButtonElement>(filePicker);
+  const trigger = view.base()?.querySelector<HTMLButtonElement>(filePicker);
   if (!trigger) throw new Error('missing changed files button');
   expect(visibleText(trigger)).toBe('1 change');
-  expect(view.line()?.querySelector('a[data-testid="run-changes-chip"]')).toBeNull();
+  expect(view.base()?.querySelector('a[data-testid="run-changes-chip"]')).toBeNull();
   await act(async () => trigger.click());
   const popup = () => document.querySelector('[role="dialog"]');
   expect(visibleText(popup())).toContain(messages.Widgets.changesProvisional);
@@ -453,11 +449,21 @@ it('opens the live file list without inventing binary counts and closes it when 
 
   await view.update({ ...changed, runId: 'next_run' });
   expect(popup()).toBeNull();
-  expect(view.line()?.querySelector(filePicker)?.getAttribute('aria-expanded')).toBe('false');
+  expect(view.base()?.querySelector(filePicker)?.getAttribute('aria-expanded')).toBe('false');
 });
 
-it.each(['provisional', 'unavailable', 'error'] as const)(
-  'links directly to run review for an empty or unreadable change set (%s)',
+it('shows no changed files button before a file has changed', async () => {
+  const view = await mount(
+    model(
+      { live: true, chips: ['changes'], changesLabel: 'provisional', changeFiles: 0 },
+      { runStatus: 'running' },
+    ),
+  );
+  expect(view.base()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
+});
+
+it.each(['unavailable', 'error'] as const)(
+  'links directly to run review for an unreadable change set (%s)',
   async (changesLabel) => {
     const view = await mount(
       model(
@@ -465,12 +471,12 @@ it.each(['provisional', 'unavailable', 'error'] as const)(
           live: true,
           chips: ['changes'],
           changesLabel,
-          changeFiles: changesLabel === 'provisional' ? 0 : null,
+          changeFiles: null,
         },
         { runStatus: 'running' },
       ),
     );
-    const link = view.line()?.querySelector('a[data-testid="run-changes-chip"]');
+    const link = view.base()?.querySelector('a[data-testid="run-changes-chip"]');
     expect(JSON.parse(link?.getAttribute('data-search') ?? '{}')).toEqual({
       scope: 'run',
       runId: 'run_plan',
@@ -484,12 +490,11 @@ it('keeps the bar at rest after a successful run with no changes', async () => {
   const view = await mount(
     model({ chips: ['changes'], changesLabel: 'fixed', changeFiles: 0, lastRun: true }),
   );
-  expect(visibleText(view.line())).toBe('');
-  expect(view.line()?.classList.contains('h-0')).toBe(true);
+  expect(view.line()).toBeNull();
 });
 
 it.each(['with the plan', 'without a plan'])(
-  'hides live changes while the changes tab shows and leaves no dot behind %s',
+  'hides live changes while the changes tab shows and says nothing of them on the line %s',
   async (which) => {
     const plan = {
       runStatus: 'running' as const,
@@ -500,15 +505,15 @@ it.each(['with the plan', 'without a plan'])(
       plan,
     );
     const shown = await mount(changed, { changesShown: true });
-    expect(shown.line()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
+    expect(shown.base()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
     const without = await mount(model({ live: true }, plan));
     expect(visibleText(shown.line())).toBe(visibleText(without.line()));
     const hidden = await mount(changed);
-    expect(hidden.line()?.querySelector('[data-testid="run-changes-chip"]')).not.toBeNull();
+    expect(hidden.base()?.querySelector('[data-testid="run-changes-chip"]')).not.toBeNull();
   },
 );
 
-it('lets the current step shorten between the counts', async () => {
+it('lets the current step shorten beside the counts', async () => {
   const view = await mount(
     model(
       {
@@ -525,7 +530,7 @@ it('lets the current step shorten between the counts', async () => {
   const line = view.line();
   const count = line?.querySelector('[data-testid="activity-plan"]');
   const step = line?.querySelector('[data-testid="activity-step"]');
-  const chip = line?.querySelector('[data-testid="run-changes-chip"]');
+  const chip = view.base()?.querySelector('[data-testid="run-changes-chip"]');
   const changes = byText(chip, '2 changes');
   const lines = byText(chip, '+5')?.parentElement;
   if (!count || !step || !chip || !changes || !lines) throw new Error('missing part');
@@ -583,8 +588,7 @@ it('says the plan on the closed line as Plan done/total, resting, live with a st
   };
 
   const resting = await mount(model({ lastRun: true }, { status: status(1, false, true) }));
-  const restingCount = resting.line()?.querySelector('[data-testid="activity-plan"]');
-  expect(restingCount).toBeNull();
+  expect(resting.container.querySelector('[data-testid="activity-plan"]')).toBeNull();
   sayNoOldWords(visibleText(resting.line()));
 
   // Live with a step in progress: the count, the line's dot, then the step.
@@ -777,7 +781,7 @@ const readRequested = {
   },
 } as unknown as RunEvent;
 
-it("says a live run's tool as the work log names it, and its state only off screen", async () => {
+it("leaves a live run's tool to its row on screen, and names it as the work log does once off screen", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
     projection: runningProjection(),
@@ -787,15 +791,17 @@ it("says a live run's tool as the work log names it, and its state only off scre
     ownActive: ownRun,
     rowShown: true,
   });
+  const words = `${messages.Turn.tool.read_file} · src/session.ts`;
   expect(view.bar()?.dataset.live).toBe('');
-  // The run row on screen already says Working; the line says what the role does, with what it
-  // works on, as the work log's row names it.
-  const text = visibleText(view.line());
-  expect(text).toContain(`${messages.Turn.tool.read_file} · src/session.ts`);
-  expect(text).not.toContain('read_file');
-  expect(text).not.toContain(messages.Presence.state.working);
+  // The run row on screen lists its steps: the line repeats neither the step nor the state.
+  expect(visibleText(view.line())).not.toContain(messages.Turn.tool.read_file);
+  expect(visibleText(view.line())).not.toContain(messages.Presence.state.working);
   await act(async () => view.toggle()?.click());
   expect(visibleText(view.panel())).toContain(messages.Turn.tool.read_file);
+  await act(async () => view.toggle()?.click());
+  await viewport.scroll(() => false);
+  expect(visibleText(view.line())).toContain(words);
+  expect(visibleText(view.line())).not.toContain('read_file');
 });
 
 it('leaves the live mark and Working to the run row while it is visible', async () => {
@@ -847,7 +853,7 @@ it('names a past run in its snapshot only while its own row is out of view', asy
   expect(visibleText(snapshot)).toBe('');
 });
 
-it('gives a question the panel and clears the plan when work ends', async () => {
+it('clears the plan when work ends', async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
   const view = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
@@ -855,18 +861,6 @@ it('gives a question the panel and clears the plan when work ends', async () => 
   });
   await act(async () => view.toggle()?.click());
   expect(view.rows()).toHaveLength(7);
-  await view.setResponse({
-    runId: 'run_plan',
-    kind: 'question',
-    expanded: true,
-    details: false,
-    showDetails: vi.fn(),
-    setExpanded: vi.fn(),
-    navigation: null,
-    body: <input aria-label="Answer" />,
-  });
-  expect(view.rows()).toHaveLength(0);
-  await view.setResponse(null);
   await view.end(model({ lastRun: true }));
   expect(view.rows()).toHaveLength(0);
 });
@@ -897,7 +891,6 @@ it('names a running tool even without a file and leaves approvals to their card'
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
   const view = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
-    rowShown: true,
   });
   expect(visibleText(view.line())).toContain(messages.Turn.tool.read_file);
   const words = view.line()?.textContent ?? '';
@@ -923,7 +916,6 @@ it('keeps the live detail except while the matching snapshot text is fully in vi
   fixture.store = sessionStore({ runId: 'run_plan', projection });
   const view = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
-    rowShown: true,
     besideRun: 'run_plan',
   });
   const words = messages.Presence.detail.waiting_agents;
@@ -987,7 +979,6 @@ it('names a waiting role by its presence detail, not by the tool it waits in', a
   fixture.store = sessionStore({ runId: 'run_plan', projection });
   const view = await mount(model({ live: true }, { runStatus: 'running' }), {
     ownActive: ownRun,
-    rowShown: true,
   });
   // Folded, the line says what the role does.
   expect(visibleText(view.line())).toContain(messages.Presence.detail.waiting_agents);
@@ -1080,48 +1071,6 @@ it.each([true, false])(
   },
 );
 
-it('leaves an open docked approval to its card and names it again when folded or behind details', async () => {
-  const projection = runningProjection();
-  projection.status = 'awaiting_user';
-  fixture.store = sessionStore({ runId: 'run_plan', projection });
-  const approval = { ...noAction, visible: true, needsUser: true, count: 1, summary: 'approval' };
-  const view = await mount(
-    model(
-      { live: true, action: approval as ChatWidgetModel['action'] },
-      { runStatus: 'awaiting_user' },
-    ),
-    {
-      ownActive: { ...ownRun, status: 'awaiting_user' },
-      onViewRun: vi.fn(),
-      rowShown: true,
-    },
-  );
-  const card: PanelResponse = {
-    runId: 'run_plan',
-    kind: 'approval',
-    expanded: true,
-    details: false,
-    showDetails: vi.fn(),
-    setExpanded: vi.fn(),
-    navigation: null,
-    body: <span>{messages.Approvals.kind.user_action}</span>,
-  };
-  const prompt = messages.Widgets.actionApproval;
-  await view.setResponse(card);
-  expect(visibleText(view.line())).not.toContain(prompt);
-  expect(view.line()?.querySelector('[data-panel-link]')).toBeNull();
-  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
-    'waiting',
-  );
-  expect(visibleText(view.bar())).toContain(messages.Approvals.kind.user_action);
-  expect(view.bar()?.querySelector('[aria-live="polite"]')?.textContent).toContain(prompt);
-  await view.setResponse({ ...card, expanded: false });
-  expect(visibleText(view.line())).toContain(prompt);
-  await view.setResponse({ ...card, details: true });
-  expect(visibleText(view.line())).toContain(prompt);
-  expect(view.panel()?.querySelector('[data-activity-role]')).not.toBeNull();
-});
-
 it('leaves a waiting approval to its card while the card is on screen, and still announces it', async () => {
   const approval = { ...noAction, visible: true, needsUser: true, count: 1, summary: 'approval' };
   const view = await mount(
@@ -1201,7 +1150,7 @@ async function hover(element: Element) {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 1200)));
 }
 
-it('shows an about N% pill at the right end when the whole request was measured', async () => {
+it('shows an N% pill under the input when the whole request was measured', async () => {
   const context = presentContext({
     calls: [call('request', 'complete')],
     compactions: [],
@@ -1213,23 +1162,16 @@ it('shows an about N% pill at the right end when the whole request was measured'
     { ownActive: ownRun },
   );
   const pill = view
-    .line()
+    .base()
     ?.querySelector<HTMLButtonElement>('[data-testid="composer-context-occupancy"]');
-  expect(pill, view.line()?.textContent ?? '').toBeTruthy();
-  expect(pill?.textContent).toContain('about 71%');
+  expect(pill?.textContent).toBe('71%');
   expect(pill?.getAttribute('aria-label')).toBe('Context about 71%');
   await hover(pill as Element);
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Context about 71%');
+  // It is Overview's one trigger here: no second button opens the same popover beside it.
+  expect(view.base()?.querySelector('[data-testid="session-summary-trigger"]')).toBeNull();
   await act(async () => pill?.click());
-  expect(document.querySelector('[data-testid="context-inspector"]')).not.toBeNull();
-  // The open panel has the context detail too.
-  await act(async () => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  });
-  await act(async () => view.toggle()?.click());
-  expect(view.panel()?.querySelector('[data-testid="activity-context"]')?.textContent).toContain(
-    '71%',
-  );
+  expect(document.querySelector('[data-testid="session-summary-popup"]')).not.toBeNull();
 });
 
 it('shows no occupancy percentage for messages-only context or cumulative usage', async () => {
@@ -1241,19 +1183,18 @@ it('shows no occupancy percentage for messages-only context or cumulative usage'
   expect(messagesOnly.percent).toBeNull();
   for (const context of [messagesOnly, unmeasured]) {
     const view = await mount(model({ context, usage } as Partial<ChatWidgetModel>));
-    const line = view.line();
-    expect(line?.querySelector('[data-testid="composer-context-occupancy"]')).toBeNull();
-    expect(line?.textContent).not.toMatch(/about \d+%|\d+%/);
+    const base = view.base();
+    expect(base?.querySelector('[data-testid="composer-context-occupancy"]')).toBeNull();
+    expect(base?.querySelector('[data-testid="session-summary-trigger"]')).not.toBeNull();
+    expect(base?.textContent).not.toMatch(/\d+%/);
   }
 });
 
 it('reserves no status line with nothing to say', async () => {
   const view = await mount(model({ runId: null } as Partial<ChatWidgetModel>));
   expect(view.bar()?.dataset.line).toBe('none');
-  expect(view.line()?.classList.contains('h-8')).toBe(false);
-  expect(visibleText(view.line())).toBe('');
+  expect(view.line()).toBeNull();
   expect(view.toggle()).toBeNull();
-  expect(view.line()?.textContent).not.toContain('Overview');
 });
 
 it('takes no line under the centered title while it says nothing, and stands when it speaks', async () => {
@@ -1261,8 +1202,7 @@ it('takes no line under the centered title while it says nothing, and stands whe
     centeredEmpty: true,
   });
   expect(quiet.bar()?.dataset.line).toBe('none');
-  expect(quiet.line()?.classList.contains('h-8')).toBe(false);
-  expect(quiet.line()?.classList.contains('h-0')).toBe(true);
+  expect(quiet.line()).toBeNull();
   // The handles a walk waits on stay.
   expect(quiet.bar()?.dataset.run).toBe('none');
   expect(quiet.container.querySelector('[data-activity-bar]')).not.toBeNull();
@@ -1271,21 +1211,6 @@ it('takes no line under the centered title while it says nothing, and stands whe
     lost: true,
   });
   expect(lost.bar()?.dataset.line).toBe('disconnected');
-  expect(lost.line()?.classList.contains('h-8')).toBe(true);
-  expect(visibleText(lost.line())).toContain(messages.Activity.connectionLost);
-});
-
-it('takes no line in a conversation that has sent nothing, off center too, until it speaks', async () => {
-  const imported = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
-    unsent: true,
-  });
-  expect(imported.bar()?.dataset.line).toBe('none');
-  expect(imported.line()?.classList.contains('h-0')).toBe(true);
-  const lost = await mount(model({ runId: null } as Partial<ChatWidgetModel>), {
-    unsent: true,
-    lost: true,
-  });
-  expect(lost.line()?.classList.contains('h-8')).toBe(true);
   expect(visibleText(lost.line())).toContain(messages.Activity.connectionLost);
 });
 
@@ -1406,7 +1331,7 @@ it("writes no state on a working role's row: its spinner says it; other states a
   ).toBe(messages.Presence.state.awaiting_user);
 });
 
-it('with the panel open, the waiting line leaves its state to the role row that writes it', async () => {
+it('says the wait on the line and the waiting state only on the role row that writes it', async () => {
   // The lead asks the person while two roles work, its question's card scrolled away.
   fixture.store = sessionStore({
     runId: 'run_plan',
@@ -1427,8 +1352,8 @@ it('with the panel open, the waiting line leaves its state to the role row that 
   view.tray.setState({ waiting: 1 });
   await act(async () => view.tray.setState({ placement: 'out-of-view' }));
   expect(view.bar()?.dataset.line).toBe('waiting');
-  // Folded, the line says the run waits for the person.
-  expect(visibleText(view.line())).toContain(messages.Presence.state.awaiting_user);
+  // Folded, the line says how many requests wait and leads to them.
+  expect(visibleText(view.line())).toContain('1 request waiting');
   await act(async () => view.toggle()?.click());
   const words = visibleText(view.bar()).split(messages.Presence.state.awaiting_user).length - 1;
   expect(words).toBe(1);
@@ -1820,7 +1745,7 @@ it('lists no advisor row for a run that has ended', async () => {
 it('leaves branch and PR reads to session details while keeping Overview', async () => {
   fixture.pullRequestPassive.mockClear();
   const view = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
-  expect(view.line()?.querySelector('[data-testid="session-summary-trigger"]')).toBeTruthy();
-  expect(view.line()?.textContent).not.toContain('feature/test');
+  expect(view.base()?.querySelector('[data-testid="session-summary-trigger"]')).toBeTruthy();
+  expect(view.container.textContent).not.toContain('feature/test');
   expect(fixture.pullRequestPassive).not.toHaveBeenCalled();
 });

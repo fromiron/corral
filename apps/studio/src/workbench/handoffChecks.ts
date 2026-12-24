@@ -1,12 +1,13 @@
 import type { VerificationResultView, WorkspacesApi, WorktreeView } from '@corral/client';
 import type { RunResultBundle } from '@corral/contracts';
 import { useServices } from '../services.tsx';
+import { checksWaiting } from './runResult.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
 
 type BundleCheck = RunResultBundle['checks'][number];
 
 export type HandoffChecks =
-  | { kind: 'none' | 'running' }
+  | { kind: 'none' | 'waiting' | 'running' }
   | {
       kind: 'evaluated';
       passed: number;
@@ -39,7 +40,7 @@ export async function readHandoffChecks(
   const bundle = await workspaces.runResultBundle?.(sessionId, runId);
   const rollup = bundle?.verdict?.checks;
   if (!bundle || !rollup) return null;
-  if (rollup.kind === 'running') return { kind: 'running' };
+  if (rollup.kind === 'running') return { kind: checksWaiting(bundle) ? 'waiting' : 'running' };
   if (rollup.kind !== 'evaluated') return { kind: 'none' };
   const [now, worktree] = await Promise.all([
     workspaces.verifications(sessionId).catch(() => []),
@@ -61,6 +62,6 @@ export function useHandoffChecks(sessionId: string, runId: string | null, phase:
     ['handoff-checks', sessionId, runId ?? ''],
     phase,
     async () => (workspaces && runId ? readHandoffChecks(workspaces, sessionId, runId) : null),
-    (checks) => checks?.kind === 'running',
+    (checks) => checks?.kind === 'running' || checks?.kind === 'waiting',
   );
 }

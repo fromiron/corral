@@ -1,7 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import { agentConfig, runRequest } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { closeSettings, modelSettingsTab, newConversation, requestBox } from '../workbench.ts';
+import {
+  closeSettings,
+  modelSettingsTab,
+  newConversation,
+  openCompareModels,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -231,7 +237,7 @@ test('keeps ACP reasoning independent for each comparison choice', async ({ page
   await post(page, `/external-agents/${agentId}/discover-catalog`, {});
   await newConversation(page);
   await requestBox(page).fill('Compare these two.');
-  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  await openCompareModels(page);
   const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
   const field = dialog.getByRole('button', { name: /^Model 1:/ });
   await field.click();
@@ -519,8 +525,7 @@ for (const language of ['en', 'ko'] as const) {
         const rows = usage.locator('[data-trace-usage-agent]');
         await expect(rows).toHaveCount(1);
         await expect(rows.first()).toContainText('5');
-        const ledger = monitor.getByTestId('trace-ledger');
-        await ledger.locator('button[aria-expanded="false"]').first().press('Enter');
+        const ledger = monitor.getByTestId('run-record');
         const reported = ko ? '에이전트 보고' : 'Agent-reported';
         const read = ko ? '읽기' : 'Read';
         const first = ledger.getByRole('button', { name: new RegExp(`${read} 1/2 · ${reported}`) });

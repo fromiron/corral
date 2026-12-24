@@ -211,8 +211,8 @@ export const NarrowOverview: Story = {
     </div>
   ),
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByTestId('session-summary-trigger'));
+    const trigger = within(canvasElement).getByTestId('composer-context-occupancy');
+    await userEvent.click(trigger);
     const body = within(canvasElement.ownerDocument.body);
     const popup = await body.findByTestId('session-summary-popup');
     await waitFor(() => {
@@ -225,9 +225,9 @@ export const NarrowOverview: Story = {
       within(popup).getByRole('button', { name: 'Research report v1 · Writer · execution 1' }),
     ).toBeVisible();
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(canvas.getByTestId('session-summary-trigger')).toHaveFocus());
+    await waitFor(() => expect(trigger).toHaveFocus());
     const tip = await body.findByRole('tooltip');
-    await expect(tip).toHaveTextContent('Overview');
+    await expect(tip).toHaveTextContent(trigger.getAttribute('aria-label') ?? '');
     await waitFor(() =>
       expect(getComputedStyle(tip.firstElementChild as Element).opacity).toBe('1'),
     );

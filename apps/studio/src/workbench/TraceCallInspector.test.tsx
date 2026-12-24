@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { runTrace, type TraceCall } from '@corral/react';
+import type { TraceCall } from '@corral/react';
 import { runSnapshot } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -65,6 +65,8 @@ function show(
     call?: TraceCall;
     events?: RunEvent[];
     progressText?: string;
+    inline?: boolean;
+    exitCode?: number;
     output?: { readable: boolean; text?: string; open: () => void };
   } = {},
 ) {
@@ -76,7 +78,8 @@ function show(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <TraceCallInspector
           call={data.call ?? call}
-          trace={runTrace(data.projection ?? tools, data.events ?? [])}
+          inline={data.inline ?? false}
+          exitCode={data.exitCode}
           projection={data.projection ?? tools}
           snapshot={runSnapshot()}
           events={data.events ?? []}
@@ -104,7 +107,7 @@ it('shows only the matched recorded arguments and the retained result of this ca
   expect(el.querySelector('[data-trace-input]')?.textContent).toContain('src/selected.ts');
   expect(el.textContent).not.toContain('wrong.txt');
   expect(el.querySelector('[data-trace-output]')?.textContent).toContain('matched output');
-  act(() => el.querySelector<HTMLButtonElement>('[data-trace-output] button')?.click());
+  act(() => el.querySelector<HTMLButtonElement>('[data-trace-open-output]')?.click());
   expect(open).toHaveBeenCalledOnce();
 });
 it('distinguishes a retained truncated report from suppressed command output', () => {
@@ -159,7 +162,7 @@ it('keeps retained progress separate from the confirmed output of its own model 
 it('does not reveal cached text when the result is no longer readable', () => {
   const el = show({ output: { readable: false, text: 'old retained bytes', open: vi.fn() } });
   expect(el.textContent).not.toContain('old retained bytes');
-  expect(el.querySelector('[data-trace-output] button')).toBeNull();
+  expect(el.querySelector('[data-trace-open-output]')).toBeNull();
 });
 it('does not turn estimated model token counts into reported numbers', () => {
   const model = proj({
@@ -195,33 +198,34 @@ it('reports a measured token zero distinctly from an unreported model field', ()
   );
 });
 
-it('shows both actual boundaries of a ten millisecond call across the next second', () => {
-  const record = (type: string, payload: object, ms: number) =>
-    ({
-      eventId: `evt_${ms}`,
-      runId: 'run',
-      runSeq: ms + 1,
-      recordedAt: new Date(ms).toISOString(),
-      type,
-      payload,
-    }) as unknown as RunEvent;
-  const el = show({
-    call: { ...call, startMs: 5995, endMs: 6005, durationMs: 10 },
-    events: [
-      record(
-        'execution.created',
-        { executionId: 'e', name: 'lead', purpose: 'main', taskId: 'task_e', attemptNo: 1 },
-        0,
-      ),
-      record('tool.started', { executionId: 'e', toolCallId: 'a' }, 5995),
-      record('tool.finished', { executionId: 'e', toolCallId: 'a' }, 6005),
-      record('execution.settled', { executionId: 'e', outcome: 'succeeded' }, 7000),
-    ],
-  });
-  expect(el.querySelector('dl')?.textContent).toContain('Started0:05.995');
-  expect(el.querySelector('[data-trace-position] figcaption')?.textContent).toContain(
-    '0:05.995 – 0:06.005',
+it('says when a call started and how long it took, and leaves both to the row it unfolds under', () => {
+  const short = { ...call, startMs: 5995, endMs: 6005, durationMs: 10 };
+  expect(show({ call: short }).querySelector('[data-trace-timing]')?.textContent).toBe(
+    'Started at 0:05 · 10ms',
   );
+  expect(show({ call: short, inline: true }).querySelector('[data-trace-timing]')).toBeNull();
+});
+
+it('reads a command by its exit code and its output, not by the report that carries them', () => {
+  const el = show({
+    call: { ...call, name: 'run_command' },
+    exitCode: 1,
+    output: {
+      readable: true,
+      text: JSON.stringify({ exitCode: 1, output: { text: '\nnot ok 1', truncated: false } }),
+      open: () => {},
+    },
+  });
+  expect(el.textContent).toContain('Exit code 1');
+  expect(el.textContent).not.toContain('Completed');
+  expect(el.querySelector('[data-trace-output]')?.textContent).toContain('not ok 1');
+  expect(el.querySelector('[data-trace-output]')?.textContent).not.toContain('truncated');
+});
+
+it('leaves out arguments the record kept only as a hash', () => {
+  const withheld = event(1, 'e', 'x');
+  (withheld.payload as { validatedArgs: unknown }).validatedArgs = { hash: 'abc', bytes: 12 };
+  expect(show({ events: [withheld] }).querySelector('[data-trace-input]')).toBeNull();
 });
 
 it('does not label a tool cancelled with its execution as completed', () => {

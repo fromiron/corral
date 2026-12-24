@@ -1157,7 +1157,7 @@ describe('Mod+S in the composer', () => {
   it('names its key beside the + menu’s stash item', async () => {
     const { container } = await mount(null);
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Attachments"]')?.click(),
+      container.querySelector<HTMLButtonElement>('button[aria-label="Add to request"]')?.click(),
     );
     const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
       node.textContent?.includes('Stash this draft'),

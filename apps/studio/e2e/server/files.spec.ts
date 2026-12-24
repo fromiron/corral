@@ -6,12 +6,13 @@ import {
   closePanel,
   closeSettings,
   newConversation,
+  openChangesView,
   openFolderSettings,
   openPanelTab,
+  openReviewFile,
   panelToggle,
   requestBox,
   selectPanelTab,
-  showReviewFiles,
   showTree,
 } from '../workbench.ts';
 import { expect, test } from './harness.ts';
@@ -93,23 +94,15 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await expect(actions.getByRole('button', { name: 'Inspect failure' })).toBeVisible();
     await expect(actions.getByRole('button', { name: 'Trace', exact: true })).toHaveCount(0);
 
-    // With a worktree the Changes view opens on the Brief (workbench.md: "변경 화면은 대화에
-    // Worktree가 있으면 브리프 보기로"), and the review is one tab away.
+    // The changes and the evidence for them read top to bottom, decided on in one bar.
     await openPanelTab(page, 'Changes');
-    const views = page.getByRole('tablist', { name: 'Changes views', exact: true });
-    await expect(views.getByRole('tab', { name: 'Brief', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect(page.getByTestId('proof-brief')).toBeVisible();
+    const evidence = page.getByTestId('review-evidence');
+    await expect(page.getByTestId('review-summary')).toContainText('1 file');
+    await expect(evidence.locator('[data-evidence="checks"]')).toBeVisible();
     await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
     const runId = corral.server.coordinator.listRuns()[0]?.runId;
     if (!runId) throw new Error('The completed run must have an ID');
     await changedFile.click();
-    await expect(views.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
     await expect(page).toHaveURL(
       ({ pathname, searchParams }) =>
         pathname === sessionPath &&
@@ -127,16 +120,11 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await page.getByRole('combobox', { name: 'Compare', exact: true }).click();
     await page.getByRole('option', { name: 'Whole conversation', exact: true }).click();
     await expect(page).toHaveURL((url) => url.searchParams.get('scope') === 'session');
-    const file = (await showReviewFiles(page)).getByRole('button', {
-      name: /notes\/main\.md/,
-    });
-    await expect(file).toContainText('Added');
-    await expect(file).toContainText('Corral');
-    await file.click();
+    const file = await openReviewFile(page, /notes\/main\.md/);
+    await expect(file.locator('[data-review-file]')).toContainText('Added');
+    await expect(file.locator('[data-review-file]')).toContainText('Corral');
     await expect(addedLine).toBeVisible();
-    // Checks are a Changes view of their own beside the review (workbench.md: "보조 보기로
-    // Git·체크포인트·**검사**를 둔다").
-    await views.getByRole('tab', { name: 'Checks', exact: true }).click();
+    await openChangesView(page, 'Check records');
     const started = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -158,30 +146,21 @@ test('a session works in its own copy, and its changes are reviewed and checked'
 
     // The linked folder itself was never written by the run.
     expect(existsSync(join(original, 'notes'))).toBe(false);
-    await views.getByRole('tab', { name: 'Review', exact: true }).click();
+    await openChangesView(page, 'Changes');
     await expect(addedLine).toBeVisible();
 
     // a comment on a line goes out as a request for changes, as a new run.
-    const decisionArea = page.getByRole('complementary', {
-      name: 'Comments and decision',
-      exact: true,
-    });
-    await decisionArea.getByRole('button', { name: 'Add comment', exact: true }).click();
+    const decisionArea = page.getByTestId('review-decision');
+    await file.getByRole('button', { name: 'Add comment', exact: true }).click();
     const draft = page.getByRole('textbox', { name: 'Comment on line 1' });
     await draft.fill('Start with a title.');
 
-    // In the panel beside the conversation the review is narrower than its three columns, so it
-    // puts the diff first: the file list folds into its head while a file is read and the
-    // decision area follows, keeping the draft (workbench.md: "중앙 diff를 우선하고
-    // 파일·검사·의견을 재배치하되 초안을 유지한다").
-    const diff = page.getByRole('region', { name: 'notes/main.md', exact: true });
+    // In the panel beside the conversation the review is narrower than its three columns: the
+    // file opens under its own row and the comment is written above the bar.
+    const diff = file.getByTestId('file-diff');
     await expect
       .poll(async () => (await diff.boundingBox())?.width ?? 0)
       .toBeGreaterThanOrEqual(400);
-    const fileList = page
-      .getByRole('navigation', { name: 'Review changes', exact: true })
-      .getByRole('button', { name: / 1 file$/ });
-    await expect(fileList).toBeVisible();
     await expect(decisionArea).toBeVisible();
     // At 390 there is no room beside the conversation: the panel withdraws, and its toggle shows
     // the review again as a drawer, which is beside the conversation again at 1280.
@@ -195,7 +174,6 @@ test('a session works in its own copy, and its changes are reviewed and checked'
         ),
       )
       .toBe(0);
-    await expect(fileList).toBeVisible();
     await expect(diff).toBeVisible();
     await expect(draft).toHaveValue('Start with a title.');
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -205,13 +183,15 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .getByRole('button', { name: 'Add comment', exact: true })
       .click();
     await expect(page.getByTestId('inline-comment')).toContainText('Start with a title.');
-    await page.getByRole('button', { name: 'Send for changes' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Sent.' })).toBeVisible();
+    await decisionArea.getByRole('button', { name: 'Request changes (1)', exact: true }).click();
+    await expect(page.getByTestId('review-request')).toContainText('Start with a title.');
+    await decisionArea.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByTestId('decision')).toContainText('Changes requested');
 
     // One action is the approval and the apply to the folder; its receipt reverts it.
     await page.reload();
     const applying = page.getByTestId('run-apply');
-    await applying.getByTestId('apply-original').click();
+    await page.getByTestId('review-decision').getByTestId('apply-original').click();
     const receipt = applying.getByTestId('apply-receipt').first();
     await expect(receipt).toContainText(/Applied \d+ files? to the source folder\./);
     await expect(page.getByTestId('decision')).toContainText('Approved');
@@ -219,8 +199,9 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await receipt.getByRole('button', { name: 'Revert', exact: true }).click();
     await expect(receipt).toContainText('The apply was reverted.');
     expect(existsSync(join(original, 'notes', 'main.md'))).toBe(false);
+    await decisionArea.getByRole('button', { name: 'More ways to apply' }).click();
+    await page.getByRole('menuitem', { name: 'Apply or revert a part' }).click();
     const parts = page.getByRole('region', { name: 'Apply or revert a part', exact: true });
-    await parts.getByRole('button', { name: 'Apply or revert a part' }).click();
     await parts
       .getByRole('checkbox', { name: /^Lines? \d/ })
       .first()
@@ -229,9 +210,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await expect(parts).toContainText('Target: source folder');
     await parts.getByRole('button', { name: 'Approve and apply to the folder' }).click();
     await expect.poll(() => existsSync(join(original, 'notes', 'main.md'))).toBe(true);
-    // Checkpoints are the Changes view beside the review (workbench.md: "보조 보기로
-    // Git·체크포인트·**검사**를 둔다").
-    await views.getByRole('tab', { name: 'Checkpoints', exact: true }).click();
+    await openChangesView(page, 'Checkpoints');
     await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
     const checkpoints = page.getByRole('region', { name: 'File checkpoints', exact: true });
     await checkpoints.getByRole('button', { name: 'Refresh checkpoints', exact: true }).click();
@@ -330,11 +309,11 @@ test.describe('single conversation results', () => {
       await expect(trace).toBeVisible();
       await trace.press('Enter');
       await expect(page.getByTestId('trace-context')).toBeVisible();
-      await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+      await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
       await expect(composer).toHaveValue(draft);
       await page.setViewportSize({ width: 720, height: 800 });
       await brief.press('Enter');
-      await expect(page.getByTestId('proof-brief')).toBeVisible();
+      await expect(page.getByTestId('review-evidence')).toBeVisible();
       await expect(
         page.getByRole('heading', { name: 'AI review guide', exact: true }),
       ).toBeFocused();
@@ -342,7 +321,7 @@ test.describe('single conversation results', () => {
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
       await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);
       await page.keyboard.press('Escape');
-      await expect(page.getByTestId('proof-brief')).toBeHidden();
+      await expect(page.getByTestId('review-evidence')).toBeHidden();
       await expect(composer).toHaveValue(draft);
       await expect(brief).toBeFocused();
     } finally {

@@ -2210,16 +2210,17 @@ it('an earlier version’s waiting message stands in the conversation’s queue 
   const idle = await mount(view({ queued: waiting, rebuttal: null }));
   const card = must(idle.button('editQueuedMessage')?.closest('section'), 'the queue line');
   expect(card.getAttribute('aria-label')).toBe('queueHeading');
-  expect(card.querySelector('[data-activity-toggle]')).not.toBeNull();
-  expect(
-    idle.container.querySelectorAll('[data-activity-toggle], [data-slot="queue-summary"]'),
-  ).toHaveLength(1);
+  expect(idle.container.querySelectorAll('[data-slot="queue-summary"]')).toHaveLength(1);
   expect(card.textContent).toContain('Left over');
   // Whom it is for, on its card; and no line of explanation under it.
   expect(card.textContent).toContain('to');
   expect(idle.container.textContent).not.toContain('queuedHint');
   expect(idle.container.textContent).not.toContain('queuedIdle');
-  await act(async () => idle.button('sendQueued')?.click());
+  await act(async () =>
+    [...idle.container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'sendQueued')
+      ?.click(),
+  );
   expect(idle.meetings.sendQueued).toHaveBeenCalledWith('session_1');
 });
 

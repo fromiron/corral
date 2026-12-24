@@ -2,12 +2,10 @@
 import { Activity, act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useLineHold } from './settle.ts';
+import { useRequestHold } from './settle.ts';
 
-type Line = { requestKey: string | null; decide: boolean; waiting: boolean };
-
-function Probe(line: Line) {
-  const held = useLineHold(line);
+function Probe({ request }: { request: string | null }) {
+  const held = useRequestHold(request);
   return <output>{held ? 'held' : 'free'}</output>;
 }
 
@@ -43,15 +41,15 @@ afterEach(() => {
 });
 
 // Under StrictMode, as the app runs in development: effects are cleaned up and run again on mount.
-const show = (line: Line) =>
+const show = (request: string | null) =>
   act(() =>
     root.render(
       strict ? (
         <StrictMode>
-          <Probe {...line} />
+          <Probe request={request} />
         </StrictMode>
       ) : (
-        <Probe {...line} />
+        <Probe request={request} />
       ),
     ),
   );
@@ -64,21 +62,23 @@ const paint = () =>
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 const held = () => container.textContent === 'held';
 
-const view: Line = { requestKey: 'a', decide: false, waiting: true };
-const buttons: Line = { requestKey: 'a', decide: true, waiting: true };
-const away: Line = { requestKey: null, decide: false, waiting: false };
-
-/** View alone painted, then the buttons: held from here. */
-async function heldAfterView() {
-  show(view);
+/** One request painted, then another in its place: held from here. */
+function heldAfterAnother() {
+  show('a');
   paint();
-  show(buttons);
+  show('b');
   expect(held()).toBe(true);
 }
 
-it('counts the wait from the frame that paints the buttons, however late it is', async () => {
-  await heldAfterView();
-  // No frame yet: the buttons are not on screen, and the clock has not started.
+it('takes the first request at once', () => {
+  show('a');
+  paint();
+  expect(held()).toBe(false);
+});
+
+it('counts the wait from the frame that paints the next request, however late it is', () => {
+  heldAfterAnother();
+  // No frame yet: its buttons are not on screen, and the clock has not started.
   wait(1000);
   expect(held()).toBe(true);
   paint();
@@ -88,17 +88,14 @@ it('counts the wait from the frame that paints the buttons, however late it is',
   expect(held()).toBe(false);
 });
 
-it.each([
-  ['their View', view],
-  ['nothing', away],
-])('counts again from each return of buttons that left for %s while held', async (_name, gone) => {
-  await heldAfterView();
+it('counts again from each return of a request that left while held', () => {
+  heldAfterAnother();
   paint();
   for (let round = 0; round < 2; round += 1) {
     wait(200);
-    show(gone);
+    show(null);
     paint();
-    show(buttons);
+    show('b');
     expect(held()).toBe(true);
     paint();
   }
@@ -109,37 +106,17 @@ it.each([
   expect(held()).toBe(false);
 });
 
-it('waits for one frame at a time, however often it renders before the frame', async () => {
-  show(view);
-  for (let render = 0; render < 10; render += 1) show({ ...view, requestKey: 'a' });
-  show(buttons);
-  show(view);
+it('waits for one frame at a time, however often it renders before the frame', () => {
+  heldAfterAnother();
+  for (let render = 0; render < 10; render += 1) show('b');
   expect(frames.size).toBe(1);
-});
-
-it('takes buttons at once where the line was elsewhere for a painted frame since its View', async () => {
-  show(view);
-  paint();
-  // The line leaves (its card in view) and a frame paints it gone: View is no longer what was
-  // there before the buttons.
-  show(away);
-  paint();
-  show(buttons);
-  expect(held()).toBe(false);
-});
-
-it('takes the first buttons at once when no frame painted View alone before them', async () => {
-  show(view);
-  show(buttons);
-  paint();
-  expect(held()).toBe(false);
 });
 
 it('under StrictMode, lets another approval go a frame and the wait after it comes', async () => {
   strict = true;
-  show(buttons);
+  show('a');
   paint();
-  show({ requestKey: 'b', decide: true, waiting: true });
+  show('b');
   expect(held()).toBe(true);
   paint();
   wait(599);
@@ -149,13 +126,13 @@ it('under StrictMode, lets another approval go a frame and the wait after it com
 });
 
 it('holds the original approval again when it takes the place of the second', () => {
-  show(buttons);
+  show('a');
   paint();
-  show({ requestKey: 'b', decide: true, waiting: true });
+  show('b');
   paint();
   wait(600);
   expect(held()).toBe(false);
-  show(buttons);
+  show('a');
   expect(held()).toBe(true);
   paint();
   wait(599);
@@ -164,25 +141,17 @@ it('holds the original approval again when it takes the place of the second', ()
   expect(held()).toBe(false);
 });
 
-it('under StrictMode, holds buttons that come where View was painted', async () => {
-  strict = true;
-  show(view);
-  paint();
-  show(buttons);
-  expect(held()).toBe(true);
-});
-
 it('counts a wait that was counting again from the frame that paints it shown again', async () => {
-  const place = (line: Line, visible: boolean) =>
+  const place = (request: string | null, visible: boolean) =>
     act(() =>
       root.render(
         <Activity mode={visible ? 'visible' : 'hidden'}>
-          <Probe {...line} />
+          <Probe request={request} />
         </Activity>,
       ),
     );
-  const next: Line = { requestKey: 'b', decide: true, waiting: true };
-  place(buttons, true);
+  const next = 'b';
+  place('a', true);
   paint();
   place(next, true);
   paint();
