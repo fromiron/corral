@@ -78,9 +78,11 @@ async function measure(
   page: Page,
   name: string,
   happen: () => Promise<void>,
-  { waits = false } = {},
+  { tail = 'stays' }: { tail?: 'stays' | 'leaves' | 'out of the window' } = {},
 ) {
-  const waiting = waits ? await runRow(page).last().getAttribute('data-chat-item') : null;
+  if (tail === 'out of the window') await expect(runRow(page)).toHaveCount(0);
+  const waiting =
+    tail === 'leaves' ? await runRow(page).last().getAttribute('data-chat-item') : null;
   const probe = createProbe(page, probeOptions);
   await probe.start(name);
   await happen();
@@ -94,7 +96,8 @@ async function measure(
   expect(result.lost, `${name}: lost`).toEqual(
     waiting ? [`part data-chat-item=${waiting}/data-chat-part=tail`] : [],
   );
-  if (!waits) await expect(runRow(page).last().locator('[data-chat-part="tail"]')).toHaveCount(1);
+  if (tail === 'stays')
+    await expect(runRow(page).last().locator('[data-chat-part="tail"]')).toHaveCount(1);
   return result;
 }
 
@@ -249,7 +252,7 @@ test('the tray takes an approval and a question at the end and folds them once a
         asked.open();
         await expect(card).toBeVisible({ timeout: 30_000 });
       },
-      { waits: true },
+      { tail: 'leaves' },
     );
     expect(arrived.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
@@ -296,7 +299,7 @@ test('the tray takes an approval and a question at the end and folds them once a
         questioned.open();
         await expect(form).toBeVisible({ timeout: 30_000 });
       },
-      { waits: true },
+      { tail: 'leaves' },
     );
     expect(asking.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
@@ -367,7 +370,7 @@ test('a card arriving while the person reads above leaves their place; Respond g
           timeout: 30_000,
         });
       },
-      { waits: true },
+      { tail: 'out of the window' },
     );
     // The reader's rows stay where they were on screen, and so does the scroll position.
     expect(arrived.maxViewportShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
