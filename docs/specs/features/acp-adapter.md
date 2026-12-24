@@ -78,7 +78,7 @@ Antigravity는 읽기 전용을 요청하면 보고된 읽기 전용 모드를 �
 3. **묻기.** Corral의 승인 카드로 묻고, 사람이 답하면 근거는 `person`이다. 사람의 답 없이 카드가 닫히면(5분 만료, Run의 요청 한도) `cancelled`로 답하고, 근거는 카드를 연 까닭(`rule` 또는 `mode`)이다. "이 대화 동안 허용"은 에이전트가 `allow_always` 선택지를 내놓았을 때만 있다. 그 기억은 에이전트가 하고 Corral은 허락을 저장하지 않는다.
 
 - 모르는 경로는 `locations`가 없거나 배열이 아닌 요청, 빈 경로·NUL·`~`·URI·256개를 넘는 경로, 그 호출의 앞선 갱신을 읽지 못한 경우다.
-- 허락은 `allow_once`(없으면 `allow_always`), 거절은 `reject_once`로 답한다. 맞는 선택지가 없으면 `cancelled`다. `reject_always`는 고르지 않는다.
+- 자동 허락은 모든 권한 방식에서 `allow_once`만 보낸다. `allow_always`만 있으면 자동 허락할 때도 사람에게 묻는다. 카드는 에이전트가 제시한 범위만 제공한다. "이번만 허용"은 `allow_once`, "이 대화 동안 허용"을 직접 골랐을 때만 `allow_always`로 답한다. 허용 선택지가 하나도 없으면 허락을 묻지 않고 `cancelled`로 답한다. 거절은 `reject_once`로만 답하며, 해당 선택지가 없으면 `cancelled`다. `reject_always`는 고르지 않는다.
 - 답마다 `external.permission_answered`(`executionId`, `toolCallId`, `kind`, `basis`: `rule`·`mode`·`person`, `outcome`: `allowed`·`allowed_always`·`rejected`·`cancelled`, `mode`)를 남긴다. 명령 글과 경로는 이 이벤트에 없다. 거절한 호출은 `tool.blocked`로 닫는다(규칙이면 `policy_denied`, 사람이면 `approval_declined`). 답 없이 닫힌 카드의 호출도 `tool.blocked`로 닫는다(만료면 `tool_timeout`, 요청 한도면 `tool_refused`).
 
 ## 질문

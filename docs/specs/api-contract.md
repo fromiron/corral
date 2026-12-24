@@ -521,8 +521,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 ### 도구 승인의 범위
 
-- 새 `approval.requested.tool`과 대기 승인 조회의 `tool`은 `allowScopes: ['once'] | ['once','conversation']`을 싣는다. 비밀 값은 전용 응답으로만 결정한다. 과거 이벤트에서 이 표시가 없으면 대화 허용을 제공하지 않는다.
-- `resolve_approval.payload.scope?: 'once' | 'conversation'`. 생략은 `once`다. 현재 주체 버전의 도구 승인을 승인할 때 제공된 범위만 고른다. 거절이나 다른 종류의 승인에 대화 범위를 보내거나 `run`을 보내면 `SCHEMA_INVALID`다. 비밀 요청에 일반 승인 명령을 보내면 기존 `CAPABILITY_DENIED`다. 사람의 응답은 `approval.resolved.scope`에 남긴다. 현재 시도가 끝났거나 이미 닫힌 승인의 재결정은 `APPROVAL_STALE`이고 같은 명령의 재전송은 원래 영수증을 받는다.
+- 새 `approval.requested.tool`과 대기 승인 조회의 `tool`은 `allowScopes: ['once'] | ['conversation'] | ['once','conversation']`을 싣는다. 비밀 값은 전용 응답으로만 결정한다. 과거 이벤트에서 이 표시가 없으면 대화 허용을 제공하지 않는다.
+- `resolve_approval.payload.scope?: 'once' | 'conversation'`. 생략은 `once`다. 현재 주체 버전의 도구 승인을 승인할 때 제공된 범위만 고른다. [외부 에이전트](features/acp-adapter.md)가 대화 허용만 제시했을 때 범위를 생략하거나 `once`를 보내면 `SCHEMA_INVALID`이며 카드는 열어 둔다. 거절이나 다른 종류의 승인에 대화 범위를 보내거나 `run`을 보내면 `SCHEMA_INVALID`다. 비밀 요청에 일반 승인 명령을 보내면 기존 `CAPABILITY_DENIED`다. 사람의 응답은 `approval.resolved.scope`에 남긴다. 현재 시도가 끝났거나 이미 닫힌 승인의 재결정은 `APPROVAL_STALE`이고 같은 명령의 재전송은 원래 영수증을 받는다.
 - `tool.authorized`의 공통 필드는 `executionId, attemptNo, toolCallId, fingerprint, target: ToolGrantTarget`이다. 처음 허용한 호출은 `approvalId, basis: {kind:'approval'}`, 재사용한 호출은 `approvalId, basis: {kind:'conversation_grant', originRunId: Identifier}`를 더한다. 두 ID는 사람이 실제 승인한 원본을 가리키고 이벤트 자체의 Run·호출·시도는 이번 실행을 가리킨다. 소유 Run에서도 재사용은 같은 형식이다. 재사용으로 이미 기다리던 승인 카드를 닫으면 `approval.resolved`에 runtime actor와 reason `allowed_for_conversation`을 남긴다. 원본 근거가 커밋되기 전에는 다른 카드를 닫지 않는다.
 - 등록된 실행의 내용 근거는 권한 근거와 별도인 `contentEvidence?: {source: 'repository' | 'personal', digest: ContentHash, reviewRef: Identifier}`다. digest는 64자리 SHA-256이고 reviewRef는 내용을 드러내지 않는 검토 참조다. 내용 검토와 현재 도구 권한을 각각 확인한다.
 - 규칙으로 허용된 호출의 `basis.matches[]`는 `policyIndex, ruleIndex`와 해당 규칙의 `displayText`를 싣는다. 이 글이 없는 기록도 두 인덱스로 식별한다. 표시는 도구 이름과 조건이 붙은 인자 이름으로 규칙을 식별하며 인자 값·경로·지문은 담지 않는다.

@@ -7031,7 +7031,7 @@ export class Coordinator {
     grantFingerprint?: string,
     secret?: { request: SecretRequest; revalidate: () => Promise<boolean> },
     namedAsk = false,
-    agentRemembers = false,
+    externalScopes?: NonNullable<EventPayload<'approval.requested'>['tool']>['allowScopes'],
   ): Promise<ToolApprovalGrant | null> {
     if (cancellation.aborted || run.stop.aborted) return null;
     const execution = run.projection.executions[input.executionId];
@@ -7086,7 +7086,7 @@ export class Coordinator {
     const request = this.requestApproval(run, 'user_action', [bodyRef], {
       tool: {
         purpose: secret ? 'secret' : (plan.purpose ?? 'check'),
-        allowScopes: conversation || agentRemembers ? ['once', 'conversation'] : ['once'],
+        allowScopes: externalScopes ?? (conversation ? ['once', 'conversation'] : ['once']),
         executionId: input.executionId,
         attemptNo: input.attemptNo,
         ...(tool.effectId ? { effectId: tool.effectId } : {}),
@@ -7445,12 +7445,15 @@ export class Coordinator {
     const toolCall =
       !approval.secretRequest && approval.tool?.purpose === 'tool' && decision === 'approve';
     if (
-      command.payload.scope === 'conversation' &&
-      (!toolCall || approval.tool?.allowScopes?.length !== 2)
+      (!toolCall && command.payload.scope === 'conversation') ||
+      (toolCall &&
+        !(approval.tool?.allowScopes ?? ['once']).some(
+          (scope) => scope === (command.payload.scope ?? 'once'),
+        ))
     )
       return refuse({
         code: 'SCHEMA_INVALID',
-        message: 'This approval does not offer the conversation scope',
+        message: 'This approval does not offer the requested scope',
       });
     this.commit(
       run,
@@ -10367,7 +10370,7 @@ export class Coordinator {
               ),
           }
         : {}),
-      approve: async (toolCallId, subject, always, cancellation) => {
+      approve: async (toolCallId, subject, allowScopes, cancellation) => {
         const grant = await this.requestToolApproval(
           run,
           input,
@@ -10387,7 +10390,7 @@ export class Coordinator {
           undefined,
           undefined,
           true,
-          always,
+          allowScopes,
         );
         if (!grant)
           return {
