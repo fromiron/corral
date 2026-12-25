@@ -1951,7 +1951,7 @@ export class Coordinator {
     const original = this.repeatInputs(
       source,
       state,
-      recovery?.manifest.criteriaVersionId ?? artifact.criteriaVersionId,
+      recovery?.manifest.criteriaVersionId ?? artifact.criteriaVersionId ?? undefined,
     );
     const repeated = {
       ...original,
