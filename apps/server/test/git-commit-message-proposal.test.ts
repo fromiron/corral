@@ -658,3 +658,91 @@ it('preserves a manual rename while a regenerated title is being proposed', asyn
   expect(await (await pending).json()).toMatchObject({ error: { code: 'REVISION_CONFLICT' } });
   expect((await s.repo.getSession(s.sid))?.title).toBe('Name from the person');
 }, 10000);
+
+it.each(['generate', 'rename', 'failure'])(
+  'proposes one background title after the first live answer (%s)',
+  async (action) => {
+    const s = await setup();
+    const created = await s.repo.createSession({
+      projectId: 'default',
+      title: 'New session',
+      autoTitle: true,
+    });
+    assert(created.ok);
+    const id = created.session.sessionId;
+    const brief = 'Explain the thermostat.';
+    const start = { mode: 'live' as const, choice: { modelProfile: 'model-b' } };
+    const ask = async (commandId: string) => {
+      const response = await s.call(`${s.server.url}/api/v1/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ schemaVersion: '0.1', sessionId: id, commandId, brief, ...start }),
+      });
+      const { runId, receipt } = await response.json();
+      assert(runId, JSON.stringify(receipt?.error));
+      const entry = await s.repo.addSessionEntry(id, {
+        commandId,
+        text: brief,
+        intent: 'next',
+        runId,
+        state: 'started',
+        start,
+      });
+      assert(entry.ok);
+      return runId;
+    };
+    const answer = new Gate();
+    const release = new Gate();
+    s.fake.setResponses([
+      async () => {
+        await answer.wait();
+        return fauxAssistantMessage('The thermostat controls room temperature.');
+      },
+      async () => {
+        await release.wait();
+        return fauxAssistantMessage(action === 'failure' ? 'invalid\ntitle' : 'Room temperature');
+      },
+    ]);
+    const transport = new InProcessTransport(s.server.coordinator);
+    try {
+      const first = await ask('automatic_title');
+      expect((await s.repo.getSession(id))?.title).toBe(brief);
+      answer.open();
+      await waitForProjection(transport, first, (p) => p.status === 'succeeded');
+      await vi.waitFor(() => expect(s.fake.seen.hostRequests).toHaveLength(1));
+      const [call] = s.fake.seen.hostRequests;
+      expect(call).toMatchObject({ model: 'gpt-test-b', maxTokens: 128 });
+      expect(call?.text).toContain('The thermostat controls room temperature.');
+      if (action === 'rename') {
+        const current = await s.repo.getSession(id);
+        assert(current);
+        const saved = await s.repo.updateSession(id, {
+          expectedRevision: current.revision,
+          title: brief,
+        });
+        assert(saved.ok);
+      }
+    } finally {
+      answer.open();
+      release.open();
+    }
+    const db = openReadOnlyDatabase(s.database);
+    try {
+      await vi.waitFor(() =>
+        expect(
+          db.prepare('SELECT 1 FROM model_operations WHERE result_json IS NOT NULL').get(),
+        ).toBeTruthy(),
+      );
+    } finally {
+      db.close();
+    }
+    const expected = action === 'generate' ? 'Room temperature' : brief;
+    expect((await s.repo.getSession(id))?.title).toBe(expected);
+    s.fake.replyText('A follow-up answer.');
+    const next = await ask('same_session');
+    await waitForProjection(transport, next, (p) => p.status === 'succeeded');
+    expect((await s.repo.getSession(id))?.title).toBe(expected);
+    expect(s.fake.seen.hostRequests).toHaveLength(1);
+  },
+  15000,
+);
