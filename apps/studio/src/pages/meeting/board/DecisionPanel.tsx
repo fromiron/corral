@@ -309,8 +309,8 @@ export function DecisionPanel({
           >
             <div className={cn(list, lane)}>{decide}</div>
             <div className={cn(list, lane)}>
-              {work}
               {verify}
+              {work}
             </div>
             <div className={cn(list, lane)}>
               {settled}
@@ -319,9 +319,9 @@ export function DecisionPanel({
           </div>
         ) : (
           <div key="beside" className={cn(list, 'flex-1 px-3 pt-1 pb-4', arrives)}>
-            {work}
             {decide}
             {verify}
+            {work}
             {settled}
             {lanes.empty && !handoffs.receipts.length ? (
               <p data-panel-empty className="px-1.5 text-muted-foreground">

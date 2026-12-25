@@ -89,6 +89,7 @@ import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/run
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
 import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
+import { useSessionAge } from './workbench/useSessionAge.ts';
 
 const recentUse = (session: ListedSession) =>
   Math.max(Date.parse(session.updatedAt) || 0, Date.parse(session.readState?.openedAt ?? '') || 0);
@@ -120,6 +121,7 @@ interface SessionSource {
 }
 const NO_SESSIONS: readonly ListedSession[] = [];
 const NO_PROJECTS: readonly ProjectSummary[] = [];
+const NO_RUNS: readonly RunSummary[] = [];
 
 /**
  * ⌘K / Ctrl+K command palette and ? shortcut help for the whole Studio (roadmap UX-A5).
@@ -302,6 +304,7 @@ export function CommandLayer({
       {palette ? (
         <Palette
           initialQuery={palette.query}
+          runs={runs}
           sessions={sessions}
           projects={projects}
           projectId={projectId}
@@ -463,10 +466,12 @@ export function Palette({
   onClose,
   onHelp,
   initialQuery = '',
+  runs = NO_RUNS,
   sessions = NO_SESSIONS,
   projects = NO_PROJECTS,
   projectId,
 }: SessionSource & {
+  runs?: readonly RunSummary[];
   onClose: () => void;
   onHelp: () => void;
   initialQuery?: string | undefined;
@@ -478,6 +483,7 @@ export function Palette({
   const ts = useTranslations('SessionSearch');
   const ti = useTranslations('RunIdentity');
   const status = usePresenceWord();
+  const ago = useSessionAge();
   const format = useFormatter();
   const navigate = useNavigate();
   const services = useServices();
@@ -589,13 +595,24 @@ export function Palette({
         ),
     [sessions, searchAll, here, t, navigate],
   );
-  const sessionProjects = useMemo(
-    () =>
-      searchAll
-        ? new Map(sessions.map((x) => [`session:${x.sessionId}`, names.get(x.projectId)]))
-        : new Map<string, string | undefined>(),
-    [searchAll, sessions, names],
-  );
+  const sessionDetails = useMemo(() => {
+    const latest = new Map(runs.toReversed().map((run) => [run.sessionId, run.status]));
+    return new Map<string, string>(
+      sessions.map((x) => {
+        const state = latest.get(x.sessionId);
+        return [
+          `session:${x.sessionId}`,
+          [
+            searchAll ? names.get(x.projectId) : null,
+            state && state !== 'succeeded' ? status(state) : null,
+            ago(x.updatedAt),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ] as const;
+      }),
+    );
+  }, [searchAll, sessions, names, runs, status, ago]);
 
   const commands = useMemo<AppCommand[]>(() => {
     const meeting: AppCommand[] = hereProject
@@ -755,7 +772,7 @@ export function Palette({
   const items = ranked.map((command): CommandMenuItemData => {
     const run = runDetails[command.id];
     const detail =
-      sessionProjects.get(command.id) ??
+      sessionDetails.get(command.id) ??
       command.detail ??
       (run
         ? `${status(run.status)} · ${format.dateTime(new Date(run.startedAt), {

@@ -473,6 +473,10 @@
               "text": {
                 "type": "string"
               },
+              "isDefault": {
+                "type": "boolean",
+                "const": true
+              },
               "meetingItemId": {
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

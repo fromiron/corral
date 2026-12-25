@@ -31,8 +31,9 @@ const rules = [
   ['worktreeSettledAfterDays', CircleCheck],
   ['worktreeUnchanged', GitBranch],
 ] as const;
-const firstPeriod = 7;
-const presets = [firstPeriod, 30, 90];
+const presets = [7, 30, 90];
+const isAge = (name: string): name is Age =>
+  name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays';
 type Age = 'worktreeAfterDays' | 'worktreeSettledAfterDays';
 
 function Duration({
@@ -42,24 +43,25 @@ function Duration({
   save,
 }: {
   rule: Age;
-  value: number;
+  value: number | null;
   disabled: boolean;
   save(days: number): void;
 }) {
   const t = useTranslations('WorktreeCleanup');
   const [editing, setEditing] = useState(false);
-  const [days, setDays] = useState(String(value));
+  const [days, setDays] = useState(String(value ?? ''));
   const min = rule === 'worktreeAfterDays' ? 1 : 0;
   const next = Number(days);
   const valid = days.trim() !== '' && Number.isInteger(next) && next >= min && next <= 3650;
-  const choices = presets.includes(value) ? presets : [...presets, value];
+  const choices = value === null || presets.includes(value) ? presets : [...presets, value];
   return (
     <>
       <span className="text-body">{t(`card.${rule}`)}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <Select
           label={t('duration', { rule: t(`card.${rule}`) })}
-          value={editing ? 'custom' : String(value)}
+          value={editing ? 'custom' : value === null ? '' : String(value)}
+          placeholder={t('choosePeriod')}
           disabled={disabled}
           options={[
             ...choices.map((n) => ({ value: String(n), label: t('days', { count: n }) })),
@@ -67,7 +69,7 @@ function Duration({
           ]}
           onValueChange={(choice) => {
             if (choice === 'custom') {
-              setDays(String(value));
+              setDays(String(value ?? ''));
               setEditing(true);
             } else {
               setEditing(false);
@@ -153,11 +155,12 @@ export function WorktreeCleanupRules() {
   const current = reading.value;
   const isOn = (name: (typeof rules)[number][0]) => {
     const value = current?.rules[name];
-    return name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays'
-      ? value !== null && value !== undefined
-      : value === true;
+    return isAge(name) ? value !== null && value !== undefined : value === true;
   };
-  const periods = (['worktreeAfterDays', 'worktreeSettledAfterDays'] as const).filter(isOn);
+  const [choosing, setChoosing] = useState<readonly Age[]>([]);
+  const periods = (['worktreeAfterDays', 'worktreeSettledAfterDays'] as const).filter(
+    (name) => isOn(name) || choosing.includes(name),
+  );
   return (
     <SettingsGroup {...target('worktree-cleanup')} title={t('automatic')} bare>
       {current ? (
@@ -172,11 +175,14 @@ export function WorktreeCleanupRules() {
               for (const [name] of rules) {
                 const want = next.includes(name);
                 if (want === isOn(name)) continue;
-                if (name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays')
-                  patch[name] = want ? firstPeriod : null;
-                else patch[name] = want;
+                if (!isAge(name)) patch[name] = want;
+                else if (want)
+                  setChoosing((open) =>
+                    open.includes(name) ? open.filter((item) => item !== name) : [...open, name],
+                  );
+                else patch[name] = null;
               }
-              void change(patch);
+              if (Object.keys(patch).length) void change(patch);
             }}
             className="-mx-1"
           >
@@ -206,15 +212,18 @@ export function WorktreeCleanupRules() {
             <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
               {periods.map((name) => {
                 const value = current.rules[name];
-                return typeof value === 'number' ? (
+                return (
                   <Duration
                     key={`${name}:${value}`}
                     rule={name}
                     value={value}
                     disabled={!ready}
-                    save={(days) => void change({ [name]: days })}
+                    save={(days) => {
+                      setChoosing((open) => open.filter((item) => item !== name));
+                      void change({ [name]: days });
+                    }}
                   />
-                ) : null;
+                );
               })}
             </div>
           ) : null}

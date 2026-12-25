@@ -585,6 +585,10 @@ function ScheduleDialog({
   const sessions = useWorkspaceReading(['schedule-sessions', projectId], 0, () =>
     repository.listSessions(projectId),
   );
+  const open = (sessions.value ?? []).filter(
+    (session) =>
+      form.where === `session:${session.sessionId}` || !(session.meeting || session.archivedAt),
+  );
   const set = (patch: Partial<Form>) => setForm((current) => ({ ...current, ...patch }));
   const rule = ruleOf(form);
   const fresh = !form.where.startsWith('session:');
@@ -742,7 +746,7 @@ function ScheduleDialog({
           options={[
             { value: 'worktree', label: t('destination.worktree') },
             { value: 'direct', label: t('destination.direct') },
-            ...(sessions.value ?? []).map((session, index) => ({
+            ...open.map((session, index) => ({
               value: `session:${session.sessionId}`,
               label: session.title,
               separatorBefore: index === 0,

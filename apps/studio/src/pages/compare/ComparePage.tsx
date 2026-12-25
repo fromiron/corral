@@ -4,7 +4,12 @@ import {
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import type { RunSnapshot, RunSummary, RuntimeSnapshot } from '@corral/core';
+import {
+  modelNameAlone,
+  type RunSnapshot,
+  type RunSummary,
+  type RuntimeSnapshot,
+} from '@corral/core';
 import { checkLinesOf, comparisonSlots, externalAttemptModel } from '@corral/react';
 import {
   Button,
@@ -16,7 +21,7 @@ import {
   RunComparison,
   ThinkingIndicator,
 } from '@corral/react/components';
-import { ChevronRight } from '@corral/react/icons';
+import { ChevronRight, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -63,11 +68,11 @@ function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
   if (run.externalModel) return run.externalModel.name;
   const names = Object.values(run.projection.modelProfiles ?? {}).map(
     (model) =>
-      profiles?.find(
-        (profile) => profile.provider === model.provider && profile.modelId === model.modelId,
-      )?.modelName ??
-      model.modelId ??
-      model.profile,
+      modelNameAlone(
+        profiles?.find(
+          (profile) => profile.provider === model.provider && profile.modelId === model.modelId,
+        ) ?? { modelId: model.modelId ?? undefined },
+      ) ?? model.profile,
   );
   return [...new Set(names)].sort().join(', ');
 }
@@ -309,50 +314,54 @@ export function ComparePage() {
         {ts('noFileCompare', { reason: ts(`reason.${reason}`) })}
       </span>
     ) : (
-      <Link
-        {...reviewLink(a.sessionId, {
-          scope: 'runs',
-          runId: a.projection.runId,
-          otherRunId: b.projection.runId,
-        })}
-        className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+      <Button
+        variant="secondary"
+        size="compact"
+        render={
+          <Link
+            {...reviewLink(a.sessionId, {
+              scope: 'runs',
+              runId: a.projection.runId,
+              otherRunId: b.projection.runId,
+            })}
+          />
+        }
       >
+        <FileDiff />
         {ta('compareFiles')}
-        <ChevronRight aria-hidden="true" className="size-3.5" />
-      </Link>
+      </Button>
     );
   };
   const home = projectId
     ? { to: '/projects/$projectId' as const, params: { projectId } }
     : { to: '/projects' as const };
-  const picker = <Link {...home} {...(projectId ? { hash: 'runs' } : {})} />;
-  const pickerLabel = t(projectId ? 'chooseRuns' : 'chooseProject');
+  const homeWay = { label: t(projectId ? 'back' : 'chooseProject'), render: <Link {...home} /> };
+  const sessionWay = search.session
+    ? {
+        label: ta('backToConversation'),
+        render: <Link to="/sessions/$sessionId" params={{ sessionId: search.session }} />,
+      }
+    : null;
 
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-6 px-[min(1.5rem,7.5%)] py-6">
       <h2 className="sr-only">{t('heading')}</h2>
-      {incomplete && !search.session ? null : (
+      {incomplete ? null : (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {search.session ? (
-            <Button
-              variant="tertiary"
-              size="compact"
-              render={<Link to="/sessions/$sessionId" params={{ sessionId: search.session }} />}
-            >
-              {ta('backToConversation')}
+          {sessionWay ? (
+            <Button variant="tertiary" size="compact" render={sessionWay.render}>
+              {sessionWay.label}
             </Button>
           ) : null}
-          {incomplete ? null : (
-            <Button variant="tertiary" size="compact" render={<Link {...home} />}>
-              {t(projectId ? 'back' : 'chooseProject')}
-            </Button>
-          )}
+          <Button variant="tertiary" size="compact" render={homeWay.render}>
+            {homeWay.label}
+          </Button>
         </div>
       )}
       {incomplete ? (
         <EmptyView
           title={t(groupMissing ? 'groupNotFound' : 'empty')}
-          action={{ label: pickerLabel, render: picker }}
+          action={sessionWay ?? homeWay}
         />
       ) : read.state === 'refused' ? (
         <div className="flex flex-col items-start gap-3 text-body">
@@ -364,16 +373,11 @@ export function ComparePage() {
             ))}
             {read.failed ? <p className="m-0">{t('readFailed')}</p> : null}
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {read.failed ? (
-              <Button variant="secondary" onClick={() => retry.current?.()}>
-                {t('retry')}
-              </Button>
-            ) : null}
-            <Button variant="tertiary" render={picker}>
-              {pickerLabel}
+          {read.failed ? (
+            <Button variant="secondary" onClick={() => retry.current?.()}>
+              {t('retry')}
             </Button>
-          </div>
+          ) : null}
         </div>
       ) : read.state === 'ready' ? (
         <>

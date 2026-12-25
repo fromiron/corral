@@ -280,6 +280,34 @@ it('never folds what waits for an answer, and folds the rest after three', async
   expect(shown()).toHaveLength(15);
 });
 
+it('shows what a finished run left, before calling it done', async () => {
+  const left = (
+    sessionId: string,
+    result: NonNullable<WorkspaceStatus['finished']['rows'][number]['result']>,
+  ) => ({ ...row(sessionId, 'succeeded'), result });
+  const f = await open({
+    held: saved({ name: '코리', face: 'horse' }),
+    profiles: [connected],
+    status: {
+      ...nothing,
+      finished: {
+        more: 0,
+        rows: [
+          left('검사', { changedFiles: 2, checks: 'fail', unapplied: true }),
+          left('반영', { changedFiles: 1, checks: 'pass', unapplied: true }),
+          left('끝', { changedFiles: null, checks: null, unapplied: null }),
+        ],
+      },
+    },
+  });
+  const said = [...f.container.querySelectorAll<HTMLElement>('[data-work-state]')].map(
+    (item) => item.textContent,
+  );
+  expect(said[0]).toMatch(/파일 2개 변경 · 반영 전검사 실패$/);
+  expect(said[1]).toMatch(/파일 1개 변경 · 검사 통과반영 전$/);
+  expect(said[2]).toMatch(/완료$/);
+});
+
 it('says the status could not be read, apart from having nothing to show', async () => {
   const held = saved({ name: '코리', face: 'horse' });
   const quiet = await open({ held, profiles: [connected] });

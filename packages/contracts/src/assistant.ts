@@ -55,6 +55,13 @@ export const WorkRow = z.strictObject({
   projectName: z.string(),
   title: z.string(),
   state: WorkState,
+  result: z
+    .strictObject({
+      changedFiles: z.int().nonnegative().nullable(),
+      checks: z.enum(['pass', 'partial', 'fail', 'waiting']).nullable(),
+      unapplied: z.boolean().nullable(),
+    })
+    .optional(),
   runId: Identifier.nullable(),
   terminalId: Identifier.optional(),
   at: z.string().nullable(),

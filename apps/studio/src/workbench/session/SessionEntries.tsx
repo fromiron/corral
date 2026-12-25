@@ -73,6 +73,7 @@ export const EntryCard = memo(function EntryCard({
   arriving = false,
   superseded = false,
   failedStarts,
+  readWithin,
 }: {
   projectId: string;
   sessionId: string;
@@ -100,6 +101,7 @@ export const EntryCard = memo(function EntryCard({
   arriving?: boolean;
   superseded?: boolean;
   failedStarts?: readonly SessionEntry[] | undefined;
+  readWithin?: ReactNode;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -185,30 +187,37 @@ export const EntryCard = memo(function EntryCard({
         resultRef={resultRef}
         run={run}
         nested
+        readWithin={readWithin}
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
         endActions={
-          unfinished ? (
-            // What to do next sits with the turn's one notice that it did not finish.
-            <>
-              {!canResend ? (
-                <span className="text-caption text-muted-foreground">{t('retryWhenIdle')}</span>
-              ) : null}
-              <Button
-                variant="secondary"
-                size="compact"
-                disabled={!canResend}
-                aria-description={canResend ? undefined : t('retryWhenIdle')}
-                onClick={resend}
-              >
-                {t('retryRequest')}
-              </Button>
-              <Button variant="ghost" size="compact" onClick={() => editRequest(entry.text, entry)}>
-                {t('restoreRequest')}
-              </Button>
-            </>
-          ) : undefined
+          unfinished
+            ? (continuable) => (
+                // What to do next sits with the turn's one notice that it did not finish.
+                <>
+                  {!canResend ? (
+                    <span className="text-caption text-muted-foreground">{t('retryWhenIdle')}</span>
+                  ) : null}
+                  <Button
+                    variant={continuable ? 'ghost' : 'secondary'}
+                    size="compact"
+                    disabled={!canResend}
+                    aria-description={canResend ? undefined : t('retryWhenIdle')}
+                    onClick={resend}
+                  >
+                    {t('retryRequest')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    onClick={() => editRequest(entry.text, entry)}
+                  >
+                    {t('restoreRequest')}
+                  </Button>
+                </>
+              )
+            : undefined
         }
       />
     ) : entry.runId && arriving && entry.intent !== 'steer' ? (
@@ -406,6 +415,7 @@ export const RunCard = memo(function RunCard({
   runs = [],
   onPanel,
   endActions,
+  readWithin,
 }: {
   run: RunSummary;
   artifactMetadataVersion: string;
@@ -414,7 +424,8 @@ export const RunCard = memo(function RunCard({
   runs?: readonly RunSummary[];
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
-  endActions?: ReactNode;
+  endActions?: (continuable: boolean) => ReactNode;
+  readWithin?: ReactNode;
 }) {
   const { harnesses, transport, live } = useServices();
   const t = useTranslations('Sessions');
@@ -443,6 +454,12 @@ export const RunCard = memo(function RunCard({
     onChecks: () => onPanel('checks'),
     onRevise: resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined,
   });
+  const recoverable =
+    sessionId &&
+    live &&
+    ended &&
+    !revised &&
+    ['failed', 'cancelled', 'interrupted'].includes(run.status);
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
@@ -468,22 +485,23 @@ export const RunCard = memo(function RunCard({
                 harnesses.readEntry({ ...key, kind: 'skill' }).then((entry) => entry.content),
             }
           : {})}
-        endActions={endActions}
+        endActions={
+          recoverable ? (
+            <RuntimeRecovery
+              runId={run.runId}
+              sessionId={sessionId}
+              onReviewEffects={() => onPanel('run', { run: run.runId, view: 'run' })}
+              {...(endActions ? { actions: endActions } : {})}
+            />
+          ) : (
+            endActions?.(false)
+          )
+        }
+        midway={readWithin}
         reviewAction={review.reviewAction}
         answer={review.answer}
       />
       {review.reviewPanel}
-      {sessionId &&
-      live &&
-      ended &&
-      !revised &&
-      ['failed', 'cancelled', 'interrupted'].includes(run.status) ? (
-        <RuntimeRecovery
-          runId={run.runId}
-          sessionId={sessionId}
-          onReviewEffects={() => onPanel('run', { run: run.runId, view: 'run' })}
-        />
-      ) : null}
       {ended && sessionId ? (
         <RunResult
           outcome={outcome}

@@ -14,7 +14,11 @@ export const VerificationOwner = z.discriminatedUnion('kind', [
     attemptNo: z.int().min(1),
     effectId: Identifier,
   }),
-  z.strictObject({ kind: z.literal('background'), runId: Identifier }),
+  z.strictObject({
+    kind: z.literal('background'),
+    runId: Identifier,
+    base: z.literal(true).optional(),
+  }),
 ]);
 export type VerificationOwner = z.infer<typeof VerificationOwner>;
 export const CheckPlan = z

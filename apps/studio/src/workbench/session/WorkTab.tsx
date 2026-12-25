@@ -255,6 +255,33 @@ export function WorkTab({
       />
     ),
   });
+  const entryCard = (entry: (typeof session.entries)[number], runOnly: boolean): ReactNode => {
+    const within =
+      entry.intent !== 'steer' && entry.runId ? placement.readWithin.get(entry.runId) : undefined;
+    return (
+      <EntryCard
+        key={entry.entryId}
+        resultRef={resultRef}
+        projectId={session.projectId}
+        sessionId={session.sessionId}
+        entry={entry}
+        runs={runs}
+        artifactMetadataVersion={artifactMetadataVersion}
+        onPanel={onPanel}
+        {...(entry.intent === 'steer' ? steerProps(entry) : {})}
+        carried={placement.carriedOf.get(entry.entryId)}
+        carriedHere={placement.carriesActions.has(entry.entryId)}
+        runOnly={runOnly}
+        sourceShown={placement.sourced.has(entry.entryId)}
+        resendDropped={placement.resendDropped.get(entry.entryId)}
+        runsListed={runsListed}
+        arriving={Boolean(entry.runId && arriving.has(entry.runId))}
+        failedStarts={placement.failedStarts.get(entry.entryId)}
+        superseded={placement.superseded.has(entry.entryId)}
+        readWithin={within?.map((steer) => entryCard(steer, false))}
+      />
+    );
+  };
   const groupItem = (reading: (typeof groups)[number]) => ({
     id: `attempts:${reading.group.groupId}`,
     content: <AttemptGroupRow sessionId={session.sessionId} reading={reading} />,
@@ -387,27 +414,7 @@ export function WorkTab({
                   .map(groupItem),
                 {
                   id: entry.entryId,
-                  content: (
-                    <EntryCard
-                      resultRef={resultRef}
-                      projectId={session.projectId}
-                      sessionId={session.sessionId}
-                      entry={entry}
-                      runs={runs}
-                      artifactMetadataVersion={artifactMetadataVersion}
-                      onPanel={onPanel}
-                      {...(entry.intent === 'steer' ? steerProps(entry) : {})}
-                      carried={placement.carriedOf.get(entry.entryId)}
-                      carriedHere={placement.carriesActions.has(entry.entryId)}
-                      runOnly={placement.runOnly.has(entry.entryId)}
-                      sourceShown={placement.sourced.has(entry.entryId)}
-                      resendDropped={placement.resendDropped.get(entry.entryId)}
-                      runsListed={runsListed}
-                      arriving={Boolean(entry.runId && arriving.has(entry.runId))}
-                      failedStarts={placement.failedStarts.get(entry.entryId)}
-                      superseded={placement.superseded.has(entry.entryId)}
-                    />
-                  ),
+                  content: entryCard(entry, placement.runOnly.has(entry.entryId)),
                 },
                 ...(followUps.get(entry.entryId) ?? []).map(runItem),
               ]),
@@ -504,6 +511,7 @@ export function WorkTab({
         session={session}
         loose={loose}
         runOnly={placement.runOnly}
+        readWithin={placement.readWithin}
         revision={artifactMetadataVersion}
       />
     </>

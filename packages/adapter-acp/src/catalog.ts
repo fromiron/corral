@@ -8,7 +8,7 @@ import type {
 } from '@corral/contracts';
 import { isAcpModelOption as isModel } from '@corral/contracts';
 import { type AcpEnvironment, mergeAgentEnvironment } from './instance-environment.ts';
-import { type AcpAgent, executable, record, registerAcpAgent } from './provider.ts';
+import { type AcpAgent, acceptsImages, executable, record, registerAcpAgent } from './provider.ts';
 import { CONFIG_UPDATE_QUIET_MS } from './session-config.ts';
 import {
   AcpInvalidFrame,
@@ -37,6 +37,7 @@ export type CatalogDiscovery =
   | {
       status: 'reported' | 'unsupported';
       protocolVersion?: AcpProtocolVersion;
+      imageInput?: boolean;
       agentVersion: string | null;
       modelConfigId: string | null;
       defaultModelId: string | null;
@@ -292,6 +293,7 @@ export async function discoverAcpCatalog(
       return {
         status: 'unsupported',
         protocolVersion: version,
+        imageInput: acceptsImages(initialize),
         agentVersion,
         modelConfigId: null,
         defaultModelId: null,
@@ -334,6 +336,7 @@ export async function discoverAcpCatalog(
     return {
       status: 'reported',
       protocolVersion: version,
+      imageInput: acceptsImages(initialize),
       agentVersion,
       modelConfigId: modelOption.id,
       defaultModelId: current,

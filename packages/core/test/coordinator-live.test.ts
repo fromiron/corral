@@ -727,6 +727,77 @@ describe('external agent driver host', () => {
     s.settle({ outcome: 'cancelled' });
   });
 
+  it('offers only conversation approval when the agent cannot grant a single use', async () => {
+    const s = await external({ permissionMode: 'ask' });
+    const options = always.filter((option) => option.kind !== 'allow_once');
+    const waiting = s.host.answerExternalPermission?.(
+      execute('ext_1', 'npm test', options),
+      () => 'ask',
+    );
+    const pending = await vi.waitFor(() => {
+      const approval = Object.values(s.projection().approvals).find(
+        (item) => item.status === 'pending',
+      );
+      if (!approval) throw new Error('no approval is pending');
+      return approval;
+    });
+    expect(pending.tool?.allowScopes).toEqual(['conversation']);
+    for (const scope of [undefined, 'once'] as const) {
+      const receipt = s.coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: `wrong_${scope ?? 'implicit'}`,
+        runId: s.runId,
+        type: 'resolve_approval',
+        expectedControlRevision: s.projection().controlRevision,
+        payload: {
+          approvalId: pending.approvalId,
+          decision: 'approve',
+          subjectVersionId: pending.subjectVersionIds[0]!,
+          ...(scope ? { scope } : {}),
+        },
+      });
+      expect(receipt.error?.code).toBe('SCHEMA_INVALID');
+    }
+    await s.resolve('approve', 'conversation');
+    expect(await waiting).toMatchObject({
+      outcome: 'allowed_always',
+      optionId: 'ever',
+      basis: 'person',
+    });
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('never turns automatic permission into a persistent grant, even when it is the only option', async () => {
+    const s = await external({ permissionMode: 'auto' });
+    const auto = () => 'allow' as const;
+    const answer = s.host.answerExternalPermission!;
+    expect(await answer(execute('both', 'npm test', always), auto)).toMatchObject({
+      outcome: 'allowed',
+      optionId: 'yes',
+      basis: 'mode',
+    });
+    const options = always.filter((option) => option.kind !== 'allow_once');
+    const waiting = answer(execute('always', 'npm test', options), auto);
+    await vi.waitFor(() => expect(Object.values(s.projection().approvals)).toHaveLength(1));
+    expect((await s.resolve('reject')).tool?.allowScopes).toEqual(['conversation']);
+    expect(await waiting).toMatchObject({ outcome: 'rejected', optionId: 'no' });
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('cancels a request without allow options and does not leave a tool pending', async () => {
+    const s = await external({ permissionMode: 'auto' });
+    const request = execute('no-allow', 'npm test', [{ optionId: 'never', kind: 'reject_always' }]);
+    expect(await s.host.answerExternalPermission!(request, () => 'allow')).toEqual({
+      outcome: 'cancelled',
+    });
+    expect(answered(s.events())).toMatchObject([{ outcome: 'cancelled' }]);
+    expect(s.events().filter((e) => e.type === 'tool.blocked')).toMatchObject([
+      { payload: { reason: 'tool_refused' } },
+    ]);
+    expect(s.projection().approvals).toEqual({});
+    s.settle({ outcome: 'cancelled' });
+  });
+
   it('answers cancelled, not a rejection by the person, when the card expires unanswered', async () => {
     const s = await external({ permissionMode: 'ask' });
     const waiting = s.host.answerExternalPermission?.(execute('ext_1', 'npm test'), () => 'ask');

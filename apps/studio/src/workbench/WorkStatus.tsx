@@ -37,6 +37,29 @@ export const WORK_LOOK: Record<WorkState, Look> = {
   cancelled: ['stopped', 'neutral'],
 };
 
+type Fact = 'checksFailed' | 'unapplied' | 'checksPartial' | 'checksWaiting' | 'checksPassed';
+const FACT_TONE: Partial<Record<Fact, Look>> = {
+  checksFailed: ['failed', 'danger'],
+  unapplied: ['done', 'warning'],
+  checksPartial: ['done', 'warning'],
+};
+const CHECK_FACT = {
+  fail: 'checksFailed',
+  partial: 'checksPartial',
+  waiting: 'checksWaiting',
+  pass: 'checksPassed',
+} as const;
+
+function factsOf({ state, result }: WorkRow): Fact[] {
+  if (!result || !OPENS_CONVERSATION.has(state) || state === 'running') return [];
+  const checks = result.checks && CHECK_FACT[result.checks];
+  return [
+    ...(checks === 'checksFailed' ? [checks] : []),
+    ...(result.unapplied ? (['unapplied'] as const) : []),
+    ...(checks && checks !== 'checksFailed' ? [checks] : []),
+  ];
+}
+
 export const OPENS_CONVERSATION = new Set<WorkState>([
   'running',
   'succeeded',
@@ -68,7 +91,11 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
     <div className="min-w-0 overflow-hidden rounded-xl bg-card shadow-surface-3">
       <ul className="m-0 list-none divide-y divide-border p-0">
         {rows.map((row) => {
-          const [icon, tone] = WORK_LOOK[row.state];
+          const facts = factsOf(row);
+          const lead =
+            row.state === 'succeeded' ? facts.find((fact) => FACT_TONE[fact]) : undefined;
+          const [icon, tone] = (lead && FACT_TONE[lead]) ?? WORK_LOOK[row.state];
+          const files = row.state === 'running' ? null : row.result?.changedFiles;
           return (
             <li key={row.sessionId}>
               <Link
@@ -95,13 +122,15 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
                         projects('defaultName'),
                       ),
                       row.at ? ago(row.at) : null,
+                      files ? t('fact.files', { count: files }) : null,
+                      ...facts.filter((fact) => fact !== lead).map((fact) => t(`fact.${fact}`)),
                     ]
                       .filter(Boolean)
                       .join(' · ')}
                   </span>
                 </span>
                 <span className={cn('shrink-0', type.caption, presenceTextClass(tone))}>
-                  {t(`state.${row.state}`)}
+                  {lead ? t(`fact.${lead}`) : t(`state.${row.state}`)}
                 </span>
                 <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               </Link>

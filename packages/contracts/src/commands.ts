@@ -312,6 +312,7 @@ export const StartRunRequest = z.strictObject({
   permissionMode: PermissionMode.optional(),
   startFrom: StartFrom.optional(),
   meeting: MeetingRunOrigin.optional(),
+  meetingQuestion: z.string().max(20_000).optional(),
   meetingAcp: z
     .strictObject({
       previous: z.strictObject({ runId: Identifier, brief: z.string() }).optional(),

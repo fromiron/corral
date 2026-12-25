@@ -699,8 +699,20 @@ export class MeetingService {
     meeting: MeetingState,
     success: Extract<MeetingResult, { ok: true }>,
   ): Promise<MeetingResult> {
+    const question =
+      session.autoTitle && !session.meeting?.rounds.some((past) => past.message)
+        ? meeting.rounds.find((round) => round.message)?.message
+        : null;
     const saved: SessionResult = await this.deps.repository.updateSession(session.sessionId, {
       expectedRevision: session.revision,
+      ...(question
+        ? {
+            title: Array.from(question.trim().split('\n', 1)[0] ?? '')
+              .slice(0, 60)
+              .join('')
+              .trim(),
+          }
+        : {}),
       meeting,
     });
     if (saved.ok) return success;
@@ -1223,6 +1235,8 @@ export class MeetingService {
       round.kind === 'review'
         ? rounds.find((item) => item.roundId === round.basedOnRoundId)?.images
         : round.images;
+    const source = rounds.findIndex((r) => r.roundId === (round.basedOnRoundId ?? roundId));
+    const meetingQuestion = rounds.slice(0, source + 1).findLast((r) => r.message)?.message ?? '';
     const batch = round.replyTo ? pending.slice(0, 1) : pending;
     const started: MeetingAnswer[] = [];
     for (const [index, next] of batch.entries()) {
@@ -1276,6 +1290,7 @@ export class MeetingService {
           ...work,
           mode: round.mode,
           sessionId,
+          meetingQuestion,
           ...(reuseAcp
             ? {
                 meetingAcp:

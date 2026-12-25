@@ -165,6 +165,7 @@ export function defaultProfilesFor({
   ownOpenAI: boolean;
   codexLogin: boolean;
 }): ProfileConfig[] {
-  const provider = !ownOpenAI && codexLogin ? CODEX_PROVIDER : 'openai';
+  if (!ownOpenAI && !codexLogin) return [];
+  const provider = ownOpenAI ? 'openai' : CODEX_PROVIDER;
   return DEFAULT_PROFILES.map((p) => ({ ...p, provider }));
 }

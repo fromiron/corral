@@ -116,6 +116,7 @@ import {
   systemPrompt,
   textOf,
   toolDescription,
+  toolIntents,
   toolSelector,
   unfinished,
 } from './worker-tools.ts';
@@ -1093,7 +1094,11 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           parameters: JSON.parse(JSON.stringify(tool.parameters)) as Tool['parameters'],
         });
       };
-      for (const tool of customTools) register(tool, 'corral');
+      const intents = toolIntents(model.contextWindow);
+      for (const tool of customTools) {
+        register(tool, 'corral');
+        tool.parameters = intents.parameters(tool.name, tool.parameters);
+      }
       const takeAuthorization = (id: string, args: unknown) => {
         if (requiredExtensionFailed) throw new Error('required extension failed');
         const auth = authorized.get(id);
@@ -1424,6 +1429,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 )
                   event.input.questionId = start.assignment.questionId;
                 try {
+                  const intent = intents.take(event.toolName, event.input);
                   const args = cleanJson(event.input);
                   const schema = schemas.get(event.toolName);
                   if (!schema) return { block: true, reason: 'missing tool schema' };
@@ -1445,6 +1451,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     type: 'authorize_tool',
                     name: event.toolName,
                     args,
+                    ...(intent ? { intent } : {}),
                     ...(parentToolCallId ? { parentToolCallId } : {}),
                   });
                   if (decision.type !== 'tool_authorization' || !decision.ok)

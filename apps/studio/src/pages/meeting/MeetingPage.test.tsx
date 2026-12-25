@@ -12,6 +12,7 @@ const translate = vi.hoisted(
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const search = vi.hoisted(() => ({ current: {} as Record<string, string> }));
+const router = vi.hoisted(() => ({ invalidate: vi.fn(async () => {}) }));
 const chatRows = vi.hoisted(() => ({ placed: [] as string[] }));
 vi.mock('use-intl', () => ({
   useLocale: () => 'en',
@@ -81,7 +82,7 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
   useNavigate: () => vi.fn(),
-  useRouter: () => ({ invalidate: async () => {} }),
+  useRouter: () => router,
   useSearch: () => search.current,
 }));
 vi.mock('../../workbench/session/OriginalDocumentTab.tsx', () => ({
@@ -218,6 +219,7 @@ afterEach(async () => {
   liveAnswer.current = {};
   search.current = {};
   chatRows.placed = [];
+  router.invalidate.mockClear();
   localStorage.clear();
 });
 
@@ -418,6 +420,13 @@ it('calls the secretary by the name the meeting was made with, and only by its p
   });
   await f.chooseRecipient('secretary');
   expect(f.recipients()?.textContent).toBe('코리');
+});
+
+it('asks for the name an unnamed meeting took from its first question', async () => {
+  await mount(view(), { autoTitle: false });
+  expect(router.invalidate).not.toHaveBeenCalled();
+  await mount(view(), { autoTitle: true });
+  expect(router.invalidate).toHaveBeenCalled();
 });
 
 it('reads a resting meeting again on coming back to it', async () => {

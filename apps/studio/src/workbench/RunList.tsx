@@ -31,7 +31,10 @@ export function RunList({ runs, sessions }: { runs: RunSummary[]; sessions: Work
     };
   }, [runs, sessions, transport]);
   return (
-    <ul className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3" aria-labelledby="runs-heading">
+    <ul
+      className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+      aria-labelledby="runs-heading"
+    >
       {runs.map((run) => {
         const name = runIdentityText(
           identities[run.runId] ?? runIdentity(run, runs, sessions, null, true),
@@ -42,30 +45,28 @@ export function RunList({ runs, sessions }: { runs: RunSummary[]; sessions: Work
         return (
           <li
             key={run.runId}
-            className="col-span-2 grid grid-cols-subgrid items-start border-b border-border/50 py-2 text-body last:border-b-0"
+            className="col-span-full grid grid-cols-subgrid items-center border-b border-border/50 py-2 text-body last:border-b-0"
           >
             <span className="justify-self-start">
               <PresenceBadge presence={presence} target={`run:${run.runId}`} />
             </span>
-            <div className="min-w-0">
-              <Link
-                to="/runs/$runId"
-                params={{ runId: run.runId }}
-                className="break-words hover:underline"
-              >
-                {name}
-              </Link>
-              <time dateTime={run.startedAt} className="block text-caption text-muted-foreground">
-                {format.dateTime(new Date(run.startedAt), {
-                  dateStyle: 'short',
-                  timeStyle: 'medium',
-                })}
-              </time>
-              <details className="text-caption text-muted-foreground">
-                <summary>{t('details')}</summary>
-                <code className="select-text break-all">{run.runId}</code>
-              </details>
-            </div>
+            <Link
+              to="/runs/$runId"
+              params={{ runId: run.runId }}
+              title={name}
+              className="min-w-0 truncate hover:underline"
+            >
+              {name}
+            </Link>
+            <time
+              dateTime={run.startedAt}
+              className="text-caption text-muted-foreground tabular-nums max-sm:col-start-2"
+            >
+              {format.dateTime(new Date(run.startedAt), {
+                dateStyle: 'short',
+                timeStyle: 'short',
+              })}
+            </time>
           </li>
         );
       })}

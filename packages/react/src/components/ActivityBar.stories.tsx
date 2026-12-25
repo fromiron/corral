@@ -259,7 +259,7 @@ export const EndedWordsGiveWay: Story = {
       glyph: 'stopped',
       tone: 'warning',
       state: { text: 'Cancelled', target: 'run:run_story' },
-      text: 'A model request has an unconfirmed outcome · Some usage was not reported',
+      text: 'A model request has an unconfirmed outcome',
       warning: true,
       parts: <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">Last run</span>,
       action: { label: 'Open the run', onClick: openRun },

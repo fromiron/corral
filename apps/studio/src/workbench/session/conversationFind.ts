@@ -7,6 +7,7 @@ interface Part {
 export interface FindRow {
   id: string;
   request?: string;
+  within?: readonly { entryId: string; text: string }[];
   replies: readonly string[];
 }
 interface Hit {
@@ -68,7 +69,7 @@ function collect(timeline: HTMLElement, rows: readonly FindRow[], query: string)
     const root = mounted.get(row.id);
     const add = (part: string, source: string, body?: HTMLElement, fold?: HTMLButtonElement) => {
       const drawn = body && renderedText(body);
-      const text = part === 'request' ? source : (drawn?.text ?? source);
+      const text = part.startsWith('reply') ? (drawn?.text ?? source) : source;
       let occurrence = 0;
       for (const match of text.matchAll(pattern)) {
         const range = drawn && spanRange(drawn.parts, match.index, match.index + match[0].length);
@@ -81,15 +82,22 @@ function collect(timeline: HTMLElement, rows: readonly FindRow[], query: string)
         });
       }
     };
-    if (row.request) {
+    const addSent = (part: string, source: string, sent: HTMLElement | null | undefined) => {
       const body =
-        root?.querySelector<HTMLElement>('article > div:first-child p.whitespace-pre-wrap') ??
+        sent?.querySelector<HTMLElement>(':scope > div:first-child p.whitespace-pre-wrap') ??
         undefined;
       const fold = body?.parentElement?.parentElement?.querySelector<HTMLButtonElement>(
         'button[aria-expanded="false"][aria-controls]',
       );
-      add('request', row.request, body, fold ?? undefined);
-    }
+      add(part, source, body, fold ?? undefined);
+    };
+    if (row.request) addSent('request', row.request, root?.querySelector<HTMLElement>('article'));
+    for (const { entryId, text } of row.within ?? [])
+      addSent(
+        `within:${entryId}`,
+        text,
+        root?.querySelector<HTMLElement>(`[data-testid="entry-${entryId}"]`),
+      );
     const replies = root
       ? Array.from(
           root.querySelectorAll<HTMLElement>(

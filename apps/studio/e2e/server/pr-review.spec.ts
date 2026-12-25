@@ -279,7 +279,8 @@ for (const locale of ['ko', 'en'] as const) {
     await expect(card).not.toContainText(approved);
     await expect(card).not.toContainText(wait);
     await page.keyboard.press('Escape');
-    await bar.getByRole('button', { name: ko ? '승인' : 'Approve', exact: true }).click();
+    await bar.getByRole('button', { name: ko ? '다른 반영 방법' : 'More ways to apply' }).click();
+    await page.getByRole('menuitem', { name: ko ? '승인만 기록' : 'Record approval only' }).click();
     await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인함' : 'Approved');
     await expect(await openDetails(page)).toContainText(approved);
     await page.keyboard.press('Escape');

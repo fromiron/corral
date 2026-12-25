@@ -471,6 +471,8 @@ export function ApprovalPanel({
   // run screen's approval card, the decision row is compact at every interface density.
   const decisionButtons = (approval: (typeof approvals)[number]) =>
     readOnly ? null : <SizeScope size="compact">{decisionRow(approval)}</SizeScope>;
+  const offersOnce = ({ tool }: (typeof approvals)[number]) =>
+    !tool?.allowScopes || tool.allowScopes.some((scope) => scope === 'once');
   /** Decline, then approve; a tool call also offers approving it for the run. */
   const answers = (approval: (typeof approvals)[number]) => (
     <>
@@ -495,7 +497,7 @@ export function ApprovalPanel({
       {approval.tool?.purpose === 'tool' &&
       approval.tool.allowScopes?.some((scope) => scope === 'conversation') ? (
         <Button
-          variant="secondary"
+          variant={offersOnce(approval) ? 'secondary' : 'primary'}
           data-approval-action="conversation"
           disabled={busy || !toolPlans[approval.tool.bodyRef]}
           title={t(approval.tool.grantFingerprint ? 'toolConversationCommand' : 'toolConversation')}
@@ -504,44 +506,46 @@ export function ApprovalPanel({
           {t('approveToolConversation')}
         </Button>
       ) : null}
-      <Button
-        data-approval-action="primary"
-        disabled={
-          busy ||
-          !!(
-            approval.tool &&
-            !(approval.tool.purpose === 'tool'
-              ? toolPlans[approval.tool.bodyRef]
-              : checkPlans[approval.tool.bodyRef])
-          )
-        }
-        title={
-          approval.tool
+      {offersOnce(approval) ? (
+        <Button
+          data-approval-action="primary"
+          disabled={
+            busy ||
+            !!(
+              approval.tool &&
+              !(approval.tool.purpose === 'tool'
+                ? toolPlans[approval.tool.bodyRef]
+                : checkPlans[approval.tool.bodyRef])
+            )
+          }
+          title={
+            approval.tool
+              ? t(
+                  approval.tool.purpose === 'tool'
+                    ? 'toolOnce'
+                    : approval.tool.purpose === 'lsp'
+                      ? 'lspOnce'
+                      : 'checkOnce',
+                )
+              : approval.limit
+                ? t('limit.then')
+                : t(`then.${approval.kind}`)
+          }
+          onClick={() => void decide(approval.approvalId, 'approve')}
+        >
+          {approval.tool
             ? t(
                 approval.tool.purpose === 'tool'
-                  ? 'toolOnce'
+                  ? 'approveTool'
                   : approval.tool.purpose === 'lsp'
-                    ? 'lspOnce'
-                    : 'checkOnce',
+                    ? 'approveLsp'
+                    : 'approveCheck',
               )
             : approval.limit
-              ? t('limit.then')
-              : t(`then.${approval.kind}`)
-        }
-        onClick={() => void decide(approval.approvalId, 'approve')}
-      >
-        {approval.tool
-          ? t(
-              approval.tool.purpose === 'tool'
-                ? 'approveTool'
-                : approval.tool.purpose === 'lsp'
-                  ? 'approveLsp'
-                  : 'approveCheck',
-            )
-          : approval.limit
-            ? t('limit.approve')
-            : t(`approveAs.${approval.kind}`)}
-      </Button>
+              ? t('limit.approve')
+              : t(`approveAs.${approval.kind}`)}
+        </Button>
+      ) : null}
     </>
   );
   const plain = approvals.filter(

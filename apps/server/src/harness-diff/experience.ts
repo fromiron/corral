@@ -53,7 +53,7 @@ const checks = `SELECT s.id sessionId, r.id runId, v.id verificationId, v.comman
     AND json_extract(t.target_json,'$.bindingId')=@bindingId
     AND json_extract(t.target_json,'$.sessionId')=s.id
     AND json_extract(t.target_json,'$.projectId')=s.project_id
-    AND json_extract(v.report_json,'$.owner.kind') IN ('execution','background')
+    AND json_extract(v.report_json,'$.owner.base') IS NOT 1 AND json_extract(v.report_json,'$.owner.kind') IN ('execution','background')
     AND json_extract(v.report_json,'$.sessionId')=s.id
     AND json_extract(v.report_json,'$.verificationId')=v.id
     AND json_extract(v.report_json,'$.commandId')=v.command_id

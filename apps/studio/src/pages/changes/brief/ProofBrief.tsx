@@ -23,8 +23,10 @@ import {
   useHarnessActionsShown,
 } from '../../../workbench/HarnessActions.tsx';
 import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
+import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
+import { noCriteria } from './BriefEvidence.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import { type GuideActions, prComparisonDrift, ReviewGuideSection } from './ReviewGuideSection.tsx';
@@ -151,12 +153,7 @@ export function ProofBrief({
     )
       ? sha
       : shortTree(sha);
-  const criteriaEmpty =
-    !brief.criteriaMatrix.rows.length &&
-    !brief.criteriaMatrix.latestVerdict &&
-    !brief.criteriaMatrix.unlinkedChecks.length &&
-    brief.criteriaMatrix.provenance.kind === 'unavailable' &&
-    brief.criteriaMatrix.provenance.reason === 'not_run';
+  const criteriaEmpty = noCriteria(brief);
   const checksEmpty =
     !brief.checksCompare.rows.length &&
     brief.checksCompare.provenance.kind === 'unavailable' &&
@@ -269,7 +266,7 @@ export function ProofBrief({
       ) : null}
       {!criteriaEmpty && (
         <CriteriaMatrix
-          block={brief.criteriaMatrix}
+          block={{ ...brief.criteriaMatrix, rows: shownCriteria(brief.criteriaMatrix.rows) }}
           sessionId={brief.sessionId}
           source={brief.criteriaSource}
           {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
@@ -416,12 +413,7 @@ export function ProofBriefPanel({
           setupAction={reading.setupAction}
         />
         {readOnly ? null : (
-          <div
-            className={cn(
-              'mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden',
-              !desk && 'hidden',
-            )}
-          >
+          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden">
             <DecisionPanel
               key={`decision:${session.sessionId}`}
               sessionId={session.sessionId}

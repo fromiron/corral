@@ -70,7 +70,7 @@ const lookupCommand = ({ db, sessionId, runId }: ClaimInputs, id: string) =>
 const lookupCheck = ({ db, sessionId, runId }: ClaimInputs, id: string) =>
   db
     .prepare<[string, string, string], CheckEvidence>(
-      `SELECT ${checkFields} FROM verifications v WHERE v.id=? AND v.session_id=?
+      `SELECT ${checkFields} FROM verifications v WHERE v.id=? AND v.session_id=? AND json_extract(v.report_json,'$.owner.base') IS NOT 1
         AND (json_extract(v.report_json,'$.owner.kind')='manual' OR
           json_extract(v.report_json,'$.owner.runId')=?)`,
     )

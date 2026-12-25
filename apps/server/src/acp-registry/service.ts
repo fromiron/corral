@@ -87,6 +87,7 @@ type AgentBinding = {
 };
 const unchecked = {
   probeState: 'not_checked',
+  imageInput: null,
   detectedVersion: null,
   detectedProtocolVersion: null,
   authMethods: null,
@@ -280,13 +281,18 @@ export class AgentRegistry {
       .run(agent.agentId, JSON.stringify(agent));
     return this.view(agent);
   }
-  private replace(old: { agent: ExternalAgent; raw: string }, data: ExternalAgent) {
+  private save(old: { agent: ExternalAgent; raw: string }, data: ExternalAgent) {
     const agent = ExternalAgent.parse(data);
     const result = this.db
       .prepare('UPDATE external_agents SET agent_json=? WHERE agent_id=? AND agent_json=?')
       .run(JSON.stringify(agent), old.agent.agentId, old.raw);
     if (!result.changes) throw conflict('External agent registration changed');
-    return this.view(agent);
+    return agent;
+  }
+  recordImageSupport(agent: ExternalAgent, imageInput: boolean) {
+    const stored = this.find(agent.agentId);
+    if (!stored || invocationOf(stored.agent) !== invocationOf(agent)) return;
+    if (stored.agent.imageInput !== imageInput) this.save(stored, { ...stored.agent, imageInput });
   }
   update(id: string, raw: unknown) {
     const old = this.read(id);
@@ -304,7 +310,7 @@ export class AgentRegistry {
       ...(protocolPreference ? { protocolPreference } : {}),
     };
     const changed = invocationOf(updated) !== invocationOf(old.agent);
-    return this.replace(old, changed ? { ...updated, ...unchecked } : updated);
+    return this.view(this.save(old, changed ? { ...updated, ...unchecked } : updated));
   }
   async discoverCatalog(id: string): Promise<ExternalAgentView> {
     const agent = this.get(id);
@@ -328,7 +334,9 @@ export class AgentRegistry {
         .finally(() => this.discovering.delete(key));
       this.discovering.set(key, work);
     }
-    await work;
+    const result = await work;
+    if (result.status !== 'failed' && result.imageInput !== undefined)
+      this.recordImageSupport(agent, result.imageInput);
     const current = this.find(id)?.agent;
     if (!current || invocationOf(current) !== args)
       throw conflict('External agent registration changed during discovery');
@@ -453,17 +461,20 @@ export class AgentRegistry {
       detectedVersion: null,
     }));
     const version = result.detectedVersion;
-    return this.replace(stored, {
-      ...old,
-      ...unchecked,
-      probeState: result.probeState,
-      detectedVersion:
-        typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version) ? version : null,
-      detectedProtocolVersion:
-        result.probeState === 'ready' ? (result.detectedProtocolVersion ?? null) : null,
-      authMethods: result.probeState === 'ready' ? (result.authMethods ?? null) : null,
-      lastCheckedAt: this.now(),
-      diagnostics: result.probeState === 'ready' ? null : result.probeState.replaceAll('_', ' '),
-    });
+    return this.view(
+      this.save(stored, {
+        ...old,
+        ...unchecked,
+        probeState: result.probeState,
+        imageInput: result.probeState === 'ready' ? (result.imageInput ?? false) : null,
+        detectedVersion:
+          typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version) ? version : null,
+        detectedProtocolVersion:
+          result.probeState === 'ready' ? (result.detectedProtocolVersion ?? null) : null,
+        authMethods: result.probeState === 'ready' ? (result.authMethods ?? null) : null,
+        lastCheckedAt: this.now(),
+        diagnostics: result.probeState === 'ready' ? null : result.probeState.replaceAll('_', ' '),
+      }),
+    );
   }
 }

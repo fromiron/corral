@@ -120,6 +120,21 @@ describe('a tool permission card', () => {
     expect(resolveApproval).toHaveBeenCalledTimes(1);
   });
 
+  it('offers only the conversation when the agent cannot allow one call', async () => {
+    const pending = approval('approval_tool', 'pending', 'tool_body');
+    show({
+      approval_tool: {
+        ...pending,
+        tool: { ...pending.tool, allowScopes: ['conversation'] },
+      } as never,
+    });
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeEnabled(),
+    );
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
+  });
+
   it('keeps one main decision, the run-wide one beside it, and the rules as a way out', async () => {
     const { container } = show({
       approval_tool: approval('approval_tool', 'pending', 'tool_body'),

@@ -197,7 +197,10 @@ export function ComposerActivity({
           model?.action.summary === 'failure' &&
           model.failedExecutionId &&
           projection?.executions[model.failedExecutionId]?.status === 'active';
-        const attention = !priorToolFailure && unansweredAttention(model);
+        const attention =
+          !priorToolFailure &&
+          unansweredAttention(model) &&
+          !input.visible.has(`attention:${model?.runId}`);
         if (!run.live && run.presence.kind === 'succeeded' && !attention) return null;
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
         if (!state && !attention && !parts) return null;

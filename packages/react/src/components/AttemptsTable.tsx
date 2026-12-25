@@ -128,7 +128,7 @@ export function AttemptsTable({
   const placed: Placed[] = attempts.map((item, index) => ({
     ...item,
     repeat: repeats[index] ?? null,
-    text: labels?.get(item.id) ?? [item.name, item.model].filter(Boolean).join(' '),
+    text: [labels?.get(item.id), item.name, item.model].filter(Boolean).join(' '),
     ownerUnconfirmed: !!item.bundle?.ownerUnconfirmed,
   }));
   const shown = foundAttempts(attemptOrder(placed), query);

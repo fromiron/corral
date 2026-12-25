@@ -72,7 +72,15 @@ export function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+export function acceptsImages(init: Record<string, unknown>): boolean {
+  if (init.protocolVersion === 1)
+    return record(record(init.agentCapabilities)?.promptCapabilities)?.image === true;
+  const session = record(record(init.capabilities)?.session);
+  return init.protocolVersion === 2 && record(record(session?.prompt)?.image) !== undefined;
+}
+
 export type ProbeResult = {
+  imageInput?: boolean;
   detectedVersion?: string | null;
   detectedProtocolVersion?: AcpProtocolVersion;
   authMethods?: 'none' | 'advertised';

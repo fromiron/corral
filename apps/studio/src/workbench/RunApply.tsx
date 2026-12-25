@@ -35,6 +35,8 @@ import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 export type RunNumber = (runId: string) => number | undefined;
 
+type ActionRef = (node: HTMLElement | null) => void;
+
 const GONE = new Set(['copy_changed', 'snapshot_unavailable']);
 
 export interface ApplyRow {
@@ -52,6 +54,30 @@ export function FilePath({ path, className }: { path: string; className?: string
   );
 }
 
+function PendingApply({
+  slot,
+  actionRef,
+}: {
+  slot: HTMLElement | null | undefined;
+  actionRef: ActionRef | undefined;
+}) {
+  const t = useTranslations('ReviewBar');
+  return slot
+    ? createPortal(
+        <Button
+          ref={actionRef}
+          variant="secondary"
+          type="button"
+          disabled
+          className="pointer-coarse:min-h-11"
+        >
+          {t('applyPending')}
+        </Button>,
+        slot,
+      )
+    : null;
+}
+
 export function RunApply({
   sessionId,
   runId,
@@ -64,8 +90,10 @@ export function RunApply({
   quiet = false,
   silent = false,
   actionSlot,
+  actionRef,
 }: {
   actionSlot?: HTMLElement | null | undefined;
+  actionRef?: ActionRef | undefined;
   sessionId: string;
   runId: string | undefined;
   integrations: readonly ApplyRow[];
@@ -198,19 +226,15 @@ export function RunApply({
           {say(failure)}
         </p>
       ) : null}
-      {actionSlot && plan.state === 'loading' && !value
-        ? createPortal(
-            <Button variant="secondary" type="button" disabled className="rounded-r-none">
-              {tb('applyPending')}
-            </Button>,
-            actionSlot,
-          )
-        : null}
+      {plan.state === 'loading' && !value ? (
+        <PendingApply slot={actionSlot} actionRef={actionRef} />
+      ) : null}
       {unconfirmed || applying || settling ? null : value && view ? (
         <Plan
           view={view}
           bare={rows.length === 0 && !silent && actionSlot === undefined}
           actionSlot={actionSlot}
+          actionRef={actionRef}
           quiet={quiet}
           disabled={busy || plan.state !== 'ready'}
           held={held}
@@ -248,6 +272,7 @@ export function WorktreeApply({
   quiet?: boolean;
   silent?: boolean;
   actionSlot?: HTMLElement | null | undefined;
+  actionRef?: ActionRef | undefined;
   listed?: readonly string[] | undefined;
   sessionId: string;
   held: boolean;
@@ -284,6 +309,7 @@ export function LatestRunApply({
   quiet?: boolean;
   silent?: boolean;
   actionSlot?: HTMLElement | null | undefined;
+  actionRef?: ActionRef | undefined;
   listed?: readonly string[] | undefined;
   sessionId: string;
   runId: string;
@@ -312,7 +338,9 @@ export function LatestRunApply({
       <p role="alert" className="m-0 text-caption text-destructive">
         {t('readFailed')}
       </p>
-    ) : null;
+    ) : (
+      <PendingApply slot={tone.actionSlot} actionRef={tone.actionRef} />
+    );
   return bundle.source === 'worktree' ? (
     <div className="flex min-w-0 flex-col text-caption empty:hidden">
       <RunApply
@@ -347,9 +375,11 @@ function Plan({
   runNumber,
   listed,
   actionSlot,
+  actionRef,
   onApply,
 }: {
   actionSlot: HTMLElement | null | undefined;
+  actionRef: ActionRef | undefined;
   view: PlanView;
   bare: boolean;
   quiet: boolean;
@@ -379,12 +409,15 @@ function Plan({
     ) : null;
   const apply = (
     <Button
+      ref={actionRef}
       variant={quiet ? 'secondary' : 'primary'}
       type="button"
       data-testid="apply-original"
       disabled={disabled || held}
       onClick={onApply}
-      className={pinned ? 'rounded-r-none' : 'h-auto min-h-8 whitespace-normal py-1.5 text-left'}
+      className={
+        pinned ? 'pointer-coarse:min-h-11' : 'h-auto min-h-8 whitespace-normal py-1.5 text-left'
+      }
     >
       {(pinned ? tb : t)('apply', { count: view.applying })}
     </Button>

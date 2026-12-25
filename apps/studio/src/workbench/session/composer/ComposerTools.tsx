@@ -56,6 +56,7 @@ export function AttachMenu({
   stashDisabled = true,
   onPlan,
   onCompare,
+  compareDisabled,
   onAdvisor,
 }: {
   onAddReference: () => void;
@@ -72,6 +73,7 @@ export function AttachMenu({
   stashDisabled?: boolean;
   onPlan?: (() => void) | undefined;
   onCompare?: (() => void) | undefined;
+  compareDisabled?: boolean;
   onAdvisor?: (() => void) | undefined;
 }) {
   const attempts = useTranslations('Attempts');
@@ -128,7 +130,7 @@ export function AttachMenu({
           </MenuItem>
         ) : null}
         {onCompare ? (
-          <MenuItem icon={Split} onClick={onCompare}>
+          <MenuItem icon={Split} disabled={compareDisabled} onClick={onCompare}>
             {attempts('launch')}
           </MenuItem>
         ) : null}

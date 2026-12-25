@@ -76,6 +76,7 @@ import {
   systemPrompt,
   textOf,
   toolDescription,
+  toolIntents,
   toolSelector,
   unfinished,
   userPrompt,
@@ -276,16 +277,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     const answerAttachments = createAnswerAttachmentDelivery();
     let requiredAnswers: AnswerAttachmentContent[] = [];
 
-    const intentTools = new Set<string>();
-    const intents = (model?.contextWindow ?? 0) >= INTENT_MIN_WINDOW;
+    const intents = toolIntents(model?.contextWindow ?? 0);
     const deferred = deferredPiTools(start);
     const makeTool = (name: StartFrame['tools'][number]): AgentTool => ({
       name,
       label: name,
       description: toolDescription(name, start),
-      parameters: intents
-        ? withIntent(name, parametersOf(name, start, 'provider'), intentTools)
-        : parametersOf(name, start, 'provider'),
+      parameters: intents.parameters(name, parametersOf(name, start, 'provider')),
       executionMode: 'sequential',
       // Runs only after the host authorized this call; the host records tool.started.
       execute: async (piCallId) => {
@@ -311,9 +309,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       const selector = toolSelector(deferred);
       tools.push({
         ...selector,
-        parameters: intents
-          ? withIntent(selector.name, selector.parameters, intentTools)
-          : selector.parameters,
+        parameters: intents.parameters(selector.name, selector.parameters),
         execute: async (piCallId, _args, signal) => {
           const toolCallId = authorized.get(piCallId);
           if (!toolCallId) throw new Error('tool selection was not authorized');
@@ -906,15 +902,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       finishTurn: () => (completionAccepted ? { action: 'end' } : undefined),
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
-        const raw = toolCall.arguments;
-        const given = { ...((raw ?? {}) as Record<string, unknown>) };
-        const declared = intentTools.has(toolCall.name);
-        const { i: said, ...stripped } = given;
-        const args = declared ? stripped : given;
-        if (declared && toolCall.arguments && 'i' in toolCall.arguments)
-          delete (toolCall.arguments as Record<string, unknown>).i;
-        const intent =
-          declared && typeof said === 'string' && said.trim() ? said.slice(0, 2000) : undefined;
+        const raw = (toolCall.arguments ?? {}) as Record<string, unknown>;
+        const intent = intents.take(toolCall.name, raw);
+        const args = { ...raw };
         // Only an omitted question ID defaults to the assigned question. Explicit
         // child IDs remain subject to the Coordinator's current-execution check.
         if (
@@ -1052,16 +1042,4 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     else if (last?.stopReason === 'error') settle('failed', last.errorMessage ?? 'model error');
     else settle('succeeded', undefined, finalTextModelCallId);
   }
-}
-
-const INTENT = { type: 'string', description: 'Why this call, in a few words.' } as const;
-
-const INTENT_MIN_WINDOW = 32_000;
-
-function withIntent<T>(name: string, parameters: T, wrapped: Set<string>): T {
-  const schema = parameters as { type?: unknown; properties?: Record<string, unknown> };
-  if (schema?.type !== 'object' || !schema.properties || 'i' in schema.properties)
-    return parameters;
-  wrapped.add(name);
-  return { ...schema, properties: { ...schema.properties, i: INTENT } } as T;
 }

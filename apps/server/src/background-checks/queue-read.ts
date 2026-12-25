@@ -3,7 +3,10 @@ import type { Db } from '@corral/storage-sqlite';
 
 export const directRunTree = (runId: string) => 'direct:' + runId;
 
-export const SHOWN_VERIFICATION = `(coalesce(json_extract(report_json,'$.owner.kind'),'')!='background'
+export const isBaseCheck = (queue: 'q' | 'background_checks') =>
+  `EXISTS (SELECT 1 FROM result_run_targets target WHERE target.run_id=${queue}.run_id AND target.end_tree<>${queue}.tree)`;
+
+export const SHOWN_VERIFICATION = `json_extract(report_json,'$.owner.base') IS NOT 1 AND (coalesce(json_extract(report_json,'$.owner.kind'),'')!='background'
   OR id IN (SELECT verification_id FROM background_checks))`;
 
 export function readCheckQueue(
@@ -24,7 +27,7 @@ export function readCheckQueue(
           q.command_id) name,
         q.state, q.reason, q.attempts
       FROM background_checks q JOIN work_sessions s ON s.id=q.session_id
-      WHERE q.session_id=? AND q.state!='done' AND q.tree IN (?, ?) ORDER BY q.rowid`,
+      WHERE q.session_id=? AND NOT ${isBaseCheck('q')} AND q.state!='done' AND q.tree IN (?, ?) ORDER BY q.rowid`,
     )
     .all(sessionId, endTree, runId === null ? null : directRunTree(runId));
 }

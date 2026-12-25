@@ -360,13 +360,13 @@ it.each([
     };
     const { container } = await render(<ProofBriefPanel session={own} />);
     await settle();
-    const apply = button(container, 'Apply 1 file to the source folder');
+    const apply = button(bar(container), 'Apply 1 file');
     expect(Boolean(apply)).toBe(applies);
     if (!applies) return;
     expect(runResultBundle).toHaveBeenCalledWith('session', 'run_2');
     expect(apply?.disabled).toBe(false);
-    expect(isPrimary(apply)).toBe(false);
-    expect(isPrimary(button(bar(container), 'Approve all changes'))).toBe(true);
+    expect(isPrimary(apply)).toBe(true);
+    expect(isPrimary(button(bar(container), 'Approve all changes'))).toBe(false);
   },
 );
 
@@ -396,7 +396,7 @@ it('with no finished run, offers applying the whole worktree, held while a run i
   await settle();
   expect(plan).toHaveBeenCalledWith('session', undefined);
   expect(runResultBundle).not.toHaveBeenCalled();
-  expect(button(container, 'Apply 1 file to the source folder')?.disabled).toBe(true);
+  expect(button(bar(container), 'Apply 1 file')?.disabled).toBe(true);
 });
 
 it('says a review session’s decision stays in Corral, in words and not behind an info button', async () => {

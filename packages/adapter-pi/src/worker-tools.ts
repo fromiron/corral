@@ -36,6 +36,29 @@ type PromptStart = Omit<StartFrame, 'protocolVersion' | 'tools'> & {
   };
 };
 
+export function toolIntents(contextWindow: number) {
+  const declared = new Set<string>();
+  return {
+    parameters<T>(name: string, parameters: T): T {
+      if (contextWindow < 32_000 || ['read', 'write', 'edit'].includes(name)) return parameters;
+      const schema = parameters as { type?: unknown; properties?: Record<string, unknown> };
+      if (schema?.type !== 'object' || !schema.properties || 'i' in schema.properties)
+        return parameters;
+      declared.add(name);
+      const i = { type: 'string', description: 'Why this call, in a few words.' };
+      return { ...schema, properties: { ...schema.properties, i } } as T;
+    },
+    take(name: string, args: Record<string, unknown>): string | undefined {
+      if (!declared.has(name)) return;
+      const { i } = args;
+      delete args.i;
+      if (typeof i === 'string' && i.trim())
+        return Array.from(i.replace(/\s+/g, ' ').trim()).slice(0, 200).join('');
+      return;
+    },
+  };
+}
+
 export function toolSelector(names: string[]) {
   return {
     name: 'load_tools',

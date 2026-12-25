@@ -47,6 +47,7 @@ export function fakeOpenAI(
     /** Deterministic slow streaming for cancellation and follow-scroll browser tests. */
     tokensPerSecond?: number;
     finishHostResponseAfterAbort?: boolean;
+    titleFromRequest?: boolean;
     /**
      * Model metadata requests (endpoint `/models`, models.dev). By default only this computer is
      * reached: a test endpoint on 127.0.0.1 answers, anything else fails as offline.
@@ -115,6 +116,7 @@ export function fakeOpenAI(
       { id: 'gpt-test-b-api-only', name: 'Test B (API only)' },
     ],
   });
+  const titles = createFauxCore({ provider: 'openai', models: faux.models });
   const configDir = options.configDir ?? mkdtempSync(join(tmpdir(), 'corral-config-'));
   const own = new FileCredentialStore(configDir);
   const codexPath = join(configDir, 'codex', 'auth.json');
@@ -151,11 +153,19 @@ export function fakeOpenAI(
       api: {
         stream: faux.stream,
         streamSimple: (model, context, streamOptions) => {
-          seen.hostRequests.push({
-            model: model.id,
-            maxTokens: streamOptions?.maxTokens,
-            text: JSON.stringify(context.messages),
-          });
+          const text = JSON.stringify(context.messages);
+          const title =
+            options.titleFromRequest && text.includes('currentTitle')
+              ? /\\"role\\":\\"user\\",\\"text\\":\\"(.*?)(?:\\"|\\\\)/
+                  .exec(text)?.[1]
+                  ?.slice(0, 60)
+                  .trim()
+              : null;
+          if (title) {
+            titles.setResponses([fauxAssistantMessage(title)]);
+            return titles.streamSimple(model, context, streamOptions);
+          }
+          seen.hostRequests.push({ model: model.id, maxTokens: streamOptions?.maxTokens, text });
           return faux.streamSimple(
             model,
             context,

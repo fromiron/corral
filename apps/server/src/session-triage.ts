@@ -6,7 +6,10 @@ import type {
   SessionTriageView,
 } from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
-import { effectiveReviewDecisions } from './files/effective-review-decisions.ts';
+import {
+  effectiveReviewDecisions,
+  recordedCopyApplication,
+} from './files/effective-review-decisions.ts';
 import { inboxQuery, readInbox } from './session-inbox.ts';
 
 type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
@@ -105,10 +108,20 @@ export class SessionTriage {
         JOIN session_worktrees w ON w.session_id=o.session_id AND w.copy_generation=o.copy_generation
         WHERE o.session_id=@id AND o.kind IN ('pr_merged', 'parent_merged') AND w.removed_at IS NULL
         UNION ALL
-        SELECT created_at, 'proof_approved', NULL, NULL FROM (
-          SELECT created_at, decision FROM ${effectiveReviewDecisions} WHERE session_id=@id
+        SELECT d.created_at, 'proof_approved', NULL, NULL FROM (
+          SELECT * FROM ${effectiveReviewDecisions} WHERE session_id=@id
           ORDER BY created_at DESC, rowid DESC LIMIT 1
-        ) WHERE decision='approved'
+        ) d
+        LEFT JOIN run_integration_decisions g ON g.decision_id=d.id
+        LEFT JOIN ${recordedCopyApplication} c ON c.session_id=@id
+        WHERE d.decision='approved'
+          AND (g.run_id IS NULL OR d.id=c.decision_id OR d.to_tree=(
+            SELECT end_tree FROM result_run_targets WHERE session_id=@id
+              AND json_extract(target_json,'$.copyGeneration')=c.copy_generation
+            ORDER BY rowid DESC LIMIT 1))
+          AND (g.generation IS NULL OR g.generation=c.copy_generation)
+          AND (d.review_copy_generation IS NULL OR d.review_copy_generation=c.copy_generation)
+          AND d.to_tree=CASE WHEN c.session_id IS NULL THEN d.from_tree ELSE c.original_tree END
       ) ORDER BY at DESC, reason
     `)
       .all({ id }) as Evidence[];

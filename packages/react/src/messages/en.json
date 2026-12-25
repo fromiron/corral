@@ -1383,8 +1383,7 @@
     "back": "Back to project home",
     "noOtherFinishedRuns": "No other finished runs to compare yet.",
     "viewProjectRuns": "View project runs",
-    "chooseRuns": "Choose runs",
-    "empty": "Runs to compare aren’t chosen yet",
+    "empty": "Fewer than two attempts to compare",
     "unnamedRun": "Run",
     "loading": "Reading the runs",
     "readFailed": "The runs could not be read.",
@@ -1536,7 +1535,7 @@
     "column": {
       "name": "Name",
       "contents": "Runs",
-      "saved": "Saved",
+      "active": "Last active",
       "actions": "Actions"
     },
     "createdWithoutFolder": "Project created · Folder not linked",
@@ -2899,7 +2898,9 @@
     "chooseAdvisor": "Change or turn off",
     "chooseImageModel": "Choose an image model",
     "sameNotStarted": "{count, plural, one {The same request did not start} other {The same request did not start # times}}",
-    "checksNeedCopy": "There is no worktree to run the required checks in. Set one up, then send it again."
+    "checksNeedCopy": "There is no worktree to run the required checks in. Set one up, then send it again.",
+    "agentImage": "This agent has not been checked for image support. Check it in Settings, or send without the images.",
+    "checkAgent": "Check the agent"
   },
   "Harness": {
     "heading": "Harnesses",
@@ -3925,7 +3926,6 @@
     }
   },
   "RuntimeRecovery": {
-    "title": "Runtime recovery",
     "unavailable": "Runtime recovery is unavailable.",
     "tree": "Files: {tree}",
     "noFiles": "no worktree",
@@ -3952,7 +3952,9 @@
     "checkEffects": "Review Run events",
     "checkFiles": "Review file operations",
     "reconnect": "Reconnect",
-    "reconnectHint": "The connection to this Run was interrupted."
+    "reconnectHint": "The connection to this Run was interrupted.",
+    "resume": "Continue from where it stopped",
+    "points": "{count, plural, one {# recovery point} other {# recovery points}}"
   },
   "Diagnostics": {
     "title": "Diagnostics",
@@ -4249,7 +4251,6 @@
     "actionUnclear": "An operation has an unconfirmed outcome",
     "actionModelUnknown": "A model request has an unconfirmed outcome",
     "runStatusAnnouncement": "Run status: {status}",
-    "actionUsageUnknown": "Some usage was not reported",
     "actionStopUnconfirmed": "The stop could not be confirmed",
     "actionMixed": "{count} items need attention",
     "actionOpen": "Respond",
@@ -5975,6 +5976,14 @@
       "editWork": "Edit work",
       "title": "Name",
       "request": "Request"
+    },
+    "fact": {
+      "files": "{count, plural, one {# file changed} other {# files changed}}",
+      "checksFailed": "Check failed",
+      "unapplied": "Not applied",
+      "checksPartial": "Some checks not passed",
+      "checksWaiting": "Checks waiting",
+      "checksPassed": "Checks passed"
     }
   },
   "MeetingBots": {
@@ -7849,6 +7858,7 @@
     },
     "duration": "{rule} duration",
     "days": "{count, plural, one {# day} other {# days}}",
+    "choosePeriod": "Choose a period",
     "custom": "Custom",
     "customDays": "Custom days for {rule}",
     "apply": "Apply",
@@ -8095,10 +8105,10 @@
   },
   "Attempts": {
     "ordinal": "#{number, number}",
-    "baselineA": "Baseline A",
-    "comparisonB": "Comparison B",
-    "replaceA": "Replace baseline A",
-    "replaceB": "Replace comparison B",
+    "baselineA": "A",
+    "comparisonB": "B",
+    "replaceA": "Replace A",
+    "replaceB": "Replace B",
     "hiddenSelection": "Selected outside this filter · {names}",
     "backToConversation": "Back to the starting conversation",
     "launch": "Compare models",
@@ -8163,7 +8173,7 @@
     "passed": "{passed, number}/{total, number} passed",
     "failed": "{count, number} failed",
     "reason": {
-      "run_live": "waiting for running work to end",
+      "run_live": "waiting for another automatic check to finish",
       "slots_held": "waiting for a check slot",
       "untrusted_content": "repository content changed",
       "fingerprint_unavailable": "environment could not be read",
@@ -8555,6 +8565,11 @@
     "checksPassed": "{count, number} passed",
     "checksFailed": "{count, number} failed",
     "checksOpen": "{count, number} without a verdict",
+    "checksPartial": "{count, number} of {total, number} passed",
+    "failed": {
+      "new": "newly failing",
+      "old": "failed before the change too"
+    },
     "checksStale": "Earlier version only",
     "checksNone": "Not run",
     "openChecks": "Open check records",
@@ -8576,6 +8591,8 @@
   "ReviewBar": {
     "area": "Decision",
     "approve": "Approve",
+    "approveOnly": "Record approval only",
+    "openWhole": "View all changes",
     "approved": "Approved",
     "changesRequested": "Changes requested",
     "requestChanges": "Request changes",

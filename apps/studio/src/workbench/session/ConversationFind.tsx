@@ -1,4 +1,4 @@
-import type { RunSummary, WorkSession } from '@corral/core';
+import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { Button, Input, Tooltip } from '@corral/react/components';
 import { ChevronDown, X } from '@corral/react/icons';
 import { useCallback, useRef, useState } from 'react';
@@ -16,11 +16,13 @@ export function ConversationFind({
   session,
   loose,
   runOnly,
+  readWithin,
   revision,
 }: {
   session: Pick<WorkSession, 'entries' | 'sessionId'>;
   loose: readonly RunSummary[];
   runOnly: ReadonlySet<string>;
+  readWithin: ReadonlyMap<string, readonly SessionEntry[]>;
   revision: string;
 }) {
   const sessionId = session.sessionId;
@@ -32,7 +34,12 @@ export function ConversationFind({
           ? loadedConversationReplies(entry.runId, revision)
           : [];
       if (entry.runId) seen.add(entry.runId);
-      return { id: entry.entryId, request: runOnly.has(entry.entryId) ? '' : entry.text, replies };
+      return {
+        id: entry.entryId,
+        request: runOnly.has(entry.entryId) ? '' : entry.text,
+        within: (entry.intent !== 'steer' && entry.runId && readWithin.get(entry.runId)) || [],
+        replies,
+      };
     });
     return [
       ...entries,

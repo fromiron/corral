@@ -62,6 +62,11 @@ const SIMULATED: ProfileInfo[] = ['model-a', 'model-b'].map((profileId) => ({
   reasoningCapabilities: { providerDefault: true, levels: ['medium', 'high'] },
 }));
 
+interface DraftEdit {
+  goal?: string;
+  criteria?: CriteriaEdit;
+}
+
 const pendingKey = (sessionId: string) => `corral:meeting-handoff:v2:${sessionId}`;
 function loadPending(sessionId: string) {
   try {
@@ -117,8 +122,8 @@ export function HandoffSheet({
   const { sessionId, projectId } = session;
   const [pending, setPending] = useState(() => loadPending(sessionId));
   const [chosenBase, setChosenBase] = useState<string | null>(null);
-  const [goalEdit, setGoal] = useState<string | null>(null);
-  const [criteriaEdit, setCriteria] = useState<CriteriaEdit | null>(null);
+  const [draftEdit, setEdit] = useState<DraftEdit>({});
+  const [setAside, setSetAside] = useState<Readonly<Record<string, DraftEdit>>>({});
   const [withoutRest, setWithoutRest] = useState<string | null>(null);
   const [targetEdit, setTarget] = useState('new');
   const [targets, setTargets] = useState<WorkSession[] | null>(null);
@@ -149,6 +154,8 @@ export function HandoffSheet({
 
   const bases = handoffBases(view, session.title);
   const base = bases.find((item) => item.key === chosenBase) ?? bases[0];
+  const { goal: goalEdit = null, criteria: criteriaEdit = null } = draftEdit;
+  const edit = (change: DraftEdit) => setEdit((now) => ({ ...now, ...change }));
   const sent = pending
     ? view.decisions?.find((item) => item.versionId === pending.decisionVersionId)?.content
     : undefined;
@@ -186,8 +193,8 @@ export function HandoffSheet({
     await onChange();
     if (receipt.state === 'refused') return setRefused(receipt);
     if (receipt.state === 'uncertain' || receipt.state === 'starting') return;
-    setGoal(null);
-    setCriteria(null);
+    setEdit({});
+    setSetAside({});
     setChosenBase(null);
     setWithoutRest(null);
     onOpen(false, true);
@@ -339,9 +346,9 @@ export function HandoffSheet({
                     value={base.key}
                     disabled={locked}
                     onValueChange={(key) => {
+                      setSetAside((kept) => ({ ...kept, [base.key]: draftEdit }));
+                      setEdit(setAside[key] ?? {});
                       setChosenBase(key);
-                      setGoal(null);
-                      setCriteria(null);
                     }}
                     options={bases.map((item, at) => ({
                       value: item.key,
@@ -368,7 +375,7 @@ export function HandoffSheet({
                 rows={2}
                 maxLength={4000}
                 value={goal}
-                onChange={(event) => setGoal(event.target.value)}
+                onChange={(event) => edit({ goal: event.target.value })}
               />
             </div>
             {!sent && decided.length ? (
@@ -401,7 +408,7 @@ export function HandoffSheet({
                 value={written}
                 aria-invalid={overLimit ? true : undefined}
                 onChange={(event) =>
-                  setCriteria({ text: event.target.value, ruled: ruledCriteria(view) })
+                  edit({ criteria: { text: event.target.value, ruled: ruledCriteria(view) } })
                 }
               />
               {overLimit ? (
