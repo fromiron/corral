@@ -115,8 +115,9 @@ export function LspProposals({
             className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
           >
             <Button
+              size="row"
               variant="tertiary"
-              className="h-auto max-w-full whitespace-normal py-1 text-left"
+              className="max-w-full"
               onClick={() => setSelected(item.proposalId)}
             >
               {t('review', { title: item.title })}
@@ -183,10 +184,11 @@ export function LspProposals({
               {file ? renderFile(detail, file) : null}
               <div className="flex flex-wrap gap-2">
                 <Button
-                  disabled={busy || detail.state !== 'pending'}
+                  loading={busy}
+                  disabled={detail.state !== 'pending'}
                   onClick={() => void act('apply')}
                 >
-                  {busy ? t('applying') : t('apply', { count: detail.files.length })}
+                  {t('apply', { count: detail.files.length })}
                 </Button>
                 <Button
                   variant="ghost"

@@ -124,10 +124,11 @@ function BriefSummary({
   return (
     <>
       <Button
+        size="row"
         variant="ghost"
         data-details-brief=""
         aria-label={t('brief')}
-        className="h-auto w-full justify-start py-1 text-left"
+        className="w-full"
         aria-disabled={action.state === 'checking'}
         onClick={action.open}
       >
@@ -368,8 +369,9 @@ export function SessionDetailsCard({
                 <section className="min-w-0">
                   {!essential ? <SectionLabel>{t('workspace')}</SectionLabel> : null}
                   <Button
+                    size="row"
                     variant="ghost"
-                    className="h-auto w-full justify-start py-1 text-left"
+                    className="w-full"
                     render={<Link {...settings.link('project', projectId, 'row:folder')} />}
                     onClick={close}
                   >

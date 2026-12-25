@@ -87,7 +87,7 @@ export function PreviewView({
               {(Object.keys(VIEWPORTS) as Viewport[]).map((size) => (
                 <Button
                   key={size}
-                  variant={viewport === size ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   aria-pressed={viewport === size}
                   onClick={() => setViewport(size)}
                 >

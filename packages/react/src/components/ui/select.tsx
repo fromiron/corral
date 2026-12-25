@@ -298,7 +298,7 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
               placeholder={placeholder}
               // py-1/-my-1 keeps truncate's overflow:hidden from clipping
               // ascenders/descenders outside the trimmed box.
-              className="min-w-0 flex-1 text-left truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1 data-[placeholder]:text-muted-foreground"
+              className="min-w-0 flex-1 text-left trim-truncate data-[placeholder]:text-muted-foreground"
             />
           </span>
 
@@ -634,9 +634,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
         <SelectPrimitive.ItemText
           // py-1/-my-1 keeps truncate's overflow:hidden from clipping
           // ascenders/descenders outside the trimmed box.
-          render={
-            <span className="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" />
-          }
+          render={<span className="flex-1 min-w-0 trim-truncate" />}
         >
           {children}
         </SelectPrimitive.ItemText>

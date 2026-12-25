@@ -1,6 +1,13 @@
 import type { RunProjection } from '@corral/core';
 import { executionToolEntries, type RunSessionStore, toolTarget } from '@corral/react';
-import { Collapse, cn, DisclosureChevron, focusRing, MetaDot } from '@corral/react/components';
+import {
+  Collapse,
+  cn,
+  DisclosureChevron,
+  focusRing,
+  MetaDot,
+  TextAction,
+} from '@corral/react/components';
 import { Fragment, type ReactNode, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -8,7 +15,6 @@ import { useServices } from '../services.tsx';
 import { FAILED, StepLine, type ToolEntry } from './LiveSteps.tsx';
 import { useReading } from './reading.ts';
 import { useRunEvidence } from './runEvidence.ts';
-import { TextAction } from './TextAction.tsx';
 import {
   commandOutput,
   EDITS,
@@ -92,15 +98,11 @@ export function Grounds({
   const hidden = all ? 0 : Math.max(0, steps.length - STEPS_SHOWN);
   return (
     <div data-grounds className="min-w-0">
-      <button
-        type="button"
+      <TextAction
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
-        className={cn(
-          '-ml-1 flex min-h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg px-1 text-caption text-muted-foreground tabular-nums hover:text-foreground',
-          focusRing,
-        )}
+        className="min-h-7 tabular-nums"
       >
         <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         {facts.map(([key, fact], index) => (
@@ -109,7 +111,7 @@ export function Grounds({
             <span className={cn(key === 'broken' ? 'min-w-0' : 'shrink-0')}>{fact}</span>
           </Fragment>
         ))}
-      </button>
+      </TextAction>
       <Collapse id={id} open={open} hideWhenClosed>
         {open ? (
           <div className="mt-1 mb-1.5 ml-1.5 border-l border-border pl-3">

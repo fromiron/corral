@@ -146,12 +146,12 @@ function Actions({
         <Button
           size="compact"
           variant="tertiary"
-          disabled={busy}
+          loading={busy}
           onClick={() => {
             if (record.pending) void run(record.pending.action, record.target);
           }}
         >
-          {busy ? t('sending') : t('check')}
+          {t('check')}
         </Button>
       ) : deletable && !record?.deleted ? (
         <Button

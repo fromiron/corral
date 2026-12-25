@@ -173,8 +173,8 @@ export function ProposalCard({ runId, callId }: { runId: string; callId: string 
         <Button variant="ghost" disabled={busy} onClick={() => setEditing(true)}>
           {t('edit')}
         </Button>
-        <Button disabled={busy} onClick={() => void press()}>
-          {busy ? t('busy') : t(proposal.kind)}
+        <Button loading={busy} onClick={() => void press()}>
+          {t(proposal.kind)}
         </Button>
       </div>
       {!editing ? null : proposal.kind === 'bot' ? (

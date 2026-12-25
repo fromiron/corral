@@ -19,6 +19,7 @@ import {
   focusRing,
   fontWeights,
   SafeMarkdown,
+  TextAction,
   waitingToolPlan,
 } from '@corral/react/components';
 import { ChevronRight, Play } from '@corral/react/icons';
@@ -33,7 +34,6 @@ import type { InboxPlace } from '../../workbench/inbox.ts';
 import { type InboxDestination, inboxDestination } from '../../workbench/notifications.ts';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { useReading } from '../../workbench/reading.ts';
-import { TextAction } from '../../workbench/TextAction.tsx';
 
 export type Outcome = 'approved' | 'denied' | 'answered' | 'resumed';
 

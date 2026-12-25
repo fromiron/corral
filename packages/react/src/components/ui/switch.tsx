@@ -324,7 +324,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           id={labelId}
           className={cn(
             // text-box trim recenters the letterforms against the track.
-            '[text-box:trim-both_cap_alphabetic] transition-[color] duration-80',
+            'trim-label transition-[color] duration-80',
             sizeClasses.text,
             checked ? 'text-foreground' : 'text-muted-foreground',
           )}

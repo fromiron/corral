@@ -209,7 +209,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
                     className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-0.5"
                   >
                     <Button
-                      variant={last && last.operationId === selected ? 'secondary' : 'ghost'}
+                      variant="ghost"
                       disabled={!last}
                       aria-pressed={Boolean(last) && last?.operationId === selected}
                       onClick={() => last && select(last.operationId)}

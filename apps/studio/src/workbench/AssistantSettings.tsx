@@ -148,8 +148,8 @@ export function AssistantSetup() {
             <Button variant="ghost" disabled={busy} onClick={later}>
               {t('later')}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
-              {busy ? tb('saving') : t('start')}
+            <Button type="submit" loading={busy} disabled={!ready}>
+              {t('start')}
             </Button>
           </DialogFooter>
         </form>

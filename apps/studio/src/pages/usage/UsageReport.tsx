@@ -12,6 +12,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  TextAction,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
@@ -138,19 +139,14 @@ export function UsageReport({
           indexOf={indexOf}
         />
         <div>
-          <button
-            type="button"
+          <TextAction
             aria-expanded={detailed}
             aria-controls={details}
             onClick={() => setDetailed(!detailed)}
-            className={cn(
-              'flex cursor-pointer items-center gap-1.5 rounded-lg text-caption text-muted-foreground hover:text-foreground',
-              focusRing,
-            )}
           >
             {t('details')}
             <DisclosureChevron open={detailed} />
-          </button>
+          </TextAction>
           <Collapse id={details} open={detailed} hideWhenClosed>
             <div className="flex min-w-0 flex-col gap-3 pt-4">
               <Composition total={total} metric={metric} />
@@ -332,7 +328,7 @@ function Breakdown({ summary, metric, names, sessions }: ReportProps) {
             size="compact"
             onClick={() => group(id)}
             aria-pressed={by === id}
-            className="px-2 aria-pressed:bg-active aria-pressed:text-foreground"
+            className="px-2"
           >
             {t(id === 'period' ? (hourly ? 'hourly' : 'daily') : id)}
           </Button>

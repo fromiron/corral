@@ -104,7 +104,7 @@ export function PullRequestCodeTab(props: Props) {
                 variant="ghost"
                 aria-label={file.path}
                 aria-pressed={selected === file.path}
-                className="min-w-0 flex-1 justify-start aria-pressed:bg-active"
+                className="min-w-0 flex-1 justify-start"
                 onClick={() => select(file.path)}
               >
                 <span className="truncate font-mono">{file.path}</span>

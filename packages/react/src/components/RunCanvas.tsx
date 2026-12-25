@@ -881,7 +881,7 @@ export function RunCanvas({
             <Button
               key={option}
               size="compact"
-              variant={display === option ? 'secondary' : 'ghost'}
+              variant="ghost"
               aria-pressed={display === option}
               onClick={() => {
                 clearMessage();

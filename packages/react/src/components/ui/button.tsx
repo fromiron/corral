@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { focusRing } from '../../lib/focus.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
+import { labelParts } from '../../lib/label-parts.tsx';
 import { omit } from '../../lib/omit.ts';
 import { useShape } from '../../lib/shape-context.tsx';
 import { useSizeVariant } from '../../lib/size-context.tsx';
@@ -34,13 +35,17 @@ const surfaceVariants = cva(
         primary: 'text-background',
         secondary: 'text-foreground',
         tertiary: 'text-foreground',
-        ghost: 'text-muted-foreground hover:text-foreground',
+        ghost:
+          'text-muted-foreground hover:text-foreground aria-pressed:text-foreground aria-[current=true]:text-foreground aria-[current=page]:text-foreground',
       },
       // default = 36px control height, compact = 28px for dense surfaces.
       size: {
         default: 'h-9 px-4 text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] gap-1.5',
         compact:
           'h-7 px-3 text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] gap-1',
+        row: 'h-auto min-h-9 min-w-0 justify-start whitespace-normal px-2 py-1.5 text-left text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] gap-2',
+        'row-compact':
+          'h-auto min-h-7 min-w-0 justify-start whitespace-normal px-2 py-1 text-left text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] gap-2',
         icon: 'h-9 w-9 p-0 [&_svg]:h-4 [&_svg]:w-4',
         'icon-compact': 'h-7 w-7 p-0 [&_svg]:h-3.5 [&_svg]:w-3.5',
       },
@@ -66,7 +71,7 @@ const surfaceVariants = cva(
 );
 
 type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'ghost';
-type ButtonSize = 'default' | 'compact' | 'icon' | 'icon-compact';
+type ButtonSize = 'default' | 'compact' | 'row' | 'row-compact' | 'icon' | 'icon-compact';
 type ButtonTone = 'destructive' | 'warning';
 
 interface SurfaceProps
@@ -105,7 +110,7 @@ const bgVariants: Record<string, string> = {
   tertiary:
     'bg-transparent shadow-[0_0_0_1px_var(--border),inset_0_0_0_0px_var(--border)] group-hover:bg-hover group-active:bg-active group-active:shadow-[0_0_0_0px_var(--border),inset_0_0_0_1px_var(--border)]',
   ghost:
-    'bg-transparent shadow-[0_0_0_1px_transparent] group-hover:bg-hover group-hover:shadow-[0_0_0_1px_var(--hover)] group-active:bg-active group-active:shadow-[0_0_0_0px_var(--active)]',
+    'bg-transparent shadow-[0_0_0_1px_transparent] group-hover:bg-hover group-hover:shadow-[0_0_0_1px_var(--hover)] group-active:bg-active group-active:shadow-[0_0_0_0px_var(--active)] group-aria-pressed:bg-active group-aria-pressed:shadow-[0_0_0_1px_var(--active)] group-aria-[current=true]:bg-active group-aria-[current=true]:shadow-[0_0_0_1px_var(--active)] group-aria-[current=page]:bg-active group-aria-[current=page]:shadow-[0_0_0_1px_var(--active)]',
 };
 
 /* Forced-active (`active` prop): pressed colors at full size; the
@@ -162,7 +167,8 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
     const label = asChildElement ? asChildElement.props.children : children;
     const resolvedSize = size ?? 'default';
     const isIconOnly = resolvedSize === 'icon' || resolvedSize === 'icon-compact';
-    const isCompact = resolvedSize === 'compact' || resolvedSize === 'icon-compact';
+    const isCompact = resolvedSize.endsWith('compact');
+    const isRow = resolvedSize === 'row' || resolvedSize === 'row-compact';
     const iconSize = isCompact ? 14 : 16;
     const spinnerSizeClass = isCompact ? 'h-7 w-7' : 'h-9 w-9';
     const shape = useShape();
@@ -179,12 +185,17 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
             bgClass,
           )}
         />
-        <span className="relative inline-flex w-full min-w-0 gap-[inherit] [align-items:inherit] [justify-content:inherit] [flex-direction:inherit] [flex-wrap:inherit]">
+        <span
+          className={cn(
+            'relative inline-flex w-full min-w-0 gap-[inherit] [align-items:inherit] [justify-content:inherit] [flex-direction:inherit] [flex-wrap:inherit]',
+            !isRow && '[&>span]:trim-label [&>.truncate]:trim-truncate',
+          )}
+        >
           {loading ? (
             <>
               <span className="flex items-center justify-center gap-[inherit] opacity-0">
                 {LeadingIcon && !isIconOnly && <LeadingIcon size={iconSize} strokeWidth={2} />}
-                {label}
+                {isIconOnly ? label : labelParts(label)}
                 {TrailingIcon && !isIconOnly && <TrailingIcon size={iconSize} strokeWidth={2} />}
               </span>
               <span className="absolute inset-0 flex items-center justify-center">
@@ -210,7 +221,7 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
               </span>
             </>
           ) : isIconOnly ? (
-            <span className="[&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 group-hover:[&_svg]:stroke-[2]">
+            <span className="contents [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 group-hover:[&_svg]:stroke-[2]">
               {label}
             </span>
           ) : (
@@ -222,9 +233,7 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
                   className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
                 />
               )}
-              {/* text-box only applies to block containers, so the trim sits on
-                  the label span (a blockified flex item) for optical centering. */}
-              <span className="[text-box:trim-both_cap_alphabetic]">{label}</span>
+              {labelParts(label)}
               {TrailingIcon && (
                 <TrailingIcon
                   size={iconSize}
@@ -293,7 +302,7 @@ function toneClass(tone: ButtonTone | undefined, variant: ButtonVariant) {
 
 function resolveSize(size: ButtonSize | undefined, scope: 'default' | 'compact'): ButtonSize {
   if (size === undefined) return scope;
-  if (size === 'icon') return scope === 'compact' ? 'icon-compact' : 'icon';
+  if (size === 'icon' || size === 'row') return scope === 'compact' ? `${size}-compact` : size;
   return size;
 }
 
@@ -331,9 +340,9 @@ function Button({
   const defaultProps = {
     className: cn(
       // Callers pass icons and multi-part labels as children instead of icon slots. Keep the
-      // native control as the hit target, including text in display:contents labels.
-      '[&>span]:pointer-events-none [&>span:last-child>span]:contents [&_svg]:shrink-0 [&_svg]:pointer-events-none',
-      resolved === 'compact' || resolved === 'icon-compact'
+      // native control as the hit target.
+      '[&>span]:pointer-events-none [&_svg]:shrink-0 [&_svg]:pointer-events-none',
+      resolved.endsWith('compact')
         ? "[&_svg:not([class*='size-'])]:size-3.5"
         : "[&_svg:not([class*='size-'])]:size-4",
       toneClass(tone, variant),
@@ -348,7 +357,7 @@ function Button({
     props: mergeProps<'button'>(
       defaultProps,
       slot ? props : { ...props, children },
-      loading ? { disabled: true } : {},
+      loading ? { disabled: true, 'aria-busy': true } : {},
     ),
     render: render ?? (slot as ReactElement | undefined),
   }) as ReactElement<ComponentProps<'button'>>;

@@ -110,8 +110,9 @@ export function CandidateRows({
         return (
           <li key={candidate.id}>
             <Button
+              size="row"
               variant="ghost"
-              className="h-auto w-full justify-start gap-2 py-1.5"
+              className="w-full"
               aria-label={`${address} · ${name}`}
               disabled={disabled}
               onClick={() => onOpen(candidate)}
@@ -181,8 +182,9 @@ export function LivePreviewRows({ className }: { className?: string }) {
             return (
               <li key={lease.leaseId}>
                 <Button
+                  size="row"
                   variant="ghost"
-                  className="h-auto w-full justify-start gap-2 py-1.5"
+                  className="w-full"
                   aria-label={`${path} · ${provenance}`}
                   onClick={() => list.open(lease.leaseId)}
                 >

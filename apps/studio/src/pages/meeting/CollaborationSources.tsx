@@ -24,7 +24,6 @@ import {
 import { Columns3, Rows3 } from '@corral/react/icons';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { CHOSEN_BUTTON_ROW } from '../../workbench/chosenRow.ts';
 import { useMeetingModelLabel } from '../../workbench/MeetingParticipants.tsx';
 import { canReadStage, collaborationRounds } from '../../workbench/meetingActivity.ts';
 import { useRemembered } from '../Workbench.tsx';
@@ -374,7 +373,7 @@ export function CollaborationSources({
                     <Button
                       key={mode}
                       aria-pressed={single === one}
-                      variant={single === one ? 'secondary' : 'ghost'}
+                      variant="ghost"
                       onClick={() => setSingle(one)}
                     >
                       {tb(mode)}
@@ -389,7 +388,7 @@ export function CollaborationSources({
                     <Tooltip key={value} content={tb(tip)}>
                       <Button
                         size="icon"
-                        variant={layout === value ? 'secondary' : 'ghost'}
+                        variant="ghost"
                         aria-pressed={layout === value}
                         aria-label={tb(tip)}
                         onClick={() => setLayout(value)}
@@ -412,10 +411,7 @@ export function CollaborationSources({
                     key={p.participantId}
                     variant="ghost"
                     aria-pressed={p.participantId === selected}
-                    className={cn(
-                      'max-w-[min(100%,20rem)] shrink-0',
-                      p.participantId === selected && CHOSEN_BUTTON_ROW,
-                    )}
+                    className="max-w-[min(100%,20rem)] shrink-0"
                     aria-label={model ? `${p.name} · ${model}` : p.name}
                     onClick={() => choose(p.participantId)}
                   >

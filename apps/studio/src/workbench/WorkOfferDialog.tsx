@@ -124,8 +124,8 @@ export function WorkOfferDialog({
               <Button type="button" variant="tertiary" disabled={busy} onClick={onClose}>
                 {words('cancel')}
               </Button>
-              <Button type="submit" disabled={busy || !ready}>
-                {busy ? t('busy') : t('work')}
+              <Button type="submit" loading={busy} disabled={!ready}>
+                {t('work')}
               </Button>
             </DialogFooter>
           </div>

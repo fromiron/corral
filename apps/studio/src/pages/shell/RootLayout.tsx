@@ -483,8 +483,8 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
       tabIndex: 0,
       tooltipContent: (
         <span className="flex flex-col items-start gap-2">
-          <span className="[text-box:trim-both_cap_alphabetic]">{tw('sidebarResizeHint')}</span>
-          <span className="[text-box:trim-both_cap_alphabetic]">{tw('sidebarCollapseHint')}</span>
+          <span className="trim-label">{tw('sidebarResizeHint')}</span>
+          <span className="trim-label">{tw('sidebarCollapseHint')}</span>
         </span>
       ),
     }),

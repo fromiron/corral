@@ -77,11 +77,12 @@ export function ChecksCompare({
   const cells = (row: Row, place: string): Record<(typeof columns)[number]['key'], ReactNode> => ({
     check: (
       <Button
+        size="row"
         variant="ghost"
         aria-expanded={open.has(row.commandId)}
         aria-controls={`${id}-${place}-${row.commandId}`}
         onClick={() => toggle(row.commandId)}
-        className="-mx-2 h-auto justify-start whitespace-normal px-2 py-1 text-left text-foreground"
+        className="-mx-2 text-foreground"
       >
         <span className="wrap-anywhere">{row.name}</span>
         <DisclosureChevron open={open.has(row.commandId)} size={12} className="shrink-0" />

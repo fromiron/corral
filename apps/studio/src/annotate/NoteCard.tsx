@@ -181,7 +181,7 @@ export function NoteCard({
                 aria-describedby={view.shot.blocked ? shotReason : undefined}
                 disabled={view.shot.blocked !== null || view.locked}
                 onClick={actions.onShot}
-                className="aria-pressed:bg-[var(--tint)] aria-pressed:text-foreground text-muted-foreground"
+                className="text-muted-foreground"
               >
                 <ImageIcon />
               </Button>
@@ -195,7 +195,7 @@ export function NoteCard({
                   aria-pressed={view.console}
                   disabled={view.locked}
                   onClick={actions.onConsole}
-                  className="aria-pressed:bg-[var(--tint)] aria-pressed:text-foreground text-muted-foreground"
+                  className="text-muted-foreground"
                 >
                   <Terminal />
                 </Button>

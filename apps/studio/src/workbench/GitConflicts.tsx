@@ -214,7 +214,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
                 {(['ours', 'theirs', 'current'] as const).map((item) => (
                   <Button
                     key={item}
-                    variant={side === item ? 'secondary' : 'ghost'}
+                    variant="ghost"
                     aria-pressed={side === item}
                     onClick={() => setSide(item)}
                   >

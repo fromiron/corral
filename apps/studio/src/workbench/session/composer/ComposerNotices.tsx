@@ -178,7 +178,8 @@ export function ComposerNotices({
           }
         >
           <Button
-            className="h-auto min-h-7 max-w-full whitespace-normal wrap-anywhere @max-sm/banner:px-2"
+            size="row"
+            className="min-h-7 max-w-full justify-center px-3 wrap-anywhere @max-sm/banner:px-2"
             disabled={busy}
             onClick={onRetry}
           >

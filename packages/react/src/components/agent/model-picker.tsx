@@ -1093,7 +1093,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                   // A host that holds the chip to one line cuts the name; the whole name stays
                   // readable here, and the trigger's accessible name keeps it in full.
                   title={triggerName}
-                  className={field ? 'truncate' : '[overflow-wrap:anywhere]'}
+                  className={field ? 'trim-truncate' : '[overflow-wrap:anywhere]'}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0, transition: spring.fast.exit }}

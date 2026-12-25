@@ -290,10 +290,10 @@ export function Timeline({
                     >
                       <Button
                         type="button"
-                        variant={isSelected ? 'secondary' : 'ghost'}
+                        variant="ghost"
                         aria-pressed={isSelected}
                         onClick={() => pick(event)}
-                        className="w-full justify-start text-left [&>span:last-child]:contents [&>span:last-child>span]:contents"
+                        className="w-full justify-start text-left"
                       >
                         <span className="w-12 shrink-0 font-mono text-muted-foreground">
                           #{event.runSeq}

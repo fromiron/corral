@@ -102,7 +102,7 @@ function ViewModes({
           <Tooltip key={view} content={t(view)}>
             <Button
               size="icon"
-              variant={value === view ? 'secondary' : 'ghost'}
+              variant="ghost"
               aria-pressed={value === view}
               onClick={() => onChange(view)}
             >
@@ -377,7 +377,7 @@ export function FileDiff({
       {mark ? (
         <Tooltip content={t('changeReviewNote')}>
           <Button
-            variant={mark.pressed ? 'secondary' : 'ghost'}
+            variant="ghost"
             aria-pressed={mark.pressed}
             onClick={mark.toggle}
             className="shrink-0 @max-[40rem]/review:px-2.5"

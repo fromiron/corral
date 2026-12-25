@@ -248,7 +248,7 @@ export function ConversationOutline({
                 <Button
                   key={kind ?? 'all'}
                   size="compact"
-                  variant={kept === kind ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   data-kind={kind ?? 'all'}
                   aria-pressed={kept === kind}
                   onClick={() => setOnly(kind)}

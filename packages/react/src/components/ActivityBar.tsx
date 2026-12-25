@@ -5,6 +5,7 @@ import { useControllable } from '../hooks/use-controllable.ts';
 import { fontWeights } from '../lib/font-weight.ts';
 import { spring } from '../lib/springs.ts';
 import type { PresenceTone } from '../run/presence.ts';
+import { FoldToggle } from './FoldToggle.tsx';
 import {
   type AgentStatus,
   AgentStatusIcon,
@@ -213,25 +214,15 @@ export function ActivityBar({
   };
   const words = line ? [line.state?.text, line.text].filter(Boolean).join(' · ') : '';
   const toggleButton = (
-    <button
+    <FoldToggle
       ref={toggle}
-      type="button"
+      open={open}
       data-activity-toggle=""
       aria-label={t('details')}
       {...(floating
         ? {}
-        : {
-            'aria-expanded': open,
-            'aria-controls': panelId,
-            onClick: () => setOpen(!open),
-          })}
-      className={cn(
-        'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
-        focusRing,
-      )}
-    >
-      <DisclosureChevron open={!open} size={13} className="text-current" />
-    </button>
+        : { 'aria-expanded': open, 'aria-controls': panelId, onClick: () => setOpen(!open) })}
+    />
   );
   const details = (
     <section

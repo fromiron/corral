@@ -198,6 +198,7 @@ export {
 } from './ExecutionTranscript.tsx';
 export { FailureNotice } from './FailureNotice.tsx';
 export { type ChangedFile, ChangeOriginMark, FileChangeRow } from './FileChangeRow.tsx';
+export { FoldToggle } from './FoldToggle.tsx';
 export { HarnessDetails } from './HarnessDetails.tsx';
 export {
   type AnswerAsRequest,
@@ -270,6 +271,7 @@ export { nextResponseTarget } from './responseFocus.ts';
 export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
+export { SwapLabel } from './SwapLabel.tsx';
 export { SidebarSearchField } from './sidebar-app/search-field.tsx';
 export {
   SidebarWorkspaceHeader,
@@ -284,6 +286,7 @@ export {
   type TermId,
   TermTooltip,
 } from './TermHint.tsx';
+export { TextAction } from './TextAction.tsx';
 export { Timeline } from './Timeline.tsx';
 export { RunNumberContext, RunPermission, useToolBasis, useToolName } from './ToolBasis.tsx';
 export { TrustMark, type TrustState } from './TrustMark.tsx';

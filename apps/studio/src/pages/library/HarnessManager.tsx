@@ -33,6 +33,7 @@ import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } fr
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { projectName } from '../../projects.ts';
+import { FoldRow } from '../../workbench/FoldRow.tsx';
 import { useManagementConfirmation } from '../../workbench/harness/ConfirmAction.tsx';
 import { HARNESS_CHANGED } from '../../workbench/harness/HarnessDefaultRow.tsx';
 import {
@@ -100,20 +101,13 @@ function Part({
   const id = useId();
   return (
     <div>
-      <button
-        type="button"
-        aria-expanded={open}
+      <FoldRow
+        open={open}
+        label={name}
+        count={count}
         aria-controls={id}
-        className={cn(
-          'flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-hover motion-reduce:transition-none',
-          focusRingInset,
-        )}
         onClick={() => setOpen(!open)}
-      >
-        <span className="min-w-0 flex-1">{name}</span>
-        <span className="text-caption text-muted-foreground tabular-nums">{count}</span>
-        <DisclosureChevron open={open} />
-      </button>
+      />
       <Collapse id={id} open={open} hideWhenClosed fitWhileOpen>
         <div className="flex min-w-0 flex-col gap-3 border-t border-border p-4">{children}</div>
       </Collapse>

@@ -1,7 +1,6 @@
 import type { BundleChange } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 import { Check, ChevronRight, Eye } from '../icons.ts';
-import { useSize } from '../lib/size-context.tsx';
 import { cn } from '../lib/utils.ts';
 import { Badge } from './ui/badge.tsx';
 import { Button, type ButtonProps } from './ui/button.tsx';
@@ -63,7 +62,6 @@ export function FileChangeRow({
   onChoose?: (path: string) => void;
 } & Omit<ButtonProps, 'children' | 'onClick' | 'variant' | 'title'>) {
   const t = useTranslations('Files');
-  const compact = useSize().variant === 'compact';
   const cut = file.path.lastIndexOf('/') + 1;
   const isRead = !reviewed && read;
   const folds = disclosed !== undefined;
@@ -80,11 +78,8 @@ export function FileChangeRow({
       aria-expanded={disclosed}
       title={file.path}
       onClick={() => onChoose?.(file.path)}
-      className={cn(
-        '@container/file h-auto w-full justify-start whitespace-normal px-0 py-1 text-left',
-        compact ? 'min-h-7' : 'min-h-9',
-        className,
-      )}
+      size="row"
+      className={cn('@container/file w-full px-0', className)}
     >
       <span
         aria-hidden

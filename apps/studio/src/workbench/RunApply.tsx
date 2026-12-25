@@ -6,7 +6,7 @@ import type {
   WholeCopyPlanFile,
 } from '@corral/contracts';
 import { useFailureText } from '@corral/react';
-import { Button, cn, DisclosureChevron, focusRing } from '@corral/react/components';
+import { Button, cn, DisclosureChevron, focusRing, TextAction } from '@corral/react/components';
 import { CircleAlert, CircleCheck, TriangleAlert, Undo2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
@@ -415,9 +415,8 @@ function Plan({
       data-testid="apply-original"
       disabled={disabled || held}
       onClick={onApply}
-      className={
-        pinned ? 'pointer-coarse:min-h-11' : 'h-auto min-h-8 whitespace-normal py-1.5 text-left'
-      }
+      size={pinned ? undefined : 'row'}
+      className={pinned ? 'pointer-coarse:min-h-11' : 'px-4'}
     >
       {(pinned ? tb : t)('apply', { count: view.applying })}
     </Button>
@@ -434,21 +433,18 @@ function Plan({
       ) : null}
       {plain.length && !echoes ? (
         <div className="flex min-w-0 flex-col">
-          <button
-            type="button"
+          <TextAction
             aria-expanded={ownOpen}
             aria-controls={ownId}
             onClick={() => setOwnOpen((open) => !open)}
-            className={cn(
-              'flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 self-start rounded-sm text-left text-muted-foreground hover:text-foreground',
-              focusRing,
-            )}
+            size="inherit"
+            className="self-start"
           >
             {view.foreign.length
               ? t('included', { foreign: view.foreign.length })
               : t('own', { count: plain.length })}
             <DisclosureChevron open={ownOpen} size={12} className="shrink-0 text-current" />
-          </button>
+          </TextAction>
           <ul
             id={ownId}
             hidden={!ownOpen}

@@ -11,6 +11,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
+  TextAction,
 } from '@corral/react/components';
 import { ArrowUpRight } from '@corral/react/icons';
 import { isValidElement, type ReactNode, useId, useState } from 'react';
@@ -255,22 +256,17 @@ export function FailedStarts({ entries }: { entries: readonly SessionEntry[] }) 
       data-testid="failed-starts"
       className="mb-3 flex max-w-full min-w-0 flex-col items-end text-caption text-muted-foreground"
     >
-      <button
-        type="button"
+      <TextAction
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
         title={reason}
-        className={cn(
-          'flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm hover:text-foreground',
-          focusRing,
-        )}
       >
         <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         <span className="shrink-0">{t('sameNotStarted', { count: entries.length })}</span>
         <MetaDot />
         <span className="min-w-0 truncate">{reason}</span>
-      </button>
+      </TextAction>
       <Collapse id={id} open={open} hideWhenClosed>
         <ul className="m-0 flex list-none flex-col items-end gap-1 p-0 pt-1.5">
           {entries.map((entry) => (

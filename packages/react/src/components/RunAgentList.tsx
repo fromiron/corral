@@ -112,7 +112,7 @@ export function RunAgentList({
             // and the stacked line below it do; its fill reaches into the cell's padding.
             const button = (
               <Button
-                variant={selected ? 'secondary' : 'ghost'}
+                variant="ghost"
                 aria-pressed={selected}
                 className={`${inset} max-w-full justify-start text-foreground`}
                 onClick={(event) => onSelectNode(node.id, event.currentTarget)}

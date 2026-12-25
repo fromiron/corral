@@ -286,8 +286,8 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
             </label>
           </div>
           <div className="flex gap-2">
-            <Button type="submit" variant="tertiary" size="compact" disabled={busy}>
-              {busy ? t('saving') : t('save')}
+            <Button type="submit" variant="tertiary" size="compact" loading={busy}>
+              {t('save')}
             </Button>
             <Button
               type="button"

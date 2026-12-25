@@ -10,6 +10,7 @@ import { GeneratedImage } from './ArtifactViewer.tsx';
 import { Button, fontWeights, TabItem, TabPanel, Tabs, TabsList } from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
+import { SwapLabel } from './SwapLabel.tsx';
 
 export { isHtmlDocument };
 
@@ -211,11 +212,12 @@ function ResultButton({
   const reviews = useReviewCaption(item);
   const button = (
     <Button
+      size="row"
       type="button"
       aria-current={chosen ? 'true' : undefined}
       onClick={() => onSelect(item.artifactVersionId)}
-      variant={chosen ? 'secondary' : 'ghost'}
-      className="h-auto w-full justify-start py-2 text-left whitespace-normal"
+      variant="ghost"
+      className="w-full"
     >
       <span className="flex min-w-0 flex-col items-start">
         <span style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -380,7 +382,7 @@ export function ResultReader({
                   onClick={() => void copy()}
                   variant="ghost"
                 >
-                  {copied ? t('copied') : t('copy')}
+                  <SwapLabel labels={[t('copy'), t('copied')]} shown={copied ? 1 : 0} />
                 </Button>
                 <Button
                   type="button"

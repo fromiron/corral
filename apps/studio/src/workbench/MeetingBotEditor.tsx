@@ -376,8 +376,8 @@ export function EditorDialog({
                   {t('discard')}
                 </Button>
                 {keep}
-                <Button type="submit" disabled={busy || !ready}>
-                  {busy ? t('saving') : t('save')}
+                <Button type="submit" loading={busy} disabled={!ready}>
+                  {t('save')}
                 </Button>
               </DialogFooter>
             ) : (
@@ -407,8 +407,8 @@ export function EditorDialog({
                 <Button variant="tertiary" disabled={busy} onClick={leave}>
                   {t('cancel')}
                 </Button>
-                <Button type="submit" disabled={busy || !ready}>
-                  {busy ? t('saving') : t('save')}
+                <Button type="submit" loading={busy} disabled={!ready}>
+                  {t('save')}
                 </Button>
               </DialogFooter>
             )}

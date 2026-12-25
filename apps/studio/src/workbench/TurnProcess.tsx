@@ -29,6 +29,7 @@ import {
   ReasoningSummary,
   RollNumber,
   RunPermission,
+  TextAction,
   ThinkingStep,
   ThinkingStepSource,
   ThinkingStepSources,
@@ -110,8 +111,6 @@ const TOGGLE_LINE = `${HEAD_LINE} rounded-sm hover:text-foreground has-[button:f
 const HEAD_LEAD = 'flex h-full max-w-full min-w-0 items-center gap-1.5';
 const ENDED_SHORT = new Set<Presence['kind']>(['failed', 'cancelled']);
 const ENDED = new Set<Presence['kind']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
-const ROW_ACTION =
-  'cursor-pointer rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground';
 type ToolBody = ComponentProps<typeof ExecutionToolGroup>['body'];
 export function useElapsed(from: string | null, to: string | null, active: boolean) {
   const [now, setNow] = useState(() => Date.now());
@@ -298,14 +297,14 @@ function RowAction({
 }) {
   const size = useSize();
   return (
-    <button
-      type="button"
+    <TextAction
+      size="inherit"
       aria-label={`${step} · ${children}`}
       onClick={onClick}
-      className={cn(size.type.body, ROW_ACTION, focusRingInset)}
+      className={cn(size.type.body, 'min-h-6 px-1.5')}
     >
       {children}
-    </button>
+    </TextAction>
   );
 }
 

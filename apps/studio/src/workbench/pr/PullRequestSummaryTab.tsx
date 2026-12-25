@@ -1,6 +1,6 @@
 import { type FileDocument, type PullRequestDetail, ResourcePath } from '@corral/contracts';
 import { locatePrBlock, type WorkSession } from '@corral/core';
-import { Badge, Button, fontWeights, SafeMarkdown } from '@corral/react/components';
+import { Badge, Button, fontWeights, SafeMarkdown, TextAction } from '@corral/react/components';
 import { type ReactNode, useCallback, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -67,13 +67,13 @@ export function PullRequestProse({
         setFailed(true);
       };
       return (
-        <button
-          type="button"
-          className="focus-ring rounded-lg text-emphasis underline"
+        <TextAction
+          size="inherit"
+          className="text-emphasis underline hover:text-emphasis"
           onClick={(event) => void open(event.currentTarget)}
         >
           {children}
-        </button>
+        </TextAction>
       );
     },
     [detail, session, context, onDocument, workspaces],

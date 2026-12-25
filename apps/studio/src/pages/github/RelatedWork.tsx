@@ -82,9 +82,9 @@ export function RelatedWork({
           <h3 className="text-caption text-muted-foreground">{t('related')}</h3>
           {[...sessions.values()].map((s) => (
             <Button
+              size="row"
               key={s.sessionId}
               variant="ghost"
-              className="h-auto min-w-0 justify-start py-2"
               disabled={disabled}
               render={
                 <Link
@@ -135,7 +135,7 @@ export function RelatedWork({
             const props = {
               disabled,
               variant: 'ghost' as const,
-              className: 'h-auto min-w-0 justify-start py-2',
+              size: 'row' as const,
             };
             return same ? (
               <Button key={addressOf(link)} {...props} onClick={() => inspect(link)}>
