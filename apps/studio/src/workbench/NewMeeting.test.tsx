@@ -724,3 +724,21 @@ it('gives the meeting the assistant’s name and model, and seats nobody under t
   await write('Moa');
   expect((await submit(f))?.secretary).toEqual({ modelProfile: 'two', name: '코리' });
 });
+
+it('a meeting the person named keeps that name', async () => {
+  const f = await mount([profile('connected')]);
+  const name = f.container.querySelector<HTMLInputElement>(
+    'input[type="text"], input:not([type])',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      name,
+      '가격 정책',
+    );
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await submit(f);
+  expect(f.createSession).toHaveBeenCalledWith(
+    expect.objectContaining({ title: '가격 정책', autoTitle: false }),
+  );
+});
