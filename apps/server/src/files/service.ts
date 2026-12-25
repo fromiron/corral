@@ -243,7 +243,12 @@ import {
 } from './run-end-evidence.ts';
 import { copySource, WorktreeSourceError } from './source-snapshot.ts';
 import { discardPreparingCopy } from './unpublished-draft.ts';
-import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
+import {
+  assertGitRevision,
+  readUserGitDiff,
+  readUserGitStatus,
+  readUserGitSummary,
+} from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
 import { stagedCommitPrompt } from './user-git-commit-message.ts';
 import { comparisonPatch, comparisonTrees, gitCommits } from './user-git-history.ts';
@@ -5724,6 +5729,22 @@ export class WorkspaceService implements FileTools {
   async gitRefs(scope: FileBrowseScope, input: GitRefPageQuery) {
     const root = await this.userGitRoot(scope);
     return readGitRefs(root, input);
+  }
+
+  async worktreeSummary(copy: WorktreeView, signal: AbortSignal) {
+    const { sessionId } = copy;
+    const { target } = this.documentTarget(sessionId);
+    if (target.copyGeneration !== copy.copyGeneration || target.bindingId !== copy.bindingId)
+      return null;
+    const root = await this.userGitRoot({ kind: 'session', id: sessionId });
+    return this.lease(root, async () => {
+      signal.throwIfAborted();
+      this.documentTarget(sessionId, target);
+      const summary = await readUserGitSummary(root, signal);
+      this.documentTarget(sessionId, target);
+      this.observeBranch(sessionId, target, summary.head.branch);
+      return summary;
+    });
   }
 
   async gitStatus(scope: FileBrowseScope): Promise<GitStatus> {

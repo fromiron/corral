@@ -219,7 +219,12 @@ import { killProcessGroup } from './files/process-group.ts';
 import { ReviewService } from './files/review.ts';
 import { type IntegrationIo, RunIntegrations } from './files/run-integrations.ts';
 import { ResultBundles, ResultRefusal } from './files/run-result-bundle.ts';
-import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
+import {
+  type ChangeScope,
+  WorkspaceError,
+  WorkspaceService,
+  type WorktreeView,
+} from './files/service.ts';
 import { WorktreeSourceError } from './files/source-snapshot.ts';
 import { COMMIT_MESSAGE_PROMPT, proposedCommitMessage } from './files/user-git-commit-message.ts';
 import { WholeCopyPlanner } from './files/whole-copy-plan.ts';
@@ -3477,6 +3482,17 @@ async function createCorralServer(
     }
     return view;
   };
+  const observeSessionHead = async (id: string, head: string | null, generation: number) => {
+    sessionTriage.observeHead(id, head, generation);
+    const relations = db
+      .prepare(`
+      SELECT id, parent_session_id FROM ${publishedWorkSessions}
+      WHERE parent_session_id=? OR (id=? AND parent_session_id IS NOT NULL)
+    `)
+      .all(id, id) as { id: string; parent_session_id: string }[];
+    for (const child of relations)
+      await observeParentMerge(child.id, child.parent_session_id).catch(() => {});
+  };
   const commitMessageProfile = (session: WorkSession | null) => {
     if (!registry || !session || session.archivedAt) return undefined;
     const saved = session.choice?.modelProfile ?? null;
@@ -3525,15 +3541,7 @@ async function createCorralServer(
           status.commitMessageModelReady = Boolean(
             commitMessageProfile(await corrals.getSession(id)),
           );
-          sessionTriage.observeHead(id, status.head.oid, status.target.copyGeneration);
-          const relations = db
-            .prepare(`
-            SELECT id, parent_session_id FROM ${publishedWorkSessions}
-            WHERE parent_session_id=? OR (id=? AND parent_session_id IS NOT NULL)
-          `)
-            .all(id, id) as { id: string; parent_session_id: string }[];
-          for (const child of relations)
-            await observeParentMerge(child.id, child.parent_session_id).catch(() => {});
+          await observeSessionHead(id, status.head.oid, status.target.copyGeneration);
         }
         return status;
       } catch (error) {
@@ -3685,6 +3693,48 @@ async function createCorralServer(
     const { projectId } = request.params;
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
     return inspectPrImages(projectId);
+  });
+  app.get<ProjectParams>('/api/v1/projects/:projectId/worktrees', async (request, reply) => {
+    const { projectId } = request.params;
+    if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+    const rows = db
+      .prepare<[string], { id: string }>(`
+      SELECT s.id FROM ${publishedWorkSessions} s JOIN session_worktrees w ON w.session_id=s.id
+      WHERE s.project_id=? AND s.archived_at IS NULL AND w.removed_at IS NULL
+    `)
+      .all(projectId);
+    const worktrees: {
+      worktree: WorktreeView;
+      git: { branch: string | null; changed: number } | null;
+    }[] = [];
+    const dropped = new AbortController();
+    const onClose = () => dropped.abort();
+    reply.raw.once('close', onClose);
+    if (reply.raw.destroyed || request.raw.aborted) dropped.abort();
+    let next = 0;
+    const read = async () => {
+      while (!dropped.signal.aborted) {
+        const row = rows[next++];
+        if (!row) return;
+        const worktree = files.worktreeView(row.id);
+        if (!worktree) continue;
+        const summary = worktree.missing
+          ? null
+          : await files.worktreeSummary(worktree, dropped.signal).catch(() => null);
+        if (dropped.signal.aborted) return;
+        if (summary) await observeSessionHead(row.id, summary.head.oid, worktree.copyGeneration);
+        worktrees.push({
+          worktree,
+          git: summary ? { branch: summary.head.branch, changed: summary.changed } : null,
+        });
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, rows.length) }, read));
+      return { worktrees };
+    } finally {
+      reply.raw.off('close', onClose);
+    }
   });
   app.get<ProjectParams>('/api/v1/projects/:projectId/workspace', async (request, reply) => {
     try {

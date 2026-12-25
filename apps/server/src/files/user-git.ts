@@ -224,6 +224,13 @@ async function readPushRemotes(root: string, env: Environment, remotes: string[]
   return result;
 }
 
+export async function readUserGitSummary(root: string, signal: AbortSignal) {
+  const env = await environment(root);
+  const { stdout } = await git(root, [...statusArgs, '--no-ahead-behind'], { env, signal });
+  const { head, entries } = parseStatus(stdout);
+  return { head, changed: entries.length };
+}
+
 export async function readUserGitStatus(
   root: string,
   options: { pushRemotes?: boolean } = {},
