@@ -2501,7 +2501,11 @@ export class Coordinator {
     }
     const original =
       recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
-    const authoredRequest = original ? portableRequest(original.snapshot) : request.input.brief;
+    const authoredRequest = original
+      ? portableRequest(original.snapshot)
+      : meeting
+        ? (request.meetingQuestion ?? '')
+        : request.input.brief;
 
     const seeded = request.startFrom
       ? this.startFromVersion(request.input, request.startFrom)
