@@ -79,6 +79,8 @@ async function setup(
   fake.setResponses(
     Array.from({ length: 24 }, () => async (context, _options, _state, model) => {
       const text = JSON.stringify(context.messages);
+      // Naming an untitled conversation is a request of its own, beside the work under test.
+      if (text.includes('currentTitle')) return fauxAssistantMessage('Named conversation');
       calls.push({
         text,
         model: model.id,
