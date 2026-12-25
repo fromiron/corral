@@ -148,18 +148,19 @@ export function ProjectsPage() {
   };
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col">
+    <main className="flex h-full min-h-0 flex-col">
       <Page
         title={shell('allProjects')}
         toolbar={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button ref={trigger} onClick={() => setCreating(true)}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button ref={trigger} size="compact" onClick={() => setCreating(true)}>
               {t('new')}
             </Button>
             {mode === 'browser' ? (
               <Tooltip content={t('examplesHint')} className="max-w-xs">
                 <Button
                   variant="tertiary"
+                  size="compact"
                   aria-description={t('examplesHint')}
                   onClick={() => void makeExamples()}
                 >
@@ -182,7 +183,7 @@ export function ProjectsPage() {
               <TableRow className={chosenIndex === 0 ? ABOVE_CHOSEN_TABLE_ROW : undefined}>
                 <TableHead>{t('column.name')}</TableHead>
                 <TableHead className="max-md:hidden">{t('column.contents')}</TableHead>
-                <TableHead>{t('column.saved')}</TableHead>
+                <TableHead>{t('column.active')}</TableHead>
                 <TableHead>
                   <span className="sr-only">{t('column.actions')}</span>
                 </TableHead>
@@ -191,7 +192,11 @@ export function ProjectsPage() {
             <TableBody>
               {shown.map((project, index) => {
                 const label = projectName(project, t('defaultName'));
-                const runCount = runs.filter((r) => projectOfRun(r) === project.projectId).length;
+                const own = runs.filter((r) => projectOfRun(r) === project.projectId);
+                const active = own.reduce(
+                  (latest, { startedAt }) => (startedAt > latest ? startedAt : latest),
+                  project.updatedAt,
+                );
                 const chosen = index === chosenIndex;
                 return (
                   <TableRow
@@ -228,9 +233,9 @@ export function ProjectsPage() {
                       ) : null}
                     </TableCell>
                     <TableCell className="max-md:hidden">
-                      {t('runCount', { count: runCount })}
+                      {t('runCount', { count: own.length })}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{ago(project.updatedAt)}</TableCell>
+                    <TableCell className="whitespace-nowrap">{ago(active)}</TableCell>
                     {/* Without the cell's own padding the archive button fits the height a text
                         row already has, so a row with it and the default project's row without
                         it are one height. */}

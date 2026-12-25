@@ -370,6 +370,37 @@ async function mount({
 const steerPayload = (sendCommand: ReturnType<typeof vi.fn>) =>
   (sendCommand.mock.calls.at(-1)?.[0] as { payload: Record<string, unknown> } | undefined)?.payload;
 
+const sendToTrigger = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+    button.getAttribute('aria-label')?.startsWith(messages.Composer.sendTo.label),
+  );
+async function chooseSendTo(container: HTMLElement, label: string) {
+  await act(async () => sendToTrigger(container)?.click());
+  const option = await pickerOption(label);
+  await act(async () => option.click());
+}
+const buttonSaying = (container: HTMLElement, label: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === label,
+  );
+async function openCompare() {
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        `button[aria-label="${messages.Composer.attachmentActions}"]`,
+      )
+      ?.click(),
+  );
+  const item = await vi.waitFor(() => {
+    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+      node.textContent?.includes(messages.Attempts.launch),
+    );
+    expect(found).toBeDefined();
+    return found;
+  });
+  await act(async () => item?.click());
+}
+
 async function pickerOption(label: string) {
   return vi.waitFor(
     () => {
@@ -546,19 +577,15 @@ describe('sending while a run goes', () => {
     expect(f.sendCommand).toHaveBeenCalledOnce();
     const input = f.box().closest('[data-slot="composer-host"]');
     expect(input?.querySelector('[data-testid="composer-stop"]')).not.toBeNull();
-    expect(input?.textContent).not.toContain(messages.Composer.nextBadge);
+    expect(sendToTrigger(f.container)).toBeUndefined();
     await f.type('Do this afterwards');
-    expect(input?.textContent).toContain(messages.Composer.nextBadge);
+    expect(sendToTrigger(f.container)?.textContent).toContain(messages.Composer.sendTo.next);
     await act(async () => changePreferences({ followUp: 'join' }));
     await f.press();
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Do this afterwards' });
     await act(async () => changePreferences({ followUp: 'queue' }));
     await f.type('Send this one immediately');
-    const join = f.container.querySelector<HTMLButtonElement>(
-      `button[aria-label="${messages.Composer.activeMessage}"]`,
-    );
-    expect(join).toBeTruthy();
-    await act(async () => join?.click());
+    await chooseSendTo(f.container, messages.Composer.sendTo.now);
     await f.press();
     expect(f.sendCommand).toHaveBeenCalledTimes(2);
     expect(steerPayload(f.sendCommand)).toMatchObject({ text: 'Send this one immediately' });
@@ -807,24 +834,26 @@ describe('queued requests', () => {
     start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
   };
 
-  it('shares one disclosure between activity and the queue, with Stop only in the input', async () => {
+  it('stand on their own line that opens above itself, with Stop only in the input', async () => {
     const f = await mount({
       queued: [queuedEntry, { ...queuedEntry, entryId: 'entry_2', text: 'Check documentation' }],
     });
-    const bar = f.container.querySelector('[data-activity-bar]');
-    expect(bar?.textContent).toContain('2 messages queued');
-    expect(bar?.textContent).toContain('Next: Run the tests too');
-    expect(bar?.textContent).not.toContain('Check documentation');
-    const toggle = bar?.querySelector<HTMLButtonElement>('[data-activity-toggle]');
+    const line = f.container.querySelector('[data-testid="composer-queue"]');
+    const toggle = line?.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]');
+    const list = () => document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
+    expect(line?.textContent).toContain('2 messages queued');
+    expect(line?.querySelector('[data-slot="queue-preview"]')?.textContent).toBe(
+      'Next: Run the tests too',
+    );
     expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-    expect(
-      f.container.querySelectorAll('[data-activity-toggle], [data-slot="queue-summary"]'),
-    ).toHaveLength(1);
+    expect(f.container.querySelector('[data-activity-bar]')?.textContent).not.toContain(
+      'Run the tests too',
+    );
     await act(async () => toggle?.click());
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(bar?.textContent).toContain('Check documentation');
-    expect(bar?.querySelector('[role="switch"]')).not.toBeNull();
-    expect(bar?.querySelector('[data-testid="composer-stop"]')).toBeNull();
+    expect(list()?.textContent).toContain('Check documentation');
+    expect(list()?.querySelector('[role="switch"]')).not.toBeNull();
+    expect(f.container.querySelectorAll('[data-testid="composer-stop"]')).toHaveLength(1);
     expect(
       f.container.querySelectorAll('[data-slot="composer-host"] [data-testid="composer-stop"]'),
     ).toHaveLength(1);
@@ -913,7 +942,7 @@ describe('a queued request taken back to edit', () => {
     await act(async () => edit?.click());
     expect(f.box().value).toBe(saved.text);
     // The selected destination and Send agree.
-    expect(f.container.textContent).toContain(messages.Composer.nextBadge);
+    expect(sendToTrigger(f.container)?.textContent).toContain(messages.Composer.sendTo.next);
     expect(
       f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
     ).toContain(messages.Composer.destination.queue);
@@ -1198,11 +1227,7 @@ describe('while the run’s record is read', () => {
     await f.type('Keep going');
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
     expect(settings()).toEqual([null]);
-    await act(async () =>
-      [...f.container.querySelectorAll('button')]
-        .find((b) => b.getAttribute('aria-label') === messages.Composer.actions.next)
-        ?.click(),
-    );
+    await chooseSendTo(f.container, messages.Composer.sendTo.next);
     expect(settings().every(Boolean)).toBe(true);
     await act(async () =>
       f.store.setState({ runId: 'run_live', projection: projection({ exec_writer: 'succeeded' }) }),
@@ -1359,14 +1384,9 @@ describe('one request at a time', () => {
     const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
     const box = f.box();
     await f.type('Test the mobile layout');
-    const queue = () =>
-      [...f.container.querySelectorAll('button')].find(
-        (button) => button.getAttribute('aria-label') === messages.Composer.actions.next,
-      );
-    expect(queue()).toBeDefined();
-    await act(async () => queue()?.click());
+    await chooseSendTo(f.container, messages.Composer.sendTo.next);
     expect(f.box()).toBe(box);
-    expect(document.activeElement).toBe(box);
+    await vi.waitFor(() => expect(document.activeElement).toBe(box));
     expect(readComposerDraft('session').queue).toBe(true);
     await f.press();
     expect(lastEntry(f.repository)).toMatchObject({
@@ -1556,10 +1576,7 @@ describe('the composer', () => {
 
   it('offers Start now for a queued item only after the previous send is resolved', async () => {
     const f = await mount({ active: null, queued: [saved] });
-    const start = () =>
-      [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-        (button) => button.getAttribute('aria-label') === messages.Sessions.startNow,
-      );
+    const start = () => buttonSaying(f.container, messages.Sessions.startNow);
     expect(start()).toBeDefined();
     f.startRun.mockRejectedValueOnce(new Error('offline'));
     await f.type('Check the release');
@@ -2310,11 +2327,7 @@ describe('what a next request carries', () => {
   it('records its images and references with the request and clears them from the box', async () => {
     withReferences();
     const f = await mount({ executions: { exec_writer: 'succeeded' } });
-    await act(async () =>
-      [...f.container.querySelectorAll('button')]
-        .find((b) => b.getAttribute('aria-label') === messages.Composer.actions.next)
-        ?.click(),
-    );
+    await chooseSendTo(f.container, messages.Composer.sendTo.next);
     expect(f.container.textContent).not.toContain(HELD);
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
@@ -2355,9 +2368,7 @@ describe('what a next request carries', () => {
       images: [IMAGE],
     };
     const f = await mount({ active: null, queued: [entry] });
-    const start = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.getAttribute('aria-label') === messages.Sessions.startNow,
-    );
+    const start = buttonSaying(f.container, messages.Sessions.startNow);
     await act(async () => start?.click());
     await act(async () => {});
     expect(f.startRun).toHaveBeenCalledTimes(1);
@@ -3213,9 +3224,7 @@ it('retains the comparison draft and exposes both Runs while an entry still need
     [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (item) => item.textContent === label || item.ariaLabel === label,
     );
-  const open = button('Compare models');
-  expect(open).toBeDefined();
-  await act(async () => open?.click());
+  await openCompare();
   await act(async () => button('Start 2 runs')?.click());
   expect(document.body.textContent).toContain('Model is offline');
   expect(
@@ -3266,7 +3275,7 @@ it('starts a comparison on three model rows, one model twice, and sends the draf
     [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (item) => item.textContent === label || item.ariaLabel === label,
     );
-  await act(async () => button('Compare models')?.click());
+  await openCompare();
   expect(document.querySelector('[role="dialog"] [data-slot="banner"]')).toBeNull();
   expect(document.querySelectorAll('[data-compare-model]')).toHaveLength(2);
   await act(async () => button('Add a model')?.click());
@@ -3341,7 +3350,7 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
       (item) => item.textContent === label || item.ariaLabel === label,
     );
   await type(prompt);
-  await act(async () => button('Compare models')?.click());
+  await openCompare();
   await act(async () => button('Add a model')?.click());
   const thirdModel = document.querySelector<HTMLButtonElement>('button[aria-label^="Model 3:"]');
   expect(thirdModel).toBeDefined();
@@ -3370,7 +3379,7 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
   await disposals.pop()?.();
   const reopened = await mount(layout);
   expect(reopened.box().value).toBe(prompt);
-  await act(async () => button('Compare models')?.click());
+  await openCompare();
   await act(async () => button('Start 3 runs')?.click());
   expect(compareLaunch.mock.calls[1]).toEqual(compareLaunch.mock.calls[0]);
   expect(
@@ -3730,7 +3739,7 @@ it('sends only an offered queued request to the displayed attempt, reads its los
     f.container.querySelector<HTMLButtonElement>('[data-slot="queue-summary"]')?.click(),
   );
   const send = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(
-    (el) => el.getAttribute('aria-label') === 'Send now',
+    (el) => el.textContent === messages.Sessions.queueSendNow,
   );
   expect(send).toHaveLength(1);
   expect(send[0]?.getAttribute('aria-description')).toBe(messages.Composer.activeMessage);
@@ -3770,10 +3779,7 @@ it('refreshes a stale offer without sending to a different attempt and leaves th
     queued: [saved],
     runState: { projection: currentQueueTarget() },
   });
-  const send = () =>
-    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.getAttribute('aria-label') === 'Send now',
-    );
+  const send = () => buttonSaying(f.container, messages.Sessions.queueSendNow);
   f.sendCommand.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'));
   await act(async () => send()?.click());
   expect(f.container.textContent).toContain('The queue or run changed. Try again.');
@@ -3799,10 +3805,7 @@ it('a lost response with no receipt only retries the identical command when the 
     runState: { projection: currentQueueTarget() },
   });
   f.sendCommand.mockRejectedValue(new TypeError('network detail'));
-  const send = () =>
-    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.getAttribute('aria-label') === 'Send now',
-    );
+  const send = () => buttonSaying(f.container, messages.Sessions.queueSendNow);
   await act(async () => send()?.click());
   expect(f.container.textContent).toContain('Couldn’t send this request now.');
   expect(f.getReceipt).toHaveBeenCalledOnce();
@@ -3839,7 +3842,7 @@ it('leaves images, references and run-only requests in the queue without a send-
   );
   expect(
     [...f.container.querySelectorAll('button')].some(
-      (b) => b.getAttribute('aria-label') === 'Send now',
+      (b) => b.textContent === messages.Sessions.queueSendNow,
     ),
   ).toBe(false);
   for (const entry of queued) {

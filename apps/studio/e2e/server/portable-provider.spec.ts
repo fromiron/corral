@@ -1,6 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { modelSettingsTab, openPanelTab, openSettings, requestBox } from '../workbench.ts';
+import {
+  modelSettingsGroup,
+  openPanelTab,
+  openSettings,
+  overviewTrigger,
+  requestBox,
+  settingsScreen,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 import { seedWorkspace } from './seed-workspace.ts';
 
@@ -88,7 +95,7 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   await requestBox(page).fill('Continue this work.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByTestId('chat-timeline')).toContainText('A fresh Corral reply.');
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   await page.getByTestId('session-summary-popup').getByTestId('context-usage-chip').click();
   const inspector = page.getByTestId('context-inspector');
   const handoff = inspector.getByRole('region', { name: 'Provider Handoff' });
@@ -117,7 +124,7 @@ test('reads quota on click and shows a meter only for the window with a denomina
 }, info) => {
   await corral.open('/projects/default');
   await openSettings(page, 'Models');
-  const connections = await modelSettingsTab(page, 'Connections');
+  const connections = await modelSettingsGroup(page, 'Connections');
   const openai = connections.getByRole('article', { name: 'OpenAI', exact: true });
   await openai.getByRole('button', { expanded: false }).click();
   await expect(openai.getByRole('progressbar')).toHaveCount(0);
@@ -149,26 +156,24 @@ test('the composer opens only the selected provider limits and restores the exac
     name: 'Check remaining limits for OpenAI',
     exact: true,
   });
-  const dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
+  const usage = settingsScreen(page);
   const inspect = async () => {
     await expect(limits).toBeVisible();
     const model = page.locator('[data-slot="model-picker-trigger"]').first();
     const name = await model.getAttribute('aria-label');
     await limits.press('Enter');
-    await expect(dialog.getByRole('tab', { name: 'Limits' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect(dialog.getByRole('combobox', { name: 'Provider', exact: true })).toContainText(
+    await expect(usage.getByRole('heading', { name: 'Usage', level: 1 })).toBeVisible();
+    await expect(usage.getByRole('combobox', { name: 'Provider', exact: true })).toContainText(
       'OpenAI',
     );
-    await expect(dialog.getByText('25% remaining', { exact: true })).toBeInViewport();
+    await expect(usage.getByText('25% remaining', { exact: true })).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(limits).toBeFocused();
     await expect(model).toHaveAttribute('aria-label', name!);
   };
   await expect(page.locator('[data-slot="model-picker-trigger"]').first()).toBeVisible();
   expect(quota).toEqual([]);
+  expect(history).toEqual([]);
   await inspect();
   expect(quota).toEqual(['/api/v1/models/providers/openai/quota']);
   await page
@@ -179,23 +184,16 @@ test('the composer opens only the selected provider limits and restores the exac
   await requestBox(page).fill('I am still writing this request.');
   await inspect();
   expect(quota).toHaveLength(2);
-  expect(history).toEqual([]);
   await expect(requestBox(page)).toHaveValue('I am still writing this request.');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page
-    .getByRole('navigation', { name: 'Workspace navigation' })
-    .getByRole('button', { name: 'Usage', exact: true })
-    .click();
-  await expect(dialog.getByRole('tab', { name: 'Cost', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect.poll(() => history.length).toBe(1);
-  expect(quota).toHaveLength(2);
+  // Opened from the sidebar, the same page is about every provider.
+  await page.getByTestId('app-sidebar').getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(usage.getByText('25% remaining', { exact: true })).toBeInViewport();
+  await expect(usage.getByRole('combobox', { name: 'Provider', exact: true })).toHaveCount(0);
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });
-test('workspace usage aggregates past 50, keeps the project draft, and reads limits only on demand', async ({
+test('workspace usage aggregates past 50, keeps the project draft, and reads limits only while open', async ({
   page,
   corral,
 }) => {
@@ -256,37 +254,39 @@ test('workspace usage aggregates past 50, keeps the project draft, and reads lim
     if (req.url().includes('/usage-summary?')) reads++;
   });
   const trigger = page
-    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByTestId('app-sidebar')
     .getByRole('button', { name: 'Usage', exact: true });
   await trigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
-  await expect(dialog.getByText('gpt-test-a', { exact: true }).first()).toBeVisible();
-  await expect(dialog.getByTestId('usage-total')).toHaveText('$1.10');
-  await dialog.getByRole('tab', { name: 'Tokens' }).click();
-  await expect(dialog.getByTestId('usage-total')).toHaveText('660');
+  const usage = settingsScreen(page);
+  await expect(usage.getByText('gpt-test-a', { exact: true }).first()).toBeVisible();
+  const cost = usage.getByRole('button', { name: /^\$1\.10/ });
+  await expect(cost).toHaveAttribute('aria-pressed', 'true');
+  const tokens = usage.getByRole('button', { name: /^660 Tokens/ });
+  await tokens.click();
+  await expect(tokens).toHaveAttribute('aria-pressed', 'true');
   expect(reads).toBe(1);
-  await dialog.getByRole('button', { name: 'Daily', exact: true }).click();
-  await expect(dialog.getByRole('row').filter({ hasText: '660' })).toHaveCount(1);
-  await dialog.getByRole('button', { name: 'Conversations', exact: true }).click();
-  await expect(dialog.locator(`a[href="/sessions/${sessionId}"]`)).toBeVisible();
+  await usage.getByRole('button', { name: 'Daily', exact: true }).click();
+  await expect(usage.getByRole('row').filter({ hasText: '660' })).toHaveCount(1);
+  await usage.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await expect(usage.locator(`a[href="/sessions/${sessionId}"]`)).toBeVisible();
   expect(reads).toBe(1);
-  await dialog.getByRole('button', { name: '30 days', exact: true }).click();
+  await usage.getByRole('button', { name: '30 days', exact: true }).click();
   await expect.poll(() => reads).toBe(2);
-  expect(limits).toBe(0);
-  await dialog.getByRole('tab', { name: 'Limits' }).click();
-  await expect(dialog.getByRole('progressbar', { name: 'Tokens', exact: true })).toHaveAttribute(
+  // The limits are read as the page opens, not again for another period; Refresh reads both.
+  expect(limits).toBe(1);
+  await expect(usage.getByRole('progressbar', { name: 'Tokens', exact: true })).toHaveAttribute(
     'aria-valuenow',
     '25',
   );
-  await expect(dialog.getByRole('progressbar', { name: 'Requests', exact: true })).toHaveCount(0);
-  expect(limits).toBe(1);
-  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(usage.getByRole('progressbar', { name: 'Requests', exact: true })).toHaveCount(0);
+  await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect.poll(() => limits).toBe(2);
-  expect(reads).toBe(2);
+  await expect.poll(() => reads).toBe(3);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.getByText('25% remaining', { exact: true })).toBeInViewport();
+  await expect(usage.getByText('25% remaining', { exact: true })).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(requestBox(page)).toHaveValue('Continue writing here');
-  await expect(page.getByRole('button', { name: 'Show the sidebar', exact: true })).toBeFocused();
+  // The button that opened it went away with the sidebar: the message box takes the focus.
+  await expect(requestBox(page)).toBeFocused();
   expect(corral.errors).toEqual([]);
 });

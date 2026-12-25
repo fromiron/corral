@@ -1217,11 +1217,9 @@ const CommandMenuItem = memo(
           {children ?? (
             // py-1/-my-1: truncate's overflow would clip the trimmed glyphs.
             <span className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">
-                {item.label}
-              </span>
+              <span className="trim-truncate">{item.label}</span>
               {item.description && (
-                <span className="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1 text-muted-foreground">
+                <span className="min-w-0 trim-truncate text-muted-foreground">
                   {item.description}
                 </span>
               )}

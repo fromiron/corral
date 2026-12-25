@@ -1,11 +1,13 @@
 export { useControllable } from '../hooks/use-controllable.ts';
+export { useFluidHover, useRegisterFluidHoverItem } from '../hooks/use-fluid-hover.ts';
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
 export { Elevated } from '../lib/elevated.tsx';
 export { focusRing, focusRingInset } from '../lib/focus.ts';
 export { fontWeights } from '../lib/font-weight.ts';
+export { useIcons } from '../lib/icon-context.tsx';
 export { useShape } from '../lib/shape-context.tsx';
-export { useSize } from '../lib/size-context.tsx';
+export { SizeProvider, useSize } from '../lib/size-context.tsx';
 export { resolvedThemeColors } from '../lib/theme-colors.ts';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';
@@ -96,7 +98,7 @@ export {
   type AgentTreeLabels,
   type AgentTreeNode,
 } from './agent/agent-tree.tsx';
-export { BotFace, isPetFace } from './agent/bot-face.tsx';
+export { BotFace, BotFigure, isPetFace } from './agent/bot-face.tsx';
 export { BotFaces, type BotFacesProps } from './agent/bot-faces.tsx';
 export {
   ConnectedMark,
@@ -149,6 +151,7 @@ export {
   type ModelPickerReasoning,
   type ModelPickerSearch,
 } from './agent/model-picker.tsx';
+export { type PeekingPet, PeekingPets, type PetActivity } from './agent/peeking-pets.tsx';
 export { type PetPose, PetSprite } from './agent/pet-sprite.tsx';
 export {
   type PlanStep,
@@ -167,6 +170,7 @@ export {
 } from './agent/tool-call-card.tsx';
 export { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
 export { type AnswerHost, AnswerHostContext } from './answerHost.ts';
+export { BusyStatus } from './BusyStatus.tsx';
 export {
   EmptyState,
   Page,
@@ -195,6 +199,7 @@ export {
 } from './ExecutionTranscript.tsx';
 export { FailureNotice } from './FailureNotice.tsx';
 export { type ChangedFile, ChangeOriginMark, FileChangeRow } from './FileChangeRow.tsx';
+export { FoldToggle } from './FoldToggle.tsx';
 export { HarnessDetails } from './HarnessDetails.tsx';
 export {
   type AnswerAsRequest,
@@ -234,6 +239,7 @@ export { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
 export {
   clipToCodePoints,
   RequestAreaContext,
+  RequestCardHead,
   RequestPageContext,
   type RequestRun,
   RequestRunContext,
@@ -266,6 +272,7 @@ export { nextResponseTarget } from './responseFocus.ts';
 export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
+export { SwapLabel } from './SwapLabel.tsx';
 export { SidebarSearchField } from './sidebar-app/search-field.tsx';
 export {
   SidebarWorkspaceHeader,
@@ -280,6 +287,7 @@ export {
   type TermId,
   TermTooltip,
 } from './TermHint.tsx';
+export { TextAction } from './TextAction.tsx';
 export { Timeline } from './Timeline.tsx';
 export { RunNumberContext, RunPermission, useToolBasis, useToolName } from './ToolBasis.tsx';
 export { TrustMark, type TrustState } from './TrustMark.tsx';
@@ -346,6 +354,7 @@ export {
 } from './ui/command-menu.tsx';
 export * from './ui/dialog.tsx';
 export { FileThumbnail } from './ui/file-thumbnail.tsx';
+export { FluidHoverHighlight } from './ui/fluid-hover-highlight.tsx';
 export * from './ui/input.tsx';
 export {
   InputCopy,

@@ -3,6 +3,10 @@
 
   Start from a usable static state. Add nonessential motion only when the user
   has not requested reduced motion.
+
+  Complete state and focus changes even when no transitionend event fires.
+  The resets below target specific effects. A brief opacity change can
+  preserve a useful cue where movement or zoom would be uncomfortable.
 */
 
 .motion-component {

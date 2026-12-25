@@ -5,7 +5,7 @@ import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { ModelCatalogService, parseCatalog } from '../src/models/catalog-service.ts';
-import { fakeOpenAI } from '../src/testing.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const servers: CorralServer[] = [];
 const dirs: string[] = [];
@@ -25,7 +25,7 @@ async function start() {
   const token = 'test-import-bootstrap-token-1234567890';
   const server = await startCorralServer({
     workspace,
-    live: fake.live,
+    live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES },
     port: 0,
     bootstrapToken: token,
     agents: new ScriptedAgentAdapter({ turns: 1 }),

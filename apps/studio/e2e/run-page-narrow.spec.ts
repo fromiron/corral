@@ -34,7 +34,7 @@ test('a narrow Run page shows one panel at a time and never scrolls sideways', a
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
   await expect(views).toBeVisible();
-  const activity = monitor.getByTestId('trace-ledger');
+  const activity = monitor.getByTestId('run-record');
   const flow = monitor.locator('[data-run-workspace-view="summary"]');
   // The run opens on its overview; the graph is drawn only once it is chosen.
   await expect(flow).toBeVisible();
@@ -52,7 +52,7 @@ test('a narrow Run page shows one panel at a time and never scrolls sideways', a
   await views.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(flow).toBeVisible();
 
-  const selected = activity.locator('button.trace-ledger-main').first();
+  const selected = activity.locator('[data-step-entry] button[aria-pressed]').first();
   await selected.click();
   await expect(side).toBeVisible();
   await expect(activity).toBeHidden();

@@ -9,7 +9,7 @@ import {
   syncSharedPreferences,
 } from './preferences.ts';
 
-describe('DW-02 workbench preferences', () => {
+describe('workbench preferences', () => {
   it('reads explicit themes and clamps an off-screen sidebar', () => {
     expect(
       parsePreferences('{"version":1,"theme":"dark","sidebarWidth":900,"sidebarOpen":false}'),
@@ -25,6 +25,7 @@ describe('DW-02 workbench preferences', () => {
       inAppNotifications: true,
       chatDensity: 'basic',
       density: 'default',
+      newAdvisor: null,
     });
   });
   it('honors an explicit sidebar width even when it matches the wide default', () => {
@@ -49,6 +50,7 @@ describe('DW-02 workbench preferences', () => {
         inAppNotifications: true,
         chatDensity: 'basic',
         density: 'default',
+        newAdvisor: null,
       });
     }
   });
@@ -63,6 +65,14 @@ describe('DW-02 workbench preferences', () => {
     expect(parsePreferences('{"version":1,"theme":"dark"}').palette).toBeNull();
     for (const palette of ['monokai', 'builtin:', 'custom:Bad Id', 'theme:x', 7, { id: 'x' }])
       expect(parsePreferences(JSON.stringify({ version: 1, palette })).palette).toBeNull();
+  });
+  it('keeps the advisor a new conversation starts with, and reads anything else as none', () => {
+    const read = (value: object) => parsePreferences(JSON.stringify({ version: 1, ...value }));
+    expect(read({ newAdvisor: 'terra' })).toMatchObject({
+      newAdvisor: 'terra',
+    });
+    for (const value of [3, '', { id: 'terra' }])
+      expect(read({ newAdvisor: value })).toMatchObject({ newAdvisor: null });
   });
   it('keeps the chosen send key and reads anything else as Enter', () => {
     expect(parsePreferences('{"version":1,"sendKey":"mod-enter"}').sendKey).toBe('mod-enter');

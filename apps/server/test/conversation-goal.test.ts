@@ -72,6 +72,7 @@ async function setup(
   const fake = fakeOpenAI({
     configDir: join(root, 'model'),
     codexLogin: {},
+    titleFromRequest: true,
     finishHostResponseAfterAbort: !!opts.lateResponse,
   });
   const calls: { text: string; tools: string[]; model: string }[] = [];

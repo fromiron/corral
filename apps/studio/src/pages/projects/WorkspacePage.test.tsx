@@ -457,7 +457,7 @@ it('keeps the connection and workspace settings when conversations exist', async
   expect(
     links.find((link) => link.textContent === messages.Sessions.connectModel)?.search,
   ).toContain('settings=models');
-  expect(links.some((link) => link.search.includes('settings=workspace'))).toBe(true);
+  expect(links.some((link) => link.search.includes('settings=project'))).toBe(true);
 });
 
 it('opens the newest empty conversation instead of making another', async () => {
@@ -544,17 +544,17 @@ it('shows the source folder and each working copy, saying where nothing is known
   expect(panel.textContent).toContain('Source folder');
   expect(panel.textContent).toContain('main');
   const settings = [...panel.querySelectorAll('a')].find(
-    (link) => link.textContent === 'Open Folders & tools',
+    (link) => link.textContent === 'Open project settings',
   );
   const href = new URL(settings?.getAttribute('href') ?? '', 'http://x');
-  expect(href.searchParams.get('settings')).toBe('workspace');
+  expect(href.searchParams.get('settings')).toBe('project');
   expect(href.searchParams.get('settingsProject')).toBe('alpha');
   const row = [...panel.querySelectorAll('tr')].find((tr) =>
     tr.textContent?.includes('Fix the build'),
   );
   expect(row).toBeTruthy();
-  // Path, branch and changes are not reported for this copy: none of them reads as "none".
-  expect(row?.textContent?.match(/No information/g)?.length).toBe(3);
+  // Branch and changes are not reported for this copy: neither reads as "none".
+  expect(row?.textContent?.match(/No information/g)?.length).toBe(2);
   expect(panel.textContent).not.toContain('Plan the release');
   // The folder's state is said once, in the header above the tabs.
   expect(
@@ -584,7 +584,7 @@ it.each([
     const row = [...container.querySelectorAll('[role="tabpanel"] tr')].find((tr) =>
       tr.textContent?.includes('Fix the build'),
     );
-    expect(row?.querySelectorAll('td')[2]?.textContent).toBe(branch);
+    expect(row?.querySelectorAll('td')[1]?.textContent).toBe(branch);
   },
 );
 
@@ -638,6 +638,37 @@ it('stops reading working copies once the Environment tab is left', async () => 
   await settle();
   expect(workspaces.worktree).toHaveBeenCalledTimes(4);
   expect(workspaces.gitStatus).not.toHaveBeenCalled();
+});
+
+it('reads every working copy of the project in one request', async () => {
+  const workspaces = fixture.services.workspaces as Record<string, ReturnType<typeof vi.fn>>;
+  let signal: AbortSignal | undefined;
+  workspaces.projectWorktrees = vi.fn(async (_projectId: string, given: AbortSignal) => {
+    signal = given;
+    return [{ worktree: copy, git: { branch: 'fix/build', changed: 3 } }];
+  });
+  const { container } = await render();
+  const open = (name: string) =>
+    act(async () =>
+      tabs(container)
+        .find((tab) => tabName(tab).startsWith(name))
+        ?.click(),
+    );
+  await open('Environment');
+  await settle();
+  const table = container.querySelector('table');
+  expect(table?.textContent).toContain('Fix the build');
+  expect(table?.textContent).toContain('fix/build');
+  expect(table?.textContent).not.toContain('Plan the release');
+  expect(workspaces.projectWorktrees).toHaveBeenCalledTimes(1);
+  expect(workspaces.worktree).not.toHaveBeenCalled();
+  await open('Conversations');
+  expect(signal?.aborted).toBe(true);
+
+  workspaces.projectWorktrees.mockRejectedValue(new Error('offline'));
+  await open('Environment');
+  await settle();
+  expect(container.querySelector('table')?.textContent).toContain('Plan the release');
 });
 
 // The Sessions tab groups sessions by state (docs/specs/workbench.md#세션-목록의-상태와-처리할-항목).

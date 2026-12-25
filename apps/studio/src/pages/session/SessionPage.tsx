@@ -1,5 +1,6 @@
 import type { TextAttachment, TextRange } from '@corral/contracts';
 import {
+  ASSISTANT_PROJECT_ID,
   latestCompletion,
   TERMINAL_RUN_STATUSES,
   type TextAttachmentProvenance,
@@ -121,7 +122,6 @@ import { pullRepository } from '../../workbench/pullRequestSettlementData.ts';
 import { QuickOpen, requestFileReveal } from '../../workbench/QuickOpen.tsx';
 import { SessionChangesPanel } from '../../workbench/SessionChangesPanel.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
-import { ChangesTabShownContext } from '../../workbench/session/ComposerActivity.tsx';
 import { DocumentTab, documentViewId } from '../../workbench/session/DocumentTab.tsx';
 import { documentTabFor } from '../../workbench/session/documentTarget.ts';
 import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
@@ -149,6 +149,7 @@ import { TerminalScreen } from '../../workbench/terminals/TerminalScreen.tsx';
 import { useTerminalList } from '../../workbench/terminals/useTerminalList.ts';
 import { useSessionRuns } from '../../workbench/useSessionRuns.ts';
 import { WorkbenchToolsPanel } from '../../workbench/WorkbenchToolsPanel.tsx';
+import { ChangesTabShownContext } from '../../workbench/widgets/ChatWidgets.tsx';
 import { ChatWidgetProvider } from '../../workbench/widgets/useChatWidgets.tsx';
 import { useWorkspaceVersion, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
@@ -316,7 +317,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     session.entries,
     session.goalRevision,
   );
-  useEffect(() => setCurrentProject(session.projectId), [session.projectId]);
+  const withAssistant = session.projectId === ASSISTANT_PROJECT_ID;
+  useEffect(() => {
+    if (!withAssistant) setCurrentProject(session.projectId);
+  }, [session.projectId, withAssistant]);
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const [pendingReference, setReference] = useState<{
     sessionId: string;
@@ -947,9 +951,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       const source =
         opener.current?.sessionId === session.sessionId ? opener.current.element : null;
       const own =
-        source === 'details'
-          ? document.querySelector<HTMLElement>('[data-session-details-trigger]')
-          : source;
+        source === 'details' ? document.querySelector<HTMLElement>('[data-title-menu]') : source;
       const back =
         own?.isConnected && !own.closest('[role="dialog"]') && !side.current?.contains(own)
           ? own
@@ -1184,7 +1186,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
               frame.writeTab({
                 panel: view,
                 review: undefined,
-                brief: next === 'brief' ? true : undefined,
+                brief: undefined,
                 scope: undefined,
                 runId: undefined,
                 toolCallId: undefined,
@@ -1504,7 +1506,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 }
               : null
           }
-          dockToggle={dockArea.toggle}
+          dockToggle={withAssistant ? undefined : dockArea.toggle}
           canOpenSubSession={Boolean(copyNow.copy)}
           activeCopy={copyNow.copy}
           previews={livePreviews}
@@ -1661,18 +1663,20 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                   sessionId: session.sessionId,
                                 })}
                                 aside={
-                                  <SessionDetailsCard
-                                    sessionId={session.sessionId}
-                                    projectId={session.projectId}
-                                    folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
-                                    mode={workspaceMode()}
-                                    waiting={active?.status === 'awaiting_user'}
-                                    origin={session.reviewPrOrigin}
-                                    workArea={workArea}
-                                    panelOpen={onScreen}
-                                    version={runStates(runs)}
-                                    onOpen={open}
-                                  />
+                                  withAssistant ? undefined : (
+                                    <SessionDetailsCard
+                                      sessionId={session.sessionId}
+                                      projectId={session.projectId}
+                                      folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
+                                      mode={workspaceMode()}
+                                      waiting={active?.status === 'awaiting_user'}
+                                      origin={session.reviewPrOrigin}
+                                      workArea={workArea}
+                                      panelOpen={onScreen}
+                                      version={runStates(runs)}
+                                      onOpen={open}
+                                    />
+                                  )
                                 }
                                 openBrowserLink={browserTabs?.openMessageLink}
                                 connection={connection}
@@ -1681,7 +1685,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 active={active}
                                 liveRunId={liveRunId}
                                 canOpenDelegation={Boolean(copyNow.copy)}
-                                canOfferBranches={binding === null || binding?.isGit === true}
+                                canOfferBranches={
+                                  !withAssistant && (binding === null || binding?.isGit === true)
+                                }
                                 conversationInoperable={!operable}
                                 onChange={refresh}
                                 sessionReads={sessionReads}

@@ -38,6 +38,7 @@ TESTS = {
     "grouping-cues",
     "system-lifecycle",
     "journey-paths",
+    "motion-playback",
     "control-anchor-stability",
     "custom",
 }
@@ -53,6 +54,7 @@ RUNTIME_PASS_TESTS = {
     "reduced-motion",
     "assistive-technology",
     "journey-paths",
+    "motion-playback",
 }
 BASELINE_TESTS = {
     "deletion",
@@ -75,8 +77,8 @@ CORE_TESTS = {
     "reflow": "layout to reflow",
 }
 EXECUTED_STATUSES = {"pass", "fail"}
-# A baseline check counts as executed for the release gate only when it reached
-# a pass or a fail on evidence from running or seeing the behavior.
+# A check counts as executed for either gate only when it reached a pass or a
+# fail on evidence from running or seeing the behavior.
 EXECUTED_EVIDENCE_STATES = {"observed", "measured"}
 
 
@@ -206,6 +208,9 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
     check_ids: set[str] = set()
     present_tests: set[str] = set()
     executed_baseline: set[str] = set()
+    executed_checks = 0
+    playback_in_scope = False
+    reduced_motion_required = False
     status_counts = {status: 0 for status in sorted(STATUSES)}
 
     for index, item in enumerate(checks):
@@ -262,6 +267,16 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             if required is True:
                 errors.append(f"{prefix}: a required check cannot be out of scope")
 
+        # A changed interaction needs a real check in both preference modes.
+        # A required unknown is a valid report but still blocks readiness.
+        if status in {"pass", "fail", "unknown"}:
+            if test == "motion-playback":
+                playback_in_scope = True
+                if not required:
+                    blockers.append(f"{prefix}: in-scope motion-playback must be required")
+            elif test == "reduced-motion" and required:
+                reduced_motion_required = True
+
         if status == "pass" and evidence_state == "unknown":
             errors.append(f"{prefix}: a passing check cannot have unknown evidence")
 
@@ -276,12 +291,10 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 "run the behavior or record the check as unknown"
             )
 
-        if (
-            test in BASELINE_TESTS
-            and status in EXECUTED_STATUSES
-            and evidence_state in EXECUTED_EVIDENCE_STATES
-        ):
-            executed_baseline.add(test)
+        if status in EXECUTED_STATUSES and evidence_state in EXECUTED_EVIDENCE_STATES:
+            executed_checks += 1
+            if test in BASELINE_TESTS:
+                executed_baseline.add(test)
 
         if not targeted and test in CORE_TESTS and status == "not-applicable":
             warnings.append(
@@ -324,6 +337,9 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 f"{prefix}: baseline test must be required or explicitly not-applicable"
             )
 
+    if playback_in_scope and not reduced_motion_required:
+        blockers.append("motion-playback needs an in-scope, required reduced-motion check")
+
     # A list or object test is already an error; count it as None so the set
     # can hold it.
     in_scope_tests = {
@@ -336,6 +352,12 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
     if targeted:
         if not in_scope_tests:
             errors.append("targeted verification must include at least one in-scope check")
+        elif not executed_checks:
+            blockers.append(
+                "targeted verification needs at least one check executed to a pass or a "
+                "fail on observed or measured evidence; every in-scope check is "
+                "not-applicable, unknown, or rests on inferred evidence"
+            )
     else:
         if missing_baseline:
             blockers.append(

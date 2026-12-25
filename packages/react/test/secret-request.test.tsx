@@ -28,6 +28,7 @@ const request = (envSlots: string[], extra: Record<string, unknown> = {}) => ({
   commandPreview: 'npm publish --access public',
   shell: 'bash',
   cwd: '.',
+  workspaceKind: 'worktree',
   envSlots,
   reason: 'Publishing needs your npm token. Run `npm whoami` first to check it.',
   revision: 3,
@@ -118,6 +119,15 @@ it('shows the command the value goes to, even when the reason names another comm
   const card = screen.getByRole('article');
   expect(card.textContent).toContain('NPM_TOKEN → npm publish --access public');
   expect(card.textContent).toContain('Run `npm whoami` first');
+});
+
+it.each([
+  ['worktree', '.', 'Worktree root'],
+  ['project_folder', '.', 'Source folder'],
+  ['project_folder', 'scripts', 'Source folder › scripts'],
+])('names where the command runs: %s %s', (workspaceKind, cwd, place) => {
+  setup(approval(['NPM_TOKEN'], {}, { workspaceKind, cwd }));
+  expect(screen.getByRole('article').textContent).toContain(`Bash · ${place}`);
 });
 
 it('sends nothing on Enter or Escape', () => {

@@ -1,16 +1,19 @@
 import { type QueuedMeetingMessage, textAttachmentKey } from '@corral/contracts';
 import type { SessionEntry } from '@corral/core';
 import {
-  ActivityBar,
-  type ActivityBarProps,
   Button,
+  Collapse,
+  cn,
+  DisclosureChevron,
   FileThumbnail,
+  FoldToggle,
+  focusRing,
   SizeScope,
   Switch,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowDown, ArrowUp, ListEnd, Pencil, X } from '@corral/react/icons';
-import { type ReactNode, useMemo } from 'react';
+import { ArrowDown, CornerDownRight, Pencil, X } from '@corral/react/icons';
+import { type ReactNode, useId, useMemo, useRef, useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 
 export interface SessionQueue {
@@ -56,8 +59,17 @@ interface Row {
 
 export function ComposerQueue({
   queue,
-  ...activity
-}: Omit<ActivityBarProps, 'queue'> & { queue?: SessionQueue | MeetingQueue | undefined }) {
+  open: openProp,
+  onOpenChange,
+}: {
+  queue: SessionQueue | MeetingQueue | undefined;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [own, setOwn] = useState(false);
+  const setOpen = onOpenChange ?? setOwn;
+  const panelId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const t = useTranslations('Sessions');
   const status = useTranslations('Status');
   const meeting = useTranslations('Meetings');
@@ -66,9 +78,9 @@ export function ComposerQueue({
     if (entry.steering?.status === 'delivery_unknown') return t('queueDeliveryUnknown');
     return entry.resend ? <ResendTime at={entry.resend.notBefore} /> : null;
   };
-  const rows: Row[] = !queue
-    ? []
-    : 'message' in queue
+  if (!queue) return null;
+  const rows: Row[] =
+    'message' in queue
       ? [
           {
             id: queue.message.commandId,
@@ -103,119 +115,99 @@ export function ComposerQueue({
           };
         });
   const first = rows[0];
-  if (
-    !first &&
-    !activity.line &&
-    !activity.keepLine &&
-    !activity.announcements &&
-    !activity.leading &&
-    !activity.end
-  )
-    return null;
-  const regular = queue && 'queued' in queue ? queue : null;
+  if (!first) return null;
+  const regular = 'queued' in queue ? queue : null;
   const auto = regular && regular.autoStartShown !== false ? regular : null;
   const manual = regular?.running && !auto?.autoStart;
-  const needsResponse = Boolean(
-    activity.response ||
-      activity.line?.approval ||
-      activity.line?.shimmer ||
-      activity.line?.glyph === 'waiting',
-  );
-  const urgent = needsResponse || activity.line?.warning;
-  const inline = !!first && rows.length === 1 && !needsResponse;
+  const single = rows.length === 1;
+  const open = openProp ?? own;
   const count = t('pendingMessages', { count: rows.length });
-  const preview = first?.message.text.replace(/\s+/g, ' ').trim() ?? '';
-  const summary = first ? (
-    <>
-      <span
-        className={
-          urgent
-            ? 'sr-only'
-            : 'shrink-0 whitespace-nowrap text-foreground @max-sm/composer-surface:sr-only'
-        }
-      >
-        {count}
-      </span>
-      <span
-        aria-hidden
-        className={`inline-flex shrink-0 items-center gap-1 tabular-nums text-muted-foreground ${urgent ? '' : '@sm/composer-surface:hidden'}`}
-      >
-        <ListEnd className="size-3.5" />
-        {rows.length}
-      </span>
-      {!urgent ? (
-        <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
-          {first.detail ? (
-            <span className="truncate text-caption text-muted-foreground">{first.detail}</span>
-          ) : null}
-          {manual ? (
-            <span className="truncate text-caption text-muted-foreground">
-              {t('startAfterRun')}
-            </span>
-          ) : null}
-          {inline ? <QueueFiles entry={first.message} /> : null}
-          <span className="min-w-0 truncate">
-            {rows.length > 1 ? t('nextMessage', { text: preview }) : preview}
-          </span>
-        </span>
-      ) : null}
-    </>
-  ) : null;
-  const details = (
-    <div className="min-w-0 text-body">
-      {activity.line?.warning && activity.line.text ? (
-        <p className="wrap-anywhere py-1 text-warning">{activity.line.text}</p>
-      ) : null}
-      {auto ? (
-        <div className="py-1">
-          <Switch
-            label={t('autoStart')}
-            title={t('autoStartHint')}
-            checked={auto.autoStart}
-            onToggle={() => auto.onAutoStartChange(!auto.autoStart)}
-          />
-        </div>
-      ) : null}
-      {manual ? (
-        <div className="py-1 text-caption text-muted-foreground">{t('startAfterRun')}</div>
-      ) : null}
-      {rows.map((row) => (
-        <div
-          key={row.id}
-          data-queue-id={rows.length > 1 ? row.id : undefined}
-          className="flex min-w-0 items-start gap-2 border-t border-border py-1"
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-1 py-1">
-            <span className="whitespace-pre-wrap wrap-anywhere">{row.message.text}</span>
-            <QueueFiles entry={row.message} />
-            {row.detail ? (
-              <span className="text-caption text-muted-foreground">{row.detail}</span>
-            ) : null}
-          </div>
-          {!inline ? <QueueActions row={row} /> : null}
-        </div>
-      ))}
-    </div>
-  );
+  const preview = first.message.text.replace(/\s+/g, ' ').trim();
   return (
     <section
-      aria-label={first ? t('queueHeading') : undefined}
-      data-queue-id={rows.length === 1 ? first?.id : undefined}
-      className="min-w-0"
+      aria-label={t('queueHeading')}
+      data-testid="composer-queue"
+      data-queue-id={single ? first.id : undefined}
+      className="flex min-w-0 flex-col-reverse"
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.key !== 'Escape' || !open) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        setOpen(false);
+        toggle.current?.focus();
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof HTMLTextAreaElement) setOpen(false);
+      }}
     >
-      <ActivityBar
-        {...activity}
-        queue={
-          first
-            ? {
-                label: count,
-                summary,
-                actions: inline ? <QueueActions row={first} /> : null,
-                details,
-              }
-            : undefined
-        }
-      />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the toggle is the keyboard's way; a press on what lies above it opens the list too. */}
+      <div
+        className="relative flex h-9 min-w-0 cursor-pointer items-center gap-2 px-3 text-ui"
+        onClick={(event) => {
+          if (event.target instanceof Element && !event.target.closest('button')) setOpen(!open);
+        }}
+      >
+        <CornerDownRight aria-hidden size={14} className="shrink-0 text-muted-foreground" />
+        <span className={single ? 'sr-only' : 'shrink-0 whitespace-nowrap'}>{count}</span>
+        {first.detail ? (
+          <span className="shrink-0 text-caption text-muted-foreground">{first.detail}</span>
+        ) : null}
+        {manual ? (
+          <span className="min-w-0 truncate text-caption text-muted-foreground @max-sm/composer-surface:sr-only">
+            {t('startAfterRun')}
+          </span>
+        ) : null}
+        {single ? <QueueFiles entry={first.message} /> : null}
+        <span
+          data-slot="queue-preview"
+          className={`min-w-0 flex-1 truncate ${single ? '' : 'text-muted-foreground'}`}
+        >
+          {single ? preview : t('nextMessage', { text: preview })}
+        </span>
+        {single ? <QueueActions row={first} /> : null}
+        <FoldToggle
+          ref={toggle}
+          open={open}
+          data-slot="queue-summary"
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-label={count}
+          onClick={() => setOpen(!open)}
+        />
+      </div>
+      <Collapse id={panelId} open={open} hideWhenClosed>
+        <div className="max-h-[min(24rem,45dvh)] min-w-0 overflow-y-auto overscroll-contain px-3 pt-2 text-body">
+          {auto ? (
+            <div className="py-1">
+              <Switch
+                label={t('autoStart')}
+                title={t('autoStartHint')}
+                checked={auto.autoStart}
+                onToggle={() => auto.onAutoStartChange(!auto.autoStart)}
+              />
+            </div>
+          ) : null}
+          {manual ? (
+            <div className="py-1 text-caption text-muted-foreground">{t('startAfterRun')}</div>
+          ) : null}
+          {rows.map((row) => (
+            <div
+              key={row.id}
+              data-queue-id={single ? undefined : row.id}
+              className="flex min-w-0 items-start gap-2 border-t border-border py-1"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-1 py-1">
+                <span className="whitespace-pre-wrap wrap-anywhere">{row.message.text}</span>
+                <QueueFiles entry={row.message} />
+                {row.detail ? (
+                  <span className="text-caption text-muted-foreground">{row.detail}</span>
+                ) : null}
+              </div>
+              {single ? null : <QueueActions row={row} />}
+            </div>
+          ))}
+        </div>
+      </Collapse>
     </section>
   );
 }
@@ -245,19 +237,18 @@ function QueueActions({ row }: { row: Row }) {
   const move = edit.kind === 'moveToDraft';
   return (
     <SizeScope size="compact">
-      <div className="flex shrink-0 items-center text-muted-foreground">
+      <div className="relative z-10 flex shrink-0 items-center text-muted-foreground">
         {send ? (
           <Tooltip escapeThrough content={send.description ?? send.label}>
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              aria-label={send.label}
+              className="text-foreground"
               aria-description={send.description}
               disabled={busy}
               onClick={send.run}
             >
-              <ArrowUp />
+              {send.label}
             </Button>
           </Tooltip>
         ) : null}
@@ -308,7 +299,7 @@ function QueueFiles({ entry }: { entry: Message }) {
   const t = useTranslations('Sessions');
   if (!files.length) return null;
   return (
-    <div className="flex items-center gap-1">
+    <div className="relative z-10 flex items-center gap-1">
       {files.map(({ id, file }) => (
         <Tooltip key={id} content={file.name} escapeThrough>
           <span>

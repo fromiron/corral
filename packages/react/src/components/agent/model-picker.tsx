@@ -657,6 +657,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const triggerRef = useRef<HTMLButtonElement>(null);
     const popupRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const [, renderWithList] = useState(false);
+    const attachList = useCallback((node: HTMLDivElement | null) => {
+      listRef.current = node;
+      renderWithList(node !== null);
+    }, []);
     const searchRef = useRef<HTMLInputElement>(null);
 
     const current = models[selectedIndex];
@@ -1014,7 +1019,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           variant="ghost"
           aria-label={name}
           aria-pressed={key === scope}
-          className={cn('shrink-0', key === scope && 'bg-active text-foreground')}
+          className="shrink-0"
           disabled={disabled}
           onClick={() => {
             setFilter(key);
@@ -1088,7 +1093,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                   // A host that holds the chip to one line cuts the name; the whole name stays
                   // readable here, and the trigger's accessible name keeps it in full.
                   title={triggerName}
-                  className={field ? 'truncate' : '[overflow-wrap:anywhere]'}
+                  className={field ? 'trim-truncate' : '[overflow-wrap:anywhere]'}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0, transition: spring.fast.exit }}
@@ -1306,7 +1311,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                         )}
 
                         <div
-                          ref={listRef}
+                          ref={attachList}
                           id={`${id}-list`}
                           role="listbox"
                           tabIndex={searching ? -1 : 0}

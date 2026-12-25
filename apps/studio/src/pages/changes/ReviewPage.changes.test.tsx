@@ -443,12 +443,42 @@ it('never compares the previous file under the newly selected path', async () =>
   }
 });
 
+const openMore = async (view: { container: HTMLElement }) => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const more = view.container.querySelector<HTMLButtonElement>(
+    'button[aria-label="ReviewBar.more"]',
+  );
+  if (!more) throw new Error('Missing the other ways to apply');
+  await act(async () => more.click());
+  return (name: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      item.textContent?.includes(name),
+    );
+};
+const openPart = async (view: { container: HTMLElement }) => {
+  const item = await openMore(view);
+  await act(async () => item('Hunks.heading')?.click());
+  await act(async () => {});
+};
+
+const openFind = async (view: { container: HTMLElement }) => {
+  const find = view.container.querySelector<HTMLButtonElement>(
+    'button[aria-label="ReviewFiles.find"]',
+  );
+  if (!find) throw new Error('Missing the way to find a file');
+  await act(async () => find.click());
+};
+
 it('attaching parts of the change from the embedded review hands them to the host and goes nowhere (features/session-panel.md)', async () => {
   // Selection attach ends in the conversation, and a panel beside it stays as it is: the
   // session screen that hosts the review brings the conversation forward, not the review.
   const attach = vi.fn();
   const view = await mount({ search: { scope: 'session', file: 'README.md' }, attach });
-  await view.click('Hunks.heading');
+  await openPart(view);
   const part = view.container.querySelector<HTMLElement>('[role=checkbox]');
   if (!part) throw new Error('Missing the part to pick');
   await act(async () => part.click());
@@ -462,7 +492,7 @@ it('attaching parts of the change from the embedded review hands them to the hos
 
 it('picking lines in the changes opens the comment form on that range and saves a draft for it', async () => {
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
   if (!area) throw new Error('Missing the decision area');
   const field = (label: string) =>
     area.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
@@ -485,7 +515,7 @@ it('picking lines in the changes opens the comment form on that range and saves 
   const note = area.querySelector<HTMLTextAreaElement>('form textarea');
   if (!note) throw new Error('Missing the comment field');
   await act(async () => setValue(note, 'Join these two lines.'));
-  await view.click('Review.addComment', area);
+  await view.click('Review.addComment');
   expect(view.addComment).toHaveBeenCalledTimes(1);
   expect(view.addComment.mock.calls[0]?.[1]).toMatchObject({
     path: 'README.md',
@@ -497,15 +527,17 @@ it('picking lines in the changes opens the comment form on that range and saves 
     quote: 'second line\nthird line',
     body: 'Join these two lines.',
   });
-  // Saved as a draft in the same area; the form closes and the highlight goes with it.
+  // Saved as a draft the request will carry; the form closes and the highlight goes with it.
   expect(area.querySelector('form')).toBeNull();
+  await view.click('ReviewBar.requestCount:{"count":1}', area);
   expect(area.textContent).toContain('README.md:2–3');
+  await view.click('ReviewBar.cancel', area);
   expect(view.container.querySelector('[data-testid="diff"]')?.getAttribute('data-selection')).toBe(
     '',
   );
 
   // Typing the lines is the other way in: the same form, opened without a pick.
-  await view.click('Review.addComment', area);
+  await view.click('Review.addComment');
   const first = field('Desktop.fromLine');
   const last = field('Desktop.toLine');
   if (!first || !last) throw new Error('Missing the line fields');
@@ -514,7 +546,7 @@ it('picking lines in the changes opens the comment form on that range and saves 
   const again = area.querySelector<HTMLTextAreaElement>('form textarea');
   if (!again) throw new Error('Missing the comment field');
   await act(async () => setValue(again, 'Start with a title.'));
-  await view.click('Review.addComment', area);
+  await view.click('Review.addComment');
   expect(view.addComment.mock.calls[1]?.[1]).toMatchObject({
     startLine: 1,
     endLine: 1,
@@ -527,7 +559,7 @@ it('picking lines in the changes opens the comment form on that range and saves 
 it('a form opened at another range and moved onto lines with a kept comment shows that comment, and it stays kept (features/session-panel.md)', async () => {
   const first = await mount({ search: { scope: 'session', file: 'README.md' } });
   const areaOf = (view: typeof first) => {
-    const area = view.container.querySelector('aside');
+    const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
     if (!area) throw new Error('Missing the decision area');
     return area;
   };
@@ -541,7 +573,7 @@ it('a form opened at another range and moved onto lines with a kept comment show
 
   // The form opens at its own range (line 1), then the person selects lines 2-3.
   const again = await mount({ search: { scope: 'session', file: 'README.md' } });
-  await again.click('Review.addComment', areaOf(again));
+  await again.click('Review.addComment');
   expect(noteOf(again)?.value).toBe('');
   await again.click('pick lines 2-3');
   expect(noteOf(again)?.value).toBe('Join these two lines.');
@@ -555,7 +587,9 @@ it('a form opened at another range and moved onto lines with a kept comment show
 it('a form holding text moved onto lines with a kept comment keeps its own text, and that is what is kept there (features/session-panel.md)', async () => {
   const first = await mount({ search: { scope: 'session', file: 'README.md' } });
   const noteOf = (view: typeof first) =>
-    view.container.querySelector<HTMLTextAreaElement>('aside form textarea');
+    view.container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="review-actions"] form textarea',
+    );
   await first.click('pick lines 2-3');
   const kept = noteOf(first);
   if (!kept) throw new Error('Missing the comment field');
@@ -579,7 +613,7 @@ it('a form holding text moved onto lines with a kept comment keeps its own text,
 it('keeps a comment not added yet after the review goes, for the same file and lines, until it is added (features/session-panel.md)', async () => {
   const first = await mount({ search: { scope: 'session', file: 'README.md' } });
   const areaOf = (view: typeof first) => {
-    const area = view.container.querySelector('aside');
+    const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
     if (!area) throw new Error('Missing the decision area');
     return area;
   };
@@ -595,7 +629,7 @@ it('keeps a comment not added yet after the review goes, for the same file and l
   const again = await mount({ search: { scope: 'session', file: 'README.md' } });
   await again.click('pick lines 2-3');
   expect(noteOf(again)?.value).toBe('Join these two lines.');
-  await again.click('Review.addComment', areaOf(again));
+  await again.click('Review.addComment');
   expect(again.addComment).toHaveBeenCalledTimes(1);
   for (const cleanup of cleanups.splice(0)) await cleanup();
 
@@ -608,8 +642,10 @@ it('keeps a comment not added yet after the review goes, for the same file and l
 it('a comment added while its lines are changed is kept neither for the lines it was added on nor for the new ones (features/session-panel.md)', async () => {
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
   const noteOf = (shown: typeof view) =>
-    shown.container.querySelector<HTMLTextAreaElement>('aside form textarea');
-  const area = view.container.querySelector('aside');
+    shown.container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="review-actions"] form textarea',
+    );
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
   if (!area) throw new Error('Missing the decision area');
   await view.click('pick lines 2-3');
   const note = noteOf(view);
@@ -625,7 +661,7 @@ it('a comment added while its lines are changed is kept neither for the lines it
     await answered;
     return (real as NonNullable<typeof real>)(...args);
   });
-  await view.click('Review.addComment', area);
+  await view.click('Review.addComment');
   await view.click('pick line 1');
   await act(async () => answer());
   expect(view.addComment).toHaveBeenCalledTimes(1);
@@ -641,7 +677,9 @@ it('a comment added while its lines are changed is kept neither for the lines it
 it('a comment not added yet is kept for the comparison it was written against, not for the same lines of another (features/session-panel.md)', async () => {
   const first = await mount({ search: { scope: 'session', file: 'README.md' } });
   const noteOf = (view: typeof first) =>
-    view.container.querySelector<HTMLTextAreaElement>('aside form textarea');
+    view.container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="review-actions"] form textarea',
+    );
   await first.click('pick lines 2-3');
   const note = noteOf(first);
   if (!note) throw new Error('Missing the comment field');
@@ -663,29 +701,57 @@ it('a comment not added yet is kept for the comparison it was written against, n
   expect(noteOf(back)?.value).toBe('Join these two lines.');
 });
 
-it('keeps the decision in the decision area, recorded on the exact comparison', async () => {
+it('records the decision from the bar, on the exact comparison', async () => {
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
   if (!area) throw new Error('Missing the decision area');
-  expect(area.querySelector('[data-testid="review-comments"]')).not.toBeNull();
-  await view.click('Review.approve', area);
+  await view.click('ReviewBar.approve', area);
   expect(view.writes.decide).toHaveBeenLastCalledWith(session.sessionId, {
     from,
     to,
     decision: 'approved',
     note: '',
   });
-  await view.click('Review.requestChanges', area);
+  await view.click('ReviewBar.requestChanges', area);
+  const note = area.querySelector<HTMLTextAreaElement>('[data-testid="review-request"] textarea');
+  if (!note) throw new Error('Missing what to change');
+  await act(async () => setValue(note, 'Keep the old name.'));
+  await view.click('ReviewBar.recordOnly', area);
   expect(view.writes.decide).toHaveBeenLastCalledWith(session.sessionId, {
     from,
     to,
     decision: 'changes_requested',
-    note: '',
+    note: 'Keep the old name.',
   });
+  expect(area.querySelector('[data-testid="review-request"]')).toBeNull();
   // Deciding is neither applying nor sending.
   expect(view.writes.integrate).not.toHaveBeenCalled();
   expect(view.writes.recordFeedback).not.toHaveBeenCalled();
   expect(view.startAuto).not.toHaveBeenCalled();
+});
+
+it('keeps what to change while the request is closed or the review goes, and Escape closes it', async () => {
+  const noteOf = (container: HTMLElement) =>
+    container.querySelector<HTMLTextAreaElement>('[data-testid="review-request"] textarea');
+  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
+  await view.click('ReviewBar.requestChanges');
+  expect(document.activeElement).toBe(noteOf(view.container));
+  await act(async () =>
+    setValue(noteOf(view.container) as HTMLTextAreaElement, 'Keep the old name.'),
+  );
+  await act(async () =>
+    noteOf(view.container)?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    ),
+  );
+  expect(noteOf(view.container)).toBeNull();
+  expect(document.activeElement?.textContent).toBe('ReviewBar.requestChanges');
+  expect(view.writes.decide).not.toHaveBeenCalled();
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const again = await mount({ search: { scope: 'session', file: 'README.md' } });
+  await again.click('ReviewBar.requestChanges');
+  expect(noteOf(again.container)?.value).toBe('Keep the old name.');
 });
 
 it('says in the decision area that the folder link could not be read, where a finished run would be applied', async () => {
@@ -694,76 +760,53 @@ it('says in the decision area that the folder link could not be read, where a fi
     fixture.folder = { binding: null };
   });
   const unrun = await mount({ search: { scope: 'session', file: 'README.md' } });
-  expect(unrun.container.querySelector('aside')?.textContent).not.toContain(
-    'Files.folderReadFailed',
-  );
+  expect(
+    unrun.container.querySelector('[data-testid="review-actions"]')?.textContent,
+  ).not.toContain('Files.folderReadFailed');
   const view = await mount({
     search: { scope: 'session', file: 'README.md' },
     runs: [run('run_a', '2026-11-10T01:00:00Z')],
   });
-  const area = view.container.querySelector('aside');
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
   if (!area) throw new Error('Missing the decision area');
   expect(area.textContent).toContain('Files.folderReadFailed');
   expect(area.textContent).not.toContain('Review.integrateHeading');
 });
 
-it('heads the comments only once there are comments to head', async () => {
+it('heads no evidence before there is any, and lists the drafts only in the request', async () => {
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
-  if (!area) throw new Error('Missing the decision area');
-  const heads = () =>
-    [...area.querySelectorAll('h3')].filter((h) =>
-      h.textContent?.startsWith('Review.commentsHeading'),
-    );
-  // One control, no heading over it: Add comment names itself; the part keeps its name.
-  expect(heads()).toHaveLength(0);
-  expect(area.querySelector('[data-testid="review-comments"]')?.getAttribute('aria-label')).toBe(
-    'Review.commentsHeading',
-  );
+  const evidence = view.container.querySelector<HTMLElement>('[data-testid="review-evidence"]');
+  expect(evidence?.querySelector('[data-evidence]')).toBeNull();
   await view.click('pick line 1');
-  const note = area.querySelector<HTMLTextAreaElement>('form textarea');
+  const note = view.container.querySelector<HTMLTextAreaElement>('form textarea');
   if (!note) throw new Error('Missing the comment field');
   await act(async () => setValue(note, 'Name the run.'));
-  await view.click('Review.addComment', area);
-  expect(heads()).toHaveLength(1);
-});
-
-it('puts no heading over the two decision buttons', async () => {
-  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
-  if (!area) throw new Error('Missing the decision area');
-  const decision = area.querySelector<HTMLElement>('[data-testid="review-decision"]');
-  if (!decision) throw new Error('Missing the decision');
-  expect(decision.getAttribute('aria-label')).toBe('Review.decisionHeading');
-  expect(decision.querySelector('h3')).toBeNull();
-  const approve = view.button('Review.approve', decision);
-  expect(approve).toBeDefined();
-  expect(decision.querySelectorAll('button')).toHaveLength(2);
-});
-
-it('leads the decision area with the decision, so opening a comment never moves it', async () => {
-  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
-  if (!area) throw new Error('Missing the decision area');
-  const decision = area.querySelector('[data-testid="review-decision"]');
-  const comments = area.querySelector('[data-testid="review-comments"]');
-  if (!decision || !comments) throw new Error('Missing a part');
-  // The decision comes first and holds the top of the area; the comments follow it.
-  expect(area.firstElementChild?.contains(decision)).toBe(true);
-  expect(decision.compareDocumentPosition(comments) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-    Node.DOCUMENT_POSITION_FOLLOWING,
+  await view.click('Review.addComment');
+  expect(view.container.textContent).not.toContain('Name the run.');
+  expect(view.container.querySelector('[data-testid="review-summary"]')?.textContent).toContain(
+    'ReviewFiles.comments:{"count":1}',
   );
-  const approve = view.button('Review.approve', area);
+  await view.click('ReviewBar.requestCount:{"count":1}');
+  expect(view.container.querySelector('[data-testid="review-request"]')?.textContent).toContain(
+    'Name the run.',
+  );
+});
+
+it('writes a comment above the bar, so opening it never moves the decision', async () => {
+  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
+  const decision = area?.querySelector<HTMLElement>('[data-testid="review-decision"]');
+  if (!area || !decision) throw new Error('Missing the decision area');
+  expect(decision.getAttribute('aria-label')).toBe('ReviewBar.area');
+  const approve = view.button('ReviewBar.approve', decision);
   expect(approve).toBeDefined();
   await view.click('pick line 1');
   const form = area.querySelector('form');
   expect(form).not.toBeNull();
-  expect(approve?.compareDocumentPosition(form as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(area.firstElementChild?.contains(approve as Node)).toBe(true);
+  expect(approve?.isConnected).toBe(true);
+  expect(form?.compareDocumentPosition(approve as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   // A long path keeps its file name: the form cuts it at the start.
   expect(form?.querySelector('[dir="rtl"]')?.textContent).toBe('README.md');
-  // Three columns: nothing is pinned under the review.
-  expect(view.container.querySelector('[data-testid="review-actions"]')).toBeNull();
 });
 
 it.each([
@@ -772,27 +815,17 @@ it.each([
 ])('at %ipx (%s) the decision and sending stay in reach', async (width) => {
   reviewWidth(width);
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
   if (!area) throw new Error('Missing the decision area');
   await view.click('pick line 1');
   const note = area.querySelector<HTMLTextAreaElement>('form textarea');
   if (!note) throw new Error('Missing the comment field');
   await act(async () => setValue(note, 'Name the run.'));
-  await view.click('Review.addComment', area);
-  const pinned = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
-  const actions = ['Review.approve', 'Review.requestChanges', 'Review.sendReview'];
-  if (width < 880) {
-    // Under the changes, the primary actions sit in a row at the bottom of the review.
-    if (!pinned) throw new Error('Missing the pinned actions');
-    expect(area.contains(pinned)).toBe(false);
-    for (const label of actions) {
-      expect(view.button(label, pinned)).toBeDefined();
-      expect(view.button(label, area)).toBeUndefined();
-    }
-  } else {
-    expect(pinned).toBeNull();
-    for (const label of actions) expect(view.button(label, area)).toBeDefined();
-  }
+  await view.click('Review.addComment');
+  const actions = ['ReviewBar.approve', 'ReviewBar.requestCount:{"count":1}'];
+  const evidence = view.container.querySelector('[data-testid="review-evidence"]');
+  expect(evidence?.contains(area)).toBe(false);
+  for (const label of actions) expect(view.button(label, area)).toBeDefined();
   // Each action exists once.
   for (const label of actions)
     expect(
@@ -820,32 +853,32 @@ function isPrimary(button: HTMLButtonElement | undefined) {
 it('while a comment is being written, adding it is the one primary action', async () => {
   reviewWidth(1200);
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
-  const area = view.container.querySelector('aside');
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
   if (!area) throw new Error('Missing the decision area');
   const primaries = () =>
     [...view.container.querySelectorAll<HTMLButtonElement>('button')]
       .filter((button) => isPrimary(button))
       .map((button) => button.textContent);
-  expect(primaries()).toEqual(['Review.approve']);
+  expect(primaries()).toEqual(['ReviewBar.approve']);
 
   await view.click('pick line 1');
   expect(primaries()).toEqual(['Review.addComment']);
-  expect(isPrimary(view.button('Review.approve', area))).toBe(false);
+  expect(isPrimary(view.button('ReviewBar.approve', area))).toBe(false);
   // Closing the form gives the decision its emphasis back.
-  await view.click('Review.cancel', area);
-  expect(primaries()).toEqual(['Review.approve']);
+  await view.click('Review.cancel');
+  expect(primaries()).toEqual(['ReviewBar.approve']);
 
   // With a draft waiting, sending it leads; a second comment being written leads over both.
-  await view.click('Review.addComment', area);
+  await view.click('Review.addComment');
   const note = area.querySelector<HTMLTextAreaElement>('form textarea');
   if (!note) throw new Error('Missing the comment field');
   await act(async () => setValue(note, 'Name the run.'));
-  await view.click('Review.addComment', area);
-  expect(primaries()).toEqual(['Review.sendReview']);
-  await view.click('Review.addComment', area);
+  await view.click('Review.addComment');
+  expect(primaries()).toEqual(['ReviewBar.requestCount:{"count":1}']);
+  await view.click('Review.addComment');
   expect(primaries()).toEqual(['Review.addComment']);
-  await view.click('Review.cancel', area);
-  expect(primaries()).toEqual(['Review.sendReview']);
+  await view.click('Review.cancel');
+  expect(primaries()).toEqual(['ReviewBar.requestCount:{"count":1}']);
 });
 
 it('marks only files not left as Corral wrote them, each source in its own words, with a tooltip that names it', async () => {
@@ -886,71 +919,78 @@ it('marks only files not left as Corral wrote them, each source in its own words
   expect(view.fileButton('corral.ts')?.textContent).toContain('Files.provenance.managed_agent');
 });
 
-it('puts the shown file’s source mark after the path in the comparison head only while the file list is folded away', async () => {
-  const headMark = (container: HTMLElement) => {
-    const tools = container.querySelector('nav button[aria-expanded]')?.nextElementSibling;
-    const first = tools?.firstElementChild;
-    return first?.textContent?.startsWith('Files.provenanceMark.') ? first : null;
-  };
-  const marks = (container: HTMLElement) =>
-    [
-      ...container.querySelectorAll(
-        '[data-testid="file-diff"] *, nav button[aria-expanded] + div > *',
-      ),
-    ].filter((node) => node.textContent?.startsWith('Files.provenanceMark.'));
-  const files = ['outside.ts', 'mixed.ts', 'corral.ts'];
-  const provenance = { 'outside.ts': 'external_observed', 'mixed.ts': 'mixed' };
-
+it('opens and closes each file in place below three columns, several at once', async () => {
   reviewWidth(700);
-  const narrow = await mount({
+  const files = ['outside.ts', 'corral.ts', 'last.ts'];
+  const view = await mount({
     search: { scope: 'session', file: 'outside.ts' },
     files,
-    provenance,
+    provenance: { 'outside.ts': 'external_observed' },
   });
-  const toggle = narrow.container.querySelector<HTMLButtonElement>('nav button[aria-expanded]');
-  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-  const mark = headMark(narrow.container);
-  expect(mark?.textContent).toBe('Files.provenanceMark.external_observed');
-  expect(mark?.getAttribute('title')).toBe('Files.provenance.external_observed');
-  // Unfolded, the list says it, so the head does not say it again.
-  await act(async () => toggle?.click());
-  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-  expect(marks(narrow.container)).toEqual([]);
-  // Folded again on another file, the head names that file's source.
-  await act(async () => narrow.fileButton('mixed.ts')?.click());
-  expect(headMark(narrow.container)?.textContent).toBe('Files.provenanceMark.mixed');
-  // A file as Corral wrote it carries no mark anywhere.
-  await act(async () => narrow.fileButton('corral.ts')?.click());
-  expect(marks(narrow.container)).toEqual([]);
-  for (const cleanup of cleanups.splice(0)) await cleanup();
-
-  reviewWidth(1200);
-  const wide = await mount({ search: { scope: 'session', file: 'outside.ts' }, files, provenance });
-  expect(wide.container.querySelector('[data-testid="file-diff"] h3')).not.toBeNull();
-  expect(marks(wide.container)).toEqual([]);
+  const open = () =>
+    files.filter((path) => view.fileButton(path)?.getAttribute('aria-expanded') === 'true');
+  const diffs = () => view.container.querySelectorAll('nav [data-testid="diff"]').length;
+  // The row is the file's only head: it names the file and its source, and holds its tools.
+  expect(open()).toEqual(['outside.ts']);
+  expect(diffs()).toBe(1);
+  expect(view.container.querySelector('[data-testid="file-diff"] h3')).toBeNull();
+  expect(view.fileButton('outside.ts')?.textContent).toContain(
+    'Files.provenanceMark.external_observed',
+  );
+  await act(async () => view.fileButton('corral.ts')?.click());
+  expect(open()).toEqual(['outside.ts', 'corral.ts']);
+  expect(diffs()).toBe(2);
+  expect(view.searches.at(-1)).toEqual({ file: 'corral.ts' });
+  await act(async () => view.fileButton('outside.ts')?.click());
+  expect(open()).toEqual(['corral.ts']);
+  // Closing is not choosing: the address stays on the file last opened.
+  expect(view.searches.at(-1)).toEqual({ file: 'corral.ts' });
+  await act(async () => view.fileButton('corral.ts')?.click());
+  expect(open()).toEqual([]);
+  expect(diffs()).toBe(0);
 });
 
-it('puts the file, its views and its reviewed mark in one row, with the search inside the list', async () => {
+const reviewMark = (view: { container: HTMLElement }, path: string) =>
+  view.container.querySelector<HTMLButtonElement>(
+    `button[aria-label="Files.reviewedFile · ${path}"]`,
+  );
+
+it('marking an open file reviewed closes it and opens the next one not reviewed yet', async () => {
   reviewWidth(700);
-  const view = await mount({
-    search: { scope: 'session', file: 'src/a.ts' },
-    files: ['src/a.ts', 'src/b.ts'],
+  const files = ['a.ts', 'b.ts', 'c.ts'];
+  const view = await mount({ search: { scope: 'session' }, files });
+  const open = () =>
+    files.filter((path) => view.fileButton(path)?.getAttribute('aria-expanded') === 'true');
+  // A closed file is marked where it is, and nothing opens.
+  await act(async () => reviewMark(view, 'b.ts')?.click());
+  expect(open()).toEqual(['a.ts']);
+  await act(async () => reviewMark(view, 'a.ts')?.click());
+  expect(reviewMark(view, 'a.ts')?.getAttribute('aria-pressed')).toBe('true');
+  expect(open()).toEqual(['c.ts']);
+  await act(async () => reviewMark(view, 'c.ts')?.click());
+  expect(open()).toEqual([]);
+  // Taking a mark back opens nothing either.
+  await act(async () => reviewMark(view, 'a.ts')?.click());
+  expect(reviewMark(view, 'a.ts')?.getAttribute('aria-pressed')).toBe('false');
+  expect(open()).toEqual([]);
+});
+
+it('sums the changes in the head and keeps the search and filters behind one button until there are many files', async () => {
+  const view = await mount({ search: { scope: 'session' }, files: ['a.ts', 'b.ts'] });
+  expect(view.container.querySelector('[data-testid="review-summary"]')?.textContent).toBe(
+    'Files.files:{"count":2}+2−2',
+  );
+  expect(view.container.querySelector('[data-testid="review-find"]')).toBeNull();
+  await openFind(view);
+  expect(view.container.querySelector('[data-testid="review-find"] search')).not.toBeNull();
+  await openFind(view);
+  expect(view.container.querySelector('[data-testid="review-find"]')).toBeNull();
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  const many = await mount({
+    search: { scope: 'session' },
+    files: Array.from({ length: 9 }, (_, index) => `${index}.ts`),
   });
-  const toggle = view.container.querySelector<HTMLButtonElement>('nav button[aria-expanded]');
-  const row = toggle?.parentElement as HTMLElement;
-  expect(toggle?.textContent).toContain('src/a.ts');
-  expect(view.container.querySelector('[data-testid="file-diff"] h3')).toBeNull();
-  for (const name of ['Files.unified', 'Files.split', 'Files.raw', 'Files.markFileReviewed'])
-    expect(view.button(name, row)).toBeDefined();
-  await view.click('Files.split', row);
-  expect(view.button('Files.split', row)?.getAttribute('aria-pressed')).toBe('true');
-  await view.click('Files.markFileReviewed', row);
-  expect(view.button('Files.reviewedFile', row)?.getAttribute('aria-pressed')).toBe('true');
-  const list = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
-  expect(list?.querySelector('search')).not.toBeNull();
-  expect(list?.classList.contains('hidden')).toBe(true);
-  await act(async () => toggle?.click());
-  expect(list?.classList.contains('hidden')).toBe(false);
+  expect(many.container.querySelector('[data-testid="review-find"]')).not.toBeNull();
 });
 
 it('shows the shared empty view where there is no diff to read', async () => {
@@ -989,15 +1029,15 @@ it('offers no decision on a comparison with no changed files', async () => {
   for (const width of [1200, 600]) {
     reviewWidth(width);
     const view = await mount({ search: { scope: 'session' }, files: [] });
-    expect(view.container.querySelector('[data-testid="review-decision"]')).toBeNull();
-    expect(view.button('Review.approve')).toBeUndefined();
-    expect(view.button('Review.requestChanges')).toBeUndefined();
+    expect(view.container.querySelector('[data-testid="review-actions"] button')).toBeNull();
+    expect(view.button('ReviewBar.approve')).toBeUndefined();
+    expect(view.button('ReviewBar.requestChanges')).toBeUndefined();
     for (const cleanup of cleanups.splice(0)) await cleanup();
   }
   // With a change to judge, both decisions are there.
   const changed = await mount({ search: { scope: 'session' }, files: ['a.ts'] });
-  expect(changed.button('Review.approve')).toBeDefined();
-  expect(changed.button('Review.requestChanges')).toBeDefined();
+  expect(changed.button('ReviewBar.approve')).toBeDefined();
+  expect(changed.button('ReviewBar.requestChanges')).toBeDefined();
 });
 
 it('reads the changes again when shown again or when a run moves, keeping the place when nothing changed', async () => {
@@ -1083,6 +1123,7 @@ it('a replacement suggestion is only a comment: it never writes a file or applie
   for (const write of Object.values(view.writes)) expect(write).not.toHaveBeenCalled();
   expect(view.startAuto).not.toHaveBeenCalled();
   // The new draft reads back as a suggestion, not as raw markers.
+  await view.click('ReviewBar.requestCount:{"count":1}');
   expect(view.container.textContent).toContain('Review.kinds.replace');
   expect(view.container.textContent).not.toContain('Suggested replacement:');
 });
@@ -1152,6 +1193,7 @@ it('moves between files with the list and the brace keys, stopping at the ends',
   await press('}', document.activeElement as Element);
   expect(view.searches).toHaveLength(count);
   // A text field keeps its keys.
+  await openFind(view);
   const filter = view.container.querySelector('input[aria-label="Files.filterSearch"]');
   if (!filter) throw new Error('Missing file filter');
   await press('{', filter);
@@ -1251,7 +1293,9 @@ it('groups the whole conversation by run, newest first, with what changed outsid
     ['Files.outsideRuns1Files.files:{"count":1}', ['c.ts']],
   ]);
   // The head counts files, not rows: b.ts is one file in two groups.
-  expect(view.container.querySelector('nav h3')?.textContent).toBe('Files.files:{"count":3}');
+  expect(view.container.querySelector('[data-testid="review-summary"] h3')?.textContent).toBe(
+    'Files.files:{"count":3}',
+  );
 });
 
 it('opens on the first row as shown, and a file in two groups is one file whichever row is picked', async () => {
@@ -1334,6 +1378,7 @@ it('a file in more than one group shows no status or line counts on its rows; on
   );
   expect(single?.querySelector('[title="Files.status.added"]')?.textContent).toBe('A');
   // Counted from the answer, not from the groups left on screen by a filter.
+  await openFind(view);
   const filter = view.container.querySelector<HTMLInputElement>(
     'input[aria-label="Files.filterSearch"]',
   );
@@ -1356,6 +1401,7 @@ it('the kind filter goes by the whole-conversation status, shown on the row or n
     addEventListener() {},
     removeEventListener() {},
   }));
+  await openFind(view);
   const trigger = view.container.querySelector<HTMLButtonElement>(
     'nav button[aria-label="Files.filterFiles"]',
   );
@@ -1401,6 +1447,7 @@ it('keeps a list whose files all changed during one run flat', async () => {
 
 it('filters rows inside the groups and hides a group left without rows', async () => {
   const view = await mount({ search: { scope: 'session' }, ...twoRuns });
+  await openFind(view);
   const filter = view.container.querySelector<HTMLInputElement>(
     'input[aria-label="Files.filterSearch"]',
   );
@@ -1462,6 +1509,7 @@ it('a search jump in the raw view shows the side it found and marks the line', a
     Element.prototype.scrollIntoView = scroll;
   });
   const view = await mount();
+  await openFind(view);
   const input = view.container.querySelector<HTMLInputElement>('search input');
   if (!input) throw new Error('Missing comparison search');
   await act(async () => setValue(input, 'old'));
@@ -1507,6 +1555,7 @@ it('a raw jump finds lines that end in a lone carriage return and downloads the 
   });
   const base = 'old line\rold second\rold third\r';
   const view = await mount({ base });
+  await openFind(view);
   const input = view.container.querySelector<HTMLInputElement>('search input');
   if (!input) throw new Error('Missing comparison search');
   await act(async () => setValue(input, 'old'));
@@ -1730,7 +1779,7 @@ it('compares the end of this run with the end of another run, and says why when 
   });
   expect(view.scope()?.value).toBe('runs');
   expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
-  expect(view.container.querySelector('aside')).toBeNull();
+  expect(view.container.querySelector<HTMLElement>('[data-testid="review-actions"]')).toBeNull();
   expect(view.container.querySelector('[data-testid="review-decision"]')).toBeNull();
   Object.assign(other, { from: null, to: null, unavailable: 'other_project', files: [] });
   await view.host({ shown: true, copyChanged: 'again' });
@@ -1761,10 +1810,11 @@ it('compares a commit or a branch picked in the Git group through the same diff,
     { commit: 'd'.repeat(40), ignoreWhitespace: false },
   );
   expect(view.fileButton('a.ts')?.getAttribute('aria-current')).toBe('true');
-  await vi.waitFor(() =>
-    expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull(),
+  await vi.waitFor(
+    () => expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull(),
+    { timeout: 10_000 },
   );
-  expect(view.container.querySelector('aside')).toBeNull();
+  expect(view.container.querySelector<HTMLElement>('[data-testid="review-actions"]')).toBeNull();
   expect(view.button('pick line 1')).toBeUndefined();
 
   await pick(view.scope(), 'branch');

@@ -12,7 +12,6 @@ import { currentProject, setCurrentProject } from '../projects.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useConnectionState } from './ConnectionIndicator.tsx';
 import { Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
-import { showsProjectSidebar } from './TopbarPath.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
 
 const fixture = vi.hoisted(() => ({
@@ -54,6 +53,7 @@ vi.mock('@tanstack/react-router', () => ({
   }: {
     select: (state: {
       location: { pathname: string; href: string; search: Record<string, unknown> };
+      matches: [];
     }) => unknown;
   }) =>
     select({
@@ -62,6 +62,7 @@ vi.mock('@tanstack/react-router', () => ({
         href: fixture.pathname,
         search: Object.fromEntries(new URLSearchParams(fixture.pathname.split('?')[1] ?? '')),
       },
+      matches: [],
     }),
 }));
 vi.mock('../services.tsx', () => ({
@@ -185,6 +186,7 @@ const model: Model = {
   runs: [],
   inbox: 0,
   waiting: [],
+  asks: {},
   terminalAttention: [],
   error: null,
   current: 'alpha',
@@ -233,15 +235,15 @@ function TestSidebar({ model, drawer }: { model: Model; drawer?: boolean }) {
   return drawer ? (
     <SidebarDrawer model={model} connection={connection} open onOpenChange={() => {}} />
   ) : (
-    <Sidebar
-      model={model}
-      connection={connection}
-      showProjects={showsProjectSidebar(fixture.pathname.split('?')[0] ?? '')}
-    />
+    <Sidebar model={model} connection={connection} />
   );
 }
 
-async function mount(overrides: Partial<Model> = {}, density: 'default' | 'compact' = 'default') {
+async function mount(
+  overrides: Partial<Model> = {},
+  density: 'default' | 'compact' = 'default',
+  open = true,
+) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -253,7 +255,7 @@ async function mount(overrides: Partial<Model> = {}, density: 'default' | 'compa
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <DesignKitProvider size={density}>
-          <SidebarProvider persist={false} shortcut={null} mobileBreakpoint={0}>
+          <SidebarProvider persist={false} shortcut={null} mobileBreakpoint={0} defaultOpen={open}>
             <TestSidebar model={{ ...model, ...next }} />
           </SidebarProvider>
         </DesignKitProvider>
@@ -273,6 +275,9 @@ function conversationLinks(container: HTMLElement) {
   return [...container.querySelectorAll<HTMLAnchorElement>('a[href^="/sessions/"]')];
 }
 
+const note = (link: Element | undefined) =>
+  link?.querySelector('[data-session-line="note"]')?.textContent;
+
 it('virtualizes 500 conversations with pins above projects', async () => {
   const container = await mount();
   const links = conversationLinks(container);
@@ -280,7 +285,7 @@ it('virtualizes 500 conversations with pins above projects', async () => {
   expect(links.length).toBeLessThan(30);
   expect(links[0]?.getAttribute('href')).toBe('/sessions/session_123');
   expect(links[1]?.getAttribute('href')).toBe('/sessions/session_0');
-  expect(links[0]?.textContent).toContain('Alpha ·');
+  expect(note(links[0])).toBe('Alpha');
   expect(links[0]?.closest('[data-sidebar="menu-sub"]')).toBeNull();
   const submenu = links[1]?.closest('[data-sidebar="menu-sub"]');
   expect(submenu?.tagName).toBe('UL');
@@ -301,7 +306,7 @@ it('folds pins independently and returns the last pin to its folder', async () =
     '/sessions/session_123',
     '/sessions/session_499',
   ]);
-  expect(conversationLinks(container)[1]?.textContent).toContain('Beta ·');
+  expect(note(conversationLinks(container)[1])).toBe('Beta');
   expect(container.textContent).not.toContain(messages.Workbench.noSessions);
   await act(async () => toggle?.click());
   expect(conversationLinks(container)).toHaveLength(0);
@@ -390,28 +395,62 @@ function visibleText(element: Element | null | undefined) {
   return copy.textContent?.trim();
 }
 
-it('keeps global navigation outside the scrolling projects and creates chats in the current project', async () => {
+it('keeps the destinations above the scrolling conversations and creates chats in the current project', async () => {
   const container = await mount();
-  const global = container.querySelector('nav[aria-label="Workspace navigation"]');
-  expect(global).not.toBeNull();
-  const links = [...global!.querySelectorAll('a')];
-  expect(links.map((a) => [visibleText(a), a.getAttribute('href')])).toEqual([
-    ['All projects', '/projects'],
-    ['Chats', '/projects/alpha'],
+  const places = container.querySelector('nav[aria-label="Workspace navigation"]');
+  expect(
+    [...places!.querySelectorAll('a')].map((a) => [visibleText(a), a.getAttribute('href')]),
+  ).toEqual([
+    ['New conversation', '/projects/alpha'],
     ['Needs you', '/inbox'],
     ['Issues', '/issues'],
     ['Pull requests', '/pulls'],
     ['Library', '/library/skills'],
   ]);
-  expect(global?.querySelector('[aria-current="page"]')).toBe(links[1]);
-  expect(global?.closest('[data-sidebar="content"]')).toBeNull();
-  expect(global?.textContent).toContain('Settings');
-  const start = container.querySelector('[data-sidebar="content"] a[href="/projects/alpha"]');
-  expect(visibleText(start)).toBe('New conversation');
-  const sidebar = container.querySelector('[data-testid="app-sidebar"]');
-  expect(occurrences(sidebar?.textContent ?? '', 'All projects')).toBe(1);
-  for (const removed of ['Pending actions', 'Schedules', 'New project'])
-    expect(sidebar?.textContent).not.toContain(removed);
+  expect(places?.closest('[data-sidebar="content"]')).toBeNull();
+  expect(container.querySelector('[data-sidebar="footer"]')?.textContent).toContain('Settings');
+  expect(
+    container.querySelector('[data-sidebar="footer"] button[aria-label="Usage"]'),
+  ).not.toBeNull();
+});
+
+it.each(['/inbox', '/library/skills', '/projects', '/compare', '/runs/one'])(
+  'keeps the same sidebar and conversations on %s',
+  async (path) => {
+    fixture.pathname = path;
+    const container = await mount();
+    expect(container.querySelector('[data-session-row="session_0"]')).not.toBeNull();
+    expect(container.querySelector('[data-app-search]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-focus-region="sidebar"]')).toHaveLength(1);
+  },
+);
+
+it('folds to a strip of the same entries as icons, and leaves the hidden list out of reach', async () => {
+  fixture.pathname = '/library/skills';
+  const container = await mount({ inbox: 3, recent: 'session_7' }, 'default', false);
+  const strip = container.querySelector('nav[data-focus-region="sidebar"]');
+  expect(
+    [...strip!.querySelectorAll('a, button')].map((item) => [
+      item.getAttribute('aria-label'),
+      item.getAttribute('href'),
+    ]),
+  ).toEqual([
+    ['All projects', '/projects'],
+    ['Commands and global search', null],
+    ['New conversation', '/projects/alpha'],
+    ['Needs you', '/inbox'],
+    ['Issues', '/issues'],
+    ['Pull requests', '/pulls'],
+    ['Library', '/library/skills'],
+    ['Chats', '/sessions/session_7'],
+    ['Usage', null],
+    ['Settings', null],
+  ]);
+  expect(strip?.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  expect(strip?.querySelector('[aria-current="page"]')?.getAttribute('aria-label')).toBe('Library');
+  expect(strip?.querySelector('[data-count]')?.textContent).toBe('3');
+  expect(container.querySelectorAll('[data-focus-region="sidebar"]')).toHaveLength(1);
+  expect(container.querySelector('[data-session-row]')?.closest('[inert]')).not.toBeNull();
 });
 
 it('puts the number of Needs you items on its badge, never a count of its own', async () => {
@@ -426,7 +465,7 @@ it('puts the number of Needs you items on its badge, never a count of its own', 
   });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(visibleText(needsYou)).toBe('Needs you');
-  const badge = needsYou?.querySelector('[aria-hidden="true"][data-count]');
+  const badge = needsYou?.parentElement?.querySelector('[aria-hidden="true"][data-count]');
   expect(badge?.textContent).toBe('3');
 });
 
@@ -439,7 +478,7 @@ it('keeps Needs you without a number when it holds nothing, whatever the runs', 
   });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(needsYou).not.toBeNull();
-  expect(needsYou?.querySelector('[aria-hidden="true"][data-count]')).toBeNull();
+  expect(needsYou?.parentElement?.querySelector('[data-count]')).toBeNull();
 });
 
 it('marks the primary entry for the path active', async () => {
@@ -451,15 +490,13 @@ it('marks the primary entry for the path active', async () => {
   expect(container.querySelector('a[href="/inbox"]')?.getAttribute('aria-current')).toBeNull();
 });
 
-it('opens the palette in session search from the read-only field, carrying the typed character', async () => {
+it('opens the palette from the read-only search, carrying the typed character', async () => {
   const container = await mount();
   const requests: unknown[] = [];
   const listen = (event: Event) => requests.push((event as CustomEvent).detail);
   window.addEventListener('corral:open-palette', listen);
   try {
-    const field = container.querySelector<HTMLInputElement>(
-      '[data-testid="session-search-field"] input',
-    );
+    const field = container.querySelector<HTMLInputElement>('[data-testid="sidebar-search"] input');
     if (!field) throw new Error('Missing search field');
     expect(field.readOnly).toBe(true);
     await act(async () => field.click());
@@ -469,17 +506,13 @@ it('opens the palette in session search from the read-only field, carrying the t
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
-    expect(requests).toEqual([
-      { mode: 'sessions', query: '' },
-      { mode: 'sessions', query: 'm' },
-      { mode: 'sessions', query: '' },
-    ]);
+    expect(requests).toEqual([{}, { query: 'm' }, {}]);
   } finally {
     window.removeEventListener('corral:open-palette', listen);
   }
 });
 
-it('marks a meeting with its own icon and keeps the active row menu visible', async () => {
+it('marks a meeting with its own icon and shows a row menu only on hover or focus', async () => {
   fixture.pathname = '/sessions/session_1';
   const meeting = {
     ...(sessions[1] as WorkSession),
@@ -490,13 +523,15 @@ it('marks a meeting with its own icon and keeps the active row menu visible', as
     sessions: sessions.map((session) => (session.sessionId === 'session_1' ? meeting : session)),
   });
   const icon = (id: string) =>
-    container.querySelector(`a[href="/sessions/${id}"] svg`)?.getAttribute('class') ?? '';
+    container
+      .querySelector(`a[href="/sessions/${id}"] [data-session-mark] svg`)
+      ?.getAttribute('class') ?? '';
   expect(icon('session_1')).not.toBe(icon('session_0'));
   expect(conversationLinks(container)[0]?.getAttribute('href')).toBe('/sessions/session_1');
-  expect(conversationLinks(container)[0]?.textContent).toContain('Alpha ·');
+  expect(note(conversationLinks(container)[0])).toBe('Alpha');
   const action = (title: string) =>
     container.querySelector(`button[aria-label="Actions for ${title}"]`);
-  expect(action('Conversation 1')?.hasAttribute('data-show-on-hover')).toBe(false);
+  expect(action('Conversation 1')?.hasAttribute('data-show-on-hover')).toBe(true);
   expect(action('Pinned conversation')?.hasAttribute('data-show-on-hover')).toBe(true);
 });
 
@@ -770,36 +805,25 @@ it('shows no state word or mark for a live server with a model', async () => {
 
 // The logo is the symbol and the wordmark drawn as vectors in the text color; the name stays as
 // text for screen readers and is not read twice.
-it('keeps only the rail on All projects and restores the wordmark with the project pane', async () => {
+it('puts the symbol and the wordmark together in the Corral menu, and links Projects to all projects', async () => {
   fixture.pathname = '/projects';
   fixture.services = { repository: {}, mode: 'server', live: true };
   fixture.profiles = [{ available: true }];
   const container = await mount();
-  expect(container.querySelector('[data-sidebar="header"]')).toBeNull();
-  expect(container.querySelector('[data-session-row]')).toBeNull();
-  const overview = container.querySelector('nav a[href="/projects"]');
-  expect(overview?.closest('nav')?.getAttribute('data-focus-region')).toBe('sidebar');
-  const symbol = overview?.querySelector('svg[data-brand="symbol"]');
-  expect(overview?.getAttribute('aria-current')).toBe('page');
-  expect(overview?.closest('nav')?.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-  expect(symbol?.getAttribute('fill')).toBe('currentColor');
-  fixture.pathname = '/sessions/session_0';
-  await redraw({});
-  expect(container.querySelectorAll('[data-focus-region="sidebar"]')).toHaveLength(1);
-  expect(overview?.closest('nav')?.hasAttribute('data-focus-region')).toBe(false);
-  expect(container.querySelector('[data-session-row="session_0"]')).not.toBeNull();
-  const header = container.querySelector<HTMLElement>('[data-sidebar="header"]');
-  const wordmark = header?.querySelector('svg[data-brand="wordmark"]');
-  expect(header?.querySelector('[data-brand="symbol"]')).toBeNull();
-  expect(wordmark?.getAttribute('fill')).toBe('currentColor');
-  for (const mark of [symbol, wordmark])
-    expect(mark?.closest('[aria-hidden="true"]')).not.toBeNull();
   const menu = corralMenu(container);
-  expect(menu.contains(wordmark ?? null)).toBe(true);
+  for (const brand of ['symbol', 'wordmark']) {
+    const mark = menu.querySelector(`svg[data-brand="${brand}"]`);
+    expect(mark?.getAttribute('fill')).toBe('currentColor');
+    expect(mark?.closest('[aria-hidden="true"]')).not.toBeNull();
+  }
   expect(occurrences(menu.textContent ?? '', 'Corral')).toBe(1);
   expect(visibleText(menu)).toBe('Corral');
-  // The letter tile the symbol replaced is gone.
-  expect(header?.querySelector('.bg-foreground')).toBeNull();
+  const all = container.querySelector('a[data-sidebar="group-label"]');
+  expect([all?.textContent, all?.getAttribute('href'), all?.getAttribute('aria-current')]).toEqual([
+    'Projects',
+    '/projects',
+    'page',
+  ]);
 });
 
 it('does not announce a missing model before profiles load', async () => {
@@ -825,14 +849,14 @@ it('marks Chats for running and unread conversations even in folded projects, ex
     ...first,
     readState: { unread: true, openedAt: null, seenRunId: null, latestRunId: 'last' },
   };
-  const container = await mount({ sessions: [background, unread], inbox: 2 });
+  const container = await mount({ sessions: [background, unread], inbox: 2 }, 'default', false);
   const chats = container.querySelector('nav a[aria-label="Chats"]');
   const mark = () => chats?.querySelector('[data-activity]');
   expect(chats?.getAttribute('aria-description')).toBe('Running and unread conversations');
   expect(mark()?.getAttribute('data-activity')).toBe('live');
   expect(mark()?.getAttribute('aria-hidden')).toBe('true');
   expect(chats?.querySelector('[data-count]')).toBeNull();
-  expect(container.querySelector('nav [data-count]')?.textContent).toBe('2');
+  expect(container.querySelector('nav[data-focus-region] [data-count]')?.textContent).toBe('2');
   fixture.pathname = '/sessions/session_0/review';
   await redraw({ sessions: [background, unread] });
   expect(chats?.getAttribute('aria-description')).toBe('Conversations running');
@@ -874,7 +898,7 @@ it('without a model, the header word is the one control that opens model setting
 it('names New conversation once: its tooltip holds only the shortcut', async () => {
   const container = await mount();
   const link = [
-    ...container.querySelectorAll<HTMLAnchorElement>('[data-sidebar="content"] a'),
+    ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Workspace navigation"] a'),
   ].find((item) => visibleText(item) === messages.Shell.newConversation);
   if (!link) throw new Error('Missing New conversation');
   // The kit draws a row's label twice (once hidden, to reserve its bold width).
@@ -925,10 +949,10 @@ it('links the Projects heading’s "+" straight to the new-project form, named b
 });
 
 it.each([
-  ['default', { project: 32, session: 44, empty: 28 }],
-  ['compact', { project: 28, session: 36, empty: 24 }],
+  ['default', { project: 32, session: 32, empty: 28 }],
+  ['compact', { project: 28, session: 28, empty: 24 }],
 ] as const)(
-  'lays the virtual list out at the %s density’s row heights, two full lines per session',
+  'lays the virtual list out at the %s density’s row heights, one line per session',
   async (density, heights) => {
     expect(sidebarRowHeights(density === 'compact')).toEqual(heights);
     const container = await mount(
@@ -939,7 +963,7 @@ it.each([
     const item = row?.closest<HTMLElement>('[data-sidebar-index]');
     expect(item?.style.height).toBe(`${heights.session}px`);
     // The row is drawn at the height the list positions it by.
-    expect(row?.className).toContain(density === 'compact' ? 'h-9' : 'h-11');
+    expect(row?.className).toContain(density === 'compact' ? 'h-7' : 'h-8');
     const rows = [
       ...container.querySelectorAll<HTMLElement>(
         '[data-sidebar="menu-sub"] [data-sidebar="menu-sub-item"]',
@@ -957,31 +981,58 @@ it.each([
   },
 );
 
-it('puts a session’s title and its state line on full lines of their own, the state led by its mark', async () => {
+it('says one short thing at a row’s end: what a person has to act on, else a draft, the project or the time', async () => {
+  const at = '2026-11-01T00:00:00Z';
+  const updatedAt = new Date(Date.now() - 7_500_000).toISOString();
+  const container = await mount({
+    sessions: [
+      ...sessions.slice(0, 7),
+      { ...sessions[7]!, pinned: true },
+      { ...sessions[8]!, pinned: true },
+    ].map((session) => ({ ...session, updatedAt })),
+    runs: [
+      run('session_0', 'awaiting_user', at),
+      run('session_1', 'awaiting_user', at),
+      run('session_2', 'failed', at),
+      run('session_3', 'running', at),
+      run('session_5', 'succeeded', at),
+      run('session_7', 'failed', at),
+    ],
+    asks: { session_0: 'approval' },
+    waiting: ['session_0', 'session_1', 'session_5'],
+    terminalAttention: [attention('uncertain_terminal', 'session_4')],
+  });
+  const seen = Object.fromEntries(
+    conversationLinks(container).map((link) => [
+      link.getAttribute('href')?.replace('/sessions/session_', ''),
+      note(link),
+    ]),
+  );
+  // The eight-row window holds the pins and the first conversations.
+  expect(seen).toMatchObject({
+    7: messages.Presence.state.failed,
+    8: 'Alpha',
+    0: messages.Presence.need.approval,
+    1: messages.Presence.state.awaiting_user,
+    2: messages.Presence.state.failed,
+    3: '2h',
+  });
+});
+
+it('keeps a session row on one line: its mark takes the icon’s place and the word is read once', async () => {
   const container = await mount({
     runs: [run('session_0', 'awaiting_user', '2026-11-01T00:00:00Z')],
   });
   const waiting = container.querySelector('a[href="/sessions/session_0"]');
-  const lines = [...(waiting?.querySelectorAll('[data-session-line]') ?? [])];
-  expect(lines).toHaveLength(2);
-  expect(lines[0]?.textContent).toBe('Conversation 0');
-  // The state is the kit mark and its name, not words: the line's text is the time alone.
-  expect(lines[1]?.textContent).not.toContain(messages.Presence.state.awaiting_user);
-  const mark = lines[1]?.querySelector('[role="img"][data-presence="awaiting_user"]');
+  const mark = waiting?.querySelector('[data-session-mark] [role="img"]');
   expect(mark?.getAttribute('aria-label')).toBe(messages.Presence.state.awaiting_user);
-  expect(mark?.querySelector('svg')).not.toBeNull();
-  // The mark hangs under the row's icon, out of the line the time starts on.
-  expect(mark?.closest('.absolute')?.parentElement).toBe(lines[1]);
-  // Neither line borrows a tighter line height than its type role's.
-  for (const line of lines) expect(line?.className).not.toMatch(/leading-\d/);
-  // The row carries no separate badge: the state is said once.
-  expect(
-    waiting
-      ?.closest('[data-sidebar="menu-sub-item"]')
-      ?.querySelector('[data-sidebar="menu-badge"]'),
-  ).toBeNull();
+  expect(waiting?.querySelectorAll('[data-session-mark] svg')).toHaveLength(1);
+  expect(waiting?.querySelector('[data-session-line="note"]')?.getAttribute('aria-hidden')).toBe(
+    'true',
+  );
   const idle = container.querySelector('a[href="/sessions/session_1"]');
   expect(idle?.querySelector('[role="img"][data-presence]')).toBeNull();
+  expect(idle?.querySelectorAll('[data-session-mark] svg')).toHaveLength(1);
 });
 
 // docs/specs/features/presence.md: the exit grace, and one state name per screen.
@@ -993,10 +1044,9 @@ describe('session row presence', () => {
     container.querySelector<HTMLElement>(`[data-session-row="${id}"]`);
   const group = (container: HTMLElement, id = 'session_0') =>
     row(container, id)?.dataset.sessionGroup;
-  /** The state a row says: its mark's name, the only place it says it. */
+  /** The state a row says to assistive technology: its mark's name, once. */
   const label = (container: HTMLElement, id = 'session_0') => {
     const item = row(container, id);
-    // No state words and no state label on a sidebar row.
     expect(item?.querySelector('[data-presence-label]')).toBeNull();
     return [...(item?.querySelectorAll('[role="img"][data-presence]') ?? [])].map((mark) =>
       mark.getAttribute('aria-label'),
@@ -1042,12 +1092,9 @@ describe('session row presence', () => {
     expect(group(container)).toBe('running');
     await advance(499);
     expect(group(container)).toBe('running');
-    const chats = container.querySelector('nav a[aria-label="Chats"]');
-    expect(chats?.getAttribute('aria-description')).toBe('Conversations running');
     await advance(1);
     expect(group(container)).toBe('completed');
     expect(label(container)).toEqual([messages.Presence.state.succeeded]);
-    expect(chats?.hasAttribute('aria-description')).toBe(false);
     const holds = timers.mock.calls.filter(([, delay]) => (delay ?? 0) > 0 && (delay ?? 0) <= 2000);
     expect(holds).toHaveLength(1);
     timers.mockRestore();
@@ -1153,10 +1200,10 @@ describe('session row presence', () => {
       return {
         item: item?.getAttribute('style'),
         button: button?.className,
-        // The title's lit colour is the one difference a state may make (presence.md).
+        // Colour is the one difference a state may make (presence.md).
         lines: [...(button?.querySelectorAll('[data-session-line]') ?? [])].map(
           (line) =>
-            `${line.getAttribute('data-session-line')}:${line.className.replace(/\s*text-foreground\b/, '')}`,
+            `${line.getAttribute('data-session-line')}:${line.className.replace(/\s*\btext-(?:foreground|muted-foreground|warning|danger)\b/, '')}`,
         ),
       };
     });
@@ -1181,16 +1228,14 @@ describe('session row presence', () => {
     expect(search('session_1')).toEqual({ panel: 'terminal', terminal: 'session_1_pty' });
   });
 
-  it('never writes a session’s state name in the sidebar; its link still names it', async () => {
+  it('reads a state once: the word is hidden beside the mark that names it', async () => {
     const container = await mount({
       runs: [run('session_0', 'awaiting_user', first)],
       terminalAttention: [attention('uncertain_terminal', 'session_1')],
     });
-    const sidebar = container.querySelector('[data-testid="app-sidebar"]') ?? container;
     const name = messages.Presence.state.awaiting_user;
     expect(label(container)).toEqual([name]);
-    expect(visibleText(sidebar)).not.toContain(name);
-    expect(sidebar.querySelector('[data-presence-label]')).toBeNull();
+    expect(visibleText(row(container))).not.toContain(name);
     const link = row(container)?.querySelector('a');
     expect(link?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(name);
     // A terminal to check keeps its words, which are not a run's state; no run, no mark.
@@ -1322,8 +1367,6 @@ describe('session row presence', () => {
 // A row's box is the absolute top/height the virtual list writes. Guide-line
 // offsets are that row's own layout (title padding and leading, or the centered
 // empty line), which the test supplies through offset* and the guide must read.
-const TITLE_PAD = 4;
-
 function px(value: string) {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -1332,10 +1375,10 @@ function px(value: string) {
 function guideLayout(compact: boolean) {
   const titleLeading = compact ? 18 : 20;
   return {
-    titlePad: TITLE_PAD,
+    titlePad: (sidebarRowHeights(compact).session - titleLeading) / 2,
     titleLeading,
     /** Vertical middle of a session title line, measured from the row's top. */
-    sessionMiddle: TITLE_PAD + titleLeading / 2,
+    sessionMiddle: sidebarRowHeights(compact).session / 2,
     projectRowHeight: sidebarRowHeights(compact).project + 8,
   };
 }
@@ -1486,9 +1529,6 @@ function expectElbow(row: HTMLElement, compact: boolean, kind: 'session' | 'empt
   expect(Number.isInteger(guide.drawn)).toBe(true);
   expect(Math.abs(strokeMiddle - titleMiddle)).toBeLessThanOrEqual(0.5);
   expect(titleMiddle).not.toBe(guide.lastBottom);
-  if (kind === 'session') {
-    expect(titleMiddle).not.toBe(guide.origin + px(last.style.top) + px(last.style.height) / 2);
-  }
   expect(guide.submenu.className).toContain('border-transparent');
   expect(guide.submenu.className).not.toContain('border-border');
   // One box draws the line and its turn: its left and bottom edges, joined by
@@ -1531,7 +1571,7 @@ function expectElbow(row: HTMLElement, compact: boolean, kind: 'session' | 'empt
 }
 
 it.each(['default', 'compact'] as const)(
-  'ends a project guide on the last row’s title line at %s density',
+  'ends a project guide on the last row’s title at %s density',
   async (density) => {
     const compact = density === 'compact';
     const sessionCount = 12;
@@ -1708,7 +1748,7 @@ it('names the narrow drawer as the navigation region, not as the command that op
   const header = drawer?.querySelector('[data-sidebar="header"]');
   expect(header?.querySelector('svg[data-brand="symbol"]')).toBeTruthy();
   expect(header?.querySelector('svg[data-brand="wordmark"]')).toBeTruthy();
-  expect(drawer?.querySelector('nav a[href="/projects"]')).toBeNull();
+  expect(drawer?.querySelector('nav a[href="/inbox"]')?.textContent).toContain('Needs you');
 });
 
 it('gives unseen success one static mark, keeps waiting and failure glyphs, and makes every unread title strong', async () => {

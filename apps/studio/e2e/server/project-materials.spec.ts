@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { closeSettings, openFolderSettings, projectTab } from '../workbench.ts';
+import { closeSettings, openProjectSettings, projectTab } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Project instructions and memory stay versioned records; request attachment is explicit.
@@ -39,7 +39,7 @@ test('clone and link through Projects; save versioned instructions', async ({ pa
   expect((await binding.json()).binding).not.toBeNull();
   expect(readFileSync(join(destination, 'README.md'), 'utf8')).toBe('# Project\n');
 
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   // Instructions and memory are project records, not folder files, so they have their own tab (#87).
   // Folders & tools now also holds the tool forms, which have their own Name field.
   await expect(folder.getByRole('textbox', { name: 'Contents', exact: true })).toHaveCount(0);

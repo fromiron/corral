@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { externalUrl, localRoute, notificationTarget, trustedSender } from '../src/security.ts';
 import { studioDesktopBindings } from './studio-shortcuts.ts';
 
-it('[DW-07] desktop capabilities accept the app main frame only', () => {
+it('desktop capabilities accept the app main frame only', () => {
   const origin = 'http://127.0.0.1:4317';
   expect(trustedSender(`${origin}/sessions/session_1`, origin, 'corral://startup', true)).toBe(
     true,
@@ -20,7 +20,7 @@ it('[DW-07] desktop capabilities accept the app main frame only', () => {
   expect(trustedSender('corral://startup/', origin, 'corral://startup/', true)).toBe(true);
 });
 
-it('[DW-07] external navigation and restored routes cannot execute native schemes or carry a bootstrap token', () => {
+it('external navigation and restored routes cannot execute native schemes or carry a bootstrap token', () => {
   expect(externalUrl('https://github.com/fromiron/corral')).toBe(
     'https://github.com/fromiron/corral',
   );

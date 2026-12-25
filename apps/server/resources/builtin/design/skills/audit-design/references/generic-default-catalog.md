@@ -157,7 +157,9 @@ Route remediation to `verify-content`.
 
 ## Motion
 
-Route remediation to `review-motion`.
+Route remediation to `review-motion`. Check the effect on use and repetition.
+A single brand reveal that leaves the main action ready can be worth keeping.
+Matching timings for matching interactions are often intentional.
 
 - **Scroll reveal on every section.** Entrance animation as a default rather
   than as feedback or causality.
@@ -191,7 +193,8 @@ curated sample; label accordingly):
   surface effects;
 - native link affordances and few button styles;
 - images that are evidence of work rather than decoration;
-- little or no nonessential motion;
+- little or no nonessential motion (an observation about this sample, never
+  a reason on its own to deduct points);
 - short, factual copy with names, dates, and concrete offers.
 
 Matching this summary is not the goal; the goal is that every retained element

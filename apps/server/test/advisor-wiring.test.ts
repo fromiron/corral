@@ -129,7 +129,7 @@ it('returns the requested consultation to the caller without an inbox item or a 
   const db = openDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   try {
     db.prepare(`INSERT INTO review_decisions
-      (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'base','end','approved','',?)`).run(
+      (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'base','base','approved','',?)`).run(
       sessionId,
       clock.nowIso(),
     );

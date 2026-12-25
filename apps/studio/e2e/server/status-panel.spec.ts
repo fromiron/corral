@@ -63,22 +63,11 @@ for (const [locale, width] of [
       width,
     );
     await expect(box).toBeFocused();
-    await expect(dock.locator('[data-question]')).toBeVisible({ timeout: 2500 });
-    await expect(page.getByTestId('chat-timeline').locator('[data-question]')).toHaveCount(0);
+    await expect(page.getByTestId('chat-timeline').locator('[data-question]')).toBeInViewport();
+    await expect(dock.locator('[data-question]')).toHaveCount(0);
+    await expect(bar).not.toHaveAttribute('data-line', 'waiting');
     const answer = question.locator('input:not([type="file"])').first();
     await answer.fill('Compact');
-    const details = bar.locator('[data-panel-activity]');
-    await details.press('Enter');
-    await expect(answer).toBeHidden();
-    await details.press('Enter');
-    await expect(answer).toBeVisible();
-    await expect(answer).toHaveValue('Compact');
-    const toggle = bar.locator('[data-activity-toggle]');
-    await toggle.press('Enter');
-    await expect(answer).toBeHidden();
-    await toggle.press('Enter');
-    await expect(answer).toBeVisible();
-    await expect(answer).toHaveValue('Compact');
     await expect(box).toHaveValue(draft);
     await answer.press('Enter');
     expect(corral.server.coordinator.listRuns()[0]?.status).toBe('awaiting_user');
@@ -130,11 +119,12 @@ for (const language of ['en', 'ko'] as const) {
       const box = dock.locator('[data-slot="composer-card"] textarea').first();
       await box.fill(sent);
       await box.press('Enter');
-      const question = dock.locator('[data-question]');
+      const tray = page.locator('[data-pending-tray]');
+      const question = page.locator('[data-pending-tray] [data-question]');
       await expect(question).toContainText(prompt);
       const runId = corral.server.coordinator.listRuns()[0]?.runId;
       if (!runId) throw new Error('Expected a run waiting for the question');
-      await expect(dock.locator('[data-recovery-warning]')).toHaveCount(0);
+      await expect(tray.locator('[data-recovery-warning]')).toHaveCount(0);
       await box.fill(draft);
       await box.press('End');
       await box.blur();
@@ -147,9 +137,9 @@ for (const language of ['en', 'ko'] as const) {
       await corral.open(path);
       await expect(question).toContainText(prompt);
       await expect(box).toHaveValue(draft);
-      const review = dock.getByRole('button', { name: ko ? '영향 확인' : 'Inspect effects' });
+      const review = tray.getByRole('button', { name: ko ? '영향 확인' : 'Inspect effects' });
       await expect(review).toBeVisible();
-      const warning = dock.locator(`[data-recovery-warning="${runId}"]`);
+      const warning = tray.locator(`[data-recovery-warning="${runId}"]`);
       await expect(warning).toContainText(ko ? '확인하지 못한 작업' : 'unconfirmed outcome');
       if (route === 'answer') {
         await review.click();
@@ -181,7 +171,7 @@ for (const language of ['en', 'ko'] as const) {
       await expect
         .poll(() => corral.server.coordinator.listRuns().map((run) => run.status))
         .toEqual(['succeeded', 'interrupted']);
-      await expect(dock.locator('[data-recovery-warning]')).toHaveCount(0);
+      await expect(tray.locator('[data-recovery-warning]')).toHaveCount(0);
       await expect(review).toHaveCount(0);
       const state = await page.request.get(`${corral.server.url}/api/v1${path}`);
       const { entries } = await state.json();
@@ -217,7 +207,7 @@ test('a second browser context resolving a question preserves a draft during IME
   const box = dock.locator('[data-slot="composer-card"] textarea').first();
   await box.fill('Please ask me which layout to keep.');
   await box.press('Enter');
-  const question = dock.locator('[data-question]');
+  const question = page.locator('[data-pending-tray] [data-question]');
   await expect(question).toContainText('Which layout do you prefer?');
   const first = corral.server.coordinator.listRuns()[0];
   if (!first?.sessionId) throw new Error('Expected a first run in this conversation');
@@ -232,7 +222,7 @@ test('a second browser context resolving a question preserves a draft during IME
   );
   try {
     await other.goto(page.url());
-    const otherQuestion = other.getByTestId('chat-composer').locator('[data-question]');
+    const otherQuestion = other.locator('[data-pending-tray] [data-question]');
     await expect(otherQuestion).toBeVisible();
     await page.bringToFront();
     await box.fill('Keep this separate.');

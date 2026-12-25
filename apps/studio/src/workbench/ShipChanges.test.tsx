@@ -13,9 +13,9 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { registeredCommands } from '../commandRegistry.ts';
 import { ShipChanges } from './ShipChanges.tsx';
-import { SessionDetailsCard } from './session/SessionDetailsCard.tsx';
-import { TopbarSlotContext } from './TopbarSlot.tsx';
+import { DETAILS_COMMAND, SessionDetailsCard } from './session/SessionDetailsCard.tsx';
 
 const f = vi.hoisted(() => ({ services: {} as object }));
 vi.mock('../services.tsx', () => ({ useServices: () => f.services }));
@@ -48,6 +48,13 @@ async function click(label: string) {
   await vi.waitFor(() => expect(button(label)).toBeDefined());
   await act(async () => button(label)?.click());
 }
+
+const toggleDetails = () =>
+  act(async () =>
+    registeredCommands()
+      .find(({ id }) => id === DETAILS_COMMAND)
+      ?.run(),
+  );
 
 async function setup(branch = 'feature', unknown = false, insideCard = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -212,18 +219,16 @@ async function setup(branch = 'feature', unknown = false, insideCard = false) {
         root.render(
           <IntlProvider locale="en" messages={messages}>
             {insideCard ? (
-              <TopbarSlotContext.Provider value={{ actions: node, crumbs: null }}>
-                <SessionDetailsCard
-                  sessionId="session"
-                  projectId="project"
-                  folder="project"
-                  mode="copy"
-                  workArea={width}
-                  panelOpen={false}
-                  version=""
-                  onOpen={() => {}}
-                />
-              </TopbarSlotContext.Provider>
+              <SessionDetailsCard
+                sessionId="session"
+                projectId="project"
+                folder="project"
+                mode="copy"
+                workArea={width}
+                panelOpen={false}
+                version=""
+                onOpen={() => {}}
+              />
             ) : (
               <ShipChanges sessionId="session" view={view()} />
             )}
@@ -389,7 +394,7 @@ it('continues at push after a lost commit response is confirmed by its receipt',
 it('keeps the default-branch confirmation usable from the session details popover', async () => {
   const f = await setup('main', false, true);
   expect(f.gitChange).not.toHaveBeenCalled();
-  await click('Session details');
+  await toggleDetails();
   await click('Commit and push');
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find((node) =>
     node.querySelector('h2')?.textContent?.includes('origin/main'),
@@ -407,17 +412,17 @@ it('keeps the selected target and PR operation through collapse, relocation and 
     new DOMRect(0, 0, 1400, 600),
   );
   const f = await setup('feature', true, true);
-  await click('Session details');
+  await toggleDetails();
   await selectBase('develop');
   await f.resize(1400);
-  await click('Session details');
+  await toggleDetails();
   expect(button('Commit, push and open PR')).toBeUndefined();
-  await click('Session details');
+  await toggleDetails();
   await click('Commit, push and open PR');
   expect(f.open.mock.calls[0]?.[1].base).toBe('develop');
   const request = f.open.mock.calls[0]?.[1];
   await f.resize(1200);
-  await click('Session details');
+  await toggleDetails();
   expect(document.body.textContent).toContain(B.slice(0, 7));
   f.progress.pr = { ...f.progress.pr!, state: 'failed', code: 'POLICY_ERROR' };
   await click('Check PR');

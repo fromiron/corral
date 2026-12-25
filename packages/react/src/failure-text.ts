@@ -47,6 +47,7 @@ const BY_REASON = {
   terminal_active: 'terminalActive',
   terminal_cleanup_unconfirmed: 'terminalUnconfirmed',
   server_required: 'serverRequired',
+  local_rate_limit: 'rate',
 } as const;
 
 const BY_RESULT = {
@@ -62,7 +63,6 @@ export const FAILURE_REASONS = Object.keys(BY_REASON) as (keyof typeof BY_REASON
 export type FailureSentence =
   | (typeof BY_CODE)[keyof typeof BY_CODE]
   | (typeof BY_REASON)[keyof typeof BY_REASON]
-  | 'rate'
   | 'unreachable'
   | 'other';
 

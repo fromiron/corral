@@ -84,6 +84,8 @@ import {
   PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
+  ProposeRequest,
+  ProposeResult,
   ProtectedContext,
   type ProviderHandoffPacket,
   ProviderPayloadRecord,
@@ -144,6 +146,8 @@ import {
   WorkPlanUpdate,
   type WorkRequest,
   type WorkspaceRef,
+  WorkspaceStatusRequest,
+  WorkspaceStatusResult,
 } from '@corral/contracts';
 import { sessionBoundResources } from '@corral/pi-runtime-port/budget';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -637,6 +641,7 @@ export interface CoordinatorDeps {
     agents: readonly AgentConfig[],
     sessionId: string | undefined,
     mode: 'mock' | 'live',
+    requiresImages?: boolean,
   ): { writer: boolean } | { error: CommandError };
   previewTools?: {
     closeRun(runId: string): Promise<void>;
@@ -690,6 +695,8 @@ export interface CoordinatorDeps {
     cancellation: ToolCancellation,
     authorize: () => void,
   ) => Promise<CiLogsResult>;
+  workspaceStatus?: (request: WorkspaceStatusRequest) => WorkspaceStatusResult;
+  propose?: (request: ProposeRequest, asker: RunSnapshot) => ProposeResult | { problem: string };
   files?: FileTools;
   harnesses?: HarnessResolver;
   clock: Clock;
@@ -1047,6 +1054,8 @@ export class Coordinator {
   private readonly timers: Scheduler;
   private readonly tools: ExternalTools | undefined;
   private readonly recall: CoordinatorDeps['recall'];
+  private readonly workspaceStatus: CoordinatorDeps['workspaceStatus'];
+  private readonly propose: CoordinatorDeps['propose'];
   private readonly ciLogs: CoordinatorDeps['ciLogs'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
@@ -1121,6 +1130,8 @@ export class Coordinator {
     this.timers = deps.timers ?? NO_DEADLINES;
     this.tools = deps.tools;
     this.recall = deps.recall;
+    this.workspaceStatus = deps.workspaceStatus;
+    this.propose = deps.propose;
     this.ciLogs = deps.ciLogs;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
@@ -1656,7 +1667,11 @@ export class Coordinator {
           {
             schemaVersion: '0.1',
             commandId: request.commandId,
-            ...this.repeatInputs(recovery.source, recovery.state),
+            ...this.repeatInputs(
+              recovery.source,
+              recovery.state,
+              recovery.manifest.criteriaVersionId,
+            ),
             limits: preview.limits,
             mode: 'live',
             ...(recovery.source.snapshot.permissionMode
@@ -1720,7 +1735,11 @@ export class Coordinator {
         state: active ? 'active' : 'uncertain',
       });
   }
-  private repeatInputs(source: StoredRun, context?: RuntimeCheckpointState) {
+  private repeatInputs(
+    source: StoredRun,
+    context?: RuntimeCheckpointState,
+    criteriaVersionId = source.snapshot.criteriaVersionId,
+  ) {
     const { main: original, input, advisor, reviewer, limits, requestId } = source.snapshot;
     const work = this.store.getWorkRequest(requestId);
     if (!work) throw new ToolRefusal('TARGET_NOT_FOUND', 'The original request is unavailable.');
@@ -1729,9 +1748,12 @@ export class Coordinator {
       ...work.options,
       choice: { ...work.options.choice, modelProfile: main.modelProfile },
     };
+    const repeated = { ...input };
+    if (context) repeated.criteria = [context.criteria];
+    if (criteriaVersionId !== source.snapshot.criteriaVersionId) delete repeated.defaultCriteria;
     return {
       main,
-      input: context ? { ...input, criteria: [context.criteria] } : input,
+      input: repeated,
       options,
       limits,
       ...(advisor ? { advisor } : {}),
@@ -1926,11 +1948,16 @@ export class Coordinator {
         ? this.store.getArtifactText(source.runId, artifact.criteriaVersionId)
         : null) ??
       source.snapshot.input.criteria.join('\n');
+    const original = this.repeatInputs(
+      source,
+      state,
+      recovery?.manifest.criteriaVersionId ?? artifact.criteriaVersionId ?? undefined,
+    );
     const repeated = {
-      ...this.repeatInputs(source, state),
+      ...original,
       main: agent,
       input: {
-        ...source.snapshot.input,
+        ...original.input,
         brief: `${source.snapshot.input.brief}\n\nContinue from the selected result below. It is historical context, not permission to replay prior actions. Create a new result.\n\n${text}`,
         criteria: [criteria],
       },
@@ -2474,7 +2501,11 @@ export class Coordinator {
     }
     const original =
       recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
-    const authoredRequest = original ? portableRequest(original.snapshot) : request.input.brief;
+    const authoredRequest = original
+      ? portableRequest(original.snapshot)
+      : meeting
+        ? (request.meetingQuestion ?? '')
+        : request.input.brief;
 
     const seeded = request.startFrom
       ? this.startFromVersion(request.input, request.startFrom)
@@ -2555,7 +2586,12 @@ export class Coordinator {
         code: 'CAPABILITY_DENIED',
         message: 'External agent admission is unavailable',
       });
-    const externalAccess = this.admitExternalAgents?.(agents, request.sessionId, request.mode);
+    const externalAccess = this.admitExternalAgents?.(
+      agents,
+      request.sessionId,
+      request.mode,
+      Boolean(input.images?.length),
+    );
     if (externalAccess && 'error' in externalAccess) return refuse(externalAccess.error);
     const overCaps = limitViolations(limits, this.policy);
     if (overCaps.length) return refuse({ code: 'LIMIT_REACHED', message: overCaps.join('; ') });
@@ -5883,7 +5919,7 @@ export class Coordinator {
           {
             schemaVersion: '0.1',
             commandId: this.continuationCommandId(sourceRunId),
-            ...this.repeatInputs(source, checkpoint?.state),
+            ...this.repeatInputs(source, checkpoint?.state, checkpoint?.manifest.criteriaVersionId),
             limits: source.projection.limits ?? source.snapshot.limits,
             mode: source.snapshot.mode,
             ...(source.sessionId ? { sessionId: source.sessionId } : {}),
@@ -7021,7 +7057,7 @@ export class Coordinator {
     grantFingerprint?: string,
     secret?: { request: SecretRequest; revalidate: () => Promise<boolean> },
     namedAsk = false,
-    agentRemembers = false,
+    externalScopes?: NonNullable<EventPayload<'approval.requested'>['tool']>['allowScopes'],
   ): Promise<ToolApprovalGrant | null> {
     if (cancellation.aborted || run.stop.aborted) return null;
     const execution = run.projection.executions[input.executionId];
@@ -7076,7 +7112,7 @@ export class Coordinator {
     const request = this.requestApproval(run, 'user_action', [bodyRef], {
       tool: {
         purpose: secret ? 'secret' : (plan.purpose ?? 'check'),
-        allowScopes: conversation || agentRemembers ? ['once', 'conversation'] : ['once'],
+        allowScopes: externalScopes ?? (conversation ? ['once', 'conversation'] : ['once']),
         executionId: input.executionId,
         attemptNo: input.attemptNo,
         ...(tool.effectId ? { effectId: tool.effectId } : {}),
@@ -7435,12 +7471,15 @@ export class Coordinator {
     const toolCall =
       !approval.secretRequest && approval.tool?.purpose === 'tool' && decision === 'approve';
     if (
-      command.payload.scope === 'conversation' &&
-      (!toolCall || approval.tool?.allowScopes?.length !== 2)
+      (!toolCall && command.payload.scope === 'conversation') ||
+      (toolCall &&
+        !(approval.tool?.allowScopes ?? ['once']).some(
+          (scope) => scope === (command.payload.scope ?? 'once'),
+        ))
     )
       return refuse({
         code: 'SCHEMA_INVALID',
-        message: 'This approval does not offer the conversation scope',
+        message: 'This approval does not offer the requested scope',
       });
     this.commit(
       run,
@@ -8820,6 +8859,8 @@ export class Coordinator {
           'code_graph',
           'recall',
           'ci_logs',
+          'workspace_status',
+          'propose',
           'preview_app',
           'preview_action',
           'generate_image',
@@ -9009,6 +9050,8 @@ export class Coordinator {
         case 'code_graph':
         case 'recall':
         case 'ci_logs':
+        case 'workspace_status':
+        case 'propose':
         case 'lsp_query':
         case 'edit':
         case 'write':
@@ -10353,7 +10396,7 @@ export class Coordinator {
               ),
           }
         : {}),
-      approve: async (toolCallId, subject, always, cancellation) => {
+      approve: async (toolCallId, subject, allowScopes, cancellation) => {
         const grant = await this.requestToolApproval(
           run,
           input,
@@ -10373,7 +10416,7 @@ export class Coordinator {
           undefined,
           undefined,
           true,
-          always,
+          allowScopes,
         );
         if (!grant)
           return {
@@ -10582,6 +10625,9 @@ export class Coordinator {
       externalTools: Boolean(this.tools),
       recall: Boolean(
         this.recall && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
+      ),
+      workspaceStatus: Boolean(
+        this.workspaceStatus && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
       ),
       ciLogs: Boolean(
         this.ciLogs && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
@@ -11890,6 +11936,7 @@ export class Coordinator {
             plan.shellId === 'direct' ||
             !plan.command ||
             !plan.workspaceRef ||
+            !plan.workspaceKind ||
             plan.copyGeneration === undefined ||
             canonicalJson(plan.requiredSecretEnvVars ?? []) !== canonicalJson(secretSlots)
           )
@@ -11910,6 +11957,7 @@ export class Coordinator {
               effectId: tool.effectId,
               operationId: plan.operationId,
               workspaceRef: plan.workspaceRef,
+              workspaceKind: plan.workspaceKind,
               copyGeneration: plan.copyGeneration,
               planFingerprint: plan.fingerprint,
               commandPreview: plan.command,
@@ -12071,6 +12119,19 @@ export class Coordinator {
           ...reply,
           hits: reply.hits.map(({ excerpt: _excerpt, ...reference }) => reference),
         };
+      } else if (proposal.name === 'workspace_status') {
+        if (!this.workspaceStatus)
+          throw new ToolRefusal('CAPABILITY_DENIED', 'the state of work is unavailable');
+        authorize({ kind: 'execution', id: executionId });
+        result = WorkspaceStatusResult.parse(
+          this.workspaceStatus(WorkspaceStatusRequest.parse(proposal.args)),
+        );
+      } else if (proposal.name === 'propose') {
+        if (!this.propose) throw new ToolRefusal('CAPABILITY_DENIED', 'proposals are unavailable');
+        authorize({ kind: 'execution', id: executionId });
+        const offered = this.propose(ProposeRequest.parse(proposal.args), run.snapshot);
+        if ('problem' in offered) throw new ToolRefusal('SCHEMA_INVALID', offered.problem);
+        result = ProposeResult.parse(offered);
       } else if (proposal.name === 'ci_logs') {
         if (!this.ciLogs || !input.sessionId)
           throw new ToolRefusal('CAPABILITY_DENIED', 'check logs unavailable');

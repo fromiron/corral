@@ -18,6 +18,7 @@ const meetingModel = {
 };
 
 export const MEETING_BOT_FACES = [
+  'horse',
   'rabbit',
   'cat',
   'bear',
@@ -127,6 +128,7 @@ export const MeetingConfig = z
     participants: z.array(MeetingParticipant).min(1).max(6),
     secretary: z.strictObject({
       ...meetingModel,
+      name: z.string().trim().min(1).max(40).optional(),
       prompt: z.string().trim().min(1).max(4000).optional(),
     }),
   })
@@ -135,7 +137,12 @@ export const MeetingConfig = z
       [...participants, secretary].every((model) => !model.externalAgent || !model.reasoning),
     'Set ACP reasoning on the external model',
   )
-  .refine(({ participants }) => {
+  .refine(({ participants, secretary }) => {
+    const reserved = [
+      SECRETARY_ID,
+      '비서',
+      ...(secretary.name ? [secretary.name.toLowerCase()] : []),
+    ];
     const calledBy = (p: MeetingParticipant) =>
       [p.name, ...(p.aliases ?? [])].map((name) => name.toLowerCase());
     const callings = participants.flatMap(calledBy);
@@ -145,8 +152,8 @@ export const MeetingConfig = z
       new Set(callings).size === callings.length &&
       participants.every(
         (p) =>
-          ![SECRETARY_ID, '비서'].includes(p.participantId.toLowerCase()) &&
-          !calledBy(p).some((name) => [SECRETARY_ID, '비서'].includes(name)) &&
+          !reserved.includes(p.participantId.toLowerCase()) &&
+          !calledBy(p).some((name) => reserved.includes(name)) &&
           !participants.some(
             (other) => other !== p && calledBy(p).includes(other.participantId.toLowerCase()),
           ),
@@ -325,7 +332,6 @@ const AlternativeGroup = z.strictObject({
   importance: MeetingImportance.optional(),
   roundId: Identifier.optional(),
 });
-const BoardAnchor = z.strictObject({ targetId: Identifier, anchored: z.boolean() });
 const Challenge = z.strictObject({
   cardId: Identifier,
   roundId: Identifier,
@@ -337,8 +343,14 @@ const Disposition = z.discriminatedUnion('disposition', [
     field: DecisionField,
     cardId: Identifier,
     itemId: Identifier,
+    roundId: Identifier.optional(),
   }),
-  z.strictObject({ disposition: z.literal('rejected'), cardId: Identifier, itemId: Identifier }),
+  z.strictObject({
+    disposition: z.literal('rejected'),
+    cardId: Identifier,
+    itemId: Identifier,
+    roundId: Identifier.optional(),
+  }),
 ]);
 export const MeetingBoardAction = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -356,6 +368,11 @@ export const MeetingBoardAction = z.discriminatedUnion('kind', [
     cardId: Identifier,
     field: DecisionField,
   }),
+  z.strictObject({
+    kind: z.literal('write_alternative'),
+    groupId: Identifier,
+    text: CardText,
+  }),
   Challenge.omit({ roundId: true }).extend({
     kind: z.literal('challenge_card'),
     mode: z.enum(['mock', 'live']),
@@ -370,7 +387,6 @@ export const MeetingBoardAction = z.discriminatedUnion('kind', [
     kind: z.literal('clear_card_disposition'),
     cardIds: z.array(Identifier).min(1).max(100),
   }),
-  BoardAnchor.extend({ kind: z.literal('set_anchor') }),
   z.strictObject({ kind: z.literal('set_live_notes'), paused: z.boolean() }),
 ]);
 export type MeetingBoardAction = z.infer<typeof MeetingBoardAction>;
@@ -380,12 +396,11 @@ export const MeetingBoardRequest = z.strictObject({
   action: MeetingBoardAction,
 });
 export type MeetingBoardRequest = z.infer<typeof MeetingBoardRequest>;
-export const MeetingBoardState = z.strictObject({
+export const MeetingBoardState = z.object({
   cards: z.array(BoardCard),
   alternativeGroups: z.array(AlternativeGroup),
   challenges: z.array(Challenge),
   cardDispositions: z.array(Disposition),
-  anchors: z.array(BoardAnchor).optional(),
   order: z.array(Identifier).optional(),
   commands: z.array(
     z.strictObject({ commandId: Identifier, hash: z.string(), roundId: Identifier.optional() }),
@@ -471,8 +486,8 @@ export const MeetingDecisionVersion = z.strictObject({
   adoptionHash: z.string().optional(),
   versionId: Identifier,
   commandId: Identifier,
-  minutesId: Identifier,
-  candidateId: Identifier,
+  minutesId: Identifier.optional(),
+  candidateId: Identifier.optional(),
   supersedesVersionId: Identifier.nullable(),
   content: MeetingDecisionContent,
   createdAt: z.string(),
@@ -490,8 +505,8 @@ export type MeetingDecisionWithdrawal = z.infer<typeof MeetingDecisionWithdrawal
 export const MeetingAdoptDecisionRequest = z.strictObject({
   itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
   commandId: Identifier,
-  minutesId: Identifier,
-  candidateId: Identifier,
+  minutesId: Identifier.optional(),
+  candidateId: Identifier.optional(),
   content: MeetingDecisionContent,
   supersedesVersionId: Identifier.optional(),
 });

@@ -43,29 +43,40 @@ only status; expose status semantics and text.
 
 ## Timing and easing
 
-Inventory each motion's duration, easing, animated properties, and trigger,
-and group the motions by role: input feedback, state change, enter, exit,
-movement between two positions on screen, and progress. Use the project's
-motion tokens, with one duration and one easing token per role. One duration
-and curve for every transition is a finding, and so is a different value per
-selector for the same role.
+Look for a project default per role and compare actual uses of it. Review
+relationships, not values. A shared duration and curve can be right for two
+menus with the same input and travel. If a blanket panel transition leaves
+a button looking inert after a press, separate the press feedback. Identify
+the delay or lost cue before recommending a change. Do not import another
+system's duration or easing table as a pass or fail threshold.
 
-Check relationships, not values. Do not import another system's duration or
-easing table as a pass or fail threshold.
+| Role | Compare | Useful correction |
+|---|---|---|
+| Input feedback | Input to first visible response | Show the press immediately, even during a longer flourish. |
+| State change | Toggle position and selected state on reversal | Continue from the current value and honor the latest input. |
+| Enter | Origin and time until controls work | Let the backdrop and panel overlap. Avoid a stagger that delays the first action. |
+| Exit | Time until the next action and focus return | Release the surface without making people wait for decoration. |
+| Movement | Path and velocity of a shared element | Allow more time to follow a longer journey when the short token makes it jump. |
+| Progress | Displayed value against actual progress | Drive the display from real work and never announce success early. |
 
-- **Distance and size.** Duration grows with the distance traveled and the area
-  that changes, so input feedback is the fastest role and a full-screen panel
-  is among the slowest.
-- **Enter and exit.** An element's exit is no slower than its entrance; the
-  person has already decided to move on.
+Treat the following as starting points. Preserve a different rhythm when
+travel, input, task or product expression explains it.
+
+- **Distance and size.** Compare distance traveled and the area that changes.
+  Let the same menu share a token across screens while a full-screen preview
+  can use a slower one.
+- **Enter and exit.** Usually an exit is no slower than its entrance. Check
+  whether a deliberate return path helps someone locate the invoking control.
 - **Easing direction.** Entering motion decelerates, exiting motion
   accelerates, and motion between two on-screen positions eases at both ends.
   Use one easing family per purpose. Linear timing suits opacity loops,
   progress, and values mapped to time, such as a playback position. Brand
   motion that departs from these relationships records its reason.
 - **Reversal.** A reversible state, such as hover, a toggle, or a disclosure,
-  reverses from its current value when interrupted. Use transitions or the Web
-  Animations API, not keyframes that restart from the beginning.
+  reverses from its current value when interrupted. Avoid restarting
+  keyframes from the beginning. For springs, inspect velocity, overshoot
+  and settling on reversal. For scroll timelines, check progress against
+  input in both directions. Do not invent a fixed duration for either.
 - **Named properties.** List the properties each transition animates.
   `transition: all` also animates layout, outline, and theme changes the design
   never intended, including a focus outline that should appear at once. Prefer
@@ -74,10 +85,11 @@ easing table as a pass or fail threshold.
   need it, such as the growing region in
   [Height and layout transitions on interactive containers](#height-and-layout-transitions-on-interactive-containers),
   where scaling the whole container would move the controls.
-- **Reduced motion and events.** A script that waits for `transitionend` never
-  receives it when reduced motion sets the duration to `0s` with no delay,
-  because such a transition never starts. Shorten the duration instead of
-  zeroing it, or stop waiting for the event under reduced motion.
+- **Completion and cancellation.** A skipped transition emits no
+  `transitionend`. Commit state, focus and availability independently of
+  the effect. Ignore stale completion callbacks. Try open → close → reopen
+  before the first effect settles, then change the motion preference during
+  playback. Check the final state after all prior callbacks could have fired.
 
 ## Height and layout transitions on interactive containers
 
@@ -125,8 +137,10 @@ Native scrolling is user-controlled movement. Do not remap wheel, touch, or
 keyboard input to forced slides or a different speed without an equivalent
 path.
 
-Scroll-triggered decoration should be removable. Content must not remain
-invisible if scripts fail or motion is reduced.
+An optional parallax layer can reinforce a real product motif while native
+scrolling stays in control. Compare it with the layer still. Reduce travel
+or remove repetition when it obscures reading. Keep content visible if
+scripts fail, the trigger never fires or motion is reduced.
 
 ## Reduced motion
 

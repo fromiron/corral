@@ -19,8 +19,9 @@ RETAINED = {"keep", "reduce"}
 EVIDENCE_STATES = {"observed", "measured", "inferred", "unknown"}
 VERIFIED = {"observed", "measured"}
 ANCHORED_EDGES = {"top", "bottom", "left", "right"}
-# Words that explicitly name scroll hijacking. A retained pattern whose trigger
-# or purpose uses one fails unless hijacks_scroll is false.
+# Words that explicitly name scroll hijacking. They cannot tell "scroll hijacking"
+# from "without scroll hijacking", so a retained pattern that uses one must
+# declare hijacks_scroll, and only that field decides the gate.
 SCROLL_HIJACK_TERMS = {
     "scroll-jacking",
     "scroll jacking",
@@ -265,10 +266,9 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 for term in SCROLL_HIJACK_TERMS | SCROLL_TAKEOVER_TERMS | SCROLL_INPUT_TERMS
             )
             if any(term in combined for term in SCROLL_HIJACK_TERMS):
-                hard_failures.append(
-                    f"{prefix}: trigger or purpose names scroll hijacking and the pattern "
-                    "is retained without replacement; replace or remove it, or set "
-                    "hijacks_scroll to false if it does not take over scrolling"
+                errors.append(
+                    f"{prefix}: trigger or purpose names scroll hijacking; declare "
+                    "hijacks_scroll as true or false for this retained pattern"
                 )
             elif any(term in combined for term in SCROLL_TAKEOVER_TERMS):
                 warnings.append(

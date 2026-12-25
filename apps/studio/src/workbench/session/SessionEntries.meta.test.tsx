@@ -208,6 +208,7 @@ async function show(
     runs?: RunSummary[];
     resendDropped?: SessionEntryDismissal;
     superseded?: boolean;
+    projectId?: string;
   } = {},
 ) {
   const onPanel = vi.fn();
@@ -227,7 +228,7 @@ async function show(
         now={new Date('2026-11-09T12:00:00Z')}
       >
         <EntryCard
-          projectId="project"
+          projectId={options.projectId ?? 'project'}
           sessionId="session_meta"
           entry={value}
           runs={options.runs ?? ended}
@@ -287,6 +288,10 @@ it('opens a meeting with the question and its files, and nothing else of the con
     entry({ intent: 'next', state: 'started', meetingHandoff: {} as never }),
   );
   expect(handoff.button(discuss)).toBeUndefined();
+  const assistant = await show(entry({ intent: 'next', state: 'started' }), {
+    projectId: 'assistant',
+  });
+  expect(assistant.button(discuss)).toBeUndefined();
 });
 
 const m = messages.Sessions.meta;
@@ -827,6 +832,19 @@ it('announces the instruction without a link or a run number', async () => {
   );
 });
 
+it('places a delivered instruction inside the run that read it, not after its answer', () => {
+  const steer = entry();
+  const asked = request({ entryId: 'entry_asked', runId: steer.runId, state: 'started' });
+  const { directive } = record('delivered');
+  const read = placeEntries([asked, steer], () => directive);
+  expect(read.readWithin.get(steer.runId ?? '')).toEqual([steer]);
+  expect(read.emptyFor.get(steer.entryId)).toBe(asked.entryId);
+  expect(placeEntries([asked, steer], () => undefined).readWithin.size).toBe(1);
+  for (const status of ['queued', 'not_delivered', 'expired'] as const)
+    expect(placeEntries([asked, steer], () => ({ ...directive, status })).readWithin.size).toBe(0);
+  expect(placeEntries([steer], () => directive).readWithin.size).toBe(0);
+});
+
 it('a carried request is placed once: right under its source, under an unread one, and alone', () => {
   const steer = entry();
   const carried = carriedStarted;
@@ -872,6 +890,35 @@ it('a carried request is placed once: right under its source, under an unread on
   expect(placeEntries([steer, refused], () => directive).emptyFor.get(refused.entryId)).toBe(
     steer.entryId,
   );
+});
+
+it('folds earlier tries of the same request that never started into the last one', () => {
+  const failed = (entryId: string, patch: Partial<SessionEntry> = {}) =>
+    request({ entryId, state: 'refused', runId: null, ...patch });
+  const a = failed('entry_a');
+  const b = failed('entry_b');
+  const started = request({ entryId: 'entry_c' });
+  const placed = placeEntries([a, b, started], () => null);
+  expect(placed.failedStarts.get(started.entryId)).toEqual([a, b]);
+  expect([...placed.runOnly]).toEqual([a.entryId, b.entryId]);
+  // Each is still reached, through the one that says it.
+  expect(placed.emptyFor.get(a.entryId)).toBe(started.entryId);
+  // The last try is refused too: it keeps its own refusal and its actions.
+  const last = placeEntries([a, b], () => null);
+  expect(last.failedStarts.get(b.entryId)).toEqual([a]);
+  expect(last.runOnly.has(b.entryId)).toBe(false);
+  // Other words, or another message between them, are other requests.
+  expect(
+    placeEntries([failed('entry_x', { text: 'Else' }), started], () => null).failedStarts.size,
+  ).toBe(0);
+  expect(
+    placeEntries([a, request({ entryId: 'entry_y', text: 'Else' }), started], () => null)
+      .failedStarts.size,
+  ).toBe(0);
+  // One that ran is never folded, however it ended.
+  expect(
+    placeEntries([request({ entryId: 'entry_z' }), started], () => null).failedStarts.size,
+  ).toBe(0);
 });
 
 it('a drawn instruction asks for its run’s record with what is known of the run list', async () => {

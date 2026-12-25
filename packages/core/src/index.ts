@@ -11,6 +11,7 @@ export {
   type ToolGateView,
 } from './admission/index.ts';
 export * from './artifact-retention.ts';
+export type { AssistantVoice } from './assistant.ts';
 export * from './attachments.ts';
 export * from './builtin-skills.ts';
 export { canonicalJson } from './canonical-json.ts';
@@ -60,11 +61,12 @@ export {
   meetingAnswer,
 } from './meeting.ts';
 export {
+  boardRulings,
   currentMeetingBoard,
-  meetingAnchored,
   meetingBoardDraft,
   meetingDecisionBrief,
   meetingNoteLine,
+  sameWords,
 } from './meeting-board.ts';
 export { MeetingBotError, type MeetingBotStore, MeetingBots } from './meeting-bots.ts';
 export { decisionBrief, decisionSections } from './meeting-brief.ts';
@@ -77,6 +79,7 @@ export {
   type ReserveNote,
   simulatedNote,
 } from './meeting-budget.ts';
+export { typedMentions, withoutTypedMentions } from './meeting-callings.ts';
 export * from './meeting-criteria.ts';
 export {
   activeMeetingDecision,
@@ -86,6 +89,7 @@ export {
   meetingDecisionCriteria,
   recordMeetingMinutes,
 } from './meeting-decisions.ts';
+export * from './meeting-lanes.ts';
 export {
   type MeetingNotesRequest,
   readLiveNotes,

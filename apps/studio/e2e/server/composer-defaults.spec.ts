@@ -1,7 +1,14 @@
 import type { WorkSession } from '@corral/core';
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { closeSettings, newConversation, openSettings, requestBox } from '../workbench.ts';
+import {
+  chooseSendTo,
+  closeSettings,
+  newConversation,
+  openSettings,
+  requestBox,
+  sendTo,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 async function queued(page: Page) {
@@ -35,7 +42,7 @@ test('a second tab changes the send key while steering and queueing keep the dra
     await newConversation(page);
     const input = requestBox(page);
     const steer = 'Message the agent working on this request';
-    const queue = page.getByRole('button', { name: 'Send as the next request' });
+    const queue = sendTo(page);
     const queueDescription = 'Send to: after the current run in this conversation · next request';
     const send = page.getByRole('button', { name: 'Send', exact: true });
     await expect(queue).toHaveCount(0);
@@ -90,10 +97,8 @@ test('a second tab changes the send key while steering and queueing keep the dra
     await expect.poll(() => queued(page)).toEqual(['Send the next report']);
     const single = page.getByRole('region', { name: 'Queued requests' });
     await expect(single).toContainText('1 message queued');
-    const activity = page.getByTestId('activity-bar');
-    const disclosure = activity.locator('[data-activity-toggle]');
+    const disclosure = single.locator('[data-slot="queue-summary"]');
     await expect(disclosure).toHaveCount(1);
-    await expect(activity.getByRole('region', { name: 'Queued requests' })).toBeVisible();
     const singleHeight = await single.evaluate((el) => el.getBoundingClientRect().height);
     expect(singleHeight).toBeGreaterThan(0);
     expect(singleHeight).toBeLessThanOrEqual(40);
@@ -118,21 +123,15 @@ test('a second tab changes the send key while steering and queueing keep the dra
     await expect.poll(() => queued(page)).toEqual(['Write the release notes']);
     await page.setViewportSize({ width: 390, height: 844 });
     await input.fill('Use the compact layout');
-    await queue.tap();
+    await chooseSendTo(page, 'next');
     await expect(input).toHaveAccessibleDescription(queueDescription);
     await expect(input).toBeFocused();
     await expect(input).toHaveValue('Use the compact layout');
-    const options = page.getByRole('button', { name: 'Next request settings' });
-    await options.tap();
     await expect(
       page.getByRole('combobox', { name: 'Permissions in this conversation' }),
     ).toBeVisible();
-    await expect(page.getByRole('group', { name: 'Next request settings' })).toContainText(
-      'Test A',
-    );
-    await options.tap();
-    await expect(options).toHaveAttribute('aria-expanded', 'false');
-    await page.getByRole('button', { name: steer }).tap();
+    await expect(page.locator('[data-slot="composer-card"]')).toContainText('Test A');
+    await chooseSendTo(page, 'now');
     await expect(input).toBeFocused();
     await expect(input).toHaveValue('Use the compact layout');
     await expect(input).toHaveAccessibleDescription(steer);
@@ -149,7 +148,7 @@ test('a second tab changes the send key while steering and queueing keep the dra
       ]);
     await expect(input).toHaveValue('');
     await input.fill('Run the release checks');
-    await queue.tap();
+    await chooseSendTo(page, 'next');
     await expect(input).toHaveAccessibleDescription(queueDescription);
     await send.tap();
     await expect

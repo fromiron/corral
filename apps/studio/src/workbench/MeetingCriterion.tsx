@@ -51,8 +51,9 @@ export function MeetingCriterion({
         </Tooltip>
       ) : (
         <Button
+          size="row"
           variant="ghost"
-          className="h-auto min-w-0 max-w-full justify-start px-1 py-1 text-caption"
+          className="max-w-full px-1 text-caption"
           data-meeting={origin.itemId}
           render={link}
         >

@@ -1329,16 +1329,13 @@ export function GitPanel({
                   {entries.map((entry) => (
                     <li key={entry.path} className="flex items-start gap-1">
                       <Button
-                        variant={
-                          selected?.side === side && selected.path === entry.path
-                            ? 'secondary'
-                            : 'ghost'
-                        }
+                        size="row"
+                        variant="ghost"
                         data-git-side={side}
                         data-path={entry.path}
                         aria-pressed={selected?.side === side && selected.path === entry.path}
                         onClick={() => setSelection({ query, side, path: entry.path })}
-                        className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
+                        className="flex-1 flex-wrap gap-x-2"
                       >
                         <span className="whitespace-pre-wrap break-all font-mono">
                           {entry.originalPath ? `${entry.originalPath} → ` : ''}

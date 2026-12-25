@@ -2,11 +2,9 @@ import type { MeetingAnswerReference, MeetingHandoffReceipt, MeetingView } from 
 import { firstLine, type OutlineItem } from '../../workbench/conversationOutline.ts';
 import {
   type BoardCard,
-  boardLanes,
+  type BoardEntry,
   conclusionOf,
-  type DecisionTrail,
-  entryCards,
-  LANES,
+  type MeetingLanes,
 } from './board/boardModel.ts';
 
 type Round = MeetingView['rounds'][number];
@@ -27,13 +25,13 @@ const nameOfCard = (card: BoardCard) => firstLine(card.title ?? card.text);
 
 export function meetingOutline({
   view,
-  trail,
+  lanes,
   rows,
   handoffs,
   words,
 }: {
   view: MeetingView;
-  trail: DecisionTrail;
+  lanes: MeetingLanes;
   rows: readonly string[];
   handoffs: readonly MeetingHandoffReceipt[];
   words: { none: string; state(state: MeetingHandoffReceipt['state']): string };
@@ -57,8 +55,8 @@ export function meetingOutline({
     if (!at.has(row)) return [];
     return [{ row, ...(round.blind ? { part: `${roundId}:${participantId}` } : {}) }];
   };
-  const notesPlace = (roundId: string | null | undefined, part: string) => {
-    const row = `${roundId}:notes`;
+  const decidedPlace = (roundId: string | null | undefined, part: string) => {
+    const row = `${roundId}:decided`;
     return roundId && at.has(row) ? { row, part } : null;
   };
 
@@ -69,48 +67,44 @@ export function meetingOutline({
     return [{ id: row, kind: 'question', text: firstLine(round.message), row }];
   });
 
-  const { lanes, dispositions } = boardLanes(view);
-  const single = LANES.flatMap((lane) => lanes[lane]).flatMap((entry) =>
-    entry.kind === 'card' ? entryCards(entry) : [],
-  );
-  const dissents = single
-    .filter((card) => card.kind === 'dissent' && !dispositions.has(card.cardId) && !hidden(card))
-    .map((card): MeetingOutlineItem => {
-      const place = card.sourceRefs.flatMap(answerPlace)[0];
-      return {
-        id: `dissent:${card.cardId}`,
+  const dissents = lanes.decide.flatMap((entry): MeetingOutlineItem[] => {
+    if (entry.kind !== 'card' || hidden(entry.card)) return [];
+    const place = entry.card.sourceRefs.flatMap(answerPlace)[0];
+    return [
+      {
+        id: `dissent:${entry.id}`,
         kind: 'dissent',
-        text: nameOfCard(card),
-        ...(place ?? { row: null, card: card.cardId }),
-      };
-    });
+        text: nameOfCard(entry.card),
+        ...(place ?? { row: null, card: entry.id }),
+      },
+    ];
+  });
 
-  const decisions = [
-    ...trail.points
-      .filter((point) => point.settled && !secret(point.roundId) && !point.cards.every(hidden))
-      .map(
-        (point): MeetingOutlineItem => ({
-          id: `decision:${point.id}`,
-          kind: 'decision',
-          text: firstLine(`${point.topic} · ${conclusionOf(point) ?? words.none}`),
-          ...(notesPlace(point.roundId, point.id) ?? {
-            row: null,
-            card: point.cards[0]?.cardId ?? '',
-          }),
-        }),
-      ),
-    ...single
-      .filter((card) => dispositions.has(card.cardId) && !hidden(card))
-      .map((card): MeetingOutlineItem => {
-        const raisedIn = [...trail.rounds].find(([, notes]) => notes.raised.includes(card))?.[0];
-        return {
-          id: `decision:${card.cardId}`,
-          kind: 'decision',
-          text: nameOfCard(card),
-          ...(notesPlace(raisedIn, card.cardId) ?? { row: null, card: card.cardId }),
+  const said = (entry: BoardEntry): { text: string; card: string } | null => {
+    if (entry.kind === 'card')
+      return hidden(entry.card) ? null : { text: nameOfCard(entry.card), card: entry.id };
+    const card = entry.cards[0];
+    return !card || secret(entry.roundId) || entry.cards.every(hidden)
+      ? null
+      : {
+          text: firstLine(`${entry.topic} · ${conclusionOf(entry) ?? words.none}`),
+          card: card.cardId,
         };
-      }),
-  ];
+  };
+  const decisions = lanes.settled.flatMap((entry): MeetingOutlineItem[] => {
+    const found = said(entry);
+    const roundId = entry.kind === 'point' ? entry.ruledIn : entry.ruling?.roundId;
+    return found
+      ? [
+          {
+            id: `decision:${entry.id}`,
+            kind: 'decision',
+            text: found.text,
+            ...(decidedPlace(roundId, entry.id) ?? { row: null, card: found.card }),
+          },
+        ]
+      : [];
+  });
 
   const goals = new Map((view.decisions ?? []).map((d) => [d.versionId, d.content.goal]));
   const handed = handoffs.map(
@@ -119,8 +113,9 @@ export function meetingOutline({
       kind: 'handoff',
       text: firstLine(goals.get(receipt.decisionVersionId) ?? receipt.targetTitle ?? receipt.brief),
       note: words.state(receipt.state),
-      row: null,
-      handoff: receipt.commandId,
+      ...(at.has(`handoff:${receipt.commandId}`)
+        ? { row: `handoff:${receipt.commandId}` }
+        : { row: null, handoff: receipt.commandId }),
     }),
   );
 

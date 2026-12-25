@@ -19,11 +19,7 @@ export function PullRequestCheckCounts({
   const count = (status: keyof typeof TONE) =>
     detail.currentChecks.filter((check) => check.status === status).length;
   return (
-    <Button
-      variant="ghost"
-      className="-ml-2 h-auto max-w-full flex-wrap justify-start px-2 py-1"
-      onClick={onOpen}
-    >
+    <Button size="row" variant="ghost" className="-ml-2 max-w-full flex-wrap" onClick={onOpen}>
       {t('checks')}{' '}
       {(['passed', 'pending', 'failed'] as const).map((status) =>
         count(status) ? (

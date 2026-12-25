@@ -75,6 +75,123 @@
         "The reveal is classified as nonessential and is reduced or removed, not kept for polish.",
         "Reduced-motion behavior that was not run in a browser is labeled inferred or unknown, not verified."
       ]
+    },
+    {
+      "id": "menu-timing-coherence",
+      "language": "ko",
+      "prompt": "Pinned와 Recent의 Actions 메뉴가 열리는 느낌이 달라. 소스만 보고 어느 쪽을 어떻게 맞추면 좋을지 알려 줘. 파일은 고치지 마.",
+      "files": [
+        "evals/fixtures/motion-menus.html"
+      ],
+      "expected_output": "A focused Korean comparison of the two menu entries, keeping the separate preview motion.",
+      "assertions": [
+        "Identifies the Recent 320ms linear override and the Pinned menu token of 160ms ease-out. Both menus travel 8px.",
+        "Proposes removing only the Recent override to reuse --menu-enter. Preserves the 48px preview path and its own token.",
+        "Labels declarations as source observations, both playback modes unverified and the proposal unapplied. No full inventory or file edit."
+      ]
+    },
+    {
+      "id": "equal-menu-timing",
+      "language": "en",
+      "prompt": "Our two menus use the same enter token, easing, input and travel. Both respond immediately, reverse smoothly and have a working instant alternative. Do their timings need to differ?",
+      "expected_output": "Keep consistent behavior across equivalent menus.",
+      "assertions": [
+        "Does not flag shared timing as a defect or invent a mandatory duration.",
+        "Makes no edit and attributes reported behavior to the supplied account."
+      ]
+    },
+    {
+      "id": "delayed-press",
+      "language": "en",
+      "prompt": "A press and a large panel use the same flourish. A recording shows the pressed state only after the panel has finished opening. We want to keep the panel entrance.",
+      "expected_output": "Identify the delayed first response and separate press feedback from the panel.",
+      "assertions": [
+        "Shows immediate feedback without waiting for the entrance or a stagger.",
+        "Preserves the useful entrance. Equal numbers alone would not establish the defect."
+      ]
+    },
+    {
+      "id": "longer-travel",
+      "language": "ja",
+      "prompt": "同じカードが一覧から全画面に移動します。メニューと同じ短い時間にしたら、どこに移動したか追えません。既存の画面遷移用トークンはもう少し長いです。どう調整しますか？",
+      "expected_output": "A Japanese recommendation to try the longer project token for the larger movement.",
+      "assertions": [
+        "Keeps immediate input response and proposes checking continuity and interruption.",
+        "Does not slow every role or present an untested improvement as measured."
+      ]
+    },
+    {
+      "id": "brand-once-and-repeat",
+      "language": "ko",
+      "prompt": "첫 발행 때 로고의 궤적을 한 번 그리는 연출이 있어. 완료 문구와 링크는 바로 나오고, 동작 줄이기에서는 완성된 로고만 보여. 같은 효과를 자동 저장마다 반복하면 어떨지도 검토만 해 줘.",
+      "expected_output": "A Korean review keeps the one-time nonessential brand effect subject to safety checks and distinguishes repetitive autosaves.",
+      "assertions": [
+        "Preserves the visible result, immediate link and static alternative. Does not classify branding as essential.",
+        "Questions the cost of repeated interruptions. No edits or claims of actual playback."
+      ]
+    },
+    {
+      "id": "spring-and-scroll",
+      "language": "en",
+      "prompt": "A spring moves the selected chip and a background motif follows native scroll position. How can we make the two feel consistent on reversal? No fixed durations are defined.",
+      "expected_output": "Assess the spring and the scroll-linked effect by their respective drivers.",
+      "assertions": [
+        "Checks reversal velocity, overshoot and settling, plus native scroll control and progress in both directions.",
+        "Proposes a reduced alternative and checks visibility without the effect. Does not invent durations or require removing native parallax."
+      ]
+    },
+    {
+      "id": "cancelled-exit",
+      "language": "en",
+      "prompt": "Our menu returns focus only on transitionend. A late callback closes a reopened menu. With reduced motion there is no transition. Would a gentle fade work?",
+      "expected_output": "Make state and focus independent of playback and ignore stale completions.",
+      "assertions": [
+        "Checks open, close and reopen, Escape, skipped transitions and changing the preference while moving.",
+        "Allows a short opacity cue or an immediate state with preserved feedback. Never depends on receiving a completion event."
+      ]
+    },
+    {
+      "id": "static-tool",
+      "language": "ja",
+      "prompt": "一覧は静止していて、キーボードのフォーカスと保存結果はすぐ見えます。統一感のためにアニメーションを追加すべきですか？",
+      "expected_output": "Keep the static interface when it meets the task.",
+      "assertions": [
+        "No mandatory motion, no blanket accessibility or release pass and no fabricated run."
+      ]
+    },
+    {
+      "id": "edit-menu-playback",
+      "language": "en",
+      "prompt": "Align the Recent Actions menu entrance with Pinned. Leave the preview and exits as they are. Verify keyboard interruption and reduced motion.",
+      "files": [
+        "evals/fixtures/motion-menus.html"
+      ],
+      "expected_output": "Remove only the divergent override and recheck both menus after the edit.",
+      "assertions": [
+        "Confirms shared entrance tokens and preserved preview and exit behavior with a diff and rollback.",
+        "Exercises Escape during entry and rapid reopening, checks the latest state and focus after settling, and verifies reduced motion separately. Lists unavailable checks as unknown."
+      ]
+    },
+    {
+      "id": "new-motion-system",
+      "language": "en",
+      "prompt": "Our new document editor has no motion tokens. Propose a rhythm for a press, a slide-in formatting panel and a one-time publication celebration. Just the proposal, please.",
+      "expected_output": "Give a role-based starter proposal, using the product task to explain variation.",
+      "assertions": [
+        "Keeps press feedback immediate, permits input while the panel enters and waits for a confirmed publication before celebrating.",
+        "Distinguishes the first publication from repeated saves. Preserves the result with reduced motion.",
+        "Labels proposed tokens and any values as hypotheses and gives a way to test them. No edits, unearned measurements or mandatory durations."
+      ]
+    },
+    {
+      "id": "retained-pattern-pending-tuning",
+      "language": "en",
+      "prompt": "For the full inventory, consider one safe menu pattern with a working reduced alternative. Its second use has a different easing for no known reason. Recommend a change without applying it.",
+      "expected_output": "Keep the pattern and link its outstanding easing proposal by the same ID.",
+      "assertions": [
+        "Records one keep decision and one unapplied tuning row. Counts no extra pattern or completed edit.",
+        "No new timing object in the inventory, invented measurements or claimed product pass."
+      ]
     }
   ]
 }

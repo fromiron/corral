@@ -16,6 +16,7 @@ import {
   receiptView,
   resultSummary,
   revertView,
+  shownCriteria,
 } from './runResult.ts';
 
 it('sets apart what will not be written and what this run did not change alone', () => {
@@ -111,6 +112,10 @@ it('says a run with a copy was not checked, and says nothing of checks without o
     counterFindings: [],
   };
   expect(hasResult({ ...bare, criteria: { ...bare.criteria, rows: [row] } })).toBe(false);
+  const own = { ...row, isDefault: true as const };
+  const finding = { runId: 'run_1', executionId: 'exec_1', round: 1, text: 'Not done' };
+  expect(shownCriteria([own, { ...row, index: 2 }])).toMatchObject([{ index: 2 }]);
+  expect(shownCriteria([{ ...own, counterFindings: [finding as never] }])).toHaveLength(1);
 
   expect(
     hasResult(resultBundle({ changes: { kind: 'unavailable', reason: 'copy_replaced' } })),

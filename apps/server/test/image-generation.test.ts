@@ -83,7 +83,7 @@ async function endpoint(
   };
 }
 
-describe('configured image generation and immutable bytes (ABS-10)', () => {
+describe('configured image generation and immutable bytes', () => {
   it.each(['started', 'completed'] as const)(
     'a ledger failure at %s cannot leave a confirmed generation or leak cleanup',
     async (stage) => {

@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
+import type { WorkOutcome } from './session/WorkResponse.tsx';
 import { CHECKS_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
@@ -55,7 +56,9 @@ function Ended({
   onInspect,
   held,
   latest,
+  outcome,
 }: {
+  outcome: WorkOutcome | null;
   onOpenBrief: (criterion?: number | 'guide') => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
   onOpenChanges: (review: ReviewSearch) => void;
@@ -67,6 +70,7 @@ function Ended({
   return (
     <div data-counts-files={String(countsChangedFiles(result))}>
       <RunResult
+        outcome={outcome}
         result={result}
         sessionId="session"
         runId="run_2"
@@ -88,6 +92,7 @@ async function mount(
   {
     held = false,
     latest = false,
+    outcome = null as WorkOutcome | null,
     onInspect = vi.fn(),
     onOpenPanel = vi.fn(),
     onOpenChanges = vi.fn(),
@@ -112,6 +117,7 @@ async function mount(
         onOpenChanges={onOpenChanges}
         latest={latest}
         held={held}
+        outcome={outcome}
       />,
     ),
   );
@@ -242,6 +248,28 @@ it('keeps a cancelled recheck visible even though the last completed check passe
   expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
+it('says that checks wait for their turn until one of them runs', async () => {
+  const queued = (state: 'waiting' | 'running') => ({
+    commandId: `command_${state}`,
+    name: state,
+    state,
+    reason: state === 'waiting' ? ('run_live' as const) : null,
+    attempts: 0,
+  });
+  const reading = async (checkQueue: ReturnType<typeof queued>[]) => {
+    const checks = { kind: 'running' as const, completed: 0, total: checkQueue.length };
+    const { container } = await mount(
+      server(async () => resultBundle({ verdict: { ...evaluated, checks }, checkQueue })),
+    );
+    return line(container)?.textContent;
+  };
+  const waiting = await reading([queued('waiting')]);
+  expect(waiting).toContain('RunVerdict.queued{"completed":0,"total":1}');
+  expect(waiting).not.toContain('RunVerdict.running');
+  const started = await reading([queued('waiting'), queued('running')]);
+  expect(started).toContain('RunVerdict.running{"completed":0,"total":2}');
+  expect(started).not.toContain('RunVerdict.queued');
+});
 it('never describes an unavailable end snapshot as changed since the check', async () => {
   const { container } = await mount(
     server(async () =>
@@ -311,6 +339,54 @@ it('counts the changed lines beside the files and offers one way to them', async
   expect(line(container)?.textContent).toContain('+42 −7');
   const beside = [...(line(container)?.parentElement?.querySelectorAll('button') ?? [])];
   expect(beside.map((button) => button.textContent).slice(1)).toEqual(['RunVerdict.review']);
+});
+
+const conditions: WorkOutcome = {
+  phase: 'needs_changes',
+  checkIds: [bundleCheck('lint', 'fail').commandId],
+  attention: true,
+  icon: null,
+  heading: <span>Changes needed</span>,
+  note: 'lint failed',
+  actions: <button type="button">Ask for a fix</button>,
+  details: <p>lint: fail</p>,
+};
+
+it('says what the request’s conditions came to and what the run changed in one row', async () => {
+  const workspaces = server(async () =>
+    resultBundle({
+      verdict: evaluated,
+      checks: [bundleCheck('lint', 'fail'), bundleCheck('unit', 'pass')],
+    }),
+  );
+  const { container } = await mount(workspaces, vi.fn(), { outcome: conditions });
+  expect(container.querySelectorAll('[data-testid="run-result"]')).toHaveLength(1);
+  expect(container.querySelector('[data-testid="run-outcome"]')).toBeNull();
+  expect(line(container)?.textContent).toMatch(/^Changes needed.*lint failed.*2/);
+  // The run's own state would say it a second time beside the request's.
+  expect(line(container)?.textContent).not.toContain('succeeded');
+  expect([...container.querySelectorAll('button')].map((node) => node.textContent)).toContain(
+    'Ask for a fix',
+  );
+  await open(container);
+  expect(container.textContent).toContain('lint: fail');
+  // A check the conditions already list is not listed again among the run's.
+  const listed = [...container.querySelectorAll('li')].map((row) => row.textContent ?? '');
+  expect(listed.some((text) => text.includes('unit'))).toBe(true);
+  expect(listed.some((text) => text.includes('lint'))).toBe(false);
+});
+
+it('keeps the request’s outcome where the run left no result to read', async () => {
+  const { container } = await mount(
+    server(async () => Promise.reject(absent())),
+    vi.fn(),
+    {
+      outcome: conditions,
+    },
+  );
+  const row = container.querySelector('[data-testid="run-outcome"]');
+  expect(row?.textContent).toContain('Changes needed');
+  expect(row?.textContent).toContain('Ask for a fix');
 });
 
 it('says a finished run’s result in one line and reads no plan until the person opens it', async () => {

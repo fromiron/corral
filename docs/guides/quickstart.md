@@ -2,7 +2,7 @@
 
 Start with one model and one request. This guide follows a checkout bug from a conversation to the changed files, checks and [Brief](../../README.md#terms). You can stop after review or open a pull request.
 
-[Download Corral](../../README.md#download) or [build from source](../../README.md#build-from-source). The desktop app includes its local runtime. From a checkout, use `pnpm dev --live` for a connected model. Plain `pnpm dev` runs a simulation. For a tour without a model, choose **Explore a recorded sample** in an empty project.
+[Download Corral](../../README.md#download) or [build from source](../../README.md#build-from-source). The desktop app includes its local runtime. From a checkout, use `pnpm dev --live` for a connected model. Plain `pnpm dev` runs a simulation. For a tour without a model, choose **See the demo without a model** on the first screen.
 
 ## 1. Connect a model
 
@@ -20,11 +20,11 @@ For a question that needs no files, go straight to [sending the request](#4-send
 
 ## 3. Link the folder and choose a worktree
 
-1. Open **Settings → Project → Folders & tools**. Select the project, choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
+1. Open **Settings** and select your project under **Project**. Choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
 2. Back in the conversation, choose **Worktree** under **Where the next request runs**. Sending the request creates the worktree. To create it first, open **Changes → Set up a worktree** and choose **Make a worktree from** the displayed commit.
 3. Check the starting commit. A worktree requires a Git repository and leaves out uncommitted edits by default. To bring those edits along, choose **Source HEAD + uncommitted changes** when available. **Source folder** lets the run work directly in the linked folder, including a non-Git folder. In that mode, managed file tools only read files, but commands can change the source folder. Neither option is an OS sandbox.
 
-If the repository has a `.corral/` folder, **Folders & tools → Shared config** lets you inspect its skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.
+If the repository has a `.corral/` folder, **Shared config** on the same page lets you inspect its skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.
 
 ## 4. Send the request
 
@@ -34,25 +34,25 @@ Watch progress above the composer. Send a message to the agent while it works. F
 
 ## 5. Inspect changes, checks and the Brief
 
-Expand the run's result to see changed files. Open a file to inspect its diff. In the checkout example, check that the implementation keeps distinct errors in order and that the test covers both duplicates and distinct messages.
+Choose **Review changes** under the answer. The changes open in the side panel, with each file's diff in place. In the checkout example, check that the implementation keeps distinct errors in order and that the test covers both duplicates and distinct messages.
 
-Open **Changes** in the side panel. If it is closed, use **Show or hide the panel** and choose **Changes** from the empty panel or the **+** menu.
+To come back later, use **Show or hide the panel** and choose **Changes** from the empty panel or the **+** menu. The panel lists the files first and their **Evidence** below.
 
-- **Review** shows file changes. Check the comparison scope to distinguish this run from the whole conversation.
-- **Checks** lets you run a registered check and read its output. If the tree changed after a check, run it again before relying on the result.
-- **Brief** compares the starting tree (Base) with the current working tree (Head). A pass on Head with *Not run* on Base establishes only the Head result. **Observed** identifies a tree Corral checked, **Stale** marks earlier evidence and **Agent summary** identifies the agent's account.
-- **Completion criteria** in the Brief link to review findings and the checks they cite. A criterion from a meeting links back to its card or remaining dissent.
+- Check the comparison scope above the files to distinguish this run from the whole conversation.
+- **Checks** lets you run a registered check and read its output. If the tree changed after a check, run it again before relying on the result. **Check records** in the **⋯** menu keeps the earlier ones.
+- Evidence compares the starting tree (Base) with the current working tree (Head). When a check fails after a run, Corral runs it on Base too, so you can tell a new failure from an old one. **Observed** identifies a tree Corral checked, **Stale** marks earlier evidence and **Agent summary** identifies the agent's account.
+- **Completion criteria** link to review findings and the checks they cite. A criterion from a meeting links back to its card or remaining dissent.
 - For a registered visual scenario, choose **Capture pair** to capture both trees in disposable copies. Compare them with **Curtain**, **Side by side** or **Pixel diff**.
 
-Choose **Copy link to Brief** from the **Changes** menu for a narrow view. If you want to test alternatives from the same starting point, choose **Compare models** before you send the request.
+If you want to test alternatives from the same starting point, choose **Compare models** before you send the request.
 
 ## 6. Keep the changes or open a pull request
 
-Review the plan before applying worktree changes to the source folder. To share a branch instead, use **Changes → Git** to commit in the worktree and push the branch. For a github.com repository, sign in with GitHub CLI (`gh`) and open a pull request from **Changes**.
+Review the plan before applying worktree changes to the source folder. To share a branch instead, open **Git** from the **⋯** menu of **Changes** to commit in the worktree and push the branch. For a github.com repository, sign in with GitHub CLI (`gh`) and open a pull request from **Changes**.
 
 Choose the target branch under **Base** and review the draft before submitting. The [pull request settings](../specs/features/pull-requests.md#pr에-싣는-것) control the evidence sections, including `## Testing` and `## Proof Brief`. Work handed off from a meeting can also include `## Decision`. Corral refuses to open the pull request if the remote head has moved.
 
-Capture uploads are off by default. Under **Settings → Project → Pull requests → Captures in pull requests**, choose a dedicated branch in the same repository or another GitHub repository. Check the pairs, destination and visibility in the dialog. Clear the attachment checkbox to open the pull request without uploading images.
+Capture uploads are off by default. In **Settings**, select your project and find **Pull requests → Captures in pull requests**. There, choose a dedicated branch in the same repository or another GitHub repository. Check the pairs, destination and visibility in the dialog. Clear the attachment checkbox to open the pull request without uploading images.
 
 ### Review a linked pull request
 
@@ -72,17 +72,16 @@ Returning to a saved file link restores the selection even when the file is on a
 
 ### Decide in a meeting
 
-1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Give each participant a model, choose a **Secretary model**, then choose **Create meeting**.
-2. Turn on **Blind round** in the message box and send the question. Every participant answers at once without seeing the others, and the answers appear together. In a linked folder, participants can list and read files before they answer. Each answer shows the files it read.
-3. Choose **Ask secretary to summarize**. The whiteboard sorts the minutes into issues, participant positions, agreements, remaining dissent, unverified facts and a decision candidate.
-4. Work the cards from each card's menu, its context menu, or the bar that appears when you check cards. Choose **Pin passage**, **Group as alternatives**, **Ask for a challenge**, **Adopt as…** or **Reject**. A challenge sends the chosen card to the participants you pick as a new round.
-5. On the decision candidate, choose **Review and adopt**, check the draft, then choose **Adopt decision**. The decision is saved as the next version (Decision v1, v2…), and each adopted line keeps its link to the card it came from.
+1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Pick a team or the participants, check their models and the **Secretary model**, then choose **Create meeting**.
+2. Send your question. The meeting picks who answers. To pick yourself, press a participant sitting behind the message box, write `@name`, or use the **To** button. In a linked folder, participants can list and read files before they answer. Each answer shows the files it read.
+3. Choose **To → Answer apart** for independent opinions. Every participant answers at once without seeing the others, and the answers appear together.
+4. The secretary keeps **Decisions** beside the conversation up to date. Under **To decide**, pick one of the options or write your own. Under **To check**, rule on disagreements and unverified facts. Everything you settled is under **Decided**, and you can undo it there. For the full minutes, choose **Take notes now** from the panel's menu.
 
 ### Hand off the decision
 
-1. Choose **Hand off to work** on the adopted decision. Pick a **Target conversation** or **Create new conversation**.
-2. Check the completion criteria and model for the request.
-3. Choose **Hand off and start** to start the run, or **Hand off as draft** to leave it waiting in the target conversation.
+1. Choose **Hand off to work** at the bottom of the decisions. You can hand off while decisions are still open.
+2. Check the task, the completion criteria and the model. The details hold the target conversation, the permissions and **Hand off as draft**.
+3. Choose **Start** to begin the work in a new conversation.
 
 Review **Permissions** in the handoff before starting.
 

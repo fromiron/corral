@@ -1,4 +1,5 @@
 import type { ConversationBranchDraft } from '@corral/contracts';
+import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { queuedEntriesInStartOrder, type RunSummary, type WorkSession } from '@corral/core';
 import { type AnswerAsRequest, Button, cn, fontWeights, useSize } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
@@ -31,7 +32,12 @@ import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
 import { PendingTray } from './PendingTray.tsx';
 import { useRunRecords } from './runRecords.ts';
 import { EntryCard, RunCard } from './SessionEntries.tsx';
-import type { ResultActions } from './WorkResponse.tsx';
+import {
+  pendingWork,
+  type ResultActions,
+  useWorkResponse,
+  WorkResponseContext,
+} from './WorkResponse.tsx';
 
 const NO_READS = { read: 0, started: () => 0 };
 
@@ -198,6 +204,14 @@ export function WorkTab({
   const folderAccess = folder.access;
   const folderAction = folderAccess === 'unlinked' || folderAccess === 'missing';
   const rowOf = (runId: string) => runRow(anchors, loose, runId);
+  const openArtifact = (run: string, artifact: string) =>
+    onPanel('run', { run, view: 'run', artifact, result: undefined });
+  const holder = runs.findLast(pendingWork);
+  const work = useWorkResponse({
+    run: holder && TERMINAL_RUN_STATUSES.has(holder.status) ? holder : undefined,
+    onChange,
+    openArtifact,
+  });
   const [landing, setLanding] = useState<string | null | undefined>(undefined);
   if (landing === undefined && runsListed && seenAtEntry !== undefined) {
     const runId = unseenAnswerRun(runs, seenAtEntry);
@@ -241,6 +255,33 @@ export function WorkTab({
       />
     ),
   });
+  const entryCard = (entry: (typeof session.entries)[number], runOnly: boolean): ReactNode => {
+    const within =
+      entry.intent !== 'steer' && entry.runId ? placement.readWithin.get(entry.runId) : undefined;
+    return (
+      <EntryCard
+        key={entry.entryId}
+        resultRef={resultRef}
+        projectId={session.projectId}
+        sessionId={session.sessionId}
+        entry={entry}
+        runs={runs}
+        artifactMetadataVersion={artifactMetadataVersion}
+        onPanel={onPanel}
+        {...(entry.intent === 'steer' ? steerProps(entry) : {})}
+        carried={placement.carriedOf.get(entry.entryId)}
+        carriedHere={placement.carriesActions.has(entry.entryId)}
+        runOnly={runOnly}
+        sourceShown={placement.sourced.has(entry.entryId)}
+        resendDropped={placement.resendDropped.get(entry.entryId)}
+        runsListed={runsListed}
+        arriving={Boolean(entry.runId && arriving.has(entry.runId))}
+        failedStarts={placement.failedStarts.get(entry.entryId)}
+        superseded={placement.superseded.has(entry.entryId)}
+        readWithin={within?.map((steer) => entryCard(steer, false))}
+      />
+    );
+  };
   const groupItem = (reading: (typeof groups)[number]) => ({
     id: `attempts:${reading.group.groupId}`,
     content: <AttemptGroupRow sessionId={session.sessionId} reading={reading} />,
@@ -265,229 +306,212 @@ export function WorkTab({
       <DelegationConversation.Provider
         value={{ canOpen: canOpenDelegation, focus: returning, message: currentSearch.message }}
       >
-        <ChatView
-          aside={aside}
-          centerEmpty={!branch}
-          head={
-            session.goal ? (
-              <GoalHead
-                sessionId={session.sessionId}
-                goal={session.goal}
-                runStatus={runs.find((run) => run.runId === session.goal?.currentRunId)?.status}
-                revision={session.goalRevision ?? 0}
-                open={goalOpen}
-                onOpenChange={setGoalOpen}
-                onChange={onChange}
-              />
-            ) : undefined
-          }
-          key={session.sessionId}
-          sessionId={session.sessionId}
-          messageId={messageId}
-          messagePart={returning ? `delegation:${returning.taskId}` : undefined}
-          messageOffset={
-            returning &&
-            capturedReturn?.runId === returning.runId &&
-            capturedReturn.taskId === returning.taskId
-              ? capturedReturn.offset
-              : linkedMessage
-                ? READING_TOP_PAD
-                : 0
-          }
-          onMessagePlaced={
-            returning || (departure && linkedMessage)
-              ? () => {
-                  if (departure) {
-                    forgetDelegationReturn(session.sessionId, departure);
-                    setDeparture(undefined);
+        <WorkResponseContext.Provider value={work}>
+          <ChatView
+            aside={aside}
+            centerEmpty={!branch}
+            head={
+              session.goal ? (
+                <GoalHead
+                  sessionId={session.sessionId}
+                  goal={session.goal}
+                  runStatus={runs.find((run) => run.runId === session.goal?.currentRunId)?.status}
+                  revision={session.goalRevision ?? 0}
+                  open={goalOpen}
+                  onOpenChange={setGoalOpen}
+                  onChange={onChange}
+                />
+              ) : undefined
+            }
+            key={session.sessionId}
+            sessionId={session.sessionId}
+            messageId={messageId}
+            messagePart={returning ? `delegation:${returning.taskId}` : undefined}
+            messageOffset={
+              returning &&
+              capturedReturn?.runId === returning.runId &&
+              capturedReturn.taskId === returning.taskId
+                ? capturedReturn.offset
+                : linkedMessage
+                  ? READING_TOP_PAD
+                  : 0
+            }
+            onMessagePlaced={
+              returning || (departure && linkedMessage)
+                ? () => {
+                    if (departure) {
+                      forgetDelegationReturn(session.sessionId, departure);
+                      setDeparture(undefined);
+                    }
+                    if (returning) setPlacedReturn(returnKey);
                   }
-                  if (returning) setPlacedReturn(returnKey);
-                }
-              : undefined
-          }
-          landOn={landing ?? null}
-          outline={
-            conversationInoperable
-              ? undefined
-              : outlineItems({
-                  turns: branch?.turns ?? [],
-                  entries: session.entries,
-                  runOnly: placement.runOnly,
-                })
-          }
-          sent={sent}
-          header={
-            <>
-              {branch ? <BranchDraftOrigin draft={branch} /> : null}
-              {origin && parentId ? (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  className="self-start"
-                  render={
-                    <Link
-                      to="/sessions/$sessionId"
-                      params={{ sessionId: parentId }}
-                      search={{
-                        compose: true,
-                        delegationRun: origin.sourceRunId,
-                        delegationTask: origin.sourceTaskId,
-                        message: parentMessage,
-                      }}
-                    />
-                  }
-                >
-                  <ArrowLeft />
-                  {turn('returnToDelegation')}
-                </Button>
-              ) : null}
-              <MeetingHandoffLinks
-                key={`handoffs:${session.sessionId}`}
-                sessionId={session.sessionId}
-              />
-            </>
-          }
-          items={[
-            ...(branch?.turns.map((turn) => ({
-              id: branchRow(turn.runId),
-              content: <BranchHistoryTurn sessionId={session.sessionId} turn={turn} />,
-            })) ?? []),
-            ...(session.imported
-              ? [
-                  {
-                    id: IMPORTED_HISTORY_ROW,
-                    content: (
-                      <ImportedHistory sessionId={session.sessionId} origin={session.imported} />
-                    ),
-                  },
-                ]
-              : []),
-            ...session.entries.filter(inConversation).flatMap((entry, index, entries) => [
+                : undefined
+            }
+            landOn={landing ?? null}
+            outline={
+              conversationInoperable
+                ? undefined
+                : outlineItems({
+                    turns: branch?.turns ?? [],
+                    entries: session.entries,
+                    runOnly: placement.runOnly,
+                  })
+            }
+            sent={sent}
+            header={
+              <>
+                {branch ? <BranchDraftOrigin draft={branch} /> : null}
+                {origin && parentId ? (
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    className="self-start"
+                    render={
+                      <Link
+                        to="/sessions/$sessionId"
+                        params={{ sessionId: parentId }}
+                        search={{
+                          compose: true,
+                          delegationRun: origin.sourceRunId,
+                          delegationTask: origin.sourceTaskId,
+                          message: parentMessage,
+                        }}
+                      />
+                    }
+                  >
+                    <ArrowLeft />
+                    {turn('returnToDelegation')}
+                  </Button>
+                ) : null}
+                <MeetingHandoffLinks
+                  key={`handoffs:${session.sessionId}`}
+                  sessionId={session.sessionId}
+                />
+              </>
+            }
+            items={[
+              ...(branch?.turns.map((turn) => ({
+                id: branchRow(turn.runId),
+                content: <BranchHistoryTurn sessionId={session.sessionId} turn={turn} />,
+              })) ?? []),
+              ...(session.imported
+                ? [
+                    {
+                      id: IMPORTED_HISTORY_ROW,
+                      content: (
+                        <ImportedHistory sessionId={session.sessionId} origin={session.imported} />
+                      ),
+                    },
+                  ]
+                : []),
+              ...session.entries.filter(inConversation).flatMap((entry, index, entries) => [
+                ...groups
+                  .filter(
+                    ({ group }) =>
+                      group.createdAt < entry.createdAt &&
+                      group.createdAt >= (entries[index - 1]?.createdAt ?? ''),
+                  )
+                  .map(groupItem),
+                {
+                  id: entry.entryId,
+                  content: entryCard(entry, placement.runOnly.has(entry.entryId)),
+                },
+                ...(followUps.get(entry.entryId) ?? []).map(runItem),
+              ]),
+              ...unplaced.map(runItem),
               ...groups
                 .filter(
                   ({ group }) =>
-                    group.createdAt < entry.createdAt &&
-                    group.createdAt >= (entries[index - 1]?.createdAt ?? ''),
+                    group.createdAt >=
+                    (session.entries.filter(inConversation).at(-1)?.createdAt ?? ''),
                 )
                 .map(groupItem),
-              {
-                id: entry.entryId,
-                content: (
-                  <EntryCard
-                    resultRef={resultRef}
-                    projectId={session.projectId}
-                    sessionId={session.sessionId}
-                    entry={entry}
-                    runs={runs}
-                    artifactMetadataVersion={artifactMetadataVersion}
-                    onPanel={onPanel}
-                    {...(entry.intent === 'steer' ? steerProps(entry) : {})}
-                    carried={placement.carriedOf.get(entry.entryId)}
-                    carriedHere={placement.carriesActions.has(entry.entryId)}
-                    runOnly={placement.runOnly.has(entry.entryId)}
-                    sourceShown={placement.sourced.has(entry.entryId)}
-                    resendDropped={placement.resendDropped.get(entry.entryId)}
-                    runsListed={runsListed}
-                    arriving={Boolean(entry.runId && arriving.has(entry.runId))}
-                    superseded={placement.superseded.has(entry.entryId)}
-                  />
-                ),
-              },
-              ...(followUps.get(entry.entryId) ?? []).map(runItem),
-            ]),
-            ...unplaced.map(runItem),
-            ...groups
-              .filter(
-                ({ group }) =>
-                  group.createdAt >=
-                  (session.entries.filter(inConversation).at(-1)?.createdAt ?? ''),
-              )
-              .map(groupItem),
-          ]}
-          composer={
-            <PendingTray
-              key={session.sessionId}
-              sessionId={session.sessionId}
-              runs={runs}
-              entries={session.entries}
-              answerAsRequest={(requestId, text, answerLayout) =>
-                answers.current
-                  ? answers.current(requestId, text, answerLayout)
-                  : Promise.resolve(tRefusal('other'))
-              }
-              // A decision's subject opens as a document over the run record, as on the run page.
-              onOpenArtifact={(run, artifact) =>
-                onPanel('run', { run, view: 'run', artifact, result: undefined })
-              }
-              render={(response) => (
-                <Composer
-                  response={response}
-                  openArtifact={(run, artifact) =>
-                    onPanel('run', { run, view: 'run', artifact, result: undefined })
-                  }
-                  answerRef={answers}
-                  resultRef={resultRef}
-                  {...(branch ? { branchDraft: branch } : {})}
-                  conversationInoperable={conversationInoperable}
-                  session={session}
-                  runs={runs}
-                  runsListed={runsListed}
-                  active={active}
-                  onViewRun={(run, execution) =>
-                    onPanel('run', { run, ...(execution ? { execution } : {}) })
-                  }
-                  revealRun={(run) => {
-                    if (!onPlace) return false;
-                    // The conversation's own place for it: the request that started it, else the run.
-                    const item = run
-                      ? (session.entries.find((entry) => entry.runId === run)?.entryId ??
-                        loose.find((summary) => summary.runId === run)?.runId)
-                      : undefined;
-                    if (run && !item) return false;
-                    onPlace(item);
-                    return true;
-                  }}
-                  queued={queued}
-                  onChange={onChange}
-                  onSent={() => setSent((count) => count + 1)}
-                  onGoalShown={() => setGoalOpen(true)}
-                  reference={reference}
-                  onReferenceUsed={onReferenceUsed}
-                  folder={folder}
-                  {...(folderAction
-                    ? { onFolderAction: () => onPanel('changes') }
-                    : folderAccess === 'unknown' && home && workspaces && binding === null
-                      ? { onWorkFolder: () => onPanel('changes') }
-                      : {})}
-                />
-              )}
-            />
-          }
-        >
-          <section aria-label={t('heading')}>
-            {home ? (
-              // The kit home composition: a centered title right above the composer.
-              <div className="flex flex-col items-center gap-2 text-center">
-                <h2
-                  className={cn(size.type.display, 'm-0 text-foreground')}
-                  style={{ fontVariationSettings: fontWeights.bold }}
-                >
-                  {td('homeTitle')}
-                </h2>
-                {/* The purpose given when the session was made, not an explanation. */}
-                {session.objective ? (
-                  <p className="m-0 max-w-md text-ui text-muted-foreground">{session.objective}</p>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        </ChatView>
+            ]}
+            tray={
+              <PendingTray
+                key={session.sessionId}
+                sessionId={session.sessionId}
+                runs={runs}
+                entries={session.entries}
+                answerAsRequest={(requestId, text, answerLayout) =>
+                  answers.current
+                    ? answers.current(requestId, text, answerLayout)
+                    : Promise.resolve(tRefusal('other'))
+                }
+                // A decision's subject opens as a document over the run record, as on the run page.
+                onOpenArtifact={openArtifact}
+                onViewRun={(run) => onPanel('run', { run })}
+                decision={work?.decision}
+              />
+            }
+            composer={
+              <Composer
+                work={work}
+                answerRef={answers}
+                resultRef={resultRef}
+                {...(branch ? { branchDraft: branch } : {})}
+                conversationInoperable={conversationInoperable}
+                session={session}
+                runs={runs}
+                runsListed={runsListed}
+                active={active}
+                onViewRun={(run, execution) =>
+                  onPanel('run', { run, ...(execution ? { execution } : {}) })
+                }
+                revealRun={(run) => {
+                  if (!onPlace) return false;
+                  // The conversation's own place for it: the request that started it, else the run.
+                  const item = run
+                    ? (session.entries.find((entry) => entry.runId === run)?.entryId ??
+                      loose.find((summary) => summary.runId === run)?.runId)
+                    : undefined;
+                  if (run && !item) return false;
+                  onPlace(item);
+                  return true;
+                }}
+                queued={queued}
+                onChange={onChange}
+                onSent={() => setSent((count) => count + 1)}
+                onGoalShown={() => setGoalOpen(true)}
+                reference={reference}
+                onReferenceUsed={onReferenceUsed}
+                folder={folder}
+                {...(folderAction
+                  ? { onFolderAction: () => onPanel('changes') }
+                  : folderAccess === 'unknown' && home && workspaces && binding === null
+                    ? { onWorkFolder: () => onPanel('changes') }
+                    : {})}
+              />
+            }
+          >
+            <section aria-label={t('heading')}>
+              {home ? (
+                // The kit home composition: a centered title right above the composer.
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <h2
+                    className={cn(size.type.display, 'm-0 text-foreground')}
+                    style={{ fontVariationSettings: fontWeights.bold }}
+                  >
+                    {td('homeTitle')}
+                  </h2>
+                  {/* The purpose given when the session was made, not an explanation. */}
+                  {session.objective ? (
+                    <p className="m-0 max-w-md text-ui text-muted-foreground">
+                      {session.objective}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          </ChatView>
+        </WorkResponseContext.Provider>
       </DelegationConversation.Provider>
       <ConversationFind
         key={session.sessionId}
         session={session}
         loose={loose}
         runOnly={placement.runOnly}
+        readWithin={placement.readWithin}
         revision={artifactMetadataVersion}
       />
     </>

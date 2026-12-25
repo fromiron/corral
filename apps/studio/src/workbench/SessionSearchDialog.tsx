@@ -1,4 +1,8 @@
-import type { SessionSearchHit, SessionSearchSource } from '@corral/contracts';
+import {
+  ASSISTANT_PROJECT_ID,
+  type SessionSearchHit,
+  type SessionSearchSource,
+} from '@corral/contracts';
 import {
   Badge,
   Button,
@@ -16,6 +20,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useRemembered } from '../pages/Workbench.tsx';
 import { useServices } from '../services.tsx';
+import { useAssistant } from './assistant.ts';
 import { SessionTriageStatus } from './SessionTriageStatus.tsx';
 import { useSessionSearch } from './searchData.ts';
 
@@ -89,6 +94,7 @@ function SearchResult({
 }) {
   const t = useTranslations('SessionSearch');
   const tw = useTranslations('Workbench');
+  const assistant = useAssistant();
   const sources = hit.sources ?? [hit];
   const branch = hit.branch && !hit.excerpt.includes(hit.branch) ? hit.branch : null;
   const link = (source: SessionSearchSource, content: ReactNode) => (
@@ -117,6 +123,7 @@ function SearchResult({
   const content = (
     <>
       <span className="block text-caption text-muted-foreground">
+        {hit.projectId === ASSISTANT_PROJECT_ID ? `${assistant.name} · ` : ''}
         {hit.runNumber ? `${tw('runNumber', { number: hit.runNumber })} · ` : ''}
         {[...new Set(sources.map((source) => t(`kind.${source.kind}`)))].join(' · ')}
         {hit.archived ? ` · ${t('archived')}` : ''}

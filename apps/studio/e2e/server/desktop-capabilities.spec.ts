@@ -29,16 +29,17 @@ import {
   closePanel,
   closeSettings,
   newConversation,
-  openChangesView,
-  openFolderSettings,
+  openHarnessPart,
   openPane,
   openPanelTab,
+  openProjectSettings,
+  openReviewFile,
   panelToggle,
   requestBox,
-  showReviewFiles,
+  saveHarness,
   stopRun,
 } from '../workbench.ts';
-import { watchErrors } from './harness.ts';
+import { meetAssistant, watchErrors } from './harness.ts';
 
 // Only the remote model response is deterministic. The Pi worker process, every
 // Coordinator approval, the native command job and managed file broker are production.
@@ -123,6 +124,7 @@ const test = base.extend<{ capability: CapabilityFixture }>({
     });
     // The same error watch as the shared harness, including its one expected 404.
     const errors = watchErrors(page);
+    meetAssistant(workspace);
     const server = await startCorralServer({
       workspace,
       worktreeRoot: worktrees,
@@ -182,19 +184,21 @@ const tools = [
 
 async function prepareSession(page: Page, capability: CapabilityFixture, useTools = true) {
   await capability.open('/');
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   await folder.getByLabel('Path on this computer').fill(capability.source);
   await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
   await closeSettings(page);
 
-  await page.goto(`${capability.server.url}/settings/harness?projectId=default`);
+  await page.goto(`${capability.server.url}/library/harness?project=default`);
   await page.getByRole('button', { name: 'New Harness', exact: true }).click();
   await page.getByLabel('Harness name', { exact: true }).fill('Native integration work');
   await page.getByRole('combobox', { name: 'Policy', exact: true }).click();
   await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
-  await page.getByLabel('Allowed tool names', { exact: true }).fill(tools.join(', '));
-  await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
-  await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
+  await openHarnessPart(page, 'Allowed tool names');
+  await page
+    .getByRole('textbox', { name: 'Allowed tool names', exact: true })
+    .fill(tools.join(', '));
+  await saveHarness(page, 1);
   const response = await page.request.get(`${capability.server.url}/api/v1/harness/profiles`);
   expect(response.ok()).toBe(true);
   const profile = ((await response.json()) as HarnessProfileRevision[]).find(
@@ -226,7 +230,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture, useTool
     .find((path) => existsSync(join(path, '.git')));
   if (!worktree) throw new Error('The UI did not create the managed Git working copy');
   if (useTools) {
-    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('button', { name: 'Add to request', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Request tools' }).click();
     const dialog = page.getByRole('dialog', { name: 'Request tools' });
     await dialog.getByRole('combobox', { name: 'Editing mode' }).click();
@@ -243,12 +247,14 @@ async function approval(page: Page, name: string) {
     .locator('[data-pending-tray] [data-testid^="approval-"]')
     .filter({ hasText: `${name} · corral` });
   await expect(card).toBeVisible({ timeout: 30000 });
-  // One approval in the dock, never a second decision in the transcript.
-  await expect(page.getByTestId('chat-timeline').locator('[data-approval]')).toHaveCount(0);
+  // One card answers it, in the conversation, never a second one by the composer.
+  await expect(page.locator('[data-approval]')).toHaveCount(1);
+  await expect(page.getByTestId('chat-composer').locator('[data-approval]')).toHaveCount(0);
   await expect(page).toHaveURL(/\/sessions\/session_/);
+  await card.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(card.getByRole('link', { name: 'Tool rules for future runs' })).toHaveAttribute(
     'href',
-    /\/settings\/harness\?returnTo=/,
+    /\/library\/harness\?returnTo=/,
   );
   return card;
 }
@@ -350,32 +356,17 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     exitCode: 0,
     cleanupConfirmed: true,
   });
-  // With a worktree the Changes view opens on its brief (workbench.md: "변경 화면은 대화에
-  // Worktree가 있으면 브리프 보기로, 없으면 검토 보기로 열린다"); its review holds the files.
   await openPanelTab(page, 'Changes');
-  await expect(
-    page
-      .getByRole('tablist', { name: 'Changes views', exact: true })
-      .getByRole('tab', { name: 'Brief', exact: true }),
-  ).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('changes');
-  await openChangesView(page, 'Review');
-  await (await showReviewFiles(page)).getByRole('button', { name: /command\.txt/ }).click();
-  await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
-  await (await showReviewFiles(page)).getByRole('button', { name: /README\.md/ }).click();
-  await expect(page.getByTestId('file-diff')).toContainText('updated by Hashline');
+  await expect(await openReviewFile(page, /command\.txt/)).toContainText('created by run_command');
+  await expect(await openReviewFile(page, /README\.md/)).toContainText('updated by Hashline');
   const { projection } = current(capability);
   const ran = Object.values(projection.toolCalls).find(
     (call) => call.name === 'run_command' && call.phase === 'finished',
   );
   if (!ran) throw new Error('Expected an observed command call');
-  await page
-    .getByRole('group', { name: 'Workspace' })
-    .getByRole('button', { name: 'Trace', exact: true })
-    .click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   const entry = page.locator(`[data-step-entry="${ran.executionId}"]`);
-  const expand = entry.locator('button[aria-expanded]');
-  if ((await expand.getAttribute('aria-expanded')) !== 'true') await expand.click();
   await entry.locator(`[data-trace-call="${ran.toolCallId}"] button`).click();
   const inspector = page.getByTestId('trace-call');
   await expect(inspector).toContainText('before and after the command');
@@ -504,7 +495,7 @@ for (const cancelScope of ['run', 'command'] as const) {
 }
 
 // the composer no longer starts a review-only reader beside a running writer, so
-// ABS-06's same-session reader is not reachable here; the other-session writer still is.
+// A same-session reader is not reachable here; the other-session writer still is.
 test('a session writer and another session’s writer keep separate controls', async ({
   page,
   capability,

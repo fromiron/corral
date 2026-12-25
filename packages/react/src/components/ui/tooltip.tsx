@@ -50,7 +50,7 @@ const DEFAULT_DELAY = 200;
  */
 const TOOLTIP_SURFACE = cn(
   'bg-foreground text-background text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] px-2 py-1',
-  '[text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both]:py-2',
+  'trim-label supports-[text-box:trim-both]:py-2',
 );
 
 // Whether a <TooltipProvider> is above. A per-instance Provider is only added

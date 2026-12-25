@@ -1,6 +1,7 @@
 import type { WorkspacesApi } from '@corral/client';
 import type { LspProposal, LspProposalSummary } from '@corral/contracts';
 import {
+  BusyStatus,
   Button,
   Dialog,
   DialogContent,
@@ -9,9 +10,10 @@ import {
   fontWeights,
   Select,
 } from '@corral/react/components';
-import { RefreshCw } from '@corral/react/icons';
+import { FileCode, RefreshCw } from '@corral/react/icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { EvidenceRow } from './EvidenceRow.tsx';
 
 export function LspProposals({
   api,
@@ -30,11 +32,12 @@ export function LspProposals({
   renderFile(proposal: LspProposal, file: LspProposal['files'][number]): ReactNode;
 }) {
   const t = useTranslations('LspProposals');
+  const te = useTranslations('ReviewEvidence');
   const [items, setItems] = useState<LspProposalSummary[]>([]);
   const [selected, setSelected] = useState<string | null>(null),
     [detail, setDetail] = useState<LspProposal | null>(null),
     [path, setPath] = useState('');
-  const [busy, setBusy] = useState(false),
+  const [acting, setActing] = useState<'apply' | 'dismiss' | null>(null),
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -76,7 +79,7 @@ export function LspProposals({
   }, [api, sessionId, selected, t]);
   async function act(action: 'apply' | 'dismiss') {
     if (!detail) return;
-    setBusy(true);
+    setActing(action);
     setError('');
     try {
       const updated = await (action === 'apply'
@@ -88,43 +91,53 @@ export function LspProposals({
     } catch (error) {
       setError(error instanceof Error ? error.message : t('loadFailed'));
     } finally {
-      setBusy(false);
+      setActing(null);
     }
   }
+  const busy = acting !== null;
   const file = detail?.files.find((file) => file.path === path);
-  // Nothing proposed and nothing failed: the area is not there at all.
   if (items.length === 0 && !error && selected === null) return null;
+  const waiting = items.filter((item) => item.state === 'pending').length;
   return (
-    <section className="flex flex-col gap-2 border-t border-border pt-3" aria-label={t('heading')}>
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('heading')}
-        </h3>
+    <EvidenceRow
+      name="proposals"
+      icon={<FileCode />}
+      title={t('heading')}
+      tone={error && !selected ? 'fail' : waiting ? 'warn' : 'quiet'}
+      result={
+        error && !selected
+          ? t('loadFailed')
+          : te(waiting ? 'proposalsWaiting' : 'proposalsDone', { count: waiting || items.length })
+      }
+    >
+      <section className="flex flex-col gap-2" aria-label={t('heading')}>
+        {items.map((item) => (
+          <div
+            key={item.proposalId}
+            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+          >
+            <Button
+              size="row"
+              variant="tertiary"
+              className="max-w-full"
+              onClick={() => setSelected(item.proposalId)}
+            >
+              {t('review', { title: item.title })}
+            </Button>
+            <span className="text-caption text-muted-foreground">
+              {t(`states.${item.state}`)} · {t('files', { count: item.files.length })}
+            </span>
+          </div>
+        ))}
         <Button
           variant="ghost"
-          size="icon"
-          aria-label={t('refresh')}
-          title={t('refresh')}
+          className="self-start"
           onClick={() => setRefresh((current) => current + 1)}
         >
-          <RefreshCw />
+          <RefreshCw aria-hidden />
+          {t('refresh')}
         </Button>
-      </div>
-      {items.map((item) => (
-        <div key={item.proposalId} className="flex flex-col gap-1 border-b border-border pb-2">
-          <Button variant="tertiary" onClick={() => setSelected(item.proposalId)}>
-            {t('review', { title: item.title })}
-          </Button>
-          <p className="text-caption text-muted-foreground">
-            {t(`states.${item.state}`)} · {t('files', { count: item.files.length })}
-          </p>
-        </div>
-      ))}
-      {!selected && error ? (
-        <p role="alert" className="text-caption text-danger">
-          {error}
-        </p>
-      ) : null}
+      </section>
       <Dialog
         open={selected !== null}
         onOpenChange={(open) => {
@@ -173,18 +186,21 @@ export function LspProposals({
               {file ? renderFile(detail, file) : null}
               <div className="flex flex-wrap gap-2">
                 <Button
+                  loading={acting === 'apply'}
                   disabled={busy || detail.state !== 'pending'}
                   onClick={() => void act('apply')}
                 >
-                  {busy ? t('applying') : t('apply', { count: detail.files.length })}
+                  {t('apply', { count: detail.files.length })}
                 </Button>
                 <Button
                   variant="ghost"
+                  loading={acting === 'dismiss'}
                   disabled={busy || detail.state !== 'pending'}
                   onClick={() => void act('dismiss')}
                 >
                   {t('dismiss')}
                 </Button>
+                <BusyStatus busy={acting === 'apply'}>{t('applying')}</BusyStatus>
               </div>
               {detail.state === 'partial' || detail.state === 'failed' ? (
                 <p className="text-body text-warning">{t('partialHint')}</p>
@@ -193,6 +209,6 @@ export function LspProposals({
           ) : null}
         </DialogContent>
       </Dialog>
-    </section>
+    </EvidenceRow>
   );
 }

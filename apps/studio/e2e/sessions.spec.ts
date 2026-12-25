@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { newConversation, requestBox } from './workbench.ts';
+import { newConversation, requestBox, sendTo } from './workbench.ts';
 
 // Work sessions and input intents in the in-browser runtime.
 
@@ -82,7 +82,7 @@ test('while a run works, a request waits in the queue until a person starts it',
   await expect(box(page)).toHaveAccessibleDescription('Message the agent working on this request');
 
   await box(page).fill('Then summarise it');
-  await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
+  await expect(sendTo(page)).toBeVisible();
   await box(page).press('Alt+Enter');
   const queue = page.getByRole('region', { name: 'Queued requests' });
   await expect(queue).toContainText('Then summarise it');

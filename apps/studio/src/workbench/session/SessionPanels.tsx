@@ -345,8 +345,9 @@ export function ArtifactsPanel({
                   <li key={item.id}>
                     {item.kept ? (
                       <Button
+                        size="row"
                         variant="ghost"
-                        className="h-auto w-full justify-start gap-2.5 py-1.5 text-left text-foreground"
+                        className="w-full gap-2.5 text-foreground"
                         aria-label={[
                           `${tr(item.kind)} ${item.label}`,
                           group.heading,

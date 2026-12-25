@@ -62,6 +62,8 @@ import { holdPointer } from './ChatView.tsx';
 import { callChanges } from './callChanges.ts';
 import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
+import { LiveSteps, liveSteps } from './LiveSteps.tsx';
+import { ProposalCard, proposalCalls } from './ProposalCard.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { SessionSearch } from './panels/routes.ts';
 import { type ChatDensity, preferences } from './preferences.ts';
@@ -71,7 +73,9 @@ import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { useRunEvidence } from './runEvidence.ts';
 import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
+import { failedCommands, toolTargets } from './toolFacts.ts';
 import { useCorralRun } from './useCorralChat.ts';
+import { lastStatusRef, WorkStatusCard } from './WorkStatusCard.tsx';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
 
 /** An execution that ended without its work: failed or cancelled. */
@@ -151,6 +155,7 @@ export function RunMessage({
   onOpenArtifact,
   artifactMetadataVersion,
   endActions,
+  midway,
   reviewAction,
   answer,
   listedPresence,
@@ -167,6 +172,7 @@ export function RunMessage({
   answer?: { text: string; attribution: string } | undefined;
   /** What the person can do next when the turn did not finish: retry, restore. */
   endActions?: ReactNode;
+  midway?: ReactNode;
   reviewAction?: ReactNode;
   /**
    * The run's state as the run list has it: said to assistive tech in the state's place while
@@ -224,27 +230,15 @@ export function RunMessage({
   } = useCorralRun(runId, live, expanded, artifactMetadataVersion);
   const evidenceRead = useRunEvidence(
     store,
-    onPanel && (chosen ?? chatDensity === 'detailed') ? runId : null,
+    onPanel && ((sessionId && live) || (chosen ?? chatDensity === 'detailed')) ? runId : null,
   );
   const evidence =
     evidenceRead?.state === 'ready' && evidenceRead.evidence.runId === runId
       ? evidenceRead.evidence
       : null;
-  const toolTargets = useMemo(() => {
-    const paths = new Map<string, string>();
-    for (const read of evidence?.reads ?? [])
-      if (read.toolCallId) paths.set(read.toolCallId, read.path);
-    for (const target of evidence?.toolPaths ?? []) paths.set(target.toolCallId, target.path);
-    if (evidence?.commands.length && state.projection) {
-      const byEffect = new Map(evidence.commands.map((c) => [c.effectId, c]));
-      for (const call of Object.values(state.projection.toolCalls)) {
-        const command = call.effectId ? byEffect.get(call.effectId) : undefined;
-        if (command)
-          paths.set(call.toolCallId, [command.program, command.action].filter(Boolean).join(' '));
-      }
-    }
-    return paths;
-  }, [evidence, state.projection]);
+  const calls = state.projection?.toolCalls;
+  const targets = useMemo(() => toolTargets(evidence, calls ?? {}), [evidence, calls]);
+  const exitCodes = useMemo(() => failedCommands(evidence, calls ?? {}), [evidence, calls]);
   // The last words a finishing conversation turn showed, kept while its answer is still on the way.
   const heldWords = useRef<[string, (typeof state.streams)[string]] | null>(null);
   // The answers' texts this row has read, by result version: what it drew does not go while it
@@ -537,6 +531,12 @@ export function RunMessage({
     visible.length === 0;
   // The wait says what goes on as the record has it; the head already says the state.
   const pendingStep = nowDoing(process.rows.filter((row) => row.active).at(-1));
+  const recent = liveSteps(process.rows, writing?.[1].text ? writing[0] : undefined);
+  const stepsShown =
+    Boolean(sessionId) && working && !processOpen && chatDensity !== 'results' && !handoff;
+  const thinking = replyPending
+    ? !(stepsShown && recent.steps.some((row) => row.active))
+    : stepsShown && interactions.length === 0 && recent.thinking;
   const pendingWord = tw(presence.kind === 'working' ? 'activityWorking' : 'activityStarting');
 
   const unfinished = Boolean(sessionId) && !working && presence.kind !== 'succeeded';
@@ -705,6 +705,8 @@ export function RunMessage({
     const sole = shownResults.length === 1 ? shownResults[0] : undefined;
     const tailResult = sole && inline(sole) ? sole : undefined;
     const changes = fileChangeCount(toolCalls);
+    const proposals = working ? [] : proposalCalls(projection);
+    const statusRef = working || proposals.length ? null : lastStatusRef(projection);
     // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
@@ -828,7 +830,7 @@ export function RunMessage({
             readSkillBody={readSkillBody}
             onOpenArtifact={onOpenArtifact}
             toolBody={toolBody}
-            toolTargets={toolTargets}
+            toolTargets={targets}
             {...(onPanel
               ? {
                   onTrace: () => onPanel('run', { run: runId, trace: true }),
@@ -877,69 +879,62 @@ export function RunMessage({
           </TurnProcess>
         }
         tail={
-          <>
-            <RunTail values={tailValues}>
-              {/* The answer's actions keep their place whatever the line holds after them. */}
-              {answer ? (
-                <TurnActions>
-                  <CopyTextButton text={answer.text} />
-                  {reviewAction}
-                </TurnActions>
-              ) : tailResult ? (
-                <ResultActions
-                  projection={projection}
-                  result={tailResult}
-                  reviewAction={reviewAction}
-                  text={textOf(tailResult)}
-                  sessionId={sessionId}
-                />
-              ) : kept !== null ? (
-                <TurnActions>
-                  <CopyTextButton text={kept} />
-                  {reviewAction}
-                  {sessionId &&
-                  preservedTurn?.artifactVersionId &&
-                  preservedTurn.answer === kept ? (
-                    <BranchDraftAction
-                      sessionId={sessionId}
-                      anchor={{
-                        kind: 'answer',
-                        runId,
-                        artifactVersionId: preservedTurn.artifactVersionId,
-                      }}
-                    />
-                  ) : null}
-                </TurnActions>
-              ) : reviewAction ? (
-                <TurnActions>{reviewAction}</TurnActions>
-              ) : null}
-              {receipt ? (
-                <span
-                  role="note"
-                  data-testid="question-receipt"
-                  title={receipt.full}
-                  className="@container/receipt min-w-0 grow basis-48 truncate"
-                >
-                  <span className="@max-[30rem]/receipt:sr-only">{receipt.full}</span>
-                  <span aria-hidden="true" className="@min-[30rem]/receipt:hidden">
-                    {receipt.compact}
+          // What waits on the person comes right under the last step; no line is held between them.
+          working && interactions.length ? null : (
+            <>
+              <RunTail values={tailValues}>
+                {/* The answer's actions keep their place whatever the line holds after them. */}
+                {answer ? (
+                  <TurnActions>
+                    <CopyTextButton text={answer.text} />
+                    {reviewAction}
+                  </TurnActions>
+                ) : tailResult ? (
+                  <ResultActions
+                    projection={projection}
+                    result={tailResult}
+                    reviewAction={reviewAction}
+                    text={textOf(tailResult)}
+                    sessionId={sessionId}
+                  />
+                ) : kept !== null ? (
+                  <TurnActions>
+                    <CopyTextButton text={kept} />
+                    {reviewAction}
+                    {sessionId &&
+                    preservedTurn?.artifactVersionId &&
+                    preservedTurn.answer === kept ? (
+                      <BranchDraftAction
+                        sessionId={sessionId}
+                        anchor={{
+                          kind: 'answer',
+                          runId,
+                          artifactVersionId: preservedTurn.artifactVersionId,
+                        }}
+                      />
+                    ) : null}
+                  </TurnActions>
+                ) : reviewAction ? (
+                  <TurnActions>{reviewAction}</TurnActions>
+                ) : null}
+                {receipt ? (
+                  <span
+                    role="note"
+                    data-testid="question-receipt"
+                    title={receipt.full}
+                    className="@container/receipt min-w-0 grow basis-48 truncate"
+                  >
+                    <span className="@max-[30rem]/receipt:sr-only">{receipt.full}</span>
+                    <span aria-hidden="true" className="@min-[30rem]/receipt:hidden">
+                      {receipt.compact}
+                    </span>
                   </span>
-                </span>
-              ) : null}
-            </RunTail>
-          </>
+                ) : null}
+              </RunTail>
+            </>
+          )
         }
       >
-        {replyPending ? (
-          // Where the answer will appear, until the run shows its first words or a result. It
-          // takes the height of the answer's first line, so the words take its place.
-          <ThinkingIndicator
-            data-testid="reply-pending"
-            aria-live="off"
-            className="h-(--lh-title) p-0"
-            labels={{ status: pendingStep ?? pendingWord, words: [pendingStep ?? ''] }}
-          />
-        ) : null}
         {[
           ...stopped.map(([id, stream], index) => (
             // Drawn as the reply being written is, so a cut takes nothing from its height; it
@@ -956,6 +951,11 @@ export function RunMessage({
               ) : null}
             </ReplyText>
           )),
+          midway ? (
+            <div key="midway" className="flex flex-col [&>.chat-turn]:mb-0!">
+              {midway}
+            </div>
+          ) : null,
           shownText ? (
             <ReplyText
               key="reply"
@@ -993,6 +993,29 @@ export function RunMessage({
               ]
             : resultParts),
         ]}
+        {proposals.map((callId) => (
+          <ProposalCard key={callId} runId={runId} callId={callId} />
+        ))}
+        {statusRef ? <WorkStatusCard runId={runId} resultRef={statusRef} /> : null}
+        {stepsShown && recent.steps.length ? (
+          <LiveSteps
+            runId={runId}
+            steps={recent.steps}
+            events={state.events}
+            toolTargets={targets}
+            exitCodeOf={(toolCallId) => exitCodes.get(toolCallId)}
+            simulated={projection.mode === 'mock'}
+          />
+        ) : null}
+        {thinking ? (
+          // Where the next words will appear, at the height of their first line.
+          <ThinkingIndicator
+            data-testid={replyPending ? 'reply-pending' : 'live-thinking'}
+            aria-live="off"
+            className="h-(--lh-title) p-0"
+            labels={{ status: pendingStep ?? pendingWord, words: [pendingStep ?? ''] }}
+          />
+        ) : null}
         {state.streamError ? (
           <p role="alert" className="text-caption text-danger">
             {state.streamError}

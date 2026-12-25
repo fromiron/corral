@@ -1,0 +1,110 @@
+[
+  {
+    "id": "en-positive-1",
+    "language": "en",
+    "query": "Find where the shared name editor saves differently across the app. Exclude documented feature options.",
+    "should_trigger": true
+  },
+  {
+    "id": "en-positive-2",
+    "language": "en",
+    "query": "Compare what happens to an unsaved draft when I close this same dialog from Settings and from the sidebar.",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-1",
+    "language": "en",
+    "query": "Define this dialog's variants, required states and accessible keyboard behavior.",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-2",
+    "language": "en",
+    "query": "Do the similar-looking controls signal their purpose clearly, and which should be the primary action?",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-positive-1",
+    "language": "ko",
+    "query": "같은 편집기를 쓰는데 화면마다 저장 결과가 다른 곳을 찾아 줘. 명시한 기능 옵션 차이는 빼 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-2",
+    "language": "ko",
+    "query": "설정이랑 사이드바에서 같은 창을 열고 Esc를 누를 때 초안이 똑같이 남는지 비교해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-negative-1",
+    "language": "ko",
+    "query": "이 컴포넌트의 variant와 상태별 접근성 규칙을 정의해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-2",
+    "language": "ko",
+    "query": "똑같이 생긴 버튼들이 각자 기능을 잘 드러내는지 보고 어떤 걸 주 액션으로 둘지 정해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-positive-1",
+    "language": "ja",
+    "query": "アプリ全体で共通の名前編集ダイアログの保存結果が画面によって違う箇所を探して。明示的な機能オプションの差は除いて。",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-2",
+    "language": "ja",
+    "query": "設定とサイドバーから同じ編集画面を開いて閉じると、下書きの残り方に違いがあるか確認して。",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-negative-1",
+    "language": "ja",
+    "query": "このコンポーネントのバリエーションと状態ごとのアクセシビリティ要件を定義して。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-2",
+    "language": "ja",
+    "query": "見た目が似たボタンの役割が伝わるか、どれを主な操作にするかをレビューして。",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-3",
+    "language": "en",
+    "query": "Does the React dialog match the states in the Figma design?",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-3",
+    "language": "ko",
+    "query": "React 대화상자가 Figma에 정의된 상태와 일치하는지 확인해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-3",
+    "language": "ja",
+    "query": "React のダイアログは Figma で定義した各状態と一致していますか？",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-4",
+    "language": "en",
+    "query": "Compare the conversion impact of favorites and purchases.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-4",
+    "language": "ko",
+    "query": "즐겨찾기와 구매 중 어떤 기능이 전환율에 더 기여했는지 비교해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-4",
+    "language": "ja",
+    "query": "お気に入りと購入のどちらがコンバージョン率に貢献したか比較して。",
+    "should_trigger": false
+  }
+]

@@ -12,7 +12,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | The selection of skills, extensions and tools an execution uses | Harness / 하네스 | `harness`, `HarnessProfile` | — |
 | The default Harness for every project | Personal default Harness / 개인 기본 하네스 | `defaults`, scope `personal` | Default Harness (without a qualifier) |
 | The default Harness for one project | Project default Harness / 프로젝트 기본 하네스 | `project-defaults`, scope `project` | Default Harness (without a qualifier) |
-| The order in which a Harness is resolved | Personal default → Project default → This run / 개인 기본값 → 프로젝트 기본값 → 이번 실행 | `ScopeLadder` | — |
+| The order in which a Harness is resolved | Personal default → Project default → This run / 개인 기본값 → 프로젝트 기본값 → 이번 실행 | `HarnessDefault` | — |
 | What a run produces | Results / 결과 | panel `artifacts`, slash `/results` | Artifacts |
 | The isolated Git working copy a conversation's runs use instead of the source folder | Worktree / 워크트리. English writes worktree in lowercase inside a sentence (Make a worktree) | `worktree`, scope `session`, message `Terms.paddock`, code names with `Paddock` | Paddock, 패독, Sandbox, 샌드박스, Conversation working copy, working copy, 대화 작업 사본, 작업 사본, 세션 작업 사본, 세션 복사본, 작업 복사본 |
 | A conversation branched from another conversation's worktree | Sub-session / 서브세션 | `parentSessionId`, `sub-sessions` | Child session, 하위 세션, 자식 세션, branch (mixed up with a conversation branched from a conversation) |
@@ -34,7 +34,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | The list of conditions under which a conversation's work counts as done | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족; Criteria / 기준 without a qualifier (as a field name) |
 | A request across rounds of work | Request / 요청 | `WorkRequest`, input `brief` | Brief, 브리프 |
 | A person accepting one result version | Accept result / 결과 채택 | WorkRequest decision | 변경 승인 |
-| The view of a change's proof: completion criteria with their review findings, checks on base and head, before-and-after captures, each with its provenance | Brief / 브리프 (the Changes tab's view, its replay summary and the button that opens it) | `ProofBrief`, address `panel=changes` with `brief`, reader address `/review/$sessionId`, [Proof Brief](features/proof-brief.md) | Proof Brief as a screen name, 증명 브리프, 요약 |
+| The view of a change's proof: completion criteria with their review findings, checks on base and head, before-and-after captures, each with its provenance | Brief / 브리프 (the PR panel's view, the reader page and the link to it); Evidence / 근거 (the same blocks as rows of the Changes panel, and the button that opens it, View changes and evidence / 변경과 근거 보기) | `ProofBrief`, address `panel=changes` with `brief`, reader address `/review/$sessionId`, [Proof Brief](features/proof-brief.md) | Proof Brief as a screen name, 증명 브리프, 요약 |
 | A Base capture and a Head capture of one visual scenario at one viewport and theme, compared in the Brief and, with the person's consent, uploaded with a pull request | Capture pair / 캡처 쌍. The project setting that uploads them is Captures in pull requests / PR에 올리는 캡처 쌍 | `VisualCapturePair`, draft `proofImages`, `/api/v1/projects/:projectId/pr-images`, [Pull requests](features/pull-requests.md#캡처-게시) | Screenshot, 스크린샷, image pair, 이미지 쌍, proof images |
 | The view of a project's source folder and worktrees | Environment / 환경 | project tab `environment` | 작업 환경 설정 |
 | Finding and opening a file by path | Quick open / 빠른 열기 | `quickOpen` | 파일 검색 (kept apart from content search) |
@@ -42,7 +42,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | A saved case from a run's intervention or a review finding: where it started, what went wrong and when it passes. Saving it does not claim that any update fixes it | Regression eval / 회귀 평가 | message `Evals`, `harness-diff` | 테스트 케이스, 평가 세트, 회귀 테스트 |
 | A record of having seen content: the point up to which the whole worktree was read, and the mark on a file already seen in another comparison | Mark all read up to now / 지금까지 모두 읽음 (the action that records it), Since marked read / 읽음 기록 이후 (the comparison range after it), Read in another comparison / 다른 비교에서 읽음 (the file's mark) | `POST /sessions/:id/reviewed`, `reviewedAt`, range `review` | 검토함 · Reviewed, 확인함, 승인 (in this sense) |
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
-| A person's judgment on the whole change | Approve all changes / 전체 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
+| A person's judgment on the whole change | Approve all changes / 전체 변경 승인, Mark as needing changes / 수정 필요로 표시; on the Changes panel's decision bar Approve / 승인, Request changes / 수정 요청 (sends the request to the conversation and records the judgment) | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
 | The line above the composer that shows run status and queued messages and expands to show their details | Activity bar / 활동 바 | `ActivityBar` | 실행 조작 알약, 한 줄 상태, 진행 중 실행 제어 |
 | A message sent to the main agent during work | Message / 메시지 | `steer`, `targetExecutionId`, [delivery modes](features/steering.md#전달-방식) | Join / 합류, Interrupt / 끼어들기, Target / 대상 as composer choices |
 | The control that ends the whole run | Stop the run / 실행 중지 (Stop / 중지 where the button's space is narrow) | command `cancel` (run scope) | In this sense: 실행 전체 취소, 실행 중단, Cancel whole run. 취소 · Cancel is the name of the control that ends one execution |
@@ -85,7 +85,7 @@ The display name of the default project uses the same localized value in project
 
 ## File names
 
-- `workbench/harness/McpConnection.tsx` is the connection widget of one MCP server, and `pages/harness/McpSettingsPage.tsx` is the settings screen.
+- `workbench/harness/McpConnection.tsx` is the connection widget of one MCP server, and `pages/library/McpManager.tsx` is the library view.
 - `workbench/ProjectMaterials.tsx` handles the server's instruction and memory records and has nothing to do with work-folder files.
 
 ## Coined names
@@ -109,7 +109,7 @@ The word alone does not tell what these names mean in Corral. The screen shows t
 
 | Term (EN / KO) | Message | Where the explanation appears |
 |---|---|---|
-| Execution / 실행 단위 | `Terms.execution` | The title of the execution list in the editor's run pane (icon) |
-| Harness / 하네스 | `Terms.harness` | The title of the Harness settings screen (icon), the Harness label in the editor's Inspector (icon) |
+| Execution / 실행 단위 | `Terms.execution` | The title of the execution list on the Performance page (icon) |
+| Harness / 하네스 | `Terms.harness` | The Harnesses tab of the library (tooltip) |
 | Worktree / 워크트리 | `Terms.paddock` | The worktree title of the Changes pane (icon; without a worktree, the title of that empty state is the place), the title of the worktree list on the project's Environment tab (icon) |
 | Advisor / 어드바이저 | `Terms.outrider` | Optional advice in a conversation or a meeting. [Independent review](llm-runtime.md#독립-검토) has its own verdict. |

@@ -16,7 +16,7 @@ async function readModels(api: ModelsApi | null) {
   return { profiles, providers, catalog, config };
 }
 
-/** Refresh only settings data, never the work route behind the settings dialog. */
+/** Refresh only settings data, never the work route behind settings. */
 export function useModelSettings(api: ModelsApi | null) {
   const [data, setData] = useState<Awaited<ReturnType<typeof readModels>>>({
     profiles: [],

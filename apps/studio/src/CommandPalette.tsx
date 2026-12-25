@@ -11,6 +11,7 @@ import {
   CommandMenuItem,
   type CommandMenuItemData,
   CommandMenuList,
+  cn,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -68,11 +69,13 @@ import {
   shortcutKeys,
   shortcutLabel,
 } from './shortcuts.ts';
+import { useAssistant } from './workbench/assistant.ts';
 import { ANNOTATE_SHORTCUT } from './workbench/browser/annotate.tsx';
 import { holdPages } from './workbench/browser/overlap.ts';
 import { returnFocusToPage } from './workbench/browser/pageFocus.ts';
 import { modalConfirmationOpen } from './workbench/modalConfirmation.ts';
 import {
+  LIBRARY_VIEWS,
   SETTINGS_GROUPS,
   sessionIdInPath,
   settingsInteractionBlocked,
@@ -86,6 +89,7 @@ import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/run
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
 import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
+import { useSessionAge } from './workbench/useSessionAge.ts';
 
 const recentUse = (session: ListedSession) =>
   Math.max(Date.parse(session.updatedAt) || 0, Date.parse(session.readState?.openedAt ?? '') || 0);
@@ -117,6 +121,7 @@ interface SessionSource {
 }
 const NO_SESSIONS: readonly ListedSession[] = [];
 const NO_PROJECTS: readonly ProjectSummary[] = [];
+const NO_RUNS: readonly RunSummary[] = [];
 
 /**
  * ⌘K / Ctrl+K command palette and ? shortcut help for the whole Studio (roadmap UX-A5).
@@ -132,7 +137,7 @@ export function CommandLayer({
 }: SessionSource & {
   runs: readonly RunSummary[];
   /** Where focus returns when the opener has gone, as the narrow sidebar's field does. */
-  fallbackFocus?: RefObject<HTMLElement | null>;
+  fallbackFocus?: () => HTMLElement | null;
 }) {
   const bindings = useShortcutBindings();
   const [palette, setPalette] = useState<PaletteRequest | null>(null);
@@ -152,7 +157,7 @@ export function CommandLayer({
     const target = returnTo.current;
     queueMicrotask(() => {
       const opener = target?.isConnected && target !== document.body && !target.closest('[inert]');
-      (opener ? target : fallbackFocus?.current)?.focus();
+      (opener ? target : fallbackFocus?.())?.focus();
     });
   }, [fallbackFocus]);
   const close = useCallback(() => {
@@ -298,8 +303,8 @@ export function CommandLayer({
     <>
       {palette ? (
         <Palette
-          mode={palette.mode}
           initialQuery={palette.query}
+          runs={runs}
           sessions={sessions}
           projects={projects}
           projectId={projectId}
@@ -330,6 +335,8 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
   const navigation = useSettingsNavigation();
   const t = useTranslations('Commands');
   const th = useTranslations('Harness');
+  const projectsText = useTranslations('Projects');
+  const libraryText = useTranslations('Library');
   const panels = useTranslations('Docking');
   const navigate = useNavigate();
   const { runFor, sessionFor } = useServices();
@@ -387,7 +394,6 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
       group: t('groups.settings'),
       run: () => navigate(navigation.link('general', navigation.projectId, 'row:theme')),
     },
-    // Every settings section is found by its name and opens in the settings dialog (#92).
     ...SETTINGS_GROUPS.flatMap((group) =>
       group.items.map(
         (section): AppCommand => ({
@@ -398,6 +404,24 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
           run: () => navigate(navigation.link(section, navigation.projectId)),
         }),
       ),
+    ),
+    ...navigation.projects.map(
+      (project): AppCommand => ({
+        id: `settings:project:${project.projectId}`,
+        title: t('projectSettings', { name: projectName(project, projectsText('defaultName')) }),
+        group: t('groups.settings'),
+        keywords: [t('settings')],
+        run: () => navigate(navigation.link('project', project.projectId)),
+      }),
+    ),
+    ...LIBRARY_VIEWS.map(
+      (view): AppCommand => ({
+        id: `library:${view}`,
+        title: sectionLabel(view),
+        group: libraryText('title'),
+        keywords: [libraryText('title'), t('settings')],
+        run: () => navigate(navigation.link(view)),
+      }),
     ),
     {
       id: 'go:back',
@@ -437,22 +461,19 @@ function HoldPages() {
   return null;
 }
 
-/**
- * The palette itself. `sessions` mode lists only sessions, as the sidebar's search field asks;
- * either mode can widen session search from the open project to all projects.
- */
+/** The palette itself. It can widen session search from the open project to all projects. */
 export function Palette({
   onClose,
   onHelp,
-  mode = 'commands',
   initialQuery = '',
+  runs = NO_RUNS,
   sessions = NO_SESSIONS,
   projects = NO_PROJECTS,
   projectId,
 }: SessionSource & {
+  runs?: readonly RunSummary[];
   onClose: () => void;
   onHelp: () => void;
-  mode?: PaletteRequest['mode'];
   initialQuery?: string | undefined;
 }) {
   const navigation = useSettingsNavigation();
@@ -462,9 +483,11 @@ export function Palette({
   const ts = useTranslations('SessionSearch');
   const ti = useTranslations('RunIdentity');
   const status = usePresenceWord();
+  const ago = useSessionAge();
   const format = useFormatter();
   const navigate = useNavigate();
   const services = useServices();
+  const assistant = useAssistant();
   const [query, setQuery] = useState(initialQuery);
   // Inside a project, session search starts there; anywhere else it starts on all projects.
   const here = projectId ?? currentProject();
@@ -572,16 +595,26 @@ export function Palette({
         ),
     [sessions, searchAll, here, t, navigate],
   );
-  const sessionProjects = useMemo(
-    () =>
-      searchAll
-        ? new Map(sessions.map((x) => [`session:${x.sessionId}`, names.get(x.projectId)]))
-        : new Map<string, string | undefined>(),
-    [searchAll, sessions, names],
-  );
+  const sessionDetails = useMemo(() => {
+    const latest = new Map(runs.toReversed().map((run) => [run.sessionId, run.status]));
+    return new Map<string, string>(
+      sessions.map((x) => {
+        const state = latest.get(x.sessionId);
+        return [
+          `session:${x.sessionId}`,
+          [
+            searchAll ? names.get(x.projectId) : null,
+            state && state !== 'succeeded' ? status(state) : null,
+            ago(x.updatedAt),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ] as const;
+      }),
+    );
+  }, [searchAll, sessions, names, runs, status, ago]);
 
   const commands = useMemo<AppCommand[]>(() => {
-    if (mode === 'sessions') return sessionCommands;
     const meeting: AppCommand[] = hereProject
       ? [
           {
@@ -594,6 +627,17 @@ export function Palette({
         ]
       : [];
     const go: AppCommand[] = [
+      ...(assistant.client
+        ? [
+            {
+              id: 'go:assistant',
+              title: assistant.name,
+              group: t('groups.go'),
+              keywords: ['assistant', '비서'],
+              run: () => navigate({ to: '/assistant' }),
+            } satisfies AppCommand,
+          ]
+        : []),
       {
         id: 'go:inbox',
         title: t('needsYou'),
@@ -668,12 +712,13 @@ export function Palette({
       ...(help ? [{ ...help, run: onHelp }] : []),
     ];
   }, [
-    mode,
     sessionCommands,
     here,
     hereProject,
     dynamic,
     pullRequestsIn,
+    assistant.client,
+    assistant.name,
     registered,
     services,
     navigate,
@@ -699,7 +744,7 @@ export function Palette({
         ]
       : [];
   const automation = services.mode === 'server' ? services.automation : undefined;
-  const prNumber = mode === 'commands' ? PR_NUMBER.exec(query)?.[1] : undefined;
+  const prNumber = PR_NUMBER.exec(query)?.[1];
   const openReview = async (projectId: string, number: number) => {
     if (!automation) return;
     setReviewOpening({ number, failure: null });
@@ -727,7 +772,7 @@ export function Palette({
   const items = ranked.map((command): CommandMenuItemData => {
     const run = runDetails[command.id];
     const detail =
-      sessionProjects.get(command.id) ??
+      sessionDetails.get(command.id) ??
       command.detail ??
       (run
         ? `${status(run.status)} · ${format.dateTime(new Date(run.startedAt), {
@@ -753,7 +798,6 @@ export function Palette({
     if (command.id !== PR_REVIEW) onClose();
     await command.run();
   };
-  const placeholder = mode === 'sessions' ? t('sessionPlaceholder') : t('placeholder');
 
   return (
     <CommandMenuDialog
@@ -763,7 +807,7 @@ export function Palette({
       }}
       shortcut={null}
       title={t('label')}
-      description={placeholder}
+      description={t('placeholder')}
     >
       <HoldPages />
       <CommandMenu
@@ -775,26 +819,18 @@ export function Palette({
         onSelect={(item) => void runCommand(byId.get(item.value))}
         onHighlightChange={(item) => setHighlighted(item?.value ?? null)}
       >
-        <CommandMenuInput
-          ref={inputRef}
-          aria-label={mode === 'sessions' ? t('sessionSearch') : t('search')}
-          placeholder={placeholder}
-        />
+        <CommandMenuInput ref={inputRef} aria-label={t('search')} placeholder={t('placeholder')} />
         <CommandMenuFilters role="group" aria-label={t('scope')}>
           {hereProject ? (
             <Button
-              variant={searchAll ? 'ghost' : 'secondary'}
+              variant="ghost"
               aria-pressed={!searchAll}
               onClick={() => chooseScope('project')}
             >
               {projectName(hereProject, tp('defaultName'))}
             </Button>
           ) : null}
-          <Button
-            variant={searchAll ? 'secondary' : 'ghost'}
-            aria-pressed={searchAll}
-            onClick={() => chooseScope('all')}
-          >
+          <Button variant="ghost" aria-pressed={searchAll} onClick={() => chooseScope('all')}>
             {t('allProjects')}
           </Button>
         </CommandMenuFilters>
@@ -808,11 +844,9 @@ export function Palette({
                   <GitPullRequest size={14} aria-hidden className="shrink-0" />
                 ) : null}
                 <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <span className="-my-1 truncate py-1 [text-box:trim-both_cap_alphabetic]">
-                    {item.label}
-                  </span>
+                  <span className="trim-truncate">{item.label}</span>
                   {item.description ? (
-                    <span className="-my-1 min-w-0 truncate py-1 text-muted-foreground [text-box:trim-both_cap_alphabetic]">
+                    <span className="min-w-0 trim-truncate text-muted-foreground ">
                       {item.description}
                     </span>
                   ) : null}
@@ -1056,17 +1090,20 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       {groups.map((group) => (
         <section key={group.id}>
           <h3
-            className="mb-2 text-subtitle"
+            className={cn('mb-2', editable ? 'text-body' : 'text-subtitle')}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {t(`groups.${group.id}`)}
           </h3>
-          <dl className="grid gap-y-1.5">
+          <dl className={editable ? 'settings-box' : 'grid gap-y-1.5'}>
             {group.rows.map(([what, keys, id, localId]) => (
               <div
                 key={what}
                 {...(editable ? target(`shortcut:${id ?? localId}`) : {})}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6"
+                className={cn(
+                  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6',
+                  editable && 'min-h-11 py-1.5 ps-4 pe-1.5',
+                )}
               >
                 <dt className="text-ui">{what}</dt>
                 <dd className="flex items-center justify-end gap-1">

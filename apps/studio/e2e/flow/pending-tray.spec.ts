@@ -12,8 +12,8 @@ import {
   closeSettings,
   maximizePanel,
   newConversation,
-  openFolderSettings,
   openPanelTab,
+  openProjectSettings,
   panelTabNamed,
   requestBox,
   sessionPanel,
@@ -74,7 +74,15 @@ function hold() {
 }
 
 /** The largest move of the items there at the start, over an interval that `happen` makes. */
-async function measure(page: Page, name: string, happen: () => Promise<void>) {
+async function measure(
+  page: Page,
+  name: string,
+  happen: () => Promise<void>,
+  { tail = 'stays' }: { tail?: 'stays' | 'leaves' | 'out of the window' } = {},
+) {
+  if (tail === 'out of the window') await expect(runRow(page)).toHaveCount(0);
+  const waiting =
+    tail === 'leaves' ? await runRow(page).last().getAttribute('data-chat-item') : null;
   const probe = createProbe(page, probeOptions);
   await probe.start(name);
   await happen();
@@ -83,7 +91,13 @@ async function measure(page: Page, name: string, happen: () => Promise<void>) {
   record(name, result);
   expect(result.samples.frames, `${name}: frames`).toBeGreaterThan(0);
   expect(result.samples.tracked.item, `${name}: items tracked`).toBeGreaterThan(0);
-  expect(result.lost, `${name}: lost`).toEqual([]);
+  // A run that waits on the person holds no tail line: the card comes right under its last step
+  // (composer-flow.md "튐 없는 본문" 3).
+  expect(result.lost, `${name}: lost`).toEqual(
+    waiting ? [`part data-chat-item=${waiting}/data-chat-part=tail`] : [],
+  );
+  if (tail === 'stays')
+    await expect(runRow(page).last().locator('[data-chat-part="tail"]')).toHaveCount(1);
   return result;
 }
 
@@ -100,7 +114,7 @@ async function conversationWithWorkingCopy(page: Page, corral: Harness) {
   git('add', '.');
   git('commit', '-q', '-m', 'tray source');
   await corral.open('/');
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   await folder.getByLabel('Path on this computer').fill(original);
   await folder.getByRole('button', { name: 'Link folder' }).click();
   await closeSettings(page);
@@ -114,7 +128,10 @@ async function conversationWithWorkingCopy(page: Page, corral: Harness) {
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   // The conversation alone again, so the scene measures it at its own width.
   await closePanel(page);
-  return { sessionId, cleanup: () => rm(original, { recursive: true, force: true }) };
+  return {
+    sessionId,
+    cleanup: () => rm(original, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+  };
 }
 
 /** Requests that never ran, added before the run so the conversation is taller than its view. */
@@ -148,6 +165,8 @@ const question = () =>
     questions: [{ id: 'format', kind: 'text', prompt: 'Which format should I use?' }],
   });
 
+const runRow = (page: Page) =>
+  page.locator('[data-chat-item]').filter({ has: page.locator('[data-testid^="run-card-"]') });
 const tray = (page: Page) => page.locator('[data-pending-tray]');
 
 /** Buttons with exactly this text anywhere in the page, shown or kept hidden in another view. */
@@ -160,7 +179,7 @@ const buttonsNamed = (page: Page, name: string) =>
     name,
   );
 
-/** The tray follows the transcript in the dock; it does not become a transcript item. */
+/** The tray follows the last item in the conversation; it does not become an item. */
 async function trayAtTheEnd(page: Page) {
   return page.evaluate(() => {
     const element = document.querySelector('[data-pending-tray]');
@@ -172,7 +191,6 @@ async function trayAtTheEnd(page: Page) {
     const box = element.getBoundingClientRect();
     return {
       inTimeline: timeline.contains(element),
-      inDock: Boolean(element.closest('[data-testid="chat-composer"]')),
       afterLast: Boolean(
         last.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING &&
           !last.contains(element),
@@ -227,15 +245,19 @@ test('the tray takes an approval and a question at the end and folds them once a
 
     // The approval arrives: at the end, once, and nothing already there moves.
     const card = tray(page).locator('[data-testid^="approval-"]');
-    const arrived = await measure(page, 'approval-arrives', async () => {
-      asked.open();
-      await expect(card).toBeVisible({ timeout: 30_000 });
-    });
+    const arrived = await measure(
+      page,
+      'approval-arrives',
+      async () => {
+        asked.open();
+        await expect(card).toBeVisible({ timeout: 30_000 });
+      },
+      { tail: 'leaves' },
+    );
     expect(arrived.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
     expect(await trayAtTheEnd(page)).toEqual({
-      inTimeline: false,
-      inDock: true,
+      inTimeline: true,
       afterLast: true,
       aboveComposer: true,
       inView: true,
@@ -247,9 +269,6 @@ test('the tray takes an approval and a question at the end and folds them once a
     await tray(page).focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');
-    const expand = page.getByTestId('activity-bar').locator('[data-activity-toggle]');
-    await expect(expand).toHaveAttribute('aria-expanded', 'false');
-    await expand.press('Enter');
     await expect(card).toBeVisible();
     await card.locator('p').first().click();
     await page.keyboard.press('Enter');
@@ -260,8 +279,6 @@ test('the tray takes an approval and a question at the end and folds them once a
           .projection.approvals,
       ).filter((approval) => approval.status === 'pending').length;
     expect(pending()).toBe(1);
-    await expect(expand).toHaveAttribute('aria-expanded', 'false');
-    await expand.press('Enter');
     await expect(card).toBeVisible();
 
     // Approved: the card leaves its place and the run goes on to its next request.
@@ -275,10 +292,15 @@ test('the tray takes an approval and a question at the end and folds them once a
 
     // The question comes to the same place.
     const form = tray(page).getByRole('form', { name: 'Waiting for you' });
-    const asking = await measure(page, 'question-arrives', async () => {
-      questioned.open();
-      await expect(form).toBeVisible({ timeout: 30_000 });
-    });
+    const asking = await measure(
+      page,
+      'question-arrives',
+      async () => {
+        questioned.open();
+        await expect(form).toBeVisible({ timeout: 30_000 });
+      },
+      { tail: 'leaves' },
+    );
     expect(asking.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
     await expect(page.getByRole('form', { name: 'Waiting for you' })).toHaveCount(1);
@@ -339,19 +361,26 @@ test('a card arriving while the person reads above leaves their place; Respond g
     expect(await gap()).toBeGreaterThan(400);
     const before = await timeline.evaluate((box) => box.scrollTop);
 
-    const arrived = await measure(page, 'approval-arrives-reading', async () => {
-      asked.open();
-      await expect(tray(page).locator('[data-testid^="approval-"]')).toHaveCount(1, {
-        timeout: 30_000,
-      });
-    });
+    const arrived = await measure(
+      page,
+      'approval-arrives-reading',
+      async () => {
+        asked.open();
+        await expect(tray(page).locator('[data-testid^="approval-"]')).toHaveCount(1, {
+          timeout: 30_000,
+        });
+      },
+      { tail: 'out of the window' },
+    );
     // The reader's rows stay where they were on screen, and so does the scroll position.
     expect(arrived.maxViewportShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     expect(arrived.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     expect(
       Math.abs((await timeline.evaluate((box) => box.scrollTop)) - before),
     ).toBeLessThanOrEqual(1);
-    await expect(tray(page)).toBeInViewport();
+    // The card came at the end, out of view: the bar says so.
+    await expect(tray(page)).not.toBeInViewport();
+    await expect(waitingLine(page)).toHaveCount(1);
 
     // The run record, beside the conversation, says the run waits and sends the person to the
     // tray to answer it: too narrow there for its response area, its head offers Respond.
@@ -376,17 +405,17 @@ test('a card arriving while the person reads above leaves their place; Respond g
     await expect(tray(page)).toBeFocused();
     await expect(tray(page)).toBeInViewport();
     await tray(page).getByRole('button', { name: 'Allow once', exact: true }).click();
-    // Respond leaves the reader on earlier rows. Only an explicit jump mounts the reply.
+    // Answered at the end, the reader follows it to the reply.
     await expect(tray(page)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Jump to latest' }).click();
     await expect(page.getByTestId('chat-result')).toContainText('Done.', { timeout: 30_000 });
+    await expect(page.getByTestId('chat-result')).toBeInViewport();
     expect(corral.errors).toEqual([]);
   } finally {
     await cleanup();
   }
 });
 
-test('a question docks once while reading earlier entries; unfolding it keeps the reading position', async ({
+test('a question arriving while reading earlier entries keeps the place; the bar leads to its answer', async ({
   page,
   corral,
 }) => {
@@ -419,23 +448,20 @@ test('a question docks once while reading earlier entries; unfolding it keeps th
   asked.open();
   const form = tray(page).getByRole('form', { name: 'Waiting for you' });
   await expect(form).toHaveCount(1, { timeout: 30_000 });
-  await expect(tray(page)).toBeInViewport();
-  await expect(waitingLine(page)).toHaveCount(0);
-  const expand = page.getByTestId('activity-bar').locator('[data-activity-toggle]');
-  await expand.press('Enter');
-  await expect(form).toBeHidden();
-  await expand.press('Enter');
-  await expect(form).toBeVisible();
-  await expect(expand).toBeFocused();
+  await expect(waitingLine(page)).toHaveCount(1);
   await waitForStill(page);
+  await expect(tray(page)).not.toBeInViewport();
   expect(Math.abs((await timeline.evaluate((box) => box.scrollTop)) - before)).toBeLessThanOrEqual(
     1,
   );
+  // View brings the question, with the focus where its answer is written.
+  await waitingLine(page).getByRole('button', { name: 'View', exact: true }).press('Enter');
+  await expect(form.getByRole('textbox', { name: 'Your answer' })).toBeFocused();
+  await expect(form).toBeInViewport({ ratio: 1 });
+  await expect(waitingLine(page)).toHaveCount(0);
   await form.getByRole('textbox', { name: 'Your answer' }).fill('A table');
   await form.getByRole('button', { name: 'Send answer' }).click();
-  // Respond leaves the reader on earlier rows. Only an explicit jump mounts the reply.
   await expect(tray(page)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Jump to latest' }).click();
   await expect(page.getByTestId('chat-result')).toContainText('Done.', { timeout: 30_000 });
   expect(corral.errors).toEqual([]);
 });

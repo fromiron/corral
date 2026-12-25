@@ -27,6 +27,9 @@ OWNED_SURFACES = {"design", "documentation", "code", "live"}
 # "promotion" does not match "motion". Prefixed and abbreviated forms that
 # whole-word matching would miss are listed as their own terms. Every
 # responsive_behavior record is treated as a reflow check without matching.
+# The words are English only; `check_type` classifies a name in any language.
+# An `accessibility` name they do not match may still name a runtime check in
+# another language or by its WCAG number, so an inferred pass there needs it.
 RUNTIME_TERMS = (
     "keyboard",
     "focus",
@@ -55,6 +58,7 @@ RUNTIME_TERMS = (
 ANCHOR_TERMS = ("anchor stability", "control anchor")
 WORD_ENDINGS = r"(?:s|es|d|ed|ing|able|ment|ments)?"
 OBSERVED_OR_MEASURED = {"observed", "measured"}
+CHECK_TYPES = {"runtime", "static", "control-anchor-stability"}
 
 
 def term_pattern(terms: tuple[str, ...]) -> re.Pattern[str]:
@@ -168,6 +172,55 @@ def check_kind(label: Any) -> str | None:
     if RUNTIME_PATTERN.search(text):
         return "runtime"
     return None
+
+
+def record_kind(item: dict[str, Any], label: Any, any_name: bool = False) -> str | None:
+    """Classify a record by its name and its optional check_type; the stricter one wins.
+
+    A name without a recognized word is `unclassified` until check_type is
+    declared: always with `any_name`, otherwise only when it has no letters or
+    letters outside ASCII. ASCII letters do not show that a name is English, so
+    the second form misses names such as "Clavier".
+    """
+    named = check_kind(label)
+    declared = item.get("check_type")
+    if named == "anchor" or declared == "control-anchor-stability":
+        return "anchor"
+    if named == "runtime" or declared == "runtime":
+        return "runtime"
+    if declared == "static" or not isinstance(label, str):
+        return None
+    if any_name:
+        return "unclassified"
+    letters = [character for character in label if character.isalpha()]
+    return None if letters and all(letter.isascii() for letter in letters) else "unclassified"
+
+
+def validate_check_type(prefix: str, item: dict[str, Any], errors: list[str]) -> None:
+    if "check_type" in item and not member(item["check_type"], CHECK_TYPES):
+        errors.append(f"{prefix}.check_type must be one of {sorted(CHECK_TYPES)} when present")
+
+
+def hold_unclassified(
+    prefix: str,
+    blocker: str,
+    item: dict[str, Any],
+    kind: str | None,
+    blockers: list[str],
+    warnings: list[str],
+) -> None:
+    """Hold readiness for an inferred pass whose behavior cannot be classified."""
+    if (
+        kind == "unclassified"
+        and item.get("status") == "pass"
+        and item.get("evidence_state") == "inferred"
+    ):
+        blockers.append(f"{blocker}:unclassified")
+        warnings.append(
+            f"{prefix}: a pass on inferred evidence has a name without a recognized "
+            "runtime word; declare check_type as runtime, static, or "
+            "control-anchor-stability"
+        )
 
 
 def validate_pass_evidence(
@@ -357,7 +410,10 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
-        validate_pass_evidence(prefix, item, check_kind(name), errors)
+        validate_check_type(prefix, item, errors)
+        kind = record_kind(item, name)
+        validate_pass_evidence(prefix, item, kind, errors)
+        hold_unclassified(prefix, f"state:{name}", item, kind, blockers, warnings)
         if item.get("applicable") is True:
             if item.get("status") == "not-applicable":
                 errors.append(f"{prefix} is applicable but status is not-applicable")
@@ -392,6 +448,9 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         for index, item in enumerate(records):
             prefix = f"{field}[{index}]"
             validate_status_record(prefix, item, errors)
+            name_field = required_fields[0]
+            if name_field in item and not nonempty_string(item[name_field]):
+                errors.append(f"{prefix}.{name_field} must be a non-empty string")
             label = (
                 item.get("check")
                 or item.get("condition")
@@ -399,12 +458,15 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 or str(index)
             )
             if field == "responsive_behavior":
-                kind = "anchor" if check_kind(label) == "anchor" else "runtime"
+                validate_check_type(prefix, item, errors)
+                kind = "anchor" if record_kind(item, label) == "anchor" else "runtime"
             elif field == "accessibility":
-                kind = check_kind(item.get("check"))
+                validate_check_type(prefix, item, errors)
+                kind = record_kind(item, item.get("check"), any_name=True)
             else:
                 kind = None
             validate_pass_evidence(prefix, item, kind, errors)
+            hold_unclassified(prefix, f"{field}:{label}", item, kind, blockers, warnings)
             if item.get("required") is True and member(item.get("status"), {"fail", "unknown"}):
                 blockers.append(f"{field}:{label}:{item.get('status')}")
 

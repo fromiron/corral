@@ -36,7 +36,14 @@ export function editRequest(
 
 /** What helps after a refusal of this kind; the one list both the composer and the meta line use. */
 export type RefusalAction =
-  'openTerminal' | 'connect' | 'chooseAdvisor' | 'chooseImageModel' | 'retry' | 'queue' | 'edit';
+  | 'openTerminal'
+  | 'connect'
+  | 'chooseAdvisor'
+  | 'chooseImageModel'
+  | 'checkAgent'
+  | 'retry'
+  | 'queue'
+  | 'edit';
 
 export function refusalActions(
   kind: RefusalKind,
@@ -49,6 +56,7 @@ export function refusalActions(
     actions.push('openTerminal');
   if (kind === 'signin' || kind === 'profile') actions.push('connect');
   if (kind === 'image') actions.push('chooseImageModel');
+  if (kind === 'agentImage') actions.push('checkAgent');
   if (kind === 'network' && can.retry) actions.push('retry');
   if (kind === 'busy' && can.queue) actions.push('queue');
   if (can.edit) actions.push('edit');
@@ -60,6 +68,7 @@ export const REFUSAL_DIAGNOSTICS = new Set<RefusalKind>([
   ...HOLDER_KINDS,
   'busy',
   'image',
+  'agentImage',
   'capability',
   'advisor',
 ]);
@@ -129,6 +138,7 @@ export function RefusalActions({
         );
       case 'connect':
       case 'chooseImageModel':
+      case 'checkAgent':
         return (
           <Button
             key={action}

@@ -120,7 +120,7 @@ export function ConversationOutline({
         data-outline-item={item.id}
         tabIndex={item.id === reachable ? 0 : -1}
         aria-current={item.id === current ? 'location' : undefined}
-        className="w-full justify-start gap-2 text-left aria-[current]:bg-active"
+        className="w-full justify-start gap-2 text-left"
         onFocus={() => setFocused(item.id)}
         onClick={() => jump(item)}
       >
@@ -248,7 +248,7 @@ export function ConversationOutline({
                 <Button
                   key={kind ?? 'all'}
                   size="compact"
-                  variant={kept === kind ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   data-kind={kind ?? 'all'}
                   aria-pressed={kept === kind}
                   onClick={() => setOnly(kind)}

@@ -81,7 +81,7 @@ it('a linked folder with a long unbroken path wraps whole in its block instead o
   };
   const { container, unmount } = await render();
   try {
-    const path = container.querySelector(`p[title="${UNBROKEN}"]`);
+    const path = container.querySelector(`[title="${UNBROKEN}"]`);
     if (!path) throw new Error('the linked path is shown');
     expect(path.classList.contains('truncate')).toBe(false);
     const block = path.parentElement;

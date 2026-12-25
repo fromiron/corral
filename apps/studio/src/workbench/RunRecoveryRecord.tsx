@@ -59,7 +59,7 @@ export function ScheduledOrigin({ scheduleId }: { scheduleId: string }) {
   const navigation = useSettingsNavigation();
   return (
     <Link
-      {...navigation.link('schedules', undefined, scheduleId)}
+      {...navigation.link('project', undefined, `schedule:${scheduleId}`)}
       className={cn(
         'rounded-sm text-caption text-muted-foreground underline underline-offset-2 hover:text-foreground',
         focusRing,

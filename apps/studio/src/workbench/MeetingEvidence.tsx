@@ -18,8 +18,7 @@ import {
 } from './meetingEvidence.ts';
 import { useSessionAge } from './useSessionAge.ts';
 
-const ROW =
-  'h-auto w-full min-w-0 flex-col items-stretch gap-0.5 whitespace-normal px-2 py-2 text-left';
+const ROW = 'w-full flex-col items-stretch gap-0.5 py-2';
 const LIST = 'flex max-h-72 min-w-0 flex-col gap-0.5 overflow-y-auto';
 
 /** Lists the project's work runs as it opens, then reads only the chosen run's results. */
@@ -177,6 +176,7 @@ export function MeetingEvidencePicker(props: {
                   <Button
                     type="button"
                     variant="ghost"
+                    size="row"
                     className={ROW}
                     disabled={blocked || artifact.byteLength > TEXT_ATTACHMENT_MAX_BYTES}
                     onClick={() => void chooseArtifact(results.run.runId, artifact)}
@@ -202,6 +202,7 @@ export function MeetingEvidencePicker(props: {
               <Button
                 type="button"
                 variant="ghost"
+                size="row"
                 className={ROW}
                 disabled={blocked}
                 onClick={() => void chooseRun(run)}

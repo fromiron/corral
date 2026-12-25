@@ -1,5 +1,10 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
-import type { ActivityBarLine, ActivityBarRole } from '@corral/react/components';
+import {
+  ActivityBar,
+  type ActivityBarLine,
+  type ActivityBarRole,
+  cn,
+} from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useMeetingModelLabel } from './MeetingParticipants.tsx';
@@ -12,7 +17,6 @@ import {
   meetingRows,
   stageTimes,
 } from './meetingActivity.ts';
-import { ComposerQueue, type MeetingQueue } from './session/ComposerQueue.tsx';
 import { useVisibleLabels } from './session/useActivity.ts';
 
 /** The conversation's timeline this element's composer belongs to. */
@@ -42,16 +46,16 @@ export function MeetingActivity({
   view,
   name,
   onReadStage,
-  queue,
   stopping,
+  docked,
 }: {
   view: MeetingView;
   /** A participant's, or the secretary's, name. */
   name: (participantId: string) => string;
   onReadStage?: ((roundId: string) => void) | undefined;
-  queue?: MeetingQueue | undefined;
   /** A stop is on its way: not pressed again. */
   stopping: boolean;
+  docked: boolean;
 }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
@@ -104,6 +108,10 @@ export function MeetingActivity({
     ? lastBlind
     : undefined;
   const revealed = lastBlind && !sealed && view.rounds.at(-1) === lastBlind;
+  const closeDetails = () => {
+    anchor.current?.querySelector<HTMLElement>('[data-activity-toggle]')?.focus();
+    setOpen(false);
+  };
   const revealAnswer = (runId: string) =>
     goTo(
       timelineOf(anchor.current)
@@ -124,7 +132,7 @@ export function MeetingActivity({
         tone: 'active',
         text: progress,
         ...stageTimes(stage),
-        ...(!open && latest && onReadStage
+        ...(docked && !open && latest && onReadStage
           ? {
               action: {
                 label: tb(latest.kind === 'review' ? 'readReview' : 'readAnalysis'),
@@ -137,7 +145,7 @@ export function MeetingActivity({
       return {
         glyph: 'running',
         tone: 'active',
-        text: tb('blindProgress', {
+        text: tb(docked ? 'blindProgress' : 'stageProgress', {
           answered: sealed.answers.filter((answer) => answer.status === 'answered').length,
           total: sealed.answers.length,
         }),
@@ -152,19 +160,24 @@ export function MeetingActivity({
           text: name(line.participantId),
           parts: waiting(line.waiting),
           startedAt: seen.current.get(line.runId),
-          action: { label: ta('view'), onClick: () => revealAnswer(line.runId) },
+          ...(docked
+            ? { action: { label: ta('view'), onClick: () => revealAnswer(line.runId) } }
+            : {}),
         };
       case 'busy':
-        return { glyph: 'running', tone: 'active', parts: waiting(line.waiting) };
+        return line.waiting || open
+          ? { glyph: 'running', tone: 'active', parts: waiting(line.waiting) }
+          : null;
       case 'summary': {
-        const failed = line.failed ? t('activity.failed', { count: line.failed }) : null;
-        if (!line.answered && failed)
+        if (!line.failed) return null;
+        const failed = t('activity.failed', { count: line.failed });
+        if (!line.answered)
           return { glyph: 'failed', tone: 'warning', warning: true, text: failed };
         return {
-          glyph: failed ? 'failed' : 'done',
-          tone: failed ? 'warning' : 'success',
+          glyph: 'failed',
+          tone: 'warning',
           text: t('activity.replies', { count: line.answered }),
-          ...(failed ? { parts: <span className="shrink-0 text-warning">{failed}</span> } : {}),
+          parts: <span className="shrink-0 text-warning">{failed}</span>,
         };
       }
     }
@@ -254,7 +267,14 @@ export function MeetingActivity({
             tone: readable ? (missing ? 'warning' : 'success') : 'neutral',
             stateShown: true,
             state: { text: state, target: `execution:meeting-stage:${id}` },
-            ...(readable && onReadStage ? { onShow: () => onReadStage(id) } : {}),
+            ...(readable && onReadStage
+              ? {
+                  onShow: () => {
+                    closeDetails();
+                    onReadStage(id);
+                  },
+                }
+              : {}),
             ...stageTimes(part),
           },
         ];
@@ -275,7 +295,10 @@ export function MeetingActivity({
             working: true,
             ...(row.waiting ? { activity: t('activity.moreTurns', { count: row.waiting }) } : {}),
             startedAt: seen.current.get(runId),
-            onShow: () => revealAnswer(runId),
+            onShow: () => {
+              closeDetails();
+              revealAnswer(runId);
+            },
           };
         return {
           ...base,
@@ -295,24 +318,18 @@ export function MeetingActivity({
     <div
       ref={anchor}
       data-testid="activity-bar"
-      className={
-        said || queue
-          ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5'
-          : undefined
-      }
+      className={cn(
+        'min-w-0',
+        docked
+          ? said && 'rounded-t-xl bg-subtle'
+          : 'flex flex-1 basis-0 justify-end [&_[data-activity-line]]:px-1',
+      )}
       data-line={sealed ? 'blind' : (line?.kind ?? 'none')}
     >
       <p role="status" className="sr-only">
         {progress ?? (sealed ? tb('blindStarted') : revealed ? tb('blindRevealed') : '')}
       </p>
-      <ComposerQueue
-        queue={queue}
-        line={said}
-        keepLine={false}
-        roles={roles}
-        open={open}
-        onOpenChange={setOpen}
-      />
+      <ActivityBar line={said} roles={roles} open={open} onOpenChange={setOpen} floating />
     </div>
   );
 }

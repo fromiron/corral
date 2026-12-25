@@ -36,8 +36,10 @@ import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useServices } from '../../services.tsx';
 import { RunResponseArea } from '../RunResponseArea.tsx';
+import { actionLabel } from '../widgets/ChatWidgets.tsx';
+import { useChatWidget } from '../widgets/useChatWidgets.tsx';
 import { type TrayPlacement, useTrayStore } from './pendingTrayState.ts';
-import { useLineHold } from './settle.ts';
+import { useRequestHold } from './settle.ts';
 
 export {
   createPendingTrayStore,
@@ -55,21 +57,6 @@ const REVEAL_WINDOW_MS = 5_000;
 
 type Item = { id: string; kind: 'question' | 'approval' | 'extension' | 'recover' };
 type Group = { runId: string; items: Item[] };
-
-export interface PanelResponse {
-  details: boolean;
-  showDetails: () => void;
-  runId: string;
-  kind: Item['kind'] | 'notice' | 'work';
-  work?: {
-    phase: import('@corral/contracts').WorkPhase;
-    line: import('@corral/react/components').ActivityBarLine;
-  };
-  expanded: boolean;
-  setExpanded: (value: boolean) => void;
-  navigation: ReactNode;
-  body: ReactNode;
-}
 
 function waitingOf(
   stores: readonly (readonly [string, RunSessionStore])[],
@@ -131,18 +118,23 @@ export function PendingTray({
   entries: asked,
   onOpenArtifact,
   answerAsRequest,
-  render,
+  decision = null,
+  onViewRun,
 }: {
   sessionId: string;
   runs: readonly RunSummary[];
   entries: readonly Asked[];
   onOpenArtifact: (runId: string, artifactVersionId: string) => void;
   answerAsRequest?: AnswerAsRequest;
-  render?: (item: PanelResponse | null) => ReactNode;
+  decision?: ReactNode;
+  onViewRun?: (runId: string) => void;
 }) {
   const t = useTranslations('Sessions');
   const trun = useTranslations('Run');
   const monitor = useTranslations('RunMonitor');
+  const harness = useTranslations('Harness');
+  const tw = useTranslations('Widgets');
+  const model = useChatWidget();
   const { runFor, retainRun, hasUnconfirmedRunCommands } = useServices();
   const tray = useTrayStore();
   // The session's own runs that may still wait. A run read as another session's is answered there.
@@ -224,42 +216,23 @@ export function PendingTray({
     [entries],
   );
   const total = items.length;
-  const docked = Boolean(render);
-  const [selection, select] = useState({
-    items,
-    key: items[0]?.key,
-    expanded: total > 0,
-    details: false,
-  });
-  const page = items.find((item) => item.key === selection.key) ?? items[0];
-  if (selection.items !== items) {
-    const arrived = items.some((item) => !selection.items.some((prev) => prev.key === item.key));
-    select({
-      items,
-      key: page?.key,
-      expanded: arrived || (entries.length > 0 && selection.expanded),
-      details: !arrived && selection.key === page?.key && selection.details,
-    });
-  }
+  const waiting = total + (decision ? 1 : 0);
+  const [selected, select] = useState(items[0]?.key);
+  const page = items.find((item) => item.key === selected) ?? items[0];
+  if (page && page.key !== selected) select(page.key);
   const index = page ? items.indexOf(page) : 0;
-  const requestKey = docked && page ? page.key : null;
-  const deciding = !!requestKey && selection.expanded && !selection.details;
-  const hold = useLineHold({
-    requestKey,
-    decide: deciding,
-    waiting: !!requestKey,
-  });
-  const held = deciding && hold;
+  const held = useRequestHold(page?.key ?? null);
+  const recover = page?.kind === 'recover' ? page.runId : null;
   // This tray's mark on what it publishes: a tray leaving (another conversation's, replaced by
   // this one) clears only what it wrote itself.
   const [self] = useState(() => ({}));
   useLayoutEffect(() => {
-    tray.setState({ waiting: total, owner: self });
-  }, [tray, total, self]);
+    tray.setState({ waiting, recover, owner: self });
+  }, [tray, waiting, recover, self]);
   useEffect(
     () => () => {
       if (tray.getState().owner === self)
-        tray.setState({ waiting: 0, placement: 'unknown', owner: null });
+        tray.setState({ waiting: 0, recover: null, placement: 'unknown', owner: null });
     },
     [tray, self],
   );
@@ -275,7 +248,7 @@ export function PendingTray({
   );
   // What waits, and what an extension said after its question was answered: the notice stays in
   // this place, one line each, after its answered line has gone (workbench.md).
-  const shown = entries.length > 0;
+  const shown = entries.length > 0 || !!decision;
   // Whether the tray is in view: one observer on the conversation's scrolling area, with the
   // composer lying over its bottom edge left out. The composer grows and shrinks with its lines
   // and notices, so a new height makes a new observer with the new margin. Until the observer
@@ -285,7 +258,6 @@ export function PendingTray({
     const element = root.current;
     const place = (placement: TrayPlacement) => tray.setState({ placement, owner: self });
     if (tray.getState().owner === self) tray.setState({ placement: 'unknown' });
-    if (shown && docked) return place('in-view');
     if (!shown || !element || typeof IntersectionObserver === 'undefined') return;
     const timeline = element.closest<HTMLElement>('[data-testid="chat-timeline"]');
     const composer = element
@@ -325,21 +297,22 @@ export function PendingTray({
       observer?.disconnect();
       if (tray.getState().owner === self) tray.setState({ placement: 'unknown' });
     };
-  }, [shown, tray, self, docked]);
+  }, [shown, tray, self]);
   // A request to respond for this conversation (a link, the run record's Respond): into view and
   // focused once it shows and the conversation's view is in front; used once, then cleared.
   const reveal = useStore(tray, (state) => state.reveal);
   const target = reveal?.runId ? items.find((item) => item.runId === reveal.runId) : page;
+  const decisionOnly = !page && !!decision;
   useEffect(() => {
     if (
       !reveal ||
       reveal.sessionId !== sessionId ||
-      !target ||
+      !(target || decisionOnly) ||
       performance.now() - reveal.at > REVEAL_WINDOW_MS
     )
       return;
-    if (docked && (!selection.expanded || selection.details || selection.key !== target.key)) {
-      select({ items, key: target.key, expanded: true, details: false });
+    if (target && selected !== target.key) {
+      select(target.key);
       return;
     }
     let frame = 0;
@@ -360,7 +333,7 @@ export function PendingTray({
       }
       if (tray.getState().reveal === reveal) tray.setState({ reveal: null });
       const field =
-        docked && (target.kind === 'question' || target.kind === 'recover')
+        target?.kind === 'question' || target?.kind === 'recover'
           ? element.querySelector<HTMLElement>(
               '[data-question]:not([hidden]) input:not(:disabled):not([type="file"]),[data-question]:not([hidden]) textarea:not(:disabled)',
             )
@@ -371,18 +344,21 @@ export function PendingTray({
     };
     attempt();
     return () => cancelAnimationFrame(frame);
-  }, [reveal, target, tray, sessionId, docked, selection, items]);
+  }, [reveal, target, decisionOnly, tray, sessionId, selected]);
 
-  const first = entries[0];
-  if (!first) return render ? render(null) : null;
-  const body = (
+  if (!shown) return null;
+  const unclear =
+    page?.kind === 'recover' && model?.runId === page.runId && model.action.summary === 'unclear'
+      ? actionLabel(model, tw)
+      : null;
+  const move = (step: -1 | 1) => select(items[(index + step + total) % total]?.key);
+  return (
     <section
       ref={attach}
       data-pending-tray
       data-decision-held={held ? '' : undefined}
       onKeyDownCapture={(event) => {
         if (
-          requestKey &&
           event.repeat &&
           (event.key === 'Enter' || event.key === ' ') &&
           event.target instanceof HTMLButtonElement
@@ -392,20 +368,57 @@ export function PendingTray({
       tabIndex={-1}
       // Named for assistive tech; on screen the cards and their place say what this is.
       aria-label={t('neededNow')}
-      className={cn(
-        docked
-          ? 'min-w-0 [&_[data-approval]]:rounded-none [&_[data-approval]]:bg-transparent! [&_[data-approval]]:shadow-none! [&_[data-approval]_[data-request-head]]:p-0 [&_[data-approval]_[data-request-head]>svg]:hidden [&_[data-approval]_[data-request-body]]:px-0 [&_[data-approval]_[data-request-body]_.bg-muted]:bg-background [&_[data-approval]_[data-request-foot]]:border-none [&_[data-approval]_[data-request-foot]]:p-0'
-          : 'mb-4 flex scroll-my-2 flex-col gap-3 rounded-xl',
-        focusRing,
-      )}
+      className={cn('mb-4 flex scroll-my-2 flex-col gap-2 rounded-xl', focusRing)}
     >
+      {total > 1 ? (
+        <span className="flex items-center justify-end text-caption text-muted-foreground">
+          <Tooltip content={monitor('previous')}>
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={monitor('previous')}
+              data-previous-request=""
+              onClick={() => move(-1)}
+            >
+              <ChevronLeft />
+            </Button>
+          </Tooltip>
+          <span aria-live="polite" className="tabular-nums">
+            {index + 1}/{total}
+          </span>
+          <Tooltip content={monitor('next')}>
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={monitor('next')}
+              data-next-request=""
+              onClick={() => move(1)}
+            >
+              <ChevronRight />
+            </Button>
+          </Tooltip>
+        </span>
+      ) : null}
+      {unclear ? (
+        <p
+          data-recovery-warning={page?.runId}
+          className="m-0 flex flex-wrap items-center gap-2 text-caption text-warning"
+        >
+          {unclear}
+          {onViewRun && page ? (
+            <Button size="compact" variant="ghost" onClick={() => onViewRun(page.runId)}>
+              {harness('reviewRecoveryRun')}
+            </Button>
+          ) : null}
+        </p>
+      ) : null}
       <AnswerDraftTarget.Provider value={sessionId}>
-        <RequestPageContext.Provider value={docked && page ? { ...page, held } : null}>
+        <RequestPageContext.Provider value={page ? { ...page, held } : null}>
           {entries.map(({ runId, items }) => (
-            <div key={runId} hidden={docked && !!page && page.runId !== runId}>
+            <div key={runId} hidden={!!page && page.runId !== runId}>
               <RequestRunContext.Provider
                 value={
-                  entries.length > 1 && (!docked || !page)
+                  entries.length > 1
                     ? {
                         name: t('runNumber', {
                           number: runs.findIndex((run) => run.runId === runId) + 1,
@@ -434,7 +447,7 @@ export function PendingTray({
                         variant="ghost"
                         render={
                           <Link
-                            to="/settings/harness"
+                            to="/library/harness"
                             search={{ returnTo: `/sessions/${sessionId}` }}
                           />
                         }
@@ -449,51 +462,7 @@ export function PendingTray({
           ))}
         </RequestPageContext.Provider>
       </AnswerDraftTarget.Provider>
+      {decision}
     </section>
   );
-  if (!render) return body;
-  const move = (step: -1 | 1) => {
-    const at = items[(index + step + total) % total];
-    if (at) select({ items, key: at.key, expanded: true, details: false });
-  };
-  const navigation =
-    total > 1 ? (
-      <span className="inline-flex shrink-0 items-center text-caption text-muted-foreground">
-        <Tooltip content={monitor('previous')}>
-          <Button
-            variant="ghost"
-            size="icon-compact"
-            aria-label={monitor('previous')}
-            data-previous-request=""
-            onClick={() => move(-1)}
-          >
-            <ChevronLeft />
-          </Button>
-        </Tooltip>
-        <span aria-live="polite" className="tabular-nums">
-          {index + 1}/{total}
-        </span>
-        <Tooltip content={monitor('next')}>
-          <Button
-            variant="ghost"
-            size="icon-compact"
-            aria-label={monitor('next')}
-            data-next-request=""
-            onClick={() => move(1)}
-          >
-            <ChevronRight />
-          </Button>
-        </Tooltip>
-      </span>
-    ) : null;
-  return render({
-    runId: page?.runId ?? first.runId,
-    details: selection.details,
-    showDetails: () => select({ ...selection, expanded: true, details: !selection.details }),
-    kind: page?.kind ?? 'notice',
-    expanded: selection.expanded,
-    setExpanded: (expanded) => select({ ...selection, expanded, details: false }),
-    navigation,
-    body,
-  });
 }

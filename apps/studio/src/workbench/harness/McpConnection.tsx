@@ -39,6 +39,7 @@ export function McpConnection({
   authentication = false,
   onAuthenticated,
   onTrustChange,
+  onTrusted,
   onProbe,
   disabled = false,
   externalCheck,
@@ -52,6 +53,7 @@ export function McpConnection({
   authentication?: boolean;
   onAuthenticated?: () => void;
   onTrustChange?: () => void;
+  onTrusted?: (revoke: (() => void) | null) => void;
   onProbe(result: McpProbeResult | null): void;
   disabled?: boolean;
   /** The tool picker already inspected each connection, including the chosen working copy. */
@@ -107,6 +109,8 @@ export function McpConnection({
   const active = useRef(true);
   const afterAuth = useRef(onAuthenticated);
   afterAuth.current = onAuthenticated;
+  const [trustChanged, setTrustChanged] = useState(false);
+  const offerRevoke = useRef<(given: McpConnectionCheck['launch'] | null) => void>(() => {});
   const checked = externalCheck?.result;
   useEffect(() => {
     // The picker replaces this evidence when the copy, trust, auth or project configuration changes.
@@ -132,12 +136,14 @@ export function McpConnection({
         if (owned) {
           setLaunch(launch);
           setStatus(status);
+          offerRevoke.current(launch);
         }
       },
       (e) => owned && setError(e.message),
     );
     return () => {
       owned = false;
+      offerRevoke.current(null);
     };
   }, [api, projectId, server.id, sessionId, externallyChecked]);
   useEffect(() => {
@@ -188,25 +194,28 @@ export function McpConnection({
     }
   }
   const failureKind = mcpFailureKind(error);
+  const setTrust = (given: McpConnectionCheck['launch']) =>
+    work(async () => {
+      await api.trustMcpServer(
+        projectId,
+        server.id,
+        given.fingerprint,
+        !given.trustedAt,
+        sessionId || undefined,
+      );
+      onTrustChange?.();
+      setTrustChanged(true);
+      const next = await api.inspectMcpServer(projectId, server.id, sessionId ? { sessionId } : {});
+      setLaunch(next);
+      offerRevoke.current(next);
+    });
+  offerRevoke.current = (given) =>
+    onTrusted?.(given?.trustedAt ? () => void setTrust(given) : null);
   const trustAction = launch ? (
     <Button
       variant="tertiary"
       disabled={disabled || busy || !!probeId}
-      onClick={() =>
-        void work(async () => {
-          await api.trustMcpServer(
-            projectId,
-            server.id,
-            launch.fingerprint,
-            !launch.trustedAt,
-            sessionId || undefined,
-          );
-          onTrustChange?.();
-          setLaunch(
-            await api.inspectMcpServer(projectId, server.id, sessionId ? { sessionId } : {}),
-          );
-        })
-      }
+      onClick={() => void setTrust(launch)}
     >
       {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
     </Button>
@@ -325,7 +334,7 @@ export function McpConnection({
                     </ul>
                   </section>
                 </>
-              ) : !authentication && launch.trustedAt ? (
+              ) : !authentication && trustChanged && !launch.trustedAt ? (
                 trustAction
               ) : null}
               {server.transport === 'http' &&
@@ -462,11 +471,7 @@ export function McpConnection({
         <p className="text-caption text-muted-foreground">{r('configureMcpFirst')}</p>
       )}
       <section className="settings-row">
-        {!externalCheck && (
-          <div>
-            <h3>{r('probeHint')}</h3>
-          </div>
-        )}
+        {!externalCheck && <p className="text-caption">{r('probeHint')}</p>}
         <div className="flex flex-wrap gap-2">
           <Button
             variant="tertiary"

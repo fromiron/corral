@@ -47,7 +47,9 @@ export function runIdentityText(
   numbered: (number: number) => string,
 ) {
   return [
-    identity.sessionName !== identity.name ? identity.sessionName : null,
+    identity.sessionName && !identity.name?.startsWith(identity.sessionName)
+      ? identity.sessionName
+      : null,
     identity.number ? numbered(identity.number) : null,
     identity.name ?? unnamed,
   ]

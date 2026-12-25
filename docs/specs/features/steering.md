@@ -117,8 +117,6 @@ patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제�
 
 ## 5. 수용 시나리오와 테스트
 
-시나리오 원문은 [mvp.feature](mvp.feature)에 있다.
-
 | 확인할 것 |
 |---|
 | 실행 중 접수한 지시가 다음 요청 snapshot에 정확한 ID로 들어간다 |

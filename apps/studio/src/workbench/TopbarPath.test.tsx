@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { showsProjectSidebar, TopbarPath } from './TopbarPath.tsx';
+import { TopbarPath } from './TopbarPath.tsx';
 import { TOPBAR_TIERS, topbarLayout } from './topbarTier.ts';
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
@@ -193,34 +193,21 @@ it('leaves the parent out of the path when the parent is not listed', async () =
   expect(container.querySelector('nav [data-crumb="current"]')).not.toBeNull();
 });
 
-it('shows the project sidebar only for one project and conversation routes', () => {
-  for (const path of [
-    '/projects/alpha',
-    '/projects/alpha/',
-    '/sessions/one',
-    '/sessions/one/review',
-  ]) {
-    expect(showsProjectSidebar(path), path).toBe(true);
-  }
-  for (const path of [
-    '/',
-    '/projects',
-    '/projects/',
-    '/projects/alpha/settings',
-    '/sessions',
-    '/sessions/',
-    '/inbox',
-    '/issues',
-    '/pulls',
-    '/library',
-    '/library/skills',
-    '/compare',
-    '/demo',
-    '/review/one',
-    '/runs/one',
-    '/run',
-    '/performance',
-    '/unknown',
-  ])
-    expect(showsProjectSidebar(path), path).toBe(false);
+it('leaves the last item to the page that puts its own title menu there', async () => {
+  let slot: HTMLElement | null = null;
+  const path = {
+    pathname: '/sessions/current',
+    projectId: 'alpha',
+    sessionId: 'current',
+    sessions: [session],
+    pageTitle: session.title,
+    title: (node: HTMLElement | null) => {
+      slot = node;
+    },
+  };
+  const plain = await render(path);
+  expect(plain.querySelectorAll('nav [data-crumb="current"]')).toHaveLength(1);
+  const titled = await render({ ...path, titled: true });
+  expect(titled.querySelector('nav [data-crumb="current"]')).toBeNull();
+  expect(titled.querySelector('nav')?.contains(slot)).toBe(true);
 });

@@ -1542,7 +1542,7 @@ export class BrowserTabs {
       if (live()) this.onContextMenu(tab, contents, params);
     });
     if (tab.kind === 'preview') {
-      // The lease rules (ABS-04): the page stays on the lease, and Corral says what it blocked.
+      // The lease rules: the page stays on the lease, and Corral says what it blocked.
       contents.on('will-navigate', (event) => {
         const lease = tab.lease;
         if (!live() || !lease || previewRequestAllowed(lease.target, event.url)) return;

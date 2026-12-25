@@ -8,6 +8,7 @@ import type { TranscriptEntry } from '../run/transcript.ts';
 import { Badge, Button, Collapse, cn, DisclosureChevron, focusRing, fontWeights } from './index.ts';
 import { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
 import { useReleasedWords } from './RunObservation.tsx';
+import { TextAction } from './TextAction.tsx';
 
 type RequestEntry = Extract<TranscriptEntry, { kind: 'request' }>;
 type Text = ReturnType<typeof useTranslations<'RequestInputs'>>;
@@ -22,9 +23,6 @@ type ContextRead =
   | { state: 'ready'; messages: AssembledMessage[] }
   | { state: 'gone' }
   | { state: 'failed' };
-
-const ACTION =
-  'rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground';
 
 const kilo = (value: number) =>
   value >= 1000 ? `${(value / 1000).toFixed(value < 100_000 ? 1 : 0)}k` : String(value);
@@ -163,21 +161,21 @@ export function RequestLine({
               {r('assembledContext')} · <span>{released(releasedAt)}</span>
             </span>
           ) : (
-            <button
-              type="button"
+            <TextAction
               aria-expanded={context !== null}
               aria-controls={contextId}
               onClick={toggleContext}
-              className={cn(ACTION, focusRing)}
+              size="inherit"
+              className="px-1.5"
             >
               {r('assembledContext')}
-            </button>
+            </TextAction>
           )
         ) : null}
         {onTimePoint ? (
-          <button type="button" onClick={onTimePoint} className={cn(ACTION, focusRing)}>
+          <TextAction onClick={onTimePoint} size="inherit" className="px-1.5">
             {r('timePoint')}
-          </button>
+          </TextAction>
         ) : null}
       </span>
     ) : null;

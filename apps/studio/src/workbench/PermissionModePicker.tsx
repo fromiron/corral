@@ -60,6 +60,7 @@ export function PermissionModePicker({
   onChange,
   disabled = false,
   variant = 'chip',
+  labelClassName,
   projectId,
   harnesses,
 }: {
@@ -67,6 +68,7 @@ export function PermissionModePicker({
   onChange: (mode: PermissionMode | undefined) => void;
   disabled?: boolean;
   variant?: 'chip' | 'field';
+  labelClassName?: string;
   projectId?: string;
   harnesses?: HarnessApi | null;
 }) {
@@ -91,7 +93,7 @@ export function PermissionModePicker({
   );
   return variant === 'field' ? (
     <div className="flex flex-col gap-1">
-      <span>{t('fieldLabel')}</span>
+      <span className={labelClassName}>{t('fieldLabel')}</span>
       {control}
     </div>
   ) : (

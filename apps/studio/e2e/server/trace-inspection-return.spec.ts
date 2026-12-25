@@ -103,9 +103,6 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await expect(backCompare).toBeVisible();
   await expect(page.getByTestId('trace-context')).toBeVisible();
   const step = page.locator(`[data-step-entry="${recorded.executionId}"]`);
-  const disclosure = step.locator('button[aria-expanded]');
-  await expect(disclosure).toBeVisible();
-  if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click();
   const fileGate = new Gate();
   await page.route(
     (uri) =>
@@ -195,14 +192,19 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await page.goBack();
   await expect(candidate).toBeFocused();
   const firstChanges = page.locator(`[data-part="changes"][data-run="${first.runId}"]`);
-  for (const [tab, link] of [
-    ['Brief', firstChanges.getByRole('link', { name: 'Open Brief', exact: true })],
-    ['Checks', page.locator(`[data-part="check"][data-run="${first.runId}"] a`)],
+  for (const [selected, link] of [
+    [
+      page.getByTestId('review-summary'),
+      firstChanges.getByRole('link', { name: 'View changes and evidence', exact: true }),
+    ],
+    [
+      page.getByTestId('changes-view').getByText('Check records'),
+      page.locator(`[data-part="check"][data-run="${first.runId}"] a`),
+    ],
   ] as const) {
     await link.focus();
     const top = await link.evaluate(offset);
     await link.press('Enter');
-    const selected = page.getByRole('tab', { name: tab, exact: true, selected: true });
     await expect(selected).toBeVisible();
     await expect(backCompare).toBeVisible();
     await page.reload();
@@ -271,6 +273,6 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   );
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
   await expect(
-    page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
+    page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'false');
 });

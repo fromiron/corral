@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
   closeSettings,
   lastRunSucceeded,
-  modelSettingsTab,
+  modelSettingsGroup,
   newConversation,
   requestBox,
 } from '../workbench.ts';
@@ -127,7 +127,7 @@ test('opens an ACP preset from the keyboard and keeps the model provider search'
 }) => {
   await corral.open('/');
   await openModels(page);
-  await modelSettingsTab(page, 'Connections');
+  await modelSettingsGroup(page, 'Connections');
   await page.getByRole('button', { name: 'Add provider', exact: true }).click();
   const dialog = sheet(page);
   const providers = dialog.getByRole('tab', { name: 'Model providers' });
@@ -166,7 +166,7 @@ test('offers a newly discovered ACP model in the already open conversation', asy
   const model = request.getByRole('button', { name: /^Model:/ });
   await expect(model).toBeVisible();
   await openModels(page);
-  await modelSettingsTab(page, 'Connections');
+  await modelSettingsGroup(page, 'Connections');
   await page.getByRole('button', { name: 'Add provider', exact: true }).click();
   const dialog = sheet(page);
   await dialog.getByRole('tab', { name: 'ACP agents' }).click();
@@ -210,10 +210,10 @@ test('signing in from Settings shows the connection and its models, never the to
   const openai = connection(page, 'OpenAI');
   await expect(openai).toContainText('Not connected');
   // Until then the profiles point at a model no connection offers.
-  let profiles = await modelSettingsTab(page, 'Profiles');
+  let profiles = await modelSettingsGroup(page, 'Profiles');
   await expect(modelField(profiles, 'model-a')).toContainText('Not connected');
 
-  await modelSettingsTab(page, 'Connections');
+  await modelSettingsGroup(page, 'Connections');
   await openai.getByRole('button', { name: 'Connect: OpenAI', exact: true }).click();
   const dialog = sheet(page);
   // A provider with both ways starts nothing until one is chosen (model-connections.md).
@@ -231,11 +231,11 @@ test('signing in from Settings shows the connection and its models, never the to
   await expect(foundModels(dialog)).toContainText('Test B');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('[data-settings-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-settings-screen]')).toHaveCount(0);
   await expect(requestBox(page)).toBeFocused();
   await openModels(page);
   await expect(openai).toContainText('Subscription · 2 models');
-  profiles = await modelSettingsTab(page, 'Profiles');
+  profiles = await modelSettingsGroup(page, 'Profiles');
   await expect(modelField(profiles, 'model-a')).toHaveAccessibleName('Model of model-a: Test A');
   await expect(modelField(profiles, 'model-a')).not.toContainText('Not connected');
   expect(await page.content()).not.toContain('secret');
@@ -315,7 +315,7 @@ test.describe('a borrowed Codex CLI login', () => {
     await expand(openai);
     await expect(openai.getByRole('button', { name: 'Sign in to Corral instead' })).toBeVisible();
     await expect(openai.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0);
-    const profiles = await modelSettingsTab(page, 'Profiles');
+    const profiles = await modelSettingsGroup(page, 'Profiles');
     await expect(modelField(profiles, 'model-a')).toHaveAccessibleName('Model of model-a: Test A');
     await expect(modelField(profiles, 'model-a')).not.toContainText('Not connected');
     const content = await page.content();
@@ -355,7 +355,7 @@ test('an API key typed under Models runs live, is never shown, and can be remove
   await expect(foundModels(dialog)).toContainText('Test B (API only)');
   await expect(dialog.getByLabel('API key')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(page.locator('[data-settings-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-settings-screen]')).toHaveCount(0);
   await expect(requestBox(page)).toBeFocused();
   await openModels(page);
   await expect(openai).toContainText('API key · 3 models');
@@ -388,7 +388,7 @@ test.describe('a keyless OpenAI-compatible endpoint', () => {
     await expect(local).toContainText(new URL(corral.endpoint?.baseUrl ?? '').host);
     await expect(local.getByLabel('API key')).toHaveCount(0);
     await expect(local.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0);
-    const profiles = await modelSettingsTab(page, 'Profiles');
+    const profiles = await modelSettingsGroup(page, 'Profiles');
     await expect(modelField(profiles, 'model-a')).toHaveAccessibleName(
       'Model of model-a: llama3.2',
     );
@@ -469,7 +469,7 @@ test.describe('editing models on the Models page', () => {
     corral,
   }) => {
     await corral.open('/settings/models');
-    const profiles = await modelSettingsTab(page, 'Profiles');
+    const profiles = await modelSettingsGroup(page, 'Profiles');
     await profiles
       .getByRole('button', { name: 'Advanced settings of model-b', exact: true })
       .click();
@@ -492,7 +492,7 @@ test.describe('editing models on the Models page', () => {
     });
     // Starting a sign-in refreshes the page's lists while the editor stays mounted on its hidden
     // Profiles tab (every model settings tab stays mounted).
-    await modelSettingsTab(page, 'Connections');
+    await modelSettingsGroup(page, 'Connections');
     await connection(page, 'OpenAI')
       .getByRole('button', { name: 'Connect: OpenAI', exact: true })
       .click();
@@ -501,7 +501,7 @@ test.describe('editing models on the Models page', () => {
     await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await modelSettingsTab(page, 'Profiles');
+    await modelSettingsGroup(page, 'Profiles');
     await expect(field(advanced, 'Context window')).toHaveValue('64000');
     await profiles.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(profiles.getByRole('alert')).toContainText('Profiles changed elsewhere');
@@ -530,7 +530,7 @@ test.describe('editing models on the Models page', () => {
       await dialog.getByRole('button', { name: 'Done', exact: true }).click();
       await expect(connection(page, 'Ollama')).toContainText('No key · 1 model');
 
-      const profiles = await modelSettingsTab(page, 'Profiles');
+      const profiles = await modelSettingsGroup(page, 'Profiles');
       await chooseModel(page, profiles, 'model-a', 'Test B');
       await chooseModel(page, profiles, 'model-b', 'llama3.2');
       await profiles
@@ -551,7 +551,7 @@ test.describe('editing models on the Models page', () => {
       expect(saved.modelProviders).toMatchObject([{ id: 'ollama', models: [] }]);
 
       await page.reload();
-      const after = await modelSettingsTab(page, 'Profiles');
+      const after = await modelSettingsGroup(page, 'Profiles');
       await expect(modelField(after, 'model-a')).toHaveAccessibleName('Model of model-a: Test B');
       await expect(modelField(after, 'model-b')).toHaveAccessibleName('Model of model-b: llama3.2');
       await after
@@ -600,7 +600,7 @@ test.describe('editing models on the Models page', () => {
 
 test('profile context preview, explicit zero and round-trip', async ({ page, corral }) => {
   await corral.open('/settings/models');
-  const profiles = await modelSettingsTab(page, 'Profiles');
+  const profiles = await modelSettingsGroup(page, 'Profiles');
   await profiles.getByRole('button', { name: 'Advanced settings of model-a', exact: true }).click();
   const advanced = profiles.getByRole('group', { name: 'Advanced settings of model-a' });
   await field(advanced, 'Context window').fill('64000');
@@ -611,7 +611,7 @@ test('profile context preview, explicit zero and round-trip', async ({ page, cor
   await profiles.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(profiles.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
   await page.reload();
-  const after = await modelSettingsTab(page, 'Profiles');
+  const after = await modelSettingsGroup(page, 'Profiles');
   await after.getByRole('button', { name: 'Advanced settings of model-a', exact: true }).click();
   const reopened = after.getByRole('group', { name: 'Advanced settings of model-a' });
   await expect(field(reopened, 'Context window')).toHaveValue('64000');

@@ -12,7 +12,7 @@ const pinnedActions =
   'ml-auto flex shrink-0 gap-2 @max-[27.5rem]/brief:w-full @max-[27.5rem]/brief:[&>*]:flex-1';
 const pinnedAction = 'pointer-coarse:min-h-11';
 
-export function DecisionPanel({
+export function useReviewDecision({
   sessionId,
   from,
   to,
@@ -20,16 +20,7 @@ export function DecisionPanel({
   expectedComparison,
   onConflict,
   changed,
-  linked,
-  review = false,
   folderFailed,
-  active,
-  runId,
-  runNumber,
-  primary = true,
-  judged = true,
-  barSlot,
-  detailsClassName,
 }: {
   sessionId: string;
   from: string;
@@ -38,16 +29,7 @@ export function DecisionPanel({
   expectedComparison?: ReviewDecisionRequest['expectedComparison'] | undefined;
   onConflict?: (() => void) | undefined;
   changed: number | string;
-  linked: boolean;
-  review?: boolean;
   folderFailed?: string | null | undefined;
-  active: boolean;
-  runId?: string | undefined;
-  runNumber?: RunNumber | undefined;
-  primary?: boolean;
-  judged?: boolean;
-  barSlot?: HTMLElement | null | undefined;
-  detailsClassName?: string;
 }) {
   const t = useTranslations('Review');
   const tf = useTranslations('Files');
@@ -60,8 +42,10 @@ export function DecisionPanel({
     setError(null);
     try {
       await work();
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -118,12 +102,12 @@ export function DecisionPanel({
     focusNext.current = false;
     node.focus();
   }, []);
-  const decide = async (decision: 'approved' | 'changes_requested') => {
+  const record = async (decision: 'approved' | 'changes_requested', note: string) => {
     const request: ReviewDecisionRequest = {
       from,
       to,
       decision,
-      note: '',
+      note,
       ...(expectedCopyGeneration !== undefined ? { expectedCopyGeneration } : {}),
       ...(expectedComparison ? { expectedComparison } : {}),
     };
@@ -139,8 +123,79 @@ export function DecisionPanel({
     focusNext.current = true;
     await reload();
   };
-  const tone = { quiet: judged && !settled, silent: !judged };
+  return {
+    latest,
+    earlier,
+    settled,
+    answered,
+    busy,
+    error,
+    readFailed,
+    focusState,
+    decide: (decision: 'approved' | 'changes_requested', note = '') =>
+      act(() => record(decision, note)),
+  };
+}
+
+export function DecisionPanel({
+  sessionId,
+  from,
+  to,
+  expectedCopyGeneration,
+  expectedComparison,
+  onConflict,
+  changed,
+  linked,
+  review = false,
+  folderFailed,
+  active,
+  runId,
+  runNumber,
+  primary = true,
+  judged = true,
+  barSlot,
+  detailsClassName,
+}: {
+  sessionId: string;
+  from: string;
+  to: string;
+  expectedCopyGeneration?: number | undefined;
+  expectedComparison?: ReviewDecisionRequest['expectedComparison'] | undefined;
+  onConflict?: (() => void) | undefined;
+  changed: number | string;
+  linked: boolean;
+  review?: boolean;
+  folderFailed?: string | null | undefined;
+  active: boolean;
+  runId?: string | undefined;
+  runNumber?: RunNumber | undefined;
+  primary?: boolean;
+  judged?: boolean;
+  barSlot?: HTMLElement | null | undefined;
+  detailsClassName?: string;
+}) {
+  const t = useTranslations('Review');
+  const tf = useTranslations('Files');
+  const decision = useReviewDecision({
+    sessionId,
+    from,
+    to,
+    expectedCopyGeneration,
+    expectedComparison,
+    onConflict,
+    changed,
+    folderFailed,
+  });
+  const { latest, earlier, settled, answered, busy, error, readFailed, focusState } = decision;
   const pinned = barSlot !== undefined;
+  const [applySlot, setApplySlot] = useState<HTMLElement | null>(null);
+  const [applyAction, setApplyAction] = useState<HTMLElement | null>(null);
+  const tone = {
+    quiet: judged && !settled && !primary,
+    silent: !judged,
+    actionRef: setApplyAction,
+    ...(pinned && judged ? { actionSlot: applySlot } : {}),
+  };
 
   const bar = (
     <section
@@ -178,22 +233,23 @@ export function DecisionPanel({
           <Button
             variant="tertiary"
             disabled={busy}
-            onClick={() => void act(() => decide('changes_requested'))}
+            onClick={() => void decision.decide('changes_requested')}
             className={pinned ? pinnedAction : undefined}
           >
             {t('requestChanges')}
           </Button>
           {settled ? null : (
             <Button
-              variant={primary ? 'primary' : 'tertiary'}
+              variant={primary && !applyAction ? 'primary' : 'tertiary'}
               type="button"
               disabled={busy}
-              onClick={() => void act(() => decide('approved'))}
+              onClick={() => void decision.decide('approved')}
               className={pinned ? pinnedAction : undefined}
             >
               {t('approve')}
             </Button>
           )}
+          {pinned ? <div ref={setApplySlot} className="flex empty:hidden" /> : null}
         </div>
       ) : null}
     </section>
@@ -226,7 +282,7 @@ export function DecisionPanel({
             runNumber={runNumber}
             {...tone}
           />
-        ) : folderFailed && !review && runId && !read.failed ? (
+        ) : folderFailed && !review && runId && !readFailed ? (
           <div className="flex flex-col items-start gap-2">
             <p role="alert" className="m-0 text-caption text-destructive">
               {tf('folderReadFailed', { message: folderFailed })}

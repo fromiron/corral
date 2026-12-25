@@ -142,5 +142,41 @@
     "language": "ja",
     "query": "FigmaライブラリとReactコードでButtonコンポーネントの状態を確認してください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-negative-6",
+    "language": "en",
+    "query": "The same Actions menu opens with a different rhythm in two views. How should we align the transition tokens and easing?",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-6",
+    "language": "ko",
+    "query": "같은 작업 메뉴가 화면마다 열리는 속도가 달라. 전환 시간과 이징을 어떤 토큰으로 맞추면 좋을까?",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-6",
+    "language": "ja",
+    "query": "同じ操作メニューなのに画面によって開く速さが違います。時間とイージングのトークンをどうそろえますか？",
+    "should_trigger": false
+  },
+  {
+    "id": "en-positive-4",
+    "language": "en",
+    "query": "Review this landing page across copy, visuals and transitions. Keep the product-specific movement while fixing repeated distractions and unsupported claims.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-4",
+    "language": "ko",
+    "query": "랜딩 페이지의 카피와 시각 체계, 전환을 함께 검토해 줘. 제품 고유의 움직임은 살리고 반복되는 방해 요소와 근거 없는 주장을 찾아 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-4",
+    "language": "ja",
+    "query": "ランディングページのコピー、見た目、動きをまとめて確認して。製品らしい演出を残し、繰り返し操作を妨げる動きや裏付けのない表現を指摘して。",
+    "should_trigger": true
   }
 ]

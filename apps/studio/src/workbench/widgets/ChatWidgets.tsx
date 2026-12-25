@@ -18,7 +18,7 @@ import {
 } from '@corral/react/components';
 import { ArrowRight, FileDiff } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type ComponentProps, type ReactNode, useState } from 'react';
+import { type ComponentProps, createContext, type ReactNode, useContext, useState } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'use-intl';
 import { ProviderHandoff } from '../ProviderHandoff.tsx';
 import type { SessionSearch } from '../panels/routes.ts';
@@ -50,6 +50,12 @@ const CATEGORY_FILL: Record<string, string> = {
 };
 
 export { chipClass };
+
+/**
+ * The session panel shows its changes tab (selected, the panel beside, maximized or a drawer):
+ * the tab says the change count, so the composer does not.
+ */
+export const ChangesTabShownContext = createContext(false);
 
 const number = (value: number) => value.toLocaleString();
 export const compactNumber = (value: number, locale: string) =>
@@ -321,7 +327,7 @@ function ContextParts({ context }: { context: ChatWidgetModel['context'] }) {
               <Button
                 key={String(input)}
                 variant="ghost"
-                className="px-2 aria-pressed:bg-foreground/[0.08] aria-pressed:text-foreground"
+                className="px-2"
                 aria-pressed={fit === input}
                 onClick={() => setInputOnly(input)}
               >
@@ -744,100 +750,21 @@ export function unansweredAttention(model: ChatWidgetModel | null) {
   );
 }
 
-/** The context in the activity bar's panel: the share of the window, and compaction. */
-/** Whether the activity panel has a context section: something measured, or something to do. */
-export function activityContextShown(model: ChatWidgetModel | null | undefined): boolean {
-  if (!model?.runId) return false;
-  const { context, compaction } = model;
-  return Boolean(
-    context.percent != null ||
-      context.tokens != null ||
-      compaction?.phase ||
-      (compaction && !compaction.reason),
-  );
-}
-
 export function activityPlanShown(model: ChatWidgetModel | null | undefined): boolean {
   return Boolean(model?.live && model.runId && model.plan.status.state !== 'hidden');
 }
-export function ActivityContext({ model }: { model: ChatWidgetModel }) {
-  const t = useTranslations('Widgets');
-  const tr = useTranslations('RunStatus');
-  const locale = useLocale();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (!model.runId) return null;
-  const { context, compaction } = model;
-  const phase = compaction?.phase ?? null;
-  const running = phase === 'queued' || phase === 'started';
-  const compactable = Boolean(compaction && !compaction.reason);
-  // Nothing measured and nothing to do: no section.
-  if (!activityContextShown(model)) return null;
-  return (
-    <section
-      aria-label={t('context')}
-      data-testid="activity-context"
-      className="flex flex-col gap-1 border-t border-border/60 pt-2.5"
-    >
-      <div className="flex min-h-7 min-w-0 items-center gap-3 text-caption text-muted-foreground">
-        <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('context')}
-        </span>
-        {context.percent != null ? (
-          <Meter
-            value={(context.barPercent ?? context.percent) / 100}
-            color={context.percent >= 90 ? 'var(--warning)' : 'var(--emphasis)'}
-            label={contextLabel(context, t, locale)}
-            className="w-24 shrink-0"
-          />
-        ) : null}
-        <span className="min-w-0 truncate tabular-nums">
-          {[
-            context.percent != null ? `${context.percent}%` : contextLabel(context, t, locale),
-            context.tokens != null
-              ? context.windowTokens
-                ? `${compactNumber(context.tokens, locale)} / ${compactNumber(context.windowTokens, locale)} ${t('tokens')}`
-                : `${compactNumber(context.tokens, locale)} ${t('tokens')}`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-        {/* Compaction only where it can be sent: a run with one open execution. */}
-        {compaction && !compaction.reason ? (
-          <Button
-            variant="ghost"
-            className="ml-auto shrink-0"
-            title={tr('compactHint')}
-            disabled={busy || compaction.pending || running}
-            onClick={() => {
-              setBusy(true);
-              setError(null);
-              void compaction
-                .request()
-                .then((failure) => setError(failure))
-                .finally(() => setBusy(false));
-            }}
-          >
-            {tr('compactRequest')}
-          </Button>
-        ) : null}
-      </div>
-      {phase ? (
-        <p role="status" className="text-caption text-muted-foreground">
-          {tr(`compactPhase.${phase}`)}
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-caption text-danger">
-          {error}
-        </p>
-      ) : null}
-    </section>
-  );
+export function RunningChanges() {
+  const model = useChatWidget();
+  const tabShown = useContext(ChangesTabShownContext);
+  return !tabShown &&
+    model?.live &&
+    model.runId &&
+    model.changeFiles !== 0 &&
+    model.chips.includes('changes') ? (
+    <ChangesChip model={model} />
+  ) : null;
 }
 
-/** A bare status whose presence works with no detail beside it. */
 function workingAlone(status: string | null | undefined) {
   const presence = status ? statusPresence(status) : null;
   return presence?.kind === 'working' && !presence.detail;

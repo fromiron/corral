@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 
 import { ApiError } from '@corral/client';
-import {
-  type MeetingHandoffReceipt,
-  MeetingHandoffRequest,
-  type MeetingView,
-} from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -68,7 +63,13 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
     </select>
   ),
 }));
-const { MeetingHandoff, MeetingHandoffLinks } = await import('./MeetingHandoff.tsx');
+const { HandoffList, MeetingHandoffLinks } = await import('./MeetingHandoff.tsx');
+const { useMeetingHandoffs } = await import('./meetingHandoffs.ts');
+function MeetingSide({ meeting }: { meeting: MeetingView }) {
+  return (
+    <HandoffList sessionId="meeting" handoffs={useMeetingHandoffs('meeting')} meeting={meeting} />
+  );
+}
 // jsdom does not scroll; a form that opens asks to be brought into view.
 Element.prototype.scrollIntoView ??= () => {};
 const receipt = {
@@ -96,7 +97,7 @@ afterEach(async () => {
 });
 
 it('clears a handoff read failure after reconnect without clearing a failed command', async () => {
-  const f = await mount(true, { ...receipt, state: 'starting' });
+  const f = await mount({ ...receipt, state: 'starting' });
   f.api.list.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   await act(async () => window.dispatchEvent(new Event('corral:meeting-handoffs-changed')));
   expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('unreachable');
@@ -112,29 +113,16 @@ it('clears a handoff read failure after reconnect without clearing a failed comm
 });
 
 it('leaves an expired connection to the one notice above, and repeats no code beside the history', async () => {
-  const f = await mount(true, { ...receipt, state: 'starting' });
+  const f = await mount({ ...receipt, state: 'starting' });
   f.api.list.mockRejectedValueOnce(new ApiError(401, 'SESSION_INVALID', 'SESSION_INVALID'));
   await act(async () => window.dispatchEvent(new Event('corral:meeting-handoffs-changed')));
   expect(f.container.querySelector('[role="alert"]')).toBeNull();
   expect(f.container.textContent).not.toContain('SESSION_INVALID');
 });
 
-it('a handoff that started closes its form and keeps the way to the conversation it started', async () => {
-  const f = await mount();
-  f.api.send.mockResolvedValueOnce({ handoff: { ...receipt, action: 'start', state: 'started' } });
-  await act(async () => f.button('open').click());
-  await act(async () => f.button('start').click());
-  expect(f.button('open').getAttribute('aria-expanded')).toBe('false');
-  expect(f.button('start')).toBeUndefined();
-  expect(f.container.querySelector('[role="status"] a')?.getAttribute('href')).toBe(
-    '/sessions/$sessionId:work',
-  );
-});
 async function mount(
-  links = false,
   savedReceipts: MeetingHandoffReceipt | MeetingHandoffReceipt[] = receipt,
   source = false,
-  onClose?: () => void,
   meeting?: MeetingView,
   workspaces?: object,
 ) {
@@ -148,7 +136,7 @@ async function mount(
   const api = {
     send: vi.fn(async (_id: string, _request: any) => ({ handoff: receipt })),
     receipt: vi.fn(async () => ({ handoff: null as MeetingHandoffReceipt | null })),
-    list: vi.fn(async () => ({ handoffs: links ? [savedReceipts].flat() : [] })),
+    list: vi.fn(async () => ({ handoffs: [savedReceipts].flat() })),
     cancel: vi.fn(),
     start: vi.fn(async () => ({ handoff: receipt })),
     rediscuss: vi.fn(async () => ({ ok: true })),
@@ -177,28 +165,13 @@ async function mount(
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const session = { sessionId: 'meeting', projectId: 'project' } as WorkSession;
   await act(async () =>
     root.render(
       <IntlProvider locale="en">
-        {links ? (
-          <MeetingHandoffLinks
-            sessionId={source ? 'meeting' : 'work'}
-            {...(meeting ? { meeting } : {})}
-          />
+        {meeting ? (
+          <MeetingSide meeting={meeting} />
         ) : (
-          <MeetingHandoff
-            session={session}
-            decision={
-              {
-                versionId: 'v1',
-                content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
-              } as NonNullable<MeetingView['decisions']>[number]
-            }
-            onChange={async () => {}}
-            startOpen={Boolean(onClose)}
-            onClose={onClose}
-          />
+          <MeetingHandoffLinks sessionId={source ? 'meeting' : 'work'} />
         )}
       </IntlProvider>,
     ),
@@ -211,79 +184,10 @@ async function mount(
     [...container.querySelectorAll('button')].find((b) => b.textContent === text)!;
   const named = (label: string) =>
     container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-  const select = async (label: string, value: string) =>
-    act(async () => {
-      const el = container.querySelector(`select[aria-label="${label}"]`)!;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(el, value);
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-  return { api, container, button, named, select };
+  return { api, container, button, named };
 }
-it('handoff excludes meetings, other projects and archived targets and preserves unsent input', async () => {
-  writeDraft('work', 'Keep this request');
-  const f = await mount();
-  await act(async () => f.button('open').click());
-  expect(f.container.textContent).not.toContain('Other meeting');
-  expect(f.container.textContent).not.toContain('Archived');
-  expect(f.container.textContent).not.toContain('Other project');
-  await f.select('target', 'work');
-  await act(async () => f.button('start').click());
-  expect(MeetingHandoffRequest.safeParse(f.api.send.mock.calls[0]?.[1]).success).toBe(true);
-  expect(f.api.send).toHaveBeenCalledWith(
-    'meeting',
-    expect.objectContaining({
-      action: 'start',
-      target: { kind: 'existing', sessionId: 'work' },
-      targetHasDraft: true,
-    }),
-  );
-  expect(readDraft('work')).toBe('Keep this request');
-});
-it('opening the handoff brings its form into view and puts focus on the target session', async () => {
-  const reveal = vi.spyOn(Element.prototype, 'scrollIntoView');
-  const f = await mount();
-  const open = f.button('open');
-  open.focus();
-  await act(async () => open.click());
-  const target = f.container.querySelector('select[aria-label="target"]');
-  expect(document.activeElement).toBe(target);
-  expect(reveal).toHaveBeenCalled();
-  // Closing it leaves focus on the button that opened it.
-  await act(async () => open.click());
-  expect(f.container.querySelector('select[aria-label="target"]')).toBeNull();
-  expect(document.activeElement).toBe(open);
-});
-
-it('asked for from the decision’s menu, the handoff starts on its form and says when it is closed', async () => {
-  const onClose = vi.fn();
-  const f = await mount(false, receipt, false, onClose);
-  const target = f.container.querySelector('select[aria-label="target"]');
-  expect(target).not.toBeNull();
-  expect(document.activeElement).toBe(target);
-  expect(onClose).not.toHaveBeenCalled();
-  await act(async () => f.button('open').click());
-  expect(onClose).toHaveBeenCalledTimes(1);
-});
-
-it('lost response reads its receipt first and retries only the original command', async () => {
-  const f = await mount();
-  f.api.send.mockRejectedValueOnce(new Error('connection lost'));
-  f.api.receipt.mockRejectedValueOnce(new Error('offline'));
-  await act(async () => f.button('open').click());
-  await f.select('fieldLabel', 'accept_checks');
-  await act(async () => f.button('draft').click());
-  expect(f.api.send.mock.calls[0]?.[1].permissionMode).toBe('accept_checks');
-  expect(
-    f.container.querySelector<HTMLSelectElement>('select[aria-label="fieldLabel"]')?.disabled,
-  ).toBe(true);
-  const first = f.api.send.mock.calls[0]![1];
-  expect(f.api.receipt).toHaveBeenCalledWith('meeting', first.commandId);
-  await act(async () => f.button('retry').click());
-  expect(f.api.receipt).toHaveBeenCalledTimes(2);
-  expect(f.api.send.mock.calls[1]![1]).toEqual(first);
-});
 it('a work session links back to its source meeting and decision', async () => {
-  const f = await mount(true);
+  const f = await mount();
   expect(f.container.querySelector('a')?.getAttribute('href')).toContain('meeting');
   await act(async () => f.named('details').click());
   expect(f.container.textContent).toContain('v1');
@@ -291,7 +195,7 @@ it('a work session links back to its source meeting and decision', async () => {
 
 it('starting a saved handoff checks its receipt and keeps the target draft', async () => {
   writeDraft('work', 'Still editing');
-  const f = await mount(true);
+  const f = await mount();
   f.api.receipt.mockResolvedValue({ handoff: receipt });
   await act(async () => f.button('startDraft').click());
   expect(f.api.receipt).toHaveBeenCalledWith('meeting', 'h');
@@ -302,34 +206,10 @@ it('starting a saved handoff checks its receipt and keeps the target draft', asy
   );
   expect(readDraft('work')).toBe('Still editing');
 });
-it('a pending start cannot overtake input added to the target after the first attempt', async () => {
-  const f = await mount();
-  f.api.send.mockRejectedValueOnce(new Error('connection lost'));
-  f.api.receipt.mockRejectedValueOnce(new Error('offline'));
-  await act(async () => f.button('open').click());
-  await f.select('target', 'work');
-  await act(async () => f.button('start').click());
-  writeDraft('work', 'New input since the uncertain start');
-  await act(async () => f.button('retry').click());
-  expect(f.api.send).toHaveBeenCalledTimes(1);
-  expect(f.container.querySelector('[role="alert"]')?.textContent).toContain('draftChanged');
-  expect(readDraft('work')).toBe('New input since the uncertain start');
-});
-
-it('a definite rejection with no receipt unlocks the handoff settings', async () => {
-  const f = await mount();
-  f.api.send.mockRejectedValueOnce(new ApiError(400, 'SCHEMA_INVALID', 'Invalid handoff fields'));
-  await act(async () => f.button('open').click());
-  await act(async () => f.button('draft').click());
-  expect(f.api.receipt).toHaveBeenCalledOnce();
-  expect(f.button('draft')?.disabled).toBe(false);
-  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('invalid');
-});
-
 it.each(['paused', 'awaiting_user'] as const)(
   '%s handoff runs still expose cancellation',
   async (status) => {
-    const f = await mount(true, {
+    const f = await mount({
       ...receipt,
       state: 'started',
       runId: 'run1',
@@ -340,38 +220,8 @@ it.each(['paused', 'awaiting_user'] as const)(
   },
 );
 
-it('a handoff sends only the chosen model', async () => {
-  const f = await mount();
-  await act(async () => f.button('open').click());
-  expect(f.container.querySelector('select[aria-label="qualityPreset"]')).toBeNull();
-  await act(async () => f.button('switchPrimary').click());
-  await act(async () => f.button('start').click());
-  expect(f.api.send).toHaveBeenCalledWith(
-    'meeting',
-    expect.objectContaining({
-      execution: { choice: { modelProfile: 'model-b' } },
-    }),
-  );
-});
-
-it('a handoff carries the Advisor only when it was turned on, with the model chosen for it', async () => {
-  const f = await mount();
-  await act(async () => f.button('open').click());
-  const outrider = () => f.container.querySelector<HTMLButtonElement>('[role="switch"]');
-  expect(outrider()?.getAttribute('aria-checked')).toBe('false');
-  expect(f.button('switchOutrider')).toBeUndefined();
-  await act(async () => outrider()?.click());
-  expect(outrider()?.getAttribute('aria-checked')).toBe('true');
-  await act(async () => f.button('switchOutrider').click());
-  await act(async () => f.button('start').click());
-  const sent = f.api.send.mock.calls[0]?.[1] as MeetingHandoffRequest;
-  expect(sent.execution).toMatchObject({ advisor: { modelProfile: 'model-b' } });
-  expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
-});
-
 it('links to the correction and offers cancellation while the result is awaiting adoption', async () => {
   const f = await mount(
-    true,
     {
       ...receipt,
       state: 'started',
@@ -395,7 +245,6 @@ it('links to the correction and offers cancellation while the result is awaiting
 
 it('a failed result without an artifact can be explicitly discussed again', async () => {
   const f = await mount(
-    true,
     {
       ...receipt,
       state: 'started',
@@ -414,7 +263,6 @@ it('a failed result without an artifact can be explicitly discussed again', asyn
 it('asks the one who raised a criterion, and repeats the same command after a lost reply', async () => {
   const person = (participantId: string, name: string) => ({ participantId, name, prompt: '' });
   const f = await mount(
-    true,
     {
       ...receipt,
       state: 'started',
@@ -430,7 +278,6 @@ it('asks the one who raised a criterion, and repeats the same command after a lo
       result: { runId: 'run1', phase: 'completed', status: 'succeeded', artifactVersionId: null },
     },
     true,
-    undefined,
     {
       config: { participants: [person('p1', 'Moa'), person('p2', 'Loop')] },
       decisions: [],
@@ -439,6 +286,8 @@ it('asks the one who raised a criterion, and repeats the same command after a lo
   const asks = () =>
     [...f.container.querySelectorAll('button')].filter((b) => b.textContent?.includes('askAgain'));
   expect(asks()).toHaveLength(1);
+  // A participant without a face of its own has here the face it has in its meeting.
+  expect(asks()[0]?.querySelector('[data-bot-face]')).not.toBeNull();
   f.api.rediscuss.mockRejectedValueOnce(new Error('connection lost'));
   await act(async () => asks()[0]?.click());
   await act(async () => asks()[0]?.click());
@@ -447,19 +296,6 @@ it('asks the one who raised a criterion, and repeats the same command after a lo
   expect(calls[0]?.[2]).toMatchObject({ ask: { participantId: 'p2', question: 'askQuestion' } });
   expect(calls[1]).toEqual(calls[0]);
 });
-it('reopening an uncertain handoff shows its frozen target instead of new-request defaults', async () => {
-  const first = await mount();
-  first.api.send.mockRejectedValueOnce(new Error('connection lost'));
-  first.api.receipt.mockRejectedValueOnce(new Error('offline'));
-  await act(async () => first.button('open').click());
-  await first.select('target', 'work');
-  await act(async () => first.button('start').click());
-  const second = await mount();
-  const target = second.container.querySelector('select[aria-label="target"]') as HTMLSelectElement;
-  expect(target.value).toBe('work');
-  expect(target.disabled).toBe(true);
-});
-
 describe('what became of a handoff', () => {
   const ended = (change: Partial<MeetingHandoffReceipt> = {}) =>
     ({
@@ -472,7 +308,22 @@ describe('what became of a handoff', () => {
     }) as MeetingHandoffReceipt;
   const meeting = {
     config: { participants: [] },
-    decisions: [{ versionId: 'v1', content: { goal: 'No double orders', scope: [] } }],
+    decisions: [
+      {
+        versionId: 'v1',
+        content: {
+          goal: 'No double orders',
+          scope: [],
+          excludedScope: [],
+          acceptanceCriteria: [],
+          remainingDissent: [],
+          evidence: [],
+          risks: [],
+          actions: [],
+          rejectedAlternatives: [],
+        },
+      },
+    ],
   } as unknown as MeetingView;
   const check = (change: object = {}) => ({
     name: 'unit',
@@ -504,7 +355,7 @@ describe('what became of a handoff', () => {
     };
   };
   const show = async (receipts: MeetingHandoffReceipt[], workspaces = evidence()) => {
-    const f = await mount(true, receipts, true, undefined, meeting, workspaces);
+    const f = await mount(receipts, true, meeting, workspaces);
     const said = [...f.container.querySelectorAll('[data-handoff]')].map((row) =>
       [...row.querySelectorAll('[data-outcome]')]
         .filter((word) => word.getAttribute('data-outcome') !== 'age')

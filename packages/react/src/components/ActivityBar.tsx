@@ -1,21 +1,11 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import {
-  type KeyboardEvent,
-  type ReactElement,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent, type ReactElement, type ReactNode, useId, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useControllable } from '../hooks/use-controllable.ts';
-import { TriangleAlert } from '../icons.ts';
 import { fontWeights } from '../lib/font-weight.ts';
 import { spring } from '../lib/springs.ts';
 import type { PresenceTone } from '../run/presence.ts';
+import { FoldToggle } from './FoldToggle.tsx';
 import {
   type AgentStatus,
   AgentStatusIcon,
@@ -28,6 +18,7 @@ import {
   MetaDot,
   useNow,
 } from './index.ts';
+import { Popover, PopoverPopup, PopoverTrigger } from './ui/popover.tsx';
 
 /** What a state's words speak of (features/presence.md "한 화면에 한 번"). */
 export type ActivityTarget = `run:${string}` | `execution:${string}`;
@@ -53,24 +44,9 @@ export interface ActivityBarLine {
   endedAt?: number;
   /** The line speaks of something that went wrong. */
   warning?: boolean;
-  /**
-   * One waiting approval, decided on the line by its buttons; `action` (View) opens its card.
-   * The buttons show only while `text` is on the line whole beside them: cut, the line offers View
-   * alone.
-   */
-  approval?: {
-    /** All of what it allows: the buttons' names for assistive technology. */
-    subject: string;
-    approveLabel: string;
-    denyLabel: string;
-    onApprove: () => void;
-    onDeny: () => void;
-    disabled?: boolean;
-  };
   /** One action after the words: View, Retry, Review failed steps (a link, `render`). */
   action?: {
     label: string;
-    compactLabel?: string;
     onClick?: () => void;
     render?: ReactElement;
     disabled?: boolean;
@@ -104,34 +80,19 @@ export interface ActivityBarRole {
 }
 
 export interface ActivityBarProps {
-  /** Null while the session has no run: the bar says nothing, at its one height if `keepLine`. */
+  /** Null while there is nothing to say: the bar takes no place. */
   line: ActivityBarLine | null;
-  queue?:
-    | {
-        label: string;
-        summary: ReactNode;
-        actions: ReactNode;
-        details: ReactNode;
-      }
-    | undefined;
-  leading?: ReactNode;
-  response?: ReactNode;
-  showActivity?: boolean;
-  keepLine?: boolean;
-  /** The right end: the context pill and the Overview opener. */
+  /** The right end: the run's own control, such as Resume. */
   end?: ReactNode;
   roles?: ActivityBarRole[];
   /** The work plan's Todo: the one place the plan is read. */
   plan?: ReactNode;
-  /** Context detail and compaction. */
-  context?: ReactNode;
   /** Announcements of state changes, from the host's live regions. */
   announcements?: ReactNode;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Whether the line's decision buttons are on it now: they come and go with the words' room. */
-  onDecisionsChange?: (shown: boolean) => void;
+  floating?: boolean;
   className?: string;
 }
 
@@ -183,7 +144,7 @@ function Clock({
 
 /**
  * The line's words: the state where no row says it, then what it does. Words fading out after a
- * change say nothing any more: they carry no state name and are not measured.
+ * change say nothing any more: they carry no state name.
  */
 function LineWords({ line }: { line: ActivityBarLine }) {
   const present = useIsPresent();
@@ -195,47 +156,13 @@ function LineWords({ line }: { line: ActivityBarLine }) {
         // Cut at its end; the whole of it is on the card the line's View goes to.
         <span
           data-activity-text={present ? '' : undefined}
-          className={cn('min-w-0 truncate transition-none', line.approval && 'flex-1')}
+          className="min-w-0 truncate transition-none"
         >
           <span className={cn('transition-none', line.shimmer && 'shimmer-text')}>{line.text}</span>
         </span>
       ) : null}
     </>
   );
-}
-
-/**
- * How much room past fitting the hidden buttons need to come back: more than the layout's
- * rounding of fractional widths (half a pixel), so the room they leave once back never cuts the
- * words again and the buttons do not flicker at the edge.
- */
-const SPARE = 1;
-
-/**
- * Whether the line's words are whole beside its decision buttons. Shown, the words must fit the
- * room they have; hidden, the room less the buttons they would bring back, with a pixel to spare.
- * Judged with the buttons in place either way, so they never come and go with their own width.
- */
-export function decisionsFit({
-  shown,
-  room,
-  words,
-  buttons,
-  gap,
-}: {
-  /** The buttons are on the line now. */
-  shown: boolean;
-  /** The words' box width. */
-  room: number;
-  /** The words' whole width. */
-  words: number;
-  /** The decision buttons' width. */
-  buttons: number;
-  /** The space between the line's parts. */
-  gap: number;
-}) {
-  // Room is never less than none: words of no width (nothing laid out) are never cut.
-  return words <= (shown ? room : Math.max(0, room - buttons - gap - SPARE));
 }
 
 function StateWords({ state, said = true }: { state: ActivityState; said?: boolean }) {
@@ -250,90 +177,27 @@ function StateWords({ state, said = true }: { state: ActivityState; said?: boole
 }
 
 export function ActivityBar({
-  line: activity,
-  queue,
-  leading,
-  response,
-  showActivity = false,
-  keepLine = true,
+  line,
   end,
   roles = [],
   plan,
-  context,
   announcements,
   open: openProp,
   defaultOpen = false,
   onOpenChange,
-  onDecisionsChange,
+  floating = false,
   className,
 }: ActivityBarProps) {
   const t = useTranslations('Activity');
-  const sessions = useTranslations('Sessions');
   const reduce = useReducedMotion() ?? false;
   const panelId = useId();
-  const toggleId = useId();
-  const focusWithin = useRef(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
-  const line: ActivityBarLine | null =
-    activity ?? (queue ? { glyph: null, tone: 'neutral' } : null);
-  const foldable = Boolean(queue || (line && (response || roles.length || plan || context)));
-  const hasWords = !!(line?.state || line?.text || line?.parts || line?.startedAt);
-  const compactWarning = queue?.actions && line?.warning ? line.action?.compactLabel : null;
+  const foldable = Boolean(line && (roles.length || plan));
   const open = foldable && openState;
   const partsOnly = Boolean(line && !line.glyph && !line.state && !line.text && line.parts);
-  const panelShown = open;
-  const back = () => toggle.current?.focus();
-  const row = useRef<HTMLDivElement>(null);
-  const measure = useRef<HTMLSpanElement>(null);
-  const approval = line?.approval;
-  const decisionKey = approval
-    ? [line?.text, approval.denyLabel, approval.approveLabel].join('\n')
-    : null;
-  // The decision buttons, while the words say in full what they decide.
-  const [fits, setFits] = useState(false);
-  const judge = useCallback(() => {
-    const words = [...(row.current?.querySelectorAll<HTMLElement>('[data-activity-text]') ?? [])]
-      .filter((element) => element.textContent === line?.text)
-      .at(-1);
-    if (!decisionKey || !words || !row.current) {
-      setFits(false);
-      return;
-    }
-    // In the same fractional pixels as the words and their box.
-    const buttons = measure.current?.getBoundingClientRect().width ?? 0;
-    const gap = Number.parseFloat(getComputedStyle(row.current).columnGap) || 0;
-    // The words' own width, from the run of text inside the box that cuts them.
-    const whole = words.firstElementChild?.getBoundingClientRect().width ?? 0;
-    const room = words.getBoundingClientRect().width;
-    setFits((shown) => decisionsFit({ shown, room, words: whole, buttons, gap }));
-  }, [decisionKey, line?.text]);
-  const watching = useRef<ResizeObserver | null>(null);
-  useLayoutEffect(() => {
-    judge();
-    const element = row.current;
-    if (!decisionKey || !element || typeof ResizeObserver === 'undefined') return;
-    // Again whenever the width changes.
-    const observer = new ResizeObserver(() => judge());
-    observer.observe(element);
-    watching.current = observer;
-    return () => {
-      observer.disconnect();
-      watching.current = null;
-    };
-  }, [decisionKey, judge]);
-  // And whenever the words' box or the words in it change size with the row's width the same: a
-  // word coming in beside them, a font swapping in, a style that settles a frame late (reduced
-  // motion's near-zero transitions). Each new box is watched as it comes.
-  useLayoutEffect(() => {
-    const observer = watching.current;
-    if (!observer) return;
-    for (const words of row.current?.querySelectorAll('[data-activity-text]') ?? []) {
-      observer.observe(words);
-      if (words.firstElementChild) observer.observe(words.firstElementChild);
-    }
-  });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
       event.defaultPrevented ||
@@ -345,40 +209,31 @@ export function ActivityBar({
     )
       return;
     event.preventDefault();
-    if (queue || panel.current?.contains(document.activeElement)) back();
+    if (panel.current?.contains(document.activeElement)) toggle.current?.focus();
     setOpen(false);
   };
   const words = line ? [line.state?.text, line.text].filter(Boolean).join(' · ') : '';
-  // New words are pressable only once they are fully in: until then a press meant for what was
-  // there does not decide what came.
-  const [entered, setEntered] = useState(words);
-  const current = useRef(words);
-  current.current = words;
-  // Should the animation never report its end (a hidden tab), the words count as in after it.
-  useEffect(() => {
-    if (entered === words) return;
-    const timer = setTimeout(() => setEntered(words), 1000);
-    return () => clearTimeout(timer);
-  }, [entered, words]);
-  const settled = reduce || entered === words;
-  const decide = Boolean(approval && fits);
-  // Told before the page is drawn, so a host that holds new buttons holds them from their first
-  // frame.
-  const told = useRef(onDecisionsChange);
-  told.current = onDecisionsChange;
-  useLayoutEffect(() => told.current?.(decide), [decide]);
-  // A key held down repeats: its repeats press nothing on the bar, neither the button it went
-  // down on nor the one the focus moves to after it.
-  const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (
-      event.nativeEvent.isComposing ||
-      event.keyCode === 229 ||
-      (event.target instanceof HTMLElement &&
-        event.target.matches('input, textarea, [contenteditable]'))
-    )
-      return;
-    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
-  };
+  const toggleButton = (
+    <FoldToggle
+      ref={toggle}
+      open={open}
+      data-activity-toggle=""
+      aria-label={t('details')}
+      {...(floating
+        ? {}
+        : { 'aria-expanded': open, 'aria-controls': panelId, onClick: () => setOpen(!open) })}
+    />
+  );
+  const details = (
+    <section
+      ref={panel}
+      aria-label={t('details')}
+      className="flex max-h-[min(24rem,45dvh)] flex-col gap-3 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-3"
+    >
+      {roles.length ? <RoleList roles={roles} /> : null}
+      {plan}
+    </section>
+  );
   return (
     // biome-ignore lint/a11y/useSemanticElements: the run's status line and its controls, named as one group; not a form's fieldset.
     <div
@@ -387,90 +242,43 @@ export function ActivityBar({
       data-activity-bar=""
       data-state={line?.glyph ?? 'none'}
       data-tone={line?.tone}
-      className={cn('flex min-w-0', response ? 'flex-col' : 'flex-col-reverse', className)}
+      className={cn('flex min-w-0 flex-col-reverse', className)}
       onKeyDown={onKeyDown}
-      onKeyDownCapture={onKeyDownCapture}
-      onFocusCapture={() => {
-        focusWithin.current = true;
-      }}
-      onBlurCapture={(event) => {
-        focusWithin.current = false;
-        if (
-          queue &&
-          open &&
-          !response &&
-          event.relatedTarget instanceof Node &&
-          !event.currentTarget.contains(event.relatedTarget)
-        ) {
-          queueMicrotask(() => {
-            if (!focusWithin.current) setOpen(false);
-          });
-        }
-      }}
     >
       {/* The line comes first in the document, so focus reaches it before the panel it opens
-          above itself. One height, whatever it says. The line and its words' boxes never
-          transition: reduced motion gives every property a near-zero transition, which lands a
-          changed box a frame late, and the buttons judged on it would leave View alone for a
-          frame. */}
-      <div
-        ref={row}
-        className={cn(
-          'group/activity relative flex min-w-0 items-center gap-2 px-3 transition-none',
-          leading || response
-            ? 'h-10 @sm/composer-surface:h-9.5'
-            : keepLine || line || end
-              ? 'h-8'
-              : 'h-0',
-          (response || queue) && '@max-sm/composer-surface:gap-1 @max-sm/composer-surface:px-1',
-        )}
-      >
-        {leading ? <span className="relative z-10 shrink-0">{leading}</span> : null}
-        {line ? (
-          <>
+          above itself. */}
+      {line || end ? (
+        <div
+          ref={row}
+          data-activity-line=""
+          className="group/activity relative flex h-8 min-w-0 items-center gap-2 px-3 transition-none"
+        >
+          {line ? (
             <span
               className={cn(
-                'flex min-w-0 items-center gap-1.5 text-ui transition-none',
-                queue && !hasWords ? (line.glyph ? 'shrink-0' : 'hidden') : 'flex-1',
+                'flex min-w-0 flex-1 items-center gap-1.5 text-ui transition-none',
                 line.warning ? 'text-warning' : 'text-foreground',
-                compactWarning && '@max-sm/composer-surface:sr-only',
               )}
             >
               {partsOnly ? null : <Mark glyph={line.glyph} tone={line.tone} />}
               {/* The words crossfade when they change, and swap at once with reduced motion;
                   the clock and counts tick in place. */}
               <span
-                hidden={partsOnly || (!!queue && !line.state && !line.text)}
-                className={cn(
-                  'relative flex min-w-0 items-center overflow-hidden transition-none',
-                  // With decisions, the words take the room left, so it can be measured.
-                  approval && 'flex-1',
-                )}
+                hidden={partsOnly}
+                className="relative flex min-w-0 items-center overflow-hidden transition-none"
               >
                 {reduce ? (
-                  <span
-                    key={words}
-                    className={cn(
-                      'flex min-w-0 items-center gap-1.5 transition-none',
-                      approval && 'flex-1',
-                    )}
-                  >
+                  <span key={words} className="flex min-w-0 items-center gap-1.5 transition-none">
                     <LineWords line={line} />
                   </span>
                 ) : (
                   <AnimatePresence mode="popLayout" initial={false}>
                     <motion.span
                       key={words}
-                      className={cn(
-                        'flex min-w-0 items-center gap-1.5 transition-none',
-                        approval && 'flex-1',
-                      )}
+                      className="flex min-w-0 items-center gap-1.5 transition-none"
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0, transition: spring.moderate }}
                       exit={{ opacity: 0, y: -6, transition: spring.moderate.exit }}
-                      onAnimationComplete={() => {
-                        if (current.current === words) setEntered(words);
-                      }}
                     >
                       <LineWords line={line} />
                     </motion.span>
@@ -485,137 +293,42 @@ export function ActivityBar({
               ) : null}
               <Clock startedAt={line.startedAt} endedAt={line.endedAt} />
             </span>
-            {line.action ? (
-              <Button
-                size="compact"
-                variant="tertiary"
-                className={cn(
-                  'relative z-10 shrink-0',
-                  compactWarning &&
-                    '@max-sm/composer-surface:me-auto @max-sm/composer-surface:px-2',
-                )}
-                disabled={line.action.disabled}
-                onClick={line.action.onClick}
-                {...(line.action.render ? { render: line.action.render } : {})}
-              >
-                {compactWarning ? (
-                  <>
-                    <span className="hidden @sm/composer-surface:inline">{line.action.label}</span>
-                    <span className="inline-flex items-center gap-1 @sm/composer-surface:hidden">
-                      <TriangleAlert aria-hidden className="size-3.5 text-warning" />
-                      {compactWarning}
-                    </span>
-                  </>
-                ) : (
-                  line.action.label
-                )}
-              </Button>
-            ) : null}
-            {approval ? (
-              // The buttons' width, measured where nothing sees or reaches it.
-              <span
-                ref={measure}
-                aria-hidden
-                inert
-                className="pointer-events-none invisible absolute top-0 left-0 flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Button size="compact" variant="tertiary" tabIndex={-1}>
-                  {approval.denyLabel}
-                </Button>
-                <Button size="compact" variant="primary" tabIndex={-1}>
-                  {approval.approveLabel}
-                </Button>
-              </span>
-            ) : null}
-            {decide && line.approval ? (
-              <span className="relative z-10 flex shrink-0 items-center gap-1.5">
-                <Button
-                  size="compact"
-                  variant="tertiary"
-                  disabled={line.approval.disabled || !settled}
-                  aria-label={`${line.approval.denyLabel} · ${line.approval.subject}`}
-                  onClick={() => {
-                    line.approval?.onDeny();
-                    back();
-                  }}
-                >
-                  {line.approval.denyLabel}
-                </Button>
-                <Button
-                  size="compact"
-                  variant="primary"
-                  disabled={line.approval.disabled || !settled}
-                  aria-label={`${line.approval.approveLabel} · ${line.approval.subject}`}
-                  onClick={() => {
-                    line.approval?.onApprove();
-                    back();
-                  }}
-                >
-                  {line.approval.approveLabel}
-                </Button>
-              </span>
-            ) : null}
-            {queue ? (
-              <label
-                htmlFor={toggleId}
-                className={cn(
-                  'relative z-10 flex min-w-0 cursor-pointer items-center gap-1.5 text-ui',
-                  hasWords ? 'max-w-1/2 min-w-7' : 'flex-1',
-                )}
-                data-slot="queue-preview"
-              >
-                {queue.summary}
-              </label>
-            ) : null}
-            {queue?.actions ? (
-              <div className="relative z-10 flex shrink-0 items-center">{queue.actions}</div>
-            ) : null}
-            {end ? <span className="relative z-10 flex shrink-0 items-center">{end}</span> : null}
-            {foldable ? (
-              // The whole line is the toggle's hit area; what sits on it stays above.
-              <button
-                ref={toggle}
-                id={toggleId}
-                type="button"
-                data-activity-toggle=""
-                data-slot={queue ? 'queue-summary' : undefined}
-                aria-expanded={open}
-                aria-controls={panelId}
-                aria-label={[response ? sessions('neededNow') : t('details'), queue?.label]
-                  .filter(Boolean)
-                  .join(' · ')}
-                onClick={() => setOpen(!open)}
-                className={cn(
-                  'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
-                  focusRing,
-                )}
-              >
-                <DisclosureChevron open={!open} size={13} className="text-current" />
-              </button>
-            ) : null}
-          </>
-        ) : null}
-      </div>
-      <Collapse id={panelId} open={panelShown} hideWhenClosed fitWhileOpen={Boolean(response)}>
-        <section
-          ref={panel}
-          aria-label={t('details')}
-          className={cn(
-            'max-h-[min(24rem,45dvh)] overflow-y-auto overscroll-contain px-3 pb-3',
-            (!response || showActivity) && 'flex flex-col gap-3 pt-2.5',
-          )}
-        >
-          {response ? <div hidden={showActivity}>{response}</div> : null}
-          {open ? queue?.details : null}
-          {!response || showActivity ? (
-            <>
-              {roles.length ? <RoleList roles={roles} /> : null}
-              {plan}
-              {context}
-            </>
           ) : null}
-        </section>
-      </Collapse>
+          {line?.action ? (
+            <Button
+              size="compact"
+              variant="tertiary"
+              className="relative z-10 shrink-0"
+              disabled={line.action.disabled}
+              onClick={line.action.onClick}
+              {...(line.action.render ? { render: line.action.render } : {})}
+            >
+              {line.action.label}
+            </Button>
+          ) : null}
+          {end ? (
+            <span className="relative z-10 ml-auto flex shrink-0 items-center">{end}</span>
+          ) : null}
+          {foldable ? (
+            // The whole line is the toggle's hit area; what sits on it stays above.
+            floating ? (
+              <Popover open={open} onOpenChange={setOpen}>
+                <PopoverTrigger render={toggleButton} />
+                <PopoverPopup side="top" anchor={row} width="md" padding="none">
+                  {details}
+                </PopoverPopup>
+              </Popover>
+            ) : (
+              toggleButton
+            )
+          ) : null}
+        </div>
+      ) : null}
+      {floating ? null : (
+        <Collapse id={panelId} open={open} hideWhenClosed>
+          {details}
+        </Collapse>
+      )}
       {announcements}
     </div>
   );

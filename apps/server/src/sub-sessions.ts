@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  ASSISTANT_PROJECT_ID,
   type Clock,
   type CompareLaunchRequest,
   type CompareLaunchSide,
@@ -43,6 +44,8 @@ function readParent(db: Db, parentId: string): Parent {
     )
     .get(parentId) as Parent | undefined;
   if (!parent) throw new WorkspaceError('TARGET_NOT_FOUND', 'the parent session is unavailable');
+  if (parent.project_id === ASSISTANT_PROJECT_ID)
+    throw new WorkspaceError('CAPABILITY_DENIED', 'the assistant’s conversation starts no other');
   return parent;
 }
 

@@ -58,7 +58,7 @@ export function EntryContent({
   }, [api, resourceHash, path, kind, attempt, onRead]);
   const content =
     kind === 'skill'
-      ? value?.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+      ? value?.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\s*\n|$)/, '')
       : value?.content;
   return (
     <>
@@ -67,7 +67,7 @@ export function EntryContent({
           {t(value?.hook ? 'managedHook' : 'externalExtension')}
         </p>
       ) : (
-        <h3 className="text-subtitle">{t('instructions')}</h3>
+        <h3 className="text-caption text-muted-foreground">{t('instructions')}</h3>
       )}
       {failed ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-destructive">

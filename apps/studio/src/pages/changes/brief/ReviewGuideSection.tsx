@@ -30,6 +30,7 @@ import { useServices } from '../../../services.tsx';
 import { anchorBrief } from '../../../workbench/briefAnchor.ts';
 import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { useReading } from '../../../workbench/reading.ts';
+import { useInEvidenceRow } from '../EvidenceRow.tsx';
 import { reviewGuideMessages } from './review-guide-messages.ts';
 
 const AnswerBlocks = lazy(() =>
@@ -43,7 +44,7 @@ const semibold = { fontVariationSettings: fontWeights.semibold };
 const pathText = 'min-w-0 font-mono [overflow-wrap:anywhere]';
 const pathLink = cn(pathText, focusRing, 'block w-fit max-w-full py-1 text-caption underline');
 
-function useGuideTranslations() {
+export function useGuideTranslations() {
   const locale = useLocale();
   return createTranslator({ locale, messages: reviewGuideMessages[locale === 'ko' ? 'ko' : 'en'] });
 }
@@ -179,6 +180,7 @@ export function ReviewGuideSection({
   const labels = useProvenanceLabels();
   const locale = useLocale() === 'ko' ? 'ko' : 'en';
   const headingId = useId();
+  const inRow = useInEvidenceRow();
   const heading = useRef<HTMLHeadingElement>(null);
   const [selected, select] = useState<string | null>(null);
   const [busy, setBusy] = useState<'generate' | 'read' | null>(null);
@@ -252,29 +254,21 @@ export function ReviewGuideSection({
         loading={busy === 'generate'}
         onClick={(event) => void perform('generate', event.detail === 0)}
       >
-        {t(
-          busy === 'generate'
-            ? 'generating'
-            : stale
-              ? 'regenerate'
-              : guide
-                ? 'generateHere'
-                : 'generate',
-        )}
+        {t(stale ? 'regenerate' : guide ? 'generateHere' : 'generate')}
       </Button>
     ) : null;
   return (
     <section
       aria-labelledby={headingId}
       data-testid="brief-review-guide"
-      className="flex min-w-0 flex-col gap-3 fill-group p-3"
+      className={cn('flex min-w-0 flex-col gap-3', !inRow && 'fill-group p-3')}
     >
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <h3
           id={headingId}
           ref={reveal}
           tabIndex={-1}
-          className={cn('m-0 min-w-0 text-subtitle', focusRing)}
+          className={cn(inRow ? 'sr-only' : 'm-0 min-w-0 text-subtitle', focusRing)}
           style={semibold}
         >
           {t('title')}
@@ -294,7 +288,7 @@ export function ReviewGuideSection({
             return (
               <Button
                 key={name}
-                variant={chosen ? 'secondary' : 'ghost'}
+                variant="ghost"
                 size="compact"
                 aria-pressed={chosen}
                 disabled={busy !== null}
@@ -571,11 +565,8 @@ function GuideContent({
                     ) : (
                       <Button
                         variant="ghost"
-                        size="compact"
-                        className={cn(
-                          pathText,
-                          '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left underline',
-                        )}
+                        size="row-compact"
+                        className={cn(pathText, '-mx-2 max-w-full underline')}
                         onClick={() => open(filePath, startLine, endLine)}
                       >
                         {anchor}

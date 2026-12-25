@@ -25,6 +25,8 @@ import {
 export interface TopbarSlots {
   actions: HTMLElement | null;
   crumbs: HTMLElement | null;
+  title?: HTMLElement | null;
+  claimTitle?: (node: HTMLElement | null) => (() => void) | undefined;
 }
 
 export const TopbarSlotContext = createContext<TopbarSlots>({
@@ -35,6 +37,18 @@ export const TopbarSlotContext = createContext<TopbarSlots>({
 export function TopbarActions({ children }: { children: ReactNode }) {
   const { actions } = useContext(TopbarSlotContext);
   return actions ? createPortal(children, actions) : null;
+}
+
+export function TopbarTitle({ children }: { children: ReactNode }) {
+  const { title, claimTitle } = useContext(TopbarSlotContext);
+  if (!title) return null;
+  return createPortal(
+    <>
+      <span ref={claimTitle} hidden />
+      {children}
+    </>,
+    title,
+  );
 }
 
 /** A further path segment after the page title. Without a top bar there is no path to extend. */

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { titleMenu, toggleSessionDetails } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -140,10 +141,9 @@ test('reviews complete text in a mixed PR and restores a saved second-page file'
 });
 
 async function openDetails(page: Page) {
-  const trigger = page.locator('[data-session-details-trigger]');
-  await expect(trigger).toBeVisible();
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.press('Enter');
   const card = page.locator('[data-session-details]');
+  await expect(titleMenu(page)).toBeVisible();
+  if (!(await card.isVisible())) await toggleSessionDetails(page);
   await expect(card).toBeVisible();
   return card;
 }
@@ -227,7 +227,7 @@ test.describe('current workspace and next request', () => {
       await expect(choice).toContainText(ko ? '원본 폴더' : 'Source folder');
       await expect(await openDetails(page)).toContainText(source);
       await page.keyboard.press('Escape');
-      await expect(page.locator('[data-session-details-trigger]')).toBeFocused();
+      await expect(titleMenu(page)).toBeFocused();
       await choice.click();
       await page
         .getByRole('option', { name: ko ? /^워크트리/ : /^Worktree/ })
@@ -267,17 +267,21 @@ for (const locale of ['ko', 'en'] as const) {
     await page.goto(url + '?panel=changes&brief=true');
     const bar = page.getByTestId('review-decision').filter({ visible: true });
     await bar
-      .getByRole('button', { name: ko ? '수정 필요로 표시' : 'Mark as needing changes' })
+      .getByRole('button', { name: ko ? '수정 요청' : 'Request changes', exact: true })
       .click({ timeout: 8000 });
-    await expect(bar.getByTestId('decision')).toHaveText(ko ? '수정 요청' : 'Changes requested');
+    await bar
+      .getByRole('button', { name: ko ? '보내지 않고 기록만' : 'Record without sending' })
+      .click();
+    await expect(bar.getByTestId('decision')).toHaveText(ko ? '수정 요청함' : 'Changes requested');
     await expect(await openDetails(page)).toContainText(
       ko ? '사용자 결정: 수정 요청' : 'Your decision: Changes requested',
     );
     await expect(card).not.toContainText(approved);
     await expect(card).not.toContainText(wait);
     await page.keyboard.press('Escape');
-    await bar.getByRole('button', { name: ko ? '전체 변경 승인' : 'Approve all changes' }).click();
-    await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인' : 'Approved');
+    await bar.getByRole('button', { name: ko ? '다른 반영 방법' : 'More ways to apply' }).click();
+    await page.getByRole('menuitem', { name: ko ? '승인만 기록' : 'Record approval only' }).click();
+    await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인함' : 'Approved');
     await expect(await openDetails(page)).toContainText(approved);
     await page.keyboard.press('Escape');
     writeFileSync(join(copy, 'README.md'), 'Newer version\n');

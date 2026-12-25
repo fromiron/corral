@@ -4,13 +4,14 @@ import {
   disableQueueAutoStart,
   globalSearchButton,
   newConversation,
-  openActivity,
   openPanelTab,
+  overviewTrigger,
   panelContent,
   panelToggle,
   requestBox,
   runGoing,
   sendPlaceStop,
+  sendTo,
   stopConfirmation,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -56,12 +57,10 @@ test.describe('a held run', () => {
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await holdRun(page, corral);
-    await expect(runGoing(page)).toBeVisible();
+    await expect(runGoing(page)).toBeAttached();
     // The top bar has no run state or run control.
     const top = page.getByRole('banner');
     await expect(top.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
-    await openActivity(page);
-    // A single Stop in the composer remains available even with activity details open.
     const stop = sendPlaceStop(page);
     await expect(stop).toHaveCount(1);
     if (process.env.CORRAL_SCREENSHOT_DIR)
@@ -108,7 +107,8 @@ test.describe('a held run', () => {
     const toggle = panelToggle(page);
     const tier = async () => tiers.indexOf((await bar.getAttribute('data-topbar-tier')) ?? '');
     await expect(bar).toHaveAttribute('data-topbar-tier', 'full');
-    await openActivity(page);
+    // The conversation takes its name from the request it was given.
+    await expect(name).toContainText('Read the release notes');
     const title = (await name.innerText()).trim();
     // The bar is fitted to its own width: beside the sidebar from 1024, full width below.
     const seen: { bar: number; tier: number }[] = [];
@@ -175,7 +175,7 @@ test.describe('a held run', () => {
     const box = requestBox(page);
     await expect(box).toHaveValue('');
     await box.fill('Check the notes');
-    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('button', { name: 'Add to request', exact: true }).click();
     const file = page.waitForEvent('filechooser');
     await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
     await (await file).setFiles({
@@ -208,17 +208,17 @@ test.describe('a held run', () => {
     const queue = page.getByRole('region', { name: 'Queued requests' });
     for (const [index, text] of texts.entries()) {
       await box.fill(text);
-      await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
+      await expect(sendTo(page)).toBeVisible();
       await box.press('Alt+Enter');
       await expect(queue).toContainText(`${index + 1} message${index ? 's' : ''} queued`);
       await expect(queue).toContainText(texts[0]);
     }
     const summary = queue.getByRole('button', { name: /4 messages queued/ });
     await expect(summary).toHaveAttribute('aria-expanded', 'false');
-    await expect(queue.getByText('Fourth saved')).toHaveCount(0);
+    await expect(queue.getByText('Fourth saved')).toBeHidden();
     await summary.press('Enter');
     await expect(summary).toHaveAttribute('aria-expanded', 'true');
-    const overview = page.getByRole('button', { name: 'Overview', exact: true });
+    const overview = overviewTrigger(page);
     await overview.click();
     const popup = page.getByTestId('session-summary-popup');
     await expect(popup).toBeVisible();
@@ -261,7 +261,7 @@ test.describe('a held run', () => {
     // Leaving the queue folds it again.
     await box.focus();
     await expect(summary).toHaveAttribute('aria-expanded', 'false');
-    await expect(queue.getByText('Fourth saved')).toHaveCount(0);
+    await expect(queue.getByText('Fourth saved')).toBeHidden();
     await summary.press('Space');
     await expect(queue.getByText('Fourth saved')).toBeVisible();
     await queue

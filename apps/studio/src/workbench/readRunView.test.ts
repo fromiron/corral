@@ -63,7 +63,7 @@ it('rejects a conversation turn from a different run', async () => {
   );
 });
 
-it('[DW-03] reading more than sixteen finished turns opens no event streams or commands', async () => {
+it('reading more than sixteen finished turns opens no event streams or commands', async () => {
   const transport = {
     getSnapshot: vi.fn(async (id: string) => ({
       projection: { ...emptyProjection(id), status: 'succeeded' as const },

@@ -16,6 +16,7 @@ import {
   type AgentConfig,
   type AgentStartInput,
   type CommandError,
+  isAssistant,
   type MeetingRunOrigin,
   PROVIDER_HANDOFF_CHARACTERS,
   type Scheduler,
@@ -198,15 +199,28 @@ export function externalAgentBinder(
     agents: readonly AgentConfig[],
     _sessionId: string | undefined,
     mode: 'mock' | 'live',
+    requiresImages = false,
   ): { writer: boolean } | { error: CommandError } {
     let writer = false;
     try {
       for (const agent of agents) {
-        if (!registry.admit(agent)) continue;
+        const registered = registry.admit(agent);
+        if (!registered) continue;
+        if (requiresImages && registered.imageInput !== true)
+          return {
+            error: {
+              code: 'CAPABILITY_DENIED',
+              reason: 'images_not_supported',
+              message:
+                registered.imageInput === false
+                  ? 'The selected external agent does not support images. Remove the images or choose another agent.'
+                  : 'Check the external agent in Settings to confirm image support before sending images.',
+            },
+          };
         if (mode === 'mock') throw denied('External ACP processes require live mode');
         if (agent.harness || agent.skills !== undefined)
           throw denied('External ACP agents cannot load a Pi harness');
-        writer = true;
+        writer ||= !isAssistant(agent);
       }
       return { writer };
     } catch (e) {
@@ -270,10 +284,11 @@ export function externalAgentBinder(
       if (!executable) throw denied('Registered ACP executable is unavailable');
       const args = command.slice(1);
       const inProject =
-        !input.meeting ||
-        (input.meeting.participantId !== SECRETARY_ID &&
-          input.agent.allowedWorkTools.includes('read_file') &&
-          files.meetingReadsAllowed(input.meeting.sessionId));
+        !isAssistant(input.agent) &&
+        (!input.meeting ||
+          (input.meeting.participantId !== SECRETARY_ID &&
+            input.agent.allowedWorkTools.includes('read_file') &&
+            files.meetingReadsAllowed(input.meeting.sessionId)));
       const cwd = inProject ? workFolder(input) : undefined;
       const config = input.agent.externalAgentConfig;
       const sessionId = input.meeting ? undefined : input.sessionId;
@@ -319,7 +334,7 @@ export function externalAgentBinder(
       if (shutdown || slot?.retired) throw denied('The ACP conversation is closing');
       registry.get(agent.agentId);
       if (!slot) {
-        const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-meeting-'));
+        const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-'));
         const resume =
           participant ??
           (stored &&
@@ -338,6 +353,7 @@ export function externalAgentBinder(
           conversation: acpConversation({
             agent: { id: agent.agentId, command: executable, args },
             preset: agent.preset,
+            onImageSupport: (supported) => registry.recordImageSupport(agent, supported),
             environment: agent.environment,
             mcp: input.meeting ? undefined : mcp,
             cwd: cwd ?? scratch!,

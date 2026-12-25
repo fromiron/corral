@@ -97,6 +97,7 @@ it('reads each model options after its own barrier, restores the first model and
   const result = await discoverAcpCatalog(agent, { connect: fake.connect });
   expect(result).toEqual({
     status: 'reported',
+    imageInput: false,
     protocolVersion: 1,
     agentVersion: '1.4.2',
     modelConfigId: 'model',
@@ -539,6 +540,7 @@ it('keeps the check to initialize alone while it reads advertised sign-in method
     }),
   ).toEqual({
     status: 'ready',
+    imageInput: false,
     access: 'read_only',
     detectedVersion: '3.1.0',
     detectedProtocolVersion: 1,

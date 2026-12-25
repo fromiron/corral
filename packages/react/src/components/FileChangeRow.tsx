@@ -1,7 +1,6 @@
 import type { BundleChange } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
-import { Check, Eye } from '../icons.ts';
-import { useSize } from '../lib/size-context.tsx';
+import { Check, ChevronRight, Eye } from '../icons.ts';
 import { cn } from '../lib/utils.ts';
 import { Badge } from './ui/badge.tsx';
 import { Button, type ButtonProps } from './ui/button.tsx';
@@ -47,6 +46,7 @@ export function FileChangeRow({
   read = false,
   reserveReviewMark = true,
   unmarked = false,
+  disclosed,
   onChoose,
   className,
   ...rest
@@ -58,13 +58,14 @@ export function FileChangeRow({
   read?: boolean;
   reserveReviewMark?: boolean;
   unmarked?: boolean;
+  disclosed?: boolean | undefined;
   onChoose?: (path: string) => void;
 } & Omit<ButtonProps, 'children' | 'onClick' | 'variant' | 'title'>) {
   const t = useTranslations('Files');
-  const compact = useSize().variant === 'compact';
   const cut = file.path.lastIndexOf('/') + 1;
   const isRead = !reviewed && read;
-  const showMark = reserveReviewMark || reviewed || read;
+  const folds = disclosed !== undefined;
+  const showMark = folds || reserveReviewMark || reviewed || read;
   const status = whole ? STATUS_MARKS[file.status] : undefined;
   const counts =
     whole && file.additions !== null ? `+${file.additions} −${file.deletions ?? 0}` : undefined;
@@ -72,15 +73,13 @@ export function FileChangeRow({
     <Button
       {...rest}
       variant="ghost"
-      active={selected}
-      aria-current={selected ? 'true' : undefined}
+      active={selected && !folds}
+      aria-current={selected && !folds ? 'true' : undefined}
+      aria-expanded={disclosed}
       title={file.path}
       onClick={() => onChoose?.(file.path)}
-      className={cn(
-        '@container/file h-auto w-full justify-start whitespace-normal px-0 py-1 text-left',
-        compact ? 'min-h-7' : 'min-h-9',
-        className,
-      )}
+      size="row"
+      className={cn('@container/file w-full px-0', className)}
     >
       <span
         aria-hidden
@@ -94,7 +93,14 @@ export function FileChangeRow({
             className="grid size-3.5 shrink-0 place-items-center"
             title={reviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined}
           >
-            {reviewed ? (
+            {folds ? (
+              <ChevronRight
+                className={cn(
+                  'text-muted-foreground transition-transform motion-reduce:transition-none',
+                  disclosed && 'rotate-90',
+                )}
+              />
+            ) : reviewed ? (
               <Check className="text-success" />
             ) : isRead ? (
               <Eye className="text-muted-foreground" />

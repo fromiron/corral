@@ -833,7 +833,7 @@ function MenuRowLabel({
             margin keeps truncate's clip from shaving ascenders/descenders
             outside the trimmed box. */}
         <span
-          className="col-start-1 row-start-1 invisible truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] [text-box:trim-both_cap_alphabetic]"
+          className="col-start-1 row-start-1 invisible trim-truncate"
           style={{ fontVariationSettings: fontWeights.semibold }}
           aria-hidden="true"
         >
@@ -842,7 +842,7 @@ function MenuRowLabel({
         {/* Visible: animates between weights in the same cell */}
         <span
           className={cn(
-            'col-start-1 row-start-1 truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] transition-[color,font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]',
+            'col-start-1 row-start-1 trim-truncate transition-[color,font-variation-settings] duration-80',
             lit ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{

@@ -1,5 +1,6 @@
 import {
   Identifier,
+  ModelChoice,
   ProfileContextOverrides,
   type RunLimits,
   SchemaVersion,
@@ -98,6 +99,7 @@ export type ModelContextWindow = z.infer<typeof ModelContextWindow>;
 export const WorkspaceConfig = z.strictObject({
   schemaVersion: SchemaVersion,
   worktreeCleanup: WorktreeCleanupRules.optional(),
+  newConversationModel: ModelChoice.nullable().optional(),
   hardCaps: z
     .strictObject(
       Object.fromEntries(

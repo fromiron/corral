@@ -1,6 +1,6 @@
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import { decisionTrail } from './board/boardModel.ts';
+import { meetingLanes } from './board/boardModel.ts';
 import { meetingOutline } from './meetingOutline.ts';
 
 type Round = MeetingView['rounds'][number];
@@ -54,7 +54,7 @@ function meeting(change: Record<string, unknown>) {
 const list = (view: MeetingView, rows: string[], handoffs: Partial<MeetingHandoffReceipt>[] = []) =>
   meetingOutline({
     view,
-    trail: decisionTrail(view),
+    lanes: meetingLanes(view),
     rows,
     handoffs: handoffs as MeetingHandoffReceipt[],
     words: { none: 'None of these', state: (state) => state },
@@ -106,7 +106,7 @@ it('places a dissent at the answer that raised it, in the order of the conversat
   ]);
 });
 
-it('lists as many decisions as the decision line counts, and no candidate or open choice', () => {
+it('places what the person decided where it was decided, and lists no candidate, open choice or plain agreement', () => {
   const view = meeting({
     rounds: [round('r1')],
     board: {
@@ -122,16 +122,17 @@ it('lists as many decisions as the decision line counts, and no candidate or ope
         { groupId: 'color', label: 'Which color?', cardIds: ['c'], roundId: 'r1' },
       ],
       cardDispositions: [
-        { cardId: 'a', itemId: 'ia', disposition: 'adopted', field: 'scope' },
-        { cardId: 'b', itemId: 'ib', disposition: 'rejected' },
+        { cardId: 'a', itemId: 'ia', disposition: 'adopted', field: 'scope', roundId: 'r1' },
+        { cardId: 'b', itemId: 'ib', disposition: 'rejected', roundId: 'r1' },
       ],
     },
   });
-  const decided = list(view, ['r1:message', 'r1:notes']).filter((item) => item.kind === 'decision');
+  const decided = list(view, ['r1:message', 'r1:notes', 'r1:decided']).filter(
+    (item) => item.kind === 'decision',
+  );
   expect(decided).toEqual([
-    { id: 'decision:day', kind: 'decision', text: 'Day · Friday', row: 'r1:notes', part: 'day' },
+    { id: 'decision:day', kind: 'decision', text: 'Day · Friday', row: 'r1:decided', part: 'day' },
   ]);
-  expect(decided).toHaveLength(decisionTrail(view).decided);
 });
 
 it('leaves out whatever a sealed round raised until it opens', () => {
@@ -164,7 +165,7 @@ it('tells handoffs of the same title apart by their meeting and command', () => 
   expect(
     list(
       view,
-      ['r1:message'],
+      ['r1:message', 'handoff:one'],
       [
         { ...handoff, commandId: 'one' },
         { ...handoff, commandId: 'two' },
@@ -176,8 +177,7 @@ it('tells handoffs of the same title apart by their meeting and command', () => 
       kind: 'handoff',
       text: 'Work',
       note: 'started',
-      row: null,
-      handoff: 'one',
+      row: 'handoff:one',
     },
     {
       id: 'handoff:meeting:two',

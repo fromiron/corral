@@ -80,8 +80,11 @@ test('a request stays in its project after reloading and switching projects', as
   corral,
 }) => {
   await corral.open('/projects');
-  await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
-  await expect(page.getByRole('separator', { name: 'Sidebar width' })).toHaveCount(0);
+  await expect(
+    page
+      .getByTestId('app-sidebar')
+      .getByRole('button', { name: /Corral menu · Local · simulated/ }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'New project', exact: true }).click();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Client A');
   await page.getByRole('button', { name: 'Create project' }).click();

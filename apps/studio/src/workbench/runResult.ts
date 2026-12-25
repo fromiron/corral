@@ -1,6 +1,7 @@
 import { ApiError } from '@corral/client';
 import type {
   ChangeOrigin,
+  CriteriaMatrixBlock,
   RunIntegrationReceipt,
   RunIntegrationRevert,
   RunResultBundle,
@@ -18,6 +19,10 @@ export function checkTone(check: Pick<BundleCheck, 'state' | 'verdict'>): CheckT
   if (check.verdict === 'fail') return 'fail';
   return check.state === 'completed' && check.verdict === 'pass' ? 'pass' : 'open';
 }
+
+export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>
+  !checks.some((check) => check.matchesFinalTree && checkTone(check) === 'running') &&
+  !checkQueue.some((entry) => entry.state === 'running');
 
 export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
   const latest = new Map<string, BundleCheck>();
@@ -100,6 +105,17 @@ export function reviewNeeds(review: RunResultBundle['sessionReview']): ReviewNee
   };
 }
 
+export const shownCriteria = <Row extends CriteriaMatrixBlock['rows'][number]>(
+  rows: readonly Row[],
+): Row[] =>
+  rows.filter(
+    (row) =>
+      !row.isDefault ||
+      row.reviewFindings.length ||
+      row.counterFindings.length ||
+      row.linkedChecks.length,
+  );
+
 export interface ResultSummary {
   files: { count: number; additions: number; deletions: number; counted: boolean } | null;
   checks: { tone: CheckTone; count: number } | 'none' | null;
@@ -140,7 +156,7 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
         : null,
     checks: checkSummary(bundle),
     verdict: bundle.criteria.latestVerdict,
-    criteria: bundle.criteria.rows.length,
+    criteria: shownCriteria(bundle.criteria.rows).length,
     captures: bundle.captures.length,
     integration: bundle.integrations.at(-1)?.state ?? null,
     proposals: bundle.proposals.filter((proposal) => proposal.state === 'pending').length,

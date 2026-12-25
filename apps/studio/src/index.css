@@ -7,6 +7,10 @@
   height: 100dvh;
   min-width: 0;
   overflow: hidden;
+  background: light-dark(
+    color-mix(in oklab, var(--background), black 2%),
+    color-mix(in oklab, var(--background), black 12%)
+  );
 }
 .app-main {
   display: flex;
@@ -52,12 +56,12 @@
 .settings-content {
   display: flex;
   width: 100%;
-  max-width: 64rem;
+  max-width: 47rem;
   margin-inline: auto;
   flex-direction: column;
   gap: 24px;
   /* The frame's heading above holds the top space (SettingsLayout). */
-  padding: 0 24px 24px;
+  padding: 0 24px 40px;
 }
 /* Layered like the surfaces below, so a row's own utilities (flex-col, items-start, gap-1)
    take effect instead of losing to these defaults. */
@@ -101,12 +105,40 @@
       flex-direction: column;
       gap: 12px;
     }
+    .settings-row:has([role="switch"]):not(:has([role="combobox"])) {
+      align-items: center;
+      flex-direction: row;
+    }
+  }
+  @container detail (max-width: 480px) {
+    .settings-row {
+      align-items: flex-start;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .settings-row:has([role="switch"]):not(:has([role="combobox"])) {
+      align-items: center;
+      flex-direction: row;
+    }
   }
   .settings-surface,
-  .settings-list {
+  .settings-list,
+  .settings-box {
+    border: 1px solid var(--border);
     border-radius: var(--panel-radius);
-    background: var(--surface-2);
-    box-shadow: var(--shadow-2);
+    background: var(--card);
+  }
+  .settings-box {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .settings-box .settings-row {
+    border-bottom: 0;
+    padding: 12px 16px;
+  }
+  .settings-box > * + *,
+  .settings-box .settings-row + .settings-row {
+    border-top: 1px solid var(--border);
   }
   .settings-surface {
     padding: 16px;
@@ -120,7 +152,6 @@
 }
 @media (forced-colors: active) {
   .dropdown-glass,
-  [data-settings-dialog],
   [data-settings-guard] {
     outline: 1px solid CanvasText;
   }
@@ -214,6 +245,9 @@
 .chat-turn {
   margin-bottom: 40px;
 }
+.chat-turn[data-meeting-answer] {
+  margin-bottom: 12px;
+}
 .chat-turn[data-continued] {
   margin-bottom: 0;
 }
@@ -229,27 +263,6 @@
 @layer components {
   .chat-turn {
     border-radius: var(--radius-lg);
-  }
-}
-/* The meeting: the conversation with the core decisions beside it, or the whiteboard. The core
-   decisions take a rail right of the conversation when the stage can hold both; narrower, or
-   with the rail folded, the decision line over the conversation stands in for it. */
-[data-meeting-stage] {
-  container: meeting / inline-size;
-}
-.meeting-rail,
-.meeting-rail-expand {
-  display: none;
-}
-@container meeting (min-width: 62rem) {
-  [data-meeting-stage][data-rail="open"] .meeting-rail {
-    display: flex;
-  }
-  [data-meeting-stage][data-rail="open"] .meeting-strip {
-    display: none;
-  }
-  .meeting-rail-expand {
-    display: inline-flex;
   }
 }
 /* A blind round's answers stand as one deck. Side by side it may be wider than the conversation
@@ -363,9 +376,6 @@
   row-gap: 6px;
 }
 @media (max-width: 640px) {
-  .settings-layout > nav {
-    overflow-x: auto;
-  }
   .chat-composer {
     padding: 8px;
   }
@@ -381,16 +391,7 @@
   -webkit-app-region: no-drag;
 }
 
-/* Settings alone can fill a narrow viewport; other dialog sizing remains unchanged. */
-[data-slot="dialog-viewport"]:has(> [data-settings-dialog]) {
-  grid-template-rows: minmax(0, 1fr);
-  align-items: center;
-}
-[data-settings-dialog] {
-  grid-row-start: 1;
-  backdrop-filter: none;
-}
-/* A sheet opened from Settings is drawn beside the Settings dialog, not inside it. */
+/* A sheet opened from Settings is drawn beside the settings screen, not inside it. */
 @media (pointer: coarse) {
   :is(.settings-content, [data-settings-sheet]) [data-slot="select-trigger"],
   :is(.settings-content, [data-settings-sheet]) [data-slot="button"],
@@ -400,19 +401,9 @@
   :is(.settings-content, [data-settings-sheet]) [data-slot="input"] {
     min-height: 42px;
   }
-  :is([data-settings-dialog], [data-settings-sheet]) button,
-  :is([data-settings-dialog], [data-settings-sheet]) a {
+  :is([data-settings-screen], [data-settings-sheet]) button,
+  :is([data-settings-screen], [data-settings-sheet]) a {
     min-height: 44px;
-  }
-  /* A term's icon keeps that target but not its height: its line stays as tall as the name
-     (features/term-hints.md), the target reaching past it above and below. */
-  :is([data-settings-dialog], [data-settings-sheet]) button[data-term-hint] {
-    margin-block: -14px;
-  }
-}
-@media (max-width: 639px) {
-  [data-slot="dialog-viewport"]:has(> [data-settings-dialog]) {
-    padding: 0;
   }
 }
 

@@ -8,6 +8,7 @@ import {
   focusRing,
   fontWeights,
   MetaDot,
+  TextAction,
 } from '@corral/react/components';
 import {
   Activity,
@@ -38,18 +39,15 @@ import {
   type IntegrationState,
   latestChecks,
   resultSummary,
+  shownCriteria,
 } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
+import type { WorkOutcome } from './session/WorkResponse.tsx';
 import { useChecksVersion } from './workspaceEvents.ts';
 
 const FILES_SHOWN = 8;
 const QUIET = new Set(['RUN_ALREADY_ACTIVE', 'TARGET_NOT_FOUND']);
 const NO_SNAPSHOT = new Set(['no_command', 'git_unavailable', 'capture_limit', 'not_confirmed']);
-const lineAction = cn(
-  'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-muted-foreground hover:text-foreground',
-  focusRing,
-);
-
 const toneClass: Record<CheckTone, string> = {
   pass: 'text-success',
   fail: 'text-destructive',
@@ -86,7 +84,32 @@ export function countsChangedFiles(result: ReturnType<typeof useRunResult>): boo
   return result.bundle?.changes.kind === 'snapshot';
 }
 
+const QUIET_ROW = 'flex min-w-0 flex-col text-caption';
+const OUTCOME_CARD = cn(
+  QUIET_ROW,
+  'mb-1 rounded-xl border border-border/60 bg-background px-3.5 py-2',
+);
+const ROW_LINE = 'flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1';
+const ROW_ACTIONS = 'ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5';
+
+function OutcomeWords({ outcome }: { outcome: WorkOutcome }) {
+  return (
+    <>
+      <span className="inline-flex size-4 shrink-0 items-center justify-center">
+        {outcome.icon}
+      </span>
+      {outcome.heading}
+      {outcome.note ? (
+        <span className="min-w-0 wrap-anywhere">
+          <MetaDot /> {outcome.note}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export function RunResult({
+  outcome = null,
   workRound,
   checksAbove = false,
   result,
@@ -100,6 +123,7 @@ export function RunResult({
   onOpenChanges,
   onInspect,
 }: {
+  outcome?: WorkOutcome | null;
   workRound?: number | undefined;
   checksAbove?: boolean;
   result: ReturnType<typeof useRunResult>;
@@ -124,25 +148,57 @@ export function RunResult({
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const id = useId();
-  if (!workspaces?.runResultBundle) return null;
   const { bundle } = result;
   const point = held ? null : restorePointOf(bundle ?? undefined);
   const number = runNumber?.(runId);
   const briefed = bundle?.source === 'worktree' || bundle?.source === 'pr_review';
-  if (!bundle)
-    return result.failed ? (
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
-        <p role="alert" className="m-0 text-destructive">
-          {t('readFailed')}
-        </p>
-        <Button variant="tertiary" onClick={result.retry}>
-          {tf('retry')}
-        </Button>
-      </div>
-    ) : null;
+  const toggle = () => {
+    setSeen(true);
+    setOpen((value) => !value);
+  };
+  if (!workspaces?.runResultBundle || !bundle) {
+    const failure =
+      workspaces?.runResultBundle && result.failed ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+          <p role="alert" className="m-0 text-destructive">
+            {t('readFailed')}
+          </p>
+          <Button variant="tertiary" onClick={result.retry}>
+            {tf('retry')}
+          </Button>
+        </div>
+      ) : null;
+    if (!outcome) return failure;
+    return (
+      <>
+        <div data-testid="run-outcome" data-work-phase={outcome.phase} className={OUTCOME_CARD}>
+          <div className={ROW_LINE}>
+            {outcome.details ? (
+              <TextAction aria-expanded={open} aria-controls={id} onClick={toggle} size="inherit">
+                <OutcomeWords outcome={outcome} />
+                <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+              </TextAction>
+            ) : (
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <OutcomeWords outcome={outcome} />
+              </span>
+            )}
+            <div className={ROW_ACTIONS}>{outcome.actions}</div>
+          </div>
+          {outcome.details ? (
+            <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
+              {seen ? outcome.details : null}
+            </Collapse>
+          ) : null}
+        </div>
+        {failure}
+      </>
+    );
+  }
   const { verdict } = bundle;
   const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
+  const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
     verdict.checks.kind === 'unconfigured' &&
@@ -160,22 +216,20 @@ export function RunResult({
     !bundle.proposals.length &&
     !Object.values(resultSummary(bundle).review).some(Boolean);
   return (
-    <div data-testid="run-result" className="flex min-w-0 flex-col pb-2 text-caption">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <button
-          type="button"
+    <div
+      data-testid="run-result"
+      data-work-phase={outcome?.phase}
+      className={quietInterruption && !outcome ? cn(QUIET_ROW, 'pb-2') : OUTCOME_CARD}
+    >
+      <div className={ROW_LINE}>
+        <TextAction
           data-testid="run-result-line"
           aria-expanded={open}
           aria-controls={id}
-          onClick={() => {
-            setSeen(true);
-            setOpen((value) => !value);
-          }}
-          className={cn(
-            'flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left text-muted-foreground hover:text-foreground',
-            focusRing,
-          )}
+          onClick={toggle}
+          size="inherit"
         >
+          {outcome ? <OutcomeWords outcome={outcome} /> : null}
           {quietInterruption ? (
             identity('details')
           ) : bundle.verdict ? (
@@ -183,7 +237,8 @@ export function RunResult({
               verdict={bundle.verdict}
               bundle={bundle}
               workRound={workRound}
-              stateShown={bundle.verdict.runStatus !== 'succeeded'}
+              lead={!!outcome}
+              stateShown={!!outcome || !workRound || bundle.verdict.runStatus !== 'succeeded'}
               checksShown={checksAbove}
             />
           ) : (
@@ -192,73 +247,81 @@ export function RunResult({
             </span>
           )}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
-        </button>
-        {coverage.earlier.length &&
-        workspaces.changesSinceCheck &&
-        bundle.changes.kind === 'snapshot' ? (
-          <CheckChanges
-            key={runId}
-            runId={runId}
-            sessionId={sessionId}
-            endTree={bundle.changes.to}
-            checks={coverage.earlier}
-            onChecks={() => onOpenPanel('checks')}
-          />
-        ) : !checksAbove && (coverage.fail || coverage.inconclusive || coverage.incomplete) ? (
-          <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
-            {verdictLabel('openChecks')}
-          </Button>
-        ) : null}
-        {bundle.verdict?.nextAction === 'review_changes' ? (
-          <Button
-            variant="secondary"
-            size="compact"
-            onClick={() => onOpenChanges({ scope: 'run', runId })}
-          >
-            {verdictLabel('review')}
-          </Button>
-        ) : !quietInterruption && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
-          <Button variant="ghost" size="compact" onClick={onInspect}>
-            {traceLabel('inspectFailure')}
-          </Button>
-        ) : null}
-        {open ? (
-          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-            {briefed ? (
-              <button
-                type="button"
-                data-testid="run-result-brief"
-                onClick={() => (guideFiles === null ? onOpenBrief() : onOpenBrief('guide'))}
-                className={lineAction}
-              >
-                <PanelRight aria-hidden size={12} />
-                {guideFiles === null
-                  ? t('openBrief')
-                  : t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', {
-                      count: guideFiles,
-                    })}
-              </button>
-            ) : null}
-            {onInspect && verdict?.nextAction !== 'inspect_failure' ? (
-              <button type="button" onClick={onInspect} className={lineAction}>
-                <Activity aria-hidden size={12} />
-                {panelLabel('trace')}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        </TextAction>
+        <div className={ROW_ACTIONS}>
+          {coverage.earlier.length &&
+          workspaces.changesSinceCheck &&
+          bundle.changes.kind === 'snapshot' ? (
+            <CheckChanges
+              key={runId}
+              runId={runId}
+              sessionId={sessionId}
+              endTree={bundle.changes.to}
+              checks={coverage.earlier}
+              onChecks={() => onOpenPanel('checks')}
+            />
+          ) : !checksAbove && (coverage.fail || coverage.inconclusive || coverage.incomplete) ? (
+            <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
+              {verdictLabel('openChecks')}
+            </Button>
+          ) : null}
+          {bundle.verdict?.nextAction === 'review_changes' ? (
+            <Button
+              variant="secondary"
+              size="compact"
+              onClick={() =>
+                onOpenChanges(
+                  bundle.source === 'worktree'
+                    ? {
+                        scope: 'session',
+                        ...(bundle.changes.kind === 'snapshot' && bundle.changes.files[0]
+                          ? { file: bundle.changes.files[0].path }
+                          : {}),
+                      }
+                    : { scope: 'run', runId },
+                )
+              }
+            >
+              {verdictLabel('review')}
+            </Button>
+          ) : !unfinished && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
+            <Button variant="ghost" size="compact" onClick={onInspect}>
+              {traceLabel('inspectFailure')}
+            </Button>
+          ) : null}
+          {outcome?.actions}
+        </div>
       </div>
       <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
+            {outcome?.details}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
+              {briefed ? (
+                <TextAction
+                  data-testid="run-result-brief"
+                  onClick={() => (guideFiles === null ? onOpenBrief() : onOpenBrief('guide'))}
+                  size="inherit"
+                  className="shrink-0"
+                >
+                  <PanelRight aria-hidden size={12} />
+                  {guideFiles === null
+                    ? t('openBrief')
+                    : t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', {
+                        count: guideFiles,
+                      })}
+                </TextAction>
+              ) : null}
+              {onInspect && (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
+                <TextAction onClick={onInspect} size="inherit" className="shrink-0">
+                  <Activity aria-hidden size={12} />
+                  {panelLabel('trace')}
+                </TextAction>
+              ) : null}
+            </div>
             {quietInterruption && verdict ? (
               <div className="flex flex-wrap items-center gap-2">
                 <RunVerdictLine verdict={verdict} bundle={bundle} />
-                {verdict.nextAction === 'inspect_failure' && onInspect ? (
-                  <Button variant="ghost" onClick={onInspect}>
-                    {traceLabel('inspectFailure')}
-                  </Button>
-                ) : null}
               </div>
             ) : null}
             {bundle.verdict ? (
@@ -268,7 +331,10 @@ export function RunResult({
             ) : null}
             <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
-            <Checks checks={bundle.checks} queue={bundle.checkQueue} />
+            <Checks
+              checks={bundle.checks.filter((row) => !outcome?.checkIds.includes(row.commandId))}
+              queue={bundle.checkQueue.filter((row) => !outcome?.checkIds.includes(row.commandId))}
+            />
             <Criteria criteria={bundle.criteria} onOpen={briefed ? onOpenBrief : undefined} />
             <Proposals bundle={bundle} />
             <ConversationReview bundle={bundle} onOpenPanel={onOpenPanel} />
@@ -487,16 +553,9 @@ function Changes({
         </ul>
       ) : null}
       {rest > 0 ? (
-        <button
-          type="button"
-          onClick={() => setAll(true)}
-          className={cn(
-            'cursor-pointer self-start rounded-sm text-muted-foreground underline hover:text-foreground',
-            focusRing,
-          )}
-        >
+        <TextAction onClick={() => setAll(true)} size="inherit" className="self-start underline">
           {t('more', { count: rest })}
-        </button>
+        </TextAction>
       ) : null}
       {outside.length ? (
         <p
@@ -632,14 +691,15 @@ function Criteria({
   onOpen: ((criterion: number) => void) | undefined;
 }) {
   const t = useTranslations('RunResult');
-  if (!criteria.rows.length) return null;
+  const rows = shownCriteria(criteria.rows);
+  if (!rows.length) return null;
   return (
     <ol
       aria-label={t('group.criteria')}
       data-testid="run-result-criteria"
       className="m-0 flex list-none flex-col gap-1 p-0"
     >
-      {criteria.rows.map((row) => {
+      {rows.map((row) => {
         const required = row.reviewFindings.filter((finding) => finding.severity === 'required');
         const advisory = row.reviewFindings.length - required.length + row.counterFindings.length;
         const said = (

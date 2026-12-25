@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  ASSISTANT_PROJECT_ID,
   type CliSessionSource,
   type Clock,
   canonicalJson,
@@ -95,7 +96,9 @@ export class SqliteCorralRepository implements CorralRepository {
   }
 
   async listProjects(): Promise<ProjectSummary[]> {
-    return sortProjects((this.sql.projects.all() as ProjectRow[]).map(projectFromRow));
+    return sortProjects((this.sql.projects.all() as ProjectRow[]).map(projectFromRow)).filter(
+      ({ projectId }) => projectId !== ASSISTANT_PROJECT_ID,
+    );
   }
 
   async createProject(input: { name: string; description?: string }): Promise<ProjectResult> {

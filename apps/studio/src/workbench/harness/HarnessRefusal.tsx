@@ -40,7 +40,7 @@ export function HarnessRefusal({
           variant="tertiary"
           size="compact"
           className="shrink-0"
-          render={<Link {...navigation.link('workspace')} />}
+          render={<Link {...navigation.link('project')} />}
         >
           {t('openFolderSettings')}
         </Button>

@@ -308,6 +308,14 @@
               "inferred",
               "unknown"
             ]
+          },
+          "check_type": {
+            "enum": [
+              "runtime",
+              "static",
+              "control-anchor-stability"
+            ],
+            "description": "Optional. What the check covers, for a name without a recognized English runtime word. It can make a recognized name stricter, never looser."
           }
         },
         "allOf": [
@@ -329,6 +337,57 @@
                     "observed",
                     "measured",
                     "inferred"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "check_type": {
+                  "const": "runtime"
+                }
+              },
+              "required": [
+                "status",
+                "check_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "check_type": {
+                  "const": "control-anchor-stability"
+                }
+              },
+              "required": [
+                "status",
+                "check_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "measured"
                   ]
                 }
               }
@@ -381,6 +440,14 @@
               "inferred",
               "unknown"
             ]
+          },
+          "check_type": {
+            "enum": [
+              "runtime",
+              "static",
+              "control-anchor-stability"
+            ],
+            "description": "Optional. What the check covers, for a name without a recognized English runtime word. It can make a recognized name stricter, never looser."
           }
         },
         "allOf": [
@@ -400,6 +467,57 @@
                 "evidence_state": {
                   "enum": [
                     "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "check_type": {
+                  "const": "runtime"
+                }
+              },
+              "required": [
+                "status",
+                "check_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "check_type": {
+                  "const": "control-anchor-stability"
+                }
+              },
+              "required": [
+                "status",
+                "check_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
                     "measured"
                   ]
                 }
@@ -516,6 +634,14 @@
           },
           "evidence": {
             "type": "string"
+          },
+          "check_type": {
+            "enum": [
+              "runtime",
+              "static",
+              "control-anchor-stability"
+            ],
+            "description": "Optional. What the check covers, for a name without a recognized English runtime word. It can make a recognized name stricter, never looser."
           }
         },
         "allOf": [
@@ -537,6 +663,57 @@
                     "observed",
                     "measured",
                     "inferred"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "check_type": {
+                  "const": "runtime"
+                }
+              },
+              "required": [
+                "status",
+                "check_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "check_type": {
+                  "const": "control-anchor-stability"
+                }
+              },
+              "required": [
+                "status",
+                "check_type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "measured"
                   ]
                 }
               }

@@ -120,6 +120,21 @@ describe('a tool permission card', () => {
     expect(resolveApproval).toHaveBeenCalledTimes(1);
   });
 
+  it('offers only the conversation when the agent cannot allow one call', async () => {
+    const pending = approval('approval_tool', 'pending', 'tool_body');
+    show({
+      approval_tool: {
+        ...pending,
+        tool: { ...pending.tool, allowScopes: ['conversation'] },
+      } as never,
+    });
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeEnabled(),
+    );
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
+  });
+
   it('keeps one main decision, the run-wide one beside it, and the rules as a way out', async () => {
     const { container } = show({
       approval_tool: approval('approval_tool', 'pending', 'tool_body'),
@@ -134,8 +149,11 @@ describe('a tool permission card', () => {
       ['Allow for this conversation', 'conversation'],
       ['Allow once', 'primary'],
     ]);
-    // The rules of later runs stay reachable from the card, outside its decisions.
-    expect(within(card).getByRole('link', { name: en.Run.permissionSettings })).toBeVisible();
+    // The rules of later runs stay reachable from the card's details, outside its decisions.
+    fireEvent.click(within(card).getByRole('button', { name: en.Approvals.toolIdentity }));
+    await vi.waitFor(() =>
+      expect(within(card).getByRole('link', { name: en.Run.permissionSettings })).toBeVisible(),
+    );
     // The buttons say the reach of each decision; the card repeats it nowhere.
     expect(card.textContent).not.toContain(en.Approvals.toolOnce);
     expect(visibleText(container)).not.toMatch(RAW_ID);
@@ -424,10 +442,8 @@ describe('where a command runs', () => {
       undefined,
       plan,
     );
-    const summary = (await screen.findByTestId('command-approval-summary')).closest<HTMLElement>(
-      '[data-approval]',
-    );
-    if (!summary) throw new Error('no card');
+    const summary = screen.getByTestId('approval-approval_tool');
+    await within(summary).findByText((locale === 'ko' ? ko : en).Approvals.toolSummary.mode);
     const words = (locale === 'ko' ? ko : en).Approvals.toolSummary;
     const label = within(summary).getByText(words.workingDirectory);
     expect(label.nextElementSibling?.textContent).toBe(said);

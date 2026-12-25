@@ -10,8 +10,10 @@ and facts reachable from the entry. It does this twice:
 
 - **intended** — approved and proposed transitions only: what the design
   allows;
-- **as-built** — transitions a run reached, plus observed or inferred ones no
-  run contradicts: what the product allows as far as the evidence goes.
+- **as-built** — transitions a run reached, plus those observed or inferred
+  from `code`, `screenshot`, or `live` that no run contradicts: what the product
+  allows as far as the evidence goes. Evidence from `design` or `documentation`
+  does not count here.
 
 A layer is `null` when it has no transitions: nothing designed, or nothing
 built yet.
@@ -21,7 +23,7 @@ built yet.
 | `meets_expectation` | The expected end, success or a way out, is reachable | A route exists in that layer. On the intended layer it says nothing about the product |
 | `route` | The route with the fewest user actions | One route, not the route people take |
 | `user_actions`, `inputs`, `screens` | Counts along that route | Effort, reported separately and never summed. Fewer is not automatically better: a confirmation step adds an action on purpose |
-| `route_evidence` | Evidence states along the route | How much of the route a run has verified |
+| `route_evidence` | Evidence states along the route. A step is `measured` only when a run of the same journey and scenario reached it. On the as-built layer, a step known only from a design or a document is `unknown` | How much of the route a run has verified in this scenario |
 | `mandatory_transitions` | Steps on every route to the expected end | Where discoverability matters most, because there is no way around them |
 | `unavailable_transitions` | Actions whose conditions never hold in this scenario | Expected for the other branch of a condition; a finding when the person has no alternative |
 | `dead_ends` | Reached states with no route to success or to a way out | The person is stuck. Also covers loops with no way out |
@@ -29,14 +31,22 @@ built yet.
 
 `parity` uses the vocabulary of `review-components` for approved transitions:
 `aligned` when a run reached it, `drift` when the latest run under any set of
-conditions was blocked or diverged, `unknown` when there is static evidence
-and no run, and `not-inspected` when there is no evidence.
+conditions was blocked or diverged, `unknown` when there is static evidence of
+the product and no run, and `not-inspected` when nothing shows the product.
 
 Each transition keeps the latest result of its step per journey, scenario,
 input method, viewport, and locale in `latest_by_conditions`, so a later run
 under one set of conditions never replaces a result recorded under another.
 `latest_by_input` summarizes that list per input method; when an input
 method's results differ between conditions, it shows the failure.
+
+Runs are ordered by the instant `recorded_at` names. A date without a time
+covers its whole day, and a value without an offset is read as UTC. When the
+times cannot tell which run is later, the unsuccessful result counts. This is
+settled for each step and for the outcome of the run separately, and a run that
+repeats a step counts with its last result. Record a time as well as a date when
+a retest follows a failure on the same day. In a comparison this applies to both
+revisions, so an earlier revision with such a tie reads as already failing.
 
 With `--revision`, evidence gathered at another revision is marked stale. Stale
 evidence still shows what was true then; it does not show what is true now.
@@ -55,9 +65,9 @@ as-built layer when it exists.
 | `run-drift` | The latest run under some conditions was blocked or diverged. `working` and `broken` compare input methods under the same journey, scenario, viewport, and locale, listed in `conditions` | `check-accessibility` when keyboard or assistive technology failed where another input worked |
 | `guard-not-enforced` | A run passed a step whose condition was unmet | Correct the product or the map |
 | `mandatory-step-not-persistent` | An unavoidable step of a critical journey is contextual or disclosed | `review-components` to judge visibility and disclosure cost |
-| `critical-route-unverified` | Steps of a critical route no run has reached | `verify-changes` |
+| `critical-route-unverified` | Steps of a critical route no run of that scenario has reached | `verify-changes` |
 | `unmapped-step` | A run performed an action missing from the map | Add it to the map with intent `none` |
-| `unplanned-path` | Paths without a design decision | The owner approves or removes them |
+| `unplanned-path` | Paths the product has, by its own evidence or a run, without a design decision | The owner approves or removes them |
 | `awaiting-approval` | Proposed transitions | The owner |
 | `stale-evidence` | Evidence from another revision | `verify-changes`; record a new run |
 

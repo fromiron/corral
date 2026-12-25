@@ -144,7 +144,7 @@ describe('layered credential store', () => {
 });
 
 describe('default profiles', () => {
-  it('use Corral’s own OpenAI sign-in first, then the Codex login, else ask to sign in', () => {
+  it('use Corral’s own OpenAI sign-in first, then the Codex login, and invent no profiles when disconnected', () => {
     expect(
       defaultProfilesFor({ ownOpenAI: true, codexLogin: true }).map((p) => p.provider),
     ).toEqual(['openai', 'openai']);
@@ -153,7 +153,7 @@ describe('default profiles', () => {
     ).toEqual(['openai-codex', 'openai-codex']);
     expect(
       defaultProfilesFor({ ownOpenAI: false, codexLogin: false }).map((p) => p.provider),
-    ).toEqual(['openai', 'openai']);
+    ).toEqual([]);
     expect(defaultProfilesFor({ ownOpenAI: false, codexLogin: true }).map((p) => p.model)).toEqual([
       'gpt-6-luna',
       'gpt-6.1-sol',

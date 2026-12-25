@@ -18,8 +18,12 @@ import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shel
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
 import { SessionScreen } from './sessionPageEntry.ts';
+import { assistantShelf } from './workbench/assistant.ts';
 import {
+  type LibraryView,
+  SETTINGS_SECTIONS,
   type SettingsSearch,
+  type SettingsSection,
   validateSettingsOverlay,
   validateSettingsSearch,
   workHref,
@@ -47,11 +51,31 @@ const draftSearch = (search: Record<string, unknown>): { newSession?: boolean } 
   ...(search.newSession === true || search.newSession === 'true' ? { newSession: true } : {}),
 });
 
+export const assistantRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/assistant',
+  beforeLoad: ({ context }) => {
+    if (!context.services.assistant) throw redirect({ to: '/projects', replace: true });
+  },
+  loader: async ({ context }) => {
+    await assistantShelf(context.services.assistant).met();
+  },
+  component: lazyRouteComponent(
+    () => import('./pages/assistant/AssistantPage.tsx'),
+    'AssistantPage',
+  ),
+});
+
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   validateSearch: draftSearch,
-  beforeLoad: ({ search }) => {
+  beforeLoad: async ({ context: { services }, search }) => {
+    if (services.assistant && !services.sessionMissing && !search.newSession) {
+      const held = await assistantShelf(services.assistant).met();
+      if (held.state !== 'ready' || !held.profile)
+        throw redirect({ to: '/assistant', replace: true });
+    }
     throw redirect({
       to: '/projects/$projectId',
       params: { projectId: currentProject() },
@@ -61,7 +85,7 @@ const indexRoute = createRoute({
   },
 });
 
-// Screens outside any project. Each keeps the root's settings dialog search (`?settings=`).
+// Screens outside any project. Each keeps the root's settings search (`?settings=`).
 
 /** Needs you: what waits on the person across projects. */
 export const inboxRoute = createRoute({
@@ -91,24 +115,18 @@ export const libraryRoute = createRoute({
     throw redirect({ to: '/library/skills', search, replace: true });
   },
 });
-const librarySkillsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/skills',
-  validateSearch: validateLibrarySearch,
-  component: () => <LibraryPage view="skills" />,
-});
-const libraryBotsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/bots',
-  validateSearch: validateLibrarySearch,
-  component: () => <LibraryPage view="bots" />,
-});
-export const libraryResourcesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/resources',
-  validateSearch: validateLibrarySearch,
-  component: () => <LibraryPage view="resources" />,
-});
+const libraryView = <Path extends `/library/${LibraryView}`>(path: Path) =>
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path,
+    validateSearch: validateLibrarySearch,
+    component: () => <LibraryPage view={path.slice('/library/'.length) as LibraryView} />,
+  });
+const librarySkillsRoute = libraryView('/library/skills');
+const libraryBotsRoute = libraryView('/library/bots');
+const libraryMcpRoute = libraryView('/library/mcp');
+const libraryHooksRoute = libraryView('/library/hooks');
+const libraryHarnessRoute = libraryView('/library/harness');
 
 export const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -289,104 +307,32 @@ const runLandingRoute = createRoute({
 });
 
 /**
- * Every settings screen opens one way: the settings dialog over a work page (#88). A settings
- * address lands on the page it names in `returnTo`, else Projects, with its target project, so
- * URL, Back and closing behave the same however the screen was reached.
+ * Settings open one way: over the work page `returnTo` names, else Projects, so the address, Back
+ * and leaving behave the same however they were reached.
  */
-function settingsDialog(section: string, search: SettingsSearch) {
+function openSettings(section: SettingsSection, search: SettingsSearch) {
   const url = new URL(workHref(search.returnTo) ?? '/projects', 'http://corral.local');
   url.searchParams.set('settings', section);
   if (search.projectId) url.searchParams.set('settingsProject', search.projectId);
   return redirect({ href: `${url.pathname}${url.search}${url.hash}`, replace: true });
 }
 
-/** Sections `/settings` names by `?section=` rather than by its own path. */
-const SEARCH_SECTIONS = ['general', 'workspace', 'shortcuts', 'about', 'diagnostics'] as const;
-type SearchSection = (typeof SEARCH_SECTIONS)[number];
 export const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): SettingsSearch & { section?: SearchSection } => ({
-    ...validateSettingsSearch(search),
-    ...(SEARCH_SECTIONS.includes(search.section as SearchSection)
-      ? { section: search.section as SearchSection }
-      : {}),
-  }),
-  beforeLoad: ({ search }) => {
-    throw settingsDialog(search.section ?? 'general', search);
-  },
-});
-
-export const harnessSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/harness',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ location, search }) => {
-    throw settingsDialog(
-      location.hash.replace(/^#/, '') === 'project-defaults' ? 'project-defaults' : 'harness',
-      search,
-    );
-  },
-});
-
-export const personalDefaultsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/defaults',
   validateSearch: validateSettingsSearch,
   beforeLoad: ({ search }) => {
-    throw settingsDialog('defaults', search);
+    throw openSettings('general', search);
   },
 });
-export const projectDefaultsRoute = createRoute({
+export const settingsSectionRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/settings/project-defaults',
+  path: '/settings/$section',
   validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('project-defaults', search);
-  },
-});
-export const scheduleSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/schedules',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('schedules', search);
-  },
-});
-
-export const skillSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/skills',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('skills', search);
-  },
-});
-export const hookSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/hooks',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('hooks', search);
-  },
-});
-export const mcpSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/mcp',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('mcp', search);
-  },
-});
-
-export const modelSettingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/settings/models',
-  validateSearch: validateSettingsSearch,
-  beforeLoad: ({ search }) => {
-    throw settingsDialog('models', search);
+  beforeLoad: ({ params, search }) => {
+    const section = SETTINGS_SECTIONS.find((value) => value === params.section);
+    if (!section) throw notFound();
+    throw openSettings(section, search);
   },
 });
 
@@ -422,13 +368,16 @@ export function createStudioRouter(
   return createRouter({
     routeTree: rootRoute.addChildren([
       indexRoute,
+      assistantRoute,
       inboxRoute,
       issuesRoute,
       pullsRoute,
       libraryRoute,
       librarySkillsRoute,
       libraryBotsRoute,
-      libraryResourcesRoute,
+      libraryMcpRoute,
+      libraryHooksRoute,
+      libraryHarnessRoute,
       projectsRoute,
       workspaceRoute,
       sessionRoute,
@@ -437,14 +386,7 @@ export function createStudioRouter(
       demoRoute,
       runRoute,
       runLandingRoute,
-      modelSettingsRoute,
-      harnessSettingsRoute,
-      personalDefaultsRoute,
-      projectDefaultsRoute,
-      scheduleSettingsRoute,
-      skillSettingsRoute,
-      hookSettingsRoute,
-      mcpSettingsRoute,
+      settingsSectionRoute,
       settingsRoute,
       compareRoute,
       ...(import.meta.env.MODE === 'performance' ? [createPerformanceRoute()] : []),

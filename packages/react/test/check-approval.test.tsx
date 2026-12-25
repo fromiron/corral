@@ -185,7 +185,7 @@ it('command approval leads with source and launch scope, keeps transport in disc
   expect(screen.getByText('Service')).toBeVisible();
   expect(screen.getByText('120 s')).toBeVisible();
   expect(screen.getByText(/TRANSPORT_ONLY_BASE64/)).not.toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Call details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }));
   await vi.waitFor(() => expect(screen.getByText(/TRANSPORT_ONLY_BASE64/)).toBeVisible());
   expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
 });
@@ -213,7 +213,9 @@ it.each(['write_file', 'write'])(
         ? { path: 'src/main.ts', text: content }
         : { path: 'src/main.ts', content },
     );
-    expect(await screen.findByText('Proposed file content')).toBeVisible();
+    expect(
+      await screen.findByRole('article', { name: 'Allow writing src/main.ts?' }),
+    ).toBeVisible();
     expect(screen.getByText('src/main.ts')).toBeVisible();
     expect(screen.getByTestId('file-approval-content')).toHaveTextContent(
       content.replace('\n', ' '),
@@ -229,7 +231,7 @@ it('edit permission shows the exact replacement pairs without claiming a current
     path: 'src/main.ts',
     edits: [{ oldText: 'const value = 1;', newText: 'const value = 2;' }],
   });
-  expect(await screen.findByText('Requested replacements')).toBeVisible();
+  expect(await screen.findByRole('article', { name: 'Allow changing src/main.ts?' })).toBeVisible();
   expect(screen.getByText('- const value = 1;')).toBeVisible();
   expect(screen.getByText('+ const value = 2;')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
@@ -264,7 +266,7 @@ it('edit permission shows only the lines that change and those beside them', asy
     ['gap', '⋯'],
   ]);
   expect(lines(second)).toEqual([['removed', '- import a;']]);
-  fireEvent.click(screen.getByRole('button', { name: 'Call details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }));
   await vi.waitFor(() => expect(screen.getByText(/kept 1\\nkept 2/)).toBeVisible());
 });
 
@@ -294,29 +296,27 @@ const summaries: [string, Record<string, unknown>][] = [
   ['edit', { path: 'src/main.ts', edits: [{ oldText: 'one', newText: 'two' }] }],
   ['edit_hashline', { version: 1, path: 'src/main.ts', tag: 'A123', ops: 'PUT 1\n+two' }],
 ];
-// The labels each summary shows, in both catalogs, word for word.
-const summaryLabels = {
+// What each card asks and the labels of a command's facts, in both catalogs, word for word.
+const summaryWords = {
   en: [
-    ['Run command', 'Shell', 'Working directory', 'Worktree root', 'Mode', 'Foreground', 'Timeout'],
-    ['Run command', 'Mode', 'Service'],
-    ['Proposed file content'],
-    ['Requested replacements'],
-    ['Edit file'],
+    [
+      'Allow this command to run?',
+      ['Shell', 'Working directory', 'Worktree root', 'Mode', 'Foreground', 'Timeout'],
+    ],
+    ['Allow this command to run?', ['Mode', 'Service']],
+    ['Allow writing src/main.ts?', []],
+    ['Allow changing src/main.ts?', []],
+    ['Allow changing src/main.ts?', []],
   ],
   ko: [
     [
-      '명령 실행',
-      '셸',
-      '작업 디렉터리',
-      '워크트리의 루트',
-      '실행 방식',
-      '완료까지 실행',
-      '시간 제한',
+      '명령 실행을 허용하시겠습니까?',
+      ['셸', '작업 디렉터리', '워크트리의 루트', '실행 방식', '완료까지 실행', '시간 제한'],
     ],
-    ['명령 실행', '실행 방식', '서비스'],
-    ['쓸 파일 내용'],
-    ['요청한 교체 내용'],
-    ['파일 변경'],
+    ['명령 실행을 허용하시겠습니까?', ['실행 방식', '서비스']],
+    ['src/main.ts 쓰기를 허용하시겠습니까?', []],
+    ['src/main.ts 수정을 허용하시겠습니까?', []],
+    ['src/main.ts 수정을 허용하시겠습니까?', []],
   ],
 } as const;
 
@@ -326,12 +326,14 @@ it.each(
       locale,
       name,
       args,
-      labels: summaryLabels[locale][index],
+      words: summaryWords[locale][index],
     })),
   ),
-)('$name approval summary keeps its $locale labels', async ({ locale, name, args, labels }) => {
+)('$name approval asks in $locale and labels its facts', async ({ locale, name, args, words }) => {
+  if (!words) throw new Error('no words for this summary');
   await renderCorralTool(name, args, locale);
-  for (const label of labels ?? []) expect(await screen.findByText(label)).toBeVisible();
+  expect(await screen.findByRole('article', { name: words[0] })).toBeVisible();
+  for (const label of words[1]) expect(screen.getByText(label)).toBeVisible();
 });
 
 async function renderCorralTool(

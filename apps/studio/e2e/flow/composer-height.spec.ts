@@ -214,7 +214,7 @@ for (const scene of [
           await page.getByRole('button', { name: 'Send', exact: true }).click();
           await expect.poll(() => runs().length).toBe(2);
           await reply.reached;
-          await expect(runGoing(page)).toBeVisible();
+          await expect(runGoing(page)).toBeAttached();
         }),
         'end',
       );

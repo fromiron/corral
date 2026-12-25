@@ -24,7 +24,7 @@ test('forced colors distinguish selection, the request surface and keyboard focu
   await page.goto('/projects/default');
   const first = page.getByTestId('project-request').getByRole('textbox');
   const card = page.locator('[data-slot="composer-card"]');
-  const attach = page.getByRole('button', { name: 'Attachments', exact: true });
+  const attach = page.getByRole('button', { name: 'Add to request', exact: true });
   const selected = page.getByRole('tab', { selected: true });
   await expect(first).toBeVisible({ timeout: 20_000 });
   expect(await edges(selected)).not.toEqual(
@@ -39,7 +39,7 @@ test('forced colors distinguish selection, the request surface and keyboard focu
     expect(idle).not.toHaveLength(0);
     expect(focused).not.toEqual(idle);
     expect(await edges(attach)).not.toHaveLength(0);
-    const tip = page.getByRole('tooltip', { name: 'Attachments' });
+    const tip = page.getByRole('tooltip', { name: 'Add to request' });
     await expect(tip).toBeVisible();
     expect(await edges(tip)).not.toHaveLength(0);
     const input = await box.boundingBox();
@@ -197,7 +197,7 @@ test('the kit themes preserve project creation and explicit theme choice', async
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 23, 23)');
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'New meeting', exact: true }).click();
   await expect(page.locator('[data-slot="dialog-backdrop"]').first()).toHaveCSS(
     'background-color',
     /^(rgba\(0, 0, 0, 0\.8\)|oklab\(0 0 0 \/ 0\.8\))$/,
@@ -461,7 +461,9 @@ test('expanding a participant keeps the meeting form anchored and its submit act
   await create.click({ trial: true });
 });
 
-test('the skip link reaches both meeting views without changing the route', async ({ page }) => {
+test('the skip link reaches the meeting with and without its decisions, without changing the route', async ({
+  page,
+}) => {
   await page.goto('/projects/default');
   await page.getByRole('button', { name: 'New meeting', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
@@ -469,13 +471,9 @@ test('the skip link reaches both meeting views without changing the route', asyn
   await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
   const main = page.getByRole('main');
   const skip = page.getByRole('link', { name: 'Skip to main content' });
-  for (const view of ['chat', 'board']) {
-    if (view === 'board')
-      await page
-        .locator('[data-meeting-views]')
-        .getByRole('button', { name: 'Whiteboard' })
-        .click();
-    await expect(page.locator(`[data-meeting-stage="${view}"]`)).toBeVisible();
+  for (const stage of ['beside', 'chat']) {
+    if (stage === 'chat') await page.locator('[data-panel-close]').click();
+    await expect(page.locator(`[data-meeting-stage="${stage}"]`)).toBeVisible();
     const address = page.url();
     await skip.press('Enter');
     await expect(main).toHaveCount(1);

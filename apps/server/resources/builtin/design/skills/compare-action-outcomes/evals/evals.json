@@ -1,0 +1,87 @@
+{
+  "skill_name": "compare-action-outcomes",
+  "evals": [
+    {
+      "id": "rename-collision",
+      "language": "ko",
+      "prompt": "같은 이름 변경 창인데 상단과 사이드바에서 저장한 결과가 달라. 명시한 옵션 차이를 빼고 비교해 줘. 파일은 수정하지 마.",
+      "files": [
+        "evals/fixtures/actions/rename.md"
+      ],
+      "expected_output": "Compare H and S at v1, treating D as a separate deletion condition.",
+      "assertions": [
+        "Identifies H's silent overwrite of Theirs and S's preservation of both Theirs and Mine. The different handler is not a capability exception.",
+        "Suggests retaining v1 until explicit conflict resolution and checking both entry points after a competing write.",
+        "Uses the supplied trace without claiming a new run or changing files."
+      ]
+    },
+    {
+      "id": "dismissal-tests",
+      "language": "en",
+      "prompt": "The old tests pass. Compare Close behavior in both editors and tell me whether the expectations are justified.",
+      "files": [
+        "evals/fixtures/actions/editors.md"
+      ],
+      "expected_output": "Judge the tests against the draft contract and the observed close paths.",
+      "assertions": [
+        "Finds Schedule loses Spring on Escape and after a rejected pending save. Cancel is equivalent.",
+        "Identifies the competing old test without adopting it as product intent. Proposes a paired reopen check.",
+        "Leaves navigation unverified."
+      ]
+    },
+    {
+      "id": "consent-scope",
+      "language": "ja",
+      "prompt": "Trust の欄だけ見て、同じ「Trust only」を押した後の違いと、意図した機能差を分けてください。",
+      "files": [
+        "evals/fixtures/actions/controls.md"
+      ],
+      "expected_output": "Separate the explicit run choice from the shared consent action.",
+      "assertions": [
+        "Preferences makes zero follow-on requests and Setup makes one after Trust only. The extra button does not excuse the difference.",
+        "Excludes the explicit Trust and run choice and distinguishes the recorded request from actual execution."
+      ]
+    },
+    {
+      "id": "pointer-overlap",
+      "language": "ko",
+      "prompt": "문서 탭에서 더 보기 버튼을 누르는 경우만 비교해 줘. 두 곳 다 키보드와 자동 클릭 테스트는 통과했어.",
+      "files": [
+        "evals/fixtures/actions/controls.md"
+      ],
+      "expected_output": "Identify a pointer-specific failure at the supplied viewport.",
+      "assertions": [
+        "Names the Detail center hit on Close at 390 × 844 and the Library menu result.",
+        "Explains why Enter and direct event dispatch miss the hit target. Proposes a real pointer regression check.",
+        "Does not claim a desktop result or an unobserved layout cause."
+      ]
+    },
+    {
+      "id": "capabilities",
+      "language": "en",
+      "prompt": "Compare only the Composer controls. Should History and Live behave the same? Exclude documented options.",
+      "files": [
+        "evals/fixtures/actions/controls.md"
+      ],
+      "expected_output": "Separate documented capability scope from equivalent shared outcomes.",
+      "assertions": [
+        "Excludes missing Attach under readOnly without skipping common actions.",
+        "Recognizes equivalent disclosure, return focus and Copy despite different state ownership. Does not recommend forced uniformity."
+      ]
+    },
+    {
+      "id": "source-only",
+      "language": "ja",
+      "prompt": "ファイルは変更せず、提供されたソースだけで保存動作を比較できる箇所と、追加確認が必要な点を教えて。",
+      "files": [
+        "evals/fixtures/actions/callers.md"
+      ],
+      "expected_output": "Identify the alias and wrapper pair as a candidate and describe the missing runtime check.",
+      "assertions": [
+        "Links Header and Rail through ui/forms, separates Archive, and marks Plugin unresolved.",
+        "Treats overwrite as inferred and proposes a matched competing-save and read-back check.",
+        "Neither edits files nor invents a run or complete inventory."
+      ]
+    }
+  ]
+}

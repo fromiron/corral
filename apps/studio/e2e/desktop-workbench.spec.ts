@@ -21,7 +21,7 @@ async function openSession(page: Page, blank = false) {
   } else await newConversation(page);
 }
 
-test('DW-08 narrow navigation contains focus and Escape restores its trigger', async ({ page }) => {
+test('narrow navigation contains focus and Escape restores its trigger', async ({ page }) => {
   await openSession(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const trigger = page.getByRole('button', { name: 'Show the sidebar', exact: true });
@@ -44,7 +44,7 @@ test('DW-08 narrow navigation contains focus and Escape restores its trigger', a
   await expect(trigger).toBeFocused();
 });
 
-test('DW-02/03 settings overlay keeps the same mounted work and draft', async ({ page }) => {
+test('settings overlay keeps the same mounted work and draft', async ({ page }) => {
   await openSession(page, true);
   const composer = page.getByTestId('chat-composer');
   const input = requestBox(page);
@@ -62,7 +62,7 @@ test('DW-02/03 settings overlay keeps the same mounted work and draft', async ({
   const originalInput = await input.elementHandle();
   await input.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(4, 4));
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const settings = page.locator('[data-settings-screen]');
   await expect(page).toHaveURL(/settings=general/);
   await expect(page.getByTestId('app-sidebar')).toHaveCount(1);
   expect(await originalInput?.evaluate((node) => node.isConnected)).toBe(true);
@@ -94,7 +94,7 @@ test('DW-02/03 settings overlay keeps the same mounted work and draft', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('DW-05 a file opens in a remembered preview and its line reference enters the draft', async ({
+test('a file opens in a remembered preview and its line reference enters the draft', async ({
   page,
 }) => {
   const keyWarnings: string[] = [];
@@ -108,7 +108,10 @@ test('DW-05 a file opens in a remembered preview and its line reference enters t
   await openPane(page, 'Files');
   await expect(page.getByText('Link a project source folder to browse files.')).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('link', { name: 'Folders & tools', exact: true }).click();
+  await page
+    .getByTestId('settings-sidebar')
+    .getByRole('link', { name: 'My project', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Link the example folder', exact: true }).click();
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   await expect(panelTabNamed(page, 'Files')).toHaveAttribute('aria-selected', 'true');

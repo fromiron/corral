@@ -8,11 +8,13 @@ import type { Page } from '@playwright/test';
 import { reportedInput } from '../../../../packages/react/src/run/usage-input.ts';
 import {
   activityLine,
+  chooseInRecordMenu,
   closePanel,
   lastRunSucceeded,
   newConversation,
   openPanelTab,
   openResult,
+  overviewTrigger,
   panelTabNamed,
   requestBox,
 } from '../workbench.ts';
@@ -79,8 +81,8 @@ test('a completed run explains failed file steps and opens their reasons', async
   await head.getByRole('button', { expanded: false }).click();
   const tools = page.getByRole('list', { name: /^Tools · \d+$/ });
   await expect(tools).toContainText('The run completed, but some tool steps failed.');
-  await expect(activityLine(page)).not.toContainText('some tool steps failed');
-  await expect(activityLine(page)).not.toContainText('A failure needs attention');
+  await expect(activityLine(page).getByText('some tool steps failed')).toHaveCount(0);
+  await expect(activityLine(page).getByText('A failure needs attention')).toHaveCount(0);
   const step = tools.getByRole('listitem').filter({ hasText: 'list_files' }).first();
   await expect(
     step.getByText('The requested file, folder, or target is unavailable.'),
@@ -104,8 +106,10 @@ test('a completed run explains failed file steps and opens their reasons', async
   const callId = await callDetail.getAttribute('data-trace-call-detail');
   assert(callId);
   expect(failedCalls.map((item) => item.toolCallId)).toContain(callId);
-  await page.getByRole('button', { name: 'Close details', exact: true }).click();
-  await expect(firstFailure).toBeFocused();
+  const failedRow = page.locator(`[data-trace-call="${callId}"] > button`);
+  await expect(failedRow).toBeFocused();
+  await failedRow.press('Enter');
+  await expect(callDetail).toHaveCount(0);
   await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   // The head says Completed; the failure line does not say it again (presence.md).
   await expect(summaryFailures).toContainText(unresolved);
@@ -116,8 +120,8 @@ test('a completed run explains failed file steps and opens their reasons', async
   await page.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(firstFailure).toBeFocused();
   await page
-    .getByTestId('trace-ledger')
-    .locator(`[data-step-entry="${failed.executionId}"] > .trace-ledger-row > .trace-ledger-main`)
+    .getByTestId('run-record')
+    .locator(`[data-snapshot-key="${failed.executionId}"]`)
     .click();
   await expect(page).toHaveURL(new RegExp(`execution=${failed.executionId}`));
   const failure = page.getByTestId(`failed-step-${failed.toolCallId}`);
@@ -172,7 +176,7 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     maximumFractionDigits: 1,
   }).format(tokens);
   const stats = page.getByTestId('session-stats');
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   await page.getByRole('button', { name: 'Open Usage details' }).click();
   await expect(stats).toContainText(`· ${reported} reported in/out tokens`);
   const totals = (await stats.textContent()) ?? '';
@@ -187,7 +191,7 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   await expect(page.getByTestId('run-card-' + second.runId)).toBeVisible();
   await expect(page.locator('[data-panel-link],[data-testid=turn-run]')).toHaveCount(0);
   await expect(page.getByTestId('session-stats')).toHaveCount(0);
-  await page.getByTestId('session-summary-trigger').click();
+  await overviewTrigger(page).click();
   const overview = page.getByTestId('session-summary-popup');
   await expect(overview.getByTestId('overview-run-scope')).toHaveCount(0);
   await expect(overview).not.toContainText('Selected run');
@@ -204,8 +208,7 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
   // The top bar's path ends at the conversation: no run there.
   await expect(page.getByRole('banner').getByRole('button', { name: /Run #\d/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Run info', exact: true }).click();
-  await page.getByTestId('run-side').getByRole('tab', { name: 'Usage', exact: true }).click();
+  await chooseInRecordMenu(page, 'Usage');
   const usage = page.getByTestId('run-side').getByRole('region', { name: 'Usage', exact: true });
   const value = (label: string) =>
     usage

@@ -7,11 +7,12 @@ import {
   PreviewCardGroup,
 } from '@corral/react/components';
 import { Check, CircleHelp, ListChecks, Pencil, Shield, Terminal } from '@corral/react/icons';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { hasUsableCheck } from '../../workbench/PermissionModePicker.tsx';
 import { useReading } from '../../workbench/reading.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { usePermissionSetting } from '../../workbench/usePermissionSetting.ts';
 
 const MODES = ['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto'] as const;
@@ -99,7 +100,7 @@ function Defaults({ projectId }: { projectId?: string }) {
   const unchecked = checks.state === 'ready' && !checks.value;
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const headingId = useId();
+  const title = t(projectId ? 'projectTitle' : 'personalTitle');
   const { value } = setting;
   const inherited = value && 'inherited' in value ? value.inherited : null;
   const chosen = pending ?? (value ? (value.permissionMode ?? UNSET) : '');
@@ -118,15 +119,13 @@ function Defaults({ projectId }: { projectId?: string }) {
     }
   };
   return (
-    <section
+    <SettingsGroup
       data-permission-defaults={projectId ? 'project' : 'personal'}
-      aria-labelledby={headingId}
+      title={title}
       aria-busy={!value && !setting.error}
-      className="flex flex-col gap-4 border-b border-border py-6"
+      bare
+      className="gap-3"
     >
-      <h3 id={headingId} className="m-0 text-body text-foreground">
-        {t(projectId ? 'projectTitle' : 'personalTitle')}
-      </h3>
       {!value && setting.error ? (
         <div className="flex flex-wrap items-center gap-3">
           <p role="alert" className="m-0 text-body text-muted-foreground">
@@ -142,10 +141,10 @@ function Defaults({ projectId }: { projectId?: string }) {
             value={chosen}
             values={VALUES}
             onValueChange={(next) => void choose(next)}
-            aria-labelledby={headingId}
+            aria-label={title}
             className="-mx-1"
           >
-            <PreviewCardGrid className="grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
+            <PreviewCardGrid className="grid-cols-2 sm:grid-cols-3">
               <PreviewCard
                 index={0}
                 value={UNSET}
@@ -179,7 +178,7 @@ function Defaults({ projectId }: { projectId?: string }) {
           {t('saveFailed')}
         </p>
       ) : null}
-    </section>
+    </SettingsGroup>
   );
 }
 

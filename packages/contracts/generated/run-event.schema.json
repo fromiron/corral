@@ -6936,6 +6936,13 @@
                   ],
                   "additionalProperties": false
                 },
+                "workspaceKind": {
+                  "type": "string",
+                  "enum": [
+                    "project_folder",
+                    "worktree"
+                  ]
+                },
                 "copyGeneration": {
                   "type": "integer",
                   "minimum": 0,
@@ -6997,6 +7004,7 @@
                 "effectId",
                 "operationId",
                 "workspaceRef",
+                "workspaceKind",
                 "copyGeneration",
                 "planFingerprint",
                 "commandPreview",
@@ -7045,6 +7053,18 @@
                         {
                           "type": "string",
                           "const": "once"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 1,
+                      "maxItems": 1
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "const": "conversation"
                         }
                       ],
                       "items": false,

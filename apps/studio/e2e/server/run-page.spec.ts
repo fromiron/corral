@@ -149,7 +149,7 @@ test('Overview and Relationships are directly reachable from the first visit in 
   const traceGroup = primary.getByRole('tab', { name: '개요', exact: true });
   await expect(graph).toBeInViewport({ ratio: 1 });
   await expect(traceGroup).toHaveAttribute('aria-selected', 'true');
-  await expect(monitor.getByTestId('trace-ledger')).toBeVisible();
+  await expect(monitor.getByTestId('run-record')).toBeVisible();
   await expect(monitor.getByRole('tab', { name: '실행 단위', exact: true })).toHaveCount(0);
   await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-overview.png') });
   await graph.focus();
@@ -157,7 +157,7 @@ test('Overview and Relationships are directly reachable from the first visit in 
   await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
   await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-graph.png') });
   await traceGroup.click();
-  await expect(monitor.getByTestId('trace-ledger')).toBeVisible();
+  await expect(monitor.getByTestId('run-record')).toBeVisible();
   await graph.click();
   await expect(graph).toHaveAttribute('aria-selected', 'true');
   await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
@@ -202,10 +202,7 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
     .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
     .toBe('succeeded');
   await corral.open(`/runs/${runId}`);
-  await page
-    .getByRole('group', { name: 'Workspace' })
-    .getByRole('button', { name: 'Trace', exact: true })
-    .click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   const titles = ['Sources for part 1', 'Sources for part 2'] as const;
   for (const title of titles) {
     await expect(
@@ -277,7 +274,7 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
     .getByRole('tablist', { name: 'Run views' })
     .getByRole('tab', { name: 'Overview' })
     .click();
-  await expect(page.getByTestId('trace-ledger')).toBeVisible();
+  await expect(page.getByTestId('run-record')).toBeVisible();
   await page
     .getByRole('tablist', { name: 'Run views' })
     .getByRole('tab', { name: 'Timeline' })
@@ -304,11 +301,11 @@ test('one call owns chart, ledger and Inspector selection after inspecting anoth
     .toBe('succeeded');
   await corral.open(`/runs/${runId}`);
   await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
-  const ledger = page.getByTestId('trace-ledger');
+  const ledger = page.getByTestId('run-record');
   const chart = page.locator('[data-trace-board]');
   const step = ledger.locator('[data-step-entry]').first();
   const executionId = await step.getAttribute('data-step-entry');
-  await step.locator('.trace-ledger-row > button').first().click();
+  await step.locator('button[aria-pressed]').first().click();
   await expect.poll(() => new URL(page.url()).searchParams.get('execution')).toBe(executionId);
   await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
   const other = chart
@@ -319,7 +316,7 @@ test('one call owns chart, ledger and Inspector selection after inspecting anoth
   await other.press('Enter');
   const detail = page.getByTestId('trace-call');
   await expect(detail).toBeVisible();
-  await expect(step.locator('.trace-ledger-row > button').first()).toHaveAttribute(
+  await expect(step.locator('button[aria-pressed]').first()).toHaveAttribute(
     'aria-pressed',
     'false',
   );
@@ -379,7 +376,7 @@ test.describe('the inspected call’s live owner', () => {
       const steer = detail.getByRole('button', { name: 'Give instruction', exact: true });
       for (const selected of [first, second]) {
         const step = page
-          .getByTestId('trace-ledger')
+          .getByTestId('run-record')
           .locator(`[data-step-entry="${selected.executionId}"]`);
         const expand = step.locator('button[aria-expanded]');
         await expect(expand).toBeVisible();
@@ -604,7 +601,7 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
   await reader.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(draft).toBeFocused();
   await expect(views.getByRole('tablist', { name: 'Run views', exact: true })).toBeHidden();
-  await expect(record.getByRole('button', { name: 'Run info', exact: true })).toBeVisible();
+  await expect(record.getByRole('button', { name: 'More', exact: true })).toBeVisible();
   await expect(record.getByTestId('run-header')).toHaveCount(0);
   await expect(
     record.getByRole('heading', { name: 'Compare the evidence.', exact: true }),
@@ -627,28 +624,22 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
   await page.reload();
   await expect(record.getByTestId('run-summary')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('trace-summary.png') });
-  await page
-    .getByRole('group', { name: 'Workspace', exact: true })
-    .getByRole('button', {
-      name: 'Chat',
-      exact: true,
-    })
-    .click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await expect(page).not.toHaveURL(/[?&]trace=/);
   const snapshot = record.locator('[data-run-snapshot]');
   await expect(snapshot).toBeVisible();
   await expect(record.getByTestId('run-header')).toHaveCount(0);
-  const helper = snapshot.getByRole('button', { name: /Investigator Sources for part 2/ });
+  const helper = snapshot.getByRole('button', { name: /^Sources for part 2/ });
   await helper.press('Enter');
   await expect(page).toHaveURL(/execution=exec_/);
   const picked = new URL(page.url()).searchParams.get('execution');
   await snapshotOpen.click();
   await expect(
     record
-      .getByTestId('trace-ledger')
+      .getByTestId('run-record')
       .locator(`[data-step-entry="${picked}"] button[aria-pressed="true"]`),
   ).toBeVisible();
-  await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await record.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(helper).toBeFocused();
   expect(corral.errors).toEqual([]);
@@ -757,9 +748,9 @@ test('switching workspace views and reading a result preserves selection, scroll
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
   await chooseView(page, 'Overview');
   const flow = monitor.locator('[data-run-workspace-view="summary"]');
-  await expect(flow.getByTestId('trace-ledger')).toBeVisible();
+  await expect(flow.getByTestId('run-record')).toBeVisible();
   const side = page.getByTestId('run-side');
-  await flow.locator('button.trace-ledger-main').first().click();
+  await flow.locator('[data-step-entry] button[aria-pressed]').first().click();
   await expect(page).toHaveURL(/execution=exec_/);
   const selectedExecution = new URL(page.url()).searchParams.get('execution');
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
@@ -824,9 +815,10 @@ test('switching workspace views and reading a result preserves selection, scroll
   );
   await chooseView(page, 'Overview');
   await expect.poll(() => flow.evaluate((element) => element.scrollTop)).toBe(flowTop);
-  await expect(
-    flow.locator(`[data-step-entry="${selectedExecution}"] button.trace-ledger-main`),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(flow.locator(`[data-snapshot-key="${selectedExecution}"]`)).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await views.getByRole('tab', { name: /^Events \d+$/ }).click();
   await expect.poll(() => eventList.evaluate((element) => element.scrollTop)).toBe(eventTop);
   await expect(events.getByTestId('timeline-selected')).toHaveText(selectedText ?? '');
@@ -945,7 +937,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await maximizePanel(page);
   await chooseView(page, 'Overview');
   await page
-    .getByTestId('trace-ledger')
+    .getByTestId('run-record')
     .getByRole('button', { name: /Sources for part 1/ })
     .first()
     .click();
@@ -961,6 +953,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await maximizePanel(page);
   await showGraph(page);
   const graph = page.getByRole('group', { name: 'Run graph', exact: true });
+  await graph.getByRole('button', { name: 'List', exact: true }).click();
   await expect(
     graph.getByRole('table').getByRole('button', { name: 'Sources for part 1', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
@@ -978,9 +971,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await expect(page.getByLabel('Instruction', { exact: true })).toHaveCount(0);
   await chooseView(page, 'Overview');
   await expect(
-    page
-      .getByTestId('trace-ledger')
-      .locator(`[data-step-entry="${executionId}"] button.trace-ledger-main`),
+    page.getByTestId('run-record').locator(`[data-snapshot-key="${executionId}"]`),
   ).toHaveAttribute('aria-pressed', 'true');
   expect(corral.errors).toEqual([]);
 });
@@ -1129,7 +1120,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
   await expect(timePoint).toHaveCount(0);
 });
 
-test('scrolling a narrow conversation keeps the approval in one dock and leaves the decision to its card', async ({
+test('scrolling a narrow conversation tells where the approval waits and leaves the decision to its card', async ({
   page,
   corral,
 }) => {
@@ -1145,11 +1136,8 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   const bar = activityBar(page);
   await expect(bar).toHaveAttribute('data-run', 'awaiting_approval');
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
-  const toggle = bar.locator('[data-activity-toggle]');
   const timeline = page.getByTestId('chat-timeline');
   const approve = card.getByRole('button', { name: 'Adopt result' });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(bar).toHaveAttribute('data-panel-run', started.runId);
   await expect(page.getByRole('button', { name: /^Adopt result/ })).toHaveCount(1);
   const before = await timeline.evaluate((node) => node.scrollTop);
   // The dock covers the bottom of the timeline. Scroll on the visible transcript,
@@ -1163,23 +1151,17 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   await timeline.hover({ position: { x: 16, y: Math.floor(shown / 2) } });
   for (let step = 0; step < 8; step += 1) await page.mouse.wheel(0, -500);
   await expect.poll(() => timeline.evaluate((node) => node.scrollTop)).toBeLessThan(before);
-  await expect(tray).toBeInViewport();
-  await expect(card).toContainText('Your decision');
+  await expect(tray).not.toBeInViewport();
+  await expect(bar).toHaveAttribute('data-line', 'waiting');
   await expect(activityLine(page).getByRole('button', { name: /^Adopt result/ })).toHaveCount(0);
   await expect(activityLine(page).getByRole('button', { name: /^Reject result/ })).toHaveCount(0);
-  // Folding and reopening this panel, including Escape, decides nothing.
-  await toggle.press('Enter');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(approve).toBeHidden();
-  await toggle.press('Enter');
-  await expect(approve).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await activityLine(page).getByRole('button', { name: 'View', exact: true }).click();
+  await expect(tray).toBeInViewport();
+  await expect(bar).not.toHaveAttribute('data-line', 'waiting');
   const read = () => corral.server.coordinator.getWorkRequest(started.requestId);
   const waiting = read();
   expect(waiting?.phase).toBe('awaiting_approval');
   expect(waiting?.approval?.decision).toBeUndefined();
-  await toggle.press('Enter');
   await expect(tray.getByTestId(`approval-${waiting?.approval?.attemptId}`)).toBeVisible();
   await expect(approve).toBeInViewport();
   await approve.click();
@@ -1499,7 +1481,6 @@ test.describe('cancel recovery', () => {
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => lifecycleReplies.length).toBeGreaterThan(0);
     await expect.poll(() => gate.waiting).toBeGreaterThan(0);
-    await expect(activityBar(page)).toBeVisible();
     await expect(sendPlaceStop(page)).toBeEnabled();
     await slash(page, 'stop');
     const confirmation = stopConfirmation(page);

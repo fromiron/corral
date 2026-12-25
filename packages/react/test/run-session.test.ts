@@ -1096,6 +1096,7 @@ describe('secret decision recovery', () => {
           commandPreview: 'tool check',
           shell: 'sh',
           cwd: '.',
+          workspaceKind: 'worktree',
           envSlots: ['API_TOKEN'],
           reason: 'Tool needs a token for the check',
           revision: 1,

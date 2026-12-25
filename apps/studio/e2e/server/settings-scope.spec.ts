@@ -1,49 +1,14 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './harness.ts';
 
-test('project settings share an explicit empty state and keep their target on navigation', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/settings?section=workspace');
-  for (const name of [
-    'Folders & tools',
-    'Pull requests',
-    'MCP servers',
-    'Project default Harness',
-  ]) {
-    await page.getByTestId('settings-sidebar').getByRole('link', { name, exact: true }).click();
-    const body = page.locator('.settings-layout');
-    await expect(body.getByRole('heading', { name, exact: true })).toHaveCount(1);
-    await expect(
-      body.getByText('Choose the project whose settings you want to manage.', { exact: true }),
-    ).toBeVisible();
-    // One project choice heads the navigation's project group (workbench.md 문맥형 설정).
-    await expect(page.getByRole('combobox', { name: 'Settings for', exact: true })).toHaveCount(1);
-    await expect(body.getByRole('button', { name: /^(Save|Add)$/ })).toHaveCount(0);
-  }
-  await page.getByRole('combobox', { name: 'Settings for', exact: true }).click();
-  await page.getByRole('option', { name: 'My project', exact: true }).click();
-  await page
-    .getByTestId('settings-sidebar')
-    .getByRole('link', { name: 'Folders & tools', exact: true })
-    .click();
-  await expect(page).toHaveURL(/settingsProject=default/);
-  await expect(
-    page.getByRole('link', { name: 'Register commands in Folders & tools', exact: true }),
-  ).toHaveCount(0);
-  expect(corral.errors).toEqual([]);
-});
-
-test('defaults have independent routes and save only their explicit scope', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/settings');
-  await page.evaluate(async () => {
+/** One harness of the person's own, and a second project, made through the API. */
+async function twoProjects(page: Page) {
+  const second = await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    const response = await fetch('/api/v1/harness/profiles/settings-test', {
+    const headers = { 'content-type': 'application/json', 'x-corral-csrf': csrfToken };
+    const profile = await fetch('/api/v1/harness/profiles/settings-test', {
       method: 'PUT',
-      headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+      headers,
       body: JSON.stringify({
         expectedRevision: 0,
         profile: {
@@ -55,78 +20,105 @@ test('defaults have independent routes and save only their explicit scope', asyn
         },
       }),
     });
-    if (!response.ok) throw new Error('Profile fixture failed');
+    if (!profile.ok) throw new Error('Profile fixture failed');
+    const project = await fetch('/api/v1/projects', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Second project' }),
+    });
+    return (await project.json()).project.projectId as string;
   });
-  await page.goto(
-    `${corral.server.url}/settings/harness?projectId=default&returnTo=%2Fprojects%2Fdefault#project-defaults`,
-  );
-  await expect(page).toHaveURL(/\/projects\/default\?(?:.*&)?settings=project-defaults/);
-  await expect(page.getByLabel('Harness name', { exact: true })).toHaveCount(0);
-  await expect(page.getByTestId('settings-sidebar').locator('[aria-current="page"]')).toHaveCount(
-    1,
-  );
-  const choose = page.getByRole('combobox', { name: 'Project default', exact: true });
-  await expect(choose).toBeInViewport();
-  await choose.click();
-  await page.getByRole('option', { name: 'Settings test · r1', exact: true }).click();
-  const read = () =>
-    page.evaluate(async () =>
+  await page.reload();
+  return second;
+}
+
+const bindings = (page: Page, second: string) =>
+  page.evaluate(
+    async (scopes) =>
       Promise.all(
-        ['project/default', 'personal/default'].map(async (scope) =>
-          (await fetch(`/api/v1/harness/defaults/${scope}`)).json(),
+        scopes.map(
+          async (scope) =>
+            (await (await fetch(`/api/v1/harness/defaults/${scope}`)).json()).binding,
         ),
       ),
-    );
-  expect((await read()).map((d) => d.binding)).toEqual([null, null]);
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(choose).toContainText('None');
+    ['project/default', `project/${second}`, 'personal/default'],
+  );
+
+test('each project has one settings page of its own, opened from the list by its name', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects');
+  const second = await twoProjects(page);
+  await page.goto(`${corral.server.url}/settings`);
+  const screen = page.locator('[data-settings-screen]');
+  const list = page.getByTestId('settings-sidebar');
+  for (const [name, projectId] of [
+    ['My project', 'default'],
+    ['Second project', second],
+  ] as const) {
+    await list.getByRole('link', { name, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`settings=project&settingsProject=${projectId}`));
+    await expect(screen.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
+    await expect(list.locator('[aria-current="page"]')).toHaveAccessibleName(name);
+  }
+  // The list is the one project choice: no page of settings asks for the project again.
+  await expect(screen.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('a harness chosen for a project saves at once, and only for that project', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  const second = await twoProjects(page);
+  await page.goto(`${corral.server.url}/projects/default?settings=project&settingsProject=default`);
+  const screen = page.locator('[data-settings-screen]');
+  const choose = screen.getByRole('combobox', { name: 'Harness for new conversations' });
+  await expect(choose).toContainText('Personal default');
   await choose.click();
-  await page.getByRole('option', { name: 'Settings test · r1', exact: true }).click();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('[data-settings-dialog]').getByRole('status')).toContainText(
-    'Default saved',
-  );
-  const saved = await read();
-  expect(saved[0].binding).toEqual({ profileId: 'settings-test', revision: 1 });
-  expect(saved[1].binding).toBeNull();
-  await page.getByRole('link', { name: 'Personal default Harness', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Personal default', exact: true })).toContainText(
-    'None',
-  );
-  const personal = page.getByRole('combobox', { name: 'Personal default', exact: true });
-  await personal.click();
-  await page.getByRole('option', { name: 'Settings test · r1', exact: true }).click();
-  await page.route('**/harness/defaults/personal/default', async (route) => {
-    if (route.request().method() === 'PUT')
-      await route.fulfill({
-        status: 409,
-        json: { error: { code: 'SCHEMA_INVALID', message: 'default revision changed' } },
-      });
-    else await route.fallback();
+  await page.getByRole('option', { name: 'Settings test', exact: true }).click();
+  const binding = { profileId: 'settings-test', revision: 1 };
+  await expect.poll(() => bindings(page, second)).toEqual([binding, null, null]);
+  await expect(choose).toContainText('Settings test');
+  await expect(page.getByRole('option')).toHaveCount(0);
+
+  // A refused change is said on its row, which goes back to what is saved.
+  await page.route('**/harness/defaults/project/default', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    await route.fulfill({
+      status: 409,
+      json: { error: { code: 'SCHEMA_INVALID', message: 'default revision changed' } },
+    });
   });
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('default revision changed');
-  await expect(personal).toContainText('Settings test');
-  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await page
-    .getByRole('dialog', { name: 'Unsaved settings' })
-    .getByRole('button', { name: 'Keep editing' })
-    .click();
-  await expect(page).toHaveURL(/settings=defaults/);
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  expect((await read())[1].binding).toBeNull();
-  await page.screenshot({ path: test.info().outputPath('settings-defaults-light.png') });
+  await choose.click();
+  await page.getByRole('option', { name: 'Personal default', exact: true }).click();
+  await expect(screen.getByRole('alert')).toBeVisible();
+  await expect(choose).toContainText('Settings test');
+  expect(await bindings(page, second)).toEqual([binding, null, null]);
+  await expect(page.getByRole('option')).toHaveCount(0);
+
   await page.setViewportSize({ width: 390, height: 844 });
-  await personal.press('Enter');
-  await expect(page.getByRole('option', { name: 'Settings test · r1', exact: true })).toBeVisible();
-  await personal.press('Escape');
-  await expect(personal).toBeFocused();
+  await choose.press('Enter');
+  await expect(page.getByRole('option', { name: 'Settings test', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(choose).toBeFocused();
+  await expect(screen).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await page.screenshot({ path: test.info().outputPath('settings-defaults-narrow-dark.png') });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-  await expect(page).toHaveURL(/\/projects\/default$/);
+
+  // The library shows where that harness is used, and sets the personal default there.
+  await screen.getByRole('link', { name: 'Open in the library', exact: true }).click();
+  await expect(page).toHaveURL(/\/library\/harness/);
+  await expect(page.getByLabel('Harness name', { exact: true })).toHaveValue('Settings test');
+  const used = page.getByRole('region', { name: 'Used in', exact: true });
+  await expect(used.getByRole('switch', { name: 'Use in My project', exact: true })).toBeChecked();
+  await expect(
+    used.getByRole('switch', { name: 'Use in Second project', exact: true }),
+  ).not.toBeChecked();
+  await used.getByRole('switch', { name: 'Use in Personal default', exact: true }).click();
+  await expect.poll(() => bindings(page, second)).toEqual([binding, null, binding]);
   expect(corral.errors).toHaveLength(1);
   expect(corral.errors[0]).toContain('409');
 });

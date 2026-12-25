@@ -6,10 +6,11 @@ import type {
   WholeCopyPlanFile,
 } from '@corral/contracts';
 import { useFailureText } from '@corral/react';
-import { Button, cn, DisclosureChevron, focusRing } from '@corral/react/components';
+import { Button, cn, DisclosureChevron, focusRing, TextAction } from '@corral/react/components';
 import { CircleAlert, CircleCheck, TriangleAlert, Undo2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
@@ -34,6 +35,8 @@ import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 export type RunNumber = (runId: string) => number | undefined;
 
+type ActionRef = (node: HTMLElement | null) => void;
+
 const GONE = new Set(['copy_changed', 'snapshot_unavailable']);
 
 export interface ApplyRow {
@@ -51,6 +54,30 @@ export function FilePath({ path, className }: { path: string; className?: string
   );
 }
 
+function PendingApply({
+  slot,
+  actionRef,
+}: {
+  slot: HTMLElement | null | undefined;
+  actionRef: ActionRef | undefined;
+}) {
+  const t = useTranslations('ReviewBar');
+  return slot
+    ? createPortal(
+        <Button
+          ref={actionRef}
+          variant="secondary"
+          type="button"
+          disabled
+          className="pointer-coarse:min-h-11"
+        >
+          {t('applyPending')}
+        </Button>,
+        slot,
+      )
+    : null;
+}
+
 export function RunApply({
   sessionId,
   runId,
@@ -62,7 +89,11 @@ export function RunApply({
   className,
   quiet = false,
   silent = false,
+  actionSlot,
+  actionRef,
 }: {
+  actionSlot?: HTMLElement | null | undefined;
+  actionRef?: ActionRef | undefined;
   sessionId: string;
   runId: string | undefined;
   integrations: readonly ApplyRow[];
@@ -77,6 +108,7 @@ export function RunApply({
   const t = useTranslations('RunResult');
   const tf = useTranslations('Files');
   const tr = useTranslations('Review');
+  const tb = useTranslations('ReviewBar');
   const say = useFailureText();
   const { workspaces } = useServices();
   const [again, setAgain] = useState(0);
@@ -143,24 +175,37 @@ export function RunApply({
     runId === undefined && plan.state === 'failed' && !value && (plan.error?.status ?? 500) < 500;
   const view = value && !(unconfirmed || applying || settling) ? planView(value) : null;
   const planned = new Set(view?.conflicts.map((file) => file.path));
+  const settled =
+    actionSlot === undefined
+      ? []
+      : rows.slice(0, -1).filter((row) => !['applying', 'uncertain'].includes(row.state));
+  const receipt = (row: ApplyRow) => (
+    <Receipt
+      key={row.operationId}
+      sessionId={sessionId}
+      operationId={row.operationId}
+      earlierRun={row.runId && row.runId !== runId ? row.runId : undefined}
+      runNumber={runNumber}
+      said={row.revert}
+      held={held}
+      planned={planned}
+    />
+  );
   return (
     <section
       aria-label={tr('integrateHeading')}
       data-testid="run-apply"
       className={cn('flex min-w-0 flex-col gap-2 empty:hidden', className)}
     >
-      {rows.map((row) => (
-        <Receipt
-          key={row.operationId}
-          sessionId={sessionId}
-          operationId={row.operationId}
-          earlierRun={row.runId && row.runId !== runId ? row.runId : undefined}
-          runNumber={runNumber}
-          said={row.revert}
-          held={held}
-          planned={planned}
-        />
-      ))}
+      {settled.length ? (
+        <details className="min-w-0">
+          <summary className="cursor-pointer text-muted-foreground">
+            {tb('earlierApplies', { count: settled.length })}
+          </summary>
+          <div className="flex min-w-0 flex-col gap-2 pt-2">{settled.map(receipt)}</div>
+        </details>
+      ) : null}
+      {rows.filter((row) => !settled.includes(row)).map(receipt)}
       {unconfirmed ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <p role="alert" className="m-0 text-warning">
@@ -181,10 +226,15 @@ export function RunApply({
           {say(failure)}
         </p>
       ) : null}
+      {plan.state === 'loading' && !value ? (
+        <PendingApply slot={actionSlot} actionRef={actionRef} />
+      ) : null}
       {unconfirmed || applying || settling ? null : value && view ? (
         <Plan
           view={view}
-          bare={rows.length === 0 && !silent}
+          bare={rows.length === 0 && !silent && actionSlot === undefined}
+          actionSlot={actionSlot}
+          actionRef={actionRef}
           quiet={quiet}
           disabled={busy || plan.state !== 'ready'}
           held={held}
@@ -221,6 +271,9 @@ export function WorktreeApply({
 }: {
   quiet?: boolean;
   silent?: boolean;
+  actionSlot?: HTMLElement | null | undefined;
+  actionRef?: ActionRef | undefined;
+  listed?: readonly string[] | undefined;
   sessionId: string;
   held: boolean;
   changed: string | number;
@@ -255,6 +308,9 @@ export function LatestRunApply({
 }: {
   quiet?: boolean;
   silent?: boolean;
+  actionSlot?: HTMLElement | null | undefined;
+  actionRef?: ActionRef | undefined;
+  listed?: readonly string[] | undefined;
   sessionId: string;
   runId: string;
   held: boolean;
@@ -282,7 +338,9 @@ export function LatestRunApply({
       <p role="alert" className="m-0 text-caption text-destructive">
         {t('readFailed')}
       </p>
-    ) : null;
+    ) : (
+      <PendingApply slot={tone.actionSlot} actionRef={tone.actionRef} />
+    );
   return bundle.source === 'worktree' ? (
     <div className="flex min-w-0 flex-col text-caption empty:hidden">
       <RunApply
@@ -316,8 +374,12 @@ function Plan({
   held,
   runNumber,
   listed,
+  actionSlot,
+  actionRef,
   onApply,
 }: {
+  actionSlot: HTMLElement | null | undefined;
+  actionRef: ActionRef | undefined;
   view: PlanView;
   bare: boolean;
   quiet: boolean;
@@ -328,24 +390,40 @@ function Plan({
   onApply: () => void;
 }) {
   const t = useTranslations('RunResult');
+  const tb = useTranslations('ReviewBar');
   const [ownOpen, setOwnOpen] = useState(false);
   const ownId = useId();
   const plain = [...view.foreign, ...view.own];
+  const pinned = actionSlot !== undefined;
   const echoes =
     !view.conflicts.length &&
-    !view.foreign.length &&
+    (pinned || !view.foreign.length) &&
     listed !== undefined &&
-    listed.length === view.own.length &&
-    view.own.every((file) => listed.includes(file.path));
+    listed.length === plain.length &&
+    plain.every((file) => listed.includes(file.path));
   if (!view.applying && !view.conflicts.length)
     return bare ? (
       <p data-testid="apply-nothing" className="m-0 text-muted-foreground">
         {t('nothing')}
       </p>
     ) : null;
+  const apply = (
+    <Button
+      ref={actionRef}
+      variant={quiet ? 'secondary' : 'primary'}
+      type="button"
+      data-testid="apply-original"
+      disabled={disabled || held}
+      onClick={onApply}
+      size={pinned ? undefined : 'row'}
+      className={pinned ? 'pointer-coarse:min-h-11' : 'px-4'}
+    >
+      {(pinned ? tb : t)('apply', { count: view.applying })}
+    </Button>
+  );
   return (
     <>
-      <p className="m-0 text-muted-foreground">{t('wholeWorktree')}</p>
+      {pinned && echoes ? null : <p className="m-0 text-muted-foreground">{t('wholeWorktree')}</p>}
       {view.conflicts.length ? (
         <ul data-testid="apply-plan" className="m-0 flex list-none flex-col gap-1 p-0">
           {view.conflicts.map((file) => (
@@ -355,21 +433,18 @@ function Plan({
       ) : null}
       {plain.length && !echoes ? (
         <div className="flex min-w-0 flex-col">
-          <button
-            type="button"
+          <TextAction
             aria-expanded={ownOpen}
             aria-controls={ownId}
             onClick={() => setOwnOpen((open) => !open)}
-            className={cn(
-              'flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 self-start rounded-sm text-left text-muted-foreground hover:text-foreground',
-              focusRing,
-            )}
+            size="inherit"
+            className="self-start"
           >
             {view.foreign.length
               ? t('included', { foreign: view.foreign.length })
               : t('own', { count: plain.length })}
             <DisclosureChevron open={ownOpen} size={12} className="shrink-0 text-current" />
-          </button>
+          </TextAction>
           <ul
             id={ownId}
             hidden={!ownOpen}
@@ -387,21 +462,17 @@ function Plan({
           </ul>
         </div>
       ) : null}
-      {view.same ? (
+      {view.same && !(pinned && echoes) ? (
         <p className="m-0 text-muted-foreground">{t('same', { count: view.same })}</p>
       ) : null}
-      {view.applying ? (
+      {view.applying && pinned ? (
+        <>
+          {held ? <p className="m-0 text-muted-foreground">{t('held')}</p> : null}
+          {actionSlot ? createPortal(apply, actionSlot) : null}
+        </>
+      ) : view.applying ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pt-1">
-          <Button
-            variant={quiet ? 'secondary' : 'primary'}
-            type="button"
-            data-testid="apply-original"
-            disabled={disabled || held}
-            onClick={onApply}
-            className="h-auto min-h-8 whitespace-normal py-1.5 text-left"
-          >
-            {t('apply', { count: view.applying })}
-          </Button>
+          {apply}
           {held ? <span className="text-muted-foreground">{t('held')}</span> : null}
         </div>
       ) : null}

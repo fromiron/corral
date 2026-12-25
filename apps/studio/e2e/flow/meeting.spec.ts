@@ -1,12 +1,13 @@
 import type { MeetingView } from '@corral/contracts';
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
+import { pet } from '../meetings.ts';
 import { expect, test } from '../server/harness.ts';
 import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
 import {
   checkChrome,
   checkLabels,
-  MARKS,
+  MEETING_CHROME,
   measure as measureScene,
   msg,
   note,
@@ -121,9 +122,13 @@ async function trackInputEdges(page: Page) {
     });
 }
 
+/** The activity bar's closed line. */
+const BAR_LINE_PX = 32;
+
 /**
  * Watches from now until the returned call: the items already on screen move at most 1px, the
- * input not at all, and the activity bar keeps its height (features/composer-flow.md "활동 바").
+ * input not at all, and the activity bar is never more than its one line
+ * (features/composer-flow.md "활동 바").
  */
 async function watch(page: Page, name: string) {
   const probe = createProbe(page, probeOptions);
@@ -146,12 +151,10 @@ async function watch(page: Page, name: string) {
         window as unknown as { __barHeights: { heights: number[]; running: boolean } }
       ).__barHeights;
       samples.running = false;
-      return samples.heights.length
-        ? Math.max(...samples.heights) - Math.min(...samples.heights)
-        : null;
+      return samples.heights.length ? Math.max(...samples.heights) : null;
     });
     expectStill(result);
-    expect(bar, `${name}: activity bar height`).toBe(0);
+    expect(bar, `${name}: activity bar height`).toBeLessThanOrEqual(BAR_LINE_PX);
     return result;
   };
 }
@@ -193,20 +196,21 @@ test.describe('a meeting in the conversation frame', () => {
 
     const composer = page.getByTestId('chat-composer');
     const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-    // The conversation's composer, with the recipients as a row of chips above its card.
+    // The conversation's composer, with who answers beside its `+`.
     await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
-    const recipients = composer.locator('[data-slot="recipient-chips"]');
-    await expect(recipients).toHaveAccessibleName('Recipients: Auto');
+    const recipients = composer.locator('[data-recipients]');
+    await expect(recipients).toHaveAccessibleName('To: Auto');
     const send = composer.getByRole('button', { name: 'Send', exact: true });
     await expect(send).toBeVisible();
     await expect(composer.locator('[data-slot="composer-keys"]')).toHaveCount(0);
     const timeline = page.getByTestId('chat-timeline');
-    // The row offers the meeting's pick, each participant and the secretary: no chip posts a
+    // The menu offers the meeting's pick, each participant and the secretary: no choice posts a
     // message nobody is to answer.
-    await expect(recipients.locator('button[data-recipient]')).toHaveCount(
-      config.participants.length + 2,
-    );
-    await expect(recipients.locator('[data-recipient="none"]')).toHaveCount(0);
+    await recipients.click();
+    await expect(page.locator('[data-recipient]')).toHaveCount(config.participants.length + 2);
+    await expect(page.locator('[data-recipient="none"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-recipient]')).toHaveCount(0);
     await openTheRoom(page, id);
     expect(requests).toBe(1);
 
@@ -269,7 +273,7 @@ test.describe('a meeting in the conversation frame', () => {
       .toBe('answered');
     await waitForStill(page);
     await done();
-    await expect(recipients).toHaveAccessibleName('Recipients: Auto');
+    await expect(recipients).toHaveAccessibleName('To: Auto');
     expect(requests).toBe(3);
     expect(corral.errors).toEqual([]);
   });
@@ -456,9 +460,8 @@ test.describe('a meeting in the conversation frame', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  // Under 640px the kit's tool line wraps and the recipients row takes more than one line. A
-  // chip keeps its width pressed or not and the tool line's tools keep theirs whether someone
-  // answers, so the row, the line, and the input between them, stay.
+  // Under 640px the tool line is narrow, and the names it says and Stop take room in it. The
+  // line keeps its height and the participants their seats, so the input between them stays.
   for (const width of [480, 390]) {
     test(`at ${width}px the input holds still while the recipients change and an answer runs`, async ({
       page,
@@ -484,9 +487,9 @@ test.describe('a meeting in the conversation frame', () => {
       const [first, second] = config.participants;
       const composer = page.getByTestId('chat-composer');
       const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-      const recipients = composer.locator('[data-slot="recipient-chips"]');
+      const recipients = composer.locator('[data-recipients]');
       const timeline = page.getByTestId('chat-timeline');
-      const press = (name: string) => recipients.getByRole('button', { name, exact: true }).click();
+      const press = (name: string) => pet(page, name).click();
 
       await openTheRoom(page, id);
 
@@ -495,14 +498,12 @@ test.describe('a meeting in the conversation frame', () => {
       const firstName = must(first, 'the first participant').name;
       const secondName = must(second, 'the second participant').name;
       await press(firstName);
-      await expect(recipients).toHaveAccessibleName(`Recipients: ${firstName}`);
+      await expect(recipients).toHaveAccessibleName(`To: ${firstName}`);
       await press(secondName);
-      await expect(recipients).toHaveAccessibleName(`Recipients: ${firstName}, ${secondName}`);
-      // A chip pressed by the pointer gives the focus to the box.
-      await expect(box).toBeFocused();
-      await press('Auto');
-      await expect(recipients).toHaveAccessibleName('Recipients: Auto');
-      await expect(box).toBeFocused();
+      await expect(recipients).toHaveAccessibleName(`To: ${firstName}, ${secondName}`);
+      await press(firstName);
+      await press(secondName);
+      await expect(recipients).toHaveAccessibleName('To: Auto');
       await waitForStill(page);
       const changed = await stop();
       expect(changed.frames, `${width}: recipient frames`).toBeGreaterThan(1);
@@ -775,6 +776,8 @@ test.describe('a meeting stopped', () => {
         await expect(row).not.toContainText('Answering');
       }
       await expect(page.getByTestId('activity-bar')).not.toContainText('Answering');
+      for (const person of [first, third])
+        await expect(pet(page, person.name)).toHaveAccessibleName(/Stopping$/);
       // Once they end: stopped.
       open();
       for (const row of rows) await expect(row).toContainText('Stopped', { timeout: 30_000 });
@@ -831,10 +834,10 @@ test.describe('V2 a meeting', () => {
 
     const composer = page.getByTestId('chat-composer');
     const box = composer.getByRole('textbox', { name: msg('Meetings.message'), exact: true });
-    const recipients = composer.locator('[data-slot="recipient-chips"]');
+    const recipients = composer.locator('[data-recipients]');
     const timeline = page.getByTestId('chat-timeline');
     const tray = page.locator('[data-pending-tray]');
-    // The conversation's composer: its shell, its activity bar, the recipients above the card.
+    // The conversation's composer: its shell, its activity bar, who answers.
     await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
     await expect
       .soft(composer.getByTestId('activity-bar'), `${SCENE}: activity bar`)
@@ -842,14 +845,14 @@ test.describe('V2 a meeting', () => {
     await expect(recipients).toHaveAccessibleName(
       msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
     );
-    // A chip pressed by the keyboard keeps the focus; released, the meeting picks again.
-    const chip = recipients.getByRole('button', { name: picked.name, exact: true });
-    await chip.focus();
+    // A participant pressed by the keyboard keeps the focus; released, the meeting picks again.
+    const seat = pet(page, picked.name);
+    await seat.focus();
     await page.keyboard.press('Enter');
     await expect(recipients).toHaveAccessibleName(
       msg('Meetings.recipients.label', { name: picked.name }),
     );
-    await expect(chip).toBeFocused();
+    await expect(seat).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(recipients).toHaveAccessibleName(
       msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
@@ -888,7 +891,7 @@ test.describe('V2 a meeting', () => {
     expect(asked.participantIds).toEqual([picked.participantId]);
     expect(asked.selection).toMatchObject({ strategy: 'selector', reason: 'top_score' });
     await checkLabels(page, SCENE, 'answered');
-    await checkChrome(page, SCENE, 'after the answer', MARKS.meetingChromePx);
+    await checkChrome(page, SCENE, 'after the answer', MEETING_CHROME);
 
     // A mention chain: stopped after eight mention rounds, with no card and nothing to answer.
     phase = 'chain';
@@ -961,7 +964,7 @@ test.describe('V2 a meeting', () => {
     expect(completed(resumed.rounds.slice(0, held.rounds.length))).toEqual(completed(held.rounds));
     await waitForStill(page);
     await checkLabels(page, SCENE, 'end');
-    await checkChrome(page, SCENE, 'end', MARKS.meetingChromePx);
+    await checkChrome(page, SCENE, 'end', MEETING_CHROME);
     await shot(page, SCENE, 'end');
     expect(corral.errors).toEqual([]);
   });

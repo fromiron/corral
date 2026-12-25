@@ -1,0 +1,573 @@
+// @vitest-environment jsdom
+import { ApiError } from '@corral/client';
+import {
+  type MeetingAdoptDecisionRequest,
+  type MeetingHandoffReceipt,
+  MeetingHandoffRequest,
+  type MeetingView,
+} from '@corral/contracts';
+import type { WorkSession } from '@corral/core';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readDraft, writeDraft } from '../../../workbench/sessionDraft.ts';
+import { meetingLanes } from './boardModel.ts';
+import { handoffBases } from './handoffDraft.ts';
+
+const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('use-intl', async (original) => ({
+  ...(await original<typeof import('use-intl')>()),
+  useLocale: () => 'en',
+  useTranslations: () => Object.assign((key: string) => key, { has: () => true }),
+  useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
+}));
+vi.mock('../../../workbench/useSessionAge.ts', () => ({ useSessionAge: () => () => 'now' }));
+vi.mock('../../../workbench/useModels.ts', () => ({ useModelProfiles: () => null }));
+vi.mock('../../../workbench/AutoModelMenu.tsx', () => ({
+  AutoModelMenu: ({
+    onChange,
+    missingName,
+  }: {
+    onChange(choice: object): void;
+    missingName?: string;
+  }) => (
+    <button type="button" onClick={() => onChange({ modelProfile: 'model-b' })}>
+      {missingName ? 'switchAdvisor' : 'switchModel'}
+    </button>
+  ),
+}));
+vi.mock('../../../workbench/PermissionModePicker.tsx', () => ({
+  PermissionModePicker: ({ value, onChange }: { value?: string; onChange(mode: string): void }) => (
+    <button type="button" data-permission={value} onClick={() => onChange('accept_checks')}>
+      acceptChecks
+    </button>
+  ),
+}));
+vi.mock('@corral/react/components', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@corral/react/components')>()),
+  Select: ({
+    label,
+    value,
+    options,
+    disabled,
+    onValueChange,
+  }: {
+    label: string;
+    value: string;
+    options: { value: string; label: string }[];
+    disabled?: boolean;
+    onValueChange(value: string): void;
+  }) => (
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onValueChange(event.target.value)}
+    >
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  ),
+}));
+const { HandoffSheet } = await import('./HandoffSheet.tsx');
+
+const receipt = {
+  commandId: 'h',
+  sourceSessionId: 'meeting',
+  decisionVersionId: 'v1',
+  targetSessionId: 'work',
+  action: 'start',
+  mode: 'mock',
+  brief: 'Do work',
+  state: 'started',
+  detail: null,
+  runId: 'run',
+  createdAt: '2026-12-23T00:00:00.000Z',
+  result: null,
+} as unknown as MeetingHandoffReceipt;
+
+const card = (cardId: string, change: object = {}) => ({
+  cardId,
+  kind: 'claim',
+  text: `Text of ${cardId}`,
+  sourceRefs: [],
+  ...change,
+});
+const board = {
+  cards: [
+    card('a', { title: 'Server first' }),
+    card('b', { title: 'Device first' }),
+    card('agreed', { kind: 'agreement', text: 'Never overwrite' }),
+    card('unsure', { kind: 'unverified', text: 'Clocks agree' }),
+  ],
+  alternativeGroups: [
+    { groupId: 'g', label: 'Which copy wins?', topic: 'Copies', cardIds: ['a', 'b'] },
+  ],
+  challenges: [],
+  cardDispositions: [
+    { cardId: 'a', itemId: 'ia', disposition: 'adopted', field: 'scope' },
+    { cardId: 'b', itemId: 'ib', disposition: 'rejected' },
+  ],
+  commands: [],
+};
+const minutes = (
+  minutesId: string,
+  goal: string,
+  criteria: string[] = [],
+  change: object = {},
+) => ({
+  minutesId,
+  roundId: 'r1',
+  createdAt: `2026-12-23T00:00:0${minutesId.length}.000Z`,
+  error: null,
+  document: {
+    candidates: [
+      {
+        candidateId: 'c1',
+        content: {
+          goal,
+          scope: [],
+          excludedScope: [],
+          acceptanceCriteria: criteria,
+          remainingDissent: [],
+          evidence: [],
+          risks: [],
+          actions: [],
+          rejectedAlternatives: [],
+          ...change,
+        },
+      },
+    ],
+  },
+});
+const meeting = (change: object = {}) =>
+  ({
+    sessionId: 'meeting',
+    revision: 1,
+    config: { participants: [], secretary: { modelProfile: 'model-a' } },
+    rounds: [],
+    queued: null,
+    decisions: [],
+    minutes: [],
+    board,
+    ...change,
+  }) as unknown as MeetingView;
+
+const cleanup: (() => Promise<void>)[] = [];
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.matchMedia ??= (() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+});
+afterEach(async () => {
+  for (const done of cleanup.splice(0)) await done();
+  window.localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
+  const api = {
+    send: vi.fn(async (_id: string, _request: MeetingHandoffRequest) => ({ handoff: receipt })),
+    receipt: vi.fn(async () => ({ handoff: null as MeetingHandoffReceipt | null })),
+  };
+  const adopt = vi.fn(async (_id: string, _request: MeetingAdoptDecisionRequest) => ({
+    ok: true as boolean,
+    message: '',
+    decision: { versionId: 'v1' },
+  }));
+  let current = first;
+  const latest = vi.fn(async () => current);
+  fixture.services = {
+    mode: 'server',
+    meetings: { adopt, view: latest },
+    meetingHandoffs: api,
+    repository: {
+      listSessions: vi.fn(async () =>
+        [
+          { sessionId: 'work', title: 'Work', updatedAt: '2026-12-01T00:00:00.000Z' },
+          ...sessions,
+        ].map((item) => ({ projectId: 'project', archivedAt: null, ...item })),
+      ),
+    },
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onOpen = vi.fn();
+  const onMinutes = vi.fn();
+  const show = (view: MeetingView) => {
+    current = view;
+    return act(async () =>
+      root.render(
+        <HandoffSheet
+          session={{ sessionId: 'meeting', projectId: 'project', title: 'Recovery' } as WorkSession}
+          view={view}
+          lanes={meetingLanes(view)}
+          mode="mock"
+          open
+          onOpen={onOpen}
+          onChange={async () => {}}
+          minutesDisabled={false}
+          onMinutes={onMinutes}
+        />,
+      ),
+    );
+  };
+  await show(first);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const button = (text: string) => {
+    const found = [...document.querySelectorAll('button')].find((b) => b.textContent === text);
+    if (!found) throw new Error(`no button ${text}`);
+    return found;
+  };
+  const press = (text: string) => act(async () => button(text).click());
+  const field = (id: 'goal' | 'criteria') =>
+    document.querySelector<HTMLTextAreaElement>(`#handoff-${id}`)!;
+  const write = (id: 'goal' | 'criteria', text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        field(id),
+        text,
+      );
+      field(id).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const details = () =>
+    act(async () => {
+      const node = document.querySelector<HTMLDetailsElement>('[data-handoff-details]')!;
+      node.open = true;
+      node.dispatchEvent(new Event('toggle'));
+    });
+  const target = () => document.querySelector<HTMLSelectElement>('select[aria-label="target"]')!;
+  const aim = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
+        target(),
+        value,
+      );
+      target().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  const candidate = (goal: string) =>
+    act(async () => {
+      const select = document.querySelector<HTMLSelectElement>('select[aria-label="candidate"]')!;
+      const key = goal === 'First goal' ? 'm/c1' : 'mm/c1';
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, key);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  const lines = (id: string) =>
+    [...document.querySelectorAll(`[data-handoff-lines="${id}"] li`)].map((li) => li.textContent);
+  const alert = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+  return {
+    candidate,
+    api,
+    adopt,
+    onOpen,
+    onMinutes,
+    latest,
+    show,
+    button,
+    press,
+    field,
+    write,
+    details,
+    target,
+    aim,
+    lines,
+    alert,
+  };
+}
+
+it('hands off what the panel shows: the choices, the agreements and what is still open', async () => {
+  const sheet = await mount();
+  expect(sheet.field('goal').value).toBe('Recovery');
+  expect(sheet.lines('decided')).toEqual(['Copies: Server first', 'Never overwrite']);
+  expect(sheet.lines('undecided')).toEqual(['Clocks agree']);
+  await sheet.write('goal', 'Bring lost text back');
+  await sheet.write('criteria', 'A lost draft opens\n\nNothing is overwritten');
+  await sheet.press('start');
+  const adopted = sheet.adopt.mock.calls[0]?.[1];
+  expect(adopted?.content).toMatchObject({
+    goal: 'Bring lost text back',
+    acceptanceCriteria: ['A lost draft opens', 'Nothing is overwritten'],
+    remainingDissent: ['Clocks agree'],
+    rejectedAlternatives: ['Text of b'],
+  });
+  expect(adopted?.content.scope).toEqual(expect.arrayContaining(['Text of a', 'Never overwrite']));
+  expect(adopted?.minutesId).toBeUndefined();
+  const sent = sheet.api.send.mock.calls[0]?.[1];
+  expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
+  expect(sent).toMatchObject({
+    decisionVersionId: 'v1',
+    action: 'start',
+    target: { kind: 'new', title: 'Bring lost text back' },
+  });
+  expect(sheet.onOpen).toHaveBeenCalledWith(false, true);
+});
+
+it('a draft that arrives fills only the fields the person left alone', async () => {
+  const sheet = await mount();
+  await sheet.write('goal', 'My own words');
+  await sheet.press('askDraft');
+  expect(sheet.onMinutes).toHaveBeenCalledOnce();
+  await sheet.show(meeting({ minutes: [minutes('m', 'Drafted goal', ['Drafted criterion'])] }));
+  expect(sheet.field('goal').value).toBe('My own words');
+  expect(sheet.field('criteria').value).toBe('Drafted criterion');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[0]?.[1]).toMatchObject({ minutesId: 'm', candidateId: 'c1' });
+});
+
+it('keeps what the person wrote on each draft while they look at another', async () => {
+  const sheet = await mount(
+    meeting({
+      minutes: [minutes('m', 'First goal', ['One']), minutes('mm', 'Second goal', ['Two'])],
+    }),
+  );
+  expect(sheet.field('goal').value).toBe('Second goal');
+  await sheet.write('goal', 'My second');
+  await sheet.write('criteria', '');
+  await sheet.candidate('First goal');
+  expect(sheet.field('goal').value).toBe('First goal');
+  await sheet.write('goal', 'My first');
+  await sheet.candidate('Second goal');
+  expect(sheet.field('goal').value).toBe('My second');
+  expect(sheet.field('criteria').value).toBe('');
+  await sheet.candidate('First goal');
+  expect(sheet.field('goal').value).toBe('My first');
+  expect(sheet.field('criteria').value).toBe('One');
+});
+
+it('the rest of a draft goes along unless the person leaves it out', async () => {
+  const drafted = meeting({ minutes: [minutes('m', 'Goal', [], { risks: ['Slow sync'] })] });
+  const sheet = await mount(drafted);
+  await sheet.press('leaveOutRest');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[0]?.[1].content.risks).toEqual([]);
+  await sheet.press('leaveOutRest');
+  await sheet.press('keepRest');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[1]?.[1].content.risks).toEqual(['Slow sync']);
+});
+
+it('the same content is handed off again without a second version', async () => {
+  const sheet = await mount();
+  await sheet.write('criteria', 'It works');
+  await sheet.press('start');
+  const { commandId: _command, ...adopted } = sheet.adopt.mock.calls[0]![1];
+  await sheet.show(
+    meeting({
+      decisions: [
+        { ...adopted, versionId: 'v7', createdAt: '2026-12-23T01:00:00.000Z', withdrawn: null },
+      ],
+    }),
+  );
+  await sheet.press('start');
+  expect(sheet.adopt).toHaveBeenCalledTimes(1);
+  expect(sheet.api.send.mock.calls[1]?.[1].decisionVersionId).toBe('v7');
+  await sheet.write('criteria', 'It works offline');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[1]?.[1].supersedesVersionId).toBe('v7');
+});
+
+it('more criteria than an automatic run takes, or no goal, hold the start', async () => {
+  const sheet = await mount();
+  await sheet.write('criteria', Array.from({ length: 7 }, (_, n) => `Criterion ${n}`).join('\n'));
+  expect(sheet.button('start').disabled).toBe(true);
+  expect(sheet.alert()).toBe('criteriaLimit');
+  await sheet.write('criteria', 'x'.repeat(201));
+  expect(sheet.button('start').disabled).toBe(true);
+  await sheet.write('criteria', '');
+  expect(sheet.button('start').disabled).toBe(false);
+  await sheet.write('goal', '  ');
+  expect(sheet.button('start').disabled).toBe(true);
+});
+
+it('a refused decision or start says why and keeps what was written', async () => {
+  const sheet = await mount();
+  await sheet.write('goal', 'My own words');
+  sheet.adopt.mockResolvedValueOnce({ ok: false, message: 'refused', decision: { versionId: '' } });
+  await sheet.press('start');
+  expect(sheet.alert()).toBe('refused');
+  expect(sheet.api.send).not.toHaveBeenCalled();
+  sheet.api.send.mockResolvedValueOnce({ handoff: { ...receipt, state: 'refused' } });
+  await sheet.press('start');
+  expect(sheet.alert()).toBe('state.refused');
+  expect(sheet.field('goal').value).toBe('My own words');
+  expect(sheet.onOpen).not.toHaveBeenCalled();
+});
+
+it('offers the project’s open conversations, tells same titles apart, and keeps unsent input', async () => {
+  writeDraft('work', 'Keep this request');
+  const sheet = await mount(meeting(), [
+    { sessionId: 'twin', title: 'Work', updatedAt: '2026-12-02T00:00:00.000Z' },
+    { sessionId: 'notes', title: 'Notes', updatedAt: '2026-12-02T00:00:00.000Z' },
+    { sessionId: 'meeting2', title: 'Other meeting', meeting: {} },
+    { sessionId: 'archived', title: 'Archived', archivedAt: 'date' },
+    { sessionId: 'foreign', title: 'Other project', projectId: 'foreign' },
+  ]);
+  await sheet.details();
+  expect([...sheet.target().options].map((option) => option.textContent)).toEqual([
+    'newSession',
+    'Work · 2026-12-01T00:00:00.000Z',
+    'Work · 2026-12-02T00:00:00.000Z',
+    'Notes',
+  ]);
+  await sheet.aim('work');
+  await sheet.press('start');
+  expect(sheet.api.send.mock.calls[0]?.[1]).toMatchObject({
+    target: { kind: 'existing', sessionId: 'work' },
+    targetHasDraft: true,
+  });
+  expect(readDraft('work')).toBe('Keep this request');
+});
+
+it('sends the chosen model, permissions and an Advisor only when it was turned on', async () => {
+  const sheet = await mount();
+  await sheet.press('switchModel');
+  await sheet.press('start');
+  expect(sheet.api.send.mock.calls[0]?.[1].execution).toEqual({
+    choice: { modelProfile: 'model-b' },
+  });
+  await act(async () => document.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await sheet.press('switchAdvisor');
+  await sheet.press('acceptChecks');
+  await sheet.press('draft');
+  expect(sheet.api.send.mock.calls[1]?.[1]).toMatchObject({
+    action: 'draft',
+    permissionMode: 'accept_checks',
+    execution: { advisor: { modelProfile: 'model-b' } },
+  });
+});
+
+it('a lost answer is checked first and repeated as the same command, also after coming back', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockRejectedValueOnce(new Error('connection lost'));
+  sheet.api.receipt.mockRejectedValueOnce(new Error('offline'));
+  await sheet.press('start');
+  const first = sheet.api.send.mock.calls[0]?.[1];
+  expect(sheet.api.receipt).toHaveBeenCalledWith('meeting', first?.commandId);
+  expect(sheet.button('start').disabled).toBe(true);
+  for (const done of cleanup.splice(0)) await done();
+  const again = await mount();
+  expect(again.button('start').disabled).toBe(true);
+  await again.press('retry');
+  expect(again.api.receipt).toHaveBeenCalledTimes(1);
+  expect(again.api.send.mock.calls[0]?.[1]).toEqual(first);
+  expect(again.adopt).not.toHaveBeenCalled();
+});
+
+const criterion = {
+  cards: [...board.cards, card('late', { text: 'Survives a restart' })],
+  cardDispositions: [
+    ...board.cardDispositions,
+    { cardId: 'late', itemId: 'il', disposition: 'adopted', field: 'acceptanceCriteria' },
+  ],
+};
+
+it('hands off the board as it is now, with what was written here kept', async () => {
+  const sheet = await mount(meeting({ board: { ...board, cardDispositions: [] } }));
+  await sheet.write('goal', 'My own words');
+  await sheet.write('criteria', 'My criterion');
+  sheet.latest.mockResolvedValue(meeting({ board: { ...board, ...criterion } }));
+  await sheet.press('start');
+  const content = sheet.adopt.mock.calls[0]?.[1].content;
+  expect(content).toMatchObject({
+    goal: 'My own words',
+    acceptanceCriteria: ['My criterion', 'Survives a restart'],
+    rejectedAlternatives: ['Text of b'],
+    remainingDissent: ['Clocks agree'],
+  });
+  expect(content?.scope).toContain('Text of a');
+});
+
+it('shows a criterion settled elsewhere, and takes one away that was undone there', async () => {
+  const sheet = await mount();
+  await sheet.write('criteria', 'My criterion');
+  await sheet.show(meeting({ board: { ...board, ...criterion } }));
+  expect(sheet.field('criteria').value).toBe('My criterion\nSurvives a restart');
+  await sheet.write('criteria', 'My criterion\nSurvives a restart\nAnother');
+  await sheet.show(meeting());
+  expect(sheet.field('criteria').value).toBe('My criterion\nAnother');
+});
+
+it('a criterion undone after a handoff does not come back in the next, and words written there stay', async () => {
+  const ruled = meeting({ board: { ...board, ...criterion } });
+  const sheet = await mount(ruled);
+  await sheet.write('criteria', 'My criterion\nSurvives a restart');
+  await sheet.press('start');
+  const adopted = sheet.adopt.mock.calls[0]![1];
+  const decisions = [
+    {
+      ...adopted,
+      versionId: 'v7',
+      supersedesVersionId: null,
+      createdAt: '2026-12-23T01:00:00.000Z',
+      withdrawn: null,
+    },
+  ];
+  const [base] = handoffBases(meeting({ decisions }), 'Title');
+  expect(base.criteria).toEqual(['My criterion']);
+  const [kept] = handoffBases({ ...ruled, decisions }, 'Title');
+  expect(kept.criteria).toEqual(['My criterion', 'Survives a restart']);
+});
+
+it('shows the handoff that is still being checked, not the defaults', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockRejectedValueOnce(new Error('connection lost'));
+  sheet.api.receipt.mockRejectedValueOnce(new Error('offline'));
+  await sheet.write('goal', 'My own words');
+  await sheet.write('criteria', 'My criterion');
+  await sheet.details();
+  await sheet.aim('work');
+  await sheet.press('acceptChecks');
+  await act(async () => document.querySelector<HTMLElement>('[role="switch"]')?.click());
+  await sheet.press('draft');
+  const { commandId: _command, ...adopted } = sheet.adopt.mock.calls[0]![1];
+  for (const done of cleanup.splice(0)) await done();
+  const again = await mount(
+    meeting({
+      decisions: [{ ...adopted, versionId: 'v1', createdAt: '2026-12-23T01:00:00.000Z' }],
+      minutes: [minutes('later', 'A newer draft')],
+    }),
+  );
+  expect(document.querySelector<HTMLDetailsElement>('[data-handoff-details]')?.open).toBe(true);
+  await again.details();
+  expect(again.target().value).toBe('work');
+  expect(again.target().selectedOptions[0]?.textContent).toBe('Work');
+  expect(document.querySelector('[data-permission]')?.getAttribute('data-permission')).toBe(
+    'accept_checks',
+  );
+  expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+  expect(again.field('goal').value).toBe('My own words');
+  expect(again.field('criteria').value).toBe('My criterion');
+});
+
+it('a pending start does not overtake input written in the target since', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockRejectedValueOnce(new Error('connection lost'));
+  sheet.api.receipt.mockRejectedValueOnce(new Error('offline'));
+  await sheet.details();
+  await sheet.aim('work');
+  await sheet.press('start');
+  writeDraft('work', 'New input');
+  await sheet.press('retry');
+  expect(sheet.api.send).toHaveBeenCalledTimes(1);
+  expect(sheet.alert()).toBe('draftChanged');
+});
+
+it('a definite rejection with no receipt unlocks the sheet', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockRejectedValueOnce(new ApiError(400, 'SCHEMA_INVALID', 'Invalid fields'));
+  await sheet.press('start');
+  expect(sheet.api.receipt).toHaveBeenCalledOnce();
+  expect(sheet.button('start').disabled).toBe(false);
+  expect(sheet.alert()).toBe('invalid');
+});

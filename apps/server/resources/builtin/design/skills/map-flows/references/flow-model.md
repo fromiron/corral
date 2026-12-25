@@ -82,7 +82,8 @@ Each transition has both; see the two-layer rule in `SKILL.md`.
   `{"state": "unknown"}` with a `note` when something is known to be missing.
 - A product read from code or screens: evidence is `observed` or `inferred`
   with `source`, `ref`, and the `revision` inspected. Sources are `design`,
-  `documentation`, `code`, `screenshot`, and `live`.
+  `documentation`, `code`, `screenshot`, and `live`; only the last three show
+  the product and count in the as-built layer.
 - A path nobody designed: `intent` is `none`. It must have observed or
   inferred evidence; a path with neither intent nor evidence is invented and
   the validator rejects it.

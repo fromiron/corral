@@ -349,6 +349,9 @@ export function captureConversationFiles(store: RunStore, run: StoredRun) {
       tool.phase !== 'finished' ||
       !tool.resultRef ||
       ![
+        'read',
+        'write',
+        'edit',
         'read_file',
         'write_file',
         'edit_file',
@@ -371,7 +374,7 @@ export function captureConversationFiles(store: RunStore, run: StoredRun) {
     const result = value as Record<string, unknown>;
     for (const candidate of [result.path, result.from, result.to]) {
       const path = ResourcePath.safeParse(candidate);
-      if (!path.success) continue;
+      if (!path.success || (tool.name === 'read' && path.data.startsWith('skills/'))) continue;
       files.push({
         path: path.data,
         ...(typeof result.sha256 === 'string' && /^[0-9a-f]{64}$/.test(result.sha256)

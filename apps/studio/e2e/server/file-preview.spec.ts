@@ -8,9 +8,9 @@ import {
   closePanel,
   closeSettings,
   newConversation,
-  openFolderSettings,
   openPane,
   openPanelTab,
+  openProjectSettings,
   panelTabNamed,
   requestBox,
   selectPanelTab,
@@ -67,7 +67,7 @@ test('session file preview isolates cookies, reads refreshed assets and closes i
   });
   try {
     await corral.open('/');
-    const folder = await openFolderSettings(page);
+    const folder = await openProjectSettings(page);
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
     await closeSettings(page);
@@ -216,7 +216,7 @@ test.describe('run-owned previews', () => {
     });
     try {
       await corral.open('/');
-      const folder = await openFolderSettings(page);
+      const folder = await openProjectSettings(page);
       await folder.getByLabel('Path on this computer').fill(original);
       await folder.getByRole('button', { name: 'Link folder' }).click();
       await closeSettings(page);

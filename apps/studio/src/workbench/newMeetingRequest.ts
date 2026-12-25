@@ -7,6 +7,10 @@ export interface NewMeetingSeed {
   title?: string;
   draft?: { text: string; attachments: TextAttachment[] };
   addPeople?: boolean;
+  offer?: {
+    question: string;
+    start(asked: { title: string; question: string; meeting: MeetingConfig }): Promise<void>;
+  };
 }
 
 export interface NewMeetingRequest {

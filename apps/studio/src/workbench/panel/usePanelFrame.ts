@@ -206,7 +206,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     (next: SessionSearch, mode: 'push' | 'replace') => {
       const written = JSON.stringify(validateSessionSearch({ ...next }));
       // Written already: the router is on its way to it, or it is there. A write refused on the
-      // way (a settings dialog with unsaved changes the person stays in) is neither, and is
+      // way (settings with unsaved changes the person stays in) is neither, and is
       // written again (features/session-panel.md 주소와 기억: the frame's address always says
       // what the panel shows).
       const before = lastWritten.current;
@@ -222,7 +222,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
       void navigate({
         to: '/sessions/$sessionId',
         params: { sessionId: latest.current.sessionId },
-        // What the frame does not read (the settings dialog's `settings`, `settingsProject`)
+        // What the frame does not read (settings' own `settings`, `settingsProject`)
         // stays as the address has it (features/session-panel.md 주소와 기억).
         search: ((previous: Record<string, unknown> | undefined) => {
           const { tab: _legacy, ...unread } = withoutFrameParams(previous ?? {});

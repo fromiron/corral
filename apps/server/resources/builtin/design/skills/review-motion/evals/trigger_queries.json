@@ -142,5 +142,41 @@
     "language": "ja",
     "query": "フィルターパネルを開くと中央から拡大するアニメーションなので、上部のタブがアニメーション中に動いてしまいます。上端を起点に広がるようにしてください。",
     "should_trigger": true
+  },
+  {
+    "id": "en-positive-4",
+    "language": "en",
+    "query": "The same Actions menu opens with a different rhythm in two views. How should we align the transition tokens and easing?",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-4",
+    "language": "ko",
+    "query": "같은 작업 메뉴가 화면마다 열리는 속도가 달라. 전환 시간과 이징을 어떤 토큰으로 맞추면 좋을까?",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-4",
+    "language": "ja",
+    "query": "同じ操作メニューなのに画面によって開く速さが違います。時間とイージングのトークンをどうそろえますか？",
+    "should_trigger": true
+  },
+  {
+    "id": "en-positive-5",
+    "language": "en",
+    "query": "Keep our signature flourish but fix the stagger that makes typing wait for the panel to open.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-5",
+    "language": "ko",
+    "query": "브랜드 연출은 살리고 패널이 열릴 때 입력을 늦추는 순차 등장만 조율해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-5",
+    "language": "ja",
+    "query": "ブランドらしい演出を残しつつ、パネルの順次表示で入力が遅れるところだけ調整して。",
+    "should_trigger": true
   }
 ]

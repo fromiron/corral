@@ -161,8 +161,12 @@ function SecretCard({
     }
   };
   const one = request.envSlots.length === 1;
+  const inSource = request.workspaceKind === 'project_folder';
+  const root = ta(inSource ? 'toolSummary.sourceFolder' : 'toolSummary.workingCopyRoot');
+  const place = request.cwd === '.' ? root : inSource ? `${root} › ${request.cwd}` : request.cwd;
   return (
     <AgentCard
+      data-request-card
       ref={card}
       role="article"
       aria-labelledby={`${id}-title`}
@@ -180,7 +184,7 @@ function SecretCard({
         <p className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono">
           {`${request.envSlots.join(', ')} → ${request.commandPreview}`}
           <span className="text-muted-foreground">
-            {` · ${shellNames[request.shell] ?? request.shell} · ${request.cwd === '.' ? ta('toolSummary.workingCopyRoot') : request.cwd}`}
+            {` · ${shellNames[request.shell] ?? request.shell} · ${place}`}
           </span>
         </p>
         {readOnly ? null : (

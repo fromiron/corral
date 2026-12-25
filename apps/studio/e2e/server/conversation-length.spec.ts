@@ -151,10 +151,11 @@ test('sidebar restores the Changes panel and Chats returns from Library without 
     .click();
   await expect(page).toHaveURL(/\/library\/skills$/);
   await expect(page.getByRole('navigation', { name: 'Session tabs' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
   await page
     .getByRole('navigation', { name: 'Workspace navigation' })
     .getByRole('link', { name: 'Chats', exact: true })
-    .click();
+    .press('Enter');
   await expect(page).toHaveURL(`${corral.server.url}/sessions/${other}?compose=true`);
   expect(corral.errors).toEqual([]);
 });

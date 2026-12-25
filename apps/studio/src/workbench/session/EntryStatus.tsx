@@ -2,15 +2,20 @@ import type { CommandError } from '@corral/contracts';
 import type { SessionEntry, SessionEntryDismissal } from '@corral/core';
 import {
   Button,
+  Collapse,
+  cn,
+  DisclosureChevron,
+  focusRing,
   MetaDot,
   Popover,
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
+  TextAction,
 } from '@corral/react/components';
 import { ArrowUpRight } from '@corral/react/icons';
-import { isValidElement, type ReactNode } from 'react';
-import { useTranslations } from 'use-intl';
+import { isValidElement, type ReactNode, useId, useState } from 'react';
+import { useFormatter, useTranslations } from 'use-intl';
 import { editRequest, RefusalActions, RefusalOwner } from '../RefusalHelp.tsx';
 import { refusalKind } from '../refusal.ts';
 import { openAdvisorControl } from './composer/AdvisorControl.tsx';
@@ -31,7 +36,7 @@ const Text = ({ children, danger = false }: { children: string; danger?: boolean
  */
 export const LINE_BUTTON = '-mx-1 shrink-0 px-1';
 /** A line button that gives way first: its label is cut, with its whole words in the title. */
-const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1 [&_span]:min-w-0 [&_span]:truncate';
+const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1';
 
 export function EntryStatus({
   sessionId,
@@ -69,7 +74,7 @@ export function EntryStatus({
         {label}
       </span>,
     );
-  const refused = entry.state === 'refused' && entry.detail && !entry.meetingHandoff;
+  const refused = entry.state === 'refused' && entry.detail;
   // A request's own pencil, on this line, edits it; an instruction has none.
   if (
     entry.state === 'sent' &&
@@ -209,7 +214,7 @@ function RefusalLine({
           title={reason}
           render={<Button variant="ghost" className={`${SHRINKS} text-danger hover:text-danger`} />}
         >
-          <span className="block">{reason}</span>
+          <span className="truncate">{reason}</span>
         </PopoverTrigger>
         <PopoverPopup align="end" width="md" aria-label={t('diagnostics')}>
           <div data-testid="refusal-raw" className="flex flex-col gap-1 text-caption">
@@ -219,17 +224,64 @@ function RefusalLine({
           </div>
         </PopoverPopup>
       </Popover>
-      <RefusalActions
-        kind={kind}
-        message={message}
-        owner={owner}
-        sessionId={sessionId}
-        quiet={LINE_BUTTON}
-        // The conversation's advisor control, beside the request box under this line.
-        onAdvisor={openAdvisorControl}
-        // Edited as the pencil edits it: with everything it was sent with.
-        onEdit={edit ? () => editRequest(entry.text, entry) : undefined}
-      />
+      {entry.meetingHandoff ? null : (
+        <RefusalActions
+          kind={kind}
+          message={message}
+          owner={owner}
+          sessionId={sessionId}
+          quiet={LINE_BUTTON}
+          // The conversation's advisor control, beside the request box under this line.
+          onAdvisor={openAdvisorControl}
+          // Edited as the pencil edits it: with everything it was sent with.
+          onEdit={edit ? () => editRequest(entry.text, entry) : undefined}
+        />
+      )}
     </span>
+  );
+}
+
+export function FailedStarts({ entries }: { entries: readonly SessionEntry[] }) {
+  const t = useTranslations('Refusal');
+  const format = useFormatter();
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const reasonOf = (entry: SessionEntry) =>
+    t(refusalKind({ ...entry.refusal, message: entry.detail ?? entry.refusal?.message ?? '' }));
+  const last = entries.at(-1);
+  if (!last) return null;
+  const reason = reasonOf(last);
+  return (
+    <div
+      data-testid="failed-starts"
+      className="mb-3 flex max-w-full min-w-0 flex-col items-end text-caption text-muted-foreground"
+    >
+      <TextAction
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+        title={reason}
+      >
+        <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+        <span className="shrink-0">{t('sameNotStarted', { count: entries.length })}</span>
+        <MetaDot />
+        <span className="min-w-0 truncate">{reason}</span>
+      </TextAction>
+      <Collapse id={id} open={open} hideWhenClosed>
+        <ul className="m-0 flex list-none flex-col items-end gap-1 p-0 pt-1.5">
+          {entries.map((entry) => (
+            <li key={entry.entryId} className="flex min-w-0 gap-2">
+              <span className="min-w-0 wrap-anywhere">{entry.detail ?? reasonOf(entry)}</span>
+              <time dateTime={entry.createdAt} className="shrink-0 whitespace-nowrap">
+                {format.dateTime(new Date(entry.createdAt), {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                })}
+              </time>
+            </li>
+          ))}
+        </ul>
+      </Collapse>
+    </div>
   );
 }

@@ -1,0 +1,502 @@
+// @vitest-environment jsdom
+import { ApiError, type HarnessApi } from '@corral/client';
+import type {
+  ProjectMcpAddPreviewRequest,
+  ProjectMcpAddReceipt,
+  ProjectMcpAddRequest,
+  ProjectToolConfigRevision,
+} from '@corral/contracts';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { McpManager } from './McpManager.tsx';
+
+const config = (mcpServers: ProjectToolConfigRevision['mcpServers']) =>
+  ({
+    projectId: 'p1',
+    revision: mcpServers?.length ? 2 : 1,
+    hash: 'a'.repeat(64),
+    createdAt: '2026-11-11T00:00:00.000Z',
+    checks: [],
+    lspServers: [],
+    mcpServers,
+  }) as ProjectToolConfigRevision;
+const SAVED = config([
+  {
+    id: 'docs',
+    name: 'Docs',
+    timeoutMs: 30_000,
+    exposure: 'direct',
+    transport: 'stdio',
+    argv: ['docs-mcp'],
+  },
+]);
+const target = { kind: 'conversation_lead' } as const;
+const base = { scope: 'project' as const, scopeId: 'p1', revision: 1, binding: null };
+const role = {
+  target,
+  policyBefore: 'strict' as const,
+  policyAfter: 'trusted-native' as const,
+  previousBinding: null,
+  binding: { profileId: 'lead', revision: 2 },
+  grantedTools: ['mcp_docs_read'],
+};
+const receipt: ProjectMcpAddReceipt = {
+  kind: 'project_mcp_add',
+  commandId: 'saved-add',
+  projectId: 'p1',
+  serverId: 'docs',
+  state: 'usable',
+  workspace: 'direct_folder',
+  registration: {
+    source: 'personal',
+    enabled: true,
+    created: true,
+    digest: 'a'.repeat(64),
+    reviewRef: 'review-one',
+    configRevision: 2,
+  },
+  discovery: { state: 'listed', tools: role.grantedTools, dispatched: true },
+  roles: [role],
+  previousDefault: base,
+  projectDefault: { ...base, revision: 2, binding: role.binding },
+};
+const scopedReview = {
+  state: 'trusted',
+  diskHash: 'c'.repeat(64),
+  trustedHash: 'c'.repeat(64),
+  entries: { 'mcp:docs': { dynamic: true, valid: true } },
+};
+const automation = {
+  sharedConfig: vi.fn(async () => scopedReview),
+  reviewSharedConfig: vi.fn(async () => scopedReview),
+  trustReviewSharedConfig: vi.fn(async () => scopedReview),
+};
+const api = {
+  inspectMcpServer: vi.fn(async () => ({
+    server: SAVED.mcpServers?.[0],
+    fingerprint: 'f'.repeat(64),
+    trustedAt: '2026-01-01T00:00:00Z',
+    configRevision: 2,
+  })),
+  trustMcpServer: vi.fn(async () => ({})),
+  mcpAuthStatus: vi.fn(async () => ({ state: 'none' })),
+  saveMcpBearer: vi.fn(async () => ({ state: 'ready' })),
+  previewMcpAdd: vi.fn(async (_project: string, request: ProjectMcpAddPreviewRequest) => ({
+    projectId: 'p1',
+    serverId: 'docs',
+    stateHash: 'b'.repeat(64),
+    workspace: 'direct_folder',
+    previousDefault: base,
+    roles: request.roles.map((r) => ({ ...role, target: r.target })),
+    needsSignIn: false,
+    needsContentReview: false,
+  })),
+  addProjectMcp: vi.fn(async (_project: string, request: ProjectMcpAddRequest) => ({
+    ...receipt,
+    commandId: request.commandId,
+  })),
+  mcpAddReceipts: vi.fn(async () => ({ receipts: [] as ProjectMcpAddReceipt[] })),
+  projectTools: vi.fn(async () => config([])),
+  mcpHistory: vi.fn(async () => []),
+  mcpUsages: vi.fn(async () => []),
+};
+vi.mock('../../services.tsx', () => ({
+  useServices: () => ({
+    harnesses: api,
+    automation,
+    mode: 'server',
+    repository: {
+      listSessions: async () => [
+        { sessionId: 's1', projectId: 'p1', title: 'Direct conversation' },
+      ],
+      getSession: async () => ({ projectId: 'p1', sessionId: 's1' }),
+    },
+  }),
+}));
+vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
+const navigation = vi.hoisted(() => ({
+  item: undefined as string | undefined,
+  returnTo: '/sessions/s1',
+}));
+vi.mock('../../workbench/navigation.ts', () => ({
+  useSettingsNavigation: () => ({
+    projectId: 'p1',
+    returnTo: navigation.returnTo,
+    item: navigation.item,
+    link: () => ({ to: '/' }),
+  }),
+}));
+vi.mock('../../workbench/SettingsLifecycle.tsx', async (original) => ({
+  ...(await original<typeof import('../../workbench/SettingsLifecycle.tsx')>()),
+  useSettingsTask: () => (action: () => Promise<unknown>) => action(),
+  useSettingsForm: () => async () => true,
+}));
+vi.mock('../../workbench/harness/ConfirmAction.tsx', () => ({
+  useManagementConfirmation: () => ({ request: () => {}, dialog: null }),
+}));
+const cleanup: (() => void)[] = [];
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Element.prototype.getAnimations ??= () => [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+});
+afterEach(() => {
+  for (const dispose of cleanup.splice(0)) act(dispose);
+  vi.unstubAllGlobals();
+  navigation.item = undefined;
+  navigation.returnTo = '/sessions/s1';
+  api.mcpAddReceipts.mockResolvedValue({ receipts: [] });
+  automation.reviewSharedConfig.mockResolvedValue(scopedReview);
+  api.projectTools.mockImplementation(async () => config([]));
+});
+
+async function open() {
+  const container = document.createElement('div');
+  const toolbar = document.createElement('div');
+  const host = document.createElement('div');
+  container.append(toolbar, host);
+  document.body.append(container);
+  const root = createRoot(host);
+  cleanup.push(() => {
+    root.unmount();
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <McpManager api={api as unknown as HarnessApi} projectId="p1" toolbar={toolbar} />
+      </IntlProvider>,
+    ),
+  );
+  return container;
+}
+const adds = (container: HTMLElement) =>
+  [...container.querySelectorAll('button')].filter(
+    (button) =>
+      button.textContent === messages.Resources.add ||
+      button.textContent === messages.Resources.addMcp,
+  );
+
+it('lets the empty server list carry its Add, with no button row of its own above it', async () => {
+  const container = await open();
+  const empty = container.querySelector('[data-slot="empty-view"]');
+  expect(empty?.textContent).toContain(messages.Resources.emptyMcp);
+  expect(adds(container)).toHaveLength(1);
+  expect(empty?.contains(adds(container)[0] as Node)).toBe(true);
+});
+
+it('moves focus to the Add above the list once the first saved server replaces the empty state', async () => {
+  const container = await open();
+  await act(async () => adds(container)[0]?.click());
+  api.projectTools.mockResolvedValue(SAVED);
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Server URL or command"]');
+  expect(field).toBeInstanceOf(HTMLInputElement);
+  await enter(field, 'https://docs.example/mcp');
+  const dialog = document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain(messages.Harness['trusted-native']);
+  const save = [...(dialog?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Add');
+  await act(async () => save?.click());
+  expect(api.addProjectMcp).toHaveBeenCalledTimes(1);
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
+    draft: { transport: 'http', name: 'docs.example', enabled: true },
+    roles: [{ target, allowTrustedNative: true }],
+    expectedState: 'b'.repeat(64),
+    sessionId: 's1',
+  });
+  expect(container.textContent).toContain('Ready for the next run');
+  expect(container.querySelector('details')?.open).toBe(false);
+  expect(container.textContent).toContain('mcp_docs_read');
+  expect(container.querySelector('[data-slot="empty-view"]')).toBeNull();
+  expect(adds(container)).toHaveLength(1);
+  expect(document.activeElement).toBe(adds(container)[0]);
+});
+
+const TWO = config([
+  ...(SAVED.mcpServers ?? []),
+  {
+    id: 'search',
+    name: 'Search',
+    timeoutMs: 30_000,
+    exposure: 'direct',
+    transport: 'stdio',
+    argv: ['search-mcp'],
+  },
+]);
+const pressedServers = (container: HTMLElement) =>
+  [...container.querySelectorAll('button[aria-pressed="true"]')].map((button) =>
+    ['Docs', 'Search'].find((name) => button.textContent?.includes(name)),
+  );
+
+// features/library.md: Manage on an MCP row opens the section with that server chosen.
+it('chooses the server Manage carried once the project’s config has loaded', async () => {
+  navigation.item = 'search';
+  api.projectTools.mockResolvedValue(TWO);
+  const container = await open();
+  expect(pressedServers(container)).toEqual(['Search']);
+  expect(api.mcpUsages).toHaveBeenCalledWith('p1', 'search');
+});
+
+it('lists servers without the command or address that starts them', async () => {
+  api.projectTools.mockResolvedValue(
+    config([
+      {
+        id: 'local',
+        name: 'Local tools',
+        timeoutMs: 30_000,
+        exposure: 'direct',
+        transport: 'stdio',
+        argv: ['/usr/local/bin/tool-server', '--token=abc123'],
+      },
+    ]),
+  );
+  const container = await open();
+  expect(container.textContent).toContain('Local tools');
+  expect(container.textContent).not.toMatch(/usr|abc123/);
+});
+
+it('opens only the section when the carried server is gone', async () => {
+  navigation.item = 'removed';
+  api.projectTools.mockResolvedValue(TWO);
+  const container = await open();
+  expect(pressedServers(container)).toEqual([]);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+async function enter(field: HTMLInputElement | null, value: string) {
+  if (!field) throw new Error('Missing server input');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+it('refuses a configuration with credentials before preview and retries an uncertain add with the original request', async () => {
+  const view = await open();
+  await act(async () => adds(view)[0]?.click());
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Server URL or command"]');
+  await enter(
+    field,
+    JSON.stringify({
+      mcpServers: { docs: { command: 'docs-mcp', env: { TOKEN: 'test-placeholder' } } },
+    }),
+  );
+  expect(document.body.textContent).toContain('Paste one server without credentials');
+  expect(api.previewMcpAdd).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('test-placeholder');
+  await enter(field, 'docs-mcp "two words"');
+  api.addProjectMcp.mockRejectedValueOnce(new TypeError('response lost'));
+  const press = async (label: string) => {
+    const b = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(
+      (b) => b.textContent === label,
+    );
+    expect(b).toBeTruthy();
+    await act(async () => b?.click());
+  };
+  await press('Add');
+  await press('Retry');
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toEqual(api.addProjectMcp.mock.calls[1]?.[1]);
+  expect(api.addProjectMcp.mock.calls[0]?.[1].draft).toMatchObject({
+    argv: ['docs-mcp', 'two words'],
+  });
+});
+
+async function pressNamed(label: string, scope: ParentNode = document) {
+  const b = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+    (x) => x.textContent?.trim() === label || x.getAttribute('aria-label') === label,
+  );
+  expect(b, label).toBeTruthy();
+  await act(async () => b?.click());
+}
+it('tests a saved server with invalid launch content again in place, with no review or conversation choice', async () => {
+  navigation.returnTo = '/projects/p1';
+  navigation.item = 'docs';
+  api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts.mockResolvedValue({
+    receipts: [{ ...receipt, state: 'saved', reason: 'needs_content_review' }],
+  });
+  const view = await open();
+  expect(view.textContent).toContain(messages.ProjectMcpAdd.reason.needs_content_review);
+  await pressNamed(messages.ProjectMcpAdd.action.needs_content_review, view);
+  expect(view.querySelector('[role=combobox][aria-label="Conversation"]')).toBeNull();
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+  expect(automation.sharedConfig).not.toHaveBeenCalled();
+  expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
+  expect(api.addProjectMcp).toHaveBeenCalledTimes(1);
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
+    resumeOperationId: receipt.commandId,
+  });
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).not.toHaveProperty('sessionId');
+  expect(view.textContent).toContain('Ready for the next run');
+});
+
+it('shows the policy change for the assistant before adding a named server', async () => {
+  const view = await open();
+  await act(async () => adds(view)[0]?.click());
+  await enter(
+    document.querySelector('[aria-label="Server URL or command"]'),
+    JSON.stringify({ mcpServers: { Docs: { command: 'docs-mcp', args: ['--local', 'a b'] } } }),
+  );
+  const d = document.querySelector<HTMLElement>('[role=dialog]')!;
+  const row = d.querySelector('[role="switch"]');
+  expect(document.getElementById(row?.getAttribute('aria-labelledby') ?? '')?.textContent).toBe(
+    messages.CliImport.role.assistant,
+  );
+  expect(row?.getAttribute('aria-checked')).toBe('true');
+  expect(
+    document.getElementById(row?.getAttribute('aria-describedby') ?? '')?.textContent,
+  ).toContain(messages.Harness.strict + ' → ' + messages.Harness['trusted-native']);
+  await pressNamed('Add', d);
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
+    draft: { name: 'Docs', argv: ['docs-mcp', '--local', 'a b'] },
+    roles: [{ target, allowTrustedNative: true }],
+  });
+});
+it('saves without assigning the server to the assistant and requires a new submit when a preview revision conflicts', async () => {
+  const view = await open();
+  await act(async () => adds(view)[0]?.click());
+  await enter(
+    document.querySelector('[aria-label="Server URL or command"]'),
+    'https://docs.example/mcp',
+  );
+  const d = document.querySelector<HTMLElement>('[role=dialog]')!;
+  const selected = d.querySelector<HTMLElement>('[role="switch"][aria-checked="true"]');
+  expect(
+    document.getElementById(selected?.getAttribute('aria-labelledby') ?? '')?.textContent,
+  ).toBe(messages.CliImport.role.assistant);
+  await act(async () => selected?.click());
+  api.addProjectMcp.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'moved'));
+  await pressNamed('Save only', d);
+  expect(d.textContent).toContain('Project settings changed.');
+  expect(api.addProjectMcp).toHaveBeenCalledTimes(1);
+  await pressNamed('Save only', d);
+  const [first, second] = api.addProjectMcp.mock.calls;
+  expect(second?.[1].roles).toEqual([]);
+  expect(second?.[1].commandId).not.toBe(first?.[1].commandId);
+});
+it('routes a missing folder back to the folder settings without writing the MCP addition', async () => {
+  api.previewMcpAdd.mockRejectedValueOnce(
+    new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'folder', {
+      recovery: { kind: 'review_repository_trust' },
+    }),
+  );
+  const view = await open();
+  await act(async () => adds(view)[0]?.click());
+  await enter(
+    document.querySelector('[aria-label="Server URL or command"]'),
+    'https://docs.example/mcp',
+  );
+  const d = document.querySelector<HTMLElement>('[role=dialog]')!;
+  expect(d.textContent).toContain('Link the project folder first.');
+  expect([...d.querySelectorAll('button')].find((b) => b.textContent === 'Add')?.disabled).toBe(
+    true,
+  );
+  expect(api.addProjectMcp).not.toHaveBeenCalled();
+});
+it('shows a previous successful receipt as a recorded operation rather than current availability', async () => {
+  api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts.mockResolvedValue({ receipts: [receipt] });
+  navigation.item = 'docs';
+  const view = await open();
+  expect(view.textContent).not.toContain('Ready for the next run');
+  const record = view.querySelector('details');
+  expect(record?.open).toBe(false);
+  expect(record?.textContent).toContain('Usable at the time');
+});
+
+it('takes the launch trust back from the menu, and offers it again in place', async () => {
+  api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts.mockResolvedValue({ receipts: [receipt] });
+  navigation.item = 'docs';
+  const view = await open();
+  const words = messages.Harness;
+  expect(view.querySelector('aside')?.textContent).not.toContain(words.revokeCheckTrust);
+  const trusted = await api.inspectMcpServer();
+  api.inspectMcpServer.mockResolvedValueOnce({ ...trusted, trustedAt: '' });
+  await act(async () =>
+    view
+      .querySelector<HTMLElement>(`aside button[aria-label="${messages.Library.skills.more}"]`)
+      ?.click(),
+  );
+  const revoke = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.startsWith(words.revokeCheckTrust),
+  );
+  await act(async () => revoke?.click());
+  expect(api.trustMcpServer).toHaveBeenCalledExactlyOnceWith(
+    'p1',
+    'docs',
+    trusted.fingerprint,
+    false,
+    's1',
+  );
+  expect(view.querySelector('aside')?.textContent).toContain(words.trustCheck);
+});
+
+it('finishes private sign-in on a saved server and resumes its receipt without putting the credential in the add', async () => {
+  const server = {
+    id: 'docs',
+    name: 'Docs',
+    timeoutMs: 30000,
+    exposure: 'direct',
+    transport: 'http',
+    url: 'https://docs.example/mcp',
+    auth: { kind: 'bearer', credentialRef: 'fixture-ref' },
+  } as const;
+  api.projectTools.mockResolvedValue(config([server]));
+  navigation.item = 'docs';
+  api.mcpAddReceipts.mockResolvedValue({
+    receipts: [{ ...receipt, state: 'saved', reason: 'needs_sign_in' }],
+  });
+  api.mcpAuthStatus.mockResolvedValueOnce({ state: 'missing' });
+  api.previewMcpAdd.mockResolvedValueOnce({
+    projectId: 'p1',
+    serverId: 'docs',
+    stateHash: 'b'.repeat(64),
+    workspace: 'direct_folder',
+    previousDefault: base,
+    roles: [role],
+    needsSignIn: true,
+    needsContentReview: false,
+  });
+  const view = await open();
+  await enter(view.querySelector<HTMLInputElement>('input[type=password]'), 'test-placeholder');
+  await pressNamed(messages.Harness.mcpSaveToken, view);
+  expect(api.saveMcpBearer).toHaveBeenCalledTimes(1);
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
+    resumeOperationId: receipt.commandId,
+    draft: { transport: 'http', auth: { kind: 'bearer' } },
+  });
+  expect(JSON.stringify(api.addProjectMcp.mock.calls)).not.toContain('test-placeholder');
+  expect(view.querySelector('details')?.textContent).not.toContain('fixture-ref');
+  expect(view.textContent).toContain('Ready for the next run');
+});
+
+it('offers a receipt read retry without presenting a legacy setup step when the record is unavailable', async () => {
+  navigation.item = 'docs';
+  api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts
+    .mockRejectedValueOnce(new Error('fixture-private-error'))
+    .mockResolvedValue({ receipts: [receipt] });
+  const view = await open();
+  expect(view.textContent).toContain('Could not read the add receipt.');
+  expect(view.textContent).not.toContain('fixture-private-error');
+  expect(view.textContent).not.toContain(messages.Harness.mcpStepStyle);
+  await pressNamed('Retry', view);
+  expect(view.querySelector('details')?.textContent).toContain('Usable at the time');
+  expect(api.addProjectMcp).not.toHaveBeenCalled();
+});

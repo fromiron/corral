@@ -1,6 +1,6 @@
 import type { RunEvent } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
-import { type RunTrace, type TraceCall, useAgentName } from '@corral/react';
+import { type TraceCall, useAgentName } from '@corral/react';
 import {
   Accordion,
   AccordionContent,
@@ -14,6 +14,8 @@ import {
 import { Ban, Check, CircleAlert, CircleHelp, Clock3 } from '@corral/react/icons';
 import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { approvalWaits, workedSpan } from './runRecord.ts';
+import { commandOutput } from './toolFacts.ts';
 import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceColors } from './trace-colors.ts';
@@ -51,12 +53,8 @@ export function traceProgressRef(projection: RunProjection | null, call: TraceCa
 const recordedText = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 
-function positionTime(ms: number) {
-  const elapsed = Math.max(0, Math.round(ms));
-  const fraction = elapsed % 1000;
-  const whole = clockText(elapsed);
-  return fraction ? `${whole}.${String(fraction).padStart(3, '0')}` : whole;
-}
+const withheld = (args: Record<string, unknown>) =>
+  Object.keys(args).length === 2 && 'hash' in args && 'bytes' in args;
 
 function outputNote(call: TraceCall, output: CallOutput | null) {
   if (
@@ -78,7 +76,7 @@ function outputNote(call: TraceCall, output: CallOutput | null) {
 }
 
 function Excerpt({ text }: { text: string }) {
-  const limit = 600;
+  const limit = 4000;
   return (
     <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted px-3 py-2 font-mono text-caption text-foreground">
       {text.length > limit ? `${text.slice(0, limit)}…` : text}
@@ -99,7 +97,6 @@ function Fact({ name, value }: { name: string; value: ReactNode }) {
 
 export function TraceCallInspector({
   call,
-  trace,
   projection,
   events,
   snapshot,
@@ -108,9 +105,12 @@ export function TraceCallInspector({
   output,
   progressText,
   changes,
+  inline = false,
+  exitCode,
 }: {
   call: TraceCall;
-  trace: RunTrace | null;
+  inline?: boolean;
+  exitCode?: number | undefined;
   projection: RunProjection;
   events: readonly RunEvent[];
   snapshot: RunSnapshot;
@@ -151,10 +151,8 @@ export function TraceCallInspector({
     model?.executionId === call.executionId && model.certainty === 'reported' ? model.usage : null;
   const showTokens = (value: number | null | undefined) =>
     value == null ? t('notReported') : format.number(value);
-  const end = trace?.endMs ?? 0;
-  const started = positionTime(call.startMs);
-  const finished = positionTime(call.endMs);
   const status = call.status;
+  const processes = useTranslations('Processes');
   const tool = call.kind === 'tool' ? projection.toolCalls[call.callId] : null;
   const diagnostic =
     tool?.executionId === call.executionId && (tool.reason || tool.errorCode) ? tool : null;
@@ -165,7 +163,7 @@ export function TraceCallInspector({
     failed: CircleAlert,
     running: Clock3,
     unknown: CircleHelp,
-  }[status];
+  }[exitCode ? 'failed' : status];
   return (
     <section
       data-testid="trace-call"
@@ -173,93 +171,48 @@ export function TraceCallInspector({
       data-call-status={status}
       className="grid min-w-0 gap-4"
     >
-      <div className="grid min-w-0 gap-1">
-        <div className="flex items-start justify-between gap-2 text-caption">
-          <span className="inline-flex min-w-0 items-center gap-2 text-muted-foreground">
+      {inline ? null : (
+        <div className="grid min-w-0 gap-1 text-caption text-muted-foreground">
+          <div className="flex items-start justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="size-2 shrink-0 rounded-sm"
+                style={{ backgroundColor: color }}
+              />
+              <span className="break-words">{nodeName}</span>
+            </span>
             <span
-              aria-hidden="true"
-              className="size-2 shrink-0 rounded-sm"
-              style={{ backgroundColor: color }}
-            />
-            <span className="break-words">{nodeName}</span>
-          </span>
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-center gap-1',
-              status === 'failed' ? 'text-danger' : 'text-muted-foreground',
-            )}
-          >
-            <StatusIcon className="size-3" aria-hidden="true" />
-            {callState(status)}
-          </span>
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1',
+                (status === 'failed' || exitCode) && 'text-danger',
+              )}
+            >
+              <StatusIcon className="size-3" aria-hidden="true" />
+              {exitCode ? processes('exitCode', { code: exitCode }) : callState(status)}
+            </span>
+          </div>
+          {task && task !== nodeName ? <p className="pl-4">{task}</p> : null}
+          <p data-trace-timing className="tabular-nums">
+            {t('call.startedAt', { time: clockText(call.startMs) })}
+            {' · '}
+            {call.durationMs === null
+              ? status === 'running'
+                ? callState(status)
+                : `${t('call.duration')} ${t('notRecorded')}`
+              : spanText(
+                  workedSpan(call, approvalWaits(events).get(call.executionId) ?? [], call.endMs)
+                    .durationMs,
+                )}
+          </p>
         </div>
-        {task && task !== nodeName ? (
-          <p className="pl-4 text-caption text-muted-foreground">{task}</p>
-        ) : null}
-      </div>
+      )}
       {status === 'failed' ? (
         diagnostic ? (
           <FailureNotice code={diagnostic.errorCode} message={diagnostic.reason ?? ''} />
         ) : (
           <p className="text-caption text-muted-foreground">{t('call.noFailureReason')}</p>
         )
-      ) : null}
-      <dl className="grid grid-cols-2 gap-3">
-        <Fact
-          name={t('call.duration')}
-          value={
-            call.durationMs === null
-              ? status === 'running'
-                ? callState(status)
-                : t('notRecorded')
-              : spanText(call.durationMs)
-          }
-        />
-        <Fact name={t('call.started')} value={started} />
-      </dl>
-      {trace && end > 0 && trace.steps.some((step) => step.executionId === call.executionId) ? (
-        <figure data-trace-position className="grid gap-2">
-          <figcaption className="flex justify-between gap-2 text-caption text-muted-foreground">
-            <span>{t('call.position')}</span>
-            <span className="tabular-nums">
-              {call.durationMs === null || started === finished
-                ? started
-                : `${started} – ${finished}`}
-            </span>
-          </figcaption>
-          <div aria-hidden="true" className="max-h-36 space-y-1.5 overflow-y-auto px-px py-1">
-            {trace.steps.map((step) => (
-              <div key={step.executionId} className="flex h-2 items-center gap-2">
-                <span
-                  className="size-1.5 shrink-0 rounded-sm"
-                  style={{ backgroundColor: colorOf.get(step.executionId) }}
-                />
-                <div className="relative h-1 min-w-0 flex-1 rounded-sm bg-muted">
-                  {step.calls.map((item) => {
-                    const selected =
-                      item.callId === call.callId &&
-                      item.kind === call.kind &&
-                      step.executionId === call.executionId;
-                    return (
-                      <span
-                        key={`${item.kind}:${item.callId}`}
-                        className={cn(
-                          'absolute top-1/2 min-w-px -translate-y-1/2 rounded-sm',
-                          selected ? 'z-1 h-2 ring-1 ring-foreground' : 'h-1 opacity-40',
-                        )}
-                        style={{
-                          left: `${100 * Math.min(1, Math.max(0, item.startMs / end))}%`,
-                          width: `${100 * Math.min(1, Math.max(0, item.endMs - item.startMs) / end)}%`,
-                          backgroundColor: colorOf.get(step.executionId),
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </figure>
       ) : null}
       {call.kind === 'model' ? (
         <dl data-trace-tokens className="grid grid-cols-3 gap-2">
@@ -268,16 +221,18 @@ export function TraceCallInspector({
           <Fact name={t('output')} value={showTokens(reported?.outputTokens)} />
         </dl>
       ) : null}
-      {call.reportedKind ? (
-        <p data-provenance="driver_reported" className="text-caption text-muted-foreground">
-          {t('reportedEvidence')}
-        </p>
-      ) : args && Object.keys(args).length ? (
-        <section data-trace-input className="grid min-w-0 gap-1.5">
-          <h3 className="text-caption text-muted-foreground" style={semibold}>
-            {tools('arguments')}
-          </h3>
-          <Excerpt text={recordedText(args)} />
+      {output ? (
+        <section data-trace-output className="grid min-w-0 gap-1.5">
+          {note && <p className="text-caption text-muted-foreground">{t(note)}</p>}
+          {!output.readable ? (
+            <p className="text-caption text-muted-foreground">{artifact('unavailable')}</p>
+          ) : output.text !== undefined ? (
+            <Excerpt
+              text={
+                (call.name === 'run_command' ? commandOutput(output.text) : null) ?? output.text
+              }
+            />
+          ) : null}
         </section>
       ) : null}
       {changes ? (
@@ -307,28 +262,31 @@ export function TraceCallInspector({
           </AccordionItem>
         </Accordion>
       ) : null}
-      {output ? (
-        <section data-trace-output className="grid min-w-0 gap-1.5">
+      {call.reportedKind ? (
+        <p data-provenance="driver_reported" className="text-caption text-muted-foreground">
+          {t('reportedEvidence')}
+        </p>
+      ) : args && Object.keys(args).length && !withheld(args) ? (
+        <section data-trace-input className="grid min-w-0 gap-1.5">
           <h3 className="text-caption text-muted-foreground" style={semibold}>
-            {tools('result')}
+            {tools('arguments')}
           </h3>
-          {note && <p className="text-caption text-muted-foreground">{t(note)}</p>}
-          {output.readable && output.text !== undefined ? <Excerpt text={output.text} /> : null}
-          {output.readable ? (
-            <Button variant="tertiary" className="justify-self-start" onClick={output.open}>
-              {outputLink('openOutput')}
-            </Button>
-          ) : (
-            <p className="text-caption text-muted-foreground">{artifact('unavailable')}</p>
-          )}
+          <Excerpt text={recordedText(args)} />
         </section>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" onClick={onOpenExecution}>
-          {t('call.openExecution')}
-        </Button>
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {output?.readable ? (
+          <Button variant="tertiary" data-trace-open-output="" onClick={output.open}>
+            {outputLink('openOutput')}
+          </Button>
+        ) : null}
+        {inline ? null : (
+          <Button variant="tertiary" onClick={onOpenExecution}>
+            {t('call.openExecution')}
+          </Button>
+        )}
         {onOpenRecord ? (
-          <Button variant="tertiary" onClick={onOpenRecord}>
+          <Button variant="ghost" onClick={onOpenRecord}>
             {t('call.openRecord')}
           </Button>
         ) : null}

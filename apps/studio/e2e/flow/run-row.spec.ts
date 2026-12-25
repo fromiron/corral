@@ -102,14 +102,20 @@ async function measure(
   happen: () => Promise<void>,
   held: readonly (typeof PARTS)[number][] = PARTS,
 ) {
+  const body = page.locator(`[data-chat-item="${item}"] [data-chat-part="body"]`);
+  const bodyHeight = () => body.evaluate((node) => node.getBoundingClientRect().height);
   const probe = createProbe(page, probeOptions);
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: join(SHOTS, `${name}-before.png`) });
+  const before = await bodyHeight();
   await probe.start(name);
   await happen();
   await waitForStill(page);
   const result = await probe.stop();
   await page.screenshot({ path: join(SHOTS, `${name}-after.png`) });
+  // The line of the step at work comes under the words and leaves with the run: the tail, under
+  // the body, goes by that and no more.
+  const bodyChange = (await bodyHeight()) - before;
   const shifts = partShifts(result, item);
   record(name, shifts);
   expect(result.samples.frames, `${name}: frames`).toBeGreaterThan(0);
@@ -126,7 +132,11 @@ async function measure(
       .toBe(result.samples.frames);
     expect
       .soft(shift?.y ?? Number.POSITIVE_INFINITY, `${name}: ${part} vertical`)
-      .toBeLessThanOrEqual(1);
+      .toBeLessThanOrEqual(part === 'tail' ? Math.abs(bodyChange) + 1 : 1);
+    if (part === 'tail')
+      expect
+        .soft(track?.finalContainerShiftYPx, `${name}: the tail goes with the end of the body`)
+        .toBeCloseTo(bodyChange, 0);
     expect
       .soft(shift?.x ?? Number.POSITIVE_INFINITY, `${name}: ${part} horizontal`)
       .toBeLessThanOrEqual(1);

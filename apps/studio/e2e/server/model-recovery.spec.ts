@@ -1,4 +1,4 @@
-import { modelSettingsTab, newConversation, requestBox } from '../workbench.ts';
+import { modelSettingsGroup, newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, compatibleEndpoint: true });
@@ -58,7 +58,7 @@ test('model settings keep configuration distinct from endpoint reachability and 
   await expect(retry).toBeInViewport();
   await provider.screenshot({ path: test.info().outputPath('endpoint-recovery.png') });
   // Unreachable is not unconfigured: the profile still points at the endpoint's model.
-  const profiles = await modelSettingsTab(page, 'Profiles');
+  const profiles = await modelSettingsGroup(page, 'Profiles');
   const model = profiles.getByRole('button', { name: /^Model of model-a: / });
   await expect(model).toHaveAccessibleName('Model of model-a: llama3.2');
   await expect(model).not.toContainText('Not connected');

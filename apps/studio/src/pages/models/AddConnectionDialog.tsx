@@ -99,6 +99,21 @@ type Draft = {
   key?: string;
 };
 
+const POPULAR = [
+  'anthropic',
+  'openai',
+  'openai-codex',
+  'google',
+  'deepseek',
+  'openrouter',
+  'github-copilot',
+  'xai',
+];
+const rankOf = (providerId: string) => {
+  const at = POPULAR.indexOf(providerId);
+  return at < 0 ? POPULAR.length : at;
+};
+
 const conflicted = (failure: unknown) =>
   failure instanceof ApiError && failure.code === 'REVISION_CONFLICT';
 
@@ -299,7 +314,11 @@ export function AddConnectionDialog({
             (entry.methods.oauth || entry.methods.apiKey) &&
             offeredToAdd(entry.providerId, providers, config),
         )
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        .sort(
+          (a, b) =>
+            rankOf(a.providerId) - rankOf(b.providerId) ||
+            a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+        )
         .map((entry) => {
           const logo = providerMark(entry.providerId);
           return {

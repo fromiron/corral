@@ -1,4 +1,4 @@
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { ASSISTANT_PROJECT_ID, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import {
   type DirectiveView,
   type RunSummary,
@@ -41,11 +41,16 @@ import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
 import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
-import { EntryStatus } from './EntryStatus.tsx';
+import { EntryStatus, FailedStarts } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useAnswerReview } from './ReviewOnceAction.tsx';
 import { useRecordRead } from './runRecords.ts';
-import { pendingWork, type ResultActions, useCurrentWork, WorkOutcome } from './WorkResponse.tsx';
+import {
+  pendingWork,
+  type ResultActions,
+  useCurrentWork,
+  useWorkOutcome,
+} from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
@@ -67,6 +72,8 @@ export const EntryCard = memo(function EntryCard({
   runsListed = true,
   arriving = false,
   superseded = false,
+  failedStarts,
+  readWithin,
 }: {
   projectId: string;
   sessionId: string;
@@ -93,6 +100,8 @@ export const EntryCard = memo(function EntryCard({
   /** The request's run is on its way to the run list: the row's place is kept for it. */
   arriving?: boolean;
   superseded?: boolean;
+  failedStarts?: readonly SessionEntry[] | undefined;
+  readWithin?: ReactNode;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -178,30 +187,37 @@ export const EntryCard = memo(function EntryCard({
         resultRef={resultRef}
         run={run}
         nested
+        readWithin={readWithin}
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
         endActions={
-          unfinished ? (
-            // What to do next sits with the turn's one notice that it did not finish.
-            <>
-              {!canResend ? (
-                <span className="text-caption text-muted-foreground">{t('retryWhenIdle')}</span>
-              ) : null}
-              <Button
-                variant="secondary"
-                size="compact"
-                disabled={!canResend}
-                aria-description={canResend ? undefined : t('retryWhenIdle')}
-                onClick={resend}
-              >
-                {t('retryRequest')}
-              </Button>
-              <Button variant="ghost" size="compact" onClick={() => editRequest(entry.text, entry)}>
-                {t('restoreRequest')}
-              </Button>
-            </>
-          ) : undefined
+          unfinished
+            ? (continuable) => (
+                // What to do next sits with the turn's one notice that it did not finish.
+                <>
+                  {!canResend ? (
+                    <span className="text-caption text-muted-foreground">{t('retryWhenIdle')}</span>
+                  ) : null}
+                  <Button
+                    variant={continuable ? 'ghost' : 'secondary'}
+                    size="compact"
+                    disabled={!canResend}
+                    aria-description={canResend ? undefined : t('retryWhenIdle')}
+                    onClick={resend}
+                  >
+                    {t('retryRequest')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    onClick={() => editRequest(entry.text, entry)}
+                  >
+                    {t('restoreRequest')}
+                  </Button>
+                </>
+              )
+            : undefined
         }
       />
     ) : entry.runId && arriving && entry.intent !== 'steer' ? (
@@ -220,6 +236,7 @@ export const EntryCard = memo(function EntryCard({
       className="chat-turn flex flex-col"
     >
       <div className="flex flex-col items-end">
+        {failedStarts ? <FailedStarts entries={failedStarts} /> : null}
         {/* The kit's sent message: a plain bubble, then its one meta line. It keeps the kit's
             entrance but not its position animation: the conversation holds every row in place
             itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
@@ -238,7 +255,10 @@ export const EntryCard = memo(function EntryCard({
           actions={
             <SizeScope size="compact">
               <CopyTextButton text={entry.text} />
-              {!reply && !entry.meetingHandoff && text.trim() ? (
+              {!reply &&
+              !entry.meetingHandoff &&
+              projectId !== ASSISTANT_PROJECT_ID &&
+              text.trim() ? (
                 <Tooltip content={tc('discussSelection')}>
                   <Button
                     size="icon"
@@ -395,6 +415,7 @@ export const RunCard = memo(function RunCard({
   runs = [],
   onPanel,
   endActions,
+  readWithin,
 }: {
   run: RunSummary;
   artifactMetadataVersion: string;
@@ -403,7 +424,8 @@ export const RunCard = memo(function RunCard({
   runs?: readonly RunSummary[];
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
-  endActions?: ReactNode;
+  endActions?: (continuable: boolean) => ReactNode;
+  readWithin?: ReactNode;
 }) {
   const { harnesses, transport, live } = useServices();
   const t = useTranslations('Sessions');
@@ -425,6 +447,19 @@ export const RunCard = memo(function RunCard({
     onRevise: (work, feedback) => resultRef?.current?.revise(work, feedback),
   });
   const current = useCurrentWork(ended && run.work ? run : undefined);
+  const outcome = useWorkOutcome({
+    run,
+    current,
+    onRun: (id) => onPanel('run', { run: id, view: 'run' }),
+    onChecks: () => onPanel('checks'),
+    onRevise: resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined,
+  });
+  const recoverable =
+    sessionId &&
+    live &&
+    ended &&
+    !revised &&
+    ['failed', 'cancelled', 'interrupted'].includes(run.status);
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
@@ -450,35 +485,26 @@ export const RunCard = memo(function RunCard({
                 harnesses.readEntry({ ...key, kind: 'skill' }).then((entry) => entry.content),
             }
           : {})}
-        endActions={endActions}
+        endActions={
+          recoverable ? (
+            <RuntimeRecovery
+              runId={run.runId}
+              sessionId={sessionId}
+              onReviewEffects={() => onPanel('run', { run: run.runId, view: 'run' })}
+              {...(endActions ? { actions: endActions } : {})}
+            />
+          ) : (
+            endActions?.(false)
+          )
+        }
+        midway={readWithin}
         reviewAction={review.reviewAction}
         answer={review.answer}
       />
       {review.reviewPanel}
-      {sessionId &&
-      live &&
-      ended &&
-      !revised &&
-      ['failed', 'cancelled', 'interrupted'].includes(run.status) ? (
-        <RuntimeRecovery
-          runId={run.runId}
-          sessionId={sessionId}
-          onReviewEffects={() => onPanel('run', { run: run.runId, view: 'run' })}
-        />
-      ) : null}
-      {ended && run.work ? (
-        <WorkOutcome
-          run={run}
-          current={current}
-          onRun={(id) => onPanel('run', { run: id, view: 'run' })}
-          onChecks={() => onPanel('checks')}
-          onRevise={
-            resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined
-          }
-        />
-      ) : null}
       {ended && sessionId ? (
         <RunResult
+          outcome={outcome}
           workRound={run.work || revised ? run.round : undefined}
           result={result}
           checksAbove={!!current.work?.checks?.length}

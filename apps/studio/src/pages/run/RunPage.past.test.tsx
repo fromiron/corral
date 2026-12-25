@@ -191,7 +191,7 @@ async function mount(
     tab,
     choose: (name: string) => act(async () => tab(name)?.click()),
     card: (executionId: string) =>
-      container.querySelector(`[data-testid="trace-ledger"] [data-step-entry="${executionId}"]`),
+      container.querySelector(`[data-testid="run-record"] [data-step-entry="${executionId}"]`),
     point: () => container.querySelector('[data-testid="run-time-point"]'),
     press: (name: string) =>
       act(async () =>
@@ -223,7 +223,7 @@ it('a chosen step stays put while the run goes on, and Back to live shows what c
   expect(screen.tab('Events')?.textContent).toContain(String(records.length));
   // Nothing drawn from the step claims to be the present state of its execution.
   expect(
-    screen.container.querySelectorAll('[data-testid="trace-ledger"] [data-presence-label]'),
+    screen.container.querySelectorAll('[data-testid="run-record"] [data-presence-label]'),
   ).toHaveLength(0);
 
   await screen.press('Back to live');
@@ -233,7 +233,7 @@ it('a chosen step stays put while the run goes on, and Back to live shows what c
   expect(screen.card(second.id)).not.toBeNull();
   expect(
     screen.container.querySelectorAll(
-      `[data-testid="trace-ledger"] [data-presence-label="execution:${second.id}"]`,
+      `[data-testid="run-record"] [data-presence-label="execution:${second.id}"]`,
     ),
   ).toHaveLength(1);
 });

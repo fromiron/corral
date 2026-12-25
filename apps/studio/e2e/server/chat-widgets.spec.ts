@@ -8,7 +8,10 @@ import {
   newConversation,
   openPanelTab,
   openTextSearch,
+  overviewTrigger,
   requestBox,
+  titleMenu,
+  toggleSessionDetails,
 } from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
@@ -70,7 +73,7 @@ async function openOverview(page: Page) {
   await expect(page.getByTestId('chat-timeline').getByTestId('session-summary-card')).toHaveCount(
     0,
   );
-  const access = page.getByTestId('session-summary-trigger');
+  const access = overviewTrigger(page);
   const popup = page.getByTestId('session-summary-popup');
   await expect(access).toBeVisible();
   if (!(await popup.isVisible())) await access.click();
@@ -554,18 +557,17 @@ test('session details use only the free margin and return focus on resize and Es
 }) => {
   await page.setViewportSize({ width: 1800, height: 850 });
   await session(page, corral);
-  const trigger = page.getByRole('button', { name: 'Session details', exact: true });
+  const trigger = titleMenu(page);
   const inline = page.getByRole('complementary', { name: 'Session details' });
   const popup = page.getByRole('dialog', { name: 'Session details' });
   await expect(inline).toBeVisible();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   const input = requestBox(page);
   const before = await input.boundingBox();
-  await trigger.click();
+  await toggleSessionDetails(page);
   await expect(inline).toHaveCount(0);
   await expect(trigger).toBeFocused();
   expect(await input.boundingBox()).toEqual(before);
-  await trigger.click();
+  await toggleSessionDetails(page);
   const folder = inline.getByRole('link', { name: 'No folder' });
   await page.getByTestId('chat-timeline').focus();
   await page.keyboard.press('Tab');
@@ -573,7 +575,7 @@ test('session details use only the free margin and return focus on resize and Es
   await page.setViewportSize({ width: 1200, height: 850 });
   await expect(inline).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await trigger.click();
+  await toggleSessionDetails(page);
   await expect(popup).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(popup).toBeHidden();

@@ -141,10 +141,11 @@ export function TerminalListRow({
   if (blocked)
     return (
       <Button
+        size="row"
         variant="ghost"
         aria-disabled="true"
         aria-describedby={reasonId}
-        className="h-auto w-full flex-col items-start gap-0.5 py-1.5"
+        className="w-full flex-col items-start gap-0.5"
       >
         <span className="flex items-center gap-2 text-muted-foreground">{content}</span>
         <span

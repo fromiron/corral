@@ -903,9 +903,7 @@ const SidebarTrigger = forwardRef<HTMLButtonElement, SidebarTriggerProps>(
           <span className="flex items-center gap-1.5">
             {/* A flex row escapes the tooltip's text-box trim, so the label
                 re-applies it. */}
-            <span className="[text-box:trim-both_cap_alphabetic]">
-              {collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            </span>
+            <span className="trim-label">{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</span>
             <ShortcutKbd>{shortcutKey}</ShortcutKbd>
           </span>
         }
@@ -1048,11 +1046,11 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
             // The flex column escapes the tooltip's text-box trim, so BOTH lines
             // re-apply it and the gap alone sets the rhythm.
             <span className="flex flex-col items-start gap-2">
-              <span className="[text-box:trim-both_cap_alphabetic]">
+              <span className="trim-label">
                 <span style={semibold}>Drag</span> to resize
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="[text-box:trim-both_cap_alphabetic]">
+                <span className="trim-label">
                   <span style={semibold}>Click</span> to collapse
                 </span>
                 <ShortcutKbd>{shortcutKey}</ShortcutKbd>
@@ -1397,7 +1395,7 @@ const SidebarGroupLabel = forwardRef<HTMLDivElement, SidebarGroupLabelProps>(
     const leadingText = nodes.slice(0, textEnd).join('');
     const labelContent = leadingText ? (
       <>
-        <span className="min-w-0 truncate">{leadingText}</span>
+        <span className="min-w-0 trim-truncate">{leadingText}</span>
         {nodes.slice(textEnd)}
       </>
     ) : (

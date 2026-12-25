@@ -36,6 +36,7 @@ import {
   TableRow,
 } from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
+import { TextAction } from './TextAction.tsx';
 
 export interface Attempt {
   id: string;
@@ -128,7 +129,7 @@ export function AttemptsTable({
   const placed: Placed[] = attempts.map((item, index) => ({
     ...item,
     repeat: repeats[index] ?? null,
-    text: labels?.get(item.id) ?? [item.name, item.model].filter(Boolean).join(' '),
+    text: [labels?.get(item.id), item.name, item.model].filter(Boolean).join(' '),
     ownerUnconfirmed: !!item.bundle?.ownerUnconfirmed,
   }));
   const shown = foundAttempts(attemptOrder(placed), query);
@@ -471,8 +472,7 @@ export function AttemptsTable({
         <TableRow index={index++} data-attempt-fold={key} className={CARD_ROW}>
           {onSelect ? <TableCell className="max-md:hidden" /> : null}
           <TableHead scope="row" className="min-w-0 align-top max-md:block max-md:px-0 max-md:pt-0">
-            <button
-              type="button"
+            <TextAction
               aria-expanded={expanded}
               onClick={() =>
                 changeView({
@@ -480,7 +480,8 @@ export function AttemptsTable({
                   open: expanded ? open.filter((item) => item !== groupId) : [...open, groupId],
                 })
               }
-              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left"
+              size="inherit"
+              className="text-foreground"
             >
               <DisclosureChevron open={expanded} size={12} className="shrink-0" />
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -489,7 +490,7 @@ export function AttemptsTable({
                   {t('repeats', { count: members.length })}
                 </span>
               </span>
-            </button>
+            </TextAction>
           </TableHead>
           {columns.map((column) => (
             <TableCell

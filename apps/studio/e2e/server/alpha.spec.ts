@@ -8,9 +8,9 @@ import {
   lastRunSucceeded,
   newConversation,
   openChangesView,
-  openFolderSettings,
   openPane,
   openPanelTab,
+  openProjectSettings,
   requestBox,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -64,7 +64,7 @@ async function project(page: Page, corral: Harness, options: { check?: string } 
   };
 
   await corral.open('/projects/default');
-  const folder = await openFolderSettings(page);
+  const folder = await openProjectSettings(page);
   await folder.getByLabel('Path on this computer').fill(original);
   await folder.getByRole('button', { name: 'Link folder' }).click();
   await folder
@@ -210,9 +210,9 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   // Review the change as Git sees it, then stage, commit and push.
   await openChangesView(page, 'Git');
   await page.locator('[data-git-side="unstaged"][data-path="app.js"]').click();
-  // Review keeps its own first changed file open behind the Git view (workbench.md), so the
-  // diff the click opened is the Git view's.
-  const diff = page.getByRole('tabpanel', { name: 'Git', exact: true }).getByTestId('file-diff');
+  // The changes keep their first file open behind the Git view, so the diff the click opened is
+  // the Git view's.
+  const diff = page.locator('[data-view="git"]').getByTestId('file-diff');
   await expect(diff).toBeVisible();
   // The diff's code lines, in the renderer's shadow root, take the monospace family of the
   // token with its ligatures off.
@@ -326,9 +326,9 @@ test('a failed check, a disk conflict, the settings dialog, a bad branch name an
   const message = page.getByRole('textbox', { name: 'Commit message', exact: true });
   await message.fill('Fix b');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.locator('[data-settings-dialog]')).toBeVisible();
+  await expect(page.locator('[data-settings-screen]')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-settings-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-settings-screen]')).toHaveCount(0);
   await expect(message).toHaveValue('Fix b');
 
   // An invalid branch name is refused and creates nothing.

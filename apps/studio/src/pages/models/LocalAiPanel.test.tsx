@@ -73,7 +73,7 @@ it('installs from settings, shows progress, and stops following once the model i
     models: { localAi, installLocalAi, cancelLocalAiInstall: vi.fn() },
   };
   const container = await render();
-  expect(container.textContent).toContain('Meeting analysis: EmbeddingGemma 2 Text 270M');
+  expect(container.textContent).toContain('EmbeddingGemma 2 Text 270M');
   expect(container.textContent).not.toContain('Reasoning judge');
   // One bundle, one state.
   expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
@@ -156,7 +156,7 @@ it('offers no install where local AI cannot run, and says so when status cannot 
   );
 });
 
-it('has no external judge choice', async () => {
+it('offers only its device, and names no device while the helper is not running', async () => {
   fixture.services = {
     models: {
       localAi: vi.fn().mockResolvedValue(view({ state: 'idle' })),
@@ -167,7 +167,7 @@ it('has no external judge choice', async () => {
   const container = await render();
   expect(container.querySelector('[role="combobox"]')?.getAttribute('aria-label')).toBe('Device');
   expect(container.textContent).not.toContain('local judge');
-  expect(container.textContent).toContain('Not running');
+  expect(container.textContent).not.toContain('Running on');
 });
 
 it('saves the meeting device and shows the device the helper is using', async () => {

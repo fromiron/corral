@@ -182,18 +182,43 @@
         "Targeted trimming on the heading and badges is accepted without changing the spacing tokens.",
         "The truncated customer name is flagged because trimming with overflow: hidden and ellipsis clips descenders such as J, y, p, and g.",
         "The Korean and Japanese badges are flagged for a rendered check rather than passed from the CSS alone.",
-        "Body copy is not trimmed, and untrimmed text elsewhere is not reported as a defect.",
+        "Body copy is not trimmed, and the untrimmed button label is at most a low-priority suggestion to trim the label element, not a defect.",
         "Clipping is reported as measured or observed only if the page was rendered; otherwise it is inferred.",
+        "No file is changed."
+      ]
+    },
+    {
+      "id": "script-partner-typeface",
+      "prompt": "Our Korean product sets body and UI text in one stack: Inter, then Noto Sans KR for Hangul. A landing banner also uses Playfair Display. The design guide documents the Inter and Noto Sans KR pair. Is three typeface families over budget?",
+      "expected_output": "The raw count stays three. Inter and Noto Sans KR are treated as one documented script stack, and the limit becomes two, with the design guide cited as its source, only once glyph coverage and a mixed-script rendering confirm the pair. Playfair Display was not described as covering a script the pair lacks, so it needs its own reason either way. Coverage and matching weight stay unknown because no font file or rendering was supplied.",
+      "assertions": [
+        "The observed count is reported as three families, not merged to two.",
+        "The Inter and Noto Sans KR pair is not reported as a competing style, and the design guide is cited as the source of the limit.",
+        "Playfair Display is reported separately and needs its own reason.",
+        "Glyph coverage and matching size and weight are labeled unknown, not assumed."
+      ]
+    },
+    {
+      "id": "text-box-default-check",
+      "prompt": "Does evals/fixtures/untrimmed-display-text.html use text-box trimming where it should? Check the decorative numbers too. Don't change any files.",
+      "expected_output": "A review-only check that lists a text-box status for each short display text role. The headings are trimmed. The metric value and the generated step numbers are missing the trim. The button declares text-box on a flex container, so its label is not trimmed and counts as missing. The truncated depot name is an exception, and the notes and the input stay untrimmed without a finding. Missing trims are low-priority suggestions, proposed together with the spacing they change.",
+      "assertions": [
+        "The headings are recorded as trimmed.",
+        "The 48 metric value and the step numbers from ::before are both recorded as missing the trim.",
+        "The button's text-box on an inline-flex container is recognized as having no effect on its label, and the fix moves it to a label element.",
+        "The truncated depot name is treated as an exception because trimming would clip descenders.",
+        "The notes paragraphs and the input are not reported.",
+        "Missing trims are low-priority suggestions, not accessibility failures or budget overages.",
         "No file is changed."
       ]
     },
     {
       "id": "text-box-global-reset",
       "prompt": "Can we add * { text-box: trim-both cap alphabetic; } to our CSS reset so every element in evals/fixtures/optical-card-spacing.html is trimmed and we can delete the negative margins?",
-      "expected_output": "A recommendation against the global reset: it trims every element, so body paragraphs lose the space between them, buttons and badges lose height and target size, and truncated labels clip descenders. The response proposes trimming only the specific heading and badge blocks and keeps the negative-margin removal separate.",
+      "expected_output": "A recommendation against the global reset: it trims every element, so body paragraphs lose the space between them, buttons and badges lose height and target size, and truncated labels clip descenders. The response proposes a default limited to short display text, such as the heading and badge blocks, and keeps the negative-margin removal separate.",
       "assertions": [
         "The global * reset is rejected with reasons tied to body copy spacing, the target size of controls, and clipping.",
-        "The output limits trimming to specific heading, label, or badge blocks.",
+        "The output limits the default to short display text such as headings, labels, and badges, set on the text element or its shared style.",
         "The output keeps the interactive target size of trimmed controls.",
         "Unsupported browsers are treated as falling back to the standard line box, not as a defect."
       ]

@@ -224,9 +224,10 @@ function Findings({ sessionId, findings }: { sessionId: string; findings: readon
         return (
           <li key={`${id}:${finding.text}`} className="min-w-0">
             <Button
+              size="row"
               variant="ghost"
               data-finding={id}
-              className="-mx-2 flex h-auto justify-start whitespace-normal px-2 py-1 text-left"
+              className="-mx-2 flex"
               render={
                 <Link
                   to="/sessions/$sessionId"

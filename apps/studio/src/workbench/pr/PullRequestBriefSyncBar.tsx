@@ -111,7 +111,7 @@ export function PullRequestBriefSyncBar({
         <Button
           variant="ghost"
           className="px-2"
-          render={<Link {...navigation.link('pull-requests', session.projectId)} />}
+          render={<Link {...navigation.link('project', session.projectId, 'row:pull-requests')} />}
         >
           {t('settings')}
         </Button>

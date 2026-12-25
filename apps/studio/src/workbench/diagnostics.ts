@@ -43,7 +43,7 @@ export type DiagnosticCause =
   | { kind: 'localAiFailed' }
   | { kind: 'localAiError' };
 /** Where an existing screen recovers the problem, or a fresh check. */
-export type DiagnosticAction = 'models' | 'workspace' | 'retry';
+export type DiagnosticAction = 'models' | 'project' | 'retry';
 
 export interface DiagnosticRow {
   id: DiagnosticId;
@@ -138,7 +138,7 @@ function folderRow(folder: DiagnosticsReport['folder']): DiagnosticRow {
     case 'failed':
       return { id, tone: 'error', status: 'failed', causes: [], action: 'retry' };
     case 'unbound':
-      return { id, tone: 'attention', status: 'unbound', causes: [], action: 'workspace' };
+      return { id, tone: 'attention', status: 'unbound', causes: [], action: 'project' };
   }
   if (folder.missing)
     return {
@@ -146,7 +146,7 @@ function folderRow(folder: DiagnosticsReport['folder']): DiagnosticRow {
       tone: 'error',
       status: 'missing',
       causes: [{ kind: 'folderMissing' }],
-      action: 'workspace',
+      action: 'project',
     };
   const causes: DiagnosticCause[] = folder.isGit ? [] : [{ kind: 'notGit' }];
   return { id, tone: causes.length ? 'attention' : 'ok', status: 'linked', causes };

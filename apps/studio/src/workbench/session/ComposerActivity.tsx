@@ -1,44 +1,31 @@
+import type { WorkPhase } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
 import type { Presence } from '@corral/react';
 import {
+  ActivityBar,
   type ActivityBarLine,
   type ActivityBarRole,
   type ActivityTarget,
   Button,
   MetaDot,
-  Tooltip,
 } from '@corral/react/components';
-import { ListChecks } from '@corral/react/icons';
-import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useSessionMissing } from '../../sessionConnection.ts';
-import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import { useChatRunLabelRef } from '../shownRunView.ts';
 import {
   ActivityAnnouncements,
-  ActivityContext,
   actionLabel,
-  activityContextShown,
   activityPlanShown,
-  ChangesChip,
   ComposerPlan,
   RunLink,
   unansweredAttention,
 } from '../widgets/ChatWidgets.tsx';
-import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
 import { ComposerQueue, type SessionQueue } from './ComposerQueue.tsx';
-import type { PanelResponse } from './PendingTray.tsx';
 import { revealPendingTray, useRespondInConversation, useTrayStore } from './pendingTrayState.ts';
-import { useLineHold } from './settle.ts';
 import { type ActivityRole, roleSeen, useActivity } from './useActivity.ts';
 
 const toMs = (value: string | null | undefined) => (value ? Date.parse(value) : undefined);
-
-/**
- * The session panel shows its changes tab (selected, the panel beside, maximized or a drawer):
- * the tab says the change count, so the bar does not (features/composer-flow.md 활동 바, rule 4).
- */
-export const ChangesTabShownContext = createContext(false);
 
 /**
  * The composer's activity bar, wired: what the session's run and its roles do, what waits on the
@@ -53,8 +40,7 @@ export function ComposerActivity({
   revealRun,
   notice = null,
   line: composerLine = null,
-  unsent = false,
-  response,
+  work = null,
   queue,
 }: {
   sessionId: string;
@@ -70,35 +56,23 @@ export function ComposerActivity({
   /** What went wrong with a run command just pressed; the line says it where a refusal is said. */
   notice?: string | null;
   line?: ActivityBarLine | null;
-  unsent?: boolean;
-  response?: PanelResponse | null;
+  /** The request goes on after its run ended: checks, review, the wait for its result. */
+  work?: { runId: string; phase: WorkPhase; paused: boolean } | null;
   queue?: SessionQueue | undefined;
 }) {
   const t = useTranslations('Activity');
   const format = useFormatter();
-  const session = useTranslations('Sessions');
-  const events = useTranslations('Events');
-  const harness = useTranslations('Harness');
+  const twork = useTranslations('WorkResult');
   const expired = useSessionMissing();
   const tp = useTranslations('Presence');
   const tw = useTranslations('Widgets');
-  const ta = useTranslations('Approvals');
-  const changesTabShown = useContext(ChangesTabShownContext);
-  const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [openedRun, setOpenedRun] = useState<string | null>(null);
-  const current = queue ? sessionId : (ownActive?.runId ?? sessionId);
-  const open = response
-    ? response.details && response.runId === ownActive?.runId
-    : openedRun === current;
+  const current = ownActive?.runId ?? sessionId;
+  const open = openedRun === current;
   if (openedRun && !open) setOpenedRun(null);
-  const [deciding, setDeciding] = useState(false);
-  // Read at the press itself: two presses before the page draws again send one decision.
-  const decidingNow = useRef(false);
-  // A decision sent from the line and refused: the line says so and leaves the card to answer.
-  const [refused, setRefused] = useState<{ approvalId: string; message: string } | null>(null);
   const activity = useActivity({ ownActive, anchor, open });
-  const { input, line, model, store, projection } = activity;
+  const { input, line, model, projection } = activity;
   const tray = useTrayStore();
   const respond = useRespondInConversation();
   const run = input.run;
@@ -110,38 +84,49 @@ export function ComposerActivity({
   const showTray = () => (respond ? respond() : revealPendingTray(tray, sessionId));
 
   const planStatus = model?.live && model.plan.status.state === 'ready' ? model.plan.status : null;
+  const [countBeforeReload, setCountBeforeReload] = useState({ runId: '', completed: 0, total: 0 });
   const counted =
-    planStatus && 'completed' in planStatus && planStatus.total > 0 ? planStatus : null;
+    planStatus && 'completed' in planStatus && planStatus.total > 0
+      ? planStatus
+      : model?.live &&
+          model.plan.status.state === 'loading' &&
+          countBeforeReload.runId === model.runId
+        ? countBeforeReload
+        : null;
+  if (
+    model?.runId &&
+    counted &&
+    counted !== countBeforeReload &&
+    (countBeforeReload.runId !== model.runId ||
+      countBeforeReload.completed !== counted.completed ||
+      countBeforeReload.total !== counted.total)
+  )
+    setCountBeforeReload({
+      runId: model.runId,
+      completed: counted.completed,
+      total: counted.total,
+    });
   const plan = planStatus && 'plan' in planStatus ? planStatus.plan : null;
   // Collapsed, the line names the step in progress; open, the Todo shows it.
   const step =
     plan && !open
       ? (plan.items.find((item) => item.status === 'in_progress')?.title ?? null)
       : null;
-  // Left out of the parts, not only the chip, so no dot stays behind for it.
-  const changes = Boolean(
-    model?.live && model.runId && !changesTabShown && model.chips.includes('changes'),
-  );
-  const parts =
-    counted || changes ? (
-      <>
-        {counted ? (
-          <span data-testid="activity-plan" className="shrink-0 whitespace-nowrap tabular-nums">
-            {tw('planClosed', { done: counted.completed, total: counted.total })}
+  const parts = counted ? (
+    <>
+      <span data-testid="activity-plan" className="shrink-0 whitespace-nowrap tabular-nums">
+        {tw('planClosed', { done: counted.completed, total: counted.total })}
+      </span>
+      {step ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <MetaDot />
+          <span data-testid="activity-step" className="min-w-0 max-w-64 truncate" title={step}>
+            {step}
           </span>
-        ) : null}
-        {counted && step ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <MetaDot />
-            <span data-testid="activity-step" className="min-w-0 max-w-64 truncate" title={step}>
-              {step}
-            </span>
-          </span>
-        ) : null}
-        {counted && changes ? <MetaDot /> : null}
-        {changes && model ? <ChangesChip model={model} /> : null}
-      </>
-    ) : null;
+        </span>
+      ) : null}
+    </>
+  ) : null;
 
   /** A role's line: its activity, its name among several, its state where no row says it. */
   const roleLine = (role: ActivityRole, others: number, stateShown: boolean): ActivityBarLine => {
@@ -165,37 +150,6 @@ export function ComposerActivity({
       startedAt: toMs(role.startedAt),
     };
   };
-
-  const decide = (approvalId: string, decision: 'approve' | 'reject') => {
-    if (!store || decidingNow.current) return;
-    decidingNow.current = true;
-    setDeciding(true);
-    void store
-      .getState()
-      .resolveApproval(approvalId, decision)
-      .then((receipt) => {
-        if (receipt?.error) setRefused({ approvalId, message: receipt.error.message });
-      })
-      // Unconfirmed: the run's store keeps the command and checks it again, never as a new one.
-      .catch(() => undefined)
-      .finally(() => {
-        decidingNow.current = false;
-        setDeciding(false);
-      });
-  };
-  // The approval on the line. One that takes another's place waits a moment before a press, and
-  // so does the View that comes there before it; the first on the line is taken at once when it is
-  // drawn with its buttons, and its buttons coming where View was painted (its own, or a count
-  // line's) wait too. The wait counts from the frame that paints them, again each time they come
-  // back while it runs, reduced motion or not.
-  const lineApproval =
-    line.kind === 'waiting' && line.item?.kind === 'approval' ? line.item.approvalId : null;
-  const [decisionsShown, setDecisionsShown] = useState(false);
-  const settled = !useLineHold({
-    requestKey: lineApproval,
-    decide: decisionsShown,
-    waiting: line.kind === 'waiting',
-  });
 
   const closed = ((): ActivityBarLine | null => {
     if (activity.quietSince !== null && ownActive && onViewRun && !notice)
@@ -223,49 +177,19 @@ export function ComposerActivity({
         };
       case 'waiting': {
         const item = line.item;
-        const refusal =
-          item?.kind === 'approval' && refused?.approvalId === item.approvalId ? refused : null;
-        const approval =
-          item?.kind === 'approval' &&
-          item.decidable &&
-          !refusal &&
-          projection?.approvals[item.approvalId];
-        const tool = approval ? approval.tool : undefined;
-        const state =
-          run && !input.visible.has(`run:${run.runId}`)
-            ? stateOf(run.presence, `run:${run.runId}`)
-            : undefined;
         return {
           glyph: 'waiting',
           tone: 'warning',
-          ...(state ? { state } : {}),
-          // A refused decision says so, as its card does; the card answers it again.
-          ...(refusal ? { warning: true } : {}),
-          text: refusal
-            ? ta('refused', { message: refusal.message })
-            : item
-              ? item.subject
-              : t('waiting', { count: line.count }),
-          ...(approval
-            ? {
-                approval: {
-                  subject: item.subject,
-                  approveLabel: tool ? ta('approveTool') : ta(`approveAs.${approval.kind}`),
-                  denyLabel: tool ? ta('rejectTool') : ta(`rejectAs.${approval.kind}`),
-                  onApprove: () => decide(approval.approvalId, 'approve'),
-                  onDeny: () => decide(approval.approvalId, 'reject'),
-                  disabled: deciding || !settled,
-                },
-              }
-            : {}),
-          // The whole request is on its card.
-          action: { label: t('view'), onClick: showTray, disabled: !settled },
+          text: item
+            ? `${t(`waitingFor.${item.kind}`)} · ${item.subject}`
+            : t('waiting', { count: line.count }),
+          action: { label: t('view'), onClick: showTray },
         };
       }
       case 'role':
         return roleLine(line.role, line.others, true);
       case 'target':
-        return roleLine(line.role, 0, line.stateShown);
+        return roleLine(line.role, 0, true);
       case 'summary': {
         if (!run) return null;
         const priorToolFailure =
@@ -273,9 +197,13 @@ export function ComposerActivity({
           model?.action.summary === 'failure' &&
           model.failedExecutionId &&
           projection?.executions[model.failedExecutionId]?.status === 'active';
-        const attention = !priorToolFailure && unansweredAttention(model);
+        const attention =
+          !priorToolFailure &&
+          unansweredAttention(model) &&
+          !input.visible.has(`attention:${model?.runId}`);
         if (!run.live && run.presence.kind === 'succeeded' && !attention) return null;
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
+        if (!state && !attention && !parts) return null;
         return {
           glyph: state || attention || run.presence.tone !== 'active' ? run.presence.glyph : null,
           tone: run.presence.tone,
@@ -286,7 +214,6 @@ export function ComposerActivity({
             ? {
                 action: {
                   label: tw(model.failedExecutionId ? 'actionOpenFailure' : 'actionOpenRun'),
-                  compactLabel: t('checkRun'),
                   // The exact run's own place: its failed steps, else its record.
                   render: (
                     <RunLink model={model} executionId={model.failedExecutionId ?? undefined} />
@@ -332,133 +259,53 @@ export function ComposerActivity({
     const { state: _written, ...rest } = closed;
     return rest;
   })();
-  const status = projection?.status;
   const sending = activity.sending;
-  const shownId = response?.runId ?? ownActive?.runId ?? model?.runId;
-  const reviewFirst =
-    response?.kind === 'recover' &&
-    model?.runId === response.runId &&
-    model.action.summary === 'unclear'
-      ? actionLabel(model, tw)
+  const workLine: ActivityBarLine | null =
+    work && !input.visible.has(`work:${work.runId}`)
+      ? {
+          glyph: work.paused || work.phase === 'awaiting_approval' ? 'waiting' : 'running',
+          tone: work.paused || work.phase === 'awaiting_approval' ? 'warning' : 'neutral',
+          text: twork(work.paused ? 'paused' : work.phase),
+        }
       : null;
-  const approvalShown = response?.kind === 'approval' && response.expanded && !open;
-  const responseLine: ActivityBarLine | null = response
-    ? (response.work?.line ?? {
-        glyph: response.kind === 'recover' ? 'failed' : 'waiting',
-        tone: response.kind === 'notice' ? 'neutral' : 'warning',
-        text:
-          response.kind === 'recover'
-            ? events('runInterrupted')
-            : response.kind === 'approval'
-              ? approvalShown
-                ? undefined
-                : tw('actionApproval')
-              : response.kind === 'question'
-                ? tw('actionQuestion')
-                : response.kind === 'notice'
-                  ? harness('extensionNotice')
-                  : session('neededNow'),
-      })
-    : null;
-  const shownLine =
-    responseLine ??
-    composerLine ??
-    said ??
-    (ownActive
-      ? {
-          glyph: 'running' as const,
-          tone: 'neutral' as const,
-          ...(queue ? {} : { text: t('bar') }),
-        }
-      : null);
-  const visible = !!(notice || shownLine || model?.live || queue);
-  const matched = !response || response.runId === ownActive?.runId;
-  const barLine: ActivityBarLine | null =
-    notice && matched
-      ? {
-          glyph: said?.glyph ?? 'failed',
-          tone: 'warning',
-          warning: true,
-          ...(said?.state ? { state: said.state } : {}),
-          text: notice,
-          ...(said?.action ? { action: said.action } : {}),
-        }
-      : shownLine;
+  const shownLine = (line.kind === 'waiting' ? said : null) ?? composerLine ?? workLine ?? said;
+  const paused = Boolean(ownActive && projection?.status === 'paused');
+  const barLine: ActivityBarLine | null = notice
+    ? {
+        glyph: said?.glyph ?? 'failed',
+        tone: 'warning',
+        warning: true,
+        ...(said?.state ? { state: said.state } : {}),
+        text: notice,
+        ...(said?.action ? { action: said.action } : {}),
+      }
+    : shownLine;
   const barRef = useChatRunLabelRef(anchor, input.visible, barLine?.state?.target);
   return (
     <div
       ref={barRef}
       data-testid="activity-bar"
-      data-run={response?.work?.phase ?? (run ? run.presence.kind : 'none')}
-      data-live={run?.live || response?.work ? '' : undefined}
+      data-run={work?.phase ?? (run ? run.presence.kind : 'none')}
+      data-live={run?.live || work ? '' : undefined}
       data-line={line.kind}
-      data-panel-run={shownId}
-      data-panel-request={response?.kind}
       className={
-        visible ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5' : undefined
+        barLine || paused || queue
+          ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5'
+          : undefined
       }
     >
-      <ComposerQueue
-        queue={queue}
+      <ActivityBar
         line={barLine}
-        keepLine={!centeredEmpty && !unsent && !!barLine}
-        leading={
-          reviewFirst && shownId && onViewRun ? (
-            <Button size="compact" variant="ghost" onClick={() => onViewRun(shownId)}>
-              {harness('reviewRecoveryRun')}
+        end={
+          paused ? (
+            <Button variant="ghost" size="compact" disabled={sending} onClick={onResume}>
+              {t('resume')}
             </Button>
           ) : null
         }
-        response={
-          response ? (
-            <>
-              {reviewFirst ? (
-                <p data-recovery-warning={shownId} className="mb-1.5 text-caption text-warning">
-                  {reviewFirst}
-                </p>
-              ) : null}
-              {response.body}
-            </>
-          ) : undefined
-        }
-        showActivity={!!response && open}
-        end={
-          visible ? (
-            <>
-              {response?.navigation}
-              {ownActive && response && matched && projection ? (
-                <Tooltip content={t('details')}>
-                  <Button
-                    variant="ghost"
-                    size="icon-compact"
-                    data-panel-activity=""
-                    aria-pressed={open}
-                    aria-label={t('details')}
-                    onClick={response.showDetails}
-                  >
-                    <ListChecks />
-                  </Button>
-                </Tooltip>
-              ) : null}
-              {matched && ownActive && status === 'paused' ? (
-                <Button variant="ghost" size="compact" disabled={sending} onClick={onResume}>
-                  {t('resume')}
-                </Button>
-              ) : null}
-              {model?.live && model.runId && shownId === model.runId ? (
-                <OverviewAccess compact={!!response} />
-              ) : null}
-            </>
-          ) : null
-        }
-        roles={matched ? roles : []}
+        roles={roles}
         // Only sections with something in them: an ended run with none leaves no empty panel.
-        plan={matched && activityPlanShown(model) ? <ComposerPlan key={model?.runId} /> : undefined}
-        context={
-          visible && matched && model && activityContextShown(model) ? (
-            <ActivityContext model={model} />
-          ) : undefined
-        }
+        plan={activityPlanShown(model) ? <ComposerPlan key={model?.runId} /> : undefined}
         announcements={
           <>
             <ActivityAnnouncements model={model} />
@@ -470,12 +317,10 @@ export function ComposerActivity({
             </p>
           </>
         }
-        open={response ? response.expanded : open}
-        onOpenChange={
-          response ? response.setExpanded : (value) => setOpenedRun(value ? current : null)
-        }
-        onDecisionsChange={setDecisionsShown}
+        open={open}
+        onOpenChange={(value) => setOpenedRun(value ? current : null)}
       />
+      <ComposerQueue key={sessionId} queue={queue} />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   FILE_TOOLS,
   GenerateImageArgs,
   HashlineEditInput,
+  isAssistant,
   LspQuery,
   MCP_SEARCH_SOURCE,
   PiEditInput,
@@ -16,6 +17,7 @@ import {
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  ProposeRequest,
   piExecutionTools,
   ReadBatchArgs,
   RecallRequest,
@@ -29,6 +31,7 @@ import {
   type ToolProposal,
   UserInputRequest,
   usesOnDemandTools,
+  WorkspaceStatusRequest,
   workPlanProblem,
 } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
@@ -96,6 +99,7 @@ export interface ToolGateView extends ModelGateView {
   externalTools: boolean;
   webAccess?: { selected: boolean; sourceFromSearch: boolean };
   recall?: boolean;
+  workspaceStatus?: boolean;
   ciLogs?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
@@ -305,6 +309,7 @@ const agentAllowlist: Gate<ToolGateView> = {
     if (proposal.name === 'report_claims') {
       if (
         input.meeting ||
+        isAssistant(input.agent) ||
         (input.agent.externalAgentId && !view.externalClaims) ||
         (view.descriptor && view.descriptor.source !== 'corral')
       )
@@ -585,6 +590,23 @@ const agentAllowlist: Gate<ToolGateView> = {
       return RecallRequest.safeParse(args).success
         ? allow
         : refuse('SCHEMA_INVALID', 'invalid recall request');
+    }
+    if (proposal.name === 'workspace_status' || proposal.name === 'propose') {
+      if (
+        !view.workspaceStatus ||
+        input.meeting ||
+        !input.agent.allowedWorkTools.includes(proposal.name) ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('only the assistant reads the state of work and proposes');
+      if (proposal.name === 'workspace_status')
+        return WorkspaceStatusRequest.safeParse(args).success
+          ? allow
+          : refuse('SCHEMA_INVALID', 'invalid status request');
+      const wanted = ProposeRequest.safeParse(args);
+      return wanted.success
+        ? allow
+        : refuse('SCHEMA_INVALID', wanted.error.issues[0]?.message ?? 'invalid proposal');
     }
     if (proposal.name === 'ci_logs') {
       if (

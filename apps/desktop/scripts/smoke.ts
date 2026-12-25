@@ -472,7 +472,7 @@ try {
     .toBe(true);
   assert.deepEqual(errors, []);
   console.log(
-    'DW-07 passed: isolated desktop, SQLite history, draft/theme/route, single instance, quit while runs go, renderer/sidecar recovery, startup retry and workspace reopening; no host Node/pnpm.',
+    'Smoke passed: isolated desktop, SQLite history, draft/theme/route, single instance, quit while runs go, renderer/sidecar recovery, startup retry and workspace reopening; no host Node/pnpm.',
   );
 } finally {
   console.log('Cleaning up isolated app');

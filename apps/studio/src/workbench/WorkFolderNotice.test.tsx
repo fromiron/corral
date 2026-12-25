@@ -64,20 +64,20 @@ const nameOf = (container: HTMLElement) =>
     .querySelector('[data-testid="folder-access"], [data-testid="working-copy-chip"]')
     ?.getAttribute('aria-label');
 
-// workbench.md: the folder state is said by one mark, of one size in one place, in all five
-// states. Its sentence is its name and tooltip, never visible words that the line would cut.
-it('says every folder state with one mark: no visible words, the sentence as its name', async () => {
+// composer-flow.md: the folder state is one mark in one place in every state: an icon and a few
+// words that are never cut, with the whole sentence as its name and tooltip.
+it('says every folder state with one mark: a short word beside the icon, the sentence as its name', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const glyphs = new Map<string, string>();
   try {
-    for (const [access, name] of [
-      ['copy', 'agentCopy'],
-      ['direct', 'agentDirect'],
-      ['unlinked', 'agentNoFiles makeCopyThere.'],
-      ['missing', 'agentFolderMissing checkFolder.'],
+    for (const [access, name, word] of [
+      ['copy', 'agentCopy', 'worktree'],
+      ['direct', 'agentDirect', 'direct'],
+      ['unlinked', 'agentNoFiles makeCopyThere.', 'makeCopyThere'],
+      ['missing', 'agentFolderMissing checkFolder.', 'checkFolder'],
     ] as const) {
       await act(async () =>
         root.render(<FolderAccessNotice access={access} onAction={() => {}} />),
@@ -87,11 +87,11 @@ it('says every folder state with one mark: no visible words, the sentence as its
       );
       expect(marks, access).toHaveLength(1);
       const mark = marks[0] as HTMLElement;
-      expect(container.textContent, access).toBe('');
+      expect(container.textContent, access).toBe(word);
       expect(mark.getAttribute('aria-label'), access).toBe(name);
       expect(mark.querySelector('svg'), access).not.toBeNull();
-      // One size, never cut and never giving way to the rest of the line.
-      expect(mark.className, access).toMatch(/\bsize-7\b|\bh-7\b/);
+      // One height, never cut and never giving way to the rest of the line.
+      expect(mark.className, access).toMatch(/\bh-7\b/);
       expect(mark.className, access).toContain('shrink-0');
       expect(mark.className, access).not.toMatch(/\btruncate\b|\bgrow\b|basis-0/);
       if (access === 'copy' || access === 'direct') {
@@ -116,7 +116,7 @@ it('says every folder state with one mark: no visible words, the sentence as its
   }
 });
 
-it('an unlinked folder is an icon button that says the agent cannot read or change files and offers the worktree setup', async () => {
+it('an unlinked folder is a button that says the agent cannot read or change files and offers the worktree setup', async () => {
   fixture.binding.mockResolvedValue(null);
   fixture.worktree.mockResolvedValue(null);
   const action = vi.fn();
@@ -124,8 +124,7 @@ it('an unlinked folder is an icon button that says the agent cannot read or chan
   try {
     await render('one', 'project', '', action);
     const chip = container.querySelector('button');
-    // No folder: the kit icon button alone on the tool line; the sentence is its name and tooltip.
-    expect(chip?.textContent).toBe('');
+    expect(chip?.textContent).toBe('makeCopyThere');
     expect(chip?.querySelector('svg')).not.toBeNull();
     expect(chip?.getAttribute('aria-label')).toBe('agentNoFiles makeCopyThere.');
     expect(container.querySelectorAll('button')).toHaveLength(1);

@@ -68,7 +68,7 @@ Coordinator는 요청을 접수할 때 요청의 명시적 권한 방식, 대화
 
 ## 명령·편집·미리보기
 
-일반 명령·service는 실제 워크트리, Coordinator 승인·effect, 소유 프로세스 lease를 사용한다. `run_check`의 등록 argv·고정 검증 사본과 혼동하지 않는다. Hashline은 버전 있는 명시 선택 방식이다. 작성창의 **이번 요청의 도구**에서 [편집 방식](desktop-contract.md#abs-03--hashline), [이미지 프로필](models-and-resources.md#이미지-프로필), 하네스 판을 따로 선택한다. 선택을 적용하면 입력란에 표시하고 전송이나 대기열 저장이 성공하면 지운다. 이 선택은 대화의 기본값을 바꾸지 않는다. 미지원 외부 에이전트나 사용할 수 없는 설정은 해당 항목에서 이유를 알려 주고 시작하지 않는다.
+일반 명령·service는 실제 워크트리, Coordinator 승인·effect, 소유 프로세스 lease를 사용한다. `run_check`의 등록 argv·고정 검증 사본과 혼동하지 않는다. Hashline은 버전 있는 명시 선택 방식이다. 작성창의 **이번 요청의 도구**에서 [편집 방식](desktop-contract.md#hashline), [이미지 프로필](models-and-resources.md#이미지-프로필), 하네스 판을 따로 선택한다. 선택을 적용하면 입력란에 표시하고 전송이나 대기열 저장이 성공하면 지운다. 이 선택은 대화의 기본값을 바꾸지 않는다. 미지원 외부 에이전트나 사용할 수 없는 설정은 해당 항목에서 이유를 알려 주고 시작하지 않는다.
 
 [Proof Brief](features/proof-brief.md)의 비교는 고정된 두 tree의 별도 사본에서만 실행한다. 각 포트의 소유권, readiness, 종료와 사본 정리를 확인한다. 기존 워크트리의 단일 작성자 계약은 그대로 적용된다.
 

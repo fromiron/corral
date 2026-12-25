@@ -10,6 +10,7 @@ import {
 } from '@corral/react/components';
 import { Check } from '@corral/react/icons';
 import { useFormatter, useTranslations } from 'use-intl';
+import { useMeetingPeople } from './meetingPeople.ts';
 import { rankedScores, roundMeta } from './meetingSelection.ts';
 import { LINE_BUTTON } from './session/EntryStatus.tsx';
 
@@ -25,10 +26,11 @@ type Selection = NonNullable<RoundView['selection']>;
 export function MeetingRoundStatus({ round, config }: { round: RoundView; config: MeetingConfig }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBoard');
+  const { nameOf } = useMeetingPeople(config);
   const nameIn = (id: string) =>
-    id === SECRETARY_ID
-      ? t('secretary')
-      : config.participants.find((person) => person.participantId === id)?.name;
+    id === SECRETARY_ID || config.participants.some((person) => person.participantId === id)
+      ? nameOf(id)
+      : undefined;
   const meta = round.blind ? null : roundMeta(round, nameIn);
   if (round.blind)
     return (

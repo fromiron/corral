@@ -19,7 +19,7 @@ async function prepare(page: Page, corral: Harness) {
 }
 
 async function attach(page: Page) {
-  await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to request', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Attach instructions or memory', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Attach instructions or memory', exact: true });
   await dialog

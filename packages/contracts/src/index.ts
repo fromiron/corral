@@ -1,6 +1,7 @@
 export * from './acp-outcomes.ts';
 export * from './acp-registry.ts';
 export * from './acp-registry-install.ts';
+export * from './assistant.ts';
 export * from './attachments.ts';
 export type * from './attempt-groups.ts';
 export { canonicalJson } from './canonical-json.ts';

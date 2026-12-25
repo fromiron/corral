@@ -22,6 +22,7 @@ export interface Preferences {
   inAppNotifications: boolean;
   chatDensity: ChatDensity;
   density: InterfaceDensity;
+  newAdvisor: string | null;
 }
 
 export const PREFERENCES_KEY = 'corral:workbench:v1';
@@ -37,6 +38,7 @@ const defaults: Preferences = {
   inAppNotifications: true,
   chatDensity: 'basic',
   density: 'default',
+  newAdvisor: null,
 };
 
 export function parsePreferences(raw: string | null): Preferences {
@@ -61,6 +63,8 @@ export function parsePreferences(raw: string | null): Preferences {
           ? value.chatDensity
           : 'basic',
       density: value.density === 'compact' ? 'compact' : 'default',
+      newAdvisor:
+        typeof value.newAdvisor === 'string' && value.newAdvisor ? value.newAdvisor : null,
     };
   } catch {
     return { ...defaults };

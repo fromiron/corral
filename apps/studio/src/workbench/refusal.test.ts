@@ -32,6 +32,12 @@ describe('refused start (UX-04)', () => {
     expect(refusalKind({ message: 'Choose an item before continuing.' })).toBe('other');
   });
 
+  it('says that required checks need a working copy, in place of the server’s words', () => {
+    expect(
+      refusalKind({ code: 'POLICY_DENIED', message: 'Required checks need a working copy' }),
+    ).toBe('checksNeedCopy');
+  });
+
   it('calls a lost answer a network failure, not a refusal', () => {
     expect(refusalKind({ network: true, message: 'Failed to fetch' })).toBe('network');
   });
@@ -88,6 +94,17 @@ it('distinguishes unsupported image input from missing credentials', () => {
       message: 'this model has no confirmed image input support',
     }),
   ).toBe('image');
+  const agent = { code: 'CAPABILITY_DENIED', reason: 'images_not_supported' } as const;
+  expect(
+    refusalKind({ ...agent, message: 'The selected external agent does not support images.' }),
+  ).toBe('image');
+  expect(
+    refusalKind({
+      ...agent,
+      message:
+        'Check the external agent in Settings to confirm image support before sending images.',
+    }),
+  ).toBe('agentImage');
   expect(
     refusalKind({
       code: 'CAPABILITY_DENIED',

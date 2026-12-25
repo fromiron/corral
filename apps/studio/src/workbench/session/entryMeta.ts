@@ -91,8 +91,10 @@ export interface EntryPlacement {
   emptyFor: Map<string, string>;
   /** Carried requests whose source message is in the conversation, which says it was carried. */
   sourced: Set<string>;
+  readWithin: Map<string, SessionEntry[]>;
   resendDropped: Map<string, SessionEntryDismissal>;
   superseded: Set<string>;
+  failedStarts: Map<string, SessionEntry[]>;
 }
 
 /**
@@ -113,14 +115,38 @@ export function placeEntries(
     carriesActions: new Set(),
     emptyFor: new Map(),
     sourced: new Set(),
+    readWithin: new Map(),
     resendDropped: new Map(),
     superseded: new Set(),
+    failedStarts: new Map(),
   };
   for (const entry of entries)
     if (entry.resend && entry.state === 'dismissed' && entry.dismissal)
       placement.resendDropped.set(entry.resend.of, entry.dismissal);
   const steers = entries.filter((entry) => entry.intent === 'steer' && entry.state !== 'dismissed');
-  const shown = entries.filter(inConversation);
+  const carries = entries.some((entry) => entry.carriedFrom);
+  const requests = new Map(
+    entries.flatMap((entry) =>
+      entry.intent !== 'steer' && entry.runId && inConversation(entry)
+        ? [[entry.runId, entry.entryId] as const]
+        : [],
+    ),
+  );
+  for (const steer of steers) {
+    const request = steer.runId ? requests.get(steer.runId) : undefined;
+    const directive = directiveOf(steer);
+    if (!steer.runId || !request || !inConversation(steer)) continue;
+    if (directive === undefined ? carries : directive?.status !== 'delivered') continue;
+    placement.readWithin.set(steer.runId, [
+      ...(placement.readWithin.get(steer.runId) ?? []),
+      steer,
+    ]);
+    placement.runOnly.add(steer.entryId);
+    placement.emptyFor.set(steer.entryId, request);
+  }
+  const shown = entries.filter(
+    (entry) => inConversation(entry) && !placement.emptyFor.has(entry.entryId),
+  );
   const started = (entry: SessionEntry) =>
     (entry.intent === 'next' || entry.intent === 'queue') && entry.runId != null;
   shown.forEach((entry, at) => {
@@ -153,5 +179,22 @@ export function placeEntries(
     placement.carriesActions.add(above.entryId);
     if (!entry.runId) placement.emptyFor.set(entry.entryId, above.entryId);
   }
+  let tries: SessionEntry[] = [];
+  shown.forEach((entry, at) => {
+    const next = shown[at + 1];
+    if (neverStarted(entry) && next && next.intent !== 'steer' && next.text === entry.text) {
+      tries.push(entry);
+      return;
+    }
+    for (const earlier of tries) {
+      placement.runOnly.add(earlier.entryId);
+      placement.emptyFor.set(earlier.entryId, entry.entryId);
+    }
+    if (tries.length) placement.failedStarts.set(entry.entryId, tries);
+    tries = [];
+  });
   return placement;
 }
+
+const neverStarted = (entry: SessionEntry) =>
+  entry.state === 'refused' && !entry.runId && !entry.carriedFrom && entry.intent !== 'steer';

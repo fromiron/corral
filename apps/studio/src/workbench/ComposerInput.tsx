@@ -51,7 +51,7 @@ import {
   triggerAt,
   valueCommand,
 } from './composerMenu.ts';
-import { useSkillDescription } from './harness/skillDescription.ts';
+import { useSkillDescription } from './harness/skillText.ts';
 import { type Preferences, sendKeyRole } from './preferences.ts';
 import { useCompositionKeys } from './useCompositionKeys.ts';
 

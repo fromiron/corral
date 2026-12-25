@@ -209,6 +209,30 @@ container. Label a shift measured only from coordinates read at runtime,
 including each animation frame, observed from a rendering or recording, and
 inferred from CSS alone.
 
+### Compare action outcomes (`compare-action-outcomes`)
+
+At the limited level, compare supplied callers of the same action under
+equivalent object, revision, permissions, state and input conditions.
+Record the explicit capability option that explains each exception.
+Different callbacks alone do not justify different effects. Trace the
+parent action and compare A/B results, impact, evidence and the smallest
+regression check. Flag unresolved callers and contradictory tests. Keep
+source-only runtime claims inferred or unknown. Do not claim a complete
+inventory, a helper run or an executed comparison from source alone.
+
+### Verify action recovery (`verify-action-recovery`)
+
+At the limited level, read supplied traces only. Follow one intent by target,
+revision and operation ID. Contrast the user's view, acknowledgement and
+authoritative result in event order. Separate attempts from effects, definitive
+rejection from uncertainty and older replies from newer drafts. Report the
+remaining safe read-only check. Never infer success from a dismissed alert,
+authorize a retry from a missing receipt, inject faults or replay a write.
+
+For both steps, use synthetic, redacted identifiers. Omit private content,
+local paths, secrets and request bodies. Pass matching evidence forward
+with its conditions. Never claim an unavailable skill ran.
+
 ### Review visuals (`review-visuals`)
 
 Produce:
@@ -258,8 +282,13 @@ hypotheses checked for contrast unless the user or brief excludes it, and leave
 its adoption as an open decision. Report contrast or reflow as measured only
 after checking the rendered proposal.
 
-Where optical spacing at text edges is in scope, prefer targeted `text-box`
-trimming to negative margins and offsets, and never put it in a global reset.
+Trim short display text with `text-box: trim-both cap alphabetic` by default:
+headings, control and badge labels, text beside icons, and decorative text such
+as metric values and step numbers. Leave long-form body copy, truncated text,
+and editable fields untrimmed. Set it on the text element or its shared style,
+never in a global reset or on a flex or grid wrapper. In an existing product,
+propose it together with the spacing it changes; a missing trim is a
+low-priority suggestion.
 Keep clearance on text that clips or truncates, keep the interactive size of
 trimmed controls, and keep the layout correct where `text-box` is unsupported.
 Korean, Japanese, and fallback fonts have their own metrics, so judge them only
@@ -303,7 +332,15 @@ word-for-word parity.
 
 ### Review motion (`review-motion`)
 
-For each motion pattern, record:
+For timing alone, compare like roles and triggers. Give the current token,
+delay and curve where known, reason for any variation and the smallest
+proposal. Distinguish a proposal from an applied change. Check immediate
+feedback and reversal. A larger surface can need longer. Retain supported
+brand expression when repetition, delay and safety checks allow it.
+Report normal playback and the reduced alternative separately. Source
+declarations alone cannot verify either. No full inventory is needed.
+
+For a full review, record for each pattern:
 
 - an id;
 - trigger;
@@ -320,11 +357,13 @@ For each motion pattern, record:
   other content, and has a way to pause, stop, or hide it;
 - the evidence state of the reduced-motion behavior.
 
-Scroll hijacking without an equivalent user-controlled mode, and moving content
-that starts automatically, lasts more than five seconds beside other content,
-and cannot be paused, stopped, or hidden, are hard failures. Flashing needs an
-analysis of the rendered content. Record behavior that could not be checked in
-the report's `unknowns`.
+Replace or remove scroll hijacking. A native scroll effect must leave
+content available without motion. Nonessential interaction motion needs
+a reduction or disable path. Moving content that starts automatically,
+lasts more than five seconds beside other content and cannot be paused,
+stopped or hidden fails unless the movement is essential to the activity.
+Brand expression alone cannot establish essentiality. Flashing needs an
+analysis of the rendered content. Record unchecked behavior in `unknowns`.
 
 ### Check accessibility (`check-accessibility`)
 
@@ -371,8 +410,12 @@ exist or changed, also run nested-radius coherence verification. When reusable
 components changed, verify required anatomy, states, content, responsive
 behavior, accessibility, and design-code parity. When affordances, action
 hierarchy, disclosure, grouping, or a design-system migration changed, run the
-matching conditional checks. When a mapped journey changed, repeat the affected
-runs and record the result as `journey-paths`; it stays unknown when no
+matching conditional checks. When normal motion changed, require both
+`motion-playback` and `reduced-motion`. Exercise first feedback, interruptions,
+final state and focus in each mode. Record each result separately. A mode
+that could not be exercised remains required and unknown.
+When a mapped journey changed, repeat the affected runs and record
+the result as `journey-paths`. It stays unknown when no
 required run pairs with an earlier run under the same journey, scenario, input
 method, viewport, and locale. When a container that resizes during interaction
 changed, read the operated control's position at runtime before the change,
@@ -381,10 +424,10 @@ settles, with normal and reduced-motion preferences, and record
 `control-anchor-stability`; it passes only on measured coordinates that never
 move more than `1px`. When spacing, containers, typography, `text-box`
 trimming, or a token proposal changed, run the matching checks and record them
-as `custom`. A pass on a runtime behavior (task execution, keyboard and focus,
-reflow, reduced motion, assistive technology) needs observed or measured
-evidence; a screenshot or an inference cannot pass it. Unknown results remain
-unknown.
+as `custom`. A pass on `primary-task`, `keyboard-focus`, `reflow`,
+`motion-playback`, `reduced-motion`, `assistive-technology` or `journey-paths`
+needs observed or measured runtime evidence. Screenshots and inferences
+cannot pass these checks. Record untested behavior as unknown.
 
 ## Dependency rules
 

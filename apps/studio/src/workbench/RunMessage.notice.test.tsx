@@ -29,6 +29,7 @@ vi.mock('../services.tsx', () => ({
 }));
 vi.mock('../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
+  remembered: (_key: string, initial: unknown) => initial,
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -287,7 +288,7 @@ it('shows a thinking indicator where the answer will appear until observed outpu
   expect(container.textContent).toContain('First words');
 });
 
-it('keeps the thinking indicator through a tool step, which it names', async () => {
+it('gives the wait to the step in progress, which names what it works on', async () => {
   const projection = emptyProjection('run_chat');
   projection.status = 'running';
   projection.executionOrder = ['lead'];
@@ -296,7 +297,6 @@ it('keeps the thinking indicator through a tool step, which it names', async () 
   const container = await show();
   const pending = () => container.querySelector('[data-testid="reply-pending"]');
   expect(pending()).not.toBeNull();
-  // The process is closed, so a step it lists does not end the wait: the wait names the step.
   await act(async () =>
     fixture.store?.setState({
       events: [
@@ -313,8 +313,11 @@ it('keeps the thinking indicator through a tool step, which it names', async () 
       ] as unknown as RunEvent[],
     }),
   );
-  expect(pending()).not.toBeNull();
-  expect(pending()?.textContent).toContain(messages.Turn.tool.read_file);
+  // One mark at a time: the step's own takes the place of the reply's.
+  expect(pending()).toBeNull();
+  const step = container.querySelector('[data-testid="live-steps"] [data-step="active"]');
+  expect(step?.textContent).toContain(messages.Turn.tool.read_file);
+  expect(step?.textContent).toContain('README.md');
 });
 
 it('keeps the thinking indicator for a step the turn does not list', async () => {

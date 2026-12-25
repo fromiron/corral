@@ -4,24 +4,18 @@ import { expect, it } from 'vitest';
 import { ActivityBar } from '../src/components/ActivityBar.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 
-const QUIET = { glyph: 'running', tone: 'active' } as const;
-const lineRow = (container: HTMLElement) =>
-  container.querySelector<HTMLElement>('[data-activity-bar] > div');
-it('holds one line with nothing to say, unless its place asks for none', () => {
-  const bar = (props: Partial<Parameters<typeof ActivityBar>[0]>) => {
+it('takes no place with nothing to say, and one line with words or a control', () => {
+  const height = (props: Partial<Parameters<typeof ActivityBar>[0]>) => {
     const { container, unmount } = render(
       <IntlProvider locale="en" messages={en} timeZone="UTC">
         <ActivityBar line={null} {...props} />
       </IntlProvider>,
     );
-    const classes = [...(lineRow(container)?.classList ?? [])];
+    const lines = container.querySelectorAll('[data-activity-bar] > .h-8').length;
     unmount();
-    return classes;
+    return lines;
   };
-  expect(bar({})).toContain('h-8');
-  expect(bar({ keepLine: false })).toContain('h-0');
-  expect(bar({ keepLine: false })).not.toContain('h-8');
-  // Something to say or to press still takes the line.
-  expect(bar({ keepLine: false, line: QUIET })).toContain('h-8');
-  expect(bar({ keepLine: false, end: <button type="button">Overview</button> })).toContain('h-8');
+  expect(height({})).toBe(0);
+  expect(height({ line: { glyph: 'running', tone: 'active' } })).toBe(1);
+  expect(height({ end: <button type="button">Resume</button> })).toBe(1);
 });

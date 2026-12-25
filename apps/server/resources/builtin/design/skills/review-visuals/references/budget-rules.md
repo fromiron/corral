@@ -125,6 +125,22 @@ Also record, per role:
   resolved size at each representative project width. The 200% resize check
   belongs to `check-accessibility`.
 
+Count typeface families as they are used, including the partner a product needs
+for another script. Treat two families as one complementary script stack, not as
+a competing style, only when all of these hold:
+
+- they sit in one font stack and serve the same type roles;
+- one covers characters of a supported language that the other lacks, such as
+  Hangul, kana, or kanji, confirmed in the font files or a rendering;
+- mixed-script text renders at matching apparent size and weight.
+
+When the project documents such a stack, set the `typeface_families` limit to
+its size and cite the document in `limit_source`. Otherwise keep the default
+limit and record an exception that names the languages and the coverage
+evidence; its `review-required` result asks for a person's confirmation and is
+not a defect. A family that covers no missing characters, or a partner given a
+style of its own, still needs its own reason.
+
 Compare typography with the project's declared tokens and representative
 multi-line rendering. Flag:
 
@@ -155,11 +171,36 @@ Inspect:
   controls;
 - an icon's alignment with the cap height or x-height of its label.
 
-Where the extra space is the problem, prefer native trimming—for example
+Trim that space by default on short display text: text read as a label, a mark,
+or a title rather than as running prose. Use
 `text-box: trim-both cap alphabetic;`, or the longhands `text-box-trim` and
-`text-box-edge`—over negative margins, magic-number offsets, or asymmetric
-padding. Keep the project's spacing tokens; trimming changes where the token is
-measured from, not the token.
+`text-box-edge`. Prefer it to negative margins, magic-number offsets, or
+asymmetric padding. The purpose is visual consistency: equal spacing values then
+look equal without per-element corrections.
+
+| Text | Default |
+| --- | --- |
+| Headings, titles, and eyebrows | Trim |
+| Labels in buttons, badges, chips, tabs, and segmented controls | Trim the label element |
+| Text beside an icon | Trim |
+| Decorative and display text: metric values, step numbers, avatar initials, oversized numerals, and generated text such as a `::before` counter | Trim |
+| Long-form body copy and other running text | Leave untrimmed |
+| Text that clips or truncates | Leave untrimmed, or trim only with clearance |
+| Editable fields | Leave untrimmed |
+
+The rule covers text only. Lines, shapes, images, and SVG icons have no text box
+to trim. It also does not justify adding decoration: decide first whether the
+element should stay, then trim it if it does.
+
+Declare the trim once in the shared type role or component, not on each
+instance. A base rule limited to these roles, such as
+`:where(h1, h2, h3, h4, h5, h6)`, is a scoped default, not a global reset.
+
+Keep the project's spacing tokens; trimming changes where the token is
+measured from, not the token. In a new system, choose spacing with the trim in
+place. In an existing one, trimming makes gaps look tighter, so propose it
+together with a remap to existing spacing steps. Do not add it silently during
+an unrelated task.
 
 Apply these guardrails:
 
@@ -167,10 +208,12 @@ Apply these guardrails:
    containers and inline boxes, is not inherited, and does not apply to or
    propagate through flex, grid, or table formatting contexts; setting it on a
    flex or grid wrapper does not trim the text of its items. Set it on the
-   specific heading, label, badge, or boundary text block. Never set it in a
-   global reset such as `*` or `body`, and do not set it on long-form body
-   copy, where line height sets the reading rhythm between lines. Untrimmed
-   text is not a defect by itself.
+   specific heading, label, badge, or boundary text block. Give an inline label
+   or pseudo-element `display: block` or `inline-block`, or make it a flex or
+   grid item; trimming an inline box does not shorten the line that contains
+   it. Never set it in a global reset such as `*` or `body`, and do not set it
+   on long-form body copy, where line height sets the reading rhythm between
+   lines.
 2. **Leave clearance where content is clipped.** Trimming moves the box edges
    inside the glyphs, and ink beyond them overflows like any other content.
    Descenders (`g`, `j`, `p`, `q`, `y`) fall below the alphabetic baseline and
@@ -178,25 +221,55 @@ Apply these guardrails:
    element, `overflow: hidden`, `overflow: clip`, or single-line ellipsis
    truncation cuts them off. Do not combine them without clearance, and test
    with those characters.
-3. **Fit the edges to the script and font.** `cap alphabetic` follows Latin
-   metrics. Hangul, kana, and kanji glyphs often extend above the cap height
-   and below the alphabetic baseline, so in Korean, Japanese, or mixed-script
-   labels the same edges can leave glyphs outside the trimmed box or visually
-   off-center. Compare rendered specimens in each supported language and
-   fallback font, and consider `text` edges. The draft also defines
-   `ideographic` and `ideographic-ink` edges; do not rely on them without
-   rendered evidence in the supported browsers.
-4. **Treat trimming as progressive enhancement.** A browser without support
-   renders the standard line box. The layout, spacing tokens, and target sizes
-   must still work there. That untrimmed rendering is the normal fallback, not
-   a broken layout or a defect by itself, as long as the layout structure,
-   spacing tokens, and interactive target sizes stay intact. When a value must
-   differ between the two renderings, scope it with
+3. **Fit the edges to the script, font, and glyph.** `cap alphabetic` follows
+   Latin metrics. Hangul, kana, and kanji glyphs often extend above the cap
+   height and below the alphabetic baseline, so their ink can leave the trimmed
+   box even when the label looks centered. In one measurement (Chrome 159 on
+   Linux, `저장하기` at 100px with a line height of 1.5, ink bounds from canvas
+   `measureText`), trimming moved Noto Sans CJK KR Regular from 6% of the font
+   size below center to within 1%, with about 10% of ink past each edge.
+   Liberation Sans falling back to that font did not improve. Other fonts and
+   browsers can differ. Compare rendered specimens in each
+   supported language and fallback font. Keep the untrimmed box, or consider
+   `text` edges, where `cap alphabetic` looks worse. Glyphs that do not fill the
+   cap height, such as quotation marks, stay off-center either way, and
+   lowercase-only labels may sit better with `ex alphabetic`. The draft also
+   defines `ideographic` and `ideographic-ink` edges; do not rely on them
+   without rendered evidence in the supported browsers.
+4. **Keep the fallback intact.** Current versions of Chrome, Edge, Safari, and
+   Firefox support trimming. An older browser renders the standard line box.
+   The layout, spacing tokens, and target sizes must still work there. That
+   untrimmed rendering is the normal fallback, not a broken layout or a defect
+   by itself, as long as the layout structure, spacing tokens, and interactive
+   target sizes stay intact. When a value must differ between the two
+   renderings, scope it with
    `@supports (text-box: trim-both cap alphabetic)` rather than compensating
    in the base styles.
 
 Trimming a control's label reduces the control's intrinsic height; keep its
 target size through the component contract, which `review-components` owns.
+
+#### Checking text-box use
+
+When typography or component spacing is in scope, check whether the artifact
+uses trimming. Search the styles for `text-box`, `text-box-trim`, and utility
+classes that set them. When the page is rendered, read the computed
+`text-box-trim` of the element that holds the text, because a declaration on a
+flex or grid wrapper has no effect. Record one status for each text role that is
+trimmed by default:
+
+- `trimmed`: the text element itself is trimmed;
+- `exception`: it stays untrimmed for a stated reason, such as truncation or a
+  rendered specimen that looks worse trimmed;
+- `missing`: it is untrimmed with no reason;
+- `unknown`: neither the styles nor a rendering could be inspected.
+
+Report `missing` as a low-priority suggestion, never as an accessibility failure
+or a budget overage. Report clipped glyphs, a reduced target size, or lost space
+between lines or paragraphs of running text as defects of the trim. Do not
+report untrimmed body copy, truncated text, or editable fields.
+
+Record the roles in the optional `text_box_roles` array of the budget JSON.
 
 ### CJK and mixed-script text
 
@@ -496,9 +569,10 @@ Count distinct motion behaviors such as:
 - parallax;
 - scroll reveal.
 
-Different durations of the same state transition are not necessarily separate
-patterns, but inconsistent durations should still be normalized by role, using
-the timing relationships that `review-motion` owns.
+Count a repeated behavior once. A shared transition may serve several roles.
+Different distances can justify different durations for the same pattern.
+Compare like uses with `review-motion` for unexplained timing drift. Keep
+the budget finding and any justified exception separate from timing advice.
 
 ## Decorative image families
 

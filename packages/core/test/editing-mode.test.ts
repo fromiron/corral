@@ -2,7 +2,7 @@ import { agentConfig } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { defaultEditingMode, withEditingMode } from '../src/editing-mode.ts';
 
-// desktop-contract.md ABS-03: an unset editing mode follows the model family; a chosen one wins.
+// desktop-contract.md, Hashline: an unset editing mode follows the model family; a chosen one wins.
 describe('editing mode by model family, for an agent that chose By model', () => {
   const model = (provider: string, modelId: string) => ({ provider, modelId });
   it('gives Hashline by default and the replace grammar to the families that handle Hashline poorly', () => {

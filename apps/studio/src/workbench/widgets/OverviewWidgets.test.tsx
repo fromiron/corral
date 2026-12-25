@@ -395,7 +395,9 @@ it('before any measured request the Korean context detail says 측정 전 once',
 
 it('in the Overview popover Escape first leaves the detail, then closes the popover', async () => {
   const container = await render(model(), (value) => <OverviewPopover model={value} />);
-  const trigger = container.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]');
+  const trigger = container.querySelector<HTMLElement>(
+    '[data-testid="composer-context-occupancy"]',
+  );
   await act(async () => trigger?.click());
   const popup = () => document.querySelector<HTMLElement>('[data-testid="session-summary-popup"]');
   expect(popup()).not.toBeNull();
@@ -410,22 +412,22 @@ it('in the Overview popover Escape first leaves the detail, then closes the popo
   expect(document.activeElement).toBe(openButton(popup() as HTMLElement, 'Context'));
   await press('Escape');
   expect(trigger?.getAttribute('aria-expanded')).toBe('false');
-  // The popup leaves after its exit frame, then hands focus back to Overview's button.
+  // The popup leaves after its exit frame, then hands focus back to the button that opened it.
   await vi.waitFor(() => expect(popup()).toBeNull());
   expect(document.activeElement).toBe(trigger);
 });
 
-it('after the occupancy pill closes Overview, the Overview button reopens the widgets', async () => {
+it('reopens on the widgets after Overview closed on a detail', async () => {
   const container = await render(model(), (value) => <OverviewPopover model={value} />);
   const pill = container.querySelector<HTMLElement>('[data-testid="composer-context-occupancy"]');
-  const trigger = container.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]');
   const popup = () => document.querySelector<HTMLElement>('[data-testid="session-summary-popup"]');
   await act(async () => pill?.click());
+  expect(popup()?.querySelector('[data-overview-widget]')).not.toBeNull();
+  await act(async () => openButton(popup() as HTMLElement, 'Context')?.click());
   expect(popup()?.querySelector('[data-testid="context-inspector"]')).toBeTruthy();
   await act(async () => pill?.click());
   await vi.waitFor(() => expect(popup()).toBeNull());
-  await act(async () => trigger?.click());
-  expect(popup()).not.toBeNull();
+  await act(async () => pill?.click());
   expect(popup()?.querySelector('[data-testid="context-inspector"]')).toBeNull();
   expect(popup()?.querySelector('[data-overview-widget]')).not.toBeNull();
 });

@@ -56,6 +56,7 @@ vi.mock('./useCorralChat.ts', () => ({
 }));
 vi.mock('../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
+  remembered: (_key: string, initial: unknown) => initial,
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -724,14 +725,15 @@ it('leaves a waiting approval out of the row: the needed-now tray draws and answ
     ),
   );
   expect(decisions).toHaveLength(0);
-  // The row is its three parts alone: nothing stands after the block that holds them.
+  // The row is its head and body alone: the card at the conversation's end is what goes on, so no
+  // tail of actions stands between them.
   const parts = part(f.container, 'body')?.parentElement;
   expect(parts?.contains(part(f.container, 'head'))).toBe(true);
-  expect(parts?.contains(part(f.container, 'tail'))).toBe(true);
+  expect(part(f.container, 'tail')).toBeNull();
   expect(parts?.parentElement?.children).toHaveLength(1);
 });
 
-it('waits for the reply with the kit mark, and says what goes on', async () => {
+it('waits for the reply with the kit mark, then lists the steps in progress', async () => {
   const f = await show(running());
   const pending = () => f.container.querySelector<HTMLElement>('[data-testid="reply-pending"]');
   // No step yet: the mark, no words (the head already says the run is running).
@@ -753,49 +755,38 @@ it('waits for the reply with the kit mark, and says what goes on', async () => {
     messages.Turn.request.replace('{no}', '1'),
   );
   expect(visibleWords()).toContain(messages.Turn.now.thinking);
-  // A tool in progress says what it works on, and the log's rows do not end the wait.
+  // A tool in progress is a row of its own that says what it works on, in the mark's place.
+  const steps = () =>
+    [...f.container.querySelectorAll('[data-testid="live-steps"] [data-step]')].map((row) => [
+      row.getAttribute('data-step'),
+      row.textContent,
+    ]);
+  const call = (toolCallId: string, name: string, validatedArgs: object) => ({
+    type: 'tool.requested',
+    actor: { kind: 'agent', id: 'lead' },
+    payload: { executionId: 'lead', toolCallId, name, validatedArgs },
+  });
   await act(async () =>
     fixture.store?.setState({
       events: [
         request,
-        {
-          type: 'tool.requested',
-          actor: { kind: 'agent', id: 'lead' },
-          payload: {
-            executionId: 'lead',
-            toolCallId: 'call_read',
-            name: 'read_file',
-            validatedArgs: { path: 'README.md' },
-          },
-        },
+        call('call_read', 'read_file', { path: 'README.md' }),
       ] as unknown as RunEvent[],
     }),
   );
-  expect(pending()).not.toBeNull();
-  expect(visibleWords()).toContain(messages.Turn.now.read.replace('{target}', 'README.md'));
+  expect(pending()).toBeNull();
+  expect(steps()).toEqual([['active', `${messages.Turn.tool.read_file}README.md`]]);
   // A public event carries only a hash of the arguments: the kind of work is still said.
   await act(async () =>
     fixture.store?.setState({
       events: [
         request,
-        {
-          type: 'tool.requested',
-          actor: { kind: 'agent', id: 'lead' },
-          payload: {
-            executionId: 'lead',
-            toolCallId: 'call_run',
-            name: 'run_command',
-            validatedArgs: { hash: 'a'.repeat(64), bytes: 24 },
-          },
-        },
+        call('call_run', 'run_command', { hash: 'a'.repeat(64), bytes: 24 }),
       ] as unknown as RunEvent[],
     }),
   );
-  expect(visibleWords()).toContain(
-    messages.Turn.now.command.replace('{target}', messages.Turn.nowTarget.command),
-  );
-  expect(pending()?.textContent).not.toContain(messages.Presence.state.working);
-  // The first words take its place.
+  expect(steps()).toEqual([['active', messages.Turn.tool.run_command]]);
+  // The first words end the wait.
   await act(async () =>
     fixture.store?.setState({
       streams: { call: { text: 'First words', next: 1, broken: false, completed: false } },
@@ -1706,7 +1697,7 @@ it('marks a run a schedule started with one word that opens its schedule, beside
   expect(origin).toHaveLength(1);
   expect(origin[0]?.closest('button')).toBeNull();
   expect(`${origin[0]?.getAttribute('data-to')} ${origin[0]?.getAttribute('data-search')}`).toBe(
-    '/settings/schedules {"item":"schedule_two"}',
+    '/settings/project {"item":"schedule:schedule_two"}',
   );
   expect(view.container.textContent?.match(/Scheduled/g)).toHaveLength(1);
   expect(head?.textContent).not.toContain('occurrence_one');

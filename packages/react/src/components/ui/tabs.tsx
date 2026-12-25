@@ -461,7 +461,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
           {/* Invisible semibold sizer: the tab doesn't widen when selected.
               Both spans share the text-box trim. */}
           <span
-            className="col-start-1 row-start-1 invisible [text-box:trim-both_cap_alphabetic]"
+            className="col-start-1 row-start-1 invisible trim-label"
             style={{ fontVariationSettings: fontWeights.semibold }}
             aria-hidden="true"
           >
@@ -469,7 +469,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
           </span>
           <span
             className={cn(
-              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]',
+              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
               isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
             style={{

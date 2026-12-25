@@ -46,7 +46,15 @@ import {
   tabStripList,
   useSize,
 } from '@corral/react/components';
-import { ArrowRight, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
+import {
+  ArrowRight,
+  Ellipsis,
+  MessageCircle,
+  Pin,
+  Search,
+  SquarePen,
+  Users,
+} from '@corral/react/icons';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   type FormEvent,
@@ -63,6 +71,7 @@ import { projectName, projectsChanged, setCurrentProject } from '../../projects.
 import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { latestEmptySession } from '../../workbench/emptySession.ts';
+import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
 import {
   firstCreation,
   forgetFirstCreation,
@@ -100,7 +109,6 @@ import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { useWorkspaceReading } from '../../workbench/workspaceReading.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CliImportDialog } from './CliImportDialog.tsx';
-import { FirstRequest } from './FirstRequest.tsx';
 import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
@@ -186,7 +194,7 @@ export function WorkspacePage() {
                           projectId={projectId}
                           offered={!unlisted}
                         />
-                        <Button variant="secondary" onClick={() => setMeeting(true)}>
+                        <Button variant="tertiary" size="compact" onClick={() => setMeeting(true)}>
                           <Users aria-hidden />
                           {tm('new')}
                         </Button>
@@ -661,7 +669,8 @@ function NewConversation({
   return (
     <>
       {offered ? (
-        <Button variant="primary" disabled={saving} onClick={() => void create()}>
+        <Button size="compact" disabled={saving} onClick={() => void create()}>
+          <SquarePen aria-hidden />
           {tw('newConversation')}
         </Button>
       ) : null}
@@ -684,7 +693,7 @@ type Copy =
     };
 
 /** Each active session's working copy and its Git state; what cannot be read stays unknown. */
-function useWorkingCopies(sessions: WorkSession[]) {
+function useWorkingCopies(projectId: string, sessions: WorkSession[]) {
   const { workspaces } = useServices();
   const [copies, setCopies] = useState<Map<string, Copy> | null>(null);
   const [version, setVersion] = useState(0);
@@ -695,6 +704,24 @@ function useWorkingCopies(sessions: WorkSession[]) {
   useEffect(() => {
     void version;
     if (!workspaces) return setCopies(new Map());
+    const active = ids ? ids.split('\n') : [];
+    if (workspaces.projectWorktrees) {
+      const reading = new AbortController();
+      const show = (copyOf: (id: string) => Copy) => {
+        if (!reading.signal.aborted) setCopies(new Map(active.map((id) => [id, copyOf(id)])));
+      };
+      workspaces.projectWorktrees(projectId, reading.signal).then(
+        (found) => {
+          const bySession = new Map(found.map((row) => [row.worktree.sessionId, row]));
+          show((id) => {
+            const row = bySession.get(id);
+            return row ? { state: 'copy', ...row } : { state: 'none' };
+          });
+        },
+        () => show(() => ({ state: 'unknown' })),
+      );
+      return () => reading.abort();
+    }
     let live = true;
     const read = async (sessionId: string): Promise<Copy> => {
       const worktree = await workspaces.worktree(sessionId).catch(() => undefined);
@@ -713,7 +740,7 @@ function useWorkingCopies(sessions: WorkSession[]) {
       };
     };
     void (async () => {
-      const queue = ids ? ids.split('\n') : [];
+      const queue = [...active];
       const found = new Map<string, Copy>();
       // A few at a time: a project can hold hundreds of sessions.
       await Promise.all(
@@ -727,13 +754,13 @@ function useWorkingCopies(sessions: WorkSession[]) {
     return () => {
       live = false;
     };
-  }, [workspaces, ids, version]);
+  }, [workspaces, projectId, ids, version]);
   return { copies, reread: () => setVersion((value) => value + 1) };
 }
 
 const SETUP_COLOR = { setupRunning: 'blue', setupFailed: 'red', setupUncertain: 'amber' } as const;
 
-/** The source folder, and each session's working copy (path, branch, uncommitted, session). */
+/** The source folder, and each session's working copy (branch, uncommitted, session). */
 function EnvironmentPanel({
   projectId,
   folder,
@@ -748,7 +775,7 @@ function EnvironmentPanel({
   const tFiles = useTranslations('Files');
   const tGit = useTranslations('Git');
   const navigation = useSettingsNavigation();
-  const { copies, reread } = useWorkingCopies(sessions);
+  const { copies, reread } = useWorkingCopies(projectId, sessions);
   const noInfo = t('noInfo');
   const binding = folder.state === 'ready' ? folder.binding : null;
   const rows = sessions.flatMap((session) => {
@@ -783,7 +810,7 @@ function EnvironmentPanel({
           <Button
             variant="tertiary"
             size="compact"
-            render={<Link {...navigation.link('workspace', projectId)} />}
+            render={<Link {...navigation.link('project', projectId)} />}
           >
             {tf('settings')}
           </Button>
@@ -807,7 +834,6 @@ function EnvironmentPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>{t('session')}</TableHead>
-                <TableHead>{t('path')}</TableHead>
                 <TableHead>{t('branch')}</TableHead>
                 <TableHead>{t('changes')}</TableHead>
               </TableRow>
@@ -849,8 +875,6 @@ function EnvironmentPanel({
                       </Badge>
                     ) : null}
                   </TableCell>
-                  {/* No API reports a copy's location; it is not guessed. */}
-                  <TableCell>{noInfo}</TableCell>
                   <TableCell>
                     {copy.state === 'copy' && copy.git?.branch
                       ? copy.git.branch
@@ -1015,7 +1039,7 @@ function SessionList({
         <Button
           variant="tertiary"
           size="compact"
-          render={<Link {...navigation.link('workspace', projectId)} />}
+          render={<Link {...navigation.link('project', projectId)} />}
         >
           {linked ? tf('settings') : tp('linkAgain')}
         </Button>
@@ -1028,10 +1052,11 @@ function SessionList({
         {t('heading')}
       </h2>
       {!none ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="min-w-32 max-w-64 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <InputGroup size="compact" className="min-w-32 max-w-64 flex-1">
             <InputField
               index={0}
+              icon={Search}
               type="search"
               label={t('search')}
               labelHidden
@@ -1040,7 +1065,7 @@ function SessionList({
               onChange={setQuery}
             />
           </InputGroup>
-          {entryActions}
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">{entryActions}</div>
         </div>
       ) : null}
       {loadFailed ? (

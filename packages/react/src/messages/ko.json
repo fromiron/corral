@@ -136,15 +136,13 @@
     "model": "이미지 모델 ID",
     "modelHint": "이미지 모델 목록이 없어, 이미지 API에 보낼 모델 이름을 직접 입력합니다.",
     "timeout": "제한 시간(초)",
-    "reasoningNote": "현재 텍스트 모델이 이번 요청의 추론 설정에 따라 이미지 프롬프트를 작성합니다.",
     "idPending": "연결 모델과 이미지 모델 ID를 정하면 정해집니다.",
     "invalid": "모든 항목에 유효한 값을 입력하세요.",
     "duplicate": "이미 사용 중인 이미지 프로필 ID입니다. 기존 프로필을 수정하세요.",
     "save": "이미지 프로필 저장",
     "saving": "저장 중…",
-    "add": "이미지 프로필 추가",
-    "needsApiKey": "이 프로필은 구독 로그인을 씁니다. 이미지 생성에는 API 키가 필요합니다.",
-    "toolsHint": "대화에서 내장 모델을 선택한 뒤 첨부(＋) → 이번 요청의 도구 → 이미지 프로필을 여세요."
+    "add": "프로필 추가",
+    "needsApiKey": "이 프로필은 구독 로그인을 씁니다. 이미지 생성에는 API 키가 필요합니다."
   },
   "Studio": {
     "title": "Corral Studio",
@@ -299,7 +297,7 @@
     "priceEstimate": "API 환산 추정액",
     "subscription": "구독 환산액",
     "reported": "공급자 보고액",
-    "unknownPrice": "가격 미상 {count, number}건",
+    "unknownPrice": "가격을 모르는 요청 {count, number}건 제외",
     "missing": "토큰 일부 또는 전체 미보고 {count, number}건",
     "estimatedTokens": "토큰 추정 {count, number}건",
     "noPrice": "가격 미상",
@@ -317,8 +315,6 @@
     "cacheShare": "입력 중 캐시 읽기",
     "typeCosts": "유형별 비용",
     "typeTokens": "유형별 토큰",
-    "costTrend": "비용 추이",
-    "tokensTrend": "처리 토큰 추이",
     "subscriptions": "구독 {count, number}건",
     "retries": "재시도 {count, number}건",
     "compactions": "문맥 요약 {count, number}건",
@@ -334,7 +330,9 @@
     "selectProvider": "{provider}만 보기",
     "openConversation": "{title} 열기",
     "details": "자세히 보기",
-    "unavailableSession": "대화 정보 없음"
+    "unavailableSession": "대화 정보 없음",
+    "remainingLimits": "남은 한도",
+    "used": "쓴 양"
   },
   "FirstRequest": {
     "label": "첫 요청",
@@ -369,8 +367,6 @@
     "allProjects": "모든 프로젝트",
     "newProject": "새 프로젝트",
     "search": "검색…",
-    "searchSessions": "사이드바 대화 필터",
-    "filterHint": "대화 필터",
     "newConversation": "새 대화",
     "needsYou": "확인 필요",
     "needsYouCount": "{count}건 대기 중",
@@ -564,7 +560,7 @@
       "missing": "원본 폴더를 찾을 수 없음",
       "ready": "연결한 원본 폴더",
       "unknown": "원본 폴더 상태를 확인할 수 없음",
-      "settings": "폴더 및 도구 열기"
+      "settings": "프로젝트 설정 열기"
     },
     "environment": {
       "folder": "원본 폴더",
@@ -666,14 +662,6 @@
   "Models": {
     "loadFailed": "모델 설정을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.",
     "loading": "모델 설정을 불러오는 중…",
-    "tabs": {
-      "label": "모델 설정",
-      "profiles": "프로필",
-      "localAi": "로컬 AI",
-      "images": "이미지",
-      "usage": "사용량",
-      "connections": "연결"
-    },
     "browserOnly": "모델 설정은 로컬 서버가 필요합니다. 브라우저 데모는 항상 시뮬레이션 에이전트를 씁니다.",
     "noLive": "이 서버는 모델을 끄고 시작했습니다. 모델을 켜고 다시 시작하면 연결할 수 있습니다.",
     "endpointChanged": "키를 넣은 뒤 엔드포인트 주소가 바뀌었습니다. 키를 다시 넣으세요.",
@@ -685,7 +673,20 @@
     "profile": "프로필",
     "model": "모델",
     "status": "상태",
-    "ready": "준비됨"
+    "ready": "준비됨",
+    "parts": {
+      "connections": "연결",
+      "profiles": "프로필",
+      "images": "이미지",
+      "localAi": "로컬 AI"
+    },
+    "roles": {
+      "title": "어디에 무엇을 쓰는지",
+      "new": "새 대화",
+      "advisor": "어드바이저",
+      "advisorModel": "어드바이저 모델",
+      "failed": "저장하지 못했습니다. 다시 시도하세요."
+    }
   },
   "MessageBody": {
     "agentAsked": "에이전트 질문",
@@ -835,14 +836,19 @@
     "approveTool": "이번만 허용",
     "approveToolConversation": "이 대화 동안 허용",
     "rejectTool": "거절",
-    "toolIdentity": "호출 상세",
+    "toolIdentity": "자세히",
     "toolPolicyRevision": "정책 revision {revision}",
+    "ask": {
+      "run": "<target>{subject}</target> 실행을 허용하시겠습니까?",
+      "command": "명령 실행을 허용하시겠습니까?",
+      "write": "<target>{subject}</target> 쓰기를 허용하시겠습니까?",
+      "edit": "<target>{subject}</target> 수정을 허용하시겠습니까?",
+      "call": "<target>{subject}</target> {tool} 작업을 허용하시겠습니까?",
+      "tool": "{tool} 도구를 허용하시겠습니까?"
+    },
     "toolSummary": {
       "seconds": "{count}초",
       "gitLogin": "이번 명령에 기존 Git 설정과 GitHub 로그인 사용",
-      "proposedFileContent": "쓸 파일 내용",
-      "requestedReplacements": "요청한 교체 내용",
-      "runCommand": "명령 실행",
       "shell": "셸",
       "workingDirectory": "작업 디렉터리",
       "workingCopyRoot": "워크트리의 루트",
@@ -850,8 +856,8 @@
       "service": "서비스",
       "foreground": "완료까지 실행",
       "timeout": "시간 제한",
-      "editFile": "파일 변경",
-      "sourceFolder": "원본 폴더"
+      "sourceFolder": "원본 폴더",
+      "runCommand": "명령 실행"
     },
     "continueHeading": "결정 {count}건",
     "continueAnswered": "답함",
@@ -875,7 +881,7 @@
       "uncertain_terminal": "터미널 종료 확인 필요"
     },
     "wait": {
-      "approval": "승인",
+      "approval": "승인 필요",
       "question": "질문",
       "secret": "비밀 값",
       "continue": "계속 여부"
@@ -902,6 +908,13 @@
     },
     "more": "더 보기",
     "less": "접기"
+  },
+  "Grounds": {
+    "label": "요청하기 전에 한 일",
+    "failed": "실패",
+    "earlier": "앞의 {count, number}개 더 보기",
+    "whole": "전체 출력",
+    "excerpt": "일부만 보기"
   },
   "Usage": {
     "heading": "사용량",
@@ -1229,8 +1242,6 @@
       "projects": "프로젝트",
       "sessions": "대화 열기"
     },
-    "sessionSearch": "사이드바 대화 필터",
-    "sessionPlaceholder": "제목이나 목적으로 대화 찾기…",
     "scope": "대화 찾을 범위",
     "allProjects": "모든 프로젝트",
     "searchText": "모든 프로젝트에서 “{query}” 검색",
@@ -1372,8 +1383,7 @@
     "back": "프로젝트 홈으로",
     "noOtherFinishedRuns": "아직 비교할 다른 완료 실행이 없습니다.",
     "viewProjectRuns": "프로젝트 실행 목록 보기",
-    "chooseRuns": "실행 고르기",
-    "empty": "비교할 실행을 아직 고르지 않았습니다",
+    "empty": "비교할 시도가 둘보다 적습니다",
     "unnamedRun": "실행",
     "loading": "실행을 읽고 있습니다",
     "readFailed": "실행을 읽지 못했습니다.",
@@ -1525,7 +1535,7 @@
     "column": {
       "name": "이름",
       "contents": "실행",
-      "saved": "저장",
+      "active": "최근 활동",
       "actions": "작업"
     },
     "createdWithoutFolder": "프로젝트 생성 완료 · 폴더 연결 실패",
@@ -1708,6 +1718,7 @@
     },
     "restoreNamed": "대화 되살리기: {title}",
     "listSessionUnavailable": "이 대화를 더 이상 찾을 수 없습니다.",
+    "terminalShort": "터미널 확인",
     "terminalNeedsAttention": "터미널 확인 필요",
     "pendingMessages": "메시지 {count}개 대기 중",
     "nextMessage": "다음 메시지: {text}",
@@ -1800,7 +1811,7 @@
     "copyHeading": "워크트리",
     "noFolder": "이 대화에 워크트리를 만들려면 프로젝트 원본 폴더를 연결하세요.",
     "notGitCopy": "워크트리는 Git 저장소에서만 만듭니다. 이 폴더는 Git 저장소가 아닙니다.",
-    "openFolderSettings": "폴더 및 도구 열기",
+    "openFolderSettings": "프로젝트 설정 열기",
     "create": "{head}에서 워크트리 만들기",
     "includeHint": "스테이징 여부를 유지합니다. 무시한 파일과 추적하지 않는 비밀 파일은 원본 폴더에만 남습니다.",
     "createHint": "원본 폴더의 커밋하지 않은 변경 {changed, plural, other {#개}}는 들어가지 않습니다.",
@@ -1958,7 +1969,6 @@
     "removalUncertain": "결과를 모르는 파일 쓰기 {count, plural, other {#개}}",
     "removalRuns": "끝나지 않은 실행 {count, plural, other {#개}}",
     "noCopyReadOnly": "워크트리가 없어 읽기 전용입니다.",
-    "operationDetails": "쓰기 상세 정보",
     "tree": "폴더 트리",
     "folderTruncated": "처음 500개 파일",
     "folderLoading": "읽는 중…",
@@ -1975,7 +1985,17 @@
     "mergeReadFailed": "부모 대화로의 병합을 읽지 못했습니다: {message}",
     "checksReadFailed": "검사 기록을 읽지 못했습니다: {message}",
     "listReadFailed": "파일 목록을 읽지 못했습니다: {message}",
-    "setupRun": "준비 명령 실행"
+    "setupRun": "준비 명령 실행",
+    "write": {
+      "write": "쓰기",
+      "move": "이동",
+      "delete": "삭제"
+    },
+    "writeState": {
+      "planned": "시작함",
+      "failed": "실패"
+    },
+    "folder": "폴더"
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2145,7 +2165,7 @@
       "before": "전",
       "after": "후"
     },
-    "openBrief": "브리프 열기",
+    "openBrief": "변경과 근거 보기",
     "guideSession": "AI 리뷰 가이드 · 전체 변경 ({count, number})",
     "guidePr": "AI 리뷰 가이드 · PR 전체 ({count, number})",
     "apply": "원본 폴더에 파일 {count, number}개 반영",
@@ -2300,7 +2320,7 @@
     "attachment": "첨부한 파일",
     "back": "읽던 곳으로",
     "filter": "종류",
-    "board": "화이트보드",
+    "board": "결정",
     "handoffsFailed": "작업 인계를 불러오지 못했습니다",
     "retry": "다시 시도",
     "kind": {
@@ -2353,7 +2373,6 @@
     "save": "저장",
     "settings": "설정",
     "general": "일반",
-    "workspace": "폴더 및 도구",
     "shortcuts": "단축키",
     "about": "앱 정보",
     "diagnostics": "진단",
@@ -2456,7 +2475,8 @@
     "developmentBuild": "개발 빌드",
     "manualUpdates": "이 빌드는 스스로 업데이트하지 않습니다. 새 릴리스는 직접 설치하세요.",
     "homeTitle": "무엇을 할지 알려 주세요",
-    "agentActivity": "에이전트 활동"
+    "agentActivity": "에이전트 활동",
+    "notifyGroup": "알림"
   },
   "Composer": {
     "branchInputsUnavailable": "일부 입력을 가져올 수 없습니다.",
@@ -2634,7 +2654,7 @@
     "imageUploading": "이미지 업로드 중…",
     "imageLimit": "요청당 이미지는 최대 3개입니다.",
     "imageFailed": "이미지 업로드에 실패했습니다. 10 MiB·1,600만 픽셀 이하 PNG/JPEG/WebP/GIF(첫 프레임)를 사용하세요. 변환한 PNG는 1 MiB 이하여야 하며 대화 이미지 저장 공간이 남아 있어야 합니다.",
-    "attachmentActions": "첨부",
+    "attachmentActions": "요청에 추가",
     "templateActions": "템플릿",
     "unsupportedReasoning": "미지원",
     "reasoningUnsupportedHint": "이 모델은 요청한 추론 방식을 지원하지 않습니다. 새 요청을 보내려면 지원되는 추론 방식을 선택하세요.",
@@ -2714,7 +2734,6 @@
     "changeSend": "변경",
     "changeSendLabel": "이 메시지의 전송 방식 변경",
     "thisMessage": "이번 메시지만",
-    "queueOptions": "다음 요청 설정",
     "queueDestination": "다음 요청으로 대기",
     "sendMenu": "전송 방식",
     "needsRunning": "실행 중인 요청만 일시정지할 수 있습니다.",
@@ -2807,6 +2826,13 @@
     "returnCompaction": {
       "label": "압축",
       "hint": "이전 대화를 요약한 뒤 보내기"
+    },
+    "sendTo": {
+      "label": "보낼 곳",
+      "now": "지금 작업에 추가",
+      "nowHint": "진행 중인 작업이 읽습니다.",
+      "next": "다음 요청으로",
+      "nextHint": "지금 작업이 끝나면 시작합니다. Alt+Enter"
     }
   },
   "Commands": {
@@ -2838,7 +2864,8 @@
     "makeCopy": "워크트리 만들기",
     "copyExists": "이 대화에는 이미 워크트리가 있습니다",
     "noFolder": "먼저 프로젝트 원본 폴더를 연결하세요",
-    "gitCommit": "스테이지한 변경 커밋"
+    "gitCommit": "스테이지한 변경 커밋",
+    "projectSettings": "{name} 설정"
   },
   "Refusal": {
     "signin": "이 요청이 쓰는 모델이 연결되어 있지 않습니다. 설정 › 모델에서 로그인하거나 시뮬레이션 에이전트로 보내세요.",
@@ -2869,12 +2896,14 @@
     "image": "이 모델의 이미지 입력 지원이 확인되지 않았습니다. 이미지를 빼거나 이미지를 지원하는 모델을 선택하세요.",
     "capability": "이 작업에는 현재 환경에서 쓸 수 없는 기능이 필요합니다. 진단 내용을 확인한 뒤 다시 시도하세요.",
     "chooseAdvisor": "바꾸거나 끄기",
-    "chooseImageModel": "이미지 지원 모델 선택"
+    "chooseImageModel": "이미지 지원 모델 선택",
+    "sameNotStarted": "같은 요청 {count, number}번은 시작하지 못함",
+    "checksNeedCopy": "필수 검사를 실행할 워크트리가 없습니다. 워크트리를 준비한 뒤 다시 보내세요.",
+    "agentImage": "이 에이전트가 이미지를 받는지 아직 확인하지 않았습니다. 설정에서 에이전트를 점검하거나 이미지를 빼고 보내세요.",
+    "checkAgent": "에이전트 점검"
   },
   "Harness": {
     "heading": "하네스",
-    "sharedScope": "공유 하네스를 저장하면 이 하네스를 사용하는 모든 기본 설정에 반영됩니다.",
-    "localOnly": "하네스는 로컬 Corral 서버에서 사용할 수 있습니다.",
     "resources": "리소스",
     "sourceKind": "소스 종류",
     "local": "로컬 폴더",
@@ -2889,7 +2918,6 @@
     "trust": "이 내용 신뢰",
     "revoke": "신뢰 해제",
     "nativeWarning": "네이티브 확장은 파일·네트워크·프로세스에 접근할 수 있습니다. Corral은 확장의 직접 동작을 샌드박스로 통제하지 않습니다. 검토한 코드만 신뢰하세요.",
-    "skillScripts": "스킬 스크립트는 자동 실행되지 않습니다.",
     "profile": "저장된 하네스",
     "newProfile": "새 하네스",
     "name": "하네스 이름",
@@ -2901,14 +2929,12 @@
     "toolsHint": "이름을 쉼표로 구분하세요. 상위 설정의 제한은 유지됩니다.",
     "commands": "시작 명령",
     "commandsHint": "한 줄에 확장 명령 하나를 입력하세요. 첫 모델 요청 전에 실행합니다. 리소스 다시 로드와 실행 중 명령은 지원하지 않습니다.",
-    "skillChoices": "이 하네스가 쓰는 스킬",
-    "useExtension": "확장 {name} 사용",
     "skillMode": "스킬 적용 방식 {name}",
     "auto": "자동 · 필요할 때 읽기",
     "explicit": "명시 · 스킬 명령으로 적용",
     "mandatory": "필수 · 매 요청 적용",
     "required": "필수 로드 {name}",
-    "save": "하네스 저장",
+    "save": "저장",
     "saved": "revision {revision} 저장됨",
     "preview": "적용 설정 미리보기",
     "previewHeading": "적용 설정",
@@ -2921,7 +2947,6 @@
     "run": "실행",
     "none": "없음",
     "defaults": "다음 실행의 기본값",
-    "defaultSaved": "기본값을 저장했습니다.",
     "basic": "기본 · 스킬·확장 없음",
     "manage": "하네스 관리",
     "manageShort": "관리",
@@ -3106,13 +3131,17 @@
     "permissionAddCondition": "인자 조건 추가",
     "permissionRemoveRule": "규칙 삭제",
     "permissionAddRule": "규칙 추가",
-    "ladderTitle": "실행이 쓰는 하네스",
-    "ladder": {
-      "personal": "개인 기본값",
-      "project": "프로젝트 기본값",
-      "run": "이번 실행"
-    },
-    "ladderRule": "뒤에서 선택한 설정이 앞선 기본값보다 우선합니다. 더 엄격한 제한과 필수 리소스는 유지됩니다."
+    "newConversations": "새 대화에서 쓸 하네스",
+    "openInLibrary": "라이브러리에서 열기",
+    "usedIn": "쓰는 곳",
+    "useIn": "{name}에서 쓰기",
+    "useRevision": "r{revision, number}로 바꾸기",
+    "useRevisionIn": "{name}에서 r{revision, number}로 바꾸기",
+    "contents": "들어 있는 것",
+    "allowedWork": "할 수 있는 일",
+    "countSkills": "스킬 {count, number}개",
+    "countMcp": "MCP {count, number}개",
+    "countHooks": "Hook·확장 {count, number}개"
   },
   "LspProposals": {
     "heading": "언어 서버 변경 제안",
@@ -3178,9 +3207,6 @@
   },
   "LocalAi": {
     "heading": "로컬 AI",
-    "model": {
-      "meeting": "회의 분석: {name}"
-    },
     "state": {
       "unsupported": "이 환경에서 사용할 수 없음",
       "missing": "설치 안 됨",
@@ -3213,8 +3239,8 @@
       "auto": "자동"
     },
     "running": "실행 중: {device}",
-    "notRunning": "실행 중이 아님",
-    "notVerified": "이 컴퓨터에서 확인되지 않음"
+    "notVerified": "이 컴퓨터에서 확인되지 않음",
+    "meeting": "회의 분석"
   },
   "ProjectMcpAdd": {
     "readFailed": "추가 기록을 읽지 못했습니다.",
@@ -3260,10 +3286,10 @@
     },
     "action": {
       "needs_sign_in": "로그인",
-      "needs_content_review": "다시 검사",
+      "needs_content_review": "추가 이어서 하기",
       "workspace_unavailable": "폴더 설정 열기",
-      "discovery_failed": "다시 검사",
-      "no_tools": "다시 검사",
+      "discovery_failed": "추가 이어서 하기",
+      "no_tools": "추가 이어서 하기",
       "no_eligible_role": "역할 선택"
     },
     "block": {
@@ -3284,7 +3310,6 @@
     "importSkills": "가져오기",
     "skillSaveFailed": "스킬을 저장하지 못했습니다. 다시 시도하세요.",
     "readFailed": "내용을 불러오지 못했습니다.",
-    "whenToUse": "언제 쓰는지",
     "skillSearch": "스킬 검색",
     "needsTrust": "사용 승인 필요",
     "skillDisabled": "꺼짐",
@@ -3298,7 +3323,6 @@
     "restoreSkill": "복원",
     "usage": "사용처",
     "policies": "실행 정책",
-    "noPolicies": "이 버전을 사용하는 실행 정책이 없습니다.",
     "addHook": "Hook·확장 추가",
     "create": "새로 작성",
     "editCopy": "사본 편집",
@@ -3342,7 +3366,6 @@
     "target": "사용 설정 대상",
     "personal": "개인 기본 하네스",
     "project": "프로젝트 기본 하네스",
-    "manageProfiles": "하네스 관리",
     "reload": "저장값 새로 읽기",
     "search": "이름·설명 검색",
     "archived": "보관됨",
@@ -3353,17 +3376,14 @@
     "loadingContent": "내용을 불러오는 중…",
     "useInProfile": "{name}에서 사용",
     "nextRun": "진행 중인 실행은 바뀌지 않습니다. 독립 하네스를 수정했다면 역할에서 새 revision을 선택하세요.",
-    "trustBeforeUse": "내용을 확인하고 신뢰해야 하네스에서 선택할 수 있습니다.",
     "packageTrust": "신뢰는 이 패키지의 모든 파일에 적용됩니다. 목록에서 제거해도 신뢰가 철회되지는 않습니다.",
     "archive": "목록에서 제거",
     "restore": "복구",
     "archiveConfirm": "목록에서 제거하시겠습니까? 현재 사용하는 설정과 과거 실행에서는 계속 사용됩니다. 보관 목록에서 복구할 수 있습니다.",
     "usages": "설정에서 사용 중인 버전",
-    "usageDiagnostics": "진단 정보",
     "usageUnknownProject": "확인할 수 없는 프로젝트",
     "unused": "참조하는 하네스가 없습니다.",
     "usedBy": "사용 중인 하네스",
-    "newCopy": "편집한 후속 버전이 있습니다.",
     "viewCopy": "새 사본 보기",
     "advanced": "고급 상세 · 파일과 내용 해시",
     "copy": "복제",
@@ -3378,7 +3398,6 @@
     "serverName": "서버 이름",
     "enabled": "프로젝트에서 사용 허용",
     "disabled": "비활성",
-    "mcpEnableHint": "다음 실행부터 적용됩니다. 역할의 하네스에서도 서버와 도구를 선택해야 합니다.",
     "command": "실행 파일",
     "arguments": "인자 · 한 줄에 하나",
     "argsHint": "셸 따옴표 없이 실제 인자를 입력합니다. 공백이 포함된 경로도 한 줄에 입력하세요.",
@@ -3404,7 +3423,6 @@
     "selectTools": "하네스에 사용할 도구",
     "allowTools": "선택한 도구와 서버 사용",
     "toolDiscoveryHint": "도구 선택은 허용 목록을 바꿉니다. 상위 설정의 제한과 실행 시 승인은 유지됩니다.",
-    "mcpUsageEmpty": "현재 기본 설정에서 사용하지 않습니다.",
     "refresh": "새로고침",
     "replaceVersion": "이 하네스의 이전 버전 {count}개를 새 사본으로 교체하시겠습니까? 이전 실행과 다른 하네스는 바뀌지 않습니다.",
     "connectionOptions": "고급 연결 설정",
@@ -3421,7 +3439,7 @@
     "builtinPacks": {
       "core": "Corral 기본 · 스킬 6개",
       "coding": "Corral 코딩 · 스킬 16개",
-      "design": "디자인 검토 · 스킬 11개 (고정 버전 0.10.0)",
+      "design": "디자인 검토 · 스킬 13개 (고정 버전 0.12.0)",
       "browser": "로컬 브라우저 검증"
     },
     "browserFixture": "전용 로컬 브라우저 검증",
@@ -3447,7 +3465,11 @@
     "emptyMcp": "아직 MCP 서버가 없습니다",
     "noArchived": "보관한 항목이 없습니다.",
     "onlyArchived": "모든 항목이 보관됐습니다. 보관한 항목을 보이면 나타납니다.",
-    "checkTools": "도구 확인"
+    "checkTools": "도구 확인",
+    "hookGroup": "Hook",
+    "extensionGroup": "확장",
+    "connectedServers": "등록한 서버",
+    "emptyHarness": "아직 하네스가 없습니다"
   },
   "BuiltinSkills": {
     "corral-change-report": "바꾼 파일을 실제 확인 결과·적용 상태와 함께 보고합니다.",
@@ -3477,6 +3499,7 @@
     "trace-the-code": "실제 코드 경로를 따라가며 주장마다 파일 위치를 붙여 동작을 설명합니다.",
     "audit-design": "디자인에서 흔하거나 근거 없거나 중복되거나 접근하기 어려운 신호를 진단하고 고칠 순서를 정합니다.",
     "check-accessibility": "인터페이스의 접근성을 요건별로 검토합니다.",
+    "compare-action-outcomes": "같은 동작이 화면마다 같은 결과를 내는지 비교하고 의도하지 않은 차이를 찾습니다.",
     "design-workflow": "여러 디자인 영역에 걸친 검토나 제작을 계획하고 진행합니다.",
     "edit-copy": "제품 문구를 구체성·근거·일관된 어조로 점검하고 고칩니다.",
     "map-flows": "사람이 목표까지 제품을 지나가는 흐름을 그리고 막다른 곳과 회귀를 찾습니다.",
@@ -3484,9 +3507,51 @@
     "review-components": "재사용 UI 컴포넌트의 계약을 점검하거나 정합니다.",
     "review-motion": "애니메이션마다 유지·축소·대체·제거를 정하고, 동작 줄이기 설정에서 어떻게 보일지 정합니다.",
     "review-visuals": "레이아웃·간격·글꼴·색·모서리·표면 같은 시각 값 체계를 점검하거나 정합니다.",
+    "verify-action-recovery": "동작 하나가 실제로 어디까지 반영됐는지, 다시 하거나 취소해도 안전한지 확인합니다.",
     "verify-changes": "변경이 사용자 작업·근거·접근성·반응형 동작을 지켰는지 확인합니다.",
     "verify-content": "주장이 출처에 기대도록 근거 있는 콘텐츠 목록을 만듭니다.",
     "corral-browser-verification": "신뢰한 로컬 브라우저 픽스처에서 Playwright 관찰로 변경이 동작함을 보입니다."
+  },
+  "BuiltinSkillNames": {
+    "corral-change-report": "변경 보고",
+    "corral-delegation": "조사 나누기",
+    "corral-evidence": "근거 대기",
+    "corral-handoff": "넘기는 글",
+    "corral-interactive-plan": "계획 고르기",
+    "corral-review": "결과 검토",
+    "corral-review-brief": "검토 브리프",
+    "corral-verification": "검사 결과 확인",
+    "corral-visual-blocks": "차트와 비교",
+    "ask-the-record": "기록에서 이유 찾기",
+    "behavior-pin": "지금 동작 고정",
+    "break-it": "부숴 보기",
+    "change-impact": "변경 영향",
+    "comment-hygiene": "주석 정리",
+    "doc-writing": "기술 문서 쓰기",
+    "engineering-principles": "엔지니어링 원칙",
+    "failing-test-first": "실패하는 테스트 먼저",
+    "measure-first": "재고 나서 고치기",
+    "pick-and-graft": "답을 비교해 합치기",
+    "plain-prose": "쉬운 글",
+    "prove-it": "끝난 일 확인",
+    "root-cause": "원인 찾기",
+    "shape-first": "구조 먼저 정하기",
+    "smallest-change": "가장 작은 변경",
+    "trace-the-code": "코드 따라가기",
+    "audit-design": "디자인 점검",
+    "check-accessibility": "접근성 확인",
+    "compare-action-outcomes": "같은 동작 비교",
+    "design-workflow": "디자인 진행",
+    "edit-copy": "문구 다듬기",
+    "map-flows": "흐름 그리기",
+    "plan-structure": "화면 구조 잡기",
+    "review-components": "컴포넌트 점검",
+    "review-motion": "움직임 점검",
+    "review-visuals": "시각 값 점검",
+    "verify-action-recovery": "재시도·취소 확인",
+    "verify-changes": "변경 확인",
+    "verify-content": "내용 근거 확인",
+    "corral-browser-verification": "브라우저 확인"
   },
   "Library": {
     "title": "라이브러리",
@@ -3494,87 +3559,36 @@
     "view": {
       "skills": "스킬",
       "bots": "봇",
-      "resources": "리소스"
+      "mcp": "MCP 서버",
+      "hooks": "Hook·확장",
+      "harness": "하네스"
     },
     "project": "프로젝트",
     "back": "돌아가기",
     "loadFailed": "라이브러리를 불러오지 못했습니다.",
     "retry": "다시 시도",
     "skills": {
-      "policiesFailed": "실행 정책을 확인하지 못했습니다."
+      "policiesFailed": "실행 정책을 확인하지 못했습니다.",
+      "mine": "내가 만든 것",
+      "packs": {
+        "core": "Corral",
+        "coding": "코딩",
+        "design": "디자인",
+        "browser": "브라우저"
+      },
+      "more": "다른 동작"
     },
-    "resources": {
-      "group": {
-        "hooks": "Hook",
-        "extensions": "확장",
-        "packages": "패키지",
-        "mcp": "MCP 서버"
-      },
-      "name": "이름",
-      "scope": "범위",
-      "status": "상태",
-      "cause": "원인과 다음 행동",
-      "actions": "동작",
-      "scopes": {
-        "personal": "개인",
-        "project": "프로젝트"
-      },
-      "states": {
-        "ready": "사용 가능",
-        "untrusted": "신뢰 필요",
-        "archived": "보관됨",
-        "enabled": "사용",
-        "disabled": "사용 안 함",
-        "removed": "제거됨",
-        "refused": "설치 안 됨",
-        "failed": "실패"
-      },
-      "trustNext": "사용하기 전에 검토하고 신뢰하세요.",
-      "manage": "관리",
-      "manageNamed": "{name} 관리",
-      "loading": "불러오는 중…",
-      "loadFailed": "{group} 목록을 불러오지 못했습니다.",
-      "retry": "다시 시도",
-      "localOnly": "로컬 서버에서 사용",
-      "issue": {
-        "package_limit": {
-          "cause": "설치 거부: 패키지가 크기 또는 파일 수 한도를 넘었습니다.",
-          "next": "필요 없는 파일을 빼거나 패키지를 나눈 뒤 다시 검토하세요."
-        },
-        "root_skill": {
-          "cause": "패키지 루트에 SKILL.md가 있어 패키지 전체를 Skill 하나로 읽었고, 확장은 불러오지 않았습니다.",
-          "next": "확장을 쓰려면 SKILL.md를 하위 Skill 폴더로 옮기고 패키지를 다시 설치하세요."
-        },
-        "extension_load_failed": {
-          "cause": "실행을 시작할 때 확장을 불러오지 못했습니다.",
-          "next": "설정에서 확장의 신뢰와 버전을 확인한 뒤 다시 실행하세요."
-        },
-        "resource_invalid": {
-          "cause": "리소스 내용이 올바르지 않습니다.",
-          "next": "리소스를 다시 검토하거나 사본을 편집하세요."
-        },
-        "policy_denied": {
-          "cause": "하네스의 정책이 이 리소스를 허용하지 않습니다.",
-          "next": "하네스의 정책을 바꾸거나 이 리소스를 빼세요."
-        },
-        "sdk_start_failed": {
-          "cause": "이 리소스로 에이전트 런타임을 시작하지 못했습니다.",
-          "next": "진단을 확인한 뒤 다시 실행하세요."
-        }
-      },
-      "emptyTitle": "아직 리소스가 없습니다",
-      "addKinds": "리소스 추가"
-    }
+    "localOnly": "로컬 서버에서 사용",
+    "closeDetail": "목록으로 돌아가기",
+    "loading": "불러오는 중…",
+    "listFailed": "목록을 불러오지 못했습니다.",
+    "openHarnesses": "하네스에서 고르기"
   },
   "Navigation": {
     "app": "앱",
     "agents": "에이전트 구성",
     "project": "프로젝트",
-    "projectFolder": "폴더 및 도구",
     "pullRequests": "풀 리퀘스트",
-    "settingsFor": "설정 대상",
-    "onThisPage": "이 화면에서",
-    "chooseProject": "프로젝트 선택",
     "projectRequired": "설정을 관리할 프로젝트를 선택하세요.",
     "location": "현재 위치",
     "switchProject": "프로젝트 바꾸기: {name}",
@@ -3584,20 +3598,17 @@
     "openRunDetails": "실행 상세 열기",
     "closeControls": "제어 닫기",
     "firstRequestHint": "대화에서 필요한 작업을 요청하세요.",
-    "addToWorkStyle": "하네스에서 연결하기",
-    "connectWorkStyle": "하네스에 연결",
     "finishConnecting": "사용 설정 닫기",
-    "projectDefaults": "프로젝트 기본 하네스",
-    "chooseProjectDefaults": "프로젝트를 선택해 기본 하네스 관리",
     "design": "설계",
     "testRun": "실행 시험",
     "prepareExecution": "실행 준비",
     "closeResult": "결과 닫기",
-    "personalDefaults": "개인 기본 하네스",
     "conversation": "대화",
     "switchSession": "대화 바꾸기",
     "switchNamedSession": "대화 바꾸기: {name}",
-    "openParent": "부모 대화 열기: {title}"
+    "openParent": "부모 대화 열기: {title}",
+    "screen": "화면",
+    "models": "모델"
   },
   "WorkPlan": {
     "heading": "작업 계획",
@@ -3621,7 +3632,6 @@
     "tooLong": "기준을 줄여 주세요 ({length}/200).",
     "leftOut": "제외됨 ({count})",
     "edit": "편집",
-    "editLine": "기준 편집",
     "save": "저장",
     "cancel": "취소",
     "undo": "되돌리기",
@@ -3920,7 +3930,6 @@
     }
   },
   "RuntimeRecovery": {
-    "title": "실행 복구",
     "unavailable": "실행을 복구할 수 없습니다.",
     "tree": "파일: {tree}",
     "noFiles": "워크트리 없음",
@@ -3947,7 +3956,9 @@
     "checkEffects": "실행 이벤트 확인",
     "checkFiles": "파일 작업 확인",
     "reconnect": "재접속",
-    "reconnectHint": "이 실행과의 연결이 끊겼습니다."
+    "reconnectHint": "이 실행과의 연결이 끊겼습니다.",
+    "resume": "멈춘 곳에서 이어 하기",
+    "points": "복구 지점 {count}개"
   },
   "Diagnostics": {
     "title": "진단",
@@ -3987,8 +3998,8 @@
     },
     "action": {
       "models": "모델 열기",
-      "workspace": "폴더 및 도구 열기",
-      "retry": "다시 시도"
+      "retry": "다시 시도",
+      "project": "프로젝트 설정 열기"
     },
     "copy": "진단 정보 복사",
     "copied": "진단 정보를 복사했습니다",
@@ -4099,7 +4110,8 @@
       "brightMagenta": "밝은 자홍",
       "brightCyan": "밝은 청록",
       "brightWhite": "밝은 흰색"
-    }
+    },
+    "showAll": "테마 모두 보기"
   },
   "SessionSearch": {
     "title": "모든 프로젝트의 대화·결과 검색",
@@ -4204,7 +4216,6 @@
     "context": "컨텍스트",
     "contextPending": "컨텍스트 · 측정 전",
     "contextPercent": "컨텍스트 약 {percent}%",
-    "contextAbout": "약 {percent}%",
     "contextMessages": "메시지 약 {count}",
     "contextPartial": "일부만 측정됨",
     "contextError": "컨텍스트 확인 필요",
@@ -4244,7 +4255,6 @@
     "actionUnclear": "결과를 확인하지 못한 작업이 있습니다",
     "actionModelUnknown": "결과를 확인하지 못한 모델 요청이 있습니다",
     "runStatusAnnouncement": "실행 상태: {status}",
-    "actionUsageUnknown": "보고되지 않은 사용량이 있습니다",
     "actionStopUnconfirmed": "실행 종료가 확인되지 않았습니다",
     "actionMixed": "확인할 항목 {count}개",
     "actionOpen": "응답하기",
@@ -4451,7 +4461,6 @@
     "removed": "제거됨",
     "remove": "제거",
     "removeConfirm": "이후 실행에서 이 패키지를 제거하시겠습니까? 기존 실행의 스냅샷은 보존됩니다.",
-    "nextRun": "변경은 이후 실행에 적용됩니다. 기존 실행은 고정된 리소스를 유지합니다.",
     "added": "추가한 파일",
     "changed": "변경한 파일",
     "deleted": "제거한 파일",
@@ -4459,9 +4468,10 @@
     "busy": "패키지를 불러오는 중…",
     "openStyles": "신뢰와 하네스 관리",
     "registerMcp": "비활성 상태로 등록",
-    "registeredMcp": "비활성 상태로 등록했습니다. MCP 설정에서 인증 정보와 활성화를 설정하세요.",
+    "registeredMcp": "비활성 상태로 등록했습니다. MCP 서버에서 인증 정보와 활성화를 설정하세요.",
     "mcpSettings": "MCP 설정 열기",
-    "chooseProject": "MCP 서버를 등록할 프로젝트를 선택하세요."
+    "chooseProject": "MCP 서버를 등록할 프로젝트를 선택하세요.",
+    "readAsOneSkill": "루트에 SKILL.md가 있어 패키지 전체를 스킬 하나로 읽었습니다. 확장까지 쓰려면 SKILL.md를 하위 폴더로 옮기고 다시 설치하세요."
   },
   "SkillQuality": {
     "title": "평가·채택·롤백",
@@ -4772,7 +4782,7 @@
     "proofLoginHelp": "{origin}의 테스트 계정을 사용하세요. 앱에 필요한 항목 이름을 쉼표로 구분해 입력하세요. 값은 입력하지 마세요.",
     "proofLoginWarning": "쿠키는 포트가 달라도 공유될 수 있습니다. 이 앱의 테스트 데이터만 선택하세요. 로그인 상태로 캡처하면 두 버전의 앱이 이 데이터를 읽습니다. 이 시나리오에 저장된 로그인은 새 로그인으로 바뀝니다.",
     "proofLoginReading": "시나리오를 불러오는 중…",
-    "proofLoginMissing": "워크트리를 만들고 폴더 및 도구에서 시각 비교 시나리오를 등록하세요.",
+    "proofLoginMissing": "워크트리를 만들고 프로젝트 설정에서 시각 비교 시나리오를 등록하세요.",
     "proofLoginSaved": "이 기기에 최대 24시간 저장합니다. Proof Brief에서 로그인 상태로 캡처를 선택하세요.",
     "proofLoginFailed": "테스트 로그인을 저장할 수 없습니다. 페이지와 항목 이름, 워크트리를 확인하세요.",
     "proofDone": "완료",
@@ -5225,7 +5235,7 @@
     "current": "현재 기준",
     "output": "출력",
     "draftFix": "수정 요청 작성",
-    "openProjectTools": "폴더 및 도구 열기"
+    "openProjectTools": "프로젝트 설정 열기"
   },
   "Materials": {
     "heading": "지침·메모리",
@@ -5324,7 +5334,7 @@
         "source_drift": "캡처하는 동안 파일이 바뀌었습니다."
       },
       "next": {
-        "scenario_not_configured": "폴더 및 도구에서 시나리오를 추가하세요.",
+        "scenario_not_configured": "프로젝트 설정에서 시나리오를 추가하세요.",
         "browser_unavailable": "Chrome이나 Chromium을 설치한 뒤 다시 캡처하세요.",
         "build_failed": "시나리오의 서비스 명령을 확인한 뒤 다시 캡처하세요.",
         "readiness_failed": "시나리오의 준비 조건을 확인한 뒤 다시 캡처하세요.",
@@ -5647,7 +5657,7 @@
     "title": "배포",
     "profile": "배포 구성",
     "review": "배포 검토",
-    "empty": "폴더 및 도구에서 배포 구성을 등록하세요.",
+    "empty": "프로젝트 설정에서 배포 구성을 등록하세요.",
     "unsaved": "이 워크트리의 미저장 변경을 저장하거나 닫은 뒤 다시 검토하세요.",
     "noCopy": "먼저 워크트리를 만드세요.",
     "changed": "워크트리나 검토 내용이 바뀌었습니다. 다시 확인하세요.",
@@ -5721,7 +5731,8 @@
     "duplicate": "같은 ID의 배포 구성이 있습니다.",
     "finish": "확인 종료",
     "processing": "처리 중…",
-    "readbackFormat": "결과 확인 명령의 반환 형식"
+    "readbackFormat": "결과 확인 명령의 반환 형식",
+    "noDeployments": "등록된 배포 구성이 없습니다."
   },
   "Meetings": {
     "diagnostics": "진단 정보",
@@ -5731,7 +5742,7 @@
     "requestFailed": "모델 제공자가 HTTP {status} 오류를 반환했습니다. 모델 연결을 확인하거나 다시 요청하세요.",
     "answerFailedHint": "모델이 답변을 완료하지 못했습니다. 다시 요청하거나 진단 정보에서 보고된 원인을 확인하세요.",
     "participantDefault": "참가자 {number}",
-    "summaryFailed": "비서가 회의록을 정리하지 못했습니다. 다시 요청한 뒤 결정을 검토·채택하세요.",
+    "summaryFailed": "회의록을 정리하지 못했습니다.",
     "retrySummary": "회의록 다시 요청",
     "heading": "회의",
     "new": "새 회의",
@@ -5743,7 +5754,7 @@
     "participantAliases": "참가자 {number} 호칭 (선택)",
     "participantRoleTag": "참가자 {number} 역할 (선택)",
     "participantRoleDescription": "참가자 {number} 역할 설명 (선택)",
-    "externalAccess": "일반 참가자는 연결 폴더를 읽기만 합니다. 비서는 회의 기록을 바탕으로 회의록과 화이트보드 정리를 제안합니다. ACP는 에이전트가 확인한 읽기 전용 모드에서 실행합니다.",
+    "externalAccess": "일반 참가자는 연결 폴더를 읽기만 합니다. 비서는 회의 기록을 바탕으로 회의록과 결정을 정리해 제안합니다. ACP는 에이전트가 확인한 읽기 전용 모드에서 실행합니다.",
     "participantModel": "참가자 {number} 모델",
     "participantDetails": "참가자 {number} 호칭과 역할",
     "nameLabel": "이름",
@@ -5797,7 +5808,6 @@
     "message": "회의 메시지",
     "placeholder": "메시지를 입력하세요",
     "send": "보내기",
-    "summarise": "비서에게 정리 요청",
     "queued": "대기 중인 메시지",
     "sendQueued": "지금 보내기",
     "empty": "안건을 꺼내 보세요",
@@ -5837,10 +5847,15 @@
     "evidencePreviewUnavailable": "미리보기를 읽지 못했습니다",
     "evidenceTooLarge": "64 KiB 초과 · 첨부할 수 없음",
     "answerNotKept": "이 답변의 본문은 보관되지 않았습니다.",
-    "viewMinutes": "화이트보드에서 검토",
     "recipients": {
       "auto": "자동",
-      "label": "받는 사람: {name}"
+      "pick": "받는 사람 고르기",
+      "label": "받는 사람: {name}",
+      "autoHint": "답할 사람을 회의가 고릅니다",
+      "together": "함께 답하기",
+      "togetherHint": "서로 검토해 답 하나로 모읍니다",
+      "apart": "따로 답하기",
+      "apartHint": "서로의 답을 보지 않고 답합니다"
     },
     "meta": {
       "auto": "자동",
@@ -5860,7 +5875,7 @@
         "fallback": "이 메시지에 점수를 매기지 못해 다른 방법으로 골랐습니다."
       },
       "reason": {
-        "request_minutes": "비서에게 회의록을 요청했습니다",
+        "request_minutes": "{name}에게 회의록을 요청했습니다",
         "composer_recipients": "입력란에서 받는 사람을 골랐습니다.",
         "rebuttal": "앞 응답 묶음의 참가자에게 반론을 요청했습니다.",
         "saved_recipients": "메시지와 함께 저장된 받는 사람에게 보냈습니다.",
@@ -5880,7 +5895,6 @@
     },
     "callLimit": "이 메시지의 모델 호출 한도({count}회)에 도달해 멈췄습니다.",
     "concurrentLimit": "이 메시지의 동시 모델 호출 한도({count}개)에 도달해 추가 호출을 멈췄습니다.",
-    "budgetBoard": "화이트보드에서 결정 정리",
     "callAndMentionLimit": "모델 호출 {count}회와 연속 멘션 8회 한도에 도달해 답변을 멈췄습니다.",
     "concurrentAndMentionLimit": "동시 모델 호출 {count}개와 연속 멘션 8회 한도에 도달해 답변을 멈췄습니다.",
     "chainLimit": "참가자들이 서로를 연달아 8번 멘션해 답변을 멈췄습니다.",
@@ -5891,15 +5905,93 @@
       "waitingTurns": "발언 대기 · {count}번",
       "moreTurns": "이어서 {count}번 더"
     },
-    "minutesCard": "회의록과 플랜",
-    "views": {
-      "label": "회의 보기",
-      "chat": "대화",
-      "board": "화이트보드"
+    "firstQuestion": "첫 질문",
+    "startOffered": "회의 시작"
+  },
+  "Assistant": {
+    "title": "비서",
+    "defaultName": "코리",
+    "greeting": "안녕하세요, {name}입니다.",
+    "heading": "할 일을 알려 주세요",
+    "label": "비서에게 보낼 말",
+    "ask": "메시지를 입력하세요",
+    "askFirst": "도울 일을 적어 주세요",
+    "connect": "모델 연결",
+    "demo": "모델 없이 데모 보기",
+    "suggest": {
+      "canDo": "무엇을 맡길 수 있어?",
+      "today": "지금 챙길 일을 알려 줘",
+      "finished": "최근에 끝난 일을 알려 줘"
     },
-    "chatBeside": "대화 함께 보기"
+    "status": "현황",
+    "nothing": "진행 중인 일이 없습니다.",
+    "statusFailed": "현황을 읽지 못했습니다.",
+    "readAt": "마지막 확인: {when}",
+    "again": "다시 읽기",
+    "more": "{count, number}개 더 보기",
+    "others": "이 밖에 {count, number}개",
+    "less": "접기",
+    "past": "지난 대화",
+    "unreadable": "비서 설정을 읽지 못했습니다.",
+    "settings": "비서 설정",
+    "openSettings": "{name} 설정",
+    "start": "이대로 시작",
+    "later": "나중에",
+    "instructions": "말투와 지침",
+    "instructionsPlaceholder": "예: 결론부터 짧게 말하고, 제가 답할 일을 먼저 알려 주세요.",
+    "nameTaken": "같은 이름이나 호칭을 쓰는 봇이 있습니다.",
+    "state": {
+      "approval": "승인 필요",
+      "question": "질문",
+      "secret": "비밀 값",
+      "continue": "계속 여부",
+      "paused": "일시정지됨",
+      "attention": "응답 대기",
+      "uncertain_write": "변경 확인",
+      "uncertain_terminal": "터미널 확인",
+      "running": "작업 중",
+      "succeeded": "완료",
+      "failed": "실패",
+      "interrupted": "중단됨",
+      "cancelled": "취소됨"
+    },
+    "offer": {
+      "edit": "수정",
+      "bot": "봇 만들기",
+      "meeting": "회의 시작",
+      "work": "작업 시작",
+      "resume": "이어서 하기",
+      "busy": "만드는 중…",
+      "botGone": "만든 봇을 삭제했습니다.",
+      "conversationGone": "만든 대화를 삭제했습니다.",
+      "nameUsed": "같은 이름이나 호칭을 쓰는 봇이 있습니다. 이름을 고쳐 만드세요.",
+      "unreadable": "제안을 읽지 못했습니다.",
+      "unsent": "회의는 만들었지만 첫 질문을 보내지 못했습니다.",
+      "question": "첫 질문",
+      "people": "참가자",
+      "answers": "답변 {count, number}개",
+      "decisions": "결정 {count, number}개",
+      "files": "파일 {count, number}개 변경",
+      "passed": "검사 {count, number}개 통과",
+      "failed": "검사 {count, number}개 실패",
+      "result": "결과 보기",
+      "starting": "시작하는 중",
+      "permission": "권한 {mode}",
+      "editWork": "작업 수정",
+      "title": "이름",
+      "request": "요청문"
+    },
+    "fact": {
+      "files": "파일 {count, number}개 변경",
+      "checksFailed": "검사 실패",
+      "unapplied": "반영 전",
+      "checksPartial": "검사 일부만 통과",
+      "checksWaiting": "검사 대기",
+      "checksPassed": "검사 통과"
+    }
   },
   "MeetingBots": {
+    "nameTaken": "비서와 이름이 겹칩니다.",
     "bots": "봇",
     "teams": "팀",
     "newBot": "봇 만들기",
@@ -5910,6 +6002,7 @@
     "editTeam": "팀 편집",
     "face": "얼굴",
     "faces": {
+      "horse": "말",
       "rabbit": "토끼",
       "cat": "고양이",
       "bear": "곰",
@@ -6031,7 +6124,8 @@
     "pet": "펫",
     "importPet": "Codex 펫 가져오기",
     "petUnreadable": "Codex 펫으로 읽을 수 없습니다. 내려받은 zip이나 pet.json과 그림 파일을 고르세요.",
-    "petFailed": "펫을 저장하지 못했습니다. 다시 시도하세요."
+    "petFailed": "펫을 저장하지 못했습니다. 다시 시도하세요.",
+    "nameUsed": "같은 이름이나 호칭을 쓰는 봇이 있습니다."
   },
   "HatchPet": {
     "open": "새 펫 만들기",
@@ -6083,26 +6177,9 @@
     }
   },
   "MeetingsDecisions": {
-    "gate": "최종 결정",
-    "waiting": "비서에게 정리를 요청한 뒤 결정 후보를 검토하고 채택하세요.",
-    "startDiscussion": "대화에서 안건을 보내세요.",
-    "version": "결정 v{number}",
-    "proposed": "제안됨",
-    "fullContent": "전체 내용",
-    "criteriaLimit": "완료 기준이 자동 실행 한도(6개, 각 200자)를 넘습니다. 넘길 때 기준을 고르세요.",
-    "unfiled": "보드에서 처분한 카드 {count}개가 이 버전에 없습니다",
-    "openDissent": "남은 이견 {count}개",
-    "openUnverified": "미확인 사실 {count}개",
-    "history": "다른 후보와 지난 버전 {count}개",
-    "decisionLabel": "결정 v{number} · {goal}",
-    "supersededBy": "v{number}로 대체됨",
     "remainingDissent": "남은 이견",
-    "candidate": "결정 후보",
-    "candidateOf": "후보 {number}/{count}",
-    "editCandidate": "검토하고 채택",
-    "adopt": "결정 채택",
-    "revise": "새 버전으로 수정",
-    "editHint": "항목은 한 줄에 하나씩.",
+    "candidate": "초안",
+    "candidateOf": "초안 {number}/{count}",
     "goal": "목표",
     "scope": "범위",
     "excludedScope": "제외 범위",
@@ -6111,14 +6188,6 @@
     "risks": "위험",
     "actions": "다음 행동",
     "rejectedAlternatives": "기각된 대안",
-    "cancel": "취소",
-    "decision": "결정 버전",
-    "withdrawn": "철회됨",
-    "adopted": "채택됨",
-    "withdraw": "결정 철회",
-    "withdrawReason": "철회 이유",
-    "confirmWithdraw": "철회 기록",
-    "noneRecorded": "기록 없음",
     "answer": {
       "waiting": "발언 대기",
       "not_started": "시작되지 않음",
@@ -6128,34 +6197,21 @@
       "stopped": "중지됨",
       "interrupted": "중단됨"
     },
-    "soFar": "지금까지 정한 것",
-    "askSecretary": "비서에게 정리 요청",
-    "decideAsIs": "이대로 결정",
-    "copyDecision": "결정 복사",
-    "copied": "복사됨",
-    "reasons": "이유",
-    "notChosen": "고르지 않은 것",
-    "excluded": "제외·기각한 대안",
-    "showCard": "결정 흐름에서 “{text}” 보기",
-    "chosen": "고른 것"
+    "excluded": "제외·기각한 대안"
   },
   "MeetingsHandoff": {
     "rejected": "기각한 대안 · 작업 지시에서 제외",
     "details": "인계 내용",
     "reload": "작업 인계 다시 불러오기",
-    "open": "작업으로 넘기기",
-    "serverRequired": "작업 인계는 Corral 서버에 연결했을 때 사용할 수 있습니다.",
-    "scopeHint": "채택한 결정과 선택한 근거를 함께 보냅니다.",
     "target": "대상 대화",
     "newSession": "새 대화 만들기",
     "title": "새 대화 이름",
     "execution": "실행 구성",
-    "draftHint": "대상이 실행 중이거나 미전송 입력이 있으면 초안으로 남습니다.",
     "modelUnavailable": "연결된 모델과 유효한 실행 구성을 선택해 주세요.",
     "pending": "인계 결과가 확인되지 않았습니다. 다시 시도하기 전에 저장된 명령을 확인하세요.",
     "retry": "인계 확인 후 재시도",
     "draft": "초안으로 넘기기",
-    "start": "넘기고 시작하기",
+    "start": "시작",
     "targetLink": "대상 대화 열기",
     "sourceLink": "출처 회의 열기",
     "deletedSession": "지워진 대화: {title}",
@@ -6185,6 +6241,7 @@
     "checksPassed": "검사 {count, number}개 통과",
     "checksFailed": "검사 {count, number}개 중 {failed, number}개 실패",
     "checksRunning": "검사 중",
+    "checksWaiting": "검사 대기 중",
     "checksNone": "검사 기록 없음",
     "checksUnread": "검사 기록을 읽지 못함",
     "filesChanged": "그 뒤 파일이 바뀜",
@@ -6198,61 +6255,52 @@
       "cancelling": "취소하는 중입니다. 실행이 아직 확인해 주지 않았습니다.",
       "cancelled": "취소했습니다.",
       "criteria_limit": "완료 기준이 너무 많아 계획 하나에 담을 수 없습니다."
-    }
+    },
+    "goal": "할 일",
+    "askDraft": "{name}에게 초안 맡기기",
+    "undecided": "정하지 않은 것",
+    "criteriaPlaceholder": "한 줄에 하나씩",
+    "criteriaLimit": "완료 기준은 6개까지, 각각 200자까지입니다.",
+    "rest": "초안의 나머지 {count}줄도 함께 넘깁니다",
+    "restLeftOut": "초안의 나머지 {count}줄은 넘기지 않습니다",
+    "leaveOutRest": "빼기",
+    "keepRest": "함께 넘기기",
+    "options": "세부 설정",
+    "noScenario": "없음",
+    "showAll": "{count}개 모두 보기"
   },
   "MeetingBoard": {
-    "title": "화이트보드",
+    "title": "결정",
     "lanes": {
       "decide": "결정할 것",
       "verify": "확인할 것",
-      "settled": "정리됨",
-      "record": "회의록 원문"
+      "settled": "정한 것",
+      "work": "작업"
     },
-    "selectionActions": "선택한 카드",
-    "selected": "{count}개 선택됨",
-    "clearSelection": "선택 해제",
-    "select": "“{text}” 선택",
     "cardActions": "“{text}” 작업",
     "pin": "발언 고정",
-    "pinned": "고정",
-    "group": "대안으로 묶기",
-    "alternatives": "대안 {letters}",
-    "choose": "선택",
-    "chooseAgain": "다시 고르기",
     "ungroup": "묶음 풀기",
-    "bySecretary": "비서 제안",
     "challenge": "반론 요청",
-    "challengeShort": "반론 요청",
-    "challengeTitle": "“{text}”에 반론할 참가자를 고르세요",
-    "challengeAsked": "반론 요청됨 · {names}",
-    "send": "보내기",
+    "challengeAsked": "{names}의 반론을 기다리는 중",
     "cancel": "취소",
-    "adopt": "채택",
     "adoptAs": "결정 항목으로 채택…",
-    "adopted": "채택됨 · {field}",
     "reject": "기각",
-    "rejected": "기각됨",
     "undo": "되돌리기",
-    "fresh": "새 카드",
     "record": {
       "issues": "쟁점",
       "unattributed": "출처 없음",
       "nonresponse": "미응답 — 합의에 포함하지 않음",
-      "invalidMinutes": "비서의 응답을 회의록으로 읽지 못했습니다"
+      "invalidMinutes": "비서의 응답을 회의록으로 읽지 못했습니다",
+      "title": "회의록 원문"
     },
     "liveNotes": {
       "label": "실시간 정리",
-      "reading": "정리 중",
-      "failed": "마지막 답을 정리하지 못했습니다. 다음 답과 함께 다시 읽습니다."
+      "reading": "정리하는 중",
+      "failed": "마지막 답을 정리하지 못했습니다. 다음 답과 함께 다시 읽습니다.",
+      "paused": "실시간 정리 꺼짐",
+      "at": "{age} 정리함"
     },
-    "pulse": {
-      "candidate": "결정 후보"
-    },
-    "source": "{round}라운드 답변",
-    "sourceBy": "{name} · {round}라운드 답변",
-    "collaborate": "협업 답변",
-    "collaborationLocked": "이번 질문은 모든 참가자에게 보냅니다",
-    "collaborationHint": "참가자들이 각자 분석한 뒤 서로의 답을 검토하면 비서가 답변 하나로 정리합니다.",
+    "source": "{name}의 발언 보기",
     "verifyAnswer": "근거 검증",
     "stageProgress": "{total}명 중 {answered}명 응답",
     "analysisLabel": "독립 분석",
@@ -6299,9 +6347,6 @@
     "differences": "의견 차이",
     "unknowns": "미확인 사항",
     "noneReported": "보고된 내용 없음",
-    "blindRound": "블라인드 라운드",
-    "blindHint": "서로의 답을 보지 않고 모두 답하며, 답은 한꺼번에 공개됩니다.",
-    "blindLocked": "블라인드 라운드는 모든 참가자에게 갑니다",
     "blindProgress": "블라인드 라운드 · {total}명 중 {answered}명 답함",
     "blindStarted": "블라인드 라운드 시작",
     "blindRevealed": "블라인드 답변 공개",
@@ -6309,7 +6354,7 @@
     "readFiles": "파일 {count}개 읽음",
     "reading": "{path} 읽는 중",
     "pinFromAnswer": "먼저 이 답변에서 고정할 부분을 선택하세요.",
-    "widen": "참가자를 더해 새 회의",
+    "widen": "넓게 보기",
     "widenTooLarge": "질문과 답변이 첨부 한도를 넘습니다. 답변에서 필요한 부분만 고르세요.",
     "deck": {
       "sealed": "블라인드 · 모두 답하면 함께 공개",
@@ -6319,44 +6364,59 @@
       "columns": "나란히",
       "stack": "세로"
     },
-    "decide": {
-      "later": "나중에",
-      "resume": "지금 고르기",
-      "answer": "직접 답하기",
-      "answerDraft": "“{question}”에 대해: ",
-      "pin": "핵심 결정으로 고정",
-      "unpin": "핵심 결정에서 해제",
-      "open": "화이트보드에서 보기",
-      "change": "변경",
-      "decided": "결정함",
-      "none": "고르지 않음",
-      "passed": "제외함",
-      "by": "{names}의 안"
-    },
-    "kinds": {
-      "agreement": "합의",
-      "dissent": "이견",
-      "unverified": "확인할 것"
-    },
+    "decide": "정하기",
     "contests": "“{topic}” 재검토",
-    "anchors": {
-      "title": "핵심 결정",
-      "choosing": "고르는 중",
-      "review": "재검토",
-      "collapse": "핵심 결정 접기",
-      "expand": "핵심 결정 펼치기",
-      "all": "화이트보드에서 전체 연결 보기",
-      "more": "핵심 결정 {count}개 모두 보기",
-      "counts": "결정 {decided} · 미정 {open}"
+    "collaborationEstimate": "참가자당 2회 + 비서 1회 · 총 {count}회 예정 · 추가 비용 가능",
+    "by": "{names}의 안",
+    "challengeAnswered": "{name}의 반론",
+    "widenMeeting": "참가자를 더해 새 회의",
+    "narrow": "대화 옆으로",
+    "close": "접기",
+    "panelActions": "결정판 작업",
+    "review": "다시 볼 것",
+    "passed": "넘어간 안",
+    "write": "직접 적기",
+    "accept": "받아들이기",
+    "pass": "넘어가기",
+    "drop": "빼기",
+    "dropOf": "“{text}” 빼기",
+    "undoOf": "“{text}” 되돌리기",
+    "none": "고르지 않음",
+    "ruled": {
+      "accepted": "받아들임",
+      "passed": "넘어감",
+      "dropped": "뺌",
+      "checked": "확인함",
+      "later": "작업에서 확인"
     },
-    "strip": {
-      "label": "지금까지의 결정",
-      "decided": "결정 {count}",
-      "open": "미정 {count}"
+    "allDecided": "모두 정했습니다",
+    "empty": "아직 적힌 것이 없습니다",
+    "nothingToVerify": "확인할 것이 없습니다",
+    "nothingDecided": "아직 정한 것이 없습니다",
+    "noteNow": "지금 정리하기",
+    "copyDecided": "정한 것 복사",
+    "decidedCount": "정한 것 {count}",
+    "openCount": "· 남은 결정 {count}",
+    "handOff": "작업으로 넘기기",
+    "talk": {
+      "more": "모두 보기",
+      "less": "접기",
+      "note": "{list}를 정리했습니다",
+      "noted": {
+        "point": "결정할 것 {count}개",
+        "agreement": "같은 의견 {count}개",
+        "dissent": "이견 {count}개",
+        "unverified": "확인할 것 {count}개"
+      },
+      "left": "{count}개 남음",
+      "allDecided": "모두 정함",
+      "minutes": "회의록을 정리했습니다",
+      "drafted": "넘길 초안: {goal}",
+      "handed": "작업으로 넘겼습니다",
+      "draftSaved": "초안으로 넘겼습니다",
+      "notStarted": "작업을 시작하지 못했습니다"
     },
-    "trail": "결정 흐름",
-    "trailEmpty": "아직 적힌 것이 없습니다",
-    "collaborationEstimate": "참가자당 2회 + 비서 1회 · 총 {count}회 예정 · 추가 비용 가능"
+    "challengeAskedOn": "“{name}”에 대한 {names}의 반론을 기다리는 중"
   },
   "ModelUsage": {
     "heading": "모델 요청 이력",
@@ -6375,21 +6435,6 @@
     "estimatedCost": "추정 {value}",
     "reportedCost": "보고 {value}",
     "more": "이전 요청 더 보기",
-    "chart": {
-      "caption": "불러온 요청 {requests}건, 모델 {models}개",
-      "excluded": "토큰 수를 모르는 값이 있는 요청 {count}건",
-      "partial": "{value} · 미확인 {count}건",
-      "time": "시간순 요청",
-      "subscription": "구독 {count}건",
-      "unknownCost": "가격 미확인 {count}건",
-      "reportedZero": "보고 {value} · {count}건",
-      "estimatedZero": "추정 {value} · {count}건",
-      "models": "모델별 토큰 합계",
-      "input": "입력 토큰, 채움",
-      "output": "출력 토큰, 빗금",
-      "cache": "캐시 읽기, 점",
-      "unknownMark": "미확인, 빈 마름모"
-    },
     "purpose": {
       "turn": "대화",
       "retry": "재시도",
@@ -6443,7 +6488,19 @@
       "await_tasks": "대기",
       "ask": "질문",
       "reply": "답변",
-      "ask_advisor": "어드바이저에게 질문"
+      "ask_advisor": "어드바이저에게 질문",
+      "workspace_status": "작업 현황 읽기",
+      "propose": "다음 할 일 제안",
+      "external_read": "읽기",
+      "external_edit": "편집",
+      "external_delete": "삭제",
+      "external_move": "이동",
+      "external_search": "검색",
+      "external_execute": "명령 실행",
+      "external_think": "생각",
+      "external_fetch": "웹 읽기",
+      "external_switch_mode": "모드 바꾸기",
+      "external_other": "도구 사용"
     },
     "statRuns": "실행 {count}개",
     "statSteps": "도구·에이전트 {count}단계",
@@ -6515,7 +6572,6 @@
     "runInfo": "실행 정보",
     "steer": "지시하기",
     "relations": "작업 관계",
-    "settings": "설정",
     "views": "실행 보기",
     "graph": "관계도",
     "events": "이벤트",
@@ -6615,7 +6671,7 @@
   },
   "Failure": {
     "external": {
-      "readOnlyRequired": "회의에서는 읽기 전용 모드를 확인할 수 있고 추가 권한이 필요 없는 에이전트만 사용할 수 있습니다.",
+      "readOnlyRequired": "회의와 비서에는 읽기 전용 모드를 확인할 수 있고 추가 권한을 요구하지 않는 에이전트만 쓸 수 있습니다.",
       "settingUnconfirmed": "에이전트가 선택한 모델이나 추론 수준을 확인하지 않아 요청을 보내지 않았습니다. 모델 목록을 새로 확인하세요.",
       "startTimeout": "외부 에이전트가 제시간에 시작되지 않았습니다.",
       "promptTimeout": "요청을 처리하던 외부 에이전트가 응답하지 않습니다.",
@@ -6711,7 +6767,7 @@
     "unreachable": "Corral 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.",
     "other": "일을 끝내지 못했습니다. 다시 시도하세요.",
     "actions": {
-      "openFolderSettings": "폴더 및 도구 열기",
+      "openFolderSettings": "프로젝트 설정 열기",
       "changePolicy": "정책 바꾸기",
       "openHarness": "하네스 열기"
     }
@@ -6999,7 +7055,7 @@
     "pause": "일시정지",
     "resume": "재개",
     "stop": "중지",
-    "waiting": "{count}건 대기",
+    "waiting": "요청 {count}건을 기다림",
     "rolesWorking": "역할 {count} 작업 중",
     "roleActivity": "{name}: {activity}",
     "connectionLost": "연결 끊김",
@@ -7008,8 +7064,12 @@
     "commandUnconfirmed": "확인되지 않음: 다시 눌러 확인",
     "lastUpdate": "마지막 진행 {time}",
     "viewRecord": "기록 보기",
-    "checkRun": "실행 확인",
-    "reviewing": "검토 중"
+    "reviewing": "검토 중",
+    "waitingFor": {
+      "approval": "승인을 기다림",
+      "question": "답을 기다림",
+      "extension": "답을 기다림"
+    }
   },
   "Terms": {
     "about": "{term} 설명",
@@ -7293,7 +7353,7 @@
         "alt": "{side} · {scenario}, {width, number}×{height, number}, {theme}",
         "stale": "낡은 캡처 쌍 {count}개는 올리지 않습니다.",
         "headingRemoved": "설명에 {heading} 절이 없으면 캡처를 올리지 않습니다.",
-        "notReady": "설정 → 풀 리퀘스트 → PR에 올리는 캡처 쌍에서 업로드 위치를 확인하세요.",
+        "notReady": "프로젝트 설정의 PR에 올리는 캡처 쌍에서 업로드 위치를 확인하세요.",
         "unavailable": {
           "uncommitted": "워크트리에 커밋하지 않은 변경이 있어 캡처가 이 커밋의 것이 아닙니다.",
           "base_differs": "브리프의 Base가 이 PR의 Base와 달라 캡처를 올리지 않습니다."
@@ -7351,7 +7411,8 @@
     "reportCommit": "증거 보고서 커밋",
     "route": "PR을 여는 길",
     "saveFailed": "저장하지 못했습니다.",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "body": "본문 미리 보기"
   },
   "PullRequestImages": {
     "title": "PR에 올리는 캡처 쌍",
@@ -7801,6 +7862,7 @@
     },
     "duration": "{rule} 기간",
     "days": "{count, number}일",
+    "choosePeriod": "기간 선택",
     "custom": "직접 입력",
     "customDays": "{rule} 일수 직접 입력",
     "apply": "적용",
@@ -8047,10 +8109,10 @@
   },
   "Attempts": {
     "ordinal": "#{number, number}",
-    "baselineA": "기준 A",
-    "comparisonB": "비교 B",
-    "replaceA": "기준 A 교체",
-    "replaceB": "비교 B 교체",
+    "baselineA": "A",
+    "comparisonB": "B",
+    "replaceA": "A 교체",
+    "replaceB": "B 교체",
     "hiddenSelection": "검색에 가려진 선택 · {names}",
     "backToConversation": "출발 대화로 돌아가기",
     "launch": "모델 비교",
@@ -8115,7 +8177,7 @@
     "passed": "통과 {passed, number}/{total, number}",
     "failed": "실패 {count, number}",
     "reason": {
-      "run_live": "도는 실행이 끝나기를 기다림",
+      "run_live": "다른 자동 검사가 끝나기를 기다림",
       "slots_held": "검사 자리가 비기를 기다림",
       "untrusted_content": "저장소가 준 실행 내용이 바뀜",
       "fingerprint_unavailable": "검사 환경을 읽지 못함",
@@ -8195,6 +8257,7 @@
     "passed": "검사 통과",
     "evaluated": "검사 {passed}/{total}개 통과",
     "running": "검사 진행 중 · {completed}/{total}개 완료",
+    "queued": "검사 대기 중 · {completed}/{total}개 완료",
     "recovered": "재시도 후 성공",
     "unresolved": "확인하지 못한 도구 실패 {count}건",
     "aggregating": "단계 집계 중",
@@ -8216,7 +8279,6 @@
     "checks": "검사",
     "visual": "시각 비교",
     "review": "변경 검토",
-    "runSteps": "전체 단계",
     "roundFinished": "{round}회차 실행 완료"
   },
   "RunSummary": {
@@ -8268,7 +8330,6 @@
     "toolCall": "도구 호출",
     "expandCalls": "{name}의 호출 {count}개",
     "previousAttempts": "이전 시도·회차 {count}개",
-    "callsCount": "호출 {count}건",
     "workLog": "작업 기록",
     "failedCalls": "실패한 호출 {count}개",
     "openFirstFailure": "첫 실패 호출 보기",
@@ -8287,18 +8348,30 @@
     "openTrace": "트레이스 열기",
     "call": {
       "noFailureReason": "이 호출의 실패 사유가 기록되지 않았습니다.",
-      "position": "실행 내 위치",
       "outcomeUnknown": "결과 미확인",
       "progressMessages": "진행 안내",
-      "started": "시작",
       "duration": "걸린 시간",
       "execution": "실행 단위",
       "status": "상태",
       "openExecution": "실행 상세 열기",
-      "openRecord": "이벤트에서 보기"
+      "openRecord": "이벤트에서 보기",
+      "startedAt": "{time}에 시작"
     },
     "seconds": "{value}초",
-    "milliseconds": "{value}ms"
+    "milliseconds": "{value}ms",
+    "mix": {
+      "model": "모델",
+      "tool": "도구",
+      "wait": "대기"
+    },
+    "approval": {
+      "allowed": "허용함",
+      "declined": "거절함",
+      "unanswered": "답 없음"
+    },
+    "commandFailed": "실패",
+    "commandPassed": "성공",
+    "moreViews": "더 보기"
   },
   "TraceProviderUsage": {
     "heading": "공급자별 지표",
@@ -8328,7 +8401,7 @@
     "off": "사용 안 함",
     "unavailable": "{name} (사용할 수 없음)",
     "missingImage": "사용할 수 있는 이미지 프로필을 선택하거나 이미지 생성을 꺼 주세요.",
-    "addImage": "이미지를 생성하려면 설정 → 모델 → 이미지에서 프로필을 추가하세요.",
+    "addImage": "이미지를 생성하려면 설정 → 모델에서 프로필을 추가하세요.",
     "default": "대화 설정 따르기",
     "missingHarness": "하네스를 사용할 수 없습니다. 저장된 버전을 확인하거나 대화 설정을 선택하세요.",
     "clear": "초기화",
@@ -8336,11 +8409,11 @@
     "apply": "이번만 적용",
     "mcpCount": "MCP 도구 {count}개",
     "mcpHint": "프로젝트와 개인 설정의 제한이 적용됩니다.",
-    "mcpEmpty": "설정 → MCP 서버에서 연결을 추가하세요.",
+    "mcpEmpty": "라이브러리 → MCP 서버에서 연결을 추가하세요.",
     "mcpFailed": "프로젝트의 MCP 연결을 불러오지 못했습니다.",
     "loading": "연결 불러오는 중…",
     "noTools": "이 연결에서 제공하는 도구가 없습니다.",
-    "mcpDisabled": "설정 → MCP 서버에서 사용할 연결을 켜세요."
+    "mcpDisabled": "라이브러리 → MCP 서버에서 사용할 연결을 켜세요."
   },
   "WorkResult": {
     "conditions": "완료 조건",
@@ -8483,5 +8556,71 @@
     },
     "cancelExecution": "취소",
     "cancelExecutionNamed": "취소: {name}"
+  },
+  "ReviewEvidence": {
+    "heading": "근거",
+    "reading": "근거를 읽는 중…",
+    "readFailed": "근거를 읽지 못했습니다: {message}",
+    "criteria": "완료 기준",
+    "criteriaCount": "{count, number}개",
+    "criteriaFlagged": "{count, number}개 중 {flagged, number}개에 지적",
+    "checkPassed": "{name} 통과",
+    "checkFailed": "{name} 실패",
+    "checksPassed": "{count, number}개 통과",
+    "checksFailed": "{count, number}개 실패",
+    "checksOpen": "{count, number}개 판정 못 함",
+    "checksPartial": "{total, number}개 중 {count, number}개 통과",
+    "failed": {
+      "new": "새로 실패",
+      "old": "변경 전에도 실패"
+    },
+    "checksStale": "이전 버전만 확인함",
+    "checksNone": "실행 안 됨",
+    "openChecks": "검사 기록 열기",
+    "captures": "{count, number}쌍",
+    "capturesNone": "캡처 안 함",
+    "guideCovered": "파일 {total, number}개 중 {covered, number}개",
+    "guideNone": "만들지 않음",
+    "guideStale": "이전 버전 기준",
+    "commitMoved": "다른 커밋에서 기록함",
+    "writes": "{count, number}건",
+    "writesUncertain": "확인 못 함 {count, number}건",
+    "external": "외부 에이전트",
+    "structural": "구조 검사",
+    "commentsWaiting": "보냄 {count, number}개",
+    "commentsDone": "정리함 {count, number}개",
+    "proposalsWaiting": "검토 대기 {count, number}개",
+    "proposalsDone": "정리함 {count, number}개"
+  },
+  "ReviewBar": {
+    "area": "판단",
+    "approve": "승인",
+    "approveOnly": "승인만 기록",
+    "openWhole": "대화 전체 변경 보기",
+    "approved": "승인함",
+    "changesRequested": "수정 요청함",
+    "requestChanges": "수정 요청",
+    "requestCount": "수정 요청 {count, number}",
+    "noteLabel": "바꿀 내용",
+    "notePlaceholder": "바꿀 내용을 적으세요",
+    "send": "보내기",
+    "cancel": "취소",
+    "recordOnly": "보내지 않고 기록만",
+    "sent": "이 대화에 보냈습니다.",
+    "more": "다른 반영 방법",
+    "git": "커밋·풀 리퀘스트",
+    "apply": "원본에 파일 {count, number}개 반영",
+    "earlierApplies": "앞선 반영 {count, number}건",
+    "closePart": "일부 반영 닫기",
+    "steer": "진행 중인 실행에 전달",
+    "applyPending": "원본에 반영"
+  },
+  "ReviewFiles": {
+    "find": "파일 찾기",
+    "expandAll": "모두 펼치기",
+    "collapseAll": "모두 접기",
+    "comments": "의견 {count, number}개",
+    "back": "변경",
+    "menuChecks": "검사 기록"
   }
 }

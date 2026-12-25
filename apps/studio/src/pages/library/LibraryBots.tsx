@@ -1,15 +1,9 @@
-import {
-  BotFaces,
-  Button,
-  cn,
-  focusRing,
-  fontWeights,
-  SectionLabel,
-} from '@corral/react/components';
-import { type ReactNode, useRef, useState } from 'react';
+import { BotFaces, Button, fontWeights } from '@corral/react/components';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { ImportTeamDialog } from '../../workbench/ImportTeam.tsx';
+import { LibraryGroup, LibraryTile } from '../../workbench/LibrarySplit.tsx';
 import { BotEditor, BotSummary, TeamEditor } from '../../workbench/MeetingBotEditor.tsx';
 import {
   type BotCard,
@@ -24,22 +18,6 @@ type Editing =
   | { kind: 'team'; team?: TeamCard }
   | { kind: 'import'; file: TeamFile }
   | null;
-
-function Tile({ onOpen, children }: { onOpen: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={cn(
-        focusRing,
-        'pet-greets flex min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border/60 p-3 text-left',
-        'transition-colors hover:bg-hover motion-reduce:transition-none',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
 
 export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
   const t = useTranslations('MeetingBots');
@@ -58,7 +36,7 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
     ['starters', bots.filter((bot) => !bot.revision)],
   ] as const;
   return (
-    <div className="@container flex min-w-0 flex-col gap-8">
+    <div className="flex min-w-0 flex-col gap-6">
       {toolbar
         ? createPortal(
             <>
@@ -108,13 +86,16 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
           {t('notTeamFile', { name: unreadable })}
         </p>
       ) : null}
-      <section className="flex min-w-0 flex-col gap-3">
-        <SectionLabel>{t('teams')}</SectionLabel>
-        <div className="grid min-w-0 gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
+      {teams.length ? (
+        <LibraryGroup title={t('teams')} count={teams.length}>
           {teams.map((team) => {
             const members = membersOf(team);
             return (
-              <Tile key={team.teamId} onOpen={() => setEditing({ kind: 'team', team })}>
+              <LibraryTile
+                key={team.teamId}
+                className="pet-greets"
+                onClick={() => setEditing({ kind: 'team', team })}
+              >
                 <span className="grid min-w-0 flex-1 gap-3">
                   <BotFaces people={facesOf(members)} size={32} />
                   <span className="grid min-w-0 gap-0.5">
@@ -129,23 +110,24 @@ export function LibraryBots({ toolbar }: { toolbar: HTMLElement | null }) {
                     </span>
                   </span>
                 </span>
-              </Tile>
+              </LibraryTile>
             );
           })}
-        </div>
-      </section>
+        </LibraryGroup>
+      ) : null}
       {shelves.map(([shelf, held]) =>
         held.length ? (
-          <section key={shelf} className="flex min-w-0 flex-col gap-3">
-            <SectionLabel>{t(shelf)}</SectionLabel>
-            <div className="grid min-w-0 gap-2 @2xl:grid-cols-2">
-              {held.map((bot) => (
-                <Tile key={bot.botId} onOpen={() => setEditing({ kind: 'bot', bot })}>
-                  <BotSummary bot={bot} size={40} />
-                </Tile>
-              ))}
-            </div>
-          </section>
+          <LibraryGroup key={shelf} title={t(shelf)} count={held.length} columns="wide">
+            {held.map((bot) => (
+              <LibraryTile
+                key={bot.botId}
+                className="pet-greets"
+                onClick={() => setEditing({ kind: 'bot', bot })}
+              >
+                <BotSummary bot={bot} size={40} />
+              </LibraryTile>
+            ))}
+          </LibraryGroup>
         ) : null,
       )}
       {editing?.kind === 'bot' ? (

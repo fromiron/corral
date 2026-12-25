@@ -2,6 +2,7 @@ import type { Observation, ObservationReason, RunEvidence } from '@corral/contra
 import type { ComponentPropsWithoutRef } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { cn, focusRing } from './index.ts';
+import { TextAction } from './TextAction.tsx';
 
 export type ObservationSection = 'reads' | 'commands' | 'usage';
 
@@ -174,18 +175,14 @@ export function ObservationCounts({
               {' · '}
             </span>
           ) : null}
-          <button
-            type="button"
+          <TextAction
             onClick={() => onOpen(entry.section)}
             {...(entry.name ? { 'aria-label': entry.name } : {})}
-            className={cn(
-              'rounded-sm px-0.5 hover:text-foreground',
-              entry.warning ? 'text-warning' : '',
-              focusRing,
-            )}
+            size="inherit"
+            className={cn('px-0.5', entry.warning && 'text-warning')}
           >
             {entry.text}
-          </button>
+          </TextAction>
         </span>
       ))}
     </div>
@@ -320,17 +317,14 @@ export function ObservedCommands({
                 {toolCallId && onOpenCall ? (
                   <>
                     {' · '}
-                    <button
-                      type="button"
+                    <TextAction
                       aria-label={`${command.program} · ${changed}`}
                       onClick={() => onOpenCall(toolCallId)}
-                      className={cn(
-                        'rounded-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
-                        focusRing,
-                      )}
+                      size="inline"
+                      className="underline underline-offset-2"
                     >
                       {changed}
-                    </button>
+                    </TextAction>
                   </>
                 ) : null}
               </li>

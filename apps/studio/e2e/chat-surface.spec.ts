@@ -4,6 +4,7 @@ import {
   lastRunSucceeded,
   newConversation,
   openPanelTab,
+  overviewTrigger,
   panelContent,
   panelTabNamed,
   requestBox,
@@ -30,7 +31,7 @@ test('SURFACE-02 narrow summary stays accessible and opening details selects its
   await completedConversation(page);
   await page.setViewportSize({ width: 760, height: 800 });
   await expect(page.getByTestId('session-summary-slot')).toBeHidden();
-  const trigger = page.getByTestId('session-summary-trigger');
+  const trigger = overviewTrigger(page);
   await expect(trigger).toBeVisible();
   await trigger.click();
   await expect(page.getByTestId('session-summary-popup')).toBeVisible();

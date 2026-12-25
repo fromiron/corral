@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport, RestCorralRepository } from '@corral/client';
+import { HttpSseTransport, ModelsApi, RestCorralRepository } from '@corral/client';
 import { Identifier, type RunEvent } from '@corral/contracts';
 import { parseWorkspaceConfig, waitForProjection } from '@corral/core';
 import { ScriptedAgentAdapter } from '@corral/testkit';
@@ -234,6 +234,44 @@ describe('connection model ids', () => {
 });
 
 describe('connecting any provider Pi knows', () => {
+  it('has no synthetic profiles on an unconfigured and disconnected workspace', async () => {
+    const fake = fakeOpenAI({ configDir: temp('config') });
+    const context = await start(fake.live, {});
+    expect((await context.json('/model-profiles')).body).toEqual([]);
+    expect((await context.json('/model-config')).body.modelProfiles).toEqual([]);
+  });
+
+  it('shares an explicit new-conversation choice with fresh clients without replacing profiles or accepting stale settings', async () => {
+    const fake = fakeOpenAI({ configDir: temp('config') });
+    const context = await start(fake.live);
+    const path = '/settings/new-conversation-model';
+    const initial = await context.json(path);
+    expect(initial.status).toBe(200);
+    expect(initial.body.choice).toBeNull();
+    const choice = { modelProfile: 'model-b', reasoning: { mode: 'provider_default' } } as const;
+    const client = new ModelsApi({ baseUrl: context.server.url, fetch: context.call });
+    const updated = await client.setNewConversationModel(choice, initial.body.revision);
+    expect(updated.revision).not.toBe(initial.body.revision);
+    const stale = await context.json(path, {
+      method: 'PUT',
+      body: JSON.stringify({ choice: null, expectedRevision: initial.body.revision }),
+    });
+    expect(stale.body.error.code).toBe('REVISION_CONFLICT');
+    const login = await fetch(context.server.url + '/api/v1/session', {
+      method: 'POST',
+      headers: { origin: context.server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: TOKEN }),
+    });
+    const fresh = new ModelsApi({
+      baseUrl: context.server.url,
+      fetch: (input) =>
+        fetch(input, { headers: { cookie: login.headers.get('set-cookie')!.split(';')[0]! } }),
+    });
+    expect(await fresh.newConversationModel()).toEqual({ choice, revision: updated.revision });
+    expect((await client.setNewConversationModel(null, updated.revision)).choice).toBeNull();
+    expect((await context.json('/model-config')).body.modelProfiles).toEqual(FAKE_PROFILES);
+  });
+
   it('a Copilot sign-in in a workspace with two OpenAI profiles lists its models and starts a run with one, the config untouched', async () => {
     const fake = fakeOpenAI({ configDir: temp('config') });
     const copilot = addCopilot(fake.live);

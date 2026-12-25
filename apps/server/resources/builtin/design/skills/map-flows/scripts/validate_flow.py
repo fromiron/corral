@@ -12,8 +12,9 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Optional
 
 # Keep UTF-8 output stable on Windows consoles with legacy code pages.
 for _stream in (sys.stdout, sys.stderr):
@@ -23,7 +24,9 @@ for _stream in (sys.stdout, sys.stderr):
 SCHEMA_VERSION = "1.0"
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DOTTED_ID_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?)?$")
+# The ranges are explicit because Python versions disagree on 24:00 and +00:99.
+_CLOCK = r"(?:[01]\d|2[0-3]):[0-5]\d"
+DATE_RE = re.compile(rf"^\d{{4}}-\d{{2}}-\d{{2}}(?:T{_CLOCK}(?::[0-5]\d)?(?:Z|[+-]{_CLOCK})?)?$")
 
 STATE_KINDS = ("screen", "overlay", "inline", "external")
 STATE_ROLES = ("step", "failure")
@@ -33,6 +36,9 @@ INTENTS = ("approved", "proposed", "none")
 # A map holds static evidence only. `measured` is earned by a recorded run.
 MAP_EVIDENCE_STATES = ("observed", "inferred", "unknown")
 EVIDENCE_SOURCES = ("design", "documentation", "code", "screenshot", "live")
+# Sources that show the product itself. A design or a document says what the
+# product should do, so it never puts a transition in the as-built layer.
+PRODUCT_SOURCES = ("code", "screenshot", "live")
 EXPECTATIONS = ("success", "exit")
 DEFAULT_SCENARIO = "default"
 
@@ -61,6 +67,47 @@ def load_object(path: Path) -> dict[str, Any]:
 
 def nonempty_string(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def recorded_span(value: Any) -> Optional[tuple[datetime, datetime]]:
+    """The first and last instant a recorded_at value may name, or None when it is invalid.
+
+    A date covers its whole day. A value without an offset is read as UTC.
+    """
+    if not isinstance(value, str) or not DATE_RE.fullmatch(value):
+        return None
+    try:
+        start = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        start = start.astimezone(timezone.utc)
+        return start, start if "T" in value else start + timedelta(days=1, microseconds=-1)
+    except (OverflowError, ValueError):
+        return None
+
+
+def required_span(record: dict[str, Any]) -> tuple[datetime, datetime]:
+    span = recorded_span(record["recorded_at"])
+    if span is None:
+        raise ValueError(f"run {record['run']} has no valid recorded_at")
+    return span
+
+
+def run_order(run: dict[str, Any]) -> tuple[datetime, datetime, str]:
+    """Sort key that lists recorded runs oldest first. It settles no tie; see `latest_record`."""
+    return (*required_span(run), run["run"])
+
+
+def latest_record(records: list[dict[str, Any]], field: str, worst_first: tuple[str, ...]) -> dict[str, Any]:
+    """The record that counts as the latest, given one record per run.
+
+    A record is out only when another was certainly recorded after it. When
+    several remain, the times cannot tell which is later, so the one whose
+    `field` comes first in `worst_first` counts and a pass never hides a failure.
+    """
+    newest_start = max(required_span(record)[0] for record in records)
+    possible = [record for record in records if required_span(record)[1] >= newest_start]
+    return min(possible, key=lambda record: (worst_first.index(record[field]), record["run"]))
 
 
 def parse_literal(literal: str) -> tuple[str, bool]:
@@ -266,6 +313,11 @@ def validate_map(data: dict[str, Any]) -> dict[str, Any]:
             errors.append(
                 f"{label}: a transition with no design intent needs observed or inferred evidence; "
                 "otherwise it is invented"
+            )
+        elif intent == "none" and state is not None and item["evidence"].get("source") not in PRODUCT_SOURCES:
+            warnings.append(
+                f"{label}: a transition with no design intent has evidence only from a design or a "
+                "document, so neither layer uses it unless a run reaches it; propose it, or record evidence of the product"
             )
         if item.get("from") == item.get("to") and not effects:
             warnings.append(f"{label}: a self-loop without effects changes nothing")
@@ -488,8 +540,8 @@ def validate_run(run: dict[str, Any], flow: dict[str, Any]) -> dict[str, Any]:
         errors.append("run must be lowercase words joined by '.' or '-'")
     if run.get("map") != flow.get("map"):
         errors.append(f"map must be {flow.get('map')!r}")
-    if not isinstance(run.get("recorded_at"), str) or not DATE_RE.fullmatch(run["recorded_at"]):
-        errors.append("recorded_at must be an ISO 8601 date or date-time")
+    if recorded_span(run.get("recorded_at")) is None:
+        errors.append("recorded_at must be a valid ISO 8601 date or date-time")
     if not nonempty_string(run.get("revision")):
         errors.append("revision must name the product revision inspected, or 'unknown'")
     elif run["revision"] == "unknown":

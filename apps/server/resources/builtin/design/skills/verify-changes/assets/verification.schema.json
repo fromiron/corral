@@ -145,6 +145,7 @@
     },
     "checks": {
       "type": "array",
+      "description": "For a passing verdict, an active motion-playback check (pass, fail or unknown) must be required and accompanied by an active, required reduced-motion check. The report validator evaluates these readiness conditions separately from schema validity.",
       "items": {
         "type": "object",
         "required": [
@@ -184,6 +185,7 @@
               "grouping-cues",
               "system-lifecycle",
               "journey-paths",
+              "motion-playback",
               "control-anchor-stability",
               "custom"
             ]
@@ -265,7 +267,8 @@
                     "keyboard-focus",
                     "reduced-motion",
                     "assistive-technology",
-                    "journey-paths"
+                    "journey-paths",
+                    "motion-playback"
                   ]
                 },
                 "status": {

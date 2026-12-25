@@ -142,5 +142,23 @@
     "language": "ja",
     "query": "モーダルの開閉アニメーションが prefers-reduced-motion の設定に従うようにしてください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-positive-5",
+    "language": "en",
+    "query": "Our Save button gets wider when the loading spinner appears and pushes Cancel to the side. How should the button behave in each state?",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-5",
+    "language": "ko",
+    "query": "저장 버튼에 로딩 스피너가 나타나면 버튼이 넓어지면서 옆의 취소 버튼이 밀려. 상태가 바뀌어도 버튼 크기가 그대로이도록 규칙을 잡아 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-5",
+    "language": "ja",
+    "query": "保存ボタンにローディングスピナーが出ると幅が広がり、隣のキャンセルボタンが押されて動きます。状態が変わってもボタンの大きさが変わらないようにルールを決めてください。",
+    "should_trigger": true
   }
 ]

@@ -53,11 +53,6 @@ export type WaitingItem =
       approvalId: string;
       /** What it waits for, in words. */
       subject: string;
-      /**
-       * Decided on the line: the line says all an approve allows (a call with its whole one-line
-       * subject, a paused step by its name). Anything else is decided on its card.
-       */
-      decidable?: boolean;
       executionId?: string;
     }
   | { kind: 'question' | 'extension'; subject: string; executionId?: string };
@@ -87,7 +82,7 @@ export type ClosedLine =
   | { kind: 'disconnected'; reason: 'lost' | 'record' }
   | { kind: 'waiting'; count: number; item: WaitingItem | null }
   | { kind: 'role'; role: ActivityRole; others: number }
-  | { kind: 'target'; role: ActivityRole; stateShown: boolean }
+  | { kind: 'target'; role: ActivityRole }
   | { kind: 'summary'; stateShown: boolean }
   | { kind: 'none' };
 
@@ -105,9 +100,9 @@ export function roleSeen(input: Pick<ActivityInput, 'run' | 'visible'>, role: { 
 
 /**
  * The closed line: the first that holds of (1) a waiting request whose card is measured
- * off-screen, (2) a working role whose row is off-screen, (3) the main agent's activity, (4) an
- * advisor's last review once the flow has reached its end (why the run has not ended) and (5) the
- * run's summary. A pause between steps, or for a person, is no last review. A lost link comes before all of them: what follows may be stale.
+ * off-screen, (2) a working role whose row is off-screen, (3) the main agent's activity while its
+ * row is off-screen and (4) the run's summary. A lost link comes before all of them: what follows
+ * may be stale.
  */
 export function closedLine(input: ActivityInput): ClosedLine {
   if (input.connection !== 'ok') return { kind: 'disconnected', reason: input.connection };
@@ -127,20 +122,16 @@ export function closedLine(input: ActivityInput): ClosedLine {
     const named = away.find((role) => role.id === run.lead) ?? away[0];
     if (named) return { kind: 'role', role: named, others: away.length - 1 };
     const target = input.roles.find((role) => role.id === run.lead);
-    const targetSeen = Boolean(target && roleSeen(input, target));
-    // A role's own row on screen says its state's detail beside the state (presence.md): the
-    // line says only work the row does not. The run row says the run's state, not the lead's
-    // detail, so it does not count here.
-    const rowSays = Boolean(target?.presence.detail && input.visible.has(`execution:${target.id}`));
-    const said = target?.activity && !rowSays;
-    if (target && (said || !targetSeen))
-      return { kind: 'target', role: target, stateShown: !targetSeen };
+    if (target && !roleSeen(input, target)) return { kind: 'target', role: target };
   }
   return { kind: 'summary', stateShown: !input.visible.has(`run:${run.runId}`) };
 }
 
+const spokenOf = (element: Element) =>
+  element.getAttribute('data-presence-label') ?? element.getAttribute('data-presence-place');
+
 /**
- * The `data-presence-label` values on screen in the conversation this element is in: one
+ * The `data-presence-label` and `data-presence-place` values on screen in its conversation: one
  * observer on the timeline (features/composer-flow.md "보안·성능·접근성"), with the composer lying
  * over its bottom edge left out, and the labels rows bring as they mount. A label that came in the
  * timeline and is not measured yet counts as on screen until the observer says it is not: what
@@ -163,7 +154,7 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
     const publish = (now = false) => {
       const values = new Set<string>();
       for (const [element, onScreen] of shown) {
-        const value = element.isConnected ? element.getAttribute('data-presence-label') : null;
+        const value = element.isConnected ? spokenOf(element) : null;
         if (!value) shown.delete(element);
         else if (onScreen) values.add(value);
       }
@@ -175,7 +166,9 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
       else setKey(next);
     };
     const watch = () => {
-      for (const element of timeline.querySelectorAll('[data-presence-label]')) {
+      for (const element of timeline.querySelectorAll(
+        '[data-presence-label], [data-presence-place]',
+      )) {
         if (shown.has(element)) continue;
         shown.set(element, true);
         observer?.observe(element);
@@ -209,7 +202,7 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-presence-label'],
+      attributeFilter: ['data-presence-label', 'data-presence-place'],
     });
     const resized = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(build) : null;
     if (composer) resized?.observe(composer);
@@ -432,7 +425,7 @@ export function useActivity({
       const { approval } = first;
       const named = approval.tool ? projection?.toolCalls[approval.tool.toolCallId] : undefined;
       const what = call
-        ? call.text
+        ? (call.subject ?? call.text)
         : approval.tool
           ? named
             ? toolName(named.name)
@@ -449,7 +442,6 @@ export function useActivity({
         kind: 'approval',
         approvalId: approval.approvalId,
         subject: who ? `${who}: ${what}` : what,
-        decidable: approval.tool?.purpose === 'tool' && Boolean(call?.whole),
         ...(approval.tool ? { executionId: approval.tool.executionId } : {}),
       };
     }

@@ -27,7 +27,7 @@ it.each(['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto'] as const)(
   },
 );
 
-describe('permission presets (ABS-02)', () => {
+describe('permission presets', () => {
   it('Ask does not interrupt Corral result bookkeeping but preserves explicit asks', () => {
     for (const name of ['write_artifact', 'submit_result']) {
       const descriptor = {

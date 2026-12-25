@@ -565,9 +565,7 @@ it('패널이 옆이고 탭이 열려 있다 → 넓히기를 누른다 → 넓�
   await openRunTab();
   const surface = () => maximizeButton()?.querySelector('span')?.className;
   const icon = maximizeButton()?.querySelector('svg')?.outerHTML;
-  const atRest = surface();
   expect(icon).toBeTruthy();
-  expect(atRest).toBeTruthy();
   expect(maximizeButton()?.getAttribute('aria-pressed')).toBe('false');
 
   await press(maximizeButton());
@@ -575,7 +573,7 @@ it('패널이 옆이고 탭이 열려 있다 → 넓히기를 누른다 → 넓�
   expect(presentation()).toBe('maximized');
   expect(maximizeButton()?.getAttribute('aria-pressed')).toBe('true');
   expect(maximizeButton()?.querySelector('svg')?.outerHTML).toBe(icon);
-  expect(surface()).not.toBe(atRest);
+  expect(surface()).toContain('group-aria-pressed:bg-active');
 });
 
 it('병렬 조사 실행의 전체 중지 확인이 남아 있다 → trace 없는 실행 탭 주소를 연다 → 컴포저만 이어 묻는다', async () => {
@@ -1464,9 +1462,9 @@ it('실행이 끝나면 활동 바는 접히고 현황의 변경 요약에서 �
   });
   const overview = () =>
     document.querySelector<HTMLElement>('[data-testid="session-summary-trigger"]');
-  await until(() => Boolean(overview() && !overview()?.closest('[data-testid="activity-bar"]')));
-  expect(composer()?.querySelector('[data-testid="run-changes-chip"]')).toBeNull();
-  expect(document.querySelector('[data-activity-bar] > div')?.classList.contains('h-0')).toBe(true);
+  await until(() => !changesChip());
+  expect(changesChip()).toBeFalsy();
+  expect(document.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe('none');
   await press(overview());
   const changes = () => document.querySelector('[data-overview-widget="changes"]');
   await until(() => Boolean(changes()?.textContent?.includes('+8')));
@@ -1602,7 +1600,7 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
   const openTrace = () =>
-    buttons(messages.SessionPanel.trace, document.querySelector('[data-session-workspace]'))[0];
+    document.querySelector<HTMLButtonElement>('[data-session-trace-toggle]') ?? undefined;
   const timeline = () => buttons(W.byAgent, side()).find(operable);
   await until(() => Boolean(openTrace()));
   await press(openTrace());
@@ -1629,7 +1627,7 @@ it('follows the next request in one Trace tab, pins a selected request, and retu
   const { world, runId: first } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
   const trace = () =>
-    buttons(messages.SessionPanel.trace, document.querySelector('[data-session-workspace]'))[0];
+    document.querySelector<HTMLButtonElement>('[data-session-trace-toggle]') ?? undefined;
   await until(() => Boolean(trace()));
   await press(trace());
   expect(search(shell)).toMatchObject({ run: first, trace: true });
@@ -1942,7 +1940,7 @@ it('attaches a paste beyond the remaining budget and preserves the draft on refu
 
 it('opens the redacted diagnostic summary as an editable new conversation draft', async () => {
   const world = await createShellWorld();
-  const mounted = await open(world, `/sessions/${world.sessionId}?settings=diagnostics`);
+  const mounted = await open(world, `/sessions/${world.sessionId}?settings=about`);
   const start = () => buttons('Start investigation draft')[0];
   await until(() => Boolean(start()));
   await press(start());
@@ -2072,23 +2070,21 @@ it('자리가 없어 실행 #1 탭이 서랍으로 떠 있고 그 머리의 "+" 
 
 // --- the 변경 tab's front follows its address -------------------------------------------------
 
-/** The view the 변경 tab shows: its own view switch's selected tab. */
-const changesView = () => {
-  const list = side()?.querySelector(
-    `[role="tablist"][aria-label="${messages.Review.changesViews}"]`,
-  );
-  const shown = [...(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(
-    (tab) => tab.getAttribute('aria-selected') === 'true',
-  );
-  return shown ? readText(shown) : null;
+/** The view the 변경 tab shows. */
+const changesView = () =>
+  side()?.querySelector<HTMLElement>('[data-view]:not([hidden])')?.dataset.view ?? null;
+const showChecks = async () => {
+  await until(() => buttons(messages.Review.more, side()).length > 0);
+  await chooseChanges(messages.ReviewFiles.menuChecks);
 };
-const changesViewTab = (name: string) => {
-  const list = side()?.querySelector(
-    `[role="tablist"][aria-label="${messages.Review.changesViews}"]`,
-  );
-  return [...(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(
-    (tab) => readText(tab) === name,
-  );
+const chooseChanges = async (name: string) => {
+  await press(buttons(messages.Review.more, side())[0]);
+  const item = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (entry) => readText(entry) === name,
+    );
+  await until(() => Boolean(item()));
+  await press(item());
 };
 
 /** The conversation has a copy of its folder (a worktree) in the folder-only world. */
@@ -2116,7 +2112,7 @@ async function followGit(shell: MountedShell, world: ShellWorld) {
     });
   });
   await settle();
-  await until(() => selectedName() === W.changes && changesView() === messages.Git.title);
+  await until(() => selectedName() === W.changes && changesView() === 'git');
 }
 
 it('폴더가 연결된 대화에서 이 대화 안의 링크가 panel=git을 가리킨다 → 변경 탭이 열리고 Git 보기가 앞에 있으며 주소는 panel=git이다; 커밋할 것이 없으면 포커스는 변경 탭에 있다', async () => {
@@ -2124,7 +2120,7 @@ it('폴더가 연결된 대화에서 이 대화 안의 링크가 panel=git을 �
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await followGit(shell, world);
 
-  expect(changesView()).toBe(messages.Git.title);
+  expect(changesView()).toBe('git');
   expect(search(shell).panel).toBe('git');
   await until(() => document.activeElement === tabNamed(W.changes));
   expect(document.activeElement).toBe(tabNamed(W.changes));
@@ -2145,21 +2141,20 @@ it('폴더가 연결된 대화의 변경 탭에서 Git 보기를 손으로 고�
   const world = await createShellWorld({ folder: true });
   remember(world.sessionId, [{ kind: 'changes' }], 'changes');
   const shell = await open(world, `/sessions/${world.sessionId}`);
-  await until(() => Boolean(changesViewTab(messages.Git.title)));
+  await until(() => buttons(messages.Review.more, side()).length > 0);
 
-  await press(changesViewTab(messages.Git.title));
+  await chooseChanges(messages.Git.title);
   await until(() => search(shell).panel === 'git');
 
   expect(search(shell).panel).toBe('git');
-  expect(changesView()).toBe(messages.Git.title);
+  expect(changesView()).toBe('git');
 });
 
 it('폴더가 연결되고 파일 · 변경 탭이 열려 있으며 변경 탭이 검사를 보인다 → 변경 탭을 닫고 "+"로 다시 연다 → 다시 연 변경 탭은 처음부터 검토를 보이고 검사를 거치지 않는다', async () => {
   const world = await createShellWorld({ folder: true });
   remember(world.sessionId, [{ kind: 'files' }, { kind: 'changes' }], 'changes');
   const shell = await open(world, `/sessions/${world.sessionId}`);
-  await until(() => Boolean(changesViewTab(messages.Checks.title)));
-  await press(changesViewTab(messages.Checks.title));
+  await showChecks();
   await until(() => search(shell).panel === 'checks');
   await act(async () => tabNamed(W.changes)?.focus());
   await key(document.activeElement as HTMLElement, { key: 'Delete' });
@@ -2180,18 +2175,21 @@ it('폴더가 연결되고 파일 · 변경 탭이 열려 있으며 변경 탭�
   await settle();
   watch.disconnect();
 
-  expect(changesView()).toBe(messages.Review.tabReview);
-  expect(seen.filter((view) => view === messages.Checks.title)).toEqual([]);
+  expect(changesView()).toBe('review');
+  expect(seen.filter((view) => view === 'checks')).toEqual([]);
 });
 
 /** In a 변경 tab: 검사 first, then back to the review, as a person goes. */
 async function checksThenReview() {
-  await until(() => Boolean(changesViewTab(messages.Checks.title)));
-  await press(changesViewTab(messages.Checks.title));
-  await until(() => changesView() === messages.Checks.title);
-  await press(changesViewTab(messages.Review.tabReview));
-  await until(() => changesView() === messages.Review.tabReview);
-  expect(changesView()).toBe(messages.Review.tabReview);
+  await showChecks();
+  await until(() => changesView() === 'checks');
+  await press(
+    buttons(messages.ReviewFiles.back, side()).find(
+      (button) => button.tagName === 'BUTTON' && button.getAttribute('role') !== 'tab',
+    ),
+  );
+  await until(() => changesView() === 'review');
+  expect(changesView()).toBe('review');
 }
 
 it('폴더가 연결되고 변경 · 파일 탭이 열려 있다 → 변경 탭에서 검사를 보고 검토로 돌아온 뒤 파일 탭을 골랐다가 변경 탭을 다시 고른다 → 변경 탭은 검토를 보이고 주소도 검토다', async () => {
@@ -2205,7 +2203,7 @@ it('폴더가 연결되고 변경 · 파일 탭이 열려 있다 → 변경 탭�
   await press(tabNamed(W.files));
   await press(tabNamed(W.changes));
 
-  expect(changesView()).toBe(messages.Review.tabReview);
+  expect(changesView()).toBe('review');
   expect(search(shell)).toMatchObject({ panel: 'changes', review: true });
 });
 
@@ -2221,7 +2219,7 @@ it('폴더가 연결되고 변경 탭이 열려 있다 → 검사를 보고 검�
   await press(toggleButton());
 
   expect(presentation()).toBe('beside');
-  expect(changesView()).toBe(messages.Review.tabReview);
+  expect(changesView()).toBe('review');
   expect(search(shell)).toMatchObject({ panel: 'changes', review: true });
 });
 
@@ -2231,17 +2229,16 @@ it('폴더가 연결되고 대화 A의 변경 탭이 검사를 보인다 → 사
   remember(world.sessionId, [{ kind: 'changes' }], 'changes');
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await until(() => selectedName() === W.changes);
-  await until(() => Boolean(changesViewTab(messages.Checks.title)));
-  await press(changesViewTab(messages.Checks.title));
-  await until(() => changesView() === messages.Checks.title);
+  await showChecks();
+  await until(() => changesView() === 'checks');
 
   await sidebarLink(shell, other);
   await sidebarLink(shell, world.sessionId);
   await until(() => selectedName() === W.changes);
 
   expect(search(shell).panel).toBe('changes');
-  await until(() => changesView() === messages.Review.tabReview);
-  expect(changesView()).toBe(messages.Review.tabReview);
+  await until(() => changesView() === 'review');
+  expect(changesView()).toBe('review');
 });
 
 it('폴더가 연결되고 대화 A의 변경 탭이 검사를 보인다 → 사이드바로 변경 탭이 되살아나되 선택되지 않은 대화 B에 가서 변경 탭을 고른다 → B의 변경 탭은 검토에서 시작한다', async () => {
@@ -2251,16 +2248,15 @@ it('폴더가 연결되고 대화 A의 변경 탭이 검사를 보인다 → 사
   remember(other, [{ kind: 'changes' }, { kind: 'files' }], 'files');
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await until(() => selectedName() === W.changes);
-  await until(() => Boolean(changesViewTab(messages.Checks.title)));
-  await press(changesViewTab(messages.Checks.title));
-  await until(() => changesView() === messages.Checks.title);
+  await showChecks();
+  await until(() => changesView() === 'checks');
 
   await sidebarLink(shell, other);
   await until(() => selectedName() === W.files);
   await press(tabNamed(W.changes));
 
   expect(search(shell).panel).toBe('changes');
-  expect(changesView()).toBe(messages.Review.tabReview);
+  expect(changesView()).toBe('review');
 });
 
 it('이전 형식의 숫자 표시가 남은 기록 상태로 앱 안의 링크가 실행 #1 탭을 가리킨다 → 오류 없이 그 탭이 열린다', async () => {
@@ -2369,8 +2365,8 @@ it('폴더가 연결된 대화의 검토 주소(`/sessions/:id/review`)로 다�
   expect(selectedName()).toBe(W.changes);
   expect(presentation()).toBe('beside');
   expect(search(shell)).toMatchObject({ panel: 'changes', review: true });
-  await until(() => changesView() === messages.Review.tabReview);
-  expect(changesView()).toBe(messages.Review.tabReview);
+  await until(() => changesView() === 'review');
+  expect(changesView()).toBe('review');
 });
 
 it('대화 A 안에서 파일 탭이 선택된 패널이 넓힘이다 → 메시지 검색 결과에서 대화 A의 메시지를 고른다 → 넓히기가 풀리고 탭과 선택은 그대로이며, 대화는 그 메시지에 있고 그 메시지가 강조되며 주소는 panel=files와 그 message를 갖는다', async () => {
@@ -2490,11 +2486,11 @@ it('폴더가 연결되고 변경 · 파일 탭이 열려 있다 → 이 대화�
     });
   });
   await settle();
-  await until(() => changesView() === messages.Review.tabReview);
+  await until(() => changesView() === 'review');
 
   await press(tabNamed(W.files));
   expect(search(shell).panel).toBe('files');
-  expect(changesView()).toBe(messages.Review.tabReview);
+  expect(changesView()).toBe('review');
 });
 
 it('패널이 옆이고 병렬 조사 중인 실행 #1에 대해 컴포저가 전체 중지 확인을 묻고 있다 → 명령 팔레트의 단축키와 패널 여닫기 단축키를 누른다 → 아무것도 열리거나 바뀌지 않고, Escape로 확인을 닫은 뒤에는 둘 다 동작한다', async () => {
@@ -2630,7 +2626,7 @@ it('대화 A의 기억은 파일 탭이 있는 열린 패널이다 → 다른 �
   expect(search(shell)).toMatchObject({ settings: 'shortcuts', panel: 'files' });
 });
 
-it('설정 대화상자가 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 설정은 주소에 남고 대화상자는 열려 있다', async () => {
+it('설정이 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 설정은 주소에 남고 열려 있다', async () => {
   const { world } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
@@ -2645,17 +2641,17 @@ it('설정 대화상자가 열린 채 실행 #1 탭이 옆에 있다 → 패널 
     });
   });
   await settle();
-  await until(() => Boolean(document.querySelector('[data-settings-dialog]')));
+  await until(() => Boolean(document.querySelector('[data-settings-screen]')));
   expect(search(shell).settings).toBe('shortcuts');
 
   await press(toggleButton());
   await until(() => search(shell).compose === true);
 
   expect(search(shell)).toMatchObject({ settings: 'shortcuts', compose: true });
-  expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+  expect(document.querySelector('[data-settings-screen]')).not.toBeNull();
 });
 
-it('저장하지 않은 바뀐 값이 있는 설정 대화상자가 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 떠날지 묻지 않고, 대화상자는 열려 있으며 주소는 패널을 말한다', async () => {
+it('저장하지 않은 바뀐 값이 있는 설정이 열린 채 실행 #1 탭이 옆에 있다 → 패널 여닫기로 틀이 주소를 쓴다 → 떠날지 묻지 않고, 설정은 열려 있으며 주소는 패널을 말한다', async () => {
   unsavedSettings.dirty = true;
   const { world } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
@@ -2677,7 +2673,7 @@ it('저장하지 않은 바뀐 값이 있는 설정 대화상자가 열린 채 �
   await settle();
 
   expect(document.querySelector('[data-settings-guard]')).toBeNull();
-  expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+  expect(document.querySelector('[data-settings-screen]')).not.toBeNull();
   expect(presentation()).toBe('closed');
   await until(() => search(shell).compose === true);
   expect(search(shell)).toMatchObject({ settings: 'general', compose: true });
@@ -3164,6 +3160,17 @@ it.each([
   },
 );
 
+const titleMenu = () => document.querySelector<HTMLButtonElement>('[data-title-menu]');
+async function pressDetails() {
+  await press(titleMenu() ?? undefined);
+  const item = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+      row.textContent?.includes(messages.SessionDetails.title),
+    );
+  await until(() => Boolean(item()));
+  await press(item());
+}
+
 it('does not claim the linked folder has no worktree before a successful worktree read', async () => {
   const world = await createShellWorld({ server: true, folder: true });
   const pending = Promise.withResolvers<null>();
@@ -3172,7 +3179,7 @@ it('does not claim the linked folder has no worktree before a successful worktre
     worktree: () => pending.promise,
   });
   await open(world, `/sessions/${world.sessionId}`, NARROW);
-  await press(buttons('Session details')[0]);
+  await pressDetails();
   const details = () => document.querySelector('[data-session-details]')?.textContent;
   expect(details()).toContain('repository');
   expect(details()).not.toContain(messages.SessionDetails.direct);
@@ -3204,8 +3211,8 @@ it('opens a linked PR from session details, focuses its outer tab and restores t
     }),
   });
   const shell = await open(world, `/sessions/${world.sessionId}`, NARROW);
-  const trigger = () => buttons('Session details')[0];
-  await press(trigger());
+  const trigger = () => titleMenu();
+  await pressDetails();
   const pr = () =>
     [...document.querySelectorAll<HTMLButtonElement>('[data-session-details] button')].find((b) =>
       b.textContent?.includes('Fix the login check'),
@@ -3215,11 +3222,10 @@ it('opens a linked PR from session details, focuses its outer tab and restores t
   expect(search(shell)).toMatchObject({ panel: 'pr', repository: 'acme/widgets', pr: 12 });
   expect(selectedName()).toContain('#12');
   expect(document.activeElement).toBe(selectedTab());
-  await press(trigger());
+  await pressDetails();
   await key(document.activeElement!, { key: 'Escape' });
   expect(presentation()).toBe('drawer');
   expect(document.activeElement).toBe(trigger());
-  expect(trigger()?.getAttribute('aria-expanded')).toBe('false');
   expect(document.querySelector('[data-session-details]')).toBeNull();
   await act(async () => selectedTab()?.focus());
   expect(document.activeElement).toBe(selectedTab());
@@ -3248,5 +3254,5 @@ it('restores the current details trigger when an inline action has lost its plac
   expect(document.activeElement).toBe(selectedTab());
   await key(document.activeElement!, TOGGLE_KEY);
   await until(() => presentation() === 'closed');
-  expect(document.activeElement).toBe(buttons('Session details')[0]);
+  expect(document.activeElement).toBe(titleMenu());
 });

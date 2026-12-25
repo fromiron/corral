@@ -1,5 +1,12 @@
+import type { NeedsYouWait } from '@corral/contracts';
 import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
-import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
+import {
+  failureSentence,
+  type Presence,
+  type PresenceTone,
+  sessionGroupOf,
+  useFailureText,
+} from '@corral/react';
 import {
   Button,
   ContextMenu,
@@ -19,6 +26,7 @@ import {
   MenuItem,
   MenuPopup,
   MenuTrigger,
+  presenceTextClass,
   SidebarContent,
   SidebarGroup,
   SidebarGroupAction,
@@ -48,7 +56,6 @@ import {
   PanelLeft,
   Pin,
   Plus,
-  SquarePen,
   Users,
 } from '@corral/react/icons';
 import {
@@ -76,7 +83,6 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { openPalette } from '../commandRegistry.ts';
-import { newConversationTarget } from '../compareEntry.ts';
 import { desktop } from '../desktop.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
 import {
@@ -90,7 +96,7 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { ConnectionIndicator, type ConnectionState } from './ConnectionIndicator.tsx';
 import { useLiveRunPresences } from './liveRunPresence.ts';
-import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
+import { sessionIdInPath } from './navigation.ts';
 import { useNeedsYouSnapshot } from './needsYouData.ts';
 import { openNewMeeting } from './newMeetingRequest.ts';
 import {
@@ -123,9 +129,9 @@ import {
   useSessionSettleReceipts,
   useSessionSidebar,
 } from './useConversationSignals.ts';
-import { useSessionAge } from './useSessionAge.ts';
+import { useSessionAge, useShortAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
-import { WorkspaceNav } from './WorkspaceNav.tsx';
+import { SidebarFoot, SidebarPlaces, SidebarStrip } from './WorkspaceNav.tsx';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
 
@@ -240,6 +246,11 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
   const items = reading.value?.items;
   const inbox = items?.length ?? 0;
   const waiting = useMemo(() => [...new Set(items?.map((item) => item.sessionId))], [items]);
+  const asks = useMemo(() => {
+    const first: Record<string, NeedsYouWait> = {};
+    for (const { sessionId, waits } of items ?? []) if (waits?.[0]) first[sessionId] ??= waits[0];
+    return first;
+  }, [items]);
   const terminalAttention = useMemo(
     () => items?.filter((item) => item.kind === 'uncertain_terminal') ?? [],
     [items],
@@ -373,25 +384,25 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
       runs,
       inbox,
       waiting,
+      asks,
       terminalAttention,
       error,
       current,
     }),
-    [projects, listedSessions, runs, inbox, waiting, terminalAttention, error, current],
+    [projects, listedSessions, runs, inbox, waiting, asks, terminalAttention, error, current],
   );
 }
 
 /**
- * Row heights at a 16px root. Session links hold the title and state at full line height.
- * The virtual list scales these estimates with the root and measures the project button.
+ * Row heights at a 16px root. The virtual list scales these estimates with the root and measures the project button.
  */
 export function sidebarRowHeights(compact: boolean) {
   return compact
-    ? { project: 28, session: 36, empty: 24 }
-    : { project: 32, session: 44, empty: 28 };
+    ? { project: 28, session: 28, empty: 24 }
+    : { project: 32, session: 32, empty: 28 };
 }
 const PROJECTS_HEADER_HEIGHT = 40;
-const SESSION_ROW = { default: 'h-11', compact: 'h-9' } as const;
+const SESSION_ROW = { default: 'h-8', compact: 'h-7' } as const;
 const UNDO_GUTTER = { '--row-gutter': '6rem', '--row-gutter-hover': '6rem' } as CSSProperties;
 
 /** Tab or Escape out of a row menu puts focus back on that row's trigger (workbench.md). */
@@ -409,6 +420,51 @@ function returnFocusOnClose(
   requestAnimationFrame(() => button?.focus());
 }
 
+type RowNote = { text: string; full?: string; tone?: PresenceTone; state?: boolean };
+
+const ASK_WORDS: Partial<Record<NeedsYouWait, 'approval' | 'question'>> = {
+  approval: 'approval',
+  question: 'question',
+};
+
+/** The one short text at a row's end (docs/specs/workbench.md, docs/specs/features/presence.md). */
+function useRowNote({
+  presence,
+  ask,
+  waiting,
+  terminal,
+  draft,
+  origin,
+  age,
+}: {
+  presence: Presence | undefined;
+  ask: NeedsYouWait | undefined;
+  waiting: boolean;
+  terminal: boolean;
+  draft: boolean;
+  origin: string | undefined;
+  age: string;
+}): RowNote {
+  const state = useTranslations('Presence');
+  const ts = useTranslations('Sessions');
+  const shell = useTranslations('Shell');
+  if (terminal)
+    return { text: ts('terminalShort'), full: ts('terminalNeedsAttention'), tone: 'warning' };
+  if (presence?.kind === 'awaiting_user') {
+    const need = ask && ASK_WORDS[ask];
+    return {
+      text: need ? state(`need.${need}`) : state(presence.labelKey),
+      tone: presence.tone,
+      state: true,
+    };
+  }
+  if (presence && (presence.tone === 'danger' || presence.kind === 'paused'))
+    return { text: state(presence.labelKey), tone: presence.tone, state: true };
+  if (waiting) return { text: shell('needsYou'), tone: 'warning' };
+  if (draft) return { text: ts('localDraft') };
+  return { text: origin ?? age };
+}
+
 const SessionMenuItems = createContext<(session: ListedSession, working: boolean) => ReactNode>(
   () => null,
 );
@@ -420,13 +476,16 @@ const SessionRow = memo(function SessionRow({
   tabStop,
   nested,
   age,
+  fullAge,
   origin,
   presence,
+  ask,
   working,
   waiting,
   terminal,
   retained,
   menuOpen,
+  menuPinned,
   contextOpen,
   setOpenMenu,
   signalActions,
@@ -437,13 +496,16 @@ const SessionRow = memo(function SessionRow({
   tabStop: boolean;
   nested: boolean;
   age: string;
+  fullAge: string;
   origin: string | undefined;
   presence: Presence | undefined;
+  ask: NeedsYouWait | undefined;
   working: boolean;
   waiting: boolean;
   terminal: ReturnType<typeof uncertainSessionTerminal>;
   retained: boolean;
   menuOpen: boolean;
+  menuPinned: boolean;
   contextOpen: boolean;
   setOpenMenu: (key: string | null) => void;
   signalActions: (session: ListedSession, working: boolean) => ReactNode;
@@ -452,9 +514,20 @@ const SessionRow = memo(function SessionRow({
   const ts = useTranslations('Sessions');
   const size = useSize();
   const { workspaces } = useServices();
-  const calm = !active && !terminal && !waiting && Boolean(presence && CALM.has(presence.kind));
+  const resting = Boolean(presence && CALM.has(presence.kind) && presence.tone !== 'danger');
+  const calm = !active && !terminal && !waiting && resting;
   const seen = !session.readState?.unread;
   const unreadDot = !seen && presence?.glyph === 'done' && !working && !terminal && !waiting;
+  const note = useRowNote({
+    presence,
+    ask,
+    waiting,
+    terminal: Boolean(terminal),
+    draft,
+    origin,
+    age,
+  });
+  const KindIcon = session.meeting ? Users : MessageCircle;
 
   return (
     <>
@@ -463,16 +536,14 @@ const SessionRow = memo(function SessionRow({
         aria-describedby="session-list-keys"
         aria-description={nested ? ts('subSession') : undefined}
         isActive={active}
-        // Two full lines: the icon sits on the title's line.
         className={cn(
           SESSION_ROW[size.variant],
-          'items-start py-1 active:bg-active [&>svg]:mt-0.5',
+          'active:bg-active',
           workspaces &&
             !retained &&
             'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
         )}
         style={workspaces && retained ? UNDO_GUTTER : undefined}
-        icon={session.meeting ? Users : MessageCircle}
         render={
           <Link
             to="/sessions/$sessionId"
@@ -483,57 +554,70 @@ const SessionRow = memo(function SessionRow({
           />
         }
       >
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span
-            data-session-line="title"
-            data-sidebar-guide-line=""
-            className={cn(size.type.body, 'truncate', !(calm && seen) && 'text-foreground')}
-            style={{
-              fontVariationSettings: active || !seen ? fontWeights.semibold : fontWeights.normal,
-            }}
-          >
-            {session.title}
-          </span>
-          <span
-            data-session-line="state"
-            className={cn(size.type.caption, 'relative flex text-muted-foreground')}
-          >
-            {/* The state is the kit mark and its name, never words: the body says it
-                (docs/specs/features/presence.md). It hangs under the row's icon, so the
-                time starts on the title's line and never moves. */}
+        <span
+          data-session-mark=""
+          className="flex shrink-0 items-center justify-center"
+          style={{ width: size.icon }}
+        >
+          {unreadDot ? (
             <span
-              className="absolute inset-y-0 right-full mr-2 flex items-center justify-center"
-              style={{ width: size.icon }}
-            >
-              {unreadDot ? (
-                <span
-                  className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
-                  aria-hidden="true"
-                >
-                  <span data-unread-dot="" className="size-1.5 rounded-full bg-foreground" />
-                </span>
-              ) : (
-                <PresenceMark presence={presence} />
-              )}
+              data-unread-dot=""
+              aria-hidden="true"
+              className="size-1.5 rounded-full bg-emphasis"
+            />
+          ) : resting || !presence?.glyph ? (
+            <KindIcon
+              size={size.icon}
+              strokeWidth={active ? 2 : 1.5}
+              className={active ? 'text-foreground' : 'text-muted-foreground'}
+              aria-hidden="true"
+            />
+          ) : (
+            <PresenceMark presence={presence} {...(note.state ? { name: note.text } : {})} />
+          )}
+          {presence?.glyph && resting ? (
+            <span className="sr-only">
+              <PresenceMark presence={presence} />
             </span>
-            <span className={cn('min-w-0 truncate', origin && 'flex items-center')}>
-              {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-              {draft ? (
-                <span className="shrink-0 whitespace-pre text-foreground">
-                  {ts('localDraft')} ·{' '}
-                </span>
-              ) : null}
-              {origin ? (
-                <span className="min-w-0 truncate" title={origin}>
-                  {origin}
-                </span>
-              ) : null}
-              {origin ? <span className="shrink-0 whitespace-pre">{` · ${age}`}</span> : age}
-            </span>
-          </span>
-          {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
-          {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}
+          ) : null}
         </span>
+        <span
+          data-session-line="title"
+          data-sidebar-guide-line=""
+          className={cn(
+            size.type.body,
+            'min-w-0 flex-1 trim-truncate',
+            !(calm && seen) && 'text-foreground',
+          )}
+          style={{
+            fontVariationSettings: active || !seen ? fontWeights.semibold : fontWeights.normal,
+          }}
+        >
+          {session.title}
+        </span>
+        {/* The row's actions take this place while the pointer or the focus is on the row. */}
+        <span
+          data-session-line="note"
+          aria-hidden={note.state || Boolean(note.full) || undefined}
+          title={note.full ?? (origin ? `${origin} · ${fullAge}` : fullAge)}
+          className={cn(
+            size.type.caption,
+            'max-w-[60%] shrink-0 truncate tabular-nums',
+            retained
+              ? 'sr-only'
+              : 'group-hover/menu-sub-item:sr-only group-focus-within/menu-sub-item:sr-only',
+            note.tone
+              ? presenceTextClass(note.tone)
+              : active
+                ? 'text-foreground'
+                : 'text-muted-foreground',
+          )}
+        >
+          {note.text}
+        </span>
+        {note.full ? <span className="sr-only">{note.full}</span> : null}
+        {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
+        {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}
       </SidebarMenuSubButton>
       {signalActions(session, working)}
       <Menu open={menuOpen} onOpenChange={(open) => setOpenMenu(open ? session.sessionId : null)}>
@@ -541,8 +625,7 @@ const SessionRow = memo(function SessionRow({
           <MenuTrigger
             render={
               <SidebarMenuAction
-                // The open conversation keeps its menu in view.
-                showOnHover={!active && !contextOpen}
+                showOnHover={!menuPinned && !contextOpen}
                 className="top-1/2 -translate-y-1/2"
                 data-session-menu
                 aria-label={t('sessionActions', { title: session.title })}
@@ -569,13 +652,12 @@ type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | un
 interface SidebarProps {
   model: SidebarModel;
   connection: ConnectionState;
-  showProjects: boolean;
   railProps?: SidebarRailProps | undefined;
   onClose?: () => void;
 }
 
 export const Sidebar = memo(function Sidebar(props: SidebarProps) {
-  const { model, showProjects, onClose } = props;
+  const { model, onClose } = props;
   const mobile = Boolean(onClose);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const activeSessionId = sessionIdInPath(path);
@@ -605,28 +687,26 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps) {
   return (
     <div
       data-testid="app-sidebar"
-      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
+      className={cn('peer relative flex h-full min-h-0 shrink-0', mobile ? 'flex-col' : 'min-w-13')}
       data-variant="inset"
       data-side="left"
-      data-state={mobile || (showProjects && listOpen) ? 'expanded' : 'collapsed'}
+      data-state={mobile || listOpen ? 'expanded' : 'collapsed'}
     >
-      <WorkspaceNav
-        projectId={model.current}
-        sessionId={model.recent}
-        path={path}
-        waiting={model.inbox}
-        mobile={mobile}
-        focusRegion={!showProjects}
-        activity={activity}
-      />
-      {showProjects && (
-        <ProjectsPane
-          {...props}
+      {!mobile && !listOpen ? (
+        <SidebarStrip
           path={path}
-          livePresence={livePresence}
-          shownPresence={shownPresence}
+          current={model.current}
+          recent={model.recent}
+          waiting={model.inbox}
+          activity={activity}
         />
-      )}
+      ) : null}
+      <ProjectsPane
+        {...props}
+        path={path}
+        livePresence={livePresence}
+        shownPresence={shownPresence}
+      />
     </div>
   );
 });
@@ -652,14 +732,15 @@ function ProjectsPane({
   const tp = useTranslations('Projects');
   const ts = useTranslations('Sessions');
   const shell = useTranslations('Shell');
+  const palette = useTranslations('CommandPalette');
   const studio = useTranslations('Studio');
   const failureText = useFailureText();
   const ago = useSessionAge();
+  const shortAge = useShortAge();
   const { repository, sessionDeletion, workspaces } = useServices();
   const receipts = useSessionSettleReceipts(workspaces);
   const router = useRouter();
   const navigate = useNavigate();
-  const settingsNavigation = useSettingsNavigation();
   const [editing, setEditing] = useState<ListedSession | null>(null);
   const [deleting, setDeleting] = useState<ListedSession | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -672,7 +753,6 @@ function ProjectsPane({
   const [contextOpen, setContextOpen] = useState(false);
   const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
   const scroll = useRef<HTMLElement>(null);
-  const primaryMenu = useRef<HTMLUListElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const size = useSize();
@@ -772,8 +852,7 @@ function ProjectsPane({
     const viewport = scroll.current;
     const menu = list.current;
     if (!viewport || !menu) return;
-    // The primary menu and project label share this scroller. Their measured
-    // height is the virtual list's origin, not another scroll surface.
+    // The heading shares this scroller: its measured height is the virtual list's origin.
     const measure = () => {
       const rem = Number.parseFloat(getComputedStyle(menu.ownerDocument.documentElement).fontSize);
       setTextScale(rem > 0 ? rem / 16 : 1);
@@ -787,7 +866,6 @@ function ProjectsPane({
     const observer = new ResizeObserver(measure);
     const content = menu.closest('[data-sidebar="content"]');
     observer.observe(content ?? menu);
-    if (primaryMenu.current) observer.observe(primaryMenu.current);
     return () => observer.disconnect();
   }, []);
   // estimateSize changes do not invalidate the virtualizer's cached positions.
@@ -975,15 +1053,24 @@ function ProjectsPane({
         ? studio('serverShort')
         : connection && shell(connection);
   const actionable = connection === 'noModel' || connection === 'leaveDemo';
-  const newShortcut = shortcutLabel('session.new');
-  const conversationProject = path === '/compare' ? settingsNavigation.projectId : model.current;
   const projectsById = useMemo(
     () => new Map(model.projects.map((project) => [project.projectId, project])),
     [model.projects],
   );
   const projectsHeader = (
     <>
-      <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
+      <SidebarGroupLabel
+        className={cn('hover:text-foreground', focusRingInset)}
+        render={
+          <Link
+            to="/projects"
+            activeOptions={{ exact: true }}
+            aria-current={path === '/projects' ? 'page' : undefined}
+          />
+        }
+      >
+        {tw('sidebarProjects')}
+      </SidebarGroupLabel>
       <Tooltip escapeThrough content={shell('newProject')}>
         <SidebarGroupAction
           aria-label={shell('newProject')}
@@ -1026,18 +1113,21 @@ function ProjectsPane({
           active={active}
           tabStop={item.index === sessionTabIndex}
           nested={Boolean(session.parentSessionId)}
-          age={ago(session.updatedAt)}
+          age={shortAge(session.updatedAt)}
+          fullAge={ago(session.updatedAt)}
           origin={
             row.inPins
               ? projectName(projectsById.get(session.projectId), tp('defaultName'))
               : undefined
           }
           presence={presence}
+          ask={model.asks[session.sessionId]}
           working={working}
           waiting={model.waiting.includes(session.sessionId)}
           terminal={terminal}
           retained={retained}
           menuOpen={openMenu === session.sessionId}
+          menuPinned={active && mobile}
           contextOpen={contextOpen && contextSession?.sessionId === session.sessionId}
           setOpenMenu={setOpenMenu}
           signalActions={signalActions}
@@ -1045,15 +1135,6 @@ function ProjectsPane({
       </SidebarMenuSubItem>
     );
   };
-  const newConversation = (
-    <SidebarMenuButton
-      icon={SquarePen}
-      render={<Link {...newConversationTarget(conversationProject)} />}
-    >
-      {shell(conversationProject ? 'newConversation' : 'chooseConversationProject')}
-    </SidebarMenuButton>
-  );
-
   const projectsPane = (
     <KitSidebar
       inert={!mobile && !listOpen}
@@ -1065,11 +1146,7 @@ function ProjectsPane({
       className={
         mobile
           ? 'min-h-0 flex-1'
-          : cn(
-              'h-full min-h-0',
-              listOpen &&
-                'before:pointer-events-none before:absolute before:inset-y-3 before:left-0 before:z-10 before:w-px before:bg-border/50',
-            )
+          : cn('h-full min-h-0', !listOpen && 'invisible [transition:visibility_0s_300ms]')
       }
     >
       <SidebarHeader>
@@ -1086,7 +1163,7 @@ function ProjectsPane({
                   {!actionable && <ConnectionIndicator state={connection} />}
                 </span>
               }
-              tile={mobile ? <CorralSymbol className="block h-5 w-auto text-foreground" /> : null}
+              tile={<CorralSymbol className="block h-5 w-auto text-foreground" />}
               labels={{
                 menu: shell('workspace'),
                 switchWorkspace: stateLabel
@@ -1126,15 +1203,16 @@ function ProjectsPane({
             </Button>
           </Tooltip>
         </div>
-        <div data-testid="session-search-field">
+        <div data-testid="sidebar-search" className="[&_input:not(:hover,:focus)]:bg-hover">
           {/* A doorway to the palette: it never holds text of its own. */}
           <SidebarSearchField
             readOnly
-            shortcut={null}
-            aria-label={shell('searchSessions')}
+            data-app-search=""
+            shortcut={shortcutLabel('palette') ?? null}
+            aria-label={palette('button')}
             aria-haspopup="dialog"
-            placeholder={shell('filterHint')}
-            onClick={() => openPalette({ mode: 'sessions', query: '' })}
+            placeholder={shell('search')}
+            onClick={() => openPalette()}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               const printable =
@@ -1142,7 +1220,7 @@ function ProjectsPane({
               const ime = event.key === 'Process' || event.keyCode === 229;
               if (!printable && !ime && event.key !== 'Enter') return;
               event.preventDefault();
-              openPalette({ mode: 'sessions', query: printable ? event.key.trim() : '' });
+              openPalette(printable && event.key.trim() ? { query: event.key } : {});
             }}
           />
         </div>
@@ -1152,10 +1230,11 @@ function ProjectsPane({
           {model.error}
         </p>
       ) : null}
+      <SidebarPlaces path={path} current={model.current} waiting={model.inbox} />
       <nav
         aria-label={tw('sidebar')}
-        data-focus-region="sidebar"
-        className="flex min-h-0 flex-1 flex-col"
+        data-focus-region={mobile || listOpen ? 'sidebar' : undefined}
+        className="flex min-h-32 flex-1 flex-col"
       >
         <p id="session-list-keys" className="sr-only">
           {ts('keyboardHint')}
@@ -1166,20 +1245,6 @@ function ProjectsPane({
               node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? node;
           }}
         >
-          <SidebarGroup>
-            <SidebarMenu ref={primaryMenu}>
-              <SidebarMenuItem>
-                {newShortcut ? (
-                  // The row already says what it does; its tooltip adds only the shortcut.
-                  <Tooltip escapeThrough content={null} shortcut={newShortcut}>
-                    {newConversation}
-                  </Tooltip>
-                ) : (
-                  newConversation
-                )}
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroup>
           <SidebarGroup {...projectActions.drop}>
             {hasPins ? (
               <SidebarGroupLabel
@@ -1440,6 +1505,7 @@ function ProjectsPane({
           {error}
         </p>
       ) : null}
+      <SidebarFoot />
       {projectActions.confirmation}
       <RenameSessionDialog session={editing} onClose={() => setEditing(null)} />
       {deleting ? (
@@ -1492,7 +1558,6 @@ export function SidebarDrawer({
         <Sidebar
           model={model}
           connection={open ? connection : null}
-          showProjects
           onClose={() => onOpenChange(false)}
         />
       </DialogContent>

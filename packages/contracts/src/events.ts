@@ -316,6 +316,7 @@ export const ApprovalRequested = event(
         allowScopes: z
           .union([
             z.tuple([z.literal('once')]),
+            z.tuple([z.literal('conversation')]),
             z.tuple([z.literal('once'), z.literal('conversation')]),
           ])
           .optional(),

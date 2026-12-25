@@ -5,7 +5,7 @@ license: MIT
 compatibility: Agent Skills-compatible clients. Core workflow is instruction-only; optional Python 3.9+ scripts use the standard library and no network.
 metadata:
   author: leeskills contributors
-  version: "0.10.0"
+  version: "0.12.0"
   languages: "en, ko, ja"
 ---
 
@@ -103,12 +103,9 @@ At minimum consider:
 - pause or control for moving content;
 - reduced-motion behavior.
 
-The validator maps this list to its WCAG criteria. Record a baseline criterion
-that does not apply as not applicable, with `required` set to false and the
-reason in its evidence, so the report shows it was considered; an omitted
-criterion appears under `coverage` as not checked. For a scoped request such
-as contrast only or keyboard only, check those criteria alone; leave the others
-out so `coverage` lists them as not checked, and never mark a criterion not
+Record a baseline criterion that does not apply as not applicable, with the
+reason. For a scoped request such as contrast only or keyboard only, check those
+criteria alone, name the others as not checked, and never mark a criterion not
 applicable because it was outside the request.
 
 ## Workflow
@@ -136,15 +133,17 @@ Use:
 - [assets/accessibility-report-example.json](assets/accessibility-report-example.json)
 - [assets/report-template.md](assets/report-template.md) for a written report
 
+Before writing a structured report or reading the validator's result, read
+[references/structured-report.md](references/structured-report.md). A review
+delivered in prose does not need it.
+
 Validate report completeness:
 
 ```bash
 python scripts/validate_accessibility_report.py path/to/accessibility-report.json
 ```
 
-This script validates the report contract; it does not test a website. It
-reports `no_reported_blockers` and a `coverage` object that lists the criteria
-checked and the baseline criteria the report did not check.
+This script validates the report contract; it does not test a website.
 
 ## Non-negotiable simplification rules
 
@@ -166,6 +165,11 @@ as universally ideal default letter spacing or line height.
 
 ## Contrast and motion
 
+For an animation, exercise the reduced alternative and check that focus,
+feedback and control survive. Normal playback alone cannot establish this.
+Check autoplay controls and flashing independently of the user's preference.
+Timing and expressive choices for a specific effect belong to `review-motion`.
+
 For WCAG 2.2 AA, normal text generally requires at least 4.5:1 and large text
 at least 3:1. Relevant user-interface components and graphical objects have
 separate non-text contrast requirements.
@@ -180,14 +184,12 @@ guardrail; its checks are in
 
 ## Completion
 
-The validator's `no_reported_blockers` is false for every failed check, every
-required check that remains unknown, and every pass without an evidence state.
-When it is true, it means only that the report lists no blocker. Never present
-it as release readiness, WCAG conformance, or proof that unchecked criteria
-pass; read it together with `coverage`, and name the baseline criteria that
-were not checked.
+A failed check, a required check that remains unknown, and a pass without an
+evidence state are blockers. The validator's `no_reported_blockers` means only
+that the report lists none. Never present it as release readiness, WCAG
+conformance, or proof that unchecked criteria pass, and name the baseline
+criteria that were not checked.
 
-Recording an accepted risk, written as `<check-id>:<status>` such as
-`focus-visible:unknown`, does not clear the blocker; an accountable owner must
-make any release decision outside the validator. The final report must state
+An accepted risk does not clear a blocker; an accountable owner must make any
+release decision outside the validator. The final report must state
 what was tested, how, with which evidence state, and what was not tested.

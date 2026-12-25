@@ -13,13 +13,12 @@ import {
   Select,
   Tooltip,
 } from '@corral/react/components';
-import { Archive, AtSign, FolderOpen, Plus } from '@corral/react/icons';
+import { Archive, AtSign, Eye, FolderOpen, ListChecks, Plus, Split } from '@corral/react/icons';
 import type { ComponentProps } from 'react';
 import { useTranslations } from 'use-intl';
 import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { useExternalAgents } from '../../automation.ts';
-import type { ConversationPermission } from '../../conversationPermission.ts';
 import { GitBranchPicker } from '../../GitBranchPicker.tsx';
 import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
@@ -55,6 +54,10 @@ export function AttachMenu({
   onAttachMaterials,
   onStash,
   stashDisabled = true,
+  onPlan,
+  onCompare,
+  compareDisabled,
+  onAdvisor,
 }: {
   onAddReference: () => void;
   onRequestTools?: (() => void) | undefined;
@@ -65,10 +68,15 @@ export function AttachMenu({
   onAttachImages: () => void;
   onAttachText: () => void;
   onPasteInline?: () => void;
-  onAttachMaterials: () => void;
+  onAttachMaterials?: (() => void) | undefined;
   onStash?: () => void;
   stashDisabled?: boolean;
+  onPlan?: (() => void) | undefined;
+  onCompare?: (() => void) | undefined;
+  compareDisabled?: boolean;
+  onAdvisor?: (() => void) | undefined;
 }) {
+  const attempts = useTranslations('Attempts');
   const tc = useTranslations('Composer');
   const tools = useTranslations('RequestTools');
   const materialMessages = useTranslations('Materials');
@@ -110,9 +118,25 @@ export function AttachMenu({
         {onPasteInline ? (
           <MenuItem onClick={onPasteInline}>{tc('paste.inlineAction')}</MenuItem>
         ) : null}
-        {serverMode ? (
+        {serverMode && onAttachMaterials ? (
           <MenuItem disabled={textDisabled} onClick={onAttachMaterials}>
             {materialMessages('attachPlaceholder')}
+          </MenuItem>
+        ) : null}
+        {onPlan || onCompare || onAdvisor ? <MenuSeparator /> : null}
+        {onPlan ? (
+          <MenuItem icon={ListChecks} onClick={onPlan}>
+            {tc('actions.plan')}
+          </MenuItem>
+        ) : null}
+        {onCompare ? (
+          <MenuItem icon={Split} disabled={compareDisabled} onClick={onCompare}>
+            {attempts('launch')}
+          </MenuItem>
+        ) : null}
+        {onAdvisor ? (
+          <MenuItem icon={Eye} onClick={onAdvisor}>
+            {tc('advisor.name')}
           </MenuItem>
         ) : null}
         {onStash ? (
@@ -257,69 +281,58 @@ function ExternalAgentModelMenu(props: ComponentProps<typeof AutoModelMenu>) {
   return <AutoModelMenu {...props} {...(agents ? { agents } : {})} />;
 }
 
-/** The request's settings: the model chip and the permission mode. */
-export function RequestTools({
+const startsRun = (intent: SessionIntent) => intent === 'next' || intent === 'queue';
+
+export function RequestModel({
   intent,
   browserMode,
   simulatedDefault,
   externalAgents,
+  readOnly = false,
   choice,
   profiles,
   busy,
-  modelOpen,
-  onModelOpenChange,
-  onChoiceChange,
-  permission,
-  grantCount,
-  onPermissionOpen,
-  onOpenGrants,
-  projectId,
-  harnesses,
+  open,
+  onOpenChange,
+  onChange,
 }: {
   intent: SessionIntent;
   browserMode: boolean;
   simulatedDefault: boolean;
   externalAgents: boolean;
+  readOnly?: boolean;
   choice: ModelChoice;
   profiles: ProfileInfo[] | null;
   busy: boolean;
-  modelOpen: boolean;
-  onModelOpenChange: (open: boolean) => void;
-  onChoiceChange: (value: ModelChoice) => void;
-  projectId: string;
-  harnesses: import('@corral/client').HarnessApi | null;
-  permission: ConversationPermission;
-  grantCount: number;
-  onPermissionOpen: () => void;
-  onOpenGrants?: (from: HTMLElement | null) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (value: ModelChoice) => void;
 }) {
   const ModelMenu = externalAgents ? ExternalAgentModelMenu : AutoModelMenu;
+  if (!startsRun(intent) || !(profiles || browserMode)) return null;
   return (
-    <>
-      {(intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
-        <ModelMenu
-          limitShortcut
-          value={choice}
-          profiles={profiles ?? []}
-          simulation={simulatedDefault ? (browserMode ? 'demo' : 'server') : null}
-          showReasoning
-          disabled={busy}
-          open={modelOpen}
-          onOpenChange={onModelOpenChange}
-          onChange={onChoiceChange}
-        />
-      ) : null}
-      {intent === 'next' || intent === 'queue' ? (
-        <PermissionChip
-          permission={permission}
-          grantCount={grantCount}
-          onOpen={onPermissionOpen}
-          {...(onOpenGrants ? { onOpenGrants } : {})}
-          projectId={projectId}
-          harnesses={harnesses}
-          disabled={busy}
-        />
-      ) : null}
-    </>
+    <ModelMenu
+      limitShortcut
+      readOnly={readOnly}
+      value={choice}
+      profiles={profiles ?? []}
+      simulation={simulatedDefault ? (browserMode ? 'demo' : 'server') : null}
+      showReasoning
+      disabled={busy}
+      open={open}
+      onOpenChange={onOpenChange}
+      onChange={onChange}
+    />
   );
+}
+
+export function RequestPermission({
+  intent,
+  busy,
+  ...chip
+}: { intent: SessionIntent; busy: boolean } & Omit<
+  ComponentProps<typeof PermissionChip>,
+  'disabled'
+>) {
+  return startsRun(intent) ? <PermissionChip {...chip} disabled={busy} /> : null;
 }

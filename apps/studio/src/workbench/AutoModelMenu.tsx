@@ -15,6 +15,7 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { Gauge } from '@corral/react/icons';
+import { useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -26,7 +27,7 @@ import {
   useExternalModelOptions,
 } from './externalModelOptions.ts';
 import { reasoningFrom, reasoningValue } from './modelChoice.ts';
-import { useSettingsNavigation } from './navigation.ts';
+import { usageProviderItem, useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
 
 const favoriteKey = 'corral:model-favorites:v1';
@@ -51,6 +52,7 @@ export function AutoModelMenu({
   agents,
   showReasoning,
   limitShortcut,
+  readOnly = false,
   field,
   disabled,
   open,
@@ -64,6 +66,7 @@ export function AutoModelMenu({
   agents?: ExternalAgentView[];
   showReasoning: boolean;
   limitShortcut?: boolean;
+  readOnly?: boolean;
   disabled: boolean;
   field?: { kind: 'meeting' | 'compare'; label: string; placeholder?: string | undefined };
   open: boolean;
@@ -78,7 +81,8 @@ export function AutoModelMenu({
     tc = useTranslations('Composer'),
     tn = useTranslations('Connections'),
     te = useTranslations('ExternalAgents');
-  const { showLimits } = useSettingsNavigation();
+  const settings = useSettingsNavigation();
+  const navigate = useNavigate();
   const usage = useTranslations('WorkspaceUsage');
   const saved = useRef(new Map<string, ModelChoice>());
   const catalog = {
@@ -95,7 +99,7 @@ export function AutoModelMenu({
   const chosen = value.externalAgent;
   const { options: externals, agentDetails } = useExternalModelOptions(
     agents ?? [],
-    field?.kind === 'meeting',
+    readOnly || field?.kind === 'meeting',
   );
   const agent = agents?.find((item) => item.agentId === chosen?.agentId);
   const acpReasoning = useAgentReasoning(value, agent, onChange);
@@ -292,7 +296,7 @@ export function AutoModelMenu({
       reasoning={reasoningControl}
     />
   );
-  if (!provider || !showLimits) return picker;
+  if (!provider) return picker;
   return (
     <>
       {picker}
@@ -303,7 +307,9 @@ export function AutoModelMenu({
           size="icon-compact"
           aria-label={label}
           disabled={disabled}
-          onClick={(event) => showLimits(provider, event.currentTarget)}
+          onClick={() =>
+            void navigate(settings.link('usage', undefined, usageProviderItem(provider)))
+          }
         >
           <Gauge aria-hidden="true" className="size-3.5" />
         </Button>

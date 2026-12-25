@@ -23,13 +23,15 @@ import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const agentProgram = String.raw`
   import { spawn } from 'node:child_process';
-  import { writeFileSync } from 'node:fs';
+  import { readdirSync, writeFileSync } from 'node:fs';
   import { createInterface } from 'node:readline';
   const send = (value) => console.log(JSON.stringify({ jsonrpc: '2.0', ...value }));
   const sessionId = 'bridge-fixture';
   let position = 0;
   let bridge;
   let opened;
+  let mode = 'default';
+  const modes = { currentModeId: mode, availableModes: [{ id: mode, name: 'Default' }, { id: 'read-only', name: 'Read-only' }] };
   async function runTools() {
     if (!bridge) return 'MCP bridge missing';
     const relay = spawn(bridge.command, bridge.args, {
@@ -51,6 +53,17 @@ const agentProgram = String.raw`
       relay.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
       const list = await rpc('tools/list');
       const names = list.result?.tools.map((tool) => tool.name).sort() ?? [];
+      if (names.includes('workspace_status')) {
+        const status = await rpc('tools/call', { name: 'workspace_status', arguments: {} });
+        const offer = await rpc('tools/call', { name: 'propose', arguments: {
+          bot: { name: 'Lumi', instructions: 'Look for missing states.' },
+        } });
+        const other = await rpc('tools/call', { name: 'run_command', arguments: { command: 'ls' } });
+        return JSON.stringify({
+          names, mode, folder: readdirSync(process.cwd()), otherBlocked: !!other.error,
+          status: JSON.parse(status.result.content[0].text), offer: offer.result.content[0].text,
+        });
+      }
       const selected = names.find((name) => name.startsWith('mcp__') && name.endsWith('__echo'));
       let selectedResult = 'not selected';
       let siblingBlocked = true;
@@ -82,10 +95,11 @@ const agentProgram = String.raw`
     if (method === 'session/new' || method === 'session/resume') {
       opened = method;
       bridge = params.mcpServers?.find((server) => server.name === 'corral');
-      if (method === 'session/new') send({ id, result: { sessionId } });
+      if (method === 'session/new') send({ id, result: { sessionId, modes } });
       else if (params.sessionId === sessionId) send({ id, result: {} });
       else send({ id, error: { code: -32602, message: 'Unknown fixture session' } });
     }
+    if (method === 'session/set_mode') { mode = params.modeId; send({ id, result: {} }); }
     if (method === 'session/prompt') {
       const text = await runTools();
       send({ method: 'session/update', params: { sessionId, update: {
@@ -271,6 +285,42 @@ async function fixture() {
     run,
     finish,
     transport: new HttpSseTransport(options),
+    async askAssistant(brief: string) {
+      const post = async (path: string, method: string, body: unknown) => {
+        const reply = await authorizedFetch(`${server.url}/api/v1${path}`, {
+          method,
+          body: JSON.stringify(body),
+        });
+        expect(reply.ok, path).toBe(true);
+        return reply.json();
+      };
+      const model = { modelProfile: agent.agentId, externalAgent: { agentId: agent.agentId } };
+      await post('/assistant', 'PUT', {
+        expectedRevision: 0,
+        draft: { name: 'Cori', face: 'horse', model },
+      });
+      const talk = await post('/sessions', 'POST', { projectId: 'assistant', title: 'Today' });
+      const { runId } = await post('/runs', 'POST', {
+        schemaVersion: '0.1',
+        commandId: 'ask_external_assistant',
+        sessionId: talk.session.sessionId,
+        choice: model,
+        mode: 'live',
+        brief,
+      });
+      const final = await waitForProjection(
+        new InProcessTransport(server.coordinator),
+        runId,
+        (p) => TERMINAL_RUN_STATUSES.has(p.status),
+      );
+      const artifact = final.output?.artifactVersionIds[0];
+      return {
+        final,
+        answer: JSON.parse(
+          (artifact && server.coordinator.getArtifactText(runId, artifact)) || '{}',
+        ),
+      };
+    },
     harnesses: new HarnessApi(options),
     automation: new ProjectAutomationApi(options),
     request: {
@@ -391,4 +441,18 @@ it('keeps project command denials in effect when an external agent selects MCP t
   const result = await finish(await transport.startRun(guarded));
   expect(result.final.status).toBe('succeeded');
   expect(result.answer).toContain('permission:r1;');
+});
+
+it('lets an external agent answer as the assistant with only the state of work and proposals', async () => {
+  const current = await fixture();
+  const { final, answer } = await current.askAssistant('What is going on?');
+  expect(final.status, final.statusReason ?? undefined).toBe('succeeded');
+  expect(answer).toMatchObject({
+    names: ['propose', 'workspace_status'],
+    mode: 'read-only',
+    folder: [],
+    otherBlocked: true,
+    status: { waiting: { rows: [] } },
+  });
+  expect(answer.offer).toContain('Lumi');
 });

@@ -135,7 +135,12 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
   await expect(nextSession).toBeFocused();
   await nextSession.press('Enter');
   await expect(requestBox(page)).toBeVisible();
+  // The title in the top bar is its own menu, reached and opened by the keyboard.
   const actions = page.getByRole('banner').getByRole('button', { name: /Actions for/ });
-  await actions.focus();
-  await expect(page.getByRole('tooltip', { name: /Actions for/ })).toBeVisible();
+  await actions.press('Enter');
+  await expect(
+    page.getByRole('menuitem', { name: 'Rename conversation', exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeFocused();
 });

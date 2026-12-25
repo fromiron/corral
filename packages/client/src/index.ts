@@ -1,5 +1,8 @@
 import type {
   AcpRegistryCatalog,
+  AssistantProfile,
+  AssistantProposal,
+  AssistantProposalView,
   CallChangeEvidence,
   CheckpointRestore,
   CheckpointRestorePlan,
@@ -68,6 +71,7 @@ import type {
   MeetingTeam,
   MeetingView,
   MeetingWithdrawDecisionRequest,
+  ModelChoice,
   NeedsYouItem,
   OpenPullRequest,
   PetDrawingRequest,
@@ -93,6 +97,7 @@ import type {
   RegressionEval,
   RemoveMeetingItem,
   RestoreCheckpoint,
+  SaveAssistant,
   SaveMeetingBot,
   SaveMeetingTeam,
   SecretResponseSubmission,
@@ -117,6 +122,7 @@ import type {
   TerminalResize,
   TerminalView,
   UserTaskView,
+  WorkspaceStatus,
   WorkspaceTarget,
 } from '@corral/contracts';
 import { commandRecoveryRecord, sameRecoveryCommand } from '@corral/core';
@@ -701,6 +707,51 @@ export class MeetingHandoffsApi {
     );
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as T;
+  }
+}
+
+export interface AssistantClient {
+  profile(): Promise<AssistantProfile | null>;
+  save(request: SaveAssistant): Promise<AssistantProfile>;
+  status(): Promise<WorkspaceStatus>;
+  proposal(runId: string, callId: string): Promise<AssistantProposalView>;
+  accept(
+    runId: string,
+    callId: string,
+    proposal: AssistantProposal,
+  ): Promise<AssistantProposalView>;
+}
+
+export class AssistantApi implements AssistantClient {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async profile() {
+    const { profile } = await this.http.json<{ profile: AssistantProfile | null }>('/assistant');
+    return profile;
+  }
+  save(request: SaveAssistant): Promise<AssistantProfile> {
+    return this.http.json('/assistant', { method: 'PUT', body: JSON.stringify(request) });
+  }
+  status(): Promise<WorkspaceStatus> {
+    return this.http.json('/assistant/status');
+  }
+  proposal(runId: string, callId: string): Promise<AssistantProposalView> {
+    return this.http.json(this.card(runId, callId));
+  }
+  accept(
+    runId: string,
+    callId: string,
+    proposal: AssistantProposal,
+  ): Promise<AssistantProposalView> {
+    return this.http.json(this.card(runId, callId), {
+      method: 'POST',
+      body: JSON.stringify({ proposal }),
+    });
+  }
+  private card(runId: string, callId: string) {
+    return `/assistant/proposals/${encodeURIComponent(runId)}/${encodeURIComponent(callId)}`;
   }
 }
 
@@ -1947,6 +1998,18 @@ export class ModelsApi {
     return this.http.json('/local-ai/device', {
       method: 'PUT',
       body: JSON.stringify({ device }),
+    });
+  }
+  newConversationModel(): Promise<{ choice: ModelChoice | null; revision: string }> {
+    return this.http.json('/settings/new-conversation-model');
+  }
+  setNewConversationModel(
+    choice: ModelChoice | null,
+    expectedRevision: string,
+  ): Promise<{ choice: ModelChoice | null; revision: string }> {
+    return this.http.json('/settings/new-conversation-model', {
+      method: 'PUT',
+      body: JSON.stringify({ choice, expectedRevision }),
     });
   }
   profiles(): Promise<ModelProfileView[]> {
@@ -3770,6 +3833,15 @@ export class WorkspacesApi {
   }
   unbind(projectId: string): Promise<null> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/workspace`, 'DELETE');
+  }
+  async projectWorktrees?(projectId: string, signal?: AbortSignal) {
+    const response = await this.http.json<{
+      worktrees: {
+        worktree: WorktreeView;
+        git: { branch: string | null; changed: number } | null;
+      }[];
+    }>(`/projects/${encodeURIComponent(projectId)}/worktrees`, { signal });
+    return response.worktrees;
   }
   async worktree(sessionId: string): Promise<WorktreeView | null> {
     const s = encodeURIComponent(sessionId);

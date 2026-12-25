@@ -298,7 +298,7 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
               placeholder={placeholder}
               // py-1/-my-1 keeps truncate's overflow:hidden from clipping
               // ascenders/descenders outside the trimmed box.
-              className="min-w-0 flex-1 text-left truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1 data-[placeholder]:text-muted-foreground"
+              className="min-w-0 flex-1 text-left trim-truncate data-[placeholder]:text-muted-foreground"
             />
           </span>
 
@@ -335,12 +335,16 @@ interface SelectContentProps {
   'aria-label'?: string;
   align?: ComponentProps<typeof SelectPrimitive.Positioner>['align'];
   side?: 'top' | 'bottom';
+  finalFocus?: ComponentProps<typeof SelectPrimitive.Popup>['finalFocus'];
   className?: string;
   children: ReactNode;
 }
 
 const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
-  ({ className, children, align = 'start', side = 'bottom', 'aria-label': label }, ref) => {
+  (
+    { className, children, align = 'start', side = 'bottom', finalFocus, 'aria-label': label },
+    ref,
+  ) => {
     const { open, value, actionsRef } = useSelectContext();
     const shape = popupShape;
     const containerRef = useRef<HTMLDivElement>(null);
@@ -451,6 +455,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
               <SelectPrimitive.Popup
                 aria-label={label}
                 data-slot="select-popup"
+                finalFocus={finalFocus}
                 render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
                 // Capture phase: the primitive moves focus during its own keydown
                 // handling, so the nav flag must be set before then.
@@ -629,9 +634,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
         <SelectPrimitive.ItemText
           // py-1/-my-1 keeps truncate's overflow:hidden from clipping
           // ascenders/descenders outside the trimmed box.
-          render={
-            <span className="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" />
-          }
+          render={<span className="flex-1 min-w-0 trim-truncate" />}
         >
           {children}
         </SelectPrimitive.ItemText>
@@ -756,6 +759,7 @@ function OptionsSelect<T extends string>({
   whole = false,
   open,
   onOpenChange,
+  finalFocus,
   trigger = (control) => control,
 }: {
   id?: string;
@@ -776,6 +780,7 @@ function OptionsSelect<T extends string>({
   whole?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  finalFocus?: SelectContentProps['finalFocus'];
   /** Wraps the trigger, as a tooltip that explains it does; the trigger keeps its name. */
   trigger?: (control: ReactElement<{ 'aria-describedby'?: string }>) => ReactNode;
 }) {
@@ -837,6 +842,7 @@ function OptionsSelect<T extends string>({
         aria-label={label}
         align={align}
         side={side}
+        finalFocus={finalFocus}
         className={cn(
           hasHints && 'max-w-[min(24rem,calc(100vw-2rem))]',
           whole && 'max-h-[var(--available-height)]',

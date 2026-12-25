@@ -29,6 +29,7 @@ import {
   ReasoningSummary,
   RollNumber,
   RunPermission,
+  TextAction,
   ThinkingStep,
   ThinkingStepSource,
   ThinkingStepSources,
@@ -43,6 +44,7 @@ import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
 import { useOverviewShownBeside } from './shownRunView.ts';
+import { EDITS, FILE_READS, SEARCHES } from './toolFacts.ts';
 
 type IconName =
   | 'file'
@@ -57,9 +59,11 @@ type IconName =
   | 'message-circle'
   | 'dot'
   | 'x';
-const ICONS: Record<string, IconName> = {
+export const STEP_ICONS: Record<string, IconName> = {
   load_tools: 'sliders-horizontal',
   ci_logs: 'terminal',
+  workspace_status: 'search',
+  propose: 'message-circle',
   read_batch: 'file',
   read: 'file',
   write: 'pencil',
@@ -75,6 +79,14 @@ const ICONS: Record<string, IconName> = {
   delete_file: 'pencil',
   move_file: 'pencil',
   run_command: 'terminal',
+  external_execute: 'terminal',
+  external_read: 'file',
+  external_edit: 'pencil',
+  external_delete: 'pencil',
+  external_move: 'pencil',
+  external_search: 'search',
+  external_fetch: 'search',
+  external_think: 'brain',
   preview_app: 'play',
   preview_action: 'play',
   ask_user: 'message-circle',
@@ -99,10 +111,8 @@ const TOGGLE_LINE = `${HEAD_LINE} rounded-sm hover:text-foreground has-[button:f
 const HEAD_LEAD = 'flex h-full max-w-full min-w-0 items-center gap-1.5';
 const ENDED_SHORT = new Set<Presence['kind']>(['failed', 'cancelled']);
 const ENDED = new Set<Presence['kind']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
-const ROW_ACTION =
-  'cursor-pointer rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground';
 type ToolBody = ComponentProps<typeof ExecutionToolGroup>['body'];
-function useElapsed(from: string | null, to: string | null, active: boolean) {
+export function useElapsed(from: string | null, to: string | null, active: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active || to || !from) return;
@@ -113,9 +123,6 @@ function useElapsed(from: string | null, to: string | null, active: boolean) {
   if (!from) return null;
   return Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1000));
 }
-const FILE_READS = new Set(['read', 'read_file', 'read_hashline']);
-const EDITS = new Set(['edit', 'edit_hashline', 'write', 'write_file', 'delete_file', 'move_file']);
-const SEARCHES = new Set(['search', 'grep', 'find', 'list_files']);
 
 function workLog(process: TurnProcessModel) {
   const requests: Extract<ProcessRow, { kind: 'model' }>[] = [];
@@ -290,14 +297,14 @@ function RowAction({
 }) {
   const size = useSize();
   return (
-    <button
-      type="button"
+    <TextAction
+      size="inherit"
       aria-label={`${step} · ${children}`}
       onClick={onClick}
-      className={cn(size.type.body, ROW_ACTION, focusRingInset)}
+      className={cn(size.type.body, 'min-h-6 px-1.5', focusRingInset)}
     >
       {children}
-    </button>
+    </TextAction>
   );
 }
 
@@ -314,7 +321,12 @@ function Sources({ sources }: { sources: ProcessRow['sources'] }) {
 /** A step's name as the work log shows it on its row. */
 export function useStepName(simulated = false) {
   const t = useTranslations('Turn');
-  return (row: ProcessRow) =>
+  return (
+    row:
+      | Pick<Extract<ProcessRow, { kind: 'model' }>, 'kind' | 'no'>
+      | Pick<Extract<ProcessRow, { kind: 'agent' }>, 'kind' | 'label'>
+      | Pick<Extract<ProcessRow, { kind: 'tool' }>, 'kind' | 'name'>,
+  ) =>
     row.kind === 'model'
       ? t(simulated ? 'simulatedRequest' : 'request', { no: row.no })
       : row.kind === 'agent'
@@ -642,7 +654,7 @@ export function TurnProcess({
     if (row.kind === 'tool') {
       const label = stepName(row);
       const icon =
-        row.status === 'blocked' || row.status === 'failed' ? 'x' : (ICONS[row.name] ?? 'dot');
+        row.status === 'blocked' || row.status === 'failed' ? 'x' : (STEP_ICONS[row.name] ?? 'dot');
       const key = `tool:${row.id}`;
       if (asking && ASKS.has(row.name) && (row.status === 'requested' || row.status === 'allowed'))
         return (

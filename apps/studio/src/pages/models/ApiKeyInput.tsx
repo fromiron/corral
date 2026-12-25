@@ -65,7 +65,6 @@ export function ApiKeyInput({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-auto sm:h-auto"
           disabled={disabled}
           aria-label={t(visible ? 'hideKey' : 'showKey')}
           title={t(visible ? 'hideKey' : 'showKey')}

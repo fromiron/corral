@@ -12,8 +12,8 @@ import {
   fontWeights,
   ScrollArea,
 } from '@corral/react/components';
-import { Plus, Trash2 } from '@corral/react/icons';
-import type { ReactNode, Ref, RefObject } from 'react';
+import { Trash2 } from '@corral/react/icons';
+import type { ReactNode, RefObject } from 'react';
 import { useId, useRef, useState } from 'react';
 import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 
@@ -139,32 +139,6 @@ export function SettingsRowRemove({
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-export function SettingsListHead({
-  title,
-  addLabel,
-  addRef,
-  onAdd,
-}: {
-  title: string;
-  addLabel?: string;
-  addRef?: Ref<HTMLButtonElement>;
-  onAdd?: () => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h4 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {title}
-      </h4>
-      {addLabel && onAdd ? (
-        <Button ref={addRef} variant="tertiary" onClick={onAdd}>
-          <Plus size={16} />
-          {addLabel}
-        </Button>
-      ) : null}
-    </div>
   );
 }
 

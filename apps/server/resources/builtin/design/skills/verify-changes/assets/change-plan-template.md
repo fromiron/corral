@@ -36,8 +36,11 @@
 Record actual outcomes against the after version, following the last applied
 edit. Re-run affected checks if another change follows. Keep review-only
 predictions separate from performed checks. A pass on primary-task, reflow,
-keyboard-focus, reduced-motion, assistive-technology, or journey-paths needs
-observed or measured evidence; control-anchor-stability needs measured.
+keyboard-focus, reduced-motion, motion-playback, assistive-technology or
+journey-paths needs observed or measured evidence. Control-anchor-stability
+requires measured coordinates.
+If normal motion changed, require both playback and reduced-motion checks
+on the same interaction. Report any untested mode as unknown.
 
 | Check ID | Test | Required | Status | Evidence state | Evidence | Impact | Remediation | Verification | Owner |
 |---|---|---:|---|---|---|---|---|---|---|
@@ -54,6 +57,7 @@ observed or measured evidence; control-anchor-stability needs measured.
 |  | assistive-technology | when the project's support matrix requires it |  |  |  |  |  |  |  |
 |  | nested-radius-coherence | when applicable |  |  |  |  |  |  |  |
 |  | journey-paths | when a mapped journey changed |  |  |  |  |  |  |  |
+|  | motion-playback | when normal motion changed |  |  |  |  |  |  |  |
 |  | control-anchor-stability | when a container that resizes during interaction changed |  |  |  |  |  |  |  |
 
 ## What changed

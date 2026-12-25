@@ -12,10 +12,10 @@
     "source": "Corral 2.0.0"
   },
   "design": {
-    "hash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
-    "files": 112,
-    "skills": 11,
-    "source": "leeskills@a40159dfa59c96f75847865506f2c75a37f1e098"
+    "hash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
+    "files": 128,
+    "skills": 13,
+    "source": "leeskills@fd65e5152afc69e160806590b29e9483774eea45"
   },
   "browser": {
     "hash": "6cc411ab5b4480d433a72602624b388a0541868f4acfe3e2b161dc0304826ca3",

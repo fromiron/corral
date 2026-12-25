@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ProjectSummary } from '@corral/core';
-import { Dialog, DialogContent, SidebarProvider } from '@corral/react/components';
+import { SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -35,7 +35,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 const project = (projectId: string, name: string) => ({ projectId, name }) as ProjectSummary;
 
-async function render(overlay: boolean, projectId?: string, inbox = 0) {
+async function render(section: string, projectId?: string, inbox = 0) {
+  const onLeave = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -46,11 +47,6 @@ async function render(overlay: boolean, projectId?: string, inbox = 0) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const navigation = (
-    <SidebarProvider persist={false} shortcut={null}>
-      <SettingsNavigation inbox={inbox} />
-    </SidebarProvider>
-  );
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
@@ -60,25 +56,24 @@ async function render(overlay: boolean, projectId?: string, inbox = 0) {
             ...(projectId ? { projectId } : {}),
             returnTo: '/projects/b',
             search: {},
-            overlay,
-            section: 'general',
-            link: (section) => ({ to: `/settings/${section}`, search: {}, resetScroll: false }),
-            selectProject: vi.fn(),
+            section,
+            link: (key, project) => ({
+              to: `/settings/${key}${project ? `/${project}` : ''}`,
+              search: {},
+              resetScroll: false,
+            }),
           }}
         >
-          {overlay ? (
-            <Dialog open>
-              <DialogContent>{navigation}</DialogContent>
-            </Dialog>
-          ) : (
-            navigation
-          )}
+          <SidebarProvider persist={false} shortcut={null}>
+            <SettingsNavigation inbox={inbox} onLeave={onLeave} find={null} />
+          </SidebarProvider>
         </SettingsNavigationContext.Provider>
       </IntlProvider>,
     ),
   );
   return {
     container: document.body,
+    onLeave,
     cleanup: async () => {
       await act(async () => root.unmount());
       container.remove();
@@ -86,29 +81,35 @@ async function render(overlay: boolean, projectId?: string, inbox = 0) {
   };
 }
 
-it('heads the project group with the one settings target picker', async () => {
-  const { container, cleanup } = await render(true, 'b');
+const current = (container: HTMLElement) =>
+  [...container.querySelectorAll('a[aria-current="page"]')].map((link) =>
+    link.getAttribute('href'),
+  );
+
+it('gives every project a row of its own and marks only the one shown', async () => {
+  const { container, cleanup } = await render('project', 'b');
   try {
-    const nav = container.querySelector<HTMLElement>('[data-testid="settings-sidebar"]');
-    const group = nav?.querySelector<HTMLElement>('[aria-label="Project"]');
-    // The group label names the picker on screen; "Settings for" is its accessible name only.
-    expect(group?.textContent).not.toContain('Settings for');
-    const pickers = container.querySelectorAll('[aria-label="Settings for"]');
-    expect(pickers).toHaveLength(1);
-    expect(group?.contains(pickers[0] ?? null)).toBe(true);
-    expect(pickers[0]?.textContent).toContain('Beta');
-    // The app group carries Diagnostics.
-    const app = nav?.querySelector<HTMLElement>('[aria-label="App"]');
+    const group = container.querySelector<HTMLElement>('[aria-label="Project"]');
     expect(
-      [...(app?.querySelectorAll('a') ?? [])].map((link) => link.getAttribute('href')),
-    ).toContain('/settings/diagnostics');
+      [...(group?.querySelectorAll('a') ?? [])].map((link) => link.getAttribute('href')),
+    ).toEqual(['/settings/project/a', '/settings/project/b']);
+    expect(current(container)).toEqual(['/settings/project/b']);
+  } finally {
+    await cleanup();
+  }
+});
+
+it('marks no project while a section of the app is shown', async () => {
+  const { container, cleanup } = await render('general', 'b');
+  try {
+    expect(current(container)).toEqual(['/settings/general']);
   } finally {
     await cleanup();
   }
 });
 
 it('sends its Needs you row to Needs you, not to the project page', async () => {
-  const { container, cleanup } = await render(true, 'b', 2);
+  const { container, cleanup } = await render('general', 'b', 2);
   try {
     const row = [...container.querySelectorAll('a')].find((link) =>
       link.textContent?.includes('Needs you'),
@@ -119,22 +120,13 @@ it('sends its Needs you row to Needs you, not to the project page', async () => 
   }
 });
 
-it('asks for a project when the settings have no target yet', async () => {
-  const { container, cleanup } = await render(true);
+it('leads back to the work from its first row', async () => {
+  const { container, onLeave, cleanup } = await render('general', 'b');
   try {
-    expect(container.querySelector('[aria-label="Settings for"]')?.textContent).toContain(
-      'Choose a project',
-    );
-  } finally {
-    await cleanup();
-  }
-});
-
-it('keeps no standalone return link or collapse control', async () => {
-  const { container, cleanup } = await render(false, 'b');
-  try {
-    expect(container.textContent).not.toContain('Back to work');
-    expect(container.querySelector('[aria-label="Hide the sidebar"]')).toBeNull();
+    const first = container.querySelector<HTMLButtonElement>('nav button');
+    expect(first?.getAttribute('aria-label')).toBe(messages.SettingsDialog.close);
+    await act(async () => first?.click());
+    expect(onLeave).toHaveBeenCalledOnce();
   } finally {
     await cleanup();
   }

@@ -257,14 +257,19 @@ export function ModelConnections({
         connections={agents ? [...rows, ...agents.rows] : rows}
         expanded={expanded}
         onExpandedChange={setExpanded}
-        titleHidden
+        titleOutside
         onAdd={() => setAdding({ face: 'find' })}
         addOpen={adding !== null}
         actions={
           <Menu>
             <MenuTrigger
               render={
-                <Button variant="ghost" size="icon" aria-label={t('more')} title={t('more')} />
+                <Button
+                  variant="ghost"
+                  size="icon-compact"
+                  aria-label={t('more')}
+                  title={t('more')}
+                />
               }
             >
               <Ellipsis aria-hidden />

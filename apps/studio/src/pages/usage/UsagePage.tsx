@@ -2,102 +2,69 @@ import type { ModelsApi } from '@corral/client';
 import type { UsagePeriod } from '@corral/contracts';
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogTitle,
+  Collapse,
+  cn,
+  DisclosureChevron,
+  EmptyState,
+  EmptyView,
+  focusRing,
+  fontWeights,
   Select,
-  TabItem,
-  TabPanel,
-  Tabs,
-  TabsList,
+  TextAction,
   Tooltip,
-  tabStripItem,
-  tabStripList,
 } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectName } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
-import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { usageProviderOf, useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useReading } from '../../workbench/reading.ts';
+import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
+import { SessionListUpdates } from '../../workbench/useConversationSignals.ts';
+import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { UsageLimits } from './UsageLimits.tsx';
 import { UsageReport } from './UsageReport.tsx';
+import { UsageRequests } from './UsageRequests.tsx';
 
-type Props = {
-  initialProvider?: string | undefined;
-  sessions: readonly { sessionId: string; title: string }[];
-  onClose: () => void;
-  finalFocus?: (() => HTMLElement | null) | undefined;
-};
-const tabs = ['cost', 'tokens', 'limits'] as const;
-const periods = ['24h', '7d', '30d', '90d'] as const;
+const PERIODS = ['24h', '7d', '30d', '90d'] as const;
 
-export default function UsageDialog({ sessions, onClose, finalFocus, initialProvider }: Props) {
+export function UsagePage() {
   const { models } = useServices();
-  const title = useTranslations('Usage')('heading');
   const t = useTranslations('WorkspaceUsage');
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent
-        size="xl"
-        finalFocus={finalFocus}
-        className="flex h-[min(90dvh,940px)] max-w-6xl flex-col overflow-hidden p-0"
-      >
-        {models ? (
-          <Overview
-            initialProvider={initialProvider}
-            models={models}
-            sessions={sessions}
-            onClose={onClose}
-          />
-        ) : (
-          <div className="grid gap-6 p-6">
-            <DialogTitle>{title}</DialogTitle>
-            <p>{t('demo')}</p>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+  return models ? (
+    <Usage models={models} />
+  ) : (
+    <SettingsLayout active="usage">
+      <main className="settings-content">
+        <EmptyState title={t('demo')} />
+      </main>
+    </SettingsLayout>
   );
 }
 
-function Overview({
-  models,
-  sessions,
-  onClose,
-  initialProvider = '',
-}: Props & { models: ModelsApi }) {
+function Usage({ models }: { models: ModelsApi }) {
   const navigation = useSettingsNavigation();
+  const target = useSettingsRowTarget();
+  const sessions = useContext(SessionListUpdates)?.sessions ?? [];
   const t = useTranslations('WorkspaceUsage');
-  const title = useTranslations('Usage')('heading');
   const projects = useTranslations('Projects');
-  const [tab, selectTab] = useState<string>(initialProvider ? 'limits' : 'cost');
   const [period, selectPeriod] = useState<UsagePeriod>('7d');
   const [projectId, selectProject] = useState('');
-  const [provider, selectProvider] = useState(initialProvider);
+  const [provider, selectProvider] = useState(usageProviderOf(navigation.item) ?? '');
   const [version, refresh] = useState(0);
-  const limits = tab === 'limits';
-  const retry = () => refresh((v) => v + 1);
-  const history = useReading(
-    limits ? 'limits' : JSON.stringify([period, projectId, provider]),
-    String(version),
-    () =>
-      limits
-        ? Promise.resolve(null)
-        : models.usageSummary({
-            period,
-            offset: -new Date().getTimezoneOffset(),
-            ...(projectId ? { projectId } : {}),
-            ...(provider ? { provider } : {}),
-          }),
+  const retry = () => refresh((value) => value + 1);
+  const history = useReading('usage', JSON.stringify([version, period, projectId, provider]), () =>
+    models.usageSummary({
+      period,
+      offset: -new Date().getTimezoneOffset(),
+      ...(projectId ? { projectId } : {}),
+      ...(provider ? { provider } : {}),
+    }),
   );
-  const auth = useReading('auth', String(version), async () => {
+  const auth = useReading('usage-providers', String(version), async () => {
     const connections = await models.auth();
     return new Map(
       connections
@@ -105,154 +72,173 @@ function Overview({
         .map((c) => [c.providerId, c.name]),
     );
   });
-  const providers = Array.from(
-    new Set([
+  const summary = history.value;
+  const providers = [
+    ...new Set([
       ...(auth.value?.keys() ?? []),
-      ...(history.value?.availableProviders ?? []),
+      ...(summary?.availableProviders ?? []),
       ...(provider ? [provider] : []),
     ]),
-  );
-  const failed = limits ? auth.state === 'failed' : history.state === 'failed';
-  const loading = limits ? auth.state === 'loading' : history.state === 'loading';
-  const connect = (
-    <Button
-      variant="tertiary"
-      size="compact"
-      render={<Link {...navigation.link('models', undefined, 'row:models:connections')} />}
-      onClick={onClose}
-    >
-      {t('connections')}
-    </Button>
+  ];
+  const loading = history.state === 'loading' || auth.state === 'loading';
+  const failed = (
+    <div role="alert" className="flex flex-wrap items-center gap-3 p-4 text-body">
+      <span className="text-danger">{t('failed')}</span>
+      <Button variant="tertiary" size="compact" onClick={retry}>
+        {t('retry')}
+      </Button>
+    </div>
   );
   return (
-    <Tabs value={tab} onValueChange={selectTab} className="@container flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2 sm:px-6 sm:pr-12">
-        <DialogTitle className="mr-auto flex w-full min-w-0 items-center py-1 sm:w-auto">
-          {title}
-        </DialogTitle>
-        <TabsList className={tabStripList} aria-label={title}>
-          {tabs.map((id) => (
-            <TabItem className={tabStripItem} key={id} value={id} label={t(id)} />
-          ))}
-        </TabsList>
-        <Tooltip content={t('refresh')}>
-          <Button
-            size="icon-compact"
-            variant="ghost"
-            aria-label={t('refresh')}
-            onClick={retry}
-            disabled={loading}
-          >
-            <RefreshCw className="size-4" aria-hidden="true" />
-          </Button>
-        </Tooltip>
-      </header>
-      <div className="flex max-h-[28dvh] shrink-0 flex-wrap items-center gap-1 overflow-y-auto px-3 py-2 sm:px-5">
-        {!limits ? (
-          <Select
-            variant="chip"
-            size="compact"
-            label={t('project')}
-            placeholder={t('projects')}
-            value={projectId}
-            onValueChange={selectProject}
-            options={[
-              { value: '', label: t('projects') },
-              ...navigation.projects.map((p) => ({
-                value: p.projectId,
-                label: p.name || projects('defaultName'),
-              })),
-            ]}
-          />
-        ) : null}
-        <Select
-          variant="chip"
-          size="compact"
-          label={t('provider')}
-          placeholder={t('providers')}
-          value={provider}
-          onValueChange={selectProvider}
-          options={[
-            { value: '', label: t('providers') },
-            ...providers.map((id) => ({ value: id, label: auth.value?.get(id) ?? id })),
-          ]}
-        />
-        {!limits ? (
-          <fieldset aria-label={t('period')} className="flex min-w-0 flex-wrap gap-0.5 sm:ml-auto">
-            {periods.map((p) => (
+    <SettingsLayout
+      active="usage"
+      aside={
+        <>
+          <fieldset aria-label={t('period')} className="flex min-w-0 gap-0.5">
+            {PERIODS.map((value) => (
               <Button
-                key={p}
+                key={value}
                 size="compact"
                 variant="ghost"
-                className="px-2 aria-pressed:bg-foreground/[0.08] aria-pressed:text-foreground"
-                aria-pressed={p === period}
-                onClick={() => selectPeriod(p)}
+                className="px-2"
+                aria-pressed={value === period}
+                onClick={() => selectPeriod(value)}
               >
-                {t(p)}
+                {t(value)}
               </Button>
             ))}
           </fieldset>
-        ) : null}
-      </div>
-      {tabs.map((id) => (
-        <TabPanel
-          key={id}
-          value={id}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          aria-busy={loading}
-        >
-          {id === tab ? (
-            <div className="mx-auto grid min-w-0 max-w-5xl gap-6 px-4 pb-8 pt-4 sm:px-8 sm:pt-6">
-              {failed ? (
-                <div className="grid justify-items-center gap-4 py-16">
-                  <p role="alert">{t('failed')}</p>
-                  <Button variant="tertiary" onClick={retry}>
-                    {t('retry')}
-                  </Button>
-                </div>
-              ) : loading ? (
-                <p role="status" className="py-16 text-center text-muted-foreground">
-                  {t('loading')}
-                </p>
-              ) : id === 'limits' ? (
-                <UsageLimits
-                  models={models}
-                  providers={auth.value ?? new Map()}
-                  provider={provider}
-                  connect={connect}
-                />
-              ) : history.value?.total.requests ? (
-                <UsageReport
-                  summary={history.value}
-                  metric={id}
-                  names={auth.value}
-                  sessions={sessions}
-                  selectProvider={selectProvider}
-                  onClose={onClose}
-                />
-              ) : (
-                <div className="grid justify-items-center gap-4 py-16">
-                  <p role="status">{t('noData')}</p>
-                  {auth.value?.size === 0 ? connect : null}
-                </div>
-              )}
-              {id !== 'limits' ? (
-                <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-caption text-muted-foreground">
-                  <p>{t('coverage')}</p>
-                  <Button
-                    variant="tertiary"
-                    size="compact"
-                    render={<Link {...navigation.link('models', undefined, 'row:models:usage')} />}
-                    onClick={onClose}
-                  >
-                    {t('requestHistory')}
-                  </Button>
-                </footer>
-              ) : null}
-            </div>
+          <Tooltip content={t('refresh')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('refresh')}
+              onClick={retry}
+              disabled={loading}
+            >
+              <RefreshCw aria-hidden />
+            </Button>
+          </Tooltip>
+        </>
+      }
+    >
+      <main className="settings-content" aria-busy={loading}>
+        <SettingsGroup {...target('usage:limits')} title={t('remainingLimits')} bare>
+          {auth.state === 'failed' ? (
+            <div className="settings-box">{failed}</div>
+          ) : auth.value?.size === 0 ? (
+            <EmptyView
+              title={t('noProviders')}
+              action={{
+                label: t('connections'),
+                render: (
+                  <Link {...navigation.link('models', undefined, 'row:models:connections')} />
+                ),
+              }}
+            />
+          ) : auth.value ? (
+            <UsageLimits key={version} models={models} providers={auth.value} provider={provider} />
           ) : null}
-        </TabPanel>
-      ))}
-    </Tabs>
+        </SettingsGroup>
+        <SettingsGroup
+          title={t('used')}
+          bare
+          aside={
+            <>
+              {navigation.projects.length > 1 || projectId ? (
+                <Select
+                  variant="chip"
+                  size="compact"
+                  label={t('project')}
+                  placeholder={t('projects')}
+                  value={projectId}
+                  onValueChange={selectProject}
+                  options={[
+                    { value: '', label: t('projects') },
+                    ...navigation.projects.map((project) => ({
+                      value: project.projectId,
+                      label: projectName(project, projects('defaultName')),
+                    })),
+                  ]}
+                />
+              ) : null}
+              {providers.length > 1 || provider ? (
+                <Select
+                  variant="chip"
+                  size="compact"
+                  label={t('provider')}
+                  placeholder={t('providers')}
+                  value={provider}
+                  onValueChange={selectProvider}
+                  options={[
+                    { value: '', label: t('providers') },
+                    ...providers.map((id) => ({ value: id, label: auth.value?.get(id) ?? id })),
+                  ]}
+                />
+              ) : null}
+            </>
+          }
+        >
+          {history.state === 'failed' ? (
+            <div className="settings-box">{failed}</div>
+          ) : !summary ? (
+            <p role="status" className="settings-surface text-body text-muted-foreground">
+              {t('loading')}
+            </p>
+          ) : summary.total.requests ? (
+            <UsageReport
+              summary={summary}
+              names={auth.value}
+              sessions={sessions}
+              selectProvider={selectProvider}
+            />
+          ) : (
+            <p role="status" className="settings-surface text-body text-muted-foreground">
+              {t('noData')}
+            </p>
+          )}
+        </SettingsGroup>
+        <Disclosure
+          {...target('usage:requests')}
+          title={t('requestHistory')}
+          open={navigation.item === 'row:usage:requests'}
+        >
+          <UsageRequests models={models} />
+        </Disclosure>
+        <p className="text-caption text-muted-foreground">{t('coverage')}</p>
+      </main>
+    </SettingsLayout>
+  );
+}
+
+function Disclosure({
+  title,
+  open: opened,
+  children,
+  ...props
+}: {
+  title: string;
+  open: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(opened);
+  const id = useId();
+  return (
+    <section {...props} aria-label={title} className="flex min-w-0 flex-col gap-2">
+      <TextAction
+        aria-expanded={open}
+        aria-controls={id}
+        size="inherit"
+        className="min-h-8 gap-2 self-start text-body text-foreground"
+        style={{ fontVariationSettings: fontWeights.semibold }}
+        onClick={() => setOpen(!open)}
+      >
+        {title}
+        <DisclosureChevron open={open} />
+      </TextAction>
+      <Collapse id={id} open={open} hideWhenClosed>
+        {open ? children : null}
+      </Collapse>
+    </section>
   );
 }

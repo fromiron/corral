@@ -21,7 +21,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-it('opens the original request with its identity in a disclosure and no comparison controls', async () => {
+it('opens the original request from one line with its state and start time, and no comparison controls', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const run: RunSummary = {
     runId: 'run_exact_identity',
@@ -57,9 +57,7 @@ it('opens the original request with its identity in a disclosure and no comparis
   const label = container.querySelector('[data-presence-label]');
   expect(label?.textContent).toBe(messages.Presence.state.succeeded);
   expect(label?.getAttribute('data-presence-label')).toBe(`run:${run.runId}`);
-  const details = container.querySelector('details');
-  expect(details?.open).toBe(false);
-  expect(details?.querySelector('code')?.textContent).toBe(run.runId);
+  expect(container.querySelector('details')).toBeNull();
   expect(fixture.transport.getRunDefinition).not.toHaveBeenCalled();
   const checkbox = container.querySelector<HTMLElement>('[role="checkbox"]');
   expect(checkbox).toBeNull();
