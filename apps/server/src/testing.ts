@@ -47,8 +47,7 @@ export function fakeOpenAI(
     /** Deterministic slow streaming for cancellation and follow-scroll browser tests. */
     tokensPerSecond?: number;
     finishHostResponseAfterAbort?: boolean;
-    /** Answers naming requests with the current title, apart from the scripted responses. */
-    keepTitles?: boolean;
+    titleFromRequest?: boolean;
     /**
      * Model metadata requests (endpoint `/models`, models.dev). By default only this computer is
      * reached: a test endpoint on 127.0.0.1 answers, anything else fails as offline.
@@ -155,9 +154,13 @@ export function fakeOpenAI(
         stream: faux.stream,
         streamSimple: (model, context, streamOptions) => {
           const text = JSON.stringify(context.messages);
-          const title = options.keepTitles
-            ? /\\"currentTitle\\":\\"(.*?)\\",/.exec(text)?.[1]
-            : null;
+          const title =
+            options.titleFromRequest && text.includes('currentTitle')
+              ? /\\"role\\":\\"user\\",\\"text\\":\\"(.*?)(?:\\"|\\\\)/
+                  .exec(text)?.[1]
+                  ?.slice(0, 60)
+                  .trim()
+              : null;
           if (title) {
             titles.setResponses([fauxAssistantMessage(title)]);
             return titles.streamSimple(model, context, streamOptions);
