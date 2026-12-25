@@ -3726,7 +3726,7 @@ it('declares and separates intent on SDK tool selection and on the selected Corr
     undefined,
     64000,
   );
-  run.input.agent.allowedWorkTools = ['read', 'read_file', 'run_command'];
+  run.input.agent.allowedWorkTools = ['read_file', 'run_command'];
   run.input.harness!.allowedTools = ['read', 'read_file', 'run_command'];
   const result = await (await run.adapter.start(run.input, run.host)).waitForSettlement();
   expect(result.outcome).toBe('succeeded');

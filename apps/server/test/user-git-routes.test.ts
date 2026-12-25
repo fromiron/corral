@@ -147,6 +147,50 @@ async function fixture(
   };
 }
 
+it('lists current branches and changed counts for active copies and keeps missing copies distinct', async () => {
+  const s = await fixture();
+  const [a, b] = s.copies;
+  assert(a && b);
+  const read = () => s.workspaces.projectWorktrees?.('default');
+  const branch = git(a.path, 'branch', '--show-current').toString().trim();
+  writeFileSync(join(a.path, 'a.txt'), 'changed\n');
+  writeFileSync(join(a.path, 'new.txt'), 'new\n');
+  git(a.path, 'add', 'a.txt');
+  git(b.path, 'switch', '-q', '--detach');
+  expect(await read()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        worktree: expect.objectContaining({ sessionId: a.sessionId }),
+        git: { branch, changed: 2 },
+      }),
+      expect.objectContaining({
+        worktree: expect.objectContaining({ sessionId: b.sessionId }),
+        git: { branch: null, changed: 0 },
+      }),
+    ]),
+  );
+  renameSync(b.path, b.path + '-moved');
+  unlinkSync(join(a.path, 'new.txt'));
+  const rows = await read();
+  expect(rows?.find((r) => r.worktree.sessionId === a.sessionId)?.git).toEqual({
+    branch,
+    changed: 1,
+  });
+  expect(rows?.find((r) => r.worktree.sessionId === b.sessionId)).toMatchObject({
+    worktree: { missing: true },
+    git: null,
+  });
+  const session = await s.repository.getSession(a.sessionId);
+  assert(session);
+  const saved = await s.repository.updateSession(a.sessionId, {
+    expectedRevision: session.revision,
+    archived: true,
+  });
+  assert(saved.ok);
+  expect(await read()).toHaveLength(1);
+  expect(await s.workspaces.projectWorktrees?.('assistant')).toEqual([]);
+});
+
 const supplied = { name: 'Project Person', email: 'person@example.test' };
 const replacement = { name: 'Next Person', email: 'next@example.test' };
 const gitUser = { name: 'Git Person', email: 'git@example.test' };

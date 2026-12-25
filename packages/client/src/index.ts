@@ -3834,6 +3834,15 @@ export class WorkspacesApi {
   unbind(projectId: string): Promise<null> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/workspace`, 'DELETE');
   }
+  async projectWorktrees?(projectId: string, signal?: AbortSignal) {
+    const response = await this.http.json<{
+      worktrees: {
+        worktree: WorktreeView;
+        git: { branch: string | null; changed: number } | null;
+      }[];
+    }>(`/projects/${encodeURIComponent(projectId)}/worktrees`, { signal });
+    return response.worktrees;
+  }
   async worktree(sessionId: string): Promise<WorktreeView | null> {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView | null }>(`/sessions/${s}/worktree`)).worktree;

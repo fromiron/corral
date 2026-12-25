@@ -311,6 +311,40 @@ async function answeredTwice(evidence?: EvidenceSink) {
   };
 }
 
+it('names only an unnamed meeting and keeps each question separate from the model brief', async () => {
+  const f = await fixture();
+  await f.send('named', 'A topic', ['tester']);
+  await f.meetings.idle(f.sessionId);
+  expect((await f.repository.getSession(f.sessionId))?.title).toBe('Design review');
+
+  const created = await f.repository.createSession({
+    projectId: 'default',
+    title: 'Design review',
+    autoTitle: true,
+    meeting: CONFIG,
+  });
+  if (!created.ok) throw new Error(created.message);
+  const id = created.session.sessionId;
+  for (const [i, question] of ['Should we ship?\nConsider costs.', 'Why?'].entries()) {
+    await f.meetings.send(id, {
+      kind: 'message',
+      mode: 'mock',
+      commandId: 'question_' + i,
+      text: question,
+      mentions: ['tester'],
+    });
+    await f.meetings.idle(id);
+    const run = f.coordinator.listRuns({ sessionId: id })[0]!;
+    const snapshot = f.coordinator.getRunSnapshot(run.runId);
+    expect(snapshot?.authoredRequest).toBe(question);
+    expect(snapshot?.input.brief).toContain('Participants:');
+    expect(await f.repository.getSession(id)).toMatchObject({
+      title: 'Should we ship?',
+      autoTitle: false,
+    });
+  }
+});
+
 describe('local meeting participant selection', () => {
   it('uses posted conversation, selects only the recipient and reuses it on command replay', async () => {
     const select = vi.fn(async (_input: MeetingSelectionInput) => ['tester']);

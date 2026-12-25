@@ -160,7 +160,7 @@ export interface WorkSession {
   projectId: string;
   choice: ModelChoice | null;
   title: string;
-  /** True only until the first request names a session explicitly created without a user title. */
+  /** The session still has a placeholder or first-request title and may be named automatically. */
   autoTitle?: boolean;
   objective: string;
   /** Completion criteria pinned to each request on admission. */
@@ -646,7 +646,9 @@ export function planSessionEntry(
   if (current.entries.length >= ENTRIES_MAX)
     return { ok: false, error: 'invalid', message: 'This session is full; start a new one.' };
   const nameFromRequest =
-    current.autoTitle && (entry.intent === 'next' || entry.intent === 'queue');
+    current.autoTitle &&
+    (entry.intent === 'next' || entry.intent === 'queue') &&
+    !current.entries.some((existing) => existing.intent === 'next' || existing.intent === 'queue');
   return {
     ok: true,
     session: {
@@ -657,7 +659,7 @@ export function planSessionEntry(
               .slice(0, 60)
               .join('')
               .trim(),
-            autoTitle: false,
+            autoTitle: entry.start?.mode === 'live' && !entry.start.choice.externalAgent,
             revision: current.revision + 1,
           }
         : {}),
