@@ -266,6 +266,7 @@ export const test = base.extend<{
     const fake = live
       ? fakeOpenAI({
           configDir: `${workspace}-config`,
+          keepTitles: true,
           ...(codexLogin ? { codexLogin: {} } : {}),
           reasoningApi,
           imageInput,
