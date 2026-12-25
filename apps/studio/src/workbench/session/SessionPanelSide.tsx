@@ -486,7 +486,7 @@ export function SessionPanelSide({
             maximizeAvailable(state) ? (
               <Tooltip content={maximizeLabel}>
                 <Button
-                  variant={maximized ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   size="icon-compact"
                   aria-label={maximizeLabel}
                   aria-pressed={maximized}

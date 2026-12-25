@@ -304,7 +304,7 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
       // sizer and the visible label keep identical boxes.
       <span ref={measureLabel} className={cn('inline-grid whitespace-nowrap', sizeClasses.text)}>
         <span
-          className="col-start-1 row-start-1 invisible [text-box:trim-both_cap_alphabetic]"
+          className="col-start-1 row-start-1 invisible trim-label"
           style={{ fontVariationSettings: fontWeights.semibold }}
           aria-hidden="true"
         >
@@ -312,7 +312,7 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
         </span>
         <span
           className={cn(
-            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]',
+            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
             isActive ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{

@@ -180,79 +180,93 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   },
   {
     "name": "audit-design",
-    "description": "Diagnoses an existing website, UI, portfolio, landing page, design system, or generated visual artifact for generic, unsupported, redundant, inaccessible, or purposeless design signals and prioritizes what to remove or fix. Use for one diagnostic pass, such as a quick read of a page or screenshot, an anti-slop or simplification audit, or a scored audit, including two versions scored with the same rubric, when the user asks for scoring. Not for coordinating a multi-area redesign, verifying a specific change, editing copy, or deciding whether AI authored the artifact.",
+    "description": "Diagnoses generic, unsupported, redundant or inaccessible choices in an existing website, UI, portfolio, landing page or design system. Identifies what to preserve and prioritizes fixes by user impact. Use for a quick read of a page or screenshot, an anti-slop or simplification audit, or a scored audit of one or two versions when scoring is requested. Not for coordinating a multi-area redesign, verifying a specific change, editing copy, or deciding whether AI authored the artifact.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/audit-design/SKILL.md"
   },
   {
     "name": "check-accessibility",
     "description": "Reviews any website, interface, or design artifact requirement by requirement for accessible names, semantics, headings, labels, errors, text alternatives, keyboard operation, visible focus, sufficient contrast, reflow, target usability, status feedback, and reduced-motion behavior. Use for accessibility-focused reviews, contrast-only or keyboard-only checks, and the accessibility step of anti-slop work. Not for verifying that a redesign preserved tasks, growth, and provenance, general visual or copy critique, or a full WCAG conformance claim from screenshots or automated checks alone.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/check-accessibility/SKILL.md"
   },
   {
-    "name": "design-workflow",
-    "description": "Plans and runs a multi-area review or build of a website, interface, landing page, portfolio, product flow, component library, or generated design by combining focused skills into one scoped sequence of content grounding, structure, user flows, components, visuals, copy, motion, accessibility, and verification. Use when a request spans several of these areas, such as an end-to-end anti-slop review, simplifying or de-slopping a whole page, or a new artifact built from verified material. Not for a single area such as a copy-only edit, a contrast-only check, a motion-only review, a component-only contract, or a one-off scored audit, where the focused skill is enough.",
+    "name": "compare-action-outcomes",
+    "description": "Compares the outcomes of the same UI action across screens or entry points under matching conditions. Use to trace a shared control through wrappers, callbacks, state and persistence, isolate intentional capability options, and check for lost drafts, conflicting saves or unintended execution. Not for comparing different features or conversion rates, defining variants, comparing design to code, reviewing similar-looking controls, or following one request through a lost reply.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
+    "entry": "skills/compare-action-outcomes/SKILL.md"
+  },
+  {
+    "name": "design-workflow",
+    "description": "Coordinates a scoped design review or build across content, structure, user flows, components, interaction outcomes, visuals, copy, motion, accessibility and verification. Use for multi-area work, an end-to-end anti-slop audit, a quick design pass or a new artifact built from verified material. Selects focused skills as findings emerge and reuses applicable evidence. Not needed for a single focused task such as a copy edit, shared-action comparison, motion timing review, action recovery check or one-off scored audit. When explicitly requested, handles narrow tasks through the same entry point.",
+    "pack": "design",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/design-workflow/SKILL.md"
   },
   {
     "name": "edit-copy",
     "description": "Audits and edits product, interface, landing-page, documentation, portfolio, case-study, or product-narrative copy for specificity, factual support, natural language, and consistency with the product's established voice. Use for vague or inflated claims, translation-like or stiff wording, mixed register, terminology drift, multilingual screens, or localized runtime strings. Not for deciding whether sources support a claim or translating a whole document as the only task; preserves meaning and approved voice and never infers authorship from prose style.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/edit-copy/SKILL.md"
   },
   {
     "name": "map-flows",
-    "description": "Maps how people move through a product toward a goal as a graph of states and actions, keeps the intended design separate from evidence about the built product, and analyzes routes, effort, recovery after failure, dead ends, and regressions between revisions, optionally keeping the map and recorded runs in the project. Use when a request concerns a journey across screens or states such as onboarding, checkout, sign-in, or settings, where people get stuck or cannot recover, or whether a change broke a critical path. Not for the content structure of one page, the states of one component, visual styling, copy edits, or claims about conversion or real user behavior without research.",
+    "description": "Maps how people move through a product toward a goal as a graph of states and actions, keeps the intended design separate from evidence about the built product, and analyzes routes, effort, recovery after failure, dead ends, and regressions between revisions, optionally keeping the map and recorded runs in the project. Use when a request concerns a journey across screens or states such as onboarding, checkout, sign-in, or settings, where people get stuck or cannot recover, or whether a change broke a critical path. Not for reconciling a single asynchronous operation, the content structure of one page, the states of one component, visual styling, copy edits, or claims about conversion or real user behavior without research.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/map-flows/SKILL.md"
   },
   {
     "name": "plan-structure",
     "description": "Chooses the dominant information structure for a website, interface, portfolio, archive, product page, profile, institution, or task flow after the user and content are grounded. Use when deciding between a profile, list, timeline, index, catalog, data overview, product explanation, or workflow, or when a page needs restructuring. Not for visual styling, copy edits, mapping how a journey moves between screens, or choosing a layout from trends or a default card grid.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/plan-structure/SKILL.md"
   },
   {
     "name": "review-components",
-    "description": "Audits or defines reusable UI component and design-system contracts across design files, documentation, Storybook, source code, and live usage, covering anatomy, variants, states, content, responsive and accessibility behavior, semantic token mapping, design-code parity, affordances, action priority and visibility, grouping cues, and design-system adoption. Use when the question is how a component behaves or should behave, including controls that shift when a container or label resizes. Not for consolidating visual values such as color, spacing, type, or radius tokens, not for animation or reduced-motion decisions or a full accessibility audit, and not for copying another design system's component specifications.",
+    "description": "Audits or defines reusable UI component and design-system contracts across design files, documentation, Storybook, code and live usage. Covers anatomy, variants, states, content, responsive and accessibility behavior, semantic token mapping, design-code parity and adoption. Use for component contracts, similar-looking controls, affordances, action hierarchy, visibility, grouping, buttons that change size between states such as loading, and controls that shift when a container or label resizes. Not for comparing outcomes of a shared action across callers, consolidating visual tokens, animation or reduced-motion decisions, a full accessibility audit or copying another design system's specifications.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/review-components/SKILL.md"
   },
   {
     "name": "review-motion",
-    "description": "Reviews animations, transitions, parallax, scroll effects, reveals, carousels, and micro-interactions in a website or interface and decides for each pattern whether to keep, reduce, replace, or remove it and how it behaves with reduced motion. Use when simplifying motion, adding reduced-motion behavior, or checking a specific animation, including the transform-origin of a size transition. Not for static visual styling, the layout or state contract of a component, or a full accessibility audit.",
+    "description": "Reviews UI animations for coherent timing, easing, sequencing and input response. Use to tune transitions and motion tokens, assess brand animation, check scroll effects and reduced-motion behavior, or diagnose a specific animation, including the transform-origin of a size transition. Not for static visual styling, the layout or state contract of a component, or a full accessibility audit.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/review-motion/SKILL.md"
   },
   {
     "name": "review-visuals",
-    "description": "Audits or defines the visual value system of a website, interface, landing page, portfolio, or design system, including layout grammars, spacing and container roles, typefaces and type roles, typography settings including optical text-box trimming, colors, radii and nested-radius relationships, shadows, surfaces, CTA styles, imagery, and the visual encoding of charts, data tables, and dashboards. Use when visual variants need consolidation, a relationship such as nested radii needs checking, or the user asks for token definitions or a token proposal page. Not for component behavior, states, or parity, motion behavior, or a full accessibility review.",
+    "description": "Audits or defines the visual value system of a website, interface, landing page, portfolio, or design system, including layout grammars, spacing and container roles, typefaces and type roles, typography settings including optical text-box trimming, colors, radii and nested-radius relationships, shadows, surfaces, CTA styles, imagery, and the visual encoding of charts, data tables, and dashboards. Use when visual variants need consolidation, a relationship such as nested radii needs checking, or the user asks for visual token definitions or a token proposal page. Not for component behavior, states, or parity, animation timing, easing, motion tokens or a full accessibility review.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/review-visuals/SKILL.md"
   },
   {
-    "name": "verify-changes",
-    "description": "Verifies that a specific change made after grounding, redesign, rewriting, or simplification preserves user tasks, evidence, identity, accessibility, responsive behavior, and reduced-motion behavior, with targeted checks for a narrow change and full checks when a release decision is requested. Use for before-and-after verification, deletion and consolidation tests, release QA, or a reversible change plan. Not for a first diagnosis of an artifact, full usability research, or complete accessibility conformance testing.",
+    "name": "verify-action-recovery",
+    "description": "Verifies what took effect after one user action and whether retrying or cancelling is safe when the outcome is uncertain. Use for lost replies, duplicate submissions, cancellation races, late results, conflicting edits or navigation during a save, send or start. Not for comparing entry points, mapping a journey, specifying control states, broad before-and-after QA or command-line troubleshooting.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
+    "entry": "skills/verify-action-recovery/SKILL.md"
+  },
+  {
+    "name": "verify-changes",
+    "description": "Verifies that a specific change preserves user tasks, evidence, identity, accessibility, responsive behavior, motion playback and reduced-motion alternatives. Use for targeted before-and-after checks, deletion and consolidation tests, release QA on request, or a reversible change plan. Not for tracing one uncertain action to its durable outcome, a first diagnosis of an artifact, full usability research, or complete accessibility conformance testing.",
+    "pack": "design",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/verify-changes/SKILL.md"
   },
   {
     "name": "verify-content",
     "description": "Builds an evidence-backed content inventory so claims in a website, interface, landing page, portfolio, case study, or product narrative stay grounded in supplied sources. Use before designing or rewriting, or to check whether customers, metrics, quotes, outcomes, capabilities, prices, or dates are supported, missing, or contradictory. Not for rewording a claim that is already supported, and never for generating placeholder marketing content.",
     "pack": "design",
-    "resourceHash": "f59fd9647951879912dcd50cf6f05854128addcd6e00b6ff34d98d3192107753",
+    "resourceHash": "ed616f736dc2c1ae416e4cc0d4ee9803c371fc8f5addf8d49ab7bcc908583455",
     "entry": "skills/verify-content/SKILL.md"
   },
   {

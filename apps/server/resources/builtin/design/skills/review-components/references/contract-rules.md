@@ -1,8 +1,8 @@
 # Component contract rules
 
 Read this file for the base contract rules before writing a component contract
-or normalizing another system's component guidance, and when controls shift
-sideways as a neighboring label changes width or a trimmed label may shrink a
+or normalizing another system's component guidance, when a button changes size
+between states, and when controls shift sideways as a neighboring label changes width or a trimmed label may shrink a
 control's target.
 
 ## Project ownership first
@@ -87,6 +87,53 @@ filled control a border, transparent if the design needs none, so its boundary
 also survives forced colors. These are project guardrails, not WCAG
 conformance claims; `check-accessibility` owns the WCAG verdicts.
 
+### A button keeps its size across its states
+
+By default, a button has the same width and height in every state: default,
+hover, focus-visible, pressed, selected, loading, success, and disabled. A
+button that grows or shrinks moves its neighbors, and the next click can land on
+the wrong one. Common causes and the lightest fix:
+
+| Cause | Fix |
+| --- | --- |
+| A spinner is added after the label, or replaces it | Put the spinner in an icon slot the button already has. Without one, center it over the label in the same grid cell and hide the label |
+| The label changes: `Copy` to `Copied`, `Follow` to `Following`, `Save` to `Saving…` | Stack every label in one grid cell, so the widest sets the size in each language |
+| An icon, check mark, or count appears | Reserve its slot in every state |
+| A border appears or thickens | Keep a border of the final width in every state, transparent where it should not show |
+| Font weight changes | Keep the weight and show the state another way |
+
+Labels and spinners can share a cell like this:
+
+```css
+.button { display: inline-grid; place-items: center; }
+.button > * { grid-area: 1 / 1; }
+.button .spinner { visibility: hidden; }
+.button[aria-busy="true"] .spinner { visibility: visible; }
+.button[aria-busy="true"] .label { opacity: 0; }
+```
+
+- Hide a label that still names the button with `opacity: 0`. `display: none`
+  gives up its width, and both `display: none` and `visibility: hidden` remove
+  it from the accessible name. Among stacked labels, hide the inactive ones with
+  `visibility: hidden`, so only the current one names the button.
+- Hide the spinner by default, not only under `aria-busy="false"`, so a button
+  without the attribute never shows both. Mark the spinner `aria-hidden`.
+- `aria-busy` does not announce progress. Report it in a status message.
+- While loading, ignore repeated activation without dropping keyboard focus.
+  Whether a repeat is safe belongs to `verify-action-recovery`.
+- Prefer reserved content over a fixed pixel width, which clips a longer
+  translation or enlarged text.
+
+These are not defects: a new size after the viewport, container, language, or
+text size changes; a full-width button whose box stays the same; and a brief
+pressed `transform`, which moves no neighbor and belongs to `review-motion`. A
+control designed to expand, such as a search button that opens into a field, is
+an exception: record its reason and keep its neighbors still.
+
+Read the button's width and height and its neighbors' positions with
+`getBoundingClientRect()` in each state, with the longest supported label. A
+difference above `1px` is a defect.
+
 ## Content and localization
 
 Test representative content, not only ideal labels:
@@ -109,8 +156,10 @@ information.
 
 When controls sit side by side and one label changes length across states—
 `Copy` to `Copied`, a toggle's on and off text, a live count, or a longer
-translation—the controls next to it must not move sideways. Use the lightest
-fix that holds for every supported label:
+translation—the controls next to it must not move sideways. A button also keeps
+its own size; see
+[A button keeps its size across its states](#a-button-keeps-its-size-across-its-states).
+For other labels, use the lightest fix that holds for every supported label:
 
 - an explicit `width` or `min-width` sized to the longest label in every
   supported language, not to the English label;
@@ -157,8 +206,9 @@ When an icon and text form one label or control, inspect their optical weight,
 baseline, spacing, and state treatment together. Do not force arithmetic equality
 when the glyph's visual mass requires optical correction.
 
-Trimming a label's line box with `text-box-trim` on a button, badge, chip, or
-segmented control reduces the control's intrinsic height. Keep the interactive
+Labels in buttons, badges, chips, tabs, and segmented controls are trimmed with
+`text-box-trim` by default. Record the trim in the component contract so every
+instance shares it. Trimming reduces the control's intrinsic height. Keep the interactive
 target size with an explicit `min-height` and `min-width`, and center the label
 with flex alignment rather than relying on the line box. Trimming does not
 apply through a flex container, so set it on the label element inside the

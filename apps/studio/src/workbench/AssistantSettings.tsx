@@ -1,5 +1,6 @@
 import { type AssistantDraft, type AssistantProfile, canonicalJson } from '@corral/contracts';
 import {
+  BusyStatus,
   Button,
   Dialog,
   DialogContent,
@@ -116,8 +117,11 @@ export function AssistantSetup() {
     0,
     () => {},
   );
+  const [leaving, setLeaving] = useState(false);
   const later = () => {
-    if (!busy) void save(first);
+    if (busy) return;
+    setLeaving(true);
+    void save(first);
   };
   return (
     <Dialog open onOpenChange={(open) => !open && later()}>
@@ -126,7 +130,9 @@ export function AssistantSetup() {
           className="flex flex-col gap-4 text-body"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ready && !busy) void save(draft);
+            if (!ready || busy) return;
+            setLeaving(false);
+            void save(draft);
           }}
         >
           <DialogHeader>
@@ -145,12 +151,13 @@ export function AssistantSetup() {
             </p>
           ) : null}
           <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={later}>
+            <Button variant="ghost" loading={busy && leaving} disabled={busy} onClick={later}>
               {t('later')}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
-              {busy ? tb('saving') : t('start')}
+            <Button type="submit" loading={busy && !leaving} disabled={busy || !ready}>
+              {t('start')}
             </Button>
+            <BusyStatus busy={busy}>{tb('saving')}</BusyStatus>
           </DialogFooter>
         </form>
       </DialogContent>

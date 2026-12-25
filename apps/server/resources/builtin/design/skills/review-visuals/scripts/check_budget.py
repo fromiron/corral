@@ -33,6 +33,8 @@ RADIUS_KINDS = {"shared-contour", "independent", "pill-or-circle"}
 RADIUS_RULES = {"semantic-step", "concentric-offset"}
 EVIDENCE_STATES = {"observed", "measured", "inferred", "unknown"}
 DIRECT_EVIDENCE = {"observed", "measured"}
+TEXT_BOX_STATUSES = {"trimmed", "exception", "missing", "unknown"}
+TEXT_BOX_DEFECTS = {"clipped-glyphs", "reduced-target-size", "lost-text-spacing"}
 
 
 def die(message: str) -> NoReturn:
@@ -255,6 +257,86 @@ def check_radius_relationships(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def check_text_box_roles(data: dict[str, Any]) -> dict[str, Any]:
+    """Read the optional text-box record for each text role trimmed by default."""
+    if "text_box_roles" not in data:
+        return {
+            "declared": False,
+            "roles": [],
+            "suggestions": [],
+            "unresolved": 0,
+            "review_items": 0,
+        }
+    roles_value = data["text_box_roles"]
+    if not isinstance(roles_value, list) or not roles_value:
+        die("text_box_roles must be a non-empty array when present")
+
+    results: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    suggestions: list[dict[str, str]] = []
+    unresolved = 0
+    review_items = 0
+    for index, item in enumerate(roles_value):
+        prefix = f"text_box_roles[{index}]"
+        if not isinstance(item, dict):
+            die(f"{prefix} must be an object")
+        for field in ("role", "location", "evidence"):
+            if not nonempty(item.get(field)):
+                die(f"{prefix}.{field} must be a non-empty string")
+        role, location = item["role"].strip(), item["location"].strip()
+        if (role, location) in seen:
+            die(f"duplicate text-box role and location: {role}, {location}")
+        seen.add((role, location))
+        status = item.get("status")
+        if not isinstance(status, str) or status not in TEXT_BOX_STATUSES:
+            die(f"{prefix}.status must be one of {sorted(TEXT_BOX_STATUSES)}")
+        evidence_state = item.get("evidence_state")
+        if not isinstance(evidence_state, str) or evidence_state not in EVIDENCE_STATES:
+            die(f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}")
+        if (status == "exception" or "reason" in item) and not nonempty(item.get("reason")):
+            die(f"{prefix}.reason must be a non-empty string; an exception requires it")
+        defects = item.get("defects", [])
+        if not isinstance(defects, list) or not all(
+            isinstance(defect, str) and defect in TEXT_BOX_DEFECTS for defect in defects
+        ):
+            die(f"{prefix}.defects must be an array of {sorted(TEXT_BOX_DEFECTS)}")
+        if defects and status != "trimmed":
+            die(f"{prefix}.defects is only valid for trimmed roles")
+
+        if status == "unknown" or evidence_state not in DIRECT_EVIDENCE:
+            result = "unverified"
+            review_items += 1
+        elif defects:
+            result = "defect"
+            unresolved += 1
+        elif status == "missing":
+            result = "suggestion"
+        else:
+            result = "conforming"
+        if status == "missing":
+            suggestions.append({"role": role, "location": location})
+        record: dict[str, Any] = {
+            "role": role,
+            "location": location,
+            "status": status,
+            "result": result,
+            "defects": defects,
+            "evidence_state": evidence_state,
+            "evidence": item["evidence"].strip(),
+        }
+        if "reason" in item:
+            record["reason"] = item["reason"].strip()
+        results.append(record)
+
+    return {
+        "declared": True,
+        "roles": results,
+        "suggestions": suggestions,
+        "unresolved": unresolved,
+        "review_items": review_items,
+    }
+
+
 def metric_evidence(value: Any, metrics: set[str]) -> dict[str, dict[str, str]]:
     """Read the optional evidence record for each metric's observed count."""
     if value is None:
@@ -374,9 +456,16 @@ def check(data: dict[str, Any]) -> dict[str, Any]:
 
     unused_exceptions = sorted(set(exceptions) - set(limits))
     radius = check_radius_relationships(data)
-    review_required = documented > 0 or radius["review_items"] > 0 or bool(unverified_metrics)
-    passed = unresolved == 0 and radius["unresolved"] == 0 and not review_required
-    if unresolved or radius["unresolved"]:
+    text_box = check_text_box_roles(data)
+    review_required = (
+        documented > 0
+        or radius["review_items"] > 0
+        or text_box["review_items"] > 0
+        or bool(unverified_metrics)
+    )
+    failed = bool(unresolved or radius["unresolved"] or text_box["unresolved"])
+    passed = not failed and not review_required
+    if failed:
         budget_status = "fail"
     elif review_required:
         budget_status = "review-required"
@@ -390,6 +479,7 @@ def check(data: dict[str, Any]) -> dict[str, Any]:
         "review_required": review_required,
         "unresolved_overages": unresolved,
         "unresolved_radius_relationships": radius["unresolved"],
+        "unresolved_text_box_defects": text_box["unresolved"],
         "documented_exceptions": documented,
         "documented_radius_exceptions": radius["documented_exceptions"],
         "unused_exceptions": unused_exceptions,
@@ -397,9 +487,11 @@ def check(data: dict[str, Any]) -> dict[str, Any]:
         "warnings": warnings,
         "metrics": results,
         "radius": radius,
+        "text_box": text_box,
         "note": (
             "Documented exceptions, counts without observed or measured evidence, "
-            "and unverified nested-radius scope still require human review."
+            "unverified nested-radius scope, and unverified text-box roles still "
+            "require human review. A missing text-box trim is only a suggestion."
         ),
     }
 

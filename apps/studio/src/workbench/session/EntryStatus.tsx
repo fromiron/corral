@@ -11,6 +11,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
+  TextAction,
 } from '@corral/react/components';
 import { ArrowUpRight } from '@corral/react/icons';
 import { isValidElement, type ReactNode, useId, useState } from 'react';
@@ -35,7 +36,7 @@ const Text = ({ children, danger = false }: { children: string; danger?: boolean
  */
 export const LINE_BUTTON = '-mx-1 shrink-0 px-1';
 /** A line button that gives way first: its label is cut, with its whole words in the title. */
-const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1 [&_span]:min-w-0 [&_span]:truncate';
+const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1';
 
 export function EntryStatus({
   sessionId,
@@ -213,7 +214,7 @@ function RefusalLine({
           title={reason}
           render={<Button variant="ghost" className={`${SHRINKS} text-danger hover:text-danger`} />}
         >
-          <span className="block">{reason}</span>
+          <span className="truncate">{reason}</span>
         </PopoverTrigger>
         <PopoverPopup align="end" width="md" aria-label={t('diagnostics')}>
           <div data-testid="refusal-raw" className="flex flex-col gap-1 text-caption">
@@ -255,22 +256,17 @@ export function FailedStarts({ entries }: { entries: readonly SessionEntry[] }) 
       data-testid="failed-starts"
       className="mb-3 flex max-w-full min-w-0 flex-col items-end text-caption text-muted-foreground"
     >
-      <button
-        type="button"
+      <TextAction
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
         title={reason}
-        className={cn(
-          'flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm hover:text-foreground',
-          focusRing,
-        )}
       >
         <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         <span className="shrink-0">{t('sameNotStarted', { count: entries.length })}</span>
         <MetaDot />
         <span className="min-w-0 truncate">{reason}</span>
-      </button>
+      </TextAction>
       <Collapse id={id} open={open} hideWhenClosed>
         <ul className="m-0 flex list-none flex-col items-end gap-1 p-0 pt-1.5">
           {entries.map((entry) => (

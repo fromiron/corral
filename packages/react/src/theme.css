@@ -130,6 +130,21 @@
   --shadow-composer: var(--shadow-2);
 }
 
+/* A one-line label's box is its cap height, so equal padding looks equal. The truncating form
+   keeps room for descenders and accents inside its clip. */
+@utility trim-label {
+  text-box: trim-both cap alphabetic;
+}
+
+@utility trim-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-box: trim-both cap alphabetic;
+  padding-block: 0.375em;
+  margin-block: -0.375em;
+}
+
 @layer components {
   .fill-group {
     background: var(--surface-2);

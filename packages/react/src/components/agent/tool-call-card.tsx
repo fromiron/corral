@@ -29,6 +29,7 @@ import { useShape } from '../../lib/shape-context.tsx';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { TextAction } from '../TextAction.tsx';
 import { Button } from '../ui/button.tsx';
 import {
   AgentCard,
@@ -345,18 +346,14 @@ function CodeBlock({ text, cap }: { text: string; cap?: number }) {
         )}
       </div>
       {overflows && (
-        <button
-          type="button"
+        <TextAction
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
-          className={cn(
-            size.type.caption,
-            'justify-self-start text-muted-foreground transition-colors duration-160 hover:text-foreground',
-            focusRing,
-          )}
+          size="inherit"
+          className={cn(size.type.caption, 'justify-self-start')}
         >
           {expanded ? labels.showLess : labels.showAll}
-        </button>
+        </TextAction>
       )}
     </div>
   );

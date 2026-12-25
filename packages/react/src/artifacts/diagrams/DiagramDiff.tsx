@@ -158,8 +158,8 @@ function DiagramFiles({
           <li key={`${file.path}:${file.line ?? ''}`} className="min-w-0 max-w-full">
             <Button
               variant="ghost"
-              size="compact"
-              className="h-auto max-w-full whitespace-normal py-1 text-left [overflow-wrap:anywhere]"
+              size="row-compact"
+              className="max-w-full [overflow-wrap:anywhere]"
               leadingIcon={FileCode}
               onClick={() => onOpenFile(file.path, file.line)}
             >

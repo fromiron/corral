@@ -6,6 +6,7 @@ import {
   cn,
   DisclosureChevron,
   FileThumbnail,
+  FoldToggle,
   focusRing,
   SizeScope,
   Switch,
@@ -164,21 +165,15 @@ export function ComposerQueue({
           {single ? preview : t('nextMessage', { text: preview })}
         </span>
         {single ? <QueueActions row={first} /> : null}
-        <button
+        <FoldToggle
           ref={toggle}
-          type="button"
+          open={open}
           data-slot="queue-summary"
           aria-expanded={open}
           aria-controls={panelId}
           aria-label={count}
           onClick={() => setOpen(!open)}
-          className={cn(
-            'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
-            focusRing,
-          )}
-        >
-          <DisclosureChevron open={!open} size={13} className="text-current" />
-        </button>
+        />
       </div>
       <Collapse id={panelId} open={open} hideWhenClosed>
         <div className="max-h-[min(24rem,45dvh)] min-w-0 overflow-y-auto overscroll-contain px-3 pt-2 text-body">

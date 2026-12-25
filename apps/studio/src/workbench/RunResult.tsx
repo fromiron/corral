@@ -8,6 +8,7 @@ import {
   focusRing,
   fontWeights,
   MetaDot,
+  TextAction,
 } from '@corral/react/components';
 import {
   Activity,
@@ -47,16 +48,6 @@ import { useChecksVersion } from './workspaceEvents.ts';
 const FILES_SHOWN = 8;
 const QUIET = new Set(['RUN_ALREADY_ACTIVE', 'TARGET_NOT_FOUND']);
 const NO_SNAPSHOT = new Set(['no_command', 'git_unavailable', 'capture_limit', 'not_confirmed']);
-const lineAction = cn(
-  'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-muted-foreground hover:text-foreground',
-  focusRing,
-);
-
-const rowToggle = cn(
-  'flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left text-muted-foreground hover:text-foreground',
-  focusRing,
-);
-
 const toneClass: Record<CheckTone, string> = {
   pass: 'text-success',
   fail: 'text-destructive',
@@ -183,16 +174,10 @@ export function RunResult({
         <div data-testid="run-outcome" data-work-phase={outcome.phase} className={OUTCOME_CARD}>
           <div className={ROW_LINE}>
             {outcome.details ? (
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={id}
-                onClick={toggle}
-                className={rowToggle}
-              >
+              <TextAction aria-expanded={open} aria-controls={id} onClick={toggle} size="inherit">
                 <OutcomeWords outcome={outcome} />
                 <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
-              </button>
+              </TextAction>
             ) : (
               <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 <OutcomeWords outcome={outcome} />
@@ -237,13 +222,12 @@ export function RunResult({
       className={quietInterruption && !outcome ? cn(QUIET_ROW, 'pb-2') : OUTCOME_CARD}
     >
       <div className={ROW_LINE}>
-        <button
-          type="button"
+        <TextAction
           data-testid="run-result-line"
           aria-expanded={open}
           aria-controls={id}
           onClick={toggle}
-          className={rowToggle}
+          size="inherit"
         >
           {outcome ? <OutcomeWords outcome={outcome} /> : null}
           {quietInterruption ? (
@@ -263,7 +247,7 @@ export function RunResult({
             </span>
           )}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
-        </button>
+        </TextAction>
         <div className={ROW_ACTIONS}>
           {coverage.earlier.length &&
           workspaces.changesSinceCheck &&
@@ -314,11 +298,11 @@ export function RunResult({
             {outcome?.details}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
               {briefed ? (
-                <button
-                  type="button"
+                <TextAction
                   data-testid="run-result-brief"
                   onClick={() => (guideFiles === null ? onOpenBrief() : onOpenBrief('guide'))}
-                  className={lineAction}
+                  size="inherit"
+                  className="shrink-0"
                 >
                   <PanelRight aria-hidden size={12} />
                   {guideFiles === null
@@ -326,13 +310,13 @@ export function RunResult({
                     : t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', {
                         count: guideFiles,
                       })}
-                </button>
+                </TextAction>
               ) : null}
               {onInspect && (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
-                <button type="button" onClick={onInspect} className={lineAction}>
+                <TextAction onClick={onInspect} size="inherit" className="shrink-0">
                   <Activity aria-hidden size={12} />
                   {panelLabel('trace')}
-                </button>
+                </TextAction>
               ) : null}
             </div>
             {quietInterruption && verdict ? (
@@ -569,16 +553,9 @@ function Changes({
         </ul>
       ) : null}
       {rest > 0 ? (
-        <button
-          type="button"
-          onClick={() => setAll(true)}
-          className={cn(
-            'cursor-pointer self-start rounded-sm text-muted-foreground underline hover:text-foreground',
-            focusRing,
-          )}
-        >
+        <TextAction onClick={() => setAll(true)} size="inherit" className="self-start underline">
           {t('more', { count: rest })}
-        </button>
+        </TextAction>
       ) : null}
       {outside.length ? (
         <p

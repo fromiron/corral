@@ -30,7 +30,6 @@ import { openPalette } from '../commandRegistry.ts';
 import { newConversationTarget } from '../compareEntry.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useAssistant, useWithAssistant } from './assistant.ts';
-import { CHOSEN_BUTTON_ROW } from './chosenRow.ts';
 import { useSettingsNavigation } from './navigation.ts';
 
 interface ConversationActivity {
@@ -239,7 +238,7 @@ function StripItem({
         aria-current={selected ? 'page' : undefined}
         aria-description={description}
         onClick={onClick}
-        className={cn('relative h-8 w-9 shrink-0 p-0', selected && CHOSEN_BUTTON_ROW)}
+        className="relative h-8 w-9 shrink-0 p-0"
       >
         {isValidElement(Icon) ? (
           Icon

@@ -732,7 +732,7 @@ function RunWorkspace({
   const runInfo = (
     <Button
       ref={detailsButton}
-      variant={panel === 'run' && sideShown ? 'secondary' : 'ghost'}
+      variant="ghost"
       size="compact"
       className="@max-[36rem]/run-views:w-7 @max-[36rem]/run-views:px-0"
       aria-pressed={panel === 'run' && sideShown}
@@ -2141,7 +2141,7 @@ function NodeExecutions({
               {metrics ? <p className="text-muted-foreground tabular-nums">{metrics}</p> : null}
               <div className="flex flex-wrap gap-1">
                 <Button
-                  variant={id === selectedExecutionId ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   aria-pressed={id === selectedExecutionId}
                   aria-describedby={identityId}
                   onClick={() => onChoose(id)}

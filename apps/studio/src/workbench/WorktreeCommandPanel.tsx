@@ -129,7 +129,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
           {commands.map((item) => (
             <li key={item.id}>
               <Button
-                variant={item.id === selected ? 'secondary' : 'ghost'}
+                variant="ghost"
                 aria-pressed={item.id === selected}
                 onClick={() => select(item.id)}
                 title={item.command ?? undefined}

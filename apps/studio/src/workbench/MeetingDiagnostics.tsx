@@ -1,4 +1,4 @@
-import { Button } from '@corral/react/components';
+import { Button, SwapLabel } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 
@@ -24,7 +24,7 @@ export function MeetingDiagnostics({ text }: { text: string }) {
           }
         }}
       >
-        {t(copied ? 'diagnosticsCopied' : 'copyDiagnostics')}
+        <SwapLabel labels={[t('copyDiagnostics'), t('diagnosticsCopied')]} shown={copied ? 1 : 0} />
       </Button>
       {failed ? <p role="status">{t('diagnosticsCopyFailed')}</p> : null}
     </details>

@@ -1,11 +1,11 @@
 ---
 name: review-visuals
-description: Audits or defines the visual value system of a website, interface, landing page, portfolio, or design system, including layout grammars, spacing and container roles, typefaces and type roles, typography settings including optical text-box trimming, colors, radii and nested-radius relationships, shadows, surfaces, CTA styles, imagery, and the visual encoding of charts, data tables, and dashboards. Use when visual variants need consolidation, a relationship such as nested radii needs checking, or the user asks for token definitions or a token proposal page. Not for component behavior, states, or parity, motion behavior, or a full accessibility review.
+description: Audits or defines the visual value system of a website, interface, landing page, portfolio, or design system, including layout grammars, spacing and container roles, typefaces and type roles, typography settings including optical text-box trimming, colors, radii and nested-radius relationships, shadows, surfaces, CTA styles, imagery, and the visual encoding of charts, data tables, and dashboards. Use when visual variants need consolidation, a relationship such as nested radii needs checking, or the user asks for visual token definitions or a token proposal page. Not for component behavior, states, or parity, animation timing, easing, motion tokens or a full accessibility review.
 license: MIT
 compatibility: Agent Skills-compatible clients. Core workflow is instruction-only; optional Python 3.9+ scripts use the standard library and no network.
 metadata:
   author: leeskills contributors
-  version: "0.10.0"
+  version: "0.12.0"
   languages: "en, ko, ja"
 ---
 
@@ -85,7 +85,7 @@ Use as available:
 | Metric | Default |
 |---|---:|
 | Dominant layout grammars | 1 |
-| Typeface families | 1; a second needs a recorded exception |
+| Typeface families | 1; a second needs a recorded exception, or a documented [script stack](references/budget-rules.md#type-roles-and-typography-context) |
 | Type roles | 4–6 |
 | Accent colors | 0–1 |
 | Radius tokens | 0–2 |
@@ -95,6 +95,11 @@ Use as available:
 | Secondary CTA styles | 0–1 |
 | Motion patterns | 0–2 |
 | Decorative image families | 0 |
+
+Count distinct motion patterns only when the visual budget is in scope.
+For timing, easing or motion tokens alone, use `review-motion` when available.
+Compare like interactions directly if working alone. Timing roles and
+token counts do not determine the number of patterns.
 
 Do not set universal numeric defaults for breakpoint values, spacing steps,
 letter spacing, or line height. Use the project's tokens and rendered evidence.
@@ -108,7 +113,8 @@ read only the sections in scope:
   and [container ownership](references/budget-rules.md#responsive-container-ownership);
 - typography:
   [type roles and typography context](references/budget-rules.md#type-roles-and-typography-context);
-  for optical spacing at card, control, and icon-label edges, also
+  for headings, control labels, decorative text, and optical spacing at card,
+  control, and icon-label edges, also
   [optical typography and text-box trimming](references/budget-rules.md#optical-typography-and-text-box-trimming);
   for Korean, Japanese, or mixed-script text, also
   [CJK and mixed-script text](references/budget-rules.md#cjk-and-mixed-script-text);
@@ -148,8 +154,9 @@ includes charts, data tables, metric tiles, or a dashboard.
    overflow or desktop-sized empty regions.
 6. Evaluate typography by semantic role and actual typeface, fallback, script,
    language, size, weight, letter spacing, line height, line length, and
-   rendered result. Where optical spacing at text edges is in scope, prefer
-   targeted `text-box` trimming over offset workarounds, within its guardrails.
+   rendered result. Check whether short display text, from headings and control
+   labels to decorative numerals, uses `text-box` trimming, which is the
+   default. Leave running, clipped, and editable text untrimmed.
 7. Classify each nested rounded pair as a shared contour, an independent
    component, or a pill or circle, then test the applicable relationship.
 8. Merge aliases, distinguish semantic variants from decorative variants, and
@@ -183,7 +190,15 @@ without direct evidence, and unverified radius scope return `review-required`,
 not an automatic pass. The script exits `0` when the budget passes, `1` for
 `fail` or `review-required`, and `2` when the input is invalid.
 
-The script validates count metrics and declared radius relationships. It cannot
+Record `text-box` use by text role in the optional `text_box_roles` array. A
+`missing` trim is listed as a suggestion and does not change the budget status.
+A defect the trim causes, such as clipped glyphs, fails the budget when it was
+observed or measured. An `unknown` role or indirect evidence returns
+`review-required`. Without the array, the status does not
+change and the result reports `text_box.declared` as `false`.
+
+The script validates count metrics, declared radius relationships, and declared
+`text-box` roles. It cannot
 decide whether font-dependent typography or responsive spacing is appropriate;
 record those conclusions separately with project and rendered evidence.
 
@@ -271,6 +286,8 @@ For each metric include:
 - spacing roles and responsive mappings when in scope;
 - container padding and width ownership when in scope;
 - typography context, project token, and rendered evidence when in scope;
+- `text-box` status for each default-trimmed text role when typography is in
+  scope;
 - duplicate candidates;
 - nested-radius scope, relationships, rule, and evidence;
 - exception and evidence;
@@ -278,14 +295,14 @@ For each metric include:
 - verification method.
 
 The budget JSON carries the counts, limits, exceptions, radius relationships,
-and each count's evidence record. Give the other items, such as semantic roles
+`text-box` roles, and each count's evidence record. Give the other items, such as semantic roles
 and duplicate candidates, in the report text.
 
 ## Completion
 
-The budget passes automatically only when no overage or measured radius
-mismatch remains, every count has `observed` or `measured` evidence, and
-nested-radius scope is not unknown. A documented exception requires human
+The budget passes automatically only when no overage, measured radius mismatch,
+or confirmed trimming defect remains, every count and recorded `text-box` role
+has `observed` or `measured` evidence, and nested-radius scope is not unknown. A documented exception requires human
 review of the communication need before acceptance, and accessibility states
 must remain intact. Do not fail or pass typography or
 spacing solely because it differs from an external design system's numeric

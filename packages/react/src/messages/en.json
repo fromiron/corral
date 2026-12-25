@@ -3439,7 +3439,7 @@
     "builtinPacks": {
       "core": "Corral Core · 6 skills",
       "coding": "Corral Coding · 16 skills",
-      "design": "leeskills · 11 design skills (pinned 0.10.0)",
+      "design": "leeskills · 13 design skills (pinned 0.12.0)",
       "browser": "Local browser verification"
     },
     "browserFixture": "Owned local browser fixture",
@@ -3499,6 +3499,7 @@
     "trace-the-code": "Explains how code works by following the real path, with a file reference for each claim.",
     "audit-design": "Diagnoses a design for generic, unsupported, redundant or inaccessible signals and ranks what to fix.",
     "check-accessibility": "Reviews an interface for accessibility, requirement by requirement.",
+    "compare-action-outcomes": "Compares what the same action does on different screens and finds the differences nobody chose.",
     "design-workflow": "Plans and runs a review or build that spans several design areas.",
     "edit-copy": "Audits and edits product copy for specificity, support and a consistent voice.",
     "map-flows": "Maps how people move through a product toward a goal and finds dead ends and regressions.",
@@ -3506,6 +3507,7 @@
     "review-components": "Audits or defines the contracts of reusable interface components.",
     "review-motion": "Decides for each animation whether to keep, reduce, replace or remove it, and how it behaves with reduced motion.",
     "review-visuals": "Audits or defines the visual values: layout, spacing, type, color, radii and surfaces.",
+    "verify-action-recovery": "Checks what took effect after one action, and whether retrying or cancelling is safe.",
     "verify-changes": "Checks that a change kept user tasks, evidence, accessibility and responsive behavior.",
     "verify-content": "Builds an evidence-backed content inventory so claims stay grounded in sources.",
     "corral-browser-verification": "Shows a change working in a trusted local browser fixture, with Playwright observations."
@@ -3538,6 +3540,7 @@
     "trace-the-code": "Trace the code",
     "audit-design": "Design audit",
     "check-accessibility": "Accessibility check",
+    "compare-action-outcomes": "Same action, same result",
     "design-workflow": "Design workflow",
     "edit-copy": "Copy edit",
     "map-flows": "Flow map",
@@ -3545,6 +3548,7 @@
     "review-components": "Component review",
     "review-motion": "Motion review",
     "review-visuals": "Visual review",
+    "verify-action-recovery": "Retry and cancel check",
     "verify-changes": "Check a change",
     "verify-content": "Content check",
     "corral-browser-verification": "Browser check"

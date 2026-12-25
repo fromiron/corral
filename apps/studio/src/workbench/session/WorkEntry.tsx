@@ -177,11 +177,7 @@ function GitDetails({
         </Tooltip>
       ) : null}
       {linked ? (
-        <Button
-          variant="ghost"
-          className="h-auto w-full justify-start py-1 text-left"
-          onClick={() => open(linked)}
-        >
+        <Button size="row" variant="ghost" className="w-full" onClick={() => open(linked)}>
           <span className="flex min-w-0 flex-col gap-1">
             <span className="flex min-w-0 items-center gap-1">
               <GitPullRequest aria-hidden />#{linked.pr}

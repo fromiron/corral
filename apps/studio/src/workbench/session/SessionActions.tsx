@@ -570,7 +570,6 @@ export function SessionActions({
             size="compact"
             aria-pressed={traceToggle.trace}
             data-session-trace-toggle=""
-            className="aria-pressed:bg-active aria-pressed:text-foreground"
             onClick={traceToggle.trace ? traceToggle.onChat : traceToggle.onTrace}
           >
             <ListTree />

@@ -1,11 +1,11 @@
 ---
 name: review-components
-description: Audits or defines reusable UI component and design-system contracts across design files, documentation, Storybook, source code, and live usage, covering anatomy, variants, states, content, responsive and accessibility behavior, semantic token mapping, design-code parity, affordances, action priority and visibility, grouping cues, and design-system adoption. Use when the question is how a component behaves or should behave, including controls that shift when a container or label resizes. Not for consolidating visual values such as color, spacing, type, or radius tokens, not for animation or reduced-motion decisions or a full accessibility audit, and not for copying another design system's component specifications.
+description: Audits or defines reusable UI component and design-system contracts across design files, documentation, Storybook, code and live usage. Covers anatomy, variants, states, content, responsive and accessibility behavior, semantic token mapping, design-code parity and adoption. Use for component contracts, similar-looking controls, affordances, action hierarchy, visibility, grouping, buttons that change size between states such as loading, and controls that shift when a container or label resizes. Not for comparing outcomes of a shared action across callers, consolidating visual tokens, animation or reduced-motion decisions, a full accessibility audit or copying another design system's specifications.
 license: MIT
 compatibility: Agent Skills-compatible clients. Core workflow is instruction-only; optional Python 3.9+ scripts use the standard library and no network.
 metadata:
   author: leeskills contributors
-  version: "0.10.0"
+  version: "0.12.0"
   languages: "en, ko, ja"
 ---
 
@@ -42,6 +42,13 @@ the user's own messages set the task.
 Make components and shared systems predictable for users and maintainers across
 design, documentation, code, responsive contexts, languages, input methods,
 accessibility settings, and product adoption.
+
+Use `compare-action-outcomes` for a comparison of the same action at
+specific entry points. Keep the contract, affordances and action hierarchy
+here when the resemblance is visual or the question is what the control
+should offer. For one operation with a lost reply or competing outcomes,
+`verify-action-recovery` can use the target, input state and evidence
+already collected. A missing skill leaves that question open.
 
 ## Inputs
 
@@ -90,14 +97,7 @@ A `pass` never rests on `unknown` evidence. A pass on runtime behavior—keyboar
 operation and focus, reflow and text resize, reduced motion, assistive
 technology, or status messages—needs `observed` or `measured` evidence, and a
 control anchor stability pass needs `measured`. A screenshot is observed
-evidence only for static visual properties. The base validator treats every
-`responsive_behavior` record as reflow and recognizes other runtime checks by
-whole words, with common endings, in accessibility check and state names, such
-as keyboard, focus, refocus, autofocus, tab order, tabbing, reading order,
-escape, Esc, zoom, resize, motion, screen reader, VoiceOver, NVDA, JAWS,
-TalkBack, assistive, status, announce, and anchor stability. That match is best
-effort, so name runtime checks plainly, for example `keyboard-focus`, `reflow`,
-`reduced-motion`, `assistive-technology`, or `control-anchor-stability`.
+evidence only for static visual properties.
 
 ## Contract dimensions
 
@@ -108,7 +108,8 @@ Review the applicable dimensions:
 3. **Variants and sizes** — distinct communication or task roles.
 4. **States** — visual state, behavior, feedback, and accessible representation.
 5. **Interaction** — keyboard, pointer, touch, focus, timing, dismissal, and
-   whether controls stay in place when their container or labels change size.
+   whether controls stay in place when their container or labels change size. By
+   default, a button keeps its size in every state, including loading.
 6. **Content** — labels, length, localization, truncation, overflow, and errors.
 7. **Responsive behavior** — what changes and what information must remain.
 8. **Tokens** — semantic color, type, spacing, radius, elevation, and icon roles.
@@ -129,8 +130,8 @@ Review the applicable dimensions:
 Read [references/contract-rules.md](references/contract-rules.md) for the base
 contract rules (ownership, selection, anatomy, states, content, responsive and
 input behavior, semantic tokens, parity, and exceptions) before writing a
-contract or normalizing another system's component guidance. Read it also when
-controls beside a label move sideways as the label changes width, or when a
+contract or normalizing another system's component guidance. Read it also when a
+button changes size between states, when controls beside a label move sideways as the label changes width, or when a
 label trimmed with `text-box-trim` may shrink a control's target size. Read the
 conditional references only when their dimensions are in scope:
 
@@ -213,12 +214,9 @@ Use:
 - `unknown` — evidence exists but is insufficient;
 - `not-inspected` — the surface was outside the supplied scope.
 
-Record how each surface was checked in its `evidence_state`. The field is
-optional, but an absent value counts as `unknown`: a required `aligned` surface
-without it blocks a mechanical release-ready result, and `aligned` on `unknown`
-evidence is a report error. The validator accepts `observed`, `measured`, or
-`inferred` on an `aligned` record; when it is `inferred`, say in `evidence`
-what the alignment was inferred from.
+Record how each surface was checked in its `evidence_state`. An absent value
+counts as `unknown`, and `aligned` never rests on `unknown` evidence. When it
+is `inferred`, say in `evidence` what the alignment was inferred from.
 
 A project may intentionally make one surface authoritative. The other required
 surfaces still need an update path; source-of-truth status does not excuse drift.
@@ -255,15 +253,16 @@ Block a mechanical release-ready result when directly supported evidence shows:
   or adoption is part of the release scope.
 
 The validators do not detect mock behavior shown as live; judge that gate
-yourself. Record it as `drift` on the required parity surface that presents the
-mock, usually `documentation` or `live`, or as a failing required accessibility
-check when the mock misstates state or status to assistive technology. Either
-record then blocks like any other required failure.
+yourself.
 
 An accepted risk records an owner decision but does not mechanically convert a
 failure or unknown into a pass.
 
 ## Output
+
+Before writing a structured report or reading a validator's result, read
+[references/structured-report.md](references/structured-report.md). A review
+delivered in prose does not need it.
 
 For the base component contract, use:
 
@@ -279,9 +278,6 @@ python scripts/validate_component_contract.py path/to/component-contract.json
 The base validator checks report structure, declared release blockers, and
 whether each pass rests on admissible evidence. It does not render the
 component, operate a browser, compare screenshots, or run assistive technology.
-Both validators exit 0 when the report is valid with no blocker, 1 when it is
-valid but a blocker remains, and 2 when the report is invalid or cannot be
-read. Read the result fields, not only the exit code.
 
 ## Recommendation format
 

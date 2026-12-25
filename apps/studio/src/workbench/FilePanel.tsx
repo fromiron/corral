@@ -516,7 +516,8 @@ export function FilePanel({
           <div key={entry.key} className="flex min-w-0 items-center gap-2">
             <Button
               variant="ghost"
-              className={`h-auto min-w-0 flex-1 justify-start whitespace-normal break-all text-left ${pathRow}`}
+              size="row"
+              className={`flex-1 break-all ${pathRow}`}
               onClick={() => setRetainedKey(entry.key)}
             >
               {entry.path}
@@ -690,7 +691,7 @@ export function FilePanel({
           />
           {resultsAvailable ? (
             <Button
-              variant={results ? 'secondary' : 'ghost'}
+              variant="ghost"
               aria-pressed={results}
               className="shrink-0"
               onClick={() => setResultsOn(!resultsOn)}

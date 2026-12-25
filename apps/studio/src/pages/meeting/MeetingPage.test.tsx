@@ -1350,12 +1350,17 @@ it('shows a readable failed-answer reason and keeps technical details collapsed 
   const diagnostic = f.container.querySelector<HTMLDetailsElement>('article details');
   expect(diagnostic?.open).toBe(false);
   expect(diagnostic?.textContent).toContain('HTTP 500: provider unavailable');
-  expect(diagnostic?.querySelector('button')?.textContent).toBe('copyDiagnostics');
+  const shownLabel = () => {
+    const button = diagnostic?.querySelector('button')?.cloneNode(true) as HTMLElement;
+    for (const hidden of button.querySelectorAll('[aria-hidden]')) hidden.remove();
+    return button.textContent;
+  };
+  expect(shownLabel()).toBe('copyDiagnostics');
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   await act(async () => diagnostic?.querySelector('button')?.click());
   expect(writeText).toHaveBeenCalledWith('HTTP 500: provider unavailable');
-  expect(diagnostic?.querySelector('button')?.textContent).toBe('diagnosticsCopied');
+  expect(shownLabel()).toBe('diagnosticsCopied');
 });
 
 it('does not update an archived meeting that disappeared before the restore click', async () => {

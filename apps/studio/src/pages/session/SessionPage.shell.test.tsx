@@ -565,9 +565,7 @@ it('패널이 옆이고 탭이 열려 있다 → 넓히기를 누른다 → 넓�
   await openRunTab();
   const surface = () => maximizeButton()?.querySelector('span')?.className;
   const icon = maximizeButton()?.querySelector('svg')?.outerHTML;
-  const atRest = surface();
   expect(icon).toBeTruthy();
-  expect(atRest).toBeTruthy();
   expect(maximizeButton()?.getAttribute('aria-pressed')).toBe('false');
 
   await press(maximizeButton());
@@ -575,7 +573,7 @@ it('패널이 옆이고 탭이 열려 있다 → 넓히기를 누른다 → 넓�
   expect(presentation()).toBe('maximized');
   expect(maximizeButton()?.getAttribute('aria-pressed')).toBe('true');
   expect(maximizeButton()?.querySelector('svg')?.outerHTML).toBe(icon);
-  expect(surface()).not.toBe(atRest);
+  expect(surface()).toContain('group-aria-pressed:bg-active');
 });
 
 it('병렬 조사 실행의 전체 중지 확인이 남아 있다 → trace 없는 실행 탭 주소를 연다 → 컴포저만 이어 묻는다', async () => {

@@ -586,7 +586,7 @@ const SessionRow = memo(function SessionRow({
           data-sidebar-guide-line=""
           className={cn(
             size.type.body,
-            'min-w-0 flex-1 truncate',
+            'min-w-0 flex-1 trim-truncate',
             !(calm && seen) && 'text-foreground',
           )}
           style={{

@@ -1,11 +1,11 @@
 ---
 name: design-workflow
-description: Plans and runs a multi-area review or build of a website, interface, landing page, portfolio, product flow, component library, or generated design by combining focused skills into one scoped sequence of content grounding, structure, user flows, components, visuals, copy, motion, accessibility, and verification. Use when a request spans several of these areas, such as an end-to-end anti-slop review, simplifying or de-slopping a whole page, or a new artifact built from verified material. Not for a single area such as a copy-only edit, a contrast-only check, a motion-only review, a component-only contract, or a one-off scored audit, where the focused skill is enough.
+description: Coordinates a scoped design review or build across content, structure, user flows, components, interaction outcomes, visuals, copy, motion, accessibility and verification. Use for multi-area work, an end-to-end anti-slop audit, a quick design pass or a new artifact built from verified material. Selects focused skills as findings emerge and reuses applicable evidence. Not needed for a single focused task such as a copy edit, shared-action comparison, motion timing review, action recovery check or one-off scored audit. When explicitly requested, handles narrow tasks through the same entry point.
 license: MIT
 compatibility: Agent Skills-compatible clients. Core workflow is instruction-only; optional Python 3.9+ scripts use the standard library and no network.
 metadata:
   author: leeskills contributors
-  version: "0.10.0"
+  version: "0.12.0"
   languages: "en, ko, ja"
 ---
 
@@ -74,119 +74,89 @@ When critical evidence is absent, record it as unknown. Do not invent it.
 
 ## Choose a workflow
 
-Select only the steps the request needs. Before the final `verify-changes`
-step, combine the findings into the smallest change plan and apply the edits
-the user requested. A review-only request ends with recommendations and checks
-of the current artifact; it does not imply a patch. Later edits, including
-pruning discovered during verification, require the affected checks to run
-again before the final result is reported.
+One request can start here at any scope. A focused skill can also be used
+directly. Keep one working set of questions and evidence in the conversation.
+Use the table below to choose a starting step without reading every skill
+body. No plan file or second entry point is required.
 
-### New artifact
+1. Identify the user's goal, artifact and revision, requested output, and
+   permission to review, edit or assess release. Start with the smallest
+   question that changes the answer. For a broad existing-artifact audit,
+   diagnose first. For an explicit narrow request, go straight to its owner.
+   If similar-looking controls have no established common purpose, review
+   their affordances. For ambiguous requests, use the supplied evidence
+   to identify the action and locations, asking only if the distinction
+   would change the work.
+2. Select from the table below. Use the availability rules for that step
+   only. Load references as their conditions arise. Cover each requested
+   area, including access needs and mandatory checks in scope.
+3. After each finding, ask what is still unanswered. Add a step only for
+   a concrete in-scope question that its evidence or procedure can settle.
+   A justified difference ends that branch. If evidence is unreachable,
+   report the gap and the next discriminating check. Do not cycle between
+   skills on an unchanged question or broaden an edit without permission.
+4. Combine findings by user impact. A review ends with evidence, smallest
+   fixes and verification methods. For requested edits, combine the change
+   plan, apply the patch and verify the affected behavior after the last
+   edit. Preserve independent required checks.
 
-1. `verify-content`
-2. `plan-structure`
-3. `review-visuals`, on its new-system path when no project tokens exist:
-   proposed values are labeled design hypotheses, not existing facts
-4. `edit-copy`
-5. `review-motion`
-6. `check-accessibility`
-7. `verify-changes`
+### Select by question
 
-Add `map-flows` in design mode after `plan-structure` when the artifact is a
-journey across screens or states, such as onboarding, checkout, sign-in, or
-settings, or when success depends on branches and recovery. Its map is a
-design, not evidence about a product.
+| When this needs an answer | Use |
+|---|---|
+| Existing artifact needs broad diagnosis, a quick pass, or requested scoring | `audit-design`. Score only on request. |
+| Claims, source material or a proposed rewrite need grounding | `verify-content` for the relevant facts before building or rewriting. |
+| A new artifact needs its dominant structure, or the current one conflicts with the task | `plan-structure` using grounded content. |
+| Routes to a goal, dead ends or recovery across screens matter | `map-flows` for the journey. |
+| A reusable contract, variant, design-code drift, affordance, action priority, disclosure, resizing anchor or adoption decision is at issue | `review-components` for that contract. |
+| The same action at actual entry points may produce different results | `compare-action-outcomes` to match conditions and compare effects. |
+| One user operation may be lost, duplicated, cancelled, rejected or completed late | `verify-action-recovery` for acknowledgement, durable effect and the next safe action. |
+| Visual hierarchy, spacing, static visual tokens, typography or nested radii need evaluation | `review-visuals`. Treat new-system proposals without project evidence as design hypotheses. |
+| Wording or localized messages need review or editing | `edit-copy` with the relevant evidence, voice and runtime constraints. |
+| Timing, easing, motion tokens, sequencing, expression, interruptions or reduced motion need review | `review-motion` for the relevant interactions. Compare like roles and separate normal playback from the reduced alternative. |
+| Access, keyboard use, focus, reflow or assistive technology needs checking | `check-accessibility` for the affected paths. Preserve accessibility in every step. |
+| A change needs verification or the user requests a release decision | `verify-changes` scoped to changed surfaces. Use release verification only on explicit request. |
 
-Add `review-components` before the visual budget when reusable
-components, action hierarchy, affordances, disclosure policy, shared-system
-adoption, or a container that resizes during interaction must be defined.
+For new work, ground the content and establish structure before visual
+decisions. Define relevant reusable controls before budgeting their treatments.
+For an existing artifact, let scope and findings determine which decisions
+need revisiting. A narrow task such as changing one label needs only the
+relevant copy work and checks of the change. A broad change needs checks
+across every affected surface even without a release request.
 
-### Existing artifact audit
+### Reuse evidence and expand only where needed
 
-1. `audit-design`
-2. `verify-content`
-3. Add `plan-structure` when the audit finds that the dominant structure does
-   not fit the primary user, task, or content.
-4. `edit-copy`
-5. Add `review-components` when reusable components, affordance mapping,
-   action priority or visibility, grouping contracts, design-system behavior,
-   lifecycle, design-code parity, or controls that move when a container or
-   label resizes are in scope.
-6. `review-visuals`
-7. `review-motion`
-8. `check-accessibility`
-9. `verify-changes`
-10. Re-run `audit-design` when a before/after comparison is useful; it scores
-    both versions only when the user asked for scores.
+Carry the question, target, revision, relevant conditions, method, result,
+evidence label and source location forward. Reuse a result only for the
+claim and conditions it covers. An observation from a supplied trace stays
+attributed to that trace. Never count it again as an independent run. If a
+revision, input, permission, viewport or environment changes, identify the
+affected claims and recheck them. Retain unrelated evidence only where it
+still applies. Never treat missing evidence as a pass.
 
-Add `map-flows` in inspect mode after `audit-design` when a journey across
-screens or states is in scope. After requested edits that touch a mapped
-journey, run it in compare mode before `verify-changes`, when runs recorded
-under the same conditions exist.
+For example, start a cross-screen Save comparison with `compare-action-outcomes`.
+A documented read-only option may explain the missing Save action. Stop
+there for that difference. If a shared save loses its receipt and the user
+needs to know whether it was applied twice, pass the existing paired trace,
+object, revision and operation ID to `verify-action-recovery`. Check the
+remaining uncertainty against durable records without replaying a write.
+Report the consequence once. A request limited to comparison does not
+authorize fault injection outside its scope.
 
 ### Journey or flow request
 
-1. `map-flows`, in design, inspect, or compare mode
-2. `review-components` when a finding concerns how visible a required action
-   is or what a failure state must offer
-3. `check-accessibility` when a keyboard or assistive-technology path is in
-   question
-4. `verify-changes`, targeted to the changed journey, only after requested
-   edits; a design-only or inspect-only request ends without it
-
-### Design system or reusable component
-
-1. `review-components`
-2. `review-visuals`
-3. `check-accessibility`
-4. `verify-changes`
-
-### Affordance, action hierarchy, or disclosure request
-
-1. `review-components` using its interaction-governance extension
-2. `check-accessibility`
-3. `review-visuals` when visual treatments or grouping cues need
-   consolidation
-4. `verify-changes`
-
-### Copy-only request
-
-1. `verify-content`, scoped to the claims the change touches
-2. `edit-copy`
-3. `verify-changes`, targeted to the changed copy
-
-### Motion-only request
-
-1. `review-motion`
-2. `check-accessibility`
-3. `verify-changes`, targeted to the changed motion
-
-### Radius or visual-token request
-
-1. `review-visuals`
-2. `verify-changes`, targeted to the changed relationships
-
-### Component contract or design-code drift request
-
-1. `review-components`
-2. `check-accessibility`
-3. `verify-changes`, targeted to the changed components
-
-Use release verification in `verify-changes` only when the user asks for a
-release decision. Verify a broad change without that request across every
-changed surface, and make no release claim. A targeted result is not a release
-decision.
-
-### Accessibility-focused simplification
-
-1. `check-accessibility`
-2. `review-visuals`
-3. `verify-changes`
+Use `map-flows` in design mode for a proposed journey, inspect mode for an
+existing one, and compare mode for recorded revisions under like conditions.
+Design intent alone is no evidence about a product. After requested edits
+to a mapped journey, compare available matching runs before final verification.
+If a route stalls, distinguish a missing path, a hidden action and an
+uncertain operation. Follow only the questions that remain open.
 
 ### Quick pass
 
-Use for a small artifact, an early draft, or an explicit request for a fast
-review without release verification.
+Use for a requested fast, broad review without release verification. A
+small artifact or early draft can fit this mode. Preserve a more specific
+request such as a comparison of two controls.
 
 1. Run `audit-design` once in its quick-pass mode: no category scores, no
    quality or slop-risk score, and no verdict.
@@ -217,6 +187,7 @@ available and use the first level that applies:
    scripts from that package.
 3. **Limited** — neither is possible: follow only the limited contract for that
    step in [references/composition-map.md](references/composition-map.md).
+   Read only the corresponding section.
 
 At the limited level, do not produce category scores, a quality or slop-risk
 score, a verdict, or release readiness, and do not claim that a missing skill,

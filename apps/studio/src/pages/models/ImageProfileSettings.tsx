@@ -1,6 +1,6 @@
 import type { ModelProfileView } from '@corral/client';
 import { ImageGenerationProfile } from '@corral/contracts';
-import { Button, fontWeights, Input, Select } from '@corral/react/components';
+import { BusyStatus, Button, fontWeights, Input, Select } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -21,6 +21,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const focus = useConfirmFocus();
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
@@ -64,7 +65,8 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
   async function saveDraft() {
     if (!draft || busy) return false;
     const ready = { ...draft, profileId: idFor(draft) };
-    return act(async () => {
+    setSaving(true);
+    const done = await act(async () => {
       const parsed = ImageGenerationProfile.safeParse(ready);
       if (!parsed.success) throw new Error(t('invalid'));
       if (!editingId && data?.profiles.some((profile) => profile.profileId === ready.profileId))
@@ -76,6 +78,8 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
       setEditingId(null);
       setSaved(true);
     });
+    setSaving(false);
+    return done;
   }
 
   return (
@@ -286,8 +290,14 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
             </label>
           </div>
           <div className="flex gap-2">
-            <Button type="submit" variant="tertiary" size="compact" disabled={busy}>
-              {busy ? t('saving') : t('save')}
+            <Button
+              type="submit"
+              variant="tertiary"
+              size="compact"
+              loading={saving}
+              disabled={busy}
+            >
+              {t('save')}
             </Button>
             <Button
               type="button"
@@ -304,6 +314,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
           </div>
         </form>
       ) : null}
+      <BusyStatus busy={saving}>{t('saving')}</BusyStatus>
     </SettingsGroup>
   );
 }

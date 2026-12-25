@@ -316,9 +316,7 @@ function QueuedRow({
         </span>
       )}
       {/* py-1/-my-1: truncate's overflow would clip the trimmed glyphs. */}
-      <span className="min-w-0 flex-1 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">
-        {label}
-      </span>
+      <span className="min-w-0 flex-1 trim-truncate">{label}</span>
       <Tooltip content="Remove" side="top">
         <button
           type="button"
@@ -398,9 +396,7 @@ function SuggestionRow({
       style={{ fontVariationSettings: fontWeights.normal }}
     >
       {/* py-1/-my-1: truncate's overflow would clip the trimmed glyphs. */}
-      <span className="min-w-0 flex-1 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">
-        {text}
-      </span>
+      <span className="min-w-0 flex-1 trim-truncate">{text}</span>
       {/* One icon slot: ↵ when highlighted, else ↓ on the key-hint row. */}
       {!active && keyHint ? (
         <ArrowDownIcon

@@ -12,6 +12,7 @@ import {
 import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { FoldRow } from '../../workbench/FoldRow.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -163,19 +164,12 @@ export function PullRequestSettings({ projectId }: { projectId: string }) {
         </section>
       )}
       <div>
-        <button
-          type="button"
-          aria-expanded={open}
+        <FoldRow
+          open={open}
+          label={t('body')}
           aria-controls={sample}
-          className={cn(
-            'flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-body transition-colors hover:bg-hover motion-reduce:transition-none',
-            focusRingInset,
-          )}
           onClick={() => setOpen(!open)}
-        >
-          <span className="min-w-0 flex-1">{t('body')}</span>
-          <DisclosureChevron open={open} />
-        </button>
+        />
         {failed ? (
           <p role="alert" className="flex items-center gap-2 px-4 pb-3 text-body text-danger">
             {t('saveFailed')}
@@ -192,7 +186,7 @@ export function PullRequestSettings({ projectId }: { projectId: string }) {
                 <Button
                   key={value}
                   size="compact"
-                  variant={via === value ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   aria-pressed={via === value}
                   onClick={() => setVia(value)}
                 >

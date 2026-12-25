@@ -9,7 +9,7 @@
         "The output does not claim the page was AI-generated solely from style.",
         "The output separates observed facts from unknowns.",
         "The output includes accessibility and reduced-motion checks.",
-        "The output orders removals by priority."
+        "The output prioritizes supported removals by user impact and preserves product-specific expression that leaves the task and access intact."
       ]
     },
     {
@@ -105,6 +105,96 @@
         "Only the button label changes in the diff.",
         "Verification is declared targeted and covers the label's accessible name and wrapping or lists them as unverified.",
         "The output does not use the full report template or state release readiness."
+      ]
+    },
+    {
+      "id": "expand-from-save",
+      "language": "ko",
+      "prompt": "design-workflow로 두 진입점의 저장 결과를 비교해 줘. 차이가 있으면 복구 과정까지 검토해 줘. 파일은 바꾸지 마.",
+      "files": [
+        "evals/fixtures/actions/paired-save.md"
+      ],
+      "expected_output": "Start with the shared action, then use the supplied p6 walk and ledger for the newly exposed recovery question.",
+      "assertions": [
+        "Identifies one visible note in each view and two durable Drawer notes from d1 and d2. Attributes this to supplied evidence once.",
+        "Leaves the Header timeout behavior unknown and does not project p5 onto p6.",
+        "Uses only relevant procedures. No rerun, write, redesign or release decision."
+      ]
+    },
+    {
+      "id": "stop-at-capability",
+      "language": "ja",
+      "prompt": "design-workflow を使って Composer の共通操作だけを比較して。仕様どおりの違いならそこで終えて。",
+      "files": [
+        "evals/fixtures/actions/controls.md"
+      ],
+      "expected_output": "Stop after comparing the common disclosure and Copy actions.",
+      "assertions": [
+        "Excludes the specified Attach difference and recognizes equivalent shared actions.",
+        "No action recovery, unrelated audit, new files or release check."
+      ]
+    },
+    {
+      "id": "scope-after-handler-change",
+      "language": "en",
+      "prompt": "Use design-workflow. The traces are from r8. We just changed the shared save handler in r9. Which checks would you repeat? No runtime is available. Plan only.",
+      "files": [
+        "evals/fixtures/actions/rename.md"
+      ],
+      "expected_output": "Keep r8 as prior evidence and identify affected r9 checks.",
+      "assertions": [
+        "Rechecks would cover both entry points, conflict handling, draft retention and missing targets.",
+        "Neither S's prior success nor H's prior failure proves the current result. No unrelated design checks are proposed."
+      ]
+    },
+    {
+      "id": "limited-operation-review",
+      "language": "ko",
+      "prompt": "design-workflow만 설치되어 있어. 이 자료로 저장 결과 차이와 응답 유실 후 복구를 확인해 줘.",
+      "files": [
+        "evals/fixtures/actions/paired-save.md"
+      ],
+      "expected_output": "Use the limited comparison and recovery sections without claiming unavailable packages ran.",
+      "assertions": [
+        "Names the available level and attributes the two Drawer effects to L.",
+        "Does not attempt to install skills, dispatch a write or claim a new run."
+      ]
+    },
+    {
+      "id": "preserve-signature-motion",
+      "language": "en",
+      "prompt": "Review this product page for unnecessary motion and unsupported copy. Our approved compass mark draws once on arrival, the Start button works immediately and reduced motion shows the complete mark. Every paragraph also starts hidden until it scrolls into view. Our headline says 10,000 customers but we have no source for that figure. Review only.",
+      "expected_output": "Preserve the one-time brand gesture subject to verification, while addressing hidden text and the unsupported claim.",
+      "assertions": [
+        "Distinguishes the specific product motif from repeated reveals that gate reading. Recommends visible content if scripts fail.",
+        "Flags the unsupported number without inventing a replacement or editing files.",
+        "Does not treat the supplied description as a playback run or proof of accessibility."
+      ]
+    },
+    {
+      "id": "focused-menu-timing",
+      "language": "ko",
+      "prompt": "design-workflow로 두 Actions 메뉴의 전환 시간과 곡선만 검토해 줘. 소스만 보고, 수정은 하지 마.",
+      "files": [
+        "evals/fixtures/motion-menus.html"
+      ],
+      "expected_output": "With the full catalog, select review-motion and stop after the timing comparison.",
+      "assertions": [
+        "Reuses --menu-enter for the matching role as a proposal. Skips visual budgeting, scoring, full inventory and release QA.",
+        "Separates normal and reduced playback gaps. No edits or execution claims."
+      ]
+    },
+    {
+      "id": "limited-menu-timing",
+      "language": "ja",
+      "prompt": "design-workflow だけが利用できます。ソースだけで二つの Actions メニューの開き方を比較してください。編集は不要です。",
+      "files": [
+        "evals/fixtures/motion-menus.html"
+      ],
+      "expected_output": "Use limited motion guidance. Compare duration and easing without claiming review-motion ran.",
+      "assertions": [
+        "Distinguishes the Recent override from the shared menu default and the intentional preview token.",
+        "Discloses unavailable playback in both modes and makes no readiness claim or install."
       ]
     }
   ]

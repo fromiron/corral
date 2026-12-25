@@ -1,0 +1,92 @@
+[
+  {
+    "id": "en-positive-1",
+    "language": "en",
+    "query": "Save committed but the reply vanished. Check if clicking Retry can create two records.",
+    "should_trigger": true
+  },
+  {
+    "id": "en-positive-2",
+    "language": "en",
+    "query": "Cancel timed out while the job was starting. Check what actually ran and which result is safe to show when I come back.",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-1",
+    "language": "en",
+    "query": "Map the journey from signup to my first project and the paths out of dead ends.",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-2",
+    "language": "en",
+    "query": "Define the pending, disabled and error states of this reusable Send button.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-positive-1",
+    "language": "ko",
+    "query": "서버가 저장한 뒤 응답만 유실됐어. 다시 누르면 두 건이 생기는지 확인해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-2",
+    "language": "ko",
+    "query": "작업이 시작될 때 취소 응답이 끊겼어. 돌아왔을 때 어떤 결과를 표시해야 하고 실제로 몇 번 실행됐는지 확인해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-negative-1",
+    "language": "ko",
+    "query": "가입부터 첫 프로젝트까지 막히는 경로를 지도로 만들어 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-2",
+    "language": "ko",
+    "query": "공용 전송 버튼의 대기, 비활성, 실패 상태별 표시 규칙을 정의해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-positive-1",
+    "language": "ja",
+    "query": "保存は完了したのに応答が届かなかった。再試行で二重登録されないか確認して。",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-2",
+    "language": "ja",
+    "query": "開始直後にキャンセルしたら応答が途切れた。画面に戻ったときの表示と実際の実行結果を照合して。",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-negative-1",
+    "language": "ja",
+    "query": "登録してから最初のプロジェクトを作るまでの行き止まりと復帰経路を図にして。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-2",
+    "language": "ja",
+    "query": "共通の送信ボタンの待機中、無効、エラー時の表示を定義して。",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-3",
+    "language": "en",
+    "query": "My npm command failed with a missing script error. Help me recover.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-3",
+    "language": "ko",
+    "query": "npm 명령이 스크립트를 찾지 못해서 실패했어. 복구 방법을 알려 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-3",
+    "language": "ja",
+    "query": "npm コマンドがスクリプト未定義のエラーで失敗しました。復旧方法を教えて。",
+    "should_trigger": false
+  }
+]

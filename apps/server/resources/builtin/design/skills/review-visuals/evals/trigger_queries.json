@@ -232,5 +232,41 @@
     "language": "ja",
     "query": "プロジェクトカードにホバーすると少し浮き上がるアニメーション、残すか外すか判断してもらえますか。モーションを減らす設定のときにどうするかも知りたいです。",
     "should_trigger": false
+  },
+  {
+    "id": "en-negative-7",
+    "language": "en",
+    "query": "The same Actions menu opens with a different rhythm in two views. How should we align the transition tokens and easing?",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-7",
+    "language": "ko",
+    "query": "같은 작업 메뉴가 화면마다 열리는 속도가 달라. 전환 시간과 이징을 어떤 토큰으로 맞추면 좋을까?",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-7",
+    "language": "ja",
+    "query": "同じ操作メニューなのに画面によって開く速さが違います。時間とイージングのトークンをどうそろえますか？",
+    "should_trigger": false
+  },
+  {
+    "id": "en-positive-8",
+    "language": "en",
+    "query": "Do our headings, chips, and big decorative numbers use text-box trimming? List the ones that are missing it.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-8",
+    "language": "ko",
+    "query": "제목이랑 칩, 큰 장식용 숫자에 text-box 트리밍이 적용돼 있는지 검사하고 빠진 곳을 알려 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-8",
+    "language": "ja",
+    "query": "見出しやチップ、大きな装飾用の数字に text-box のトリミングが使われているか確認し、抜けている箇所を挙げてください。",
+    "should_trigger": true
   }
 ]

@@ -174,7 +174,7 @@ const DropdownItem = forwardRef<HTMLDivElement, DropdownItemProps>(
     const labelBlock = (
       <span className={cn('inline-grid', !described && 'flex-1', dimmed, sizeClasses.text)}>
         <span
-          className="col-start-1 row-start-1 invisible [text-box:trim-both_cap_alphabetic]"
+          className="col-start-1 row-start-1 invisible trim-label"
           style={{ fontVariationSettings: fontWeights.semibold }}
           aria-hidden="true"
         >
@@ -182,7 +182,7 @@ const DropdownItem = forwardRef<HTMLDivElement, DropdownItemProps>(
         </span>
         <span
           className={cn(
-            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]',
+            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
             isActive || checked ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{

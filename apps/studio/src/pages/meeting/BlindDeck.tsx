@@ -62,7 +62,7 @@ export function BlindDeck({
               {LAYOUTS.map(({ value, Icon }) => (
                 <Tooltip key={value} content={t(`deck.${value}`)}>
                   <Button
-                    variant={layout === value ? 'secondary' : 'ghost'}
+                    variant="ghost"
                     size="icon"
                     aria-label={t(`deck.${value}`)}
                     aria-pressed={layout === value}

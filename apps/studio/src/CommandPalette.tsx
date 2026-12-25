@@ -823,18 +823,14 @@ export function Palette({
         <CommandMenuFilters role="group" aria-label={t('scope')}>
           {hereProject ? (
             <Button
-              variant={searchAll ? 'ghost' : 'secondary'}
+              variant="ghost"
               aria-pressed={!searchAll}
               onClick={() => chooseScope('project')}
             >
               {projectName(hereProject, tp('defaultName'))}
             </Button>
           ) : null}
-          <Button
-            variant={searchAll ? 'secondary' : 'ghost'}
-            aria-pressed={searchAll}
-            onClick={() => chooseScope('all')}
-          >
+          <Button variant="ghost" aria-pressed={searchAll} onClick={() => chooseScope('all')}>
             {t('allProjects')}
           </Button>
         </CommandMenuFilters>
@@ -848,11 +844,9 @@ export function Palette({
                   <GitPullRequest size={14} aria-hidden className="shrink-0" />
                 ) : null}
                 <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <span className="-my-1 truncate py-1 [text-box:trim-both_cap_alphabetic]">
-                    {item.label}
-                  </span>
+                  <span className="trim-truncate">{item.label}</span>
                   {item.description ? (
-                    <span className="-my-1 min-w-0 truncate py-1 text-muted-foreground [text-box:trim-both_cap_alphabetic]">
+                    <span className="min-w-0 trim-truncate text-muted-foreground ">
                       {item.description}
                     </span>
                   ) : null}

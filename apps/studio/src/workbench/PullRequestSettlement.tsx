@@ -4,6 +4,7 @@ import {
   type PullRequestView,
 } from '@corral/contracts';
 import {
+  BusyStatus,
   Button,
   CopyTextButton,
   Dialog,
@@ -146,12 +147,12 @@ function Actions({
         <Button
           size="compact"
           variant="tertiary"
-          disabled={busy}
+          loading={busy}
           onClick={() => {
             if (record.pending) void run(record.pending.action, record.target);
           }}
         >
-          {busy ? t('sending') : t('check')}
+          {t('check')}
         </Button>
       ) : deletable && !record?.deleted ? (
         <Button
@@ -166,6 +167,7 @@ function Actions({
           {t('mergePr')}
         </Button>
       ) : null}
+      <BusyStatus busy={busy && Boolean(record?.pending)}>{t('sending')}</BusyStatus>
       {hideCopy ? null : <CopyTextButton text={url} label={t('copy')} />}
       {failure ? (
         <span role="alert" className="text-caption text-danger">

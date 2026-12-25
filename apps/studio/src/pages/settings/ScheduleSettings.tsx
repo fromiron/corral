@@ -687,7 +687,7 @@ function ScheduleDialog({
                   <Button
                     key={weekday}
                     size="compact"
-                    variant={pressed ? 'secondary' : 'ghost'}
+                    variant="ghost"
                     aria-pressed={pressed}
                     onClick={() =>
                       set({

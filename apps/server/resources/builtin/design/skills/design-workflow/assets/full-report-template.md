@@ -24,6 +24,8 @@ results; a review-only request does not authorize edits.
 - Primary task:
 - Decision contexts:
 - Supplied evidence:
+- Steps used, availability and reason for any added step:
+- Evidence reused with its source and conditions, and checks repeated after changes:
 - Not inspected:
 
 ## Findings
@@ -69,6 +71,17 @@ visibility, grouping cues, or design-system lifecycle are in scope.
   parity, affordance mapping, action hierarchy, action visibility, grouping
   cues, system lifecycle
 
+## Shared actions and request recovery
+
+Include only the relevant comparison or operation. Link a shared finding
+once to its supporting observations. Keep unverified effects unknown.
+
+| Action and A/B locations | Starting conditions and capability options | Results A/B | Impact and evidence | Regression check |
+|---|---|---|---|---|
+
+| Operation and invariant | Fault boundary and event order | UI and service results | Attempts and distinct effects | Draft and next safe action | Evidence and limits |
+|---|---|---|---|---|---|
+
 ## Visual budget
 
 | Metric | Observed | Limit | Status | Exception |
@@ -96,8 +109,16 @@ Use only when more than one locale or localized runtime messages are in scope.
 
 ## Motion
 
-| Pattern | Purpose | Decision | Reduced-motion behavior |
-|---|---|---|---|
+For timing work, keep recommendations separate from pattern decisions.
+Mark untested playback as unknown in each mode.
+
+| Pattern ID if inventoried | Location / role | Current timing and evidence | Proposed token or exception and reason | Applied? | Normal playback and evidence | Reduced motion and evidence |
+|---|---|---|---|---|---|---|
+
+For a pattern inventory, link any timing proposal by pattern ID.
+
+| Pattern ID | Purpose | Decision | Reduced-motion behavior | Reduced-motion evidence |
+|---|---|---|---|---|
 
 ## Accessibility
 
@@ -143,6 +164,7 @@ a release verdict.
 - Out of scope (targeted only):
 - Nested-radius coherence test, when applicable:
 - Journey-paths test, when a mapped journey changed:
+- Motion playback test, when normal motion changed:
 
 ## Unknowns
 

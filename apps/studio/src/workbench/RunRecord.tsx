@@ -264,12 +264,12 @@ export function RunRecord({
               aria-pressed={selectedExecution === only.executionId}
               data-snapshot-key={only.executionId}
               className={cn(
-                '-me-1.5 ml-auto inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 hover:bg-hover hover:text-foreground aria-pressed:bg-active',
+                '-me-1.5 ml-auto inline-flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm px-1.5 hover:bg-hover hover:text-foreground aria-pressed:bg-active',
                 focusRing,
               )}
               onClick={() => onSelectExecution(only.executionId)}
             >
-              <span className="min-w-0 truncate">{[name, ...suffix].join(' · ')}</span>
+              <span className="min-w-0 trim-truncate">{[name, ...suffix].join(' · ')}</span>
               <ChevronRight aria-hidden className="size-3 shrink-0" />
             </button>
             {stateShown || !execution ? null : (

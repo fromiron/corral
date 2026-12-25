@@ -1138,7 +1138,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                             >
                               <span
                                 aria-hidden="true"
-                                className="invisible col-start-1 row-start-1 truncate whitespace-nowrap"
+                                className="invisible col-start-1 row-start-1 trim-truncate"
                                 style={semibold}
                               >
                                 {tab.label}
@@ -1146,7 +1146,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                               <span
                                 data-slot="tabs-closable-label"
                                 className={cn(
-                                  'col-start-1 row-start-1 truncate whitespace-nowrap transition-[color,font-variation-settings] duration-80',
+                                  'col-start-1 row-start-1 trim-truncate transition-[color,font-variation-settings] duration-80',
                                   active ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                                 style={{

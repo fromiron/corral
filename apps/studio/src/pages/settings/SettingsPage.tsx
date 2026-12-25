@@ -119,6 +119,7 @@ function About() {
             </div>
             <Button
               variant="tertiary"
+              size="compact"
               render={
                 <a
                   aria-label={t('releases')}

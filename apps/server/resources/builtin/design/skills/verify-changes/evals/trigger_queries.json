@@ -160,5 +160,23 @@
     "language": "ja",
     "query": "新しいデザインで決済を最後まで終えられるか、参加者5人のユーザビリティテストを計画してください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-positive-4",
+    "language": "en",
+    "query": "We just retimed the dropdown. Check the change for rapid reopening, focus return and reduced motion.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-4",
+    "language": "ko",
+    "query": "드롭다운의 전환 시간을 수정했어. 빠르게 다시 열 때와 포커스 복귀, 동작 줄이기 설정에서 문제가 없는지 검증해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-4",
+    "language": "ja",
+    "query": "ドロップダウンの表示時間を変更しました。すぐに開き直したときの動き、フォーカスの復帰、動きを抑える設定での挙動を検証してください。",
+    "should_trigger": true
   }
 ]

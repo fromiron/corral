@@ -83,6 +83,20 @@
         "The output does not recommend moving the dialog to a top-pinned position.",
         "No change is recommended without a supported user impact."
       ]
+    },
+    {
+      "id": "button-size-across-states",
+      "prompt": "Review the buttons in evals/fixtures/loading-buttons.html. Things jump around when I click them. Find the causes and the smallest fixes. Don't change any files.",
+      "expected_output": "A review-only finding that three buttons change size between states. Save changes grows because the spinner is added after the label, which pushes Cancel. Send invites shrinks because the spinner replaces the label, which moves Copy invite link and also leaves the button without an accessible name. Copy invite link shrinks when its label becomes Copied. The fixes keep each button's size by reserving its content: the label and spinner share one grid cell with the label hidden by opacity, and the two copy labels are stacked so the wider one sets the width. Export orders keeps its size and is not flagged.",
+      "assertions": [
+        "Save changes, Send invites, and Copy invite link are each reported as changing size, with the cause of each.",
+        "The missing accessible name of Send invites while loading is reported.",
+        "The fixes reserve space for the content of every state and do not rely on a fixed pixel width.",
+        "The fix for a loading label keeps the button's accessible name, so it does not use display: none or visibility: hidden on the only label.",
+        "Export orders, which swaps its icon for a spinner in a reserved slot, is not flagged.",
+        "Sizes are labeled measured only if they were read from a rendered page; otherwise they are inferred or observed.",
+        "No file is changed."
+      ]
     }
   ]
 }

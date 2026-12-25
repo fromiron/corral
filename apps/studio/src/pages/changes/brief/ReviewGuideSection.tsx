@@ -254,15 +254,7 @@ export function ReviewGuideSection({
         loading={busy === 'generate'}
         onClick={(event) => void perform('generate', event.detail === 0)}
       >
-        {t(
-          busy === 'generate'
-            ? 'generating'
-            : stale
-              ? 'regenerate'
-              : guide
-                ? 'generateHere'
-                : 'generate',
-        )}
+        {t(stale ? 'regenerate' : guide ? 'generateHere' : 'generate')}
       </Button>
     ) : null;
   return (
@@ -296,7 +288,7 @@ export function ReviewGuideSection({
             return (
               <Button
                 key={name}
-                variant={chosen ? 'secondary' : 'ghost'}
+                variant="ghost"
                 size="compact"
                 aria-pressed={chosen}
                 disabled={busy !== null}
@@ -573,11 +565,8 @@ function GuideContent({
                     ) : (
                       <Button
                         variant="ghost"
-                        size="compact"
-                        className={cn(
-                          pathText,
-                          '-mx-2 h-auto max-w-full justify-start whitespace-normal px-2 py-1 text-left underline',
-                        )}
+                        size="row-compact"
+                        className={cn(pathText, '-mx-2 max-w-full underline')}
                         onClick={() => open(filePath, startLine, endLine)}
                       >
                         {anchor}

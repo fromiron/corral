@@ -10,6 +10,7 @@ import {
   focusRing,
   fontWeights,
   Select,
+  TextAction,
   Tooltip,
 } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
@@ -99,7 +100,7 @@ function Usage({ models }: { models: ModelsApi }) {
                 key={value}
                 size="compact"
                 variant="ghost"
-                className="px-2 aria-pressed:bg-active aria-pressed:text-foreground"
+                className="px-2"
                 aria-pressed={value === period}
                 onClick={() => selectPeriod(value)}
               >
@@ -224,20 +225,17 @@ function Disclosure({
   const id = useId();
   return (
     <section {...props} aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <button
-        type="button"
+      <TextAction
         aria-expanded={open}
         aria-controls={id}
-        className={cn(
-          'flex min-h-8 cursor-pointer items-center gap-2 self-start rounded-lg text-body text-foreground',
-          focusRing,
-        )}
+        size="inherit"
+        className="min-h-8 gap-2 self-start text-body text-foreground"
         style={{ fontVariationSettings: fontWeights.semibold }}
         onClick={() => setOpen(!open)}
       >
         {title}
         <DisclosureChevron open={open} />
-      </button>
+      </TextAction>
       <Collapse id={id} open={open} hideWhenClosed>
         {open ? children : null}
       </Collapse>

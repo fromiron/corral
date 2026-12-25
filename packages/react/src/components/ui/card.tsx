@@ -477,7 +477,7 @@ const CardTitle = forwardRef<HTMLSpanElement, HTMLAttributes<HTMLSpanElement>>(
     const sizeClasses = useSize();
     const compact = sizeClasses.variant === 'compact';
     // Inline rows trim the title to cap height to centre it against media.
-    const trim = orientation === 'inline' ? '[text-box:trim-both_cap_alphabetic]' : '';
+    const trim = orientation === 'inline' ? 'trim-label' : '';
     // An invisible semibold copy reserves the width so the weight change never
     // reflows. A grid can't ellipsize, so the cell spans carry the ellipsis
     // (inheriting a consumer's `truncate` nowrap); minmax(0,1fr) keeps it inside.
@@ -761,7 +761,7 @@ function CardFeature({ icon: Icon, title, description }: CardFeatureProps) {
       )}
       <div className="flex flex-col gap-0.5 min-w-0">
         <span
-          className={cn('text-foreground [text-box:trim-both_cap_alphabetic]', sizeClasses.text)}
+          className={cn('text-foreground trim-label', sizeClasses.text)}
           style={{ fontVariationSettings: fontWeights.semibold }}
         >
           {title}

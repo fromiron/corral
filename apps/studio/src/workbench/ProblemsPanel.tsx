@@ -171,10 +171,11 @@ export function ProblemsPanel({ sessionId }: { sessionId: string }) {
                   return (
                     <li key={`${location}:${problem.message}`}>
                       <Button
+                        size="row"
                         variant="ghost"
                         onClick={() => void reveal(problem)}
                         title={problem.message}
-                        className="h-auto w-full justify-start gap-2 py-1 text-left"
+                        className="w-full"
                       >
                         <span
                           aria-hidden

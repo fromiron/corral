@@ -41,6 +41,7 @@ export {
   Diamond,
   Download,
   Ellipsis,
+  Equal,
   ExternalLink,
   Eye,
   EyeOff,

@@ -13,6 +13,7 @@ import {
   AgentAvatar,
   BotFace,
   BotFigure,
+  BusyStatus,
   Button,
   CheckboxGroup,
   CheckboxItem,
@@ -376,9 +377,10 @@ export function EditorDialog({
                   {t('discard')}
                 </Button>
                 {keep}
-                <Button type="submit" disabled={busy || !ready}>
-                  {busy ? t('saving') : t('save')}
+                <Button type="submit" loading={busy} disabled={!ready}>
+                  {t('save')}
                 </Button>
+                <BusyStatus busy={busy}>{t('saving')}</BusyStatus>
               </DialogFooter>
             ) : (
               <DialogFooter>
@@ -407,9 +409,10 @@ export function EditorDialog({
                 <Button variant="tertiary" disabled={busy} onClick={leave}>
                   {t('cancel')}
                 </Button>
-                <Button type="submit" disabled={busy || !ready}>
-                  {busy ? t('saving') : t('save')}
+                <Button type="submit" loading={busy} disabled={!ready}>
+                  {t('save')}
                 </Button>
+                <BusyStatus busy={busy}>{t('saving')}</BusyStatus>
               </DialogFooter>
             )}
           </div>

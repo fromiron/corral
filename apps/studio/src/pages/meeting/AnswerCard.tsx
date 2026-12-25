@@ -15,6 +15,7 @@ import {
   focusRing,
   fontWeights,
   SafeMarkdown,
+  TextAction,
   Tooltip,
 } from '@corral/react/components';
 import { FileText, Pin, UserPlus } from '@corral/react/icons';
@@ -295,9 +296,10 @@ export function AnswerCard({
                 <li key={path} className="max-w-full min-w-0">
                   {onOpenFile ? (
                     <Button
+                      size="row-compact"
                       variant="ghost"
                       data-read-path={path}
-                      className="h-auto max-w-full justify-start px-1.5 py-0.5 font-mono text-caption"
+                      className="max-w-full px-1.5 font-mono text-caption"
                       onClick={() => onOpenFile(path)}
                     >
                       <span className="truncate">{path}</span>
@@ -405,18 +407,13 @@ function Foldable({
         <div ref={measured}>{children}</div>
       </div>
       {tall && fold ? (
-        <button
-          type="button"
+        <TextAction
           data-fold-answer
           aria-expanded={fold.open}
-          className={cn(
-            'cursor-pointer rounded-sm text-caption text-muted-foreground hover:text-foreground',
-            focusRing,
-          )}
           onClick={() => fold.onOpen(!fold.open)}
         >
           {talk(fold.open ? 'less' : 'more')}
-        </button>
+        </TextAction>
       ) : null}
     </div>
   );

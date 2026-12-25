@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { Elevated, type PeekingPet, PeekingPets } from './index.ts';
 
 const pets: PeekingPet[] = [
@@ -63,6 +63,13 @@ export const Meeting: Story = {
     await expect(row.getByRole('button', { name: 'Secretary' })).toHaveFocus();
     await userEvent.tab();
     await expect(canvasElement.querySelector('[role="toolbar"] :focus')).toBeNull();
+    await waitFor(
+      () => {
+        for (const element of document.querySelectorAll('[role="tooltip"], [role="tooltip"] *'))
+          expect(getComputedStyle(element).opacity).toBe('1');
+      },
+      { timeout: 10_000 },
+    );
   },
 };
 

@@ -807,7 +807,7 @@ it('bundled content is reviewed and pinned, only bound entries are exposed, and 
     ['core', 9],
     ['browser', 1],
     ['coding', 16],
-    ['design', 11],
+    ['design', 13],
   ] as const) {
     const review = await service.discoverBuiltin(id);
     expect(review.resource.skills).toHaveLength(count);
