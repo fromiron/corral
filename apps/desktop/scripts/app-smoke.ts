@@ -67,7 +67,7 @@ try {
   const page = context.pages()[0] ?? (await context.waitForEvent('page', { timeout: remaining() }));
   await expect(page.getByTestId('app-sidebar')).toBeVisible({ timeout: remaining() });
   await page.getByRole('button', { name: /^(Settings|설정)$/ }).click({ timeout: remaining() });
-  await expect(page.getByRole('dialog')).toBeVisible({ timeout: remaining() });
+  await expect(page.locator('[data-settings-screen]')).toBeVisible({ timeout: remaining() });
   const elapsed = performance.now() - started;
   assert(elapsed < startupLimit);
   const saved = JSON.parse(
