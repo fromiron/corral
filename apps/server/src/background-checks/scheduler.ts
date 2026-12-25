@@ -8,10 +8,16 @@ import type {
   BackgroundCheckEntry,
   WorkspaceService,
 } from '../files/service.ts';
-import { directRunTree } from './queue-read.ts';
+import { directRunTree, isBaseCheck } from './queue-read.ts';
 import type { ScanTarget } from './scan-trees.ts';
 
 const SETTLE_MS = 3000;
+
+const replaceBaseCheck = `ON CONFLICT(session_id,tree,command_id,config_revision) DO UPDATE SET
+  id=excluded.id, run_id=excluded.run_id, state='waiting', attempts=0,
+  reason=NULL, verification_id=NULL, fingerprint=NULL,
+  enqueued_at=excluded.enqueued_at, updated_at=excluded.updated_at
+  WHERE ${isBaseCheck('background_checks')}`;
 
 interface QueueRow {
   id: string;
@@ -21,6 +27,7 @@ interface QueueRow {
   command_id: string;
   config_revision: number;
   attempts: number;
+  base_for: string | null;
 }
 
 export interface BackgroundCheckOptions {
@@ -149,7 +156,8 @@ export class BackgroundChecks {
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO background_checks
         (id, session_id, run_id, tree, command_id, config_revision, state, reason, enqueued_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ${replaceBaseCheck}`,
     );
     this.db
       .transaction(() => {
@@ -208,7 +216,11 @@ export class BackgroundChecks {
     this.beginScan();
     const waiting = this.db
       .prepare<[], QueueRow>(
-        "SELECT id, session_id, run_id, tree, command_id, config_revision, attempts FROM background_checks WHERE state='waiting' ORDER BY enqueued_at, rowid",
+        `SELECT q.*, h.verification_id base_for FROM background_checks q
+          LEFT JOIN result_run_targets t ON t.run_id=q.run_id AND t.end_tree<>q.tree
+          LEFT JOIN background_checks h ON h.run_id=t.run_id AND h.tree=t.end_tree
+            AND h.command_id=q.command_id AND h.config_revision=q.config_revision
+          WHERE q.state='waiting' ORDER BY base_for IS NOT NULL, q.enqueued_at, q.rowid`,
       )
       .all();
     for (const row of waiting) {
@@ -304,6 +316,25 @@ export class BackgroundChecks {
       );
   }
 
+  private compareFailure(id: string) {
+    const now = this.clock.nowIso();
+    const queued = this.db
+      .prepare(`
+      INSERT OR IGNORE INTO background_checks
+        (id, session_id, run_id, tree, command_id, config_revision, state, enqueued_at, updated_at)
+      SELECT ?, q.session_id, q.run_id, w.base_tree, q.command_id, q.config_revision, 'waiting', ?, ?
+      FROM background_checks q JOIN verifications v ON v.id=q.verification_id
+      JOIN result_run_targets t ON t.run_id=q.run_id AND t.end_tree=q.tree
+      JOIN session_worktrees w ON w.session_id=q.session_id AND w.removed_at IS NULL
+        AND w.copy_generation=json_extract(t.target_json,'$.copyGeneration')
+        AND w.binding_id=json_extract(t.target_json,'$.bindingId')
+      WHERE q.id=? AND q.state='done' AND w.base_tree<>q.tree
+        AND json_extract(v.report_json,'$.state')='completed' AND json_extract(v.report_json,'$.verdict')='fail'
+      ${replaceBaseCheck} AND background_checks.state IN ('done','skipped')`)
+      .run(this.newId(), now, now, id);
+    if (queued.changes) this.again = true;
+  }
+
   private requeue(verificationIds: string[]) {
     const back = this.db.prepare(
       "UPDATE background_checks SET state='waiting', reason=NULL, verification_id=NULL, attempts=attempts+1, updated_at=? WHERE state='running' AND verification_id=?",
@@ -322,17 +353,20 @@ export class BackgroundChecks {
       tree: row.tree,
       commandId: row.command_id,
       revision: row.config_revision,
+      baseFor: row.base_for,
     };
     const plan = await this.files
       .planBackgroundCheck(entry)
       .catch(() => ({ skip: 'start_failed' as const }));
     if (this.closed) return;
     if ('skip' in plan) return this.settle(row.id, 'skipped', { reason: plan.skip });
-    if ('reuse' in plan)
-      return this.settle(row.id, 'done', {
+    if ('reuse' in plan) {
+      this.settle(row.id, 'done', {
         verificationId: plan.reuse,
         fingerprint: plan.fingerprint,
       });
+      return this.compareFailure(row.id);
+    }
     if (this.stopped) return;
     const blocked = this.blocked();
     if (blocked) return this.wait(blocked);
@@ -366,6 +400,7 @@ export class BackgroundChecks {
             rowId,
             verificationId,
           );
+      if (end.report?.verdict === 'fail') this.compareFailure(rowId);
     });
     this.kick();
   }

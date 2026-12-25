@@ -199,7 +199,7 @@ export class ResultBundles {
         { sessionId: string; runId: string; tree: string | null },
         { name: string; report: string }
       >(`SELECT json_extract(command_json,'$.name') name,json_set(report_json,'$.output.text','') report
-      FROM verifications WHERE session_id=@sessionId AND report_json IS NOT NULL AND
+      FROM verifications WHERE session_id=@sessionId AND report_json IS NOT NULL AND json_extract(report_json,'$.owner.base') IS NOT 1 AND
       ((json_extract(report_json,'$.owner.kind')='execution' AND json_extract(report_json,'$.owner.runId')=@runId)
         OR (json_extract(report_json,'$.owner.kind')='manual' AND tree=@tree)
         OR id IN (SELECT verification_id FROM background_checks

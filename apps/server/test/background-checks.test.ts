@@ -378,6 +378,65 @@ it('a run end leaves an automatic report on its end tree that never qualifies fo
   ]);
 });
 
+it.each([
+  { onBase: 'pass', change: 'newly_failing' },
+  { onBase: 'fail', change: 'unchanged' },
+])(
+  'compares a failed end check with a $onBase on Base, only once per fingerprint',
+  async ({ onBase, change }) => {
+    const s = await setup({
+      'check.cjs': `process.exit(require('node:fs').existsSync('bad') || ${onBase === 'fail'} ? 1 : 0)`,
+    });
+    await s.register([check('unit', 'check.cjs')]);
+    const first = await s.finishRun({ bad: 'first' });
+    await vi.waitFor(
+      () => expect(s.queue()).toMatchObject([{ state: 'done' }, { state: 'done' }]),
+      WAIT,
+    );
+    const result = await s.bundle(first);
+    assert(result.changes.kind === 'snapshot');
+    const [head, base] = s.queue();
+    expect(base!.tree).toBe(result.changes.from);
+    expect(head!.tree).toBe(result.changes.to);
+    expect(result.checks).toMatchObject([
+      { verificationId: head!.verification_id, verdict: 'fail' },
+    ]);
+    expect(result.checkQueue).toEqual([]);
+    expect((await s.ws.proofBrief(s.sessionId)).checksCompare.rows).toMatchObject([
+      {
+        commandId: 'unit',
+        head: { verdict: 'fail', provenance: { sourceId: head!.verification_id } },
+        base: { verdict: onBase, provenance: { sourceId: base!.verification_id } },
+        change,
+      },
+    ]);
+    expect((await s.ws.sessionEvidence('default'))[0]?.check?.verdict).toBe('fail');
+    expect(await s.ws.inbox('default')).toEqual([]);
+
+    const second = await s.finishRun({ bad: 'second' });
+    await vi.waitFor(
+      () =>
+        expect(s.queue().find((q) => q.tree === base!.tree)).toMatchObject({
+          run_id: second,
+          state: 'done',
+          verification_id: base!.verification_id,
+          tree: base!.tree,
+        }),
+      LOW_PRIORITY,
+    );
+    expect(s.reports()).toHaveLength(3);
+
+    rmSync(join(s.copy!, 'bad'));
+    const third = await s.finishRun();
+    await vi.waitFor(
+      async () => expect((await s.bundle(third)).checks).toHaveLength(1),
+      LOW_PRIORITY,
+    );
+    expect((await s.bundle(third)).checks[0]?.verificationId).not.toBe(base!.verification_id);
+    expect(s.reports()).toHaveLength(4);
+  },
+);
+
 const heldCheck = (root: string) =>
   [
     "const fs = require('node:fs');",

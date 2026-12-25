@@ -758,6 +758,7 @@ interface WorktreeRow {
 
 export interface BackgroundCheckEntry {
   id: string;
+  baseFor: string | null;
   attempt: number;
   sessionId: string;
   runId: string;
@@ -8467,6 +8468,15 @@ export class WorkspaceService implements FileTools {
     } catch (error) {
       return refused(error);
     }
+    if (entry.baseFor) {
+      const head = this.db
+        .prepare<[string, string], { command_json: string }>(
+          'SELECT command_json FROM verifications WHERE id=? AND session_id=?',
+        )
+        .get(entry.baseFor, entry.sessionId);
+      if (!head || canonicalJson(JSON.parse(head.command_json)) !== canonicalJson(command))
+        return { skip: 'untrusted_content' };
+    }
     const launch = await treeLaunchFingerprint(
       binding.root_path,
       entry.tree,
@@ -8475,12 +8485,18 @@ export class WorkspaceService implements FileTools {
     ).catch(() => null);
     if (!launch) return { skip: 'fingerprint_unavailable' };
     const finished = this.db
-      .prepare<[string, string, string, string], { id: string }>(
+      .prepare<[string, string, string, string, number], { id: string }>(
         `SELECT id FROM verifications WHERE session_id=? AND command_id=? AND tree=?
-          AND json_extract(report_json,'$.fingerprint')=?
+          AND json_extract(report_json,'$.fingerprint')=? AND (json_extract(report_json,'$.owner.base') IS NOT 1 OR ?=1)
           AND json_extract(report_json,'$.state')='completed' ORDER BY rowid DESC LIMIT 1`,
       )
-      .get(entry.sessionId, command.id, entry.tree, launch.fingerprint);
+      .get(
+        entry.sessionId,
+        command.id,
+        entry.tree,
+        launch.fingerprint,
+        Number(Boolean(entry.baseFor)),
+      );
     if (finished) return { fingerprint: launch.fingerprint, reuse: finished.id };
     const owner = { operationId: entry.id + '_' + entry.attempt };
     let evidence: RegisteredExecutionRecord | null;
@@ -8562,7 +8578,11 @@ export class WorkspaceService implements FileTools {
           {
             verificationId: id,
             priority: 'background',
-            owner: { kind: 'background', runId: entry.runId },
+            owner: {
+              kind: 'background',
+              runId: entry.runId,
+              ...(entry.baseFor ? { base: true as const } : {}),
+            },
             sessionId,
             sourceDirectory,
             copyRoot: join(this.worktreeRoot, 'checks'),
