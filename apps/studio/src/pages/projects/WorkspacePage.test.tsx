@@ -640,6 +640,37 @@ it('stops reading working copies once the Environment tab is left', async () => 
   expect(workspaces.gitStatus).not.toHaveBeenCalled();
 });
 
+it('reads every working copy of the project in one request', async () => {
+  const workspaces = fixture.services.workspaces as Record<string, ReturnType<typeof vi.fn>>;
+  let signal: AbortSignal | undefined;
+  workspaces.projectWorktrees = vi.fn(async (_projectId: string, given: AbortSignal) => {
+    signal = given;
+    return [{ worktree: copy, git: { branch: 'fix/build', changed: 3 } }];
+  });
+  const { container } = await render();
+  const open = (name: string) =>
+    act(async () =>
+      tabs(container)
+        .find((tab) => tabName(tab).startsWith(name))
+        ?.click(),
+    );
+  await open('Environment');
+  await settle();
+  const table = container.querySelector('table');
+  expect(table?.textContent).toContain('Fix the build');
+  expect(table?.textContent).toContain('fix/build');
+  expect(table?.textContent).not.toContain('Plan the release');
+  expect(workspaces.projectWorktrees).toHaveBeenCalledTimes(1);
+  expect(workspaces.worktree).not.toHaveBeenCalled();
+  await open('Conversations');
+  expect(signal?.aborted).toBe(true);
+
+  workspaces.projectWorktrees.mockRejectedValue(new Error('offline'));
+  await open('Environment');
+  await settle();
+  expect(container.querySelector('table')?.textContent).toContain('Plan the release');
+});
+
 // The Sessions tab groups sessions by state (docs/specs/workbench.md#세션-목록의-상태와-처리할-항목).
 const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
 const ran = (sessionId: string, status: RunSummary['status']): RunSummary => ({
