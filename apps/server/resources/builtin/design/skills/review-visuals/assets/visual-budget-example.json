@@ -121,6 +121,30 @@
       "evidence": "Computed pixels show a 20px outer radius and 12px inner radius across an 8px inset."
     }
   ],
+  "text_box_roles": [
+    {
+      "role": "heading",
+      "location": "Hero and section headings",
+      "status": "trimmed",
+      "evidence_state": "measured",
+      "evidence": "Computed text-box-trim is trim-both on every rendered heading."
+    },
+    {
+      "role": "button-label",
+      "location": "Hero and pricing buttons",
+      "status": "missing",
+      "evidence_state": "observed",
+      "evidence": "The button component declares no text-box and its label sits in a flex container."
+    },
+    {
+      "role": "metric-value",
+      "location": "Usage metric tiles",
+      "status": "exception",
+      "reason": "The value truncates with an ellipsis and has no clearance for descenders.",
+      "evidence_state": "observed",
+      "evidence": "The metric tile stylesheet sets overflow: hidden and text-overflow: ellipsis."
+    }
+  ],
   "exceptions": [
     {
       "metric": "typeface_families",

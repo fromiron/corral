@@ -25,11 +25,12 @@ from typing import Any, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from analyze_flow import RECOVERY_ORDER, analyze, layer_transitions, load_checked  # noqa: E402
-from validate_flow import DEFAULT_SCENARIO, die, write_result  # noqa: E402
+from validate_flow import DEFAULT_SCENARIO, die, latest_record, write_result  # noqa: E402
 
 TRANSITION_FIELDS = ("from", "to", "action", "actor", "requires", "effects", "inputs", "visibility", "intent")
 EFFORT_FIELDS = ("user_actions", "inputs", "screens")
 LAYERS = (("intended", "intended"), ("as_built", "as-built"))
+OUTCOMES_WORST_FIRST = ("failure", "blocked", "abandoned", "success")
 
 
 def by_id(items: list[dict[str, Any]], key: str = "id") -> dict[str, dict[str, Any]]:
@@ -71,11 +72,11 @@ def differing_conditions(conditions: Conditions, other: Conditions) -> list[str]
 
 def latest_results(analysis: dict[str, Any]) -> dict[tuple[str, Conditions], str]:
     """Latest step result per transition under each set of run conditions."""
-    latest: dict[tuple[str, Conditions], str] = {}
-    for transition in analysis["transitions"]:
-        for record in transition["records"]:
-            latest[(transition["id"], run_conditions(record["journey"], record))] = record["result"]
-    return latest
+    return {
+        (transition["id"], run_conditions(entry["journey"], entry)): entry["result"]
+        for transition in analysis["transitions"]
+        for entry in transition["latest_by_conditions"]
+    }
 
 
 def runs_by_conditions(analysis: dict[str, Any]) -> dict[Conditions, list[dict[str, Any]]]:
@@ -88,8 +89,11 @@ def runs_by_conditions(analysis: dict[str, Any]) -> dict[Conditions, list[dict[s
 
 
 def latest_runs(analysis: dict[str, Any]) -> dict[Conditions, dict[str, Any]]:
-    """Latest run per set of conditions."""
-    return {conditions: runs[-1] for conditions, runs in runs_by_conditions(analysis).items()}
+    """Latest run per set of conditions; an unsuccessful one counts when the times cannot tell."""
+    return {
+        conditions: latest_record(runs, "outcome", OUTCOMES_WORST_FIRST)
+        for conditions, runs in runs_by_conditions(analysis).items()
+    }
 
 
 def entry_conditions(entry: dict[str, Any]) -> Conditions:
@@ -114,7 +118,7 @@ def uncomparable_runs(
             continue
         entry: dict[str, Any] = {
             "side": side,
-            "run": recorded[-1]["run"],
+            "run": latest_record(recorded, "outcome", OUTCOMES_WORST_FIRST)["run"],
             "runs": [run["run"] for run in recorded],
             **describe(conditions),
         }

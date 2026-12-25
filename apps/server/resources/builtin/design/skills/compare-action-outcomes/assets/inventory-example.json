@@ -1,0 +1,54 @@
+{
+  "revision": "demo-r7",
+  "calls": [
+    {
+      "definition_id": "projects/dialogs#RenameDialog",
+      "call_site_id": "header#rename",
+      "screen_id": "board",
+      "action": "save",
+      "exercised_scenario_ids": ["pointer-conflict", "keyboard-conflict"]
+    },
+    {
+      "definition_id": "projects/dialogs#RenameDialog",
+      "call_site_id": "header#rename",
+      "screen_id": "board",
+      "action": "save",
+      "exercised_scenario_ids": ["pointer-conflict"]
+    },
+    {
+      "definition_id": "projects/dialogs#RenameDialog",
+      "call_site_id": "header#rename",
+      "screen_id": "editor",
+      "action": "save",
+      "exercised_scenario_ids": null
+    },
+    {
+      "definition_id": "projects/dialogs#RenameDialog",
+      "call_site_id": "sidebar#rename",
+      "screen_id": "board",
+      "action": "save",
+      "exercised_scenario_ids": ["pointer-conflict"]
+    },
+    {
+      "definition_id": "projects/dialogs#RenameDialog",
+      "call_site_id": "sidebar#rename",
+      "screen_id": "board",
+      "action": "cancel",
+      "exercised_scenario_ids": []
+    },
+    {
+      "definition_id": "teams/dialogs#RenameDialog",
+      "call_site_id": "members#rename",
+      "screen_id": "members",
+      "action": "save",
+      "exercised_scenario_ids": []
+    },
+    {
+      "definition_id": null,
+      "call_site_id": "toolbar#slot",
+      "screen_id": "editor",
+      "action": "save",
+      "unresolved_reason": "The slot selects its dialog at runtime."
+    }
+  ]
+}

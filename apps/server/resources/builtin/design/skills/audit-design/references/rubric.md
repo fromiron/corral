@@ -119,14 +119,21 @@ A screenshot alone cannot establish full conformance, so checks it cannot
 show stay `unknown`. Label the category `unknown` or list those checks in
 `unknown_items`; either way the cap above applies.
 
-## 8. Motion and interaction restraint — 5
+## 8. Motion and interaction — 5
 
 Full credit requires:
 
-- every retained motion has a functional purpose;
+- related actions give timely feedback and use coherent timing and easing;
+- retained effects support the task or a specific product expression without
+  delaying interaction or obscuring content on repeat visits;
 - scrolling is user-controlled;
 - nonessential motion can be reduced;
-- static equivalents preserve meaning.
+- static equivalents preserve meaning, with documented exceptions where
+  motion itself is essential to the task.
+
+A static interface can earn full credit when feedback and interaction are
+clear. Never require adding animation to earn points. Distinguish confirmed
+absence of motion from missing playback evidence.
 
 ## Verdict
 

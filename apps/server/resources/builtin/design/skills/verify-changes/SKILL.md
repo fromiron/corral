@@ -1,11 +1,11 @@
 ---
 name: verify-changes
-description: Verifies that a specific change made after grounding, redesign, rewriting, or simplification preserves user tasks, evidence, identity, accessibility, responsive behavior, and reduced-motion behavior, with targeted checks for a narrow change and full checks when a release decision is requested. Use for before-and-after verification, deletion and consolidation tests, release QA, or a reversible change plan. Not for a first diagnosis of an artifact, full usability research, or complete accessibility conformance testing.
+description: Verifies that a specific change preserves user tasks, evidence, identity, accessibility, responsive behavior, motion playback and reduced-motion alternatives. Use for targeted before-and-after checks, deletion and consolidation tests, release QA on request, or a reversible change plan. Not for tracing one uncertain action to its durable outcome, a first diagnosis of an artifact, full usability research, or complete accessibility conformance testing.
 license: MIT
 compatibility: Agent Skills-compatible clients. Core workflow is instruction-only; optional Python 3.9+ scripts use the standard library and no network.
 metadata:
   author: leeskills contributors
-  version: "0.10.0"
+  version: "0.12.0"
   languages: "en, ko, ja"
 ---
 
@@ -50,6 +50,14 @@ revision, cite its per-criterion results and evidence states for keyboard,
 focus, reflow, and semantics instead of re-deriving them; a criterion the
 report did not check, or a missing report, is never a pass.
 
+For shared actions, use matching `compare-action-outcomes` results for
+the affected entry points. For uncertain operations, use
+`verify-action-recovery` evidence of both the visible and durable result.
+Cite the original source, revision, conditions and limits. Recheck claims
+affected by the change, including other callers of changed shared code.
+A pre-edit observation cannot verify a changed path. Keep independent
+required checks and mark missing behavior evidence unknown.
+
 ## Inputs
 
 Use as available:
@@ -88,7 +96,7 @@ A report validator's or schema check's result is evidence about the report,
 never a measurement of the product.
 
 A pass never rests on `unknown` evidence. A pass on `primary-task`, `reflow`,
-`keyboard-focus`, `reduced-motion`, `assistive-technology`, or `journey-paths`
+`keyboard-focus`, `reduced-motion`, `motion-playback`, `assistive-technology`, or `journey-paths`
 needs `observed` or `measured` evidence, because those tests check behavior
 that has to be run; record the check `unknown` when the behavior was only
 predicted. A pass on `control-anchor-stability` needs `measured` evidence.
@@ -167,7 +175,9 @@ deletions or cleanup; apply the deletion test to the changed material only.
 9. Check growth: model substantially more records, projects, posts, or states
    without adding an unrelated layout grammar.
 10. Check reflow and input paths at the declared accessibility baseline.
-11. Check reduced-motion behavior for retained nonessential motion.
+11. Replay changed motion in normal mode, including rapid reversal. Check
+    reduced-motion behavior separately for retained patterns. Compare focus,
+    feedback and the next action even if an effect is skipped.
 12. Check provenance for claims, images, metrics, quotes, and product evidence.
 13. When interaction treatments changed, repeat the applicable affordance,
     action-hierarchy, action-visibility, and grouping-cue checks. When a
@@ -223,6 +233,10 @@ Include these checks when their corresponding scope exists or changed:
 - `grouping-cues`;
 - `system-lifecycle`;
 - `journey-paths`;
+- `motion-playback` — when a change affects normal playback, include both
+  `motion-playback` and `reduced-motion` as required checks for the affected
+  interaction. Exercise tests 24 and 9 separately. A timing proposal
+  without a change needs no playback report;
 - `control-anchor-stability` — a pass requires coordinates measured at
   runtime.
 
@@ -236,7 +250,7 @@ token-proposal tests in the reference.
 
 A screenshot is observed evidence for static visual properties only. It cannot
 pass keyboard, focus order, semantics, runtime behavior, reflow,
-assistive-technology, reduced-motion, action frequency, or design-system
+assistive-technology, motion-playback, reduced-motion, action frequency, or design-system
 adoption checks by itself. A flow map can show that a route exists in the
 design; only a recorded run shows that the product follows it.
 
@@ -279,11 +293,19 @@ python scripts/validate_verification.py path/to/verification.json
 A report without `scope` is validated as release verification; declare the
 scope explicitly. With `"verification": "targeted"`, the script lists unchecked
 baseline tests under `not_checked`, reports `targeted_pass`, and always reports
-`release_ready: false`. A release report is blocked when no baseline check was
-executed to a pass or a fail on observed or measured evidence, and it warns
+`release_ready: false`. A targeted report is blocked when no check, and a
+release report when no baseline check, was executed to a pass or a fail on
+observed or measured evidence. A release report also gets a warning
 when `primary-task`, `semantic-structure`, `keyboard-focus`, or `reflow` is
 marked not applicable. The script rejects a pass on a runtime test that rests
 on `inferred` or `unknown` evidence.
+
+In either scope, an active `motion-playback` row (pass, fail or unknown)
+blocks a passing verdict if it is optional or lacks an active required
+`reduced-motion` check. Record an untested mode as required and unknown.
+Compare each affected interaction across modes yourself. The validator
+checks presence at report level and cannot match surfaces or infer a
+missing playback row from the source.
 
 The script validates the report contract and required-check gates. It does not
 inspect CSS, render contours, operate disclosures, measure discoverability, or
@@ -305,7 +327,8 @@ Prefer, in order:
 4. remove duplicate sections and actions;
 5. consolidate variants that communicate no distinct state;
 6. replace decorative evidence substitutes with real evidence or nothing;
-7. reduce purposeless motion;
+7. tune distracting timing or repetition while preserving useful feedback
+   and distinctive product expression;
 8. simplify copy without removing necessary constraints;
 9. remove grouping containers only when lighter cues preserve the relationship;
 10. preserve or restore labels, semantics, focus, errors, alternatives, and

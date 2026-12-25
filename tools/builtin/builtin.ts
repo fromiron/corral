@@ -21,7 +21,7 @@ export const BUILTIN_MODULE = join(
 const PACKS: Record<string, (version: string) => string> = {
   core: (version) => `Corral ${version}`,
   coding: (version) => `Corral ${version}`,
-  design: () => 'leeskills@a40159dfa59c96f75847865506f2c75a37f1e098',
+  design: () => 'leeskills@fd65e5152afc69e160806590b29e9483774eea45',
   browser: (version) => `Corral browser verification ${version}`,
 };
 export const PACK_IDS = Object.keys(PACKS);
@@ -149,6 +149,7 @@ export const UPSTREAM_EXCEPTIONS: Record<string, Partial<Record<string, readonly
   design: {
     'audit-design': ['scripts'],
     'check-accessibility': ['scripts'],
+    'compare-action-outcomes': ['scripts', 'parent-path'],
     'design-workflow': ['parent-path'],
     'edit-copy': ['scripts'],
     'map-flows': ['scripts'],

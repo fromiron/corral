@@ -268,6 +268,110 @@
         ]
       }
     },
+    "text_box_roles": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Optional text-box trimming record, one item per text role and location where trimming is the default. A missing trim is a suggestion; a defect with observed or measured evidence fails the budget.",
+      "items": {
+        "type": "object",
+        "required": [
+          "role",
+          "location",
+          "status",
+          "evidence_state",
+          "evidence"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A text role, such as heading, button-label, badge, icon-label, or metric-value."
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "trimmed",
+              "exception",
+              "missing",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why the role stays untrimmed. Required for exception."
+          },
+          "defects": {
+            "type": "array",
+            "description": "Problems the trim causes. Only valid for trimmed roles.",
+            "items": {
+              "enum": [
+                "clipped-glyphs",
+                "reduced-target-size",
+                "lost-text-spacing"
+              ]
+            }
+          },
+          "evidence_state": {
+            "enum": [
+              "observed",
+              "measured",
+              "inferred",
+              "unknown"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "exception"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "exception",
+                    "missing",
+                    "unknown"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "defects": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "exceptions": {
       "type": "array",
       "items": {

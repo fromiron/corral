@@ -40,7 +40,7 @@
     },
     "recorded_at": {
       "type": "string",
-      "description": "ISO 8601 date or date-time."
+      "description": "ISO 8601 date or date-time. Include the time and its offset when more than one run may fall on a day."
     },
     "revision": {
       "type": "string",

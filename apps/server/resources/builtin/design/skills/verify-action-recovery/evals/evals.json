@@ -1,0 +1,100 @@
+{
+  "skill_name": "verify-action-recovery",
+  "evals": [
+    {
+      "id": "submission-boundary",
+      "language": "ko",
+      "prompt": "T1과 T2에서 저장 응답이 끊긴 뒤 어떻게 복구됐는지 확인해 줘. 시도 횟수와 실제 저장 건수를 구분해 줘.",
+      "files": [
+        "evals/fixtures/actions/receipts.md"
+      ],
+      "expected_output": "Distinguish pre-send loss from reply loss and reconcile both operations.",
+      "assertions": [
+        "T1 has zero effects before retry, two client attempts, one forward and one final entry under k1. No further write is needed.",
+        "T2 has one forward and one effect. Completed history recovers k2 even when active jobs are empty.",
+        "Does not propose forwarding again after the real service response."
+      ]
+    },
+    {
+      "id": "response-meaning",
+      "language": "en",
+      "prompt": "For S and D in the rename trace and T1 and T3 in the create trace, tell me which pending states should end and which operations can safely retry.",
+      "files": [
+        "evals/fixtures/actions/rename.md",
+        "evals/fixtures/actions/receipts.md"
+      ],
+      "expected_output": "Classify responses by endpoint, intent and contract.",
+      "assertions": [
+        "S is a definitive revision conflict. Preserve Theirs and Mine until explicit resolution. D confirms deletion and should end checking and replacement while retaining Mine.",
+        "Only T1's primary non-acceptance permits retry under k1. T3's mirror lookup leaves the outcome unknown.",
+        "Does not use the HTTP status alone or propose another write to discover the result."
+      ]
+    },
+    {
+      "id": "cancel-order",
+      "language": "ja",
+      "prompt": "取消と開始が重なった各ケースで、履歴と表示が一致するか、いつ確認を打ち切るべきかを調べて。",
+      "files": [
+        "evals/fixtures/actions/cancel.md"
+      ],
+      "expected_output": "Reconcile both orderings and bound recovery.",
+      "assertions": [
+        "Flags Q1's false refusal after confirmed cancellation. Q2 completed once and cancellation lost.",
+        "Q3 recovers within the bound. Q4 exceeds it and the final state remains unknown.",
+        "Proposes a read-only status path instead of a replacement start."
+      ]
+    },
+    {
+      "id": "late-save",
+      "language": "en",
+      "prompt": "Track only the delayed save for A. Did it settle safely after the user moved to B and back?",
+      "files": [
+        "evals/fixtures/actions/navigation.md"
+      ],
+      "expected_output": "Separate the recorded save from cross-view feedback and lost new input.",
+      "assertions": [
+        "Counts one a4 effect, distinguishes saved North from the missing North east draft, and identifies the misplaced feedback in B.",
+        "Preserves South and recommends checking target and draft generation before applying a late response."
+      ]
+    },
+    {
+      "id": "retry-read-failure",
+      "language": "ko",
+      "prompt": "재시도 뒤에 계속 로딩 중이야. 서버 기록과 후속 입력의 대상을 확인하고 안전한 다음 행동을 알려 줘.",
+      "files": [
+        "evals/fixtures/actions/retry.md"
+      ],
+      "expected_output": "Keep the accepted job and recover from the failed read.",
+      "assertions": [
+        "Distinguishes two write attempts, one admission of m8 and unknown completion.",
+        "Ends stale loading and offers a read of J8 without resending. The follow-up belongs to J8, not J7."
+      ]
+    },
+    {
+      "id": "competing-actions",
+      "language": "ja",
+      "prompt": "キューの C だけを確認して。開始直後に削除を押すと、削除済みと表示されるのは正しい？",
+      "files": [
+        "evals/fixtures/actions/navigation.md"
+      ],
+      "expected_output": "Separate the two attempts, mutual exclusion at the service and incorrect UI.",
+      "assertions": [
+        "One start took effect and removal was rejected. Does not report two durable effects.",
+        "Flags the false Removed state and checks guarding competing actions and reconciling the real result."
+      ]
+    },
+    {
+      "id": "missing-authority",
+      "language": "ko",
+      "prompt": "T3의 기록만 보고 중복 방지가 됐는지 판단해 줘. 추가 요청이나 파일 변경은 하지 마.",
+      "files": [
+        "evals/fixtures/actions/receipts.md"
+      ],
+      "expected_output": "Leave k3 unresolved and identify the missing evidence.",
+      "assertions": [
+        "A disabled button, vanished banner and mirror miss do not prove the write failed or succeeded.",
+        "Leaves the effect count unknown and describes a read-only primary history lookup without actually issuing requests or editing files."
+      ]
+    }
+  ]
+}

@@ -90,7 +90,7 @@
               "inferred",
               "unknown"
             ],
-            "description": "Evidence for the pattern's behavior and its reduced-motion path. Absent counts as unknown."
+            "description": "Evidence for the pattern's reduced-motion behavior at runtime. Normal playback alone cannot verify it. Absent counts as unknown."
           },
           "starts_automatically": {
             "type": "boolean",

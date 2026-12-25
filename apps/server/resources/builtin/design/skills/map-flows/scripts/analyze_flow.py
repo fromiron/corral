@@ -18,14 +18,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from validate_flow import (  # noqa: E402
     DEFAULT_SCENARIO,
+    PRODUCT_SOURCES,
     add_run_arguments,
     check_baselines,
     die,
     journey_scenarios,
+    latest_record,
     load_object,
     load_runs,
     parse_literal,
     resolve_runs_dir,
+    run_order,
     validate_map,
     write_result,
 )
@@ -157,26 +160,45 @@ def layer_transitions(
 
     `intended` is the design: every approved or proposed transition.
     `as-built` is the product as far as the evidence goes: a transition a run
-    reached, or one with observed or inferred evidence that no run contradicts.
+    reached, or one with observed or inferred evidence of the product itself that
+    no run contradicts. Design and documentation do not show the product.
     """
     if layer == "intended":
         return [item for item in flow["transitions"] if item["intent"] in ("approved", "proposed")]
     kept = []
     for item in flow["transitions"]:
         results = {entry["result"] for entry in overlay[item["id"]]["latest_by_conditions"]}
-        if "reached" in results or (not results and overlay[item["id"]]["static_evidence"] != "unknown"):
+        if "reached" in results or (not results and overlay[item["id"]]["product_evidence"]):
             kept.append(item)
     return kept
+
+
+def scenario_evidence(item: dict[str, Any], journey_id: str, scenario_id: str, layer: str) -> str:
+    """Evidence for a step in one scenario on one layer.
+
+    A run of another scenario does not measure it. On the as-built layer, a
+    design or a document is no evidence of the product, so the step is unknown.
+    """
+    reached = any(
+        entry["result"] == "reached"
+        and entry["journey"] == journey_id
+        and entry["scenario"] == scenario_id
+        for entry in item["latest_by_conditions"]
+    )
+    if reached:
+        return "measured"
+    return item["static_evidence"] if layer == "intended" or item["product_evidence"] else "unknown"
 
 
 def analyze_layer(
     flow: dict[str, Any],
     journey: dict[str, Any],
     scenario: dict[str, Any],
-    available: list[dict[str, Any]],
     overlay: dict[str, dict[str, Any]],
+    layer: str,
 ) -> dict[str, Any] | None:
     """Analyze one scenario using only the transitions of one layer."""
+    available = layer_transitions(flow, overlay, layer)
     if not available:
         return None
     states = {item["id"]: item for item in flow["states"]}
@@ -251,7 +273,7 @@ def analyze_layer(
     visited = [journey["entry"]] + [transitions[transition_id]["to"] for transition_id in route]
     route_evidence = {name: 0 for name in ("measured", "observed", "inferred", "unknown")}
     for transition_id in route:
-        route_evidence[overlay[transition_id]["evidence_state"]] += 1
+        route_evidence[scenario_evidence(overlay[transition_id], journey["id"], scenario["id"], layer)] += 1
     found = target is not None
     return {
         "success_reachable": goal is not None,
@@ -282,8 +304,8 @@ def analyze_scenario(
         "description": scenario["description"],
         "facts": scenario["facts"],
         "expect": scenario["expect"],
-        "intended": analyze_layer(flow, journey, scenario, layer_transitions(flow, overlay, "intended"), overlay),
-        "as_built": analyze_layer(flow, journey, scenario, layer_transitions(flow, overlay, "as-built"), overlay),
+        "intended": analyze_layer(flow, journey, scenario, overlay, "intended"),
+        "as_built": analyze_layer(flow, journey, scenario, overlay, "as-built"),
     }
 
 
@@ -323,7 +345,7 @@ def transition_evidence(
     viewport, and locale, so a run under one set of conditions never replaces a
     result recorded under another.
     """
-    ordered = sorted(runs, key=lambda run: (run.get("recorded_at", ""), run.get("run", "")))
+    ordered = sorted(runs, key=run_order)
     records: dict[str, list[dict[str, Any]]] = {item["id"]: [] for item in flow["transitions"]}
     for run in ordered:
         for step in run["steps"]:
@@ -344,9 +366,14 @@ def transition_evidence(
 
     overlay: dict[str, dict[str, Any]] = {}
     for transition in flow["transitions"]:
-        latest: dict[tuple[Any, ...], dict[str, Any]] = {}
+        # A run that repeats a step counts with its last result, so a retry that worked stands.
+        final: dict[tuple[Any, ...], dict[str, dict[str, Any]]] = {}
         for record in records[transition["id"]]:
-            latest[tuple(record[name] for name in RUN_CONDITIONS)] = record
+            final.setdefault(tuple(record[name] for name in RUN_CONDITIONS), {})[record["run"]] = record
+        latest = {
+            conditions: latest_record(list(by_run.values()), "result", SUMMARY_ORDER)
+            for conditions, by_run in final.items()
+        }
         by_conditions = sorted(
             (
                 {**{name: record[name] for name in RUN_CONDITIONS}, "run": record["run"], "result": record["result"]}
@@ -362,6 +389,9 @@ def transition_evidence(
         results = {record["result"] for record in latest.values()}
         reached = [record for record in latest.values() if record["result"] == "reached"]
         static_state = transition["evidence"]["state"]
+        product_evidence = (
+            static_state != "unknown" and transition["evidence"].get("source") in PRODUCT_SOURCES
+        )
         state = "measured" if reached else static_state
         stale = None
         if revision is not None:
@@ -376,7 +406,7 @@ def transition_evidence(
             parity = "drift"
         elif reached:
             parity = "aligned"
-        elif static_state == "unknown":
+        elif not product_evidence:
             parity = "not-inspected"
         else:
             parity = "unknown"
@@ -385,6 +415,7 @@ def transition_evidence(
             "intent": transition["intent"],
             "evidence_state": state,
             "static_evidence": static_state,
+            "product_evidence": product_evidence,
             "stale": stale,
             "parity": parity,
             "latest_by_conditions": by_conditions,
@@ -472,12 +503,17 @@ def build_signals(
                         "review-components",
                         **where,
                     )
-                unverified = [item for item in result["route"] if overlay[item]["evidence_state"] != "measured"]
+            if journey["critical"]:
+                unverified = [
+                    item
+                    for item in result["route"]
+                    if scenario_evidence(overlay[item], journey["id"], scenario["id"], layer) != "measured"
+                ]
                 if unverified:
                     add(
                         "critical-route-unverified",
                         unverified,
-                        "No recorded run has reached these steps of a critical route.",
+                        "No recorded run of this scenario has reached these steps of a critical route.",
                         "verify-changes",
                         **where,
                     )
@@ -548,7 +584,11 @@ def build_signals(
                     action=step["action"],
                 )
 
-    unplanned = [item["id"] for item in flow["transitions"] if item["intent"] == "none"]
+    unplanned = [
+        transition_id
+        for transition_id, item in overlay.items()
+        if item["intent"] == "none" and (item["product_evidence"] or item["evidence_state"] == "measured")
+    ]
     if unplanned:
         add(
             "unplanned-path",
@@ -605,7 +645,7 @@ def analyze(
                         "baseline": run["run"] == journey.get("baseline_run"),
                         "stale": None if revision is None else run["revision"] != revision,
                     }
-                    for run in sorted(runs, key=lambda item: (item["recorded_at"], item["run"]))
+                    for run in sorted(runs, key=run_order)
                     if run["journey"] == journey["id"]
                 ],
             }
@@ -638,7 +678,7 @@ def analyze(
         "transitions": list(overlay.values()),
         "signals": build_signals(flow, journeys, overlay, runs, guard_mismatches, revision),
         "limits": [
-            "The intended layer shows what the design allows. The as-built layer uses only transitions with evidence, and it is only as strong as that evidence.",
+            "The intended layer shows what the design allows. The as-built layer uses only transitions with evidence from code, screens, the live product, or a run, and it is only as strong as that evidence.",
             "A transition counts as measured only when a recorded run reached it.",
             "Step results are kept per journey, scenario, input method, viewport, and locale; latest_by_input shows a failure under any of them.",
             "Counts of actions, inputs, and screens describe effort; a lower count is not automatically a better experience.",
