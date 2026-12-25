@@ -59,6 +59,7 @@ async function fixture() {
   const logFile = join(root, 'fixture.log');
   vi.stubEnv('ACP_FIXTURE_LOG', logFile);
   const fake = fakeOpenAI({
+    titleFromRequest: true,
     env: { OPENAI_API_KEY: 'fixture' },
     configDir: join(root, 'accounts'),
   });
