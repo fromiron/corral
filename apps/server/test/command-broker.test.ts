@@ -461,7 +461,8 @@ it('drops secret-only stdout before capture and requires fresh one-use values at
   expect([takes, injections]).toEqual([1, 1]);
   const retained = service['commandRuntime']['operations'].get(plan.operationId);
   expect(retained).toBeDefined();
-  expect(JSON.stringify(retained?.input)).not.toContain(value);
+  expect(retained).not.toHaveProperty('input');
+  expect(JSON.stringify(retained)).not.toContain(value);
   expect(retained?.key).not.toContain(value);
   expect(retained?.output).toBeNull();
   const saved = JSON.stringify(db.prepare('SELECT * FROM command_operations').all());
