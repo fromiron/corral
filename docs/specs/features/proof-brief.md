@@ -18,7 +18,7 @@
 검사 보고서에는 호스트가 검사 시작 시 확인한 소스 HEAD를 보존한다. 실제 검사한 파일은 보고서의 tree에 고정되며, 작업 사본의 미커밋 변경도 포함할 수 있다. 브리프는 해당 검사·리뷰 가이드·PR의 기록 출처를 커밋 옆에 밝힌다.
 
 - `criteria_matrix`는 현재 실행에서 적용된 버전의 기준 줄마다 검토 지적, 검토자가 직접 인용한 독립 조사 기록, 지적이 직접 참조한 검사 기록을 모은다. 나머지 검사는 별도로 싣는다. [독립 검토](../llm-runtime.md#독립-검토)는 요청의 필수 검토 기록에서 대상 Run·결과 버전·적용 기준 버전이 모두 일치하는 제출만 반영한다. `reviewFindings`는 `attemptId`와 검토한 `artifactVersionId`를 가리킨다. `revise`의 지적은 필수이고 나머지는 참고 의견이다. 이전 회차나 종료 후 별도 검토로 이번 회차의 판정을 바꾸지 않는다. 최신 검토 판정은 전체에 한 번만 기록한다. 기준별 통과 열은 없다.
-- `checks_compare`는 명령별로 두 tree에서 완료된 가장 최근 VerificationReport를 비교한다. 새 실패, 해결 순으로 앞에 둔다. 기록이 없는 쪽은 not_run이다.
+- `checks_compare`는 명령별로 두 tree에서 완료된 가장 최근 VerificationReport를 비교한다. 새 실패, 해결 순으로 앞에 둔다. 기록이 없는 쪽은 not_run이다. [실패 비교](../harness-contract.md#h5-등록-검사)로 실행한 Base 보고서는 이 비교와 지표의 Base 열에만 쓰며 세션의 최근 검사나 결과 묶음의 검사·대기 목록에 넣지 않는다.
 - `visual_compare`는 프로젝트에 등록한 시나리오를 사람이 실행할 때만 만든다. 호스트는 두 tree를 각각 쓰기 가능한 일회용 사본에 풀고 각 서비스에 별도 loopback PORT를 준다. 같은 route, viewport, theme, readiness 조건에서 PNG를 찍어 크기가 같을 때 다른 픽셀의 비율을 계산한다. 시나리오나 서비스 정의를 바꾸면 시나리오 revision도 바뀐다.
 - 저장소가 제공한 시나리오는 양쪽 tree에서 풀리는 서비스 명령을 [공유 설정 검토](repo-config.md#checks-and-scenarios)에 함께 보인다. 검토가 필요한 쪽이 있으면 두 프로세스를 모두 시작하기 전에 검토를 받는다. 캡처 기록은 각 서비스가 실제 시작한 명령의 digest와 tree를 보인다.
 - 시나리오가 없거나 브라우저, 기동, readiness, fixture, 정리 또는 원본 일치 여부를 확인할 수 없으면 해당 사유를 기록한다. 완료 전에는 한쪽 이미지도 내보내지 않는다. 재실행은 별도 불변 기록을 만든다.
@@ -59,7 +59,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `restorePoint` | 해당 세션·Run의 준비된 `before_run` 파일 체크포인트에서 `{checkpointId,manifestHash,target:'working_copy'\|'original'}`을 읽는다. 없거나 만료됐으면 null이다. 같은 tree의 다른 Run 지점이나 나중 지시의 before_request를 대신 쓰지 않는다. latestRestore에 그 세션·체크포인트·대상의 가장 최근 CheckpointRestore 영수증을 담고, 해당 복원 시도가 없으면 null이다. 완료 여부는 영수증의 state로 판별한다. |
 | `observation` | 이 Run에서 Corral이 무엇을 볼 수 있었는지. [Run의 관측과 증거](#run의-관측과-증거)의 `levels`와 같은 값이다. |
 | `retention` | `{tierB:'kept'\|'released', releasedAt}`. [보관 한도](../api-contract.md)로 이 Run의 B 본문을 해제했으면 released와 그 시각, 아니면 kept와 null이다. |
-| `checkQueue[]` | 이 Run의 끝 tree를 기다리거나 도는 자동 검사 `{commandId,name,state:'waiting'\|'running'\|'skipped',reason,attempts}`. reason은 `run_live`(기기에서 도는 실행이 끝나기를 기다림), `slots_held`(자동 검사 자리가 아직 정리 중), `untrusted_content`(저장소가 준 실행 내용이 바뀌어 돌리지 않음), `fingerprint_unavailable`, `direct_mode`, `copy_unavailable`, `start_failed` 가운데 하나이거나 null이다. 끝난 자동 검사는 `checks[]`에 있다. 빈 배열은 기다리는 자동 검사가 없다는 뜻이다. |
+| `checkQueue[]` | 이 Run의 끝 tree를 기다리거나 도는 자동 검사 `{commandId,name,state:'waiting'\|'running'\|'skipped',reason,attempts}`. reason은 `run_live`(Run 중에는 한 자리만 써서 앞선 자동 검사를 기다림), `slots_held`(자동 검사 두 자리가 사용 중이거나 정리 중), `untrusted_content`(저장소가 준 실행 내용이 바뀌어 돌리지 않음), `fingerprint_unavailable`, `direct_mode`, `copy_unavailable`, `start_failed` 가운데 하나이거나 null이다. 끝난 자동 검사는 `checks[]`에 있다. 빈 배열은 기다리는 자동 검사가 없다는 뜻이다. |
 | `claimReport` | `present`(이 Run이 `report_claims`를 불렀다), `missing`(부르지 않았다, 화면의 "보고 없음"), `unavailable`(불렀지만 인자를 읽을 수 없다), `not_offered`(도구를 받지 않은 Run, 화면의 "보고 도구 없음") 가운데 하나다. 보고 없음은 근거 없음과 다르다. |
 | `claims[]` | 실행 단위마다 마지막으로 끝난 `report_claims` 호출의 주장 `{claimId,executionId,toolCallId,kind,text,status,cites}`. 조회할 때 [주장의 근거](#주장의-근거)로 판정한다. |
 | `group` | 이 Run이 든 [시도 묶음](compare.md#계약)의 `{groupId,origin,index}`. 묶음에 들지 않았으면 null이다. |

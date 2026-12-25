@@ -140,6 +140,26 @@ describe('command process capacity', () => {
     );
   }, 30000);
 
+  it('admits more than 4096 commands without evicting a process with uncertain cleanup', async () => {
+    const runtime = new CommandRuntime({ maxActiveProcesses: 2 });
+    runtimes.push(runtime);
+    const path = await directory();
+    const service = runtime.startService(input(path, 'uncertain'), live());
+    expect(await service.started).toBe(true);
+    vi.spyOn(processGroup, 'processGroupGone').mockResolvedValue(false);
+    expect(await runtime.stop(service.operationId)).toMatchObject({ cleanupConfirmed: false });
+
+    const missing = join(path, 'missing');
+    for (let i = 0; i < 4097; i++) await runtime.run(input(missing, String(i)), live());
+    expect(runtime.completion('0')).toBeUndefined();
+    const last = runtime.completion('4096');
+    expect(runtime.run(input(missing, '4096'), live())).toBe(last);
+    expect(runtime.completion(service.operationId)).toBe(service.completion);
+    const pending = runtime.run(input(missing, 'last'), live());
+    expect(() => runtime.run(input(missing, 'overflow'), live())).toThrow(CommandCapacityError);
+    await pending;
+  }, 30000);
+
   it('releases a startup reservation after failure before any process is launched', async () => {
     const runtime = new CommandRuntime({ maxActiveProcesses: 1 });
     runtimes.push(runtime);

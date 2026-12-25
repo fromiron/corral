@@ -28,7 +28,7 @@ import { groupFor } from '../attempt-groups/read.ts';
 import { readCheckQueue } from '../background-checks/queue-read.ts';
 import { observedPair, type RecordedChecks } from './evidence.ts';
 
-const FILES_KEPT = 2000;
+export const FILES_KEPT = 2000;
 const CHECKS_KEPT = 200;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 

@@ -23,6 +23,7 @@ import {
   type VerificationOwner,
   VerificationReport,
   VisualCompareBlock,
+  type WorkspaceStatus,
 } from '@corral/contracts';
 import { usageTotals } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
@@ -581,7 +582,75 @@ it('counts current guide files separately from a finished no-change run', async 
   expect((await (await s.bundle(first)).json()).sessionReview).toBeNull();
 });
 
-it('keeps finished review evidence in the result while the approved conversation settles with no items', async () => {
+it('shows failed checks and unapplied files before truncating assistant results to 20 conversations', async () => {
+  const s = await setup();
+  const runId = await s.finishRun({ 'first.txt': 'one', 'second.txt': 'two' });
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  assert(tree);
+  const status = async () =>
+    ((await (await s.call(s.api + '/assistant/status')).json()) as WorkspaceStatus).finished.rows;
+  for (let n = 0; n < 21; n++) {
+    const newer = await s.repo.createSession({ projectId: 'default', title: 'Other work ' + n });
+    assert(newer.ok);
+    s.db
+      .prepare(`INSERT INTO conversation_completions(session_id,run_id,event_id,at,outcome)
+      VALUES (?,?,?,?,'succeeded')`)
+      .run(newer.session.sessionId, 'other_' + n, 'event_' + n, '2026-12-01T00:00:01.000Z');
+  }
+  const expected = { changedFiles: 2, checks: null, unapplied: true };
+  await vi.waitFor(
+    async () => expect((await status())[0]).toMatchObject({ runId, result: expected }),
+    { timeout: 5000 },
+  );
+  const owner = { kind: 'manual' as const, sessionId: s.sessionId };
+  seedCheck(s, 'unit_failed', tree, owner);
+  s.db
+    .prepare(`UPDATE verifications SET state='failed', exit_code=1,
+    report_json=json_set(report_json,'$.verdict','fail','$.exitCode',1) WHERE id='unit_failed'`)
+    .run();
+  seedCheck(s, 'comparison', tree, { kind: 'background', runId, base: true });
+  const failed = { ...expected, checks: 'fail' };
+  expect((await status())[0]?.result).toEqual(failed);
+  const assistant = await s.repo.createSession({ projectId: 'assistant', title: 'Status' });
+  assert(assistant.ok);
+  let result: unknown;
+  const asked = await s.start(async (host) => {
+    result = await host.invokeTool({ name: 'workspace_status', args: {} });
+  }, assistant.session.sessionId);
+  expect(asked.status).toBe(201);
+  await vi.waitFor(() => expect(result).toBeDefined());
+  expect(result).toMatchObject({
+    ok: true,
+    result: {
+      finished: {
+        rows: expect.arrayContaining([expect.objectContaining({ runId, result: failed })]),
+        more: 2,
+      },
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain('private check output');
+  expect(await s.ws.inbox('default')).toEqual([]);
+
+  expect((await s.apply(await s.command(runId))).status).toBe(201);
+  expect((await status())[0]?.result).toEqual({ ...failed, unapplied: false });
+  seedCheck(s, 'unit_passed', tree, owner);
+  expect((await status()).at(-1)).toMatchObject({
+    runId,
+    result: { ...expected, checks: 'pass', unapplied: false },
+  });
+  seedCheck(s, 'unit_retry', tree, owner, null);
+  expect((await status()).at(-1)?.result?.checks).toBe('waiting');
+  s.db.prepare("UPDATE verifications SET state='error' WHERE id='unit_retry'").run();
+  expect((await status()).at(-1)?.result?.checks).toBe('partial');
+  s.db.prepare('UPDATE result_run_targets SET end_tree=NULL WHERE run_id=?').run(runId);
+  expect((await status()).at(-1)?.result).toEqual({
+    changedFiles: null,
+    checks: null,
+    unapplied: null,
+  });
+});
+
+it('keeps a partial apply active and its finished review evidence out of the Inbox', async () => {
   const s = await setup();
   const previous = await s.finishRun();
   const runId = await s.finishRun({ 'review.txt': 'changed' });
@@ -629,9 +698,7 @@ it('keeps finished review evidence in the result while the approved conversation
       stamp,
     );
   expect.soft((await s.ws.inbox('default')).map((i) => i.kind).sort()).toEqual([]);
-  expect
-    .soft((await s.repo.getSession(id))?.triage)
-    .toMatchObject({ settled: true, reason: 'proof_approved' });
+  expect.soft((await s.repo.getSession(id))?.triage).toBeUndefined();
   const result = await (await s.bundle(runId)).json();
   expect.soft(result).toMatchObject({
     changes: { files: [{ path: 'review.txt' }] },
@@ -712,8 +779,8 @@ it('feeds both badges the union of project rows, including uncertain outcomes af
   }
   s.db
     .prepare(`INSERT INTO review_decisions
-    (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'before','after','approved','',?)`)
-    .run(id, at);
+    (id,session_id,from_tree,to_tree,decision,note,created_at) SELECT 'approval',session_id,base_tree,base_tree,'approved','',? FROM session_worktrees WHERE session_id=?`)
+    .run(at, id);
   expect((await s.repo.getSession(id))?.triage).toBeUndefined();
   const original = await s.ws.inbox('default');
   const other = await s.ws.inbox(project.project.projectId);
@@ -976,6 +1043,10 @@ it('records the approval separately when one file is written and another changes
   );
   assert(changed);
   expect(receipt.state).toBe('partial');
+  expect((await s.repo.getSession(s.sessionId))?.triage).toBeUndefined();
+  expect(await (await s.call(s.api + '/assistant/status')).json()).toMatchObject({
+    finished: { rows: [{ runId: run, result: { unapplied: true } }] },
+  });
   expect(receipt.files).toContainEqual({
     path: changed,
     action: 'write',
@@ -1020,6 +1091,24 @@ it('retains consent and a failed result when the approved original write fails',
   expect(existsSync(join(s.original, 'result.txt'))).toBe(false);
 });
 
+it('does not settle newer changes when approving a prior empty Run', async () => {
+  const s = await setup();
+  const runId = await s.finishRun();
+  const { from, to } = await s.ws.changes(s.sessionId, { kind: 'run', runId });
+  expect(from).toBe(to);
+  await s.finishRun({ 'unapplied.txt': 'new' });
+  const approval = await s.post(`${s.base}/decisions`, {
+    runId,
+    from,
+    to,
+    expectedCopyGeneration: (await s.ws.worktree(s.sessionId))?.copyGeneration,
+    decision: 'approved',
+    note: '',
+  });
+  expect(approval.status).toBe(201);
+  expect((await s.repo.getSession(s.sessionId))?.triage).toBeUndefined();
+});
+
 it('preserves approve-only and refuses to widen a Run decision into a legacy whole-copy apply', async () => {
   const s = await setup();
   writeFileSync(join(s.copy, 'unrelated.txt'), 'earlier');
@@ -1035,6 +1124,7 @@ it('preserves approve-only and refuses to widen a Run decision into a legacy who
   });
   expect(approval.status).toBe(201);
   const { decisionId } = await approval.json();
+  expect((await s.repo.getSession(s.sessionId))?.triage).toBeUndefined();
   expect(s.count('integrations')).toBe(0);
   const legacy = await s.apply({ decisionId });
   expect(legacy.status).toBe(409);
@@ -1043,6 +1133,11 @@ it('preserves approve-only and refuses to widen a Run decision into a legacy who
   });
   expect(existsSync(join(s.original, 'unrelated.txt'))).toBe(false);
   expect(existsSync(join(s.original, 'result.txt'))).toBe(false);
+  expect((await s.apply(command)).status).toBe(201);
+  expect((await s.repo.getSession(s.sessionId))?.triage).toMatchObject({
+    settled: true,
+    reason: 'proof_approved',
+  });
 });
 
 it('refuses an apply racing an admitted Run without creating a decision', async () => {
