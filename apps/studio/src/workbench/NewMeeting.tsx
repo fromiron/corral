@@ -186,6 +186,7 @@ export function NewMeetingDialog({
       const result = await repository.createSession({
         projectId,
         title: title.trim() || t('defaultTitle'),
+        autoTitle: !title.trim(),
         meeting,
       });
       if (!result.ok) return setError(result.message);

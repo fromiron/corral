@@ -465,6 +465,7 @@ it('live creation waits for real profiles and fills them when loading finishes',
   );
   expect(f.createSession).toHaveBeenCalledWith(
     expect.objectContaining({
+      autoTitle: true,
       meeting: expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ modelProfile: 'connected' }),
