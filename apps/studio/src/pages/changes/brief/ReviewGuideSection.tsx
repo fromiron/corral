@@ -254,15 +254,7 @@ export function ReviewGuideSection({
         loading={busy === 'generate'}
         onClick={(event) => void perform('generate', event.detail === 0)}
       >
-        {t(
-          busy === 'generate'
-            ? 'generating'
-            : stale
-              ? 'regenerate'
-              : guide
-                ? 'generateHere'
-                : 'generate',
-        )}
+        {t(stale ? 'regenerate' : guide ? 'generateHere' : 'generate')}
       </Button>
     ) : null;
   return (

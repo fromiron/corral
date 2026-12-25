@@ -120,7 +120,7 @@ export function ConversationOutline({
         data-outline-item={item.id}
         tabIndex={item.id === reachable ? 0 : -1}
         aria-current={item.id === current ? 'location' : undefined}
-        className="w-full justify-start gap-2 text-left aria-[current]:bg-active"
+        className="w-full justify-start gap-2 text-left"
         onFocus={() => setFocused(item.id)}
         onClick={() => jump(item)}
       >

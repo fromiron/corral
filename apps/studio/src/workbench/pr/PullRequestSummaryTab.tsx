@@ -68,7 +68,7 @@ export function PullRequestProse({
       };
       return (
         <TextAction
-          size="inherit"
+          size="inline"
           className="text-emphasis underline hover:text-emphasis"
           onClick={(event) => void open(event.currentTarget)}
         >

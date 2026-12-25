@@ -301,7 +301,7 @@ function RowAction({
       size="inherit"
       aria-label={`${step} · ${children}`}
       onClick={onClick}
-      className={cn(size.type.body, 'min-h-6 px-1.5')}
+      className={cn(size.type.body, 'min-h-6 px-1.5', focusRingInset)}
     >
       {children}
     </TextAction>

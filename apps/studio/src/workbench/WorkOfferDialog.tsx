@@ -1,6 +1,7 @@
 import type { AssistantProposal } from '@corral/contracts';
 import { useFailureText } from '@corral/react';
 import {
+  BusyStatus,
   Button,
   Dialog,
   DialogContent,
@@ -127,6 +128,7 @@ export function WorkOfferDialog({
               <Button type="submit" loading={busy} disabled={!ready}>
                 {t('work')}
               </Button>
+              <BusyStatus busy={busy}>{t('busy')}</BusyStatus>
             </DialogFooter>
           </div>
         </form>

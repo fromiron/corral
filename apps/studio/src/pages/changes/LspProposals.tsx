@@ -1,6 +1,7 @@
 import type { WorkspacesApi } from '@corral/client';
 import type { LspProposal, LspProposalSummary } from '@corral/contracts';
 import {
+  BusyStatus,
   Button,
   Dialog,
   DialogContent,
@@ -36,7 +37,7 @@ export function LspProposals({
   const [selected, setSelected] = useState<string | null>(null),
     [detail, setDetail] = useState<LspProposal | null>(null),
     [path, setPath] = useState('');
-  const [busy, setBusy] = useState(false),
+  const [acting, setActing] = useState<'apply' | 'dismiss' | null>(null),
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -78,7 +79,7 @@ export function LspProposals({
   }, [api, sessionId, selected, t]);
   async function act(action: 'apply' | 'dismiss') {
     if (!detail) return;
-    setBusy(true);
+    setActing(action);
     setError('');
     try {
       const updated = await (action === 'apply'
@@ -90,9 +91,10 @@ export function LspProposals({
     } catch (error) {
       setError(error instanceof Error ? error.message : t('loadFailed'));
     } finally {
-      setBusy(false);
+      setActing(null);
     }
   }
+  const busy = acting !== null;
   const file = detail?.files.find((file) => file.path === path);
   if (items.length === 0 && !error && selected === null) return null;
   const waiting = items.filter((item) => item.state === 'pending').length;
@@ -184,19 +186,21 @@ export function LspProposals({
               {file ? renderFile(detail, file) : null}
               <div className="flex flex-wrap gap-2">
                 <Button
-                  loading={busy}
-                  disabled={detail.state !== 'pending'}
+                  loading={acting === 'apply'}
+                  disabled={busy || detail.state !== 'pending'}
                   onClick={() => void act('apply')}
                 >
                   {t('apply', { count: detail.files.length })}
                 </Button>
                 <Button
                   variant="ghost"
+                  loading={acting === 'dismiss'}
                   disabled={busy || detail.state !== 'pending'}
                   onClick={() => void act('dismiss')}
                 >
                   {t('dismiss')}
                 </Button>
+                <BusyStatus busy={acting === 'apply'}>{t('applying')}</BusyStatus>
               </div>
               {detail.state === 'partial' || detail.state === 'failed' ? (
                 <p className="text-body text-warning">{t('partialHint')}</p>

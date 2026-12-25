@@ -8,19 +8,22 @@ export function TextAction({
   className,
   children,
   ...rest
-}: ComponentProps<'button'> & { size?: 'caption' | 'inherit' }) {
+}: ComponentProps<'button'> & { size?: 'caption' | 'inherit' | 'inline' }) {
+  const inline = size === 'inline';
   return (
     <button
       type="button"
       className={cn(
-        'relative inline-flex min-h-[1lh] w-fit min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left text-muted-foreground transition-colors duration-(--duration-fast) after:absolute after:-inset-1 hover:text-foreground',
+        'cursor-pointer rounded-sm text-left text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground',
+        !inline &&
+          'relative inline-flex min-h-[max(1lh,1rem)] w-fit min-w-0 max-w-full items-center gap-1.5 after:absolute after:-inset-1',
         size === 'caption' && 'text-caption',
         focusRing,
         className,
       )}
       {...rest}
     >
-      {labelParts(children)}
+      {inline ? children : labelParts(children)}
     </button>
   );
 }

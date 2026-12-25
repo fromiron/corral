@@ -36,7 +36,7 @@ const Text = ({ children, danger = false }: { children: string; danger?: boolean
  */
 export const LINE_BUTTON = '-mx-1 shrink-0 px-1';
 /** A line button that gives way first: its label is cut, with its whole words in the title. */
-const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1 [&_span]:min-w-0 [&_span]:truncate';
+const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1';
 
 export function EntryStatus({
   sessionId,
@@ -214,7 +214,7 @@ function RefusalLine({
           title={reason}
           render={<Button variant="ghost" className={`${SHRINKS} text-danger hover:text-danger`} />}
         >
-          <span className="block">{reason}</span>
+          <span className="truncate">{reason}</span>
         </PopoverTrigger>
         <PopoverPopup align="end" width="md" aria-label={t('diagnostics')}>
           <div data-testid="refusal-raw" className="flex flex-col gap-1 text-caption">

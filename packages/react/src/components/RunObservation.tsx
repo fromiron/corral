@@ -320,7 +320,7 @@ export function ObservedCommands({
                     <TextAction
                       aria-label={`${command.program} · ${changed}`}
                       onClick={() => onOpenCall(toolCallId)}
-                      size="inherit"
+                      size="inline"
                       className="underline underline-offset-2"
                     >
                       {changed}

@@ -13,6 +13,7 @@ import {
   AgentAvatar,
   BotFace,
   BotFigure,
+  BusyStatus,
   Button,
   CheckboxGroup,
   CheckboxItem,
@@ -379,6 +380,7 @@ export function EditorDialog({
                 <Button type="submit" loading={busy} disabled={!ready}>
                   {t('save')}
                 </Button>
+                <BusyStatus busy={busy}>{t('saving')}</BusyStatus>
               </DialogFooter>
             ) : (
               <DialogFooter>
@@ -410,6 +412,7 @@ export function EditorDialog({
                 <Button type="submit" loading={busy} disabled={!ready}>
                   {t('save')}
                 </Button>
+                <BusyStatus busy={busy}>{t('saving')}</BusyStatus>
               </DialogFooter>
             )}
           </div>

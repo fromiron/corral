@@ -566,7 +566,6 @@ it('패널이 옆이고 탭이 열려 있다 → 넓히기를 누른다 → 넓�
   const surface = () => maximizeButton()?.querySelector('span')?.className;
   const icon = maximizeButton()?.querySelector('svg')?.outerHTML;
   expect(icon).toBeTruthy();
-  expect(surface()).toContain('group-aria-pressed:bg-active');
   expect(maximizeButton()?.getAttribute('aria-pressed')).toBe('false');
 
   await press(maximizeButton());

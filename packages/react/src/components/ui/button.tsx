@@ -36,7 +36,7 @@ const surfaceVariants = cva(
         secondary: 'text-foreground',
         tertiary: 'text-foreground',
         ghost:
-          'text-muted-foreground hover:text-foreground aria-pressed:text-foreground aria-[current=true]:text-foreground aria-[current=page]:text-foreground',
+          'text-muted-foreground hover:text-foreground aria-pressed:text-foreground aria-[current=true]:text-foreground aria-[current=page]:text-foreground aria-[current=location]:text-foreground',
       },
       // default = 36px control height, compact = 28px for dense surfaces.
       size: {
@@ -110,7 +110,7 @@ const bgVariants: Record<string, string> = {
   tertiary:
     'bg-transparent shadow-[0_0_0_1px_var(--border),inset_0_0_0_0px_var(--border)] group-hover:bg-hover group-active:bg-active group-active:shadow-[0_0_0_0px_var(--border),inset_0_0_0_1px_var(--border)]',
   ghost:
-    'bg-transparent shadow-[0_0_0_1px_transparent] group-hover:bg-hover group-hover:shadow-[0_0_0_1px_var(--hover)] group-active:bg-active group-active:shadow-[0_0_0_0px_var(--active)] group-aria-pressed:bg-active group-aria-pressed:shadow-[0_0_0_1px_var(--active)] group-aria-[current=true]:bg-active group-aria-[current=true]:shadow-[0_0_0_1px_var(--active)] group-aria-[current=page]:bg-active group-aria-[current=page]:shadow-[0_0_0_1px_var(--active)]',
+    'bg-transparent shadow-[0_0_0_1px_transparent] group-hover:bg-hover group-hover:shadow-[0_0_0_1px_var(--hover)] group-active:bg-active group-active:shadow-[0_0_0_0px_var(--active)] group-aria-pressed:bg-active group-aria-pressed:shadow-[0_0_0_1px_var(--active)] group-aria-[current=true]:bg-active group-aria-[current=true]:shadow-[0_0_0_1px_var(--active)] group-aria-[current=page]:bg-active group-aria-[current=page]:shadow-[0_0_0_1px_var(--active)] group-aria-[current=location]:bg-active group-aria-[current=location]:shadow-[0_0_0_1px_var(--active)]',
 };
 
 /* Forced-active (`active` prop): pressed colors at full size; the

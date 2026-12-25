@@ -1019,7 +1019,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           variant="ghost"
           aria-label={name}
           aria-pressed={key === scope}
-          className={cn('shrink-0', key === scope && 'bg-active text-foreground')}
+          className="shrink-0"
           disabled={disabled}
           onClick={() => {
             setFilter(key);

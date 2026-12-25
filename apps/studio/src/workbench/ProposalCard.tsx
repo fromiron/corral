@@ -10,6 +10,7 @@ import { useFailureText, useModelDisplayName } from '@corral/react';
 import {
   AgentAvatar,
   AgentStatusIcon,
+  BusyStatus,
   Button,
   cn,
   focusRingInset,
@@ -176,6 +177,7 @@ export function ProposalCard({ runId, callId }: { runId: string; callId: string 
         <Button loading={busy} onClick={() => void press()}>
           {t(proposal.kind)}
         </Button>
+        <BusyStatus busy={busy}>{t('busy')}</BusyStatus>
       </div>
       {!editing ? null : proposal.kind === 'bot' ? (
         <BotEditor
