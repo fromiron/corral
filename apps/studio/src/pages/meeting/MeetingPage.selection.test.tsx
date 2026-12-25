@@ -12,6 +12,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 // features/local-intelligence.md, the selection record). In the words the person reads.
 
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const router = vi.hoisted(() => ({ invalidate: async () => {} }));
 vi.mock('../../services.tsx', () => ({ useServices: () => services.current }));
 vi.mock('../../workbench/useModels.ts', () => ({ useModelProfiles: () => null }));
 vi.mock('../../workbench/useCorralChat.ts', () => ({
@@ -38,7 +39,7 @@ vi.mock('../../workbench/ChatView.tsx', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: any) => <a href="#run">{children}</a>,
-  useRouter: () => ({ invalidate: async () => {} }),
+  useRouter: () => router,
   useSearch: () => ({}),
 }));
 vi.mock('@corral/react/components', async (importOriginal) => ({

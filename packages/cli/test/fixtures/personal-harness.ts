@@ -302,7 +302,7 @@ export async function runHarnessComparison() {
         `/sessions/${row.workspace.sessionId}/verifications`,
       );
       evidence.completedChecks += checks.filter(
-        (check) => check.report?.state === 'completed',
+        (check) => check.report?.state === 'completed' && check.report.owner?.kind !== 'background',
       ).length;
       evidence.files.push({
         variant: row.variant,
