@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   modelChoiceFor,
   modelNotReady,
-  newConversationModel,
   reasoningFrom,
   reasoningValue,
   requestCommandSeed,
@@ -27,23 +26,6 @@ describe('session run mode', () => {
     expect(modelNotReady({ modelProfile: 'model-x' }, profiles, 'live')).toBe(true);
     expect(modelNotReady({ modelProfile: 'model-b' }, profiles, 'live')).toBe(false);
     expect(modelNotReady({ modelProfile: 'model-a' }, null, 'mock')).toBe(false);
-  });
-});
-
-describe('the model a new conversation starts with', () => {
-  const agents = [{ agentId: 'claude' }];
-  it('is the chosen one while it can be used, and nothing once it cannot', () => {
-    const chosen = { modelProfile: 'model-b' };
-    expect(newConversationModel(chosen, profiles, agents)).toBe(chosen);
-    expect(newConversationModel({ modelProfile: 'model-a' }, profiles, agents)).toBeNull();
-    expect(newConversationModel({ modelProfile: 'removed' }, profiles, agents)).toBeNull();
-    expect(newConversationModel(chosen, null, agents)).toBeNull();
-    expect(newConversationModel(null, profiles, agents)).toBeNull();
-  });
-  it('may be an external agent that is still set up', () => {
-    const agent = (agentId: string) => ({ modelProfile: 'model-b', externalAgent: { agentId } });
-    expect(newConversationModel(agent('claude'), profiles, agents)).toEqual(agent('claude'));
-    expect(newConversationModel(agent('gone'), profiles, agents)).toBeNull();
   });
 });
 

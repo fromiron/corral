@@ -457,7 +457,7 @@
     "apps/studio/src/pages/models/modelTestDom.ts": 10,
     "apps/studio/src/pages/performance/PerformancePage.tsx": 1,
     "apps/studio/src/pages/projects/ProjectsPage.tsx": 12,
-    "apps/studio/src/pages/projects/WorkspacePage.tsx": 69,
+    "apps/studio/src/pages/projects/WorkspacePage.tsx": 68,
     "apps/studio/src/pages/run/RunPage.tsx": 52,
     "apps/studio/src/pages/session/SessionPage.tsx": 124,
     "apps/studio/src/pages/session/sessionShell.fixture.tsx": 83,

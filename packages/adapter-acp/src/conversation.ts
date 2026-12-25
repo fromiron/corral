@@ -44,7 +44,7 @@ import {
   CORRAL_MCP_SERVER,
   openAcpMcpBridge,
 } from './mcp-bridge.ts';
-import { type AcpAgent, executable, registerAcpAgent } from './provider.ts';
+import { type AcpAgent, acceptsImages, executable, registerAcpAgent } from './provider.ts';
 import {
   type AcpSessionModeState,
   type AcpToolCallState,
@@ -94,6 +94,7 @@ export interface AcpConversationOptions {
   readonly resumeProtocolVersion?: AcpProtocolVersion | undefined;
   readonly handoff?: (() => string | Promise<string>) | undefined;
   readonly config?: ExternalAgentConfig | undefined;
+  readonly onImageSupport?: (supported: boolean) => void;
   readonly onSession?: ((session: AcpSessionRecord) => void) | undefined;
   readonly onConfigConfirmed?: ((config: ExternalAgentConfig) => void) | undefined;
   readonly processGroup?: AcpProcessGroup | undefined;
@@ -308,6 +309,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
   let foreground = 'idle';
   let openingStates: Map<string, unknown> | undefined;
   let canUseMcp = true;
+  let imageInput = false;
   let modeConfigId: string | undefined;
   let configOptions: ReturnType<typeof sessionOptions> = [];
   let storedSessionId = options.resumeSessionId;
@@ -854,6 +856,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       const advertised = unknownRecord(init.agentCapabilities);
       const session = unknownRecord(unknownRecord(init.capabilities)?.session);
       if (version === 2 && !session) throw new Error('ACP agent does not offer sessions');
+      imageInput = acceptsImages(init);
+      options.onImageSupport?.(imageInput);
       const capabilities = {
         load: version === 1 && advertised?.loadSession === true,
         resume: version === 2 || unknownRecord(advertised?.sessionCapabilities)?.resume != null,
@@ -958,6 +962,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         const peer = connection;
         const id = sessionId;
         if (!peer || !id) throw new AcpWorkerLost('ACP connection failed');
+        if (first && input.images?.length && !imageInput)
+          return { outcome: 'failed', error: 'images_not_supported', terminationMode };
         if (version === 2 && foreground !== 'idle')
           throw new Error('ACP session is already active');
         active.starting = peer;
@@ -1050,7 +1056,14 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           });
         const acknowledgement = peer.request('session/prompt', {
           sessionId: id,
-          prompt: [{ type: 'text', text }],
+          prompt: [
+            { type: 'text', text },
+            ...(first ? (input.images ?? []) : []).map(({ mime, data }) => ({
+              type: 'image',
+              mimeType: mime,
+              data,
+            })),
+          ],
         });
         const prompt =
           v2 && disconnect

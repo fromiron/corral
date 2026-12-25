@@ -52,7 +52,6 @@ export function UsageReport({
   const indexOf = (provider: string) => Math.max(0, order.indexOf(provider));
   const providers = [...summary.providers].sort((a, b) => a.provider.localeCompare(b.provider));
   const notices = [
-    total.unpriced ? t('unknownPrice', { count: total.unpriced }) : null,
     total.missing ? t('missing', { count: total.missing }) : null,
     total.estimatedTokens ? t('estimatedTokens', { count: total.estimatedTokens }) : null,
     total.subscriptions ? t('subscriptions', { count: total.subscriptions }) : null,
@@ -63,15 +62,18 @@ export function UsageReport({
     {
       id: 'cost',
       text: total.costUsd === null ? t('noPrice') : value(total.costUsd, 'cost'),
-      note:
+      note: [
         total.estimatedUsd !== null || total.subscriptionUsd !== null ? t('priceBasis') : t('cost'),
+        total.costUsd !== null && total.unpriced
+          ? t('unknownPrice', { count: total.unpriced })
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     },
     {
       id: 'tokens',
-      text:
-        total.tokens === null
-          ? t('noTokens')
-          : `${format.number(total.tokens, { notation: 'compact', maximumFractionDigits: 1 })} ${t('tokens')}`,
+      text: total.tokens === null ? t('noTokens') : `${format.number(total.tokens)} ${t('tokens')}`,
       note: t('counts', { sessions: total.sessions, requests: total.requests }),
     },
   ] as const;

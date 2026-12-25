@@ -9,6 +9,9 @@ import {
 } from '@corral/contracts';
 import { redactCredentialsAndPaths } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { isBaseCheck } from './background-checks/queue-read.ts';
+import { recordedCopyApplication } from './files/effective-review-decisions.ts';
+import { FILES_KEPT } from './pull-requests/block-inputs.ts';
 import { readInboxWaits } from './session-inbox.ts';
 
 const FINISHED_DAYS = 7;
@@ -28,6 +31,83 @@ const listed = `WITH listed AS (
   WHERE s.id=@sessionId OR (@sessionId IS NULL
     AND s.archived_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL
     AND p.id<>'${ASSISTANT_PROJECT_ID}' AND (@projectId IS NULL OR p.id=@projectId)))`;
+
+type WorkResult = NonNullable<WorkRow['result']>;
+type RecordedResult = Omit<WorkResult, 'unapplied'> & { runId: string; unapplied: number | null };
+
+function finishedResults(db: Db, rows: WorkRow[]) {
+  const ids = rows.flatMap(({ runId }) => (runId ? [runId] : []));
+  if (!ids.length) return rows;
+  const results = db
+    .prepare<[string], RecordedResult>(`
+    WITH targets AS (
+      SELECT t.* FROM json_each(?) selected JOIN result_run_targets t ON t.run_id=selected.value
+      WHERE t.end_confirmed=1 AND t.source<>'none'
+    ), reports AS (
+      SELECT t.run_id, v.command_id,
+        CASE WHEN v.state='running' THEN 'waiting'
+          WHEN v.state='failed' THEN 'fail'
+          WHEN v.state='passed' THEN 'pass'
+          ELSE 'partial' END standing,
+        row_number() OVER (PARTITION BY t.run_id, v.command_id ORDER BY v.started_at DESC, v.rowid DESC) n
+      FROM targets t JOIN verifications v ON v.session_id=t.session_id AND v.tree=t.end_tree
+      WHERE json_extract(v.report_json,'$.owner.base') IS NOT 1 AND (
+        coalesce(json_extract(v.report_json,'$.owner.kind'),'manual')='manual'
+        OR (json_extract(v.report_json,'$.owner.kind')='execution' AND json_extract(v.report_json,'$.owner.runId')=t.run_id)
+        OR EXISTS (SELECT 1 FROM background_checks q WHERE q.session_id=t.session_id AND q.tree=t.end_tree
+          AND q.verification_id=v.id AND NOT ${isBaseCheck('q')}))
+    ), checks AS (
+      SELECT run_id, standing FROM reports WHERE n=1
+      UNION ALL
+      SELECT t.run_id, CASE WHEN q.state='skipped' THEN 'skipped' ELSE 'waiting' END
+      FROM targets t JOIN background_checks q ON q.session_id=t.session_id AND q.tree=t.end_tree
+      WHERE q.state<>'done' AND NOT ${isBaseCheck('q')}
+    ), standing AS (
+      SELECT run_id, CASE
+        WHEN max(standing='fail') THEN 'fail'
+        WHEN max(standing='waiting') THEN 'waiting'
+        WHEN max(standing='partial') OR (max(standing='pass') AND max(standing='skipped')) THEN 'partial'
+        WHEN max(standing='pass') THEN 'pass'
+      END checks FROM checks GROUP BY run_id
+    )
+    SELECT t.run_id runId, standing.checks,
+      CASE WHEN t.source='direct' AND json_extract(t.direct_json,'$.incomplete')=0
+        AND json_array_length(t.direct_json,'$.files')>0 THEN json_array_length(t.direct_json,'$.files')
+        WHEN t.start_tree=t.end_tree THEN 0
+        WHEN p.run_id=t.run_id AND json_extract(p.input_json,'$.files.state')='ready'
+          THEN coalesce(json_extract(p.input_json,'$.attempt.value.this.files'),
+            CASE WHEN json_array_length(p.input_json,'$.files.value')<${FILES_KEPT}
+              THEN json_array_length(p.input_json,'$.files.value') END)
+      END changedFiles,
+      CASE WHEN t.owner_unconfirmed=1 THEN NULL
+        WHEN t.source='direct' AND json_extract(t.direct_json,'$.incomplete')=0
+          AND json_array_length(t.direct_json,'$.files')>0 THEN 0
+        WHEN t.source<>'worktree' OR t.end_tree IS NULL OR c.removed_at IS NOT NULL THEN NULL
+        WHEN json_extract(s.triage_json,'$.settled') AND json_extract(s.triage_json,'$.reason') IN ('pr_merged','parent_merged') THEN 0
+        WHEN c.original_tree IS NOT NULL THEN c.original_tree<>t.end_tree
+        WHEN c.attempted_tree=t.end_tree THEN 1
+      END unapplied
+    FROM targets t JOIN work_sessions s ON s.id=t.session_id
+    LEFT JOIN standing ON standing.run_id=t.run_id
+    LEFT JOIN pr_block_inputs p ON p.session_id=t.session_id AND p.end_tree=t.end_tree
+    LEFT JOIN ${recordedCopyApplication} c ON c.session_id=t.session_id
+      AND c.copy_generation=json_extract(t.target_json,'$.copyGeneration')
+  `)
+    .all(JSON.stringify(ids));
+  const byRun = new Map(
+    results.map(({ runId, changedFiles, checks, unapplied }) => [
+      runId,
+      { changedFiles, checks, unapplied: unapplied === null ? null : Boolean(unapplied) },
+    ]),
+  );
+  for (const row of rows) {
+    const result = row.runId && byRun.get(row.runId);
+    if (result) row.result = result;
+  }
+  const priority = (row: WorkRow) =>
+    Number(row.result?.checks === 'fail' || row.result?.unapplied === true);
+  return rows.sort((a, b) => priority(b) - priority(a));
+}
 
 export function readWorkspaceStatus(
   db: Db,
@@ -108,7 +188,7 @@ export function readWorkspaceStatus(
   return {
     readAt: now,
     waiting: whole(waiting),
-    finished: whole(finished),
+    finished: whole(finishedResults(db, finished)),
     running: whole(running),
   };
 }

@@ -519,7 +519,7 @@ it('opens the three that waited longest and keeps the rest as rows without a run
 it('names a waiting row’s kinds in Korean too', async () => {
   const { rowButton } = await mount({ inbox: async () => five, messages: ko });
   expect(rowButton('Item d')?.getAttribute('aria-label')).toBe(
-    'Alpha · Item d · 질문, 승인 · 47분 전',
+    'Alpha · Item d · 질문, 승인 필요 · 47분 전',
   );
 });
 

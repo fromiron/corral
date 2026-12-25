@@ -115,7 +115,7 @@ export class ProofBriefService {
           (id) => store.getArtifactText(run.runId, id),
           store.getWorkRequest(run.snapshot.requestId),
         )
-      : { lines: [], findings: [], verdict: null, itemMap: [] };
+      : { lines: [], findings: [], verdict: null, itemMap: [], defaultCriteria: false };
     return { run, inputs };
   }
   generateReviewGuide(sessionId: string, input?: ReviewGuideRequest) {
@@ -148,18 +148,23 @@ export class ProofBriefService {
     const config = files.projectTools.latest(projectId);
     const rows = db
       .prepare(
-        `SELECT json_extract(command_json,'$.name') AS name, CASE WHEN instr(report_json, 'corralMetrics') > 0
+        `SELECT json_extract(report_json,'$.owner.base') AS is_base, json_extract(command_json,'$.name') AS name, CASE WHEN instr(report_json, 'corralMetrics') > 0
          THEN report_json ELSE json_set(report_json, '$.output.text', '') END AS report FROM verifications
-       WHERE session_id=? AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed'
+       WHERE session_id=? AND (is_base IS NOT 1 OR (tree=? AND tree<>?))
+        AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed'
        ORDER BY json_extract(report_json,'$.endedAt') DESC, rowid DESC`,
       )
-      .iterate(sessionId) as Iterable<{ name: string; report: string }>;
+      .iterate(sessionId, baseTree, headTree) as Iterable<{
+      is_base: number | null;
+      name: string;
+      report: string;
+    }>;
     const reports = [];
     for (const row of rows) {
       const report = VerificationReport.parse(JSON.parse(row.report));
       const measurements = reportMetrics(report);
       report.output.text = '';
-      reports.push({ name: row.name, report, measurements });
+      reports.push({ name: row.name, report, measurements, baseOnly: row.is_base === 1 });
     }
     const extras = await extraBlocks(
       directory,
@@ -173,8 +178,9 @@ export class ProofBriefService {
       inputs.findings,
       inputs.verdict,
       headTree,
-      reports,
+      reports.filter((r) => !r.baseOnly),
       inputs.itemMap,
+      inputs.defaultCriteria,
     );
     const structural = trees.copy
       ? db

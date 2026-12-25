@@ -71,6 +71,7 @@ import type {
   MeetingTeam,
   MeetingView,
   MeetingWithdrawDecisionRequest,
+  ModelChoice,
   NeedsYouItem,
   OpenPullRequest,
   PetDrawingRequest,
@@ -1999,6 +2000,18 @@ export class ModelsApi {
       body: JSON.stringify({ device }),
     });
   }
+  newConversationModel(): Promise<{ choice: ModelChoice | null; revision: string }> {
+    return this.http.json('/settings/new-conversation-model');
+  }
+  setNewConversationModel(
+    choice: ModelChoice | null,
+    expectedRevision: string,
+  ): Promise<{ choice: ModelChoice | null; revision: string }> {
+    return this.http.json('/settings/new-conversation-model', {
+      method: 'PUT',
+      body: JSON.stringify({ choice, expectedRevision }),
+    });
+  }
   profiles(): Promise<ModelProfileView[]> {
     return this.http.json('/model-profiles');
   }
@@ -3820,6 +3833,15 @@ export class WorkspacesApi {
   }
   unbind(projectId: string): Promise<null> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/workspace`, 'DELETE');
+  }
+  async projectWorktrees?(projectId: string, signal?: AbortSignal) {
+    const response = await this.http.json<{
+      worktrees: {
+        worktree: WorktreeView;
+        git: { branch: string | null; changed: number } | null;
+      }[];
+    }>(`/projects/${encodeURIComponent(projectId)}/worktrees`, { signal });
+    return response.worktrees;
   }
   async worktree(sessionId: string): Promise<WorktreeView | null> {
     const s = encodeURIComponent(sessionId);

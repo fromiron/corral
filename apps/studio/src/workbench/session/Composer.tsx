@@ -1716,11 +1716,8 @@ function SessionComposer({
                     input.current?.focus();
                   }
             }
-            onCompare={
-              comparable && text.trim() && !attachBusy && !permission.saving && !permissionBlocked
-                ? () => openCompare.current?.()
-                : undefined
-            }
+            onCompare={comparable ? () => openCompare.current?.() : undefined}
+            compareDisabled={!text.trim() || attachBusy || permission.saving || !!permissionBlocked}
             onAdvisor={withAssistant ? undefined : openAdvisorControl}
             serverMode={mode === 'server'}
             imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}

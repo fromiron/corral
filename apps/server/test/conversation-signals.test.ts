@@ -730,7 +730,7 @@ it('keeps pin resurfacing across restart, navigation, search, project reads and 
   const at = s.clock.nowIso();
   try {
     db.prepare(
-      "INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('first',?,'from','to','approved','',?)",
+      "INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('first',?,'tree','tree','approved','',?)",
     ).run(id, at);
     const before = await s.ok(path);
     expect(before.triage).toMatchObject({ settled: true, reason: 'proof_approved' });

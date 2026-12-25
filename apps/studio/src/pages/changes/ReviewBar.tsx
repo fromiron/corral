@@ -33,6 +33,7 @@ export interface ReviewBarProps {
   onConflict(): void;
   onCommentsChange(): Promise<void>;
   onOpenGit?: (() => void) | undefined;
+  onOpenWhole?: (() => void) | undefined;
   renderPart?: ((close: () => void) => ReactNode) | undefined;
 }
 
@@ -53,6 +54,7 @@ export function ReviewBar({
   commentSlot,
   onConflict,
   onOpenGit,
+  onOpenWhole,
   renderPart,
   ...request
 }: ReviewBarProps) {
@@ -84,6 +86,7 @@ export function ReviewBar({
   );
   const [sent, setSent] = useState(false);
   const [applySlot, setApplySlot] = useState<HTMLElement | null>(null);
+  const [applyAction, setApplyAction] = useState<HTMLElement | null>(null);
   const returning = useRef(false);
   const focusAsk = (node: HTMLElement | null) => {
     if (!node || !returning.current) return;
@@ -109,11 +112,14 @@ export function ReviewBar({
     held: active,
     changed,
     runNumber,
-    quiet: (judged && !settled) || pressing || composing,
+    quiet: pressing || composing,
     silent: !judged,
     actionSlot: asking ? null : applySlot,
+    actionRef: setApplyAction,
     listed: changes.files.map((file) => file.path),
   };
+  const approvable = judged && answered && !settled;
+  const approve = () => void decision.decide('approved');
   const more = changes.files.length > 0 && Boolean(renderPart || onOpenGit);
   return (
     <section
@@ -181,33 +187,6 @@ export function ReviewBar({
         <div className="h-2.5 shrink-0" />
       ) : (
         <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
-          <div className="flex min-w-0 items-center gap-px">
-            <div ref={setApplySlot} className="peer contents" />
-            {more ? (
-              <Menu>
-                <Tooltip content={t('more')}>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        variant="secondary"
-                        size="icon"
-                        aria-label={t('more')}
-                        className="peer-not-empty:rounded-l-none"
-                      />
-                    }
-                  >
-                    <ChevronDown aria-hidden />
-                  </MenuTrigger>
-                </Tooltip>
-                <MenuPopup align="start" side="top" className="min-w-52">
-                  {renderPart ? (
-                    <MenuItem onClick={() => setArea('part')}>{th('heading')}</MenuItem>
-                  ) : null}
-                  {onOpenGit ? <MenuItem onClick={onOpenGit}>{t('git')}</MenuItem> : null}
-                </MenuPopup>
-              </Menu>
-            ) : null}
-          </div>
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {sent ? (
               <span
@@ -245,16 +224,51 @@ export function ReviewBar({
                 {drafts ? t('requestCount', { count: drafts }) : t('requestChanges')}
               </Button>
             ) : null}
-            {judged && answered && !settled ? (
+            {approvable && !applyAction ? (
               <Button
                 variant={pressing || composing ? 'tertiary' : 'primary'}
                 disabled={busy}
-                onClick={() => void decision.decide('approved')}
+                onClick={approve}
                 className={press}
               >
                 {t('approve')}
               </Button>
             ) : null}
+            {onOpenWhole ? (
+              <Button variant="secondary" onClick={onOpenWhole} className={press}>
+                {t('openWhole')}
+              </Button>
+            ) : null}
+            <div className="flex min-w-0 items-center gap-px">
+              <div ref={setApplySlot} className="peer contents [&:has(+*)>button]:rounded-r-none" />
+              {more ? (
+                <Menu>
+                  <Tooltip content={t('more')}>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          variant={applyAction && !apply.quiet ? 'primary' : 'secondary'}
+                          size="icon"
+                          aria-label={t('more')}
+                          className="peer-not-empty:rounded-l-none"
+                        />
+                      }
+                    >
+                      <ChevronDown aria-hidden />
+                    </MenuTrigger>
+                  </Tooltip>
+                  <MenuPopup align="start" side="top" className="min-w-52">
+                    {approvable && applyAction ? (
+                      <MenuItem onClick={approve}>{t('approveOnly')}</MenuItem>
+                    ) : null}
+                    {renderPart ? (
+                      <MenuItem onClick={() => setArea('part')}>{th('heading')}</MenuItem>
+                    ) : null}
+                    {onOpenGit ? <MenuItem onClick={onOpenGit}>{t('git')}</MenuItem> : null}
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+            </div>
           </div>
         </div>
       )}

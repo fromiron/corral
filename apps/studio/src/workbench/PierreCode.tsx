@@ -3,6 +3,7 @@ import { cn, focusRingInset } from '@corral/react/components';
 import {
   type CodeViewItem,
   type FileDiffMetadata,
+  getResolvedOrResolveTheme,
   registerCustomTheme,
   type SelectedLineRange,
 } from '@pierre/diffs';
@@ -31,18 +32,24 @@ import { CommentBody } from './ReviewCommentForm.tsx';
 import { prefersReducedMotion } from './reviewNavigation.ts';
 import { useAppliedPalette } from './themes/appearance.ts';
 import {
+  DEFAULT_DIFF_THEMES,
   type DiffThemes,
   diffThemeRegistration,
   diffThemes,
   NAMED_DIFF_THEMES,
+  readableOnChange,
 } from './themes/code.ts';
 
 // Public Pierre API only.
 const poolOptions = { workerFactory: () => new HighlightWorker(), poolSize: 2 };
 // A named theme highlights with themes whose colors are the root's syntax tokens; they are
 // resolved here and sent to the highlight workers with the pool's render options.
-for (const type of ['light', 'dark'] as const)
+for (const type of ['light', 'dark'] as const) {
   registerCustomTheme(NAMED_DIFF_THEMES[type], async () => diffThemeRegistration(type));
+  registerCustomTheme(DEFAULT_DIFF_THEMES[type], async () =>
+    readableOnChange(await getResolvedOrResolveTheme(`github-${type}`, 'shiki-js'), type),
+  );
+}
 // The code sits on the app's own surface in both themes, not on the highlighting theme's
 // (GitHub's slate in dark): its background is the app background, its separators the quiet
 // fill, and the added/removed tints are mixed from that background. The text uses the kit code

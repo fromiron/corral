@@ -155,6 +155,7 @@ export function RunMessage({
   onOpenArtifact,
   artifactMetadataVersion,
   endActions,
+  midway,
   reviewAction,
   answer,
   listedPresence,
@@ -171,6 +172,7 @@ export function RunMessage({
   answer?: { text: string; attribution: string } | undefined;
   /** What the person can do next when the turn did not finish: retry, restore. */
   endActions?: ReactNode;
+  midway?: ReactNode;
   reviewAction?: ReactNode;
   /**
    * The run's state as the run list has it: said to assistive tech in the state's place while
@@ -949,6 +951,11 @@ export function RunMessage({
               ) : null}
             </ReplyText>
           )),
+          midway ? (
+            <div key="midway" className="flex flex-col [&>.chat-turn]:mb-0!">
+              {midway}
+            </div>
+          ) : null,
           shownText ? (
             <ReplyText
               key="reply"

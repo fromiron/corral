@@ -14,7 +14,9 @@
 
 Registry에서 npm 패키지로 설치한 에이전트(`npx`)는 설치된 스크립트와 인자를 그대로 두고 현재 Corral 서버의 Node로 실행한다. AppImage의 임시 위치가 바뀌어도 진단·로그인·목록 조회·대화에 이 규칙을 적용한다. PATH 프리셋, 직접 입력한 명령과 다른 배포 방식의 실행 파일은 바꾸지 않는다.
 
-`probeAcpAgent`는 실행 파일을 확인하고 ACP `initialize`만 호출한다. 인증, 세션 생성, 프롬프트 전송은 하지 않는다. 실행 파일을 찾을 수 없으면 `not_found`, 잘못된 응답·시간 초과·비정상 종료·정리 미확인은 `handshake_failed`, 선택한 프로토콜에 맞지 않는 응답은 `unsupported_version`이다. 정상 초기화 이후 종료가 확인되면 `ready`를 반환한다. 이때 호스트가 프로세스를 강제로 정리했어도 초기화 관측은 유효하다. `initialize` 응답의 `authMethods`가 비어 있지 않으면 로그인 방법을 알린 것(`advertised`), 비어 있거나 없으면 `none`으로 기록한다. 진단은 인증하지 않으므로 로그인됐는지는 알지 못한다. 진단 결과는 표시이고, 진단하지 않았거나 실패한 에이전트의 실행을 접수에서 막지 않는다.
+`probeAcpAgent`는 실행 파일을 확인하고 ACP `initialize`만 호출한다. 인증, 세션 생성, 프롬프트 전송은 하지 않는다. 실행 파일을 찾을 수 없으면 `not_found`, 잘못된 응답·시간 초과·비정상 종료·정리 미확인은 `handshake_failed`, 선택한 프로토콜에 맞지 않는 응답은 `unsupported_version`이다. 정상 초기화 이후 종료가 확인되면 `ready`를 반환한다. 이때 호스트가 프로세스를 강제로 정리했어도 초기화 관측은 유효하다. `initialize` 응답의 `authMethods`가 비어 있지 않으면 로그인 방법을 알린 것(`advertised`), 비어 있거나 없으면 `none`으로 기록한다. 진단은 인증하지 않으므로 로그인됐는지는 알지 못한다. 텍스트 요청은 진단 결과로 접수를 막지 않는다.
+
+이미지를 첨부한 요청은 등록 명령의 진단, 모델 탐색 또는 대화 초기화에서 [v1 `agentCapabilities.promptCapabilities.image: true`](https://agentclientprotocol.com/protocol/v1/initialization) 또는 [v2 `capabilities.session.prompt.image` 객체](https://agentclientprotocol.com/protocol/v2/initialization)를 확인한 경우에만 받는다. 명령·환경·프로토콜 설정이 달라지면 이 기록을 지운다. 미확인 또는 미지원이면 준비와 접수 모두 `CAPABILITY_DENIED`와 사유 `images_not_supported`를 돌려준다. 실제 연결에서도 지원을 다시 확인하고 달라졌으면 프롬프트 없이 실패한다. 해당 실행의 첫 `session/prompt`에서 텍스트 뒤에 호스트가 검증한 이미지마다 `{type: "image", mimeType: "image/png", data}` 블록을 붙인다. data는 원래 PNG 바이트의 base64이며 뒤따르는 지시에는 다시 보내지 않는다.
 
 ### 프로토콜 버전
 
@@ -78,7 +80,7 @@ Antigravity는 읽기 전용을 요청하면 보고된 읽기 전용 모드를 �
 3. **묻기.** Corral의 승인 카드로 묻고, 사람이 답하면 근거는 `person`이다. 사람의 답 없이 카드가 닫히면(5분 만료, Run의 요청 한도) `cancelled`로 답하고, 근거는 카드를 연 까닭(`rule` 또는 `mode`)이다. "이 대화 동안 허용"은 에이전트가 `allow_always` 선택지를 내놓았을 때만 있다. 그 기억은 에이전트가 하고 Corral은 허락을 저장하지 않는다.
 
 - 모르는 경로는 `locations`가 없거나 배열이 아닌 요청, 빈 경로·NUL·`~`·URI·256개를 넘는 경로, 그 호출의 앞선 갱신을 읽지 못한 경우다.
-- 허락은 `allow_once`(없으면 `allow_always`), 거절은 `reject_once`로 답한다. 맞는 선택지가 없으면 `cancelled`다. `reject_always`는 고르지 않는다.
+- 자동 허락은 모든 권한 방식에서 `allow_once`만 보낸다. `allow_always`만 있으면 자동 허락할 때도 사람에게 묻는다. 카드는 에이전트가 제시한 범위만 제공한다. "이번만 허용"은 `allow_once`, "이 대화 동안 허용"을 직접 골랐을 때만 `allow_always`로 답한다. 허용 선택지가 하나도 없으면 허락을 묻지 않고 `cancelled`로 답한다. 거절은 `reject_once`로만 답하며, 해당 선택지가 없으면 `cancelled`다. `reject_always`는 고르지 않는다.
 - 답마다 `external.permission_answered`(`executionId`, `toolCallId`, `kind`, `basis`: `rule`·`mode`·`person`, `outcome`: `allowed`·`allowed_always`·`rejected`·`cancelled`, `mode`)를 남긴다. 명령 글과 경로는 이 이벤트에 없다. 거절한 호출은 `tool.blocked`로 닫는다(규칙이면 `policy_denied`, 사람이면 `approval_declined`). 답 없이 닫힌 카드의 호출도 `tool.blocked`로 닫는다(만료면 `tool_timeout`, 요청 한도면 `tool_refused`).
 
 ## 질문

@@ -66,7 +66,7 @@ it('settles from recorded approval once and resurfaces for new Needs you evidenc
     db.prepare("UPDATE runs SET status='succeeded' WHERE id='run'").run();
     db.prepare(`INSERT INTO review_decisions
       (id,session_id,from_tree,to_tree,decision,note,created_at)
-      VALUES ('approval',?,'from','to','approved','',?)`).run(id, clock.nowIso());
+      VALUES ('approval',?,'tree','tree','approved','',?)`).run(id, clock.nowIso());
     triage.refresh(id);
     expect(triage.read(id)).toMatchObject({ settled: true, reason: 'proof_approved' });
     clock.advance(1000);
@@ -129,7 +129,7 @@ it('records an explicit manual Settle with its own reason even after Proof Brief
     db.prepare("UPDATE runs SET status='succeeded' WHERE id='run'").run();
     db.prepare(`INSERT INTO review_decisions
       (id,session_id,from_tree,to_tree,decision,note,created_at)
-      VALUES ('approval',?,'from','to','approved','',?)`).run(id, clock.nowIso());
+      VALUES ('approval',?,'tree','tree','approved','',?)`).run(id, clock.nowIso());
     expect(triage.set(id, true, session.revision)).toMatchObject({
       ok: true,
       triage: { reason: 'manual' },
@@ -150,7 +150,7 @@ it('restores the evidence watermark so an approval that was new before settle re
     db.prepare("UPDATE runs SET status='succeeded' WHERE id='run'").run();
     const approve =
       db.prepare(`INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at)
-      VALUES(?,?,'from','to','approved','',?)`);
+      VALUES(?,?,'tree','tree','approved','',?)`);
     approve.run('first', id, clock.nowIso());
     triage.set(id, true, session.revision);
     triage.set(id, false, (await repo.getSession(id))!.revision);
@@ -175,6 +175,7 @@ async function appliedReview(input: 'manual' | 'prior' | 'single' = 'single') {
   const { db, clock, triage, session } = f;
   const id = session.sessionId;
   db.prepare("UPDATE runs SET status='succeeded' WHERE id='run'").run();
+  worktree(db, id, clock.nowIso());
   const approve = db.prepare(`INSERT INTO review_decisions
     (id,session_id,from_tree,to_tree,decision,note,created_at)
     VALUES (?,?,'from','to','approved','',?)`);
@@ -222,7 +223,10 @@ it.each(['reverted', 'partial', 'uncertain'])(
       db.prepare(`INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at)
         VALUES ('new',?,'from','to','approved','',?)`).run(id, clock.nowIso());
       await restarted.refresh(id);
-      expect(restarted.read(id)).toMatchObject({ settled: true, reason: 'proof_approved' });
+      expect(restarted.read(id)).toMatchObject({
+        settled: false,
+        resurfaced: { reason: 'proof_withdrawn' },
+      });
     } finally {
       db.close();
     }
@@ -230,7 +234,7 @@ it.each(['reverted', 'partial', 'uncertain'])(
 );
 
 it.each(['manual', 'prior', 'single'] as const)(
-  'keeps settlement when a manual choice, earlier approval or no restored file still supports it: %s',
+  'rechecks whether a revert leaves unapplied changes after %s approval',
   async (input) => {
     const { db, id, triage, revert } = await appliedReview(input);
     try {
@@ -238,7 +242,12 @@ it.each(['manual', 'prior', 'single'] as const)(
       if (input === 'single') revert('partial', 'conflict');
       else revert();
       await triage.refresh(id);
-      expect(triage.read(id)).toEqual(previous);
+      if (input === 'prior')
+        expect(triage.read(id)).toMatchObject({
+          settled: false,
+          resurfaced: { reason: 'proof_withdrawn' },
+        });
+      else expect(triage.read(id)).toEqual(previous);
     } finally {
       db.close();
     }
@@ -252,7 +261,6 @@ it.each(['current', 'stale', 'blocked', 'newer_stale', 'newer_blocked'] as const
     try {
       const head = 'a'.repeat(40);
       const now = clock.nowIso();
-      worktree(db, id, now);
       const triage = new SessionTriage(db, clock, async (target, observed) => {
         expect(target).toBe(id);
         expect(observed).toMatchObject({ head, copyGeneration: 1 });
@@ -280,7 +288,7 @@ it.each(['current', 'stale', 'blocked', 'newer_stale', 'newer_blocked'] as const
   },
 );
 
-it('does not mistake a later, still-valid review approval for a new request after reverting the apply', async () => {
+it('reopens after revert even when a later approval remains on the unapplied tree', async () => {
   const { db, clock, id, triage, revert } = await appliedReview();
   try {
     clock.advance(1000);
@@ -288,7 +296,10 @@ it('does not mistake a later, still-valid review approval for a new request afte
       VALUES ('later',?,'from','to','approved','',?)`).run(id, clock.nowIso());
     revert();
     await triage.refresh(id);
-    expect(triage.read(id)).toMatchObject({ settled: true, reason: 'proof_approved' });
+    expect(triage.read(id)).toMatchObject({
+      settled: false,
+      resurfaced: { reason: 'proof_withdrawn' },
+    });
   } finally {
     db.close();
   }
@@ -357,7 +368,7 @@ it.each(['pr_merged', 'proof_approved', 'parent_merged'] as const)(
         if (kind === 'proof_approved')
           db.prepare(`INSERT INTO review_decisions
       (id,session_id,from_tree,to_tree,decision,note,created_at)
-      VALUES (?,?,'from','to','approved','',?)`).run(key, id, clock.nowIso());
+      VALUES (?,?,'tree','tree','approved','',?)`).run(key, id, clock.nowIso());
         else triage.observe(id, kind, `source:${key.repeat(40)}`, clock.nowIso(), 1);
       };
       expect(

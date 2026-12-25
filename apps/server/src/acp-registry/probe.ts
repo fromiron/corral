@@ -6,6 +6,7 @@ export type ProbeResult = {
   detectedVersion?: string | null;
   detectedProtocolVersion?: ExternalAgent['detectedProtocolVersion'];
   authMethods?: ExternalAgent['authMethods'];
+  imageInput?: boolean;
 };
 export type AgentProber = (
   command: readonly string[],
@@ -28,5 +29,6 @@ export const probeAgent: AgentProber = async (
     detectedVersion: result.detectedVersion ?? null,
     detectedProtocolVersion: result.detectedProtocolVersion ?? null,
     authMethods: result.authMethods ?? null,
+    imageInput: result.imageInput === true,
   };
 };

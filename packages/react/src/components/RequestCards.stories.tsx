@@ -423,6 +423,7 @@ const secretApproval = (
     commandPreview,
     shell: 'bash',
     cwd: '.',
+    workspaceKind: 'worktree',
     envSlots,
     reason: 'Publishing the package needs your npm token. The release script reads it once.',
     revision: 1,

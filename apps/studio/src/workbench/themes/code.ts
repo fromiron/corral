@@ -162,7 +162,26 @@ export function terminalTheme(colors: TerminalColors, palette: Palette | null): 
   };
 }
 
-export const DEFAULT_DIFF_THEMES = { dark: 'github-dark', light: 'github-light' } as const;
+export const DEFAULT_DIFF_THEMES = {
+  dark: 'corral-github-dark',
+  light: 'corral-github-light',
+} as const;
+export const READABLE_ON_CHANGE = {
+  dark: { '#f97583': '#fba9b2', '#b392f0': '#cbb5f5', '#79b8ff': '#90c4ff' },
+  light: { '#e36209': '#944006', '#d73a49': '#a62d38', '#6f42c1': '#6b3fb9' },
+} as const;
+
+export function readableOnChange<Theme extends object>(theme: Theme, type: 'light' | 'dark') {
+  const colors: Record<string, string> = READABLE_ON_CHANGE[type];
+  const recolored: Theme = JSON.parse(
+    JSON.stringify(theme).replace(
+      /#[0-9a-f]{6}(?=")/giu,
+      (color) => colors[color.toLowerCase()] ?? color,
+    ),
+  );
+  return { ...recolored, name: DEFAULT_DIFF_THEMES[type] };
+}
+
 export const NAMED_DIFF_THEMES = { dark: 'corral-dark', light: 'corral-light' } as const;
 export type DiffThemes = typeof DEFAULT_DIFF_THEMES | typeof NAMED_DIFF_THEMES;
 

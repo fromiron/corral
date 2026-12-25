@@ -832,6 +832,19 @@ it('announces the instruction without a link or a run number', async () => {
   );
 });
 
+it('places a delivered instruction inside the run that read it, not after its answer', () => {
+  const steer = entry();
+  const asked = request({ entryId: 'entry_asked', runId: steer.runId, state: 'started' });
+  const { directive } = record('delivered');
+  const read = placeEntries([asked, steer], () => directive);
+  expect(read.readWithin.get(steer.runId ?? '')).toEqual([steer]);
+  expect(read.emptyFor.get(steer.entryId)).toBe(asked.entryId);
+  expect(placeEntries([asked, steer], () => undefined).readWithin.size).toBe(1);
+  for (const status of ['queued', 'not_delivered', 'expired'] as const)
+    expect(placeEntries([asked, steer], () => ({ ...directive, status })).readWithin.size).toBe(0);
+  expect(placeEntries([steer], () => directive).readWithin.size).toBe(0);
+});
+
 it('a carried request is placed once: right under its source, under an unread one, and alone', () => {
   const steer = entry();
   const carried = carriedStarted;

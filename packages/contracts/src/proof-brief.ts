@@ -148,6 +148,7 @@ export const CriteriaMatrixBlock = z.strictObject({
     z.strictObject({
       index: z.int().positive(),
       text: z.string(),
+      isDefault: z.literal(true).optional(),
       meetingItemId: Identifier.optional(),
       meetingDissentCardIds: z.array(Identifier).optional(),
       reviewFindings: z.array(

@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,7 +52,7 @@ type Operation<Owner extends { sessionId: string }> = {
   started: Promise<boolean>;
   resolveStarted: (started: boolean) => void;
   child?: ChildProcess;
-  input: OwnedCommandInput<Owner>;
+  owner: Owner;
   key: string;
   output: CheckOutput | null;
   completion: Promise<OwnedCommandReport>;
@@ -80,6 +81,7 @@ export class CommandCapacityError extends Error {
 /** Callers retain the worktree writer lease until completion AND confirmed cleanup. */
 export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> {
   private readonly operations = new Map<string, Operation<Owner>>();
+  private readonly completedIds: string[] = [];
   private readonly maxActiveProcesses: number;
   private activeProcesses = 0;
 
@@ -104,7 +106,9 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     authorizeDispatch?: () => void,
     prepareDispatch?: () => Promise<() => void>,
   ) {
-    const key = JSON.stringify([input, Boolean(secret)]);
+    const key = createHash('sha256')
+      .update(JSON.stringify([input, Boolean(secret)]))
+      .digest('hex');
     const existing = this.operations.get(input.operationId);
     if (existing) {
       if (existing.key !== key)
@@ -115,7 +119,6 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
         started: existing.started,
       };
     }
-    if (this.operations.size >= 4096) throw new Error('Command operation retention limit reached');
     if (this.activeProcesses >= this.maxActiveProcesses)
       throw new CommandCapacityError(this.maxActiveProcesses);
     let resolveStarted: (value: boolean) => void = () => {};
@@ -125,7 +128,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     const operation: Operation<Owner> = {
       started,
       resolveStarted,
-      input,
+      owner: input.owner,
       key,
       output: CheckOutput.forCommand(
         Boolean(secret),
@@ -140,6 +143,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     this.activeProcesses += 1;
     operation.completion = this.execute(
       operation,
+      input,
       cancellation,
       secret ? undefined : observe,
       secret,
@@ -149,7 +153,17 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       (report) => {
         operation.report = report;
         // Uncertain termination must keep its reservation even after completion settles.
-        if (report.cleanupConfirmed) this.activeProcesses -= 1;
+        if (report.cleanupConfirmed) {
+          this.activeProcesses -= 1;
+          operation.output = null;
+          delete operation.child;
+          operation.stop = () => {};
+          this.completedIds.push(report.operationId);
+          if (this.completedIds.length > 4096) {
+            const oldest = this.completedIds.shift();
+            if (oldest !== undefined) this.operations.delete(oldest);
+          }
+        }
         return report;
       },
       (error) => {
@@ -168,11 +182,11 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
   }
 
   list(owner: { sessionId: string }) {
-    return [...this.operations.values()]
-      .filter((op) => op.input.owner.sessionId === owner.sessionId)
-      .map((op) => ({
-        operationId: op.input.operationId,
-        owner: op.input.owner,
+    return [...this.operations]
+      .filter(([, op]) => op.owner.sessionId === owner.sessionId)
+      .map(([operationId, op]) => ({
+        operationId,
+        owner: op.owner,
         state: op.report?.state ?? 'running',
         cleanupConfirmed: op.report?.cleanupConfirmed ?? false,
       }));
@@ -238,6 +252,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
 
   private async execute(
     operation: Operation<Owner>,
+    input: OwnedCommandInput<Owner>,
     cancellation: ToolCancellation,
     observe?: () => CandidateOutput,
     secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
@@ -245,7 +260,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     prepareDispatch?: () => Promise<() => void>,
   ): Promise<OwnedCommandReport> {
     let candidates: CandidateOutput | undefined;
-    const { input, output } = operation;
+    const { output } = operation;
     let child: ChildProcess | undefined;
     let started: Promise<void> | undefined;
     let cancelled = cancellation.aborted;

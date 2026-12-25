@@ -16,7 +16,7 @@ import {
   formatClock,
 } from '@corral/react/components';
 import { X } from '@corral/react/icons';
-import { useSearch } from '@tanstack/react-router';
+import { useRouter, useSearch } from '@tanstack/react-router';
 import {
   type CSSProperties,
   type ReactNode,
@@ -26,6 +26,7 @@ import {
   useState,
 } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
@@ -108,6 +109,8 @@ export function MeetingPage({
   onDisplayedAnswers?: (refs: CompletionRef[]) => void;
 }) {
   const { meetings } = useServices();
+  const router = useRouter();
+  const unnamed = session.autoTitle === true;
   const t = useTranslations('Meetings');
   const [view, setView] = useState<MeetingView | null>(null);
   const [error, setError] = useState('');
@@ -120,6 +123,10 @@ export function MeetingPage({
       const next = await meetings.view(sessionId);
       if (requestId !== refreshId.current) return;
       setView(next);
+      if (unnamed && next?.rounds.some((round) => round.message)) {
+        projectsChanged();
+        void router.invalidate();
+      }
       if (next && onDisplayedAnswers) {
         onDisplayedAnswers(
           next.rounds.flatMap<CompletionRef>((round) =>
@@ -142,7 +149,7 @@ export function MeetingPage({
       if (requestId !== refreshId.current) return;
       setLoadError(failure instanceof Error ? failure.message : t('loadFailed'));
     }
-  }, [meetings, sessionId, t, onDisplayedAnswers]);
+  }, [meetings, sessionId, t, onDisplayedAnswers, unnamed, router]);
   useEffect(() => {
     const watch = watchRefresh(refresh, null);
     return () => {

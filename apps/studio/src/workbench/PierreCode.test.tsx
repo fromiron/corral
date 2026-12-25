@@ -23,6 +23,7 @@ const shown = vi.hoisted(() => ({
 }));
 vi.mock('@pierre/diffs/worker/worker.js?worker', () => ({ default: class {} }));
 vi.mock('@pierre/diffs', () => ({
+  getResolvedOrResolveTheme: async (name: string) => ({ name }),
   registerCustomTheme: (name: string, load: () => Promise<unknown>) =>
     void load().then((theme) => shown.registered.push({ name, theme })),
 }));
@@ -208,11 +209,11 @@ it.each(sources)(
   async (_name, node) => {
     await render(node());
     expect(shown.views.at(-1)?.options.theme).toEqual({
-      dark: 'github-dark',
-      light: 'github-light',
+      dark: 'corral-github-dark',
+      light: 'corral-github-light',
     });
     expect(shown.pool.setRenderOptions).toHaveBeenLastCalledWith({
-      theme: { dark: 'github-dark', light: 'github-light' },
+      theme: { dark: 'corral-github-dark', light: 'corral-github-light' },
     });
   },
 );
@@ -228,6 +229,8 @@ it.each(sources)(
     expect(shown.pool.setRenderOptions).toHaveBeenLastCalledWith({ theme: named });
     expect(shown.registered.map((each) => each.name).sort()).toEqual([
       'corral-dark',
+      'corral-github-dark',
+      'corral-github-light',
       'corral-light',
     ]);
     expect(JSON.stringify(shown.registered)).toContain('var(--syntax-keyword)');

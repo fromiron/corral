@@ -26,6 +26,7 @@ const withLive = (live: ReadonlyMap<string, WorkRow>) => (row: WorkRow) => {
         runId: now.runId,
         terminalId: now.terminalId,
         at: now.at,
+        result: now.result,
       }
     : row;
 };

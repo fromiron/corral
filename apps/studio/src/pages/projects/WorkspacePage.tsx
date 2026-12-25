@@ -693,7 +693,7 @@ type Copy =
     };
 
 /** Each active session's working copy and its Git state; what cannot be read stays unknown. */
-function useWorkingCopies(sessions: WorkSession[]) {
+function useWorkingCopies(projectId: string, sessions: WorkSession[]) {
   const { workspaces } = useServices();
   const [copies, setCopies] = useState<Map<string, Copy> | null>(null);
   const [version, setVersion] = useState(0);
@@ -704,6 +704,24 @@ function useWorkingCopies(sessions: WorkSession[]) {
   useEffect(() => {
     void version;
     if (!workspaces) return setCopies(new Map());
+    const active = ids ? ids.split('\n') : [];
+    if (workspaces.projectWorktrees) {
+      const reading = new AbortController();
+      const show = (copyOf: (id: string) => Copy) => {
+        if (!reading.signal.aborted) setCopies(new Map(active.map((id) => [id, copyOf(id)])));
+      };
+      workspaces.projectWorktrees(projectId, reading.signal).then(
+        (found) => {
+          const bySession = new Map(found.map((row) => [row.worktree.sessionId, row]));
+          show((id) => {
+            const row = bySession.get(id);
+            return row ? { state: 'copy', ...row } : { state: 'none' };
+          });
+        },
+        () => show(() => ({ state: 'unknown' })),
+      );
+      return () => reading.abort();
+    }
     let live = true;
     const read = async (sessionId: string): Promise<Copy> => {
       const worktree = await workspaces.worktree(sessionId).catch(() => undefined);
@@ -722,7 +740,7 @@ function useWorkingCopies(sessions: WorkSession[]) {
       };
     };
     void (async () => {
-      const queue = ids ? ids.split('\n') : [];
+      const queue = [...active];
       const found = new Map<string, Copy>();
       // A few at a time: a project can hold hundreds of sessions.
       await Promise.all(
@@ -736,13 +754,13 @@ function useWorkingCopies(sessions: WorkSession[]) {
     return () => {
       live = false;
     };
-  }, [workspaces, ids, version]);
+  }, [workspaces, projectId, ids, version]);
   return { copies, reread: () => setVersion((value) => value + 1) };
 }
 
 const SETUP_COLOR = { setupRunning: 'blue', setupFailed: 'red', setupUncertain: 'amber' } as const;
 
-/** The source folder, and each session's working copy (path, branch, uncommitted, session). */
+/** The source folder, and each session's working copy (branch, uncommitted, session). */
 function EnvironmentPanel({
   projectId,
   folder,
@@ -757,7 +775,7 @@ function EnvironmentPanel({
   const tFiles = useTranslations('Files');
   const tGit = useTranslations('Git');
   const navigation = useSettingsNavigation();
-  const { copies, reread } = useWorkingCopies(sessions);
+  const { copies, reread } = useWorkingCopies(projectId, sessions);
   const noInfo = t('noInfo');
   const binding = folder.state === 'ready' ? folder.binding : null;
   const rows = sessions.flatMap((session) => {
@@ -816,7 +834,6 @@ function EnvironmentPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>{t('session')}</TableHead>
-                <TableHead>{t('path')}</TableHead>
                 <TableHead>{t('branch')}</TableHead>
                 <TableHead>{t('changes')}</TableHead>
               </TableRow>
@@ -858,8 +875,6 @@ function EnvironmentPanel({
                       </Badge>
                     ) : null}
                   </TableCell>
-                  {/* No API reports a copy's location; it is not guessed. */}
-                  <TableCell>{noInfo}</TableCell>
                   <TableCell>
                     {copy.state === 'copy' && copy.git?.branch
                       ? copy.git.branch

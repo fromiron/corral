@@ -138,6 +138,7 @@ export const RunInput = z.strictObject({
   verificationScope: z.enum(['targeted', 'release']).optional(),
   brief: z.string().min(1),
   criteria: z.array(z.string().min(1)).min(1).max(20),
+  defaultCriteria: z.literal(true).optional(),
 });
 export type RunInput = z.infer<typeof RunInput>;
 

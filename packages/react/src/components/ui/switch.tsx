@@ -58,6 +58,10 @@ const METRICS = {
 // Gap between a resting thumb and each track edge (track = thumb + 4).
 const THUMB_OFFSET = 2;
 // Pointer travel (px) before a press becomes a drag, so a wobbly tap still toggles.
+const trackOn = (token: string) =>
+  `light-dark(var(${token}), color-mix(in oklab, var(${token}), black 6%))`;
+const TRACK_ON = trackOn('--emphasis');
+const TRACK_ON_HOVER = trackOn('--emphasis-hover');
 const DRAG_DEAD_ZONE = 2;
 
 const Switch = forwardRef<HTMLDivElement, SwitchProps>(
@@ -268,8 +272,8 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             // light mode, lighter in dark).
             backgroundColor: checked
               ? hovered
-                ? 'var(--emphasis-hover)'
-                : 'var(--emphasis)'
+                ? TRACK_ON_HOVER
+                : TRACK_ON
               : hovered
                 ? 'color-mix(in oklab, var(--accent), rgb(var(--overlay)) 10%)'
                 : 'var(--accent)',

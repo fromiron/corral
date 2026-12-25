@@ -10,6 +10,22 @@ export const effectiveReviewDecisions = `(
   SELECT d.rowid AS rowid, d.* FROM review_decisions d WHERE d.id NOT IN (${withdrawn})
 )`;
 
+export const recordedCopyApplication = `(
+  SELECT w.session_id, w.copy_generation, w.removed_at,
+    CASE WHEN i.id IS NULL THEN CASE WHEN l.session_id IS NULL THEN w.base_tree ELSE l.common_tree END
+      WHEN i.state='applied' AND i.decision_id NOT IN (${withdrawn}) THEN i.to_tree
+    END AS original_tree, i.to_tree AS attempted_tree, i.decision_id
+  FROM session_worktrees w
+  LEFT JOIN result_copy_lineage l ON l.session_id=w.session_id AND l.generation=w.copy_generation
+  LEFT JOIN integrations i ON i.rowid=(
+    SELECT a.rowid FROM integrations a
+    LEFT JOIN run_integration_decisions g ON g.decision_id=a.decision_id
+    WHERE a.session_id=w.session_id AND
+      (g.generation=w.copy_generation OR (g.generation IS NULL AND a.created_at>=w.created_at))
+    ORDER BY a.rowid DESC LIMIT 1
+  )
+)`;
+
 export function withdrawApplyDecision(
   db: Db,
   sessionId: string,

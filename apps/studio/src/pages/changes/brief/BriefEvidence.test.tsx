@@ -75,6 +75,7 @@ it.each([
   ],
   ['the only one, by name', ['unit'], ['pass'], 'unit passed'],
   ['how many passed', ['unit', 'lint'], ['pass', 'pass'], '2 passed'],
+  ['how many of the registered ones ran', ['unit', 'lint'], ['pass', 'not_run'], '1 of 2 passed'],
   ['that none ran', [], [], 'Not run'],
 ] as const)('says on the closed checks row %s', async (_what, names, verdicts, said) => {
   const rows = names.map((name, index) => check(name, verdicts[index] as 'pass'));
@@ -82,6 +83,21 @@ it.each([
   expect(head(container, 'checks')?.getAttribute('aria-expanded')).toBe('false');
   expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
 });
+
+it.each([
+  ['newly_failing', 'pass', 'unit failed · newly failing'],
+  ['unchanged', 'fail', 'unit failed · failed before the change too'],
+  ['only_on_head', 'not_run', 'unit failed'],
+] as const)(
+  'says whether a failure is new when the base was checked: %s',
+  async (change, base, said) => {
+    const rows = [
+      { ...check('unit', 'fail'), base: { verdict: base, provenance: observed(BASE) }, change },
+    ];
+    const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
+    expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
+  },
+);
 
 it('never counts a check of an earlier version as this one passing', async () => {
   const rows = [check('unit', 'pass', true)];
@@ -127,6 +143,22 @@ it('gathers what has nothing to show in one last line instead of empty rows', as
     (item) => item.dataset.evidence,
   );
   expect(names.slice(-2)).toEqual(['writes', 'absent']);
+});
+
+it('leaves out the criterion Corral filled in until something is recorded against it', async () => {
+  const filled = {
+    index: 1,
+    text: 'Do what the request asks.',
+    isDefault: true as const,
+    linkedChecks: [],
+    reviewFindings: [],
+    counterFindings: [],
+  };
+  const { container } = await mount(
+    briefView({ criteriaMatrix: criteriaBlock({ rows: [filled] }) }),
+  );
+  expect(row(container, 'criteria')).toBeNull();
+  expect(container.textContent).not.toContain(filled.text);
 });
 
 it('opens the criteria when a link asks for one, again after they were closed', async () => {

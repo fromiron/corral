@@ -38,6 +38,7 @@ import {
   type IntegrationState,
   latestChecks,
   resultSummary,
+  shownCriteria,
 } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
@@ -212,6 +213,7 @@ export function RunResult({
   const { verdict } = bundle;
   const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
+  const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
     verdict.checks.kind === 'unconfigured' &&
@@ -283,13 +285,22 @@ export function RunResult({
             <Button
               variant="secondary"
               size="compact"
-              onClick={() => onOpenChanges({ scope: 'run', runId })}
+              onClick={() =>
+                onOpenChanges(
+                  bundle.source === 'worktree'
+                    ? {
+                        scope: 'session',
+                        ...(bundle.changes.kind === 'snapshot' && bundle.changes.files[0]
+                          ? { file: bundle.changes.files[0].path }
+                          : {}),
+                      }
+                    : { scope: 'run', runId },
+                )
+              }
             >
               {verdictLabel('review')}
             </Button>
-          ) : !quietInterruption &&
-            bundle.verdict?.nextAction === 'inspect_failure' &&
-            onInspect ? (
+          ) : !unfinished && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
             <Button variant="ghost" size="compact" onClick={onInspect}>
               {traceLabel('inspectFailure')}
             </Button>
@@ -317,7 +328,7 @@ export function RunResult({
                       })}
                 </button>
               ) : null}
-              {onInspect && verdict?.nextAction !== 'inspect_failure' ? (
+              {onInspect && (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
                 <button type="button" onClick={onInspect} className={lineAction}>
                   <Activity aria-hidden size={12} />
                   {panelLabel('trace')}
@@ -327,11 +338,6 @@ export function RunResult({
             {quietInterruption && verdict ? (
               <div className="flex flex-wrap items-center gap-2">
                 <RunVerdictLine verdict={verdict} bundle={bundle} />
-                {verdict.nextAction === 'inspect_failure' && onInspect ? (
-                  <Button variant="ghost" onClick={onInspect}>
-                    {traceLabel('inspectFailure')}
-                  </Button>
-                ) : null}
               </div>
             ) : null}
             {bundle.verdict ? (
@@ -708,14 +714,15 @@ function Criteria({
   onOpen: ((criterion: number) => void) | undefined;
 }) {
   const t = useTranslations('RunResult');
-  if (!criteria.rows.length) return null;
+  const rows = shownCriteria(criteria.rows);
+  if (!rows.length) return null;
   return (
     <ol
       aria-label={t('group.criteria')}
       data-testid="run-result-criteria"
       className="m-0 flex list-none flex-col gap-1 p-0"
     >
-      {criteria.rows.map((row) => {
+      {rows.map((row) => {
         const required = row.reviewFindings.filter((finding) => finding.severity === 'required');
         const advisory = row.reviewFindings.length - required.length + row.counterFindings.length;
         const said = (
