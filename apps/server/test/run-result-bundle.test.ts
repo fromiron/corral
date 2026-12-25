@@ -974,6 +974,7 @@ it('records the approval separately when one file is written and another changes
   );
   assert(changed);
   expect(receipt.state).toBe('partial');
+  expect((await s.repo.getSession(s.sessionId))?.triage).toBeUndefined();
   expect(receipt.files).toContainEqual({
     path: changed,
     action: 'write',
