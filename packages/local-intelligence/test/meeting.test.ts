@@ -61,7 +61,7 @@ describe('meeting selector', () => {
       '다음 주에 다시 얘기하면 어떨까요?',
       { defer: '한 주 미루고 더 의견을 듣죠.' },
       { aborted: false, onCancel: () => () => {} },
-      { last: '다음 주에 다시 얘기하면 어떨까요?', speakers: ['P1'], board: [] },
+      { replies: [{ text: '다음 주에 다시 얘기하면 어떨까요?', speaker: 'P1' }], board: [] },
     );
     expect(result).toEqual([{ action: 'defer', score: 1 }]);
   });

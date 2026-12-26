@@ -1,8 +1,9 @@
 export const embeddingSize = 768;
 
-export function dot(a: ArrayLike<number>, b: ArrayLike<number>) {
+export function dot(input: ArrayLike<number>, weights: ArrayLike<number>, offset = 0) {
+  if (offset + input.length > weights.length) throw new Error('Incomplete meeting model vector');
   let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i]! * b[i]!;
+  for (let i = 0; i < input.length; i++) sum += input[i]! * weights[offset + i]!;
   return sum;
 }
 

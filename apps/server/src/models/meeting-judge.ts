@@ -250,19 +250,12 @@ export async function localNoteAction(
   if (!message) return null;
   const korean = /\p{Script=Hangul}/u.test(message);
   const replies = review.newest.flatMap(({ replies }) => replies).filter(({ text }) => text.trim());
-  const last = replies.at(-1)?.text.trim();
-  if (!last) return null;
+  if (!replies.length) return null;
   const scores = await rank(
     message,
     korean ? koreanNoteExamples : englishNoteExamples,
     cancellation,
-    korean
-      ? {
-          speakers: replies.map(({ speaker }) => speaker),
-          last,
-          board: review.cards,
-        }
-      : undefined,
+    korean ? { replies, board: review.cards } : undefined,
   );
   const action = scores?.[0]?.action;
   return action ? supportedNote(action, review) : null;

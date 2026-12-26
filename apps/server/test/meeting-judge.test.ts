@@ -583,33 +583,68 @@ it.skipIf(process.env.CORRAL_LOCAL_AI_LIVE !== '1' || !process.env.CORRAL_LOCAL_
     const delay =
       '임시 통행로가 14시간 동안 막힐 수도 있다고 합니다. 공지 원문부터 확인해야 합니다.';
     const later = Array.from({ length: 11 }, (_, i) => `${i + 1}월 행사 장소는 추후 협의합니다.`);
-    expect([
-      await judge([proposal, ['P1', reply]]),
-      await judge([proposal, ['P2', reply]]),
-      await judge([['P1', estimate]], [card]),
-      await judge([['P1', estimate]], [card.replace('45%', '12%')]),
-      await judge([['P1', estimate]], [card, ...later]),
-      await judge([['P1', delay]], [delay.replace('14시간', '14분')]),
-      await judge([['P1', '45%라는 건 어느 달과 비교한 수치인가요?']], [card]),
+    expect(await judge([proposal, ['P1', reply]])).toBe('defer');
+    expect(await judge([proposal, ['P2', reply]])).toBe('agreements');
+
+    expect(await judge([['P1', estimate]], [card])).toBe('skip');
+    expect(await judge([['P1', estimate]], [card.replace('45%', '12%')])).toBe('unverifiedFacts');
+    expect(await judge([['P1', estimate]], [card, ...later])).toBe('skip');
+    expect(await judge([['P1', delay]], [delay.replace('14시간', '14분')])).toBe('unverifiedFacts');
+
+    expect(await judge([['P1', '45%라는 건 어느 달과 비교한 수치인가요?']], [card])).toBe('defer');
+    expect(
       await judge(
         [['P1', '사용량이 28% 줄었다는 얘기를 들었어요. 원자료를 확인해 볼까요?']],
         [card],
       ),
+    ).toBe('unverifiedFacts');
+    expect(
       await judge(
         [['P1', '체험을 하루로 제한하는 데는 반대합니다. 주말 이용자가 불리합니다.']],
         [proposal[1]],
       ),
-    ]).toEqual([
+    ).toBe('remainingDissent');
+
+    expect(await judge([['P1', '앞의 45%는 6월 기록에 한정해서 계산한 수치인가요?']], [card])).toBe(
       'defer',
-      'agreements',
-      'skip',
-      'unverifiedFacts',
-      'skip',
-      'unverifiedFacts',
-      'defer',
-      'unverifiedFacts',
-      'remainingDissent',
-    ]);
+    );
+    expect(
+      await judge(
+        [['P1', '기존에는 45%였지만 이번 달 사용량이 57%나 줄었대요. 확인해 보시겠어요?']],
+        [card],
+      ),
+    ).toBe('unverifiedFacts');
+    expect(
+      await judge(
+        [['P1', '현재 잠정치로는 사용량이 45% 줄었다고 해요. 정확한지는 원자료를 봐야 합니다.']],
+        [card],
+      ),
+    ).toBe('skip');
+    expect(
+      await judge(
+        [['P1', '매장 운영비가 45% 줄었다고 하던데 아직 장부를 확인하지 못했습니다.']],
+        [card],
+      ),
+    ).toBe('unverifiedFacts');
+    expect(
+      await judge(
+        [['P1', '기부액이 16만원 더 늘 거라는 이야기를 들었는데 확인이 필요해요.']],
+        ['기부액이 16만원 정도 될 거라는 소식을 전해 들었다.'],
+      ),
+    ).toBe('unverifiedFacts');
+
+    expect(
+      await judge([
+        ['P1', '저는 오전에 창고를 개방했으면 좋겠습니다.'],
+        ['P2', '저는 저녁에 창고를 개방했으면 좋겠습니다.'],
+      ]),
+    ).toBe('decisionPoints');
+    expect(
+      await judge([
+        ['P1', '저는 오전에 창고를 개방했으면 좋겠습니다.'],
+        ['P2', '아침에 창고 문을 열자는 쪽에 한 표 더할게요.'],
+      ]),
+    ).toBe('agreements');
   },
   30_000,
 );

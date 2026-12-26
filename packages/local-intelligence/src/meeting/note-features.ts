@@ -12,7 +12,11 @@ export function replyFeatures(ids: string[], last: string) {
   const normalized = last.normalize('NFKC');
   const question = Number(normalized.includes('?'));
   const number = Number(/[0-9]/.test(normalized));
-  return [multiple, same, other, same * multiple, question, number, question * number];
+  return {
+    question,
+    speakers: [multiple, same, other, same * multiple],
+    claim: [question, number, question * number],
+  };
 }
 
 function compact(text: string) {
@@ -55,20 +59,57 @@ export function relevantCards(board: NoteCard[], message: string, last: string) 
 }
 
 const quantity =
-  /[-+]?\d+(?:[.,]\d+)*(?:[ \t]*(?:%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억]?원|건|도|장|(?:km|cm|mm|ms|kg|mg|mb|gb|m|g)(?![a-z])))?/g;
+  /([-+]?\d+(?:[.,]\d+)*)(?:[ \t]*(%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억]?원|건|도|장|(?:km|cm|mm|ms|kg|mg|mb|gb|m|g)(?![a-z])))?/g;
 
-export function meetingQuantities(text: string) {
+function measurements(text: string) {
   const normalized = text.normalize('NFKC').toLowerCase().replaceAll('−', '-');
-  return normalized.match(quantity)?.map((value) => value.replace(/[ \t]/g, '')) ?? [];
+  return Array.from(normalized.matchAll(quantity), (match) => ({
+    value: match[1]! + (match[2] ?? ''),
+    unit: match[2] ?? '',
+    match,
+  }));
 }
 
-export function repeatsQuantity(last: string, cards: NoteCard[]) {
-  const current = meetingQuantities(last);
-  if (!current.length) return false;
-  return cards.some((card) => {
-    const known = new Set(meetingQuantities(card.text));
-    return current.every((value) => known.has(value));
-  });
+export function meetingQuantities(text: string) {
+  return measurements(text).map(({ value }) => value);
+}
+
+export function proposalFeatures(first: string, last: string, similarity: number) {
+  const a = meetingQuantities(first);
+  const b = meetingQuantities(last);
+  const changed = a.length > 0 && b.length > 0 && a.join(' ') !== b.join(' ');
+  const left = compact(first);
+  const right = compact(last);
+  const length = Math.min(left.length, right.length);
+  let suffix = 0;
+  if (left !== right || changed) {
+    while (suffix < length && left.at(-1 - suffix) === right.at(-1 - suffix)) suffix++;
+  }
+  return [similarity, suffix / Math.max(1, length), Number(changed)];
+}
+
+type Measurements = ReturnType<typeof measurements>;
+
+function referencesEstimate(current: Measurements, previous: Measurements) {
+  const known = new Set(previous.map(({ value }) => value));
+  if (!current.some(({ value }) => known.has(value))) return false;
+  const units = new Set(previous.map(({ unit }) => unit));
+  return current.every(({ value, unit }) => known.has(value) || !units.has(unit));
+}
+
+function matchingSides(current: Measurements, previous: Measurements) {
+  if (current.length !== 1 || previous.length !== 1 || current[0]!.value !== previous[0]!.value)
+    return 0;
+  const before = (m: RegExpExecArray) => compact(m.input.slice(0, m.index));
+  const after = (m: RegExpExecArray) => compact(m.input.slice(m.index + m[0].length));
+  const claim = current[0]!.match;
+  const note = previous[0]!.match;
+  const subject = before(note);
+  const predicate = after(note).slice(0, 2);
+  return (
+    Number(subject.length >= 2 && before(claim).endsWith(subject)) +
+    Number(predicate.length === 2 && after(claim).startsWith(predicate))
+  );
 }
 
 export function boardFeatures(
@@ -84,30 +125,40 @@ export function boardFeatures(
     nearest = -Infinity;
   let closest: NoteCard | undefined;
   const value = compact(last);
-  const lastAmounts = meetingQuantities(last);
-  const current = lastAmounts.join(' ');
+  const lastAmounts = measurements(last);
+  const current = lastAmounts.map(({ value }) => value).join(' ');
+  let previous: Measurements = [];
+  let referenced = false;
   for (const card of cards) {
     const a = dot(document, card.vector);
     const b = dot(reply, card.vector);
+    const quantities = measurements(card.text);
+    if (lastAmounts.length && quantities.length)
+      referenced ||= referencesEstimate(lastAmounts, quantities);
     if (a + b > nearest) {
       nearest = a + b;
       closest = card;
+      previous = quantities;
     }
     discussion = Math.max(discussion, 2 * a - 1);
-    const amount = meetingQuantities(card.text).join(' ');
+    const amount = quantities.map(({ value }) => value).join(' ');
     if (current && amount && current !== amount) continue;
     if (value && value === compact(card.text) && current === amount) exact = 1;
     strength = Math.max(strength, Math.min(1, 2 * b - 1));
   }
   if (!closest) return null;
-  const proposed = new Set([...meetingQuantities(message), ...lastAmounts]);
-  const previous = meetingQuantities(closest.text);
+  const proposed = new Set([
+    ...meetingQuantities(message),
+    ...lastAmounts.map(({ value }) => value),
+  ]);
   const comparable = proposed.size > 0 && previous.length > 0;
-  const same = comparable && previous.every((n) => proposed.has(n));
+  const same = comparable && previous.every(({ value }) => proposed.has(value));
   const structured = ['agreement', 'dissent', 'unverified', 'issue', 'decision point'].includes(
     closest.kind,
   );
   return {
+    referenced,
+    matchingSides: matchingSides(lastAmounts, previous),
     exact,
     reply: strength,
     discussion,
