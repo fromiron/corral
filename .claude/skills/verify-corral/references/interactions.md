@@ -19,7 +19,10 @@ const { expect } = createRequire(env.REPO + '/apps/studio/package.json')('@playw
 const { withWriteReply, timelineKeys, firstFeedback } =
   await import(env.REPO + '/.claude/skills/verify-corral/scripts/probes.mjs');
 const button = (root, name) => root.getByRole('button', { name, exact: true });
-await button(page.getByRole('main'), 'New conversation').click();
+const start = button(page.getByRole('main'), 'New conversation');
+await expect(start.or(page.getByTestId('project-request')).first()).toBeVisible({ timeout: 20_000 });
+if (await start.isVisible()) await start.click();
+else await page.keyboard.press('Control+Alt+n');
 await page.waitForURL(url => url.pathname.startsWith('/sessions/session_'));
 const input = page.getByRole('textbox', { name: 'Request', exact: true });
 await expect(input).toBeVisible();

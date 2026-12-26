@@ -1,5 +1,5 @@
 <!--
-Open this pull request against `develop`, not `main`.
+Open this pull request against `develop`.
 Text inside comment markers like these is hidden once you submit. Delete a section that does not apply.
 -->
 
@@ -11,7 +11,7 @@ Text inside comment markers like these is hidden once you submit. Delete a secti
 
 <!--
 The behavior after this change, and where a reviewer should start reading.
-Name the spec you changed under docs/specs/, or say that behavior does not change.
+Name the existing document in AGENTS.md’s Active SSOT Index that you updated, if applicable.
 If it touches commands, runs or cancellation, say how it handles a resent command, a cancellation and a late result.
 -->
 
@@ -19,13 +19,13 @@ If it touches commands, runs or cancellation, say how it handles a resent comman
 
 <!--
 The commands you ran and what they showed, including the test that failed before the change.
-For a visible UI change: before and after screenshots, and keyboard and IME input if you changed text entry.
+Include before and after screenshots for visible UI changes. Check keyboard and IME input for text entry changes.
 What you did not run or could not verify, and why.
 -->
 
 ## Checklist
 
-- [ ] Behavior changes are written in the spec under `docs/specs/`, or nothing changes behavior.
+- [ ] The affected [active documents](../AGENTS.md#active-ssot-index) match the implementation, or no documented contract changed.
 - [ ] Changes to stored data, the API or the contracts are described above, with what happens to existing data.
 - [ ] Code copied from another project keeps its license notice.
 - [ ] No API keys, tokens, local paths or conversation text in the code, logs, screenshots or this description.

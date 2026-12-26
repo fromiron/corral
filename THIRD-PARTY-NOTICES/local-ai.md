@@ -1,6 +1,6 @@
 # Local AI model and runtime
 
-`@corral/local-intelligence` runs meeting analysis. The app does not bundle the model or the runtime library: `corral local-ai install` (or the settings panel) downloads them into the user's data directory from the URLs pinned in `packages/local-intelligence/src/bundle.json`, and checks each file's size and sha256.
+`@corral/local-intelligence` supplies local embeddings for meeting analysis and [project conversation recall](../docs/specs/features/transparent-context.md). The application ships the helper separately from the model and runtime library. `corral local-ai install` and the settings panel download those files into the user's data directory from the [pinned manifest](../packages/local-intelligence/src/bundle.json). The [installer](../packages/local-intelligence/src/install.ts) checks each file's size and SHA-256.
 
 | Item | Pinned version | License | Source |
 |---|---|---|---|

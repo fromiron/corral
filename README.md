@@ -32,41 +32,21 @@ When an agent says a bug is fixed, you can open the diff next to its answer, che
 
 ### Send a request
 
-Open **New conversation** and pick a model. A question can start without a folder. For a code change, follow the [Quickstart](docs/guides/quickstart.md) or try this in a project with a checkout form.
+Open **New conversation** and choose a model. You can ask a question without linking a folder.
+For a code change, link your project folder in **Settings** and choose **Where the next request runs**.
 
-> A failed payment shows the same error twice. Remove duplicates, keep distinct errors in order, and add a regression test.
+- **Worktree** starts from a commit by default. Select **Source HEAD + uncommitted changes** to include eligible local edits.
+- **Source folder** gives managed file tools read access. Shell commands can still change the originals.
 
-1. Open **Settings**, select your project under **Project** and link its folder. Review any shared skills, checks and setup commands before trusting them.
-2. In **Where the next request runs**, choose **Worktree** for a separate Git working copy. It starts from a commit by default. Select **Source HEAD + uncommitted changes** to include eligible local edits. With **Source folder**, managed file tools can only read, but commands can change the original files.
-3. Check **Permissions** and send. If you just changed permissions, Corral waits for confirmation before preparing the worktree or starting a new run. If saving fails, the draft stays put. Retry the setting, then send again.
+Review the repository's shared configuration and **Permissions** before sending. If the settings fail to save,
+your draft stays put. The [Quickstart](docs/guides/quickstart.md) walks through a fix from linking a folder to reviewing and applying changes.
 
-The conversation list marks unsent drafts on this device, and you can pin conversations across projects. **Needs you** collects the runs waiting for you: read why each one stopped and answer there. While you work in Studio, [in-app notifications](docs/specs/features/in-app-notifications.md) can take you to another conversation when a run succeeds, fails or needs your input.
+### Follow and resume work
 
-### Ask the assistant
-
-The [assistant](docs/specs/features/assistant.md) sits at the top of the sidebar and knows every project. **Status** lists what waits for you, what is running and what finished, with failed checks and unapplied changes first. It is drawn from Corral's records and needs no model.
-
-Ask it what to do next, and it can propose a bot, a meeting or a piece of work as a card. Nothing is created until you press the card's button. The assistant does not edit files or run commands.
-
-## Follow the work
-
-Keep an editor, a terminal or a browser beside the conversation. While work is in progress, send a message to change direction. To save it for later, press **Alt+Enter**. The activity line shows current work and lets you stop it.
-
-### Compare approaches
-
-Before sending, choose **Compare models** and select two or more models. Each gets the same request in its own conversation. In a Git project, each starts in a separate worktree from the same starting point. Compare the answers, settings, diffs, checks and reported usage side by side.
-
-### Check the result
-
-Choose **Review changes** under an answer. The changes open beside the conversation and read from top to bottom: the files, then the **Evidence** for them.
-
-- Open a file where it stands, comment on its lines and mark it **Reviewed**. **Request changes** sends your comments back to the agent.
-- **Checks** shows the output of your project's registered checks. When one fails after a run, Corral runs it on the starting version too and says whether it is **newly failing** or **failed before the change too**. Rerun checks after the files change.
-- For a configured visual scenario, compare browser captures of both versions.
-- **Apply** copies the changes to your source folder. The menu beside it records an approval without applying, and the approval covers only the version you reviewed. A conversation with unapplied changes is not marked done.
-- To share a branch instead, open **Git** from the **⋯** menu, commit and push. When opening a pull request, choose the **Base** branch and review the proposed description and evidence.
-
-If a run is interrupted, choose **Continue from where it stopped** at the end of that answer. When there is no point to continue from, **Run original request again** starts it over.
+- **Needs you** collects requests awaiting input or approval. The [assistant](docs/specs/product-contract.md#6-비서와-회의) can show **Status** without a model call.
+- Choose **Send to → Add to this work** in the composer to steer a run, or press **Alt+Enter** to queue a separate request. If the run succeeds before reading your message, Corral [carries it forward](docs/specs/features/composer-flow.md#대기-요청과-넘겨받기). Failed and cancelled runs skip that handoff.
+- **Compare models** sends the same request to multiple models in separate conversations. In a Git project each starts in its own worktree. Open **Review changes** to check the tested version and rerun checks after edits.
+- New workspaces [resume eligible interrupted work](docs/specs/execution-and-safety.md#중단된-작업-이어가기) automatically after restart. If a run stays interrupted, check the recovery options under the answer. **Run original request again** starts over.
 
 ### Work from GitHub
 
@@ -76,9 +56,9 @@ Open a linked PR from **Session details**. **Brief** shows evidence for the comp
 
 ## Plans, advice and meetings
 
-In a **New meeting**, pick a team or choose the participants yourself. **Answer apart** collects independent answers. Settle the open questions and disagreements in the **Decisions** beside the conversation, then choose **Hand off to work** to start it or leave a draft. The meeting shows how the work turned out, so you can take it back to the same participants.
+In a **New meeting**, pick a team or individual participants. Choose **Answer apart** to collect independent replies. Review the decisions and remaining disagreements before choosing **Hand off to work**. You can start work when the destination is ready. If that conversation already has an active request or a draft being edited, the handoff stays a draft.
 
-Save the participants you call often as [bots and teams](docs/specs/features/meeting-bots.md) in **Library → Bots**. Built-in ones are ready to use, and a team can be exported to a file and imported elsewhere. You can also open a meeting from a passage of an answer, one of your requests or your review comments.
+Save the participants you call often as [bots and teams](docs/specs/features/meeting-decisions.md#봇과-팀의-저장-범위) in **Library → Bots**. Built-in ones are ready to use, and a team can be exported to a file and imported elsewhere. You can also open a meeting from a passage of an answer, one of your requests or your review comments.
 
 Ask for the outcome in your own words. The agent decides which steps and tools to use. To discuss the approach first, start the message with `/plan`. To have the agent work through implementation and verification for this request, use `/persistent`.
 
@@ -89,16 +69,16 @@ Choose **Use this answer** to show a suggested answer on this device. **Show ori
 ## Reuse and automate
 
 - **Library** holds what you give your agents: skills, bots, MCP servers, hooks and extensions, and the Harnesses that combine them.
-- **Schedules** in a project's settings repeat a request. A schedule can run every time, or only when files or open pull requests have changed. See [Scheduled runs](docs/specs/features/scheduled-runs.md).
-- **Other coding agents** can hand work to Corral through `corral mcp`, follow it and run your registered checks. Approvals and questions still come to you. Copy the command from **Settings → About → Connect other agents**. See [Work from outside](docs/specs/features/external-work.md).
+- **Schedules** in a project's settings repeat a request. A schedule can run every time, or only when files or open pull requests have changed. See [Scheduled runs](docs/specs/execution-and-safety.md#예약-실행).
+- **Other coding agents** can hand work to Corral through `corral mcp`, follow it and run your registered checks. Approvals and questions still come to you. Copy the command from **Settings → About → Connect other agents**. See [Work from outside](docs/specs/api-contract.md#cli와-외부-에이전트).
 
 ## What Corral can see
 
-The desktop app runs a local server and stores conversation and run history in SQLite. Unsent drafts stay in browser storage on the device. A connected model receives the request and the context supplied to it, which can include files and tool output. Live calls can incur charges. After the first answer in an untitled conversation, Corral makes one short extra request to the same model to name it.
+The desktop app stores conversation and run history in local SQLite. Unsent drafts stay in browser storage on this device. The model receives your request and its context, which may include file contents and tool output. Live calls can incur charges. A live native conversation with automatic naming can make one extra request to the same model after a successful answer. External agents, meetings and side questions are excluded.
 
 | | Native execution | External agents |
 | --- | --- | --- |
-| Runtime | Corral runs the model through [Pi](https://github.com/earendil-works/pi) and manages tools, skills and extensions. | Agents such as Cursor, Codex ACP and Claude Code ACP can handle a conversation through the [Agent Client Protocol (ACP)](docs/specs/features/acp-adapter.md). |
+| Runtime | Corral runs the model through [Pi](https://github.com/earendil-works/pi) and manages tools, skills and extensions. | Agents such as Cursor, Codex ACP and Claude Code ACP can handle a conversation through the [Agent Client Protocol (ACP)](docs/specs/llm-runtime.md#acp-외부-에이전트). |
 | Records | Compare the context sent in successive recorded requests. Inspect tool calls, permission decisions, reported tokens, cached input and cost estimates. | Distinguish agent-reported activity from file changes Corral observes through snapshots. Internal model requests and full context are unavailable. |
 | Permissions | Corral applies the selected policies to managed tools. | The agent uses its own policies. Corral handles supported permission requests the agent sends. |
 
@@ -112,8 +92,6 @@ Open **Trace → Request history** to inspect an earlier request. In **Events**,
 - **Brief** brings together completion criteria, checks, visual comparisons and their sources.
 - **Trace** shows the observed actions and evidence behind a conversation’s requests.
 - **Harness** defines the tools, skills and extensions available to an execution.
-
-See the [Glossary](docs/specs/glossary.md).
 
 ## Download
 
@@ -185,29 +163,9 @@ Run `pnpm deps:check` when dependencies change. The full `pnpm release:gate` inc
 
 ## Documentation
 
-The [specifications](docs/specs/README.md) define current behavior. Most are in Korean.
-
-| Topic | Documentation |
-| --- | --- |
-| Getting started | [Quickstart](docs/guides/quickstart.md) · [Model connections](docs/guides/models.md) · [Desktop](apps/desktop/README.md) |
-| Product | [Vision](VISION.md) · [Scope](docs/specs/product.md) · [Constitution](docs/specs/constitution.md) |
-| Workbench | [Workbench](docs/specs/workbench.md) · [Session panel](docs/specs/features/session-panel.md) · [Steering](docs/specs/features/steering.md) |
-| Collaboration | [Assistant](docs/specs/features/assistant.md) · [Meetings](docs/specs/features/meeting-decisions.md) · [Comparing attempts](docs/specs/features/compare.md) · [Advisor](docs/specs/features/advisor.md) |
-| Review | [Brief](docs/specs/features/proof-brief.md) · [GitHub work](docs/specs/features/github-work.md) · [Pull requests](docs/specs/features/pull-requests.md) |
-| Reuse | [Library](docs/specs/features/library.md) · [Bots and teams](docs/specs/features/meeting-bots.md) · [Scheduled runs](docs/specs/features/scheduled-runs.md) · [Work from outside](docs/specs/features/external-work.md) |
-| Execution | [Architecture](docs/specs/architecture.md) · [Execution and safety](docs/specs/execution-and-safety.md) · [Harness](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
-| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Testing](docs/guides/testing.md) · [Release](docs/guides/release.md) |
-
-## Repository layout
-
-| Path | Role |
-| --- | --- |
-| `apps/studio`, `packages/react` | Workbench, conversations, meetings, comparison and review |
-| `apps/desktop` | Electron shell and packaged local runtime |
-| `apps/server`, `packages/client` | Local service, REST/SSE and client |
-| `packages/core`, `packages/contracts` | Coordinator, request and execution contracts, run controls |
-| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence`, `packages/code-intelligence` | Storage, execution adapters, shared runtime logic, optional local embeddings and code analysis |
-| `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, testing and release tooling |
+- [Quickstart](docs/guides/quickstart.md) · [Model connections](docs/guides/models.md) · [Desktop](apps/desktop/README.md) · [CLI](packages/cli/README.md)
+- [Contributing](CONTRIBUTING.md) · [Testing](docs/guides/testing.md) · [Release](docs/guides/release.md)
+- The [active document index](AGENTS.md#active-ssot-index) lists the owner of each contract. If a description differs from the current implementation, update the document to reflect the code.
 
 ## License
 
