@@ -1048,7 +1048,7 @@ export function ChatView({
         ) : null}
         {!expandedHeader && (!atEnd || back) ? (
           // Centered over the composer, where the conversation continues.
-          <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex items-center justify-center gap-2 pb-3">
+          <div className="chat-jumps pointer-events-none absolute inset-x-0 bottom-full z-20 flex items-center justify-center gap-2 pb-3">
             {back ? (
               <Button
                 variant="tertiary"
