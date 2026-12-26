@@ -1874,6 +1874,7 @@ export interface ModelProfileView {
   providerName: string;
   modelId: string;
   modelName: string | null;
+  releaseDate?: string;
   available: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;

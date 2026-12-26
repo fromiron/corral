@@ -68,6 +68,7 @@ export interface MeetingJudgeOption {
   judge: MeetingJudge;
   name: string;
   providerName: string;
+  releaseDate?: string;
   price?: { input: number; output: number };
   subscription?: boolean;
 }

@@ -15,6 +15,7 @@
 
 | 요청 | 외부 계약 |
 |---|---|
+| `GET /model-profiles`, `GET /model-catalog` | 프로필은 저장 순서를 유지하고 연결 모델은 공급자별로 [최근 모델부터](llm-runtime.md#연결과-선택) 반환한다. 프로필과 판정 후보의 선택적 `releaseDate`는 정렬용 연월 또는 날짜다. |
 | `GET /meeting-judges` | 연결된 채팅 프로필과 전용 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
 | `GET`, `PUT /settings/meeting-judge` | 새 회의 기본값을 읽거나 저장한다. 저장할 때 `choice`와 작업공간 설정의 `expectedRevision`을 보낸다. `null`은 로컬 방식이다. |
 | `PUT /sessions/:sessionId/meeting/judge` | `judge`와 해당 세션의 `expectedRevision`을 보낸다. `null`로 로컬 방식으로 돌아간다. 새 회의 기본값은 바뀌지 않는다. |

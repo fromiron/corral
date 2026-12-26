@@ -30,6 +30,7 @@ import {
   type ModelContextWindow,
   type ModelResolution,
   type ModelResolver,
+  newestModels,
   type ReserveNote,
   resolveProfileContext,
   type ShownModel,
@@ -225,6 +226,7 @@ export interface ModelProfileView {
   providerName: string;
   modelId: string;
   modelName: string | null;
+  releaseDate?: string;
   available: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;
@@ -749,6 +751,7 @@ export class ModelRegistry implements ModelResolver {
       if (!model) continue;
       choices.push({
         judge: { kind: 'chat', profileId, provider, modelId },
+        ...(profile.releaseDate ? { releaseDate: profile.releaseDate } : {}),
         name:
           profile.source === 'profile' && profileId !== modelId
             ? `${model.name} · ${profileId}`
@@ -762,6 +765,7 @@ export class ModelRegistry implements ModelResolver {
       if (!this.isBuiltin(provider) || !this.isConnection(provider)) continue;
       choices.push({
         judge: { kind: 'classifier', provider, modelId },
+        ...this.modelDate(provider, modelId),
         name,
         providerName: this.providerName(provider),
         ...rates(provider, cost),
@@ -770,6 +774,7 @@ export class ModelRegistry implements ModelResolver {
     if (this.isBuiltin('google') && this.status.get('google')?.method === 'api_key')
       choices.push({
         judge: { kind: 'classifier', provider: 'google', modelId: GOOGLE_DECISION },
+        ...this.modelDate('google', GOOGLE_DECISION),
         name: 'Gemini Decision 2',
         providerName: this.providerName('google'),
         price: GOOGLE_DECISION_PRICE,
@@ -1217,6 +1222,17 @@ export class ModelRegistry implements ModelResolver {
     );
   }
 
+  private modelDate(provider: string, id: string) {
+    const releaseDate =
+      this.options.endpoints?.get(provider)?.createdDates?.get(id) ??
+      this.options.endpointModels?.catalog?.releaseDate(provider, id);
+    return releaseDate ? { releaseDate } : {};
+  }
+
+  private recentModels(provider: string, models: readonly Model<Api>[]) {
+    return newestModels(models, ({ id, name }) => ({ id, name, ...this.modelDate(provider, id) }));
+  }
+
   /**
    * Providers and their models for the profile editor and the connection list; no credentials
    * or status. Endpoint models carry each limit and ability with its source.
@@ -1235,7 +1251,7 @@ export class ModelRegistry implements ModelResolver {
           // A provider with a list it fetches may have none before it is connected.
           dynamic: Boolean(provider.refreshModels),
           methods: this.methods(provider.id),
-          models: provider.getModels().map((m) => {
+          models: this.recentModels(provider.id, provider.getModels()).map((m) => {
             const limits = endpoint ? limitsOf(endpoint, m.id) : null;
             return {
               id: m.id,
@@ -1413,7 +1429,7 @@ export class ModelRegistry implements ModelResolver {
    * Named profiles first, then the models of every connected provider that no named profile
    * already points at. Capabilities are worked out only for those connected models.
    */
-  profilesView(): ModelProfileView[] {
+  profilesView(order: 'provider' | 'newest' = 'provider'): ModelProfileView[] {
     const named = this.profiles.map((profile) => ({
       ...this.profileView(profile),
       source: 'profile' as const,
@@ -1426,7 +1442,9 @@ export class ModelRegistry implements ModelResolver {
     for (const provider of this.statusProviders()) {
       const status = this.status.get(provider);
       if (!status || !this.isConnection(provider) || !this.knownProvider(provider)) continue;
-      for (const model of status.models) {
+      const models =
+        order === 'newest' ? this.recentModels(provider, status.models) : status.models;
+      for (const model of models) {
         if (pointed.has(`${provider}\u0000${model.id}`)) continue;
         const id = connectionProfileId(provider, model.id);
         const owner = index.get(id);
@@ -1462,6 +1480,7 @@ export class ModelRegistry implements ModelResolver {
       providerName: this.providerName(profile.provider),
       modelId: profile.model,
       modelName: model?.name ?? null,
+      ...this.modelDate(profile.provider, profile.model),
       available: Boolean(model),
       reasoning: model?.reasoning ?? null,
       imageInput: model ? model.input.includes('image') : null,

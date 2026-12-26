@@ -1,4 +1,5 @@
 import type { MeetingJudge, MeetingJudgeOption, MeetingView } from '@corral/contracts';
+import { newestModels } from '@corral/core';
 import { Button, ModelSelect, providerMark, Select } from '@corral/react/components';
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -6,6 +7,7 @@ import { useServices } from '../services.tsx';
 import { useReading } from './reading.ts';
 
 type Method = 'local' | MeetingJudge['kind'];
+type Order = 'newest' | 'price';
 
 const keyOf = (judge: MeetingJudge) =>
   judge.kind === 'chat' ? judge.profileId : `${judge.provider}/${judge.modelId}`;
@@ -30,18 +32,24 @@ export function useMeetingJudge(
   const method = draft?.method ?? initial?.kind ?? 'local';
   const selected = draft ? draft.selected : initial;
   const [retry, setRetry] = useState(0);
+  const [order, setOrder] = useState<Order>('newest');
   const shown = enabled && live && !!models;
   const remote = shown && method !== 'local';
   const read = useReading('meeting-judges', `${String(remote)}:${retry}:${revision}`, () =>
     remote && models ? models.meetingJudges() : Promise.resolve([]),
   );
-  const choices = (read.value ?? [])
-    .filter((o) => o.judge.kind === method)
-    .sort(
+  const candidates = (read.value ?? []).filter((o) => o.judge.kind === method);
+  const canCompare = method === 'chat' && candidates.length > 1 && candidates.some((o) => o.price);
+  const choices = newestModels(candidates, ({ judge, name, releaseDate }) => ({
+    id: judge.modelId,
+    name,
+    releaseDate,
+  }));
+  if (canCompare && order === 'price')
+    choices.sort(
       (a, b) =>
         (a.price?.input ?? Infinity) - (b.price?.input ?? Infinity) ||
-        (a.price?.output ?? Infinity) - (b.price?.output ?? Infinity) ||
-        a.name.localeCompare(b.name),
+        (a.price?.output ?? Infinity) - (b.price?.output ?? Infinity),
     );
   const selectedOption = choices.find((o) => same(o.judge, selected));
   const ready = !remote || (read.state === 'ready' && !!selectedOption);
@@ -83,28 +91,44 @@ export function useMeetingJudge(
         </p>
       ) : null}
       {remote && read.state === 'ready' && choices.length ? (
-        <ModelSelect
-          label={t('judge.model')}
-          value={selectedOption ? keyOf(selectedOption.judge) : ''}
-          placeholder={t(method === 'chat' ? 'judge.chooseChat' : 'judge.choose')}
-          disabled={disabled}
-          options={choices.map((option) => {
-            const { judge, name, providerName } = option;
-            const mark = providerMark(judge.provider);
-            return {
-              id: keyOf(judge),
-              name,
-              ...(mark ? { mark } : {}),
-              markText: providerName,
-              source: { id: judge.provider, label: providerName },
-              description: [providerName, price(option)].join(' · '),
-              keywords: [providerName, judge.provider, judge.modelId, keyOf(judge)].join(' '),
-            };
-          })}
-          onValueChange={(id) =>
-            setDraft({ method, selected: choices.find((o) => keyOf(o.judge) === id)?.judge })
-          }
-        />
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-[1_1_14rem]">
+            <ModelSelect
+              label={t('judge.model')}
+              value={selectedOption ? keyOf(selectedOption.judge) : ''}
+              placeholder={t(method === 'chat' ? 'judge.chooseChat' : 'judge.choose')}
+              disabled={disabled}
+              options={choices.map((option) => {
+                const { judge, name, providerName } = option;
+                const mark = providerMark(judge.provider);
+                return {
+                  id: keyOf(judge),
+                  name,
+                  ...(mark ? { mark } : {}),
+                  markText: providerName,
+                  source: { id: judge.provider, label: providerName },
+                  description: [providerName, price(option)].join(' · '),
+                  keywords: [providerName, judge.provider, judge.modelId, keyOf(judge)].join(' '),
+                };
+              })}
+              onValueChange={(id) =>
+                setDraft({ method, selected: choices.find((o) => keyOf(o.judge) === id)?.judge })
+              }
+            />
+          </div>
+          {canCompare ? (
+            <Select<Order>
+              label={t('judge.order')}
+              value={order}
+              disabled={disabled}
+              options={[
+                { value: 'newest', label: t('judge.newest') },
+                { value: 'price', label: t('judge.lowestPrice') },
+              ]}
+              onValueChange={setOrder}
+            />
+          ) : null}
+        </div>
       ) : null}
       {remote &&
       read.state !== 'loading' &&

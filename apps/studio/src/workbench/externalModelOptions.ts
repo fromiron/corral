@@ -5,6 +5,7 @@ import {
   isAcpReasoningCategory,
   type ModelChoice,
 } from '@corral/contracts';
+import { newestModels } from '@corral/core';
 import {
   type ModelOption,
   type ModelPickerChoice,
@@ -125,7 +126,10 @@ export function externalCatalogModels({
   const { models } = observed.catalog;
   const reported = new Set(models.map(({ modelId }) => modelId));
   return [
-    ...models.map((model) => ({ ...model, userConfigured: false })),
+    ...newestModels(models, (model) => ({ id: model.modelId, name: model.name })).map((model) => ({
+      ...model,
+      userConfigured: false,
+    })),
     ...[...new Set(customModels)]
       .filter((id) => !reported.has(id))
       .map((id) => ({

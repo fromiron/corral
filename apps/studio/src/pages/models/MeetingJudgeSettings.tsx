@@ -8,7 +8,13 @@ import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 
-export function MeetingJudgeSettings({ config }: { config: ModelConfig }) {
+export function MeetingJudgeSettings({
+  config,
+  catalogVersion,
+}: {
+  config: ModelConfig;
+  catalogVersion: number;
+}) {
   const { models } = useServices();
   const t = useTranslations('Meetings.judge');
   const section = useTranslations('Models.parts');
@@ -19,7 +25,7 @@ export function MeetingJudgeSettings({ config }: { config: ModelConfig }) {
     true,
     saving,
     config.newMeetingJudge,
-    config.revision,
+    String(catalogVersion),
   );
   const save = async () => {
     if (!models || !ready || saving) return false;

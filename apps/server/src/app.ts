@@ -1498,7 +1498,7 @@ async function createCorralServer(
 
   // ── models ─────────────────────────────────────────────────────────
   // Status and expiry only; tokens never appear in these answers.
-  app.get('/api/v1/model-profiles', async () => registry?.profilesView() ?? []);
+  app.get('/api/v1/model-profiles', async () => registry?.profilesView('newest') ?? []);
   app.get('/api/v1/model-auth', async () => registry?.authView() ?? []);
   type ProviderParams = { Params: { providerId: string } };
   app.post<ProviderParams>('/api/v1/models/providers/:providerId/quota', async (request, reply) => {
