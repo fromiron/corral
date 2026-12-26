@@ -97,19 +97,62 @@ function referencesEstimate(current: Measurements, previous: Measurements) {
   return current.every(({ value, unit }) => known.has(value) || !units.has(unit));
 }
 
-function matchingSides(current: Measurements, previous: Measurements) {
-  if (current.length !== 1 || previous.length !== 1 || current[0]!.value !== previous[0]!.value)
-    return 0;
+function measurementMatch(current: Measurements, previous: Measurements) {
+  const [latest] = current;
+  const [stored] = previous;
+  if (
+    !latest ||
+    !stored ||
+    current.length !== 1 ||
+    previous.length !== 1 ||
+    latest.value !== stored.value
+  )
+    return null;
   const before = (m: RegExpExecArray) => compact(m.input.slice(0, m.index));
   const after = (m: RegExpExecArray) => compact(m.input.slice(m.index + m[0].length));
-  const claim = current[0]!.match;
-  const note = previous[0]!.match;
-  const subject = before(note);
-  const predicate = after(note).slice(0, 3);
-  return (
-    Number(subject.length >= 2 && before(claim).endsWith(subject)) +
-    Number(predicate.length === 3 && after(claim).startsWith(predicate))
-  );
+  const subject = before(stored.match);
+  const predicate = after(stored.match).slice(0, 3);
+  return {
+    latest,
+    stored,
+    before: subject.length >= 2 && before(latest.match).endsWith(subject),
+    after: predicate.length === 3 && after(latest.match).startsWith(predicate),
+  };
+}
+
+function compareClaim(incoming: Measurements, board: Measurements[]) {
+  if (incoming.length !== 1 || incoming[0]?.match.input.includes('?')) return;
+  const matches = board.map((card) => measurementMatch(incoming, card)).filter((m) => m !== null);
+  const [match] = matches;
+  if (!match || matches.length !== 1 || match.before === match.after) return;
+  const phrase = (m: RegExpExecArray) =>
+    match.before
+      ? m.input
+          .slice(m.index + m[0].length)
+          .trim()
+          .slice(0, 40)
+      : m.input.slice(0, m.index).trim().slice(-40);
+  const onBoard = phrase(match.stored.match);
+  const inReply = phrase(match.latest.match);
+  if (!onBoard || !inReply || compact(onBoard) === compact(inReply)) return;
+  return {
+    value: match.latest.value,
+    check: match.before ? 'outcome' : 'subject',
+    onBoard,
+    inReply,
+  };
+}
+
+export function meetingQuantityContext(replies: { text: string }[], cards: NoteCard[]) {
+  const board = cards.map(({ text }) => measurements(text));
+  const known = new Set(board.flat().map(({ value }) => value));
+  if (!known.size) return { newQuantities: [], quantityComparison: undefined };
+  const incoming = replies.flatMap(({ text }) => measurements(text));
+  const values = incoming.map(({ value }) => value);
+  return {
+    newQuantities: [...new Set(values.filter((value) => !known.has(value)))].slice(-12),
+    quantityComparison: replies.length === 1 ? compareClaim(incoming, board) : undefined,
+  };
 }
 
 export function boardFeatures(
@@ -156,9 +199,10 @@ export function boardFeatures(
   const structured = ['agreement', 'dissent', 'unverified', 'issue', 'decision point'].includes(
     closest.kind,
   );
+  const match = measurementMatch(lastAmounts, previous);
   return {
     referenced,
-    matchingSides: matchingSides(lastAmounts, previous),
+    matchingSides: match ? Number(match.before) + Number(match.after) : 0,
     exact,
     reply: strength,
     discussion,

@@ -548,6 +548,28 @@ it('distinguishes a changed amount from a board reference or a repeated claim fo
   expect(review('20그루').context.state).toMatchObject({ newQuantities: ['20그루'] });
 });
 
+it('points both remote judges to changed subjects and outcomes even when the amount is unchanged', () => {
+  const text = '전시 도록을 52권 인쇄했다고 들었습니다.';
+  const compare = (reply: string, items = [text]) =>
+    noteInput({
+      board: items,
+      cards: items.map((value) => ({ kind: 'unverified', text: value })),
+      newest: [{ message: '', replies: [{ speaker: 'P1', name: 'Sol', text: reply }] }],
+    }).context.state;
+  expect(compare(text.replace('전시 도록', '작품집'))).toMatchObject({
+    quantityComparison: { value: '52권', check: 'subject' },
+  });
+  expect(compare(text.replace('인쇄', '폐기'))).toMatchObject({
+    quantityComparison: { value: '52권', check: 'outcome' },
+  });
+  expect(compare(text)).not.toHaveProperty('quantityComparison');
+  expect(compare('장비 12대', ['장비 12대'])).not.toHaveProperty('quantityComparison');
+  expect(compare('전시 도록을 52권 인쇄한 게 맞나요?')).not.toHaveProperty('quantityComparison');
+  expect(compare(text, [text.replace('전시 도록', '작품집'), text])).not.toHaveProperty(
+    'quantityComparison',
+  );
+});
+
 it('rejects incomplete probability tables before an unsupported skip can discard replies', () => {
   expect(
     noteSelection({
