@@ -1,11 +1,12 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { waitForStill } from './probe.ts';
 import {
   checkChrome,
   checkLabels,
+  entryMessage,
   hold,
   measure,
   msg,
@@ -28,9 +29,8 @@ const thinking = (seconds: number) => ({
   thinking: 'Weighing the next step. '.repeat(Math.ceil(seconds * 6)),
 });
 
-/** Where the cut reply stands in the conversation's scroll content. */
-function cutPlace(page: Page) {
-  return page.getByTestId('stopped-text').evaluate((node) => {
+function place(message: Locator) {
+  return message.evaluate((node) => {
     const timeline = node.closest('[data-testid="chat-timeline"]');
     if (!timeline) return null;
     const box = node.getBoundingClientRect();
@@ -119,11 +119,7 @@ for (const variant of VARIANTS)
     await newConversation(page);
     const box = requestBox(page);
     await expect(box).toBeFocused();
-    const items = page.locator('[data-chat-item]');
-    // The item whose own message says it: a run row's log may also quote an instruction.
-    const message = (text: string) =>
-      items.filter({ has: page.locator('p').getByText(text, { exact: true }) });
-    const status = (text: string) => message(text).getByTestId('entry-status').first();
+    const status = (text: string) => entryMessage(page, text).getByTestId('entry-status');
 
     // The request starts a run, whose first response is held.
     await page.keyboard.type('Find why login is slow');
@@ -156,6 +152,9 @@ for (const variant of VARIANTS)
     await waitForStill(page);
     await page.keyboard.type('Look at session.ts instead');
     await waitForStill(page);
+    const joined = entryMessage(page, 'Run the tests too');
+    const joinedAt = await place(joined);
+    const writingAt = await place(page.getByTestId('live-text'));
     // The words have ended: the run's next step takes its line under them.
     await measure(
       page,
@@ -178,7 +177,13 @@ for (const variant of VARIANTS)
     // The cut words stay.
     const cut = page.getByTestId('stopped-text');
     await expect(cut).toContainText(reply);
-    const cutAt = await cutPlace(page);
+    const cutAt = await place(cut);
+    const firstAfter = await place(joined);
+    const secondAfter = await place(entryMessage(page, 'Look at session.ts instead'));
+    expect(Math.abs((firstAfter?.top ?? NaN) - (joinedAt?.top ?? NaN))).toBeLessThanOrEqual(1);
+    expect(Math.abs((cutAt?.top ?? NaN) - (writingAt?.top ?? NaN))).toBeLessThanOrEqual(1);
+    expect(firstAfter?.top).toBeLessThan(cutAt?.top ?? NaN);
+    expect(secondAfter?.top).toBeGreaterThan(cutAt?.top ?? NaN);
 
     // Request separate work after the agent sends the final text.
     third.open();
@@ -218,7 +223,7 @@ for (const variant of VARIANTS)
     // The cut words are still where they stood, at the same height, marked as cut.
     await expect(cut).toContainText(reply);
     await expect(cut.getByRole('note')).toHaveText(msg('MessageBody.interrupted'));
-    const cutAfter = await cutPlace(page);
+    const cutAfter = await place(cut);
     // Its height is recorded: the note that marks it as cut comes under its words.
     note(SCENE, 'cut reply', { afterInterrupt: cutAt, afterEnd: cutAfter });
     expect

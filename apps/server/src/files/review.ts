@@ -444,45 +444,39 @@ export class ReviewService {
 
   /** What applying would do, file by file, judged against the folder as it is now. */
   async plan(sessionId: string, decisionId: string): Promise<PlanFile[]> {
+    const plan = await this.preparePlan(sessionId, decisionId);
+    return plan.map(({ file }) => file);
+  }
+
+  private async preparePlan(sessionId: string, decisionId: string) {
     this.files.assertOriginalIntegration(sessionId);
     const copy = this.copy(sessionId);
     const decision = this.decision(sessionId, decisionId);
     // The whole session's change: from the copy's starting point to the approved tree.
-    const changed = await this.files.changedPaths(
+    const changed = await this.files.changedFileHashes(
       copy.worktree,
       copy.baseTree,
       String(decision.to_tree),
     );
-    const plan: PlanFile[] = [];
-    for (const { path, status } of changed) {
-      const rel = safeRelative(path);
+    const plan: { file: PlanFile; expected: string | null; after: string | null }[] = [];
+    for (const { path, status, before: expected, after } of changed) {
       const action = status === 'D' ? 'delete' : 'write';
-      const base = await this.files.blob(copy.worktree, copy.baseTree, rel);
-      const target = await this.files.blob(copy.worktree, String(decision.to_tree), rel);
-      const now = await originalState(copy.root, rel);
-      if (now.kind === 'other') {
-        plan.push({
-          path: rel,
-          action,
-          outcome: 'conflict',
-          reason: 'not a plain file in the folder',
-        });
-        continue;
-      }
-      const current = now.kind === 'file' ? now.hash : null;
-      const expected = base ? sha256(base) : null;
-      const wanted = target ? sha256(target) : null;
-      if (current === wanted)
-        plan.push({ path: rel, action, outcome: 'skip', reason: 'already like this' });
-      else if (current === expected)
-        plan.push({ path: rel, action, outcome: 'apply', reason: null });
+      const state = await originalState(copy.root, path);
+      const current = state.kind === 'file' ? state.hash : null;
+      let file: PlanFile;
+      if (state.kind === 'other')
+        file = { path, action, outcome: 'conflict', reason: 'not a plain file in the folder' };
+      else if (current === after)
+        file = { path, action, outcome: 'skip', reason: 'already like this' };
+      else if (current === expected) file = { path, action, outcome: 'apply', reason: null };
       else
-        plan.push({
-          path: rel,
+        file = {
+          path,
           action,
           outcome: 'conflict',
           reason: 'changed in the folder since the copy was made',
-        });
+        };
+      plan.push({ file, expected, after });
     }
     return plan;
   }
@@ -496,7 +490,7 @@ export class ReviewService {
       async () => {
         const copy = this.copy(sessionId);
         const decision = this.decision(sessionId, decisionId);
-        const plan = await this.plan(sessionId, decisionId);
+        const plan = await this.preparePlan(sessionId, decisionId);
         const id = `integration_${randomUUID().slice(0, 8)}`;
         this.db
           .prepare(
@@ -519,11 +513,7 @@ export class ReviewService {
         const settle = this.db.prepare(
           'UPDATE integration_files SET outcome = ?, detail = ? WHERE integration_id = ? AND path = ?',
         );
-        for (const file of plan) {
-          const base = await this.files.blob(copy.worktree, copy.baseTree, file.path);
-          const target = await this.files.blob(copy.worktree, String(decision.to_tree), file.path);
-          const expected = base ? sha256(base) : null;
-          const after = target ? sha256(target) : null;
+        for (const { file, expected, after } of plan) {
           if (file.outcome !== 'apply') {
             record.run(
               id,
@@ -538,6 +528,10 @@ export class ReviewService {
           }
           record.run(id, file.path, file.action, expected, after, 'planned', null);
           try {
+            const target =
+              file.action === 'write'
+                ? await this.files.blob(copy.worktree, String(decision.to_tree), file.path)
+                : null;
             const state = await originalState(copy.root, file.path);
             const current =
               state.kind === 'file' ? state.hash : state.kind === 'absent' ? null : 'other';
@@ -547,7 +541,11 @@ export class ReviewService {
             }
             const full = join(copy.root, file.path);
             if (file.action === 'delete') await unlink(full);
-            else await writeAtomically(full, target as Buffer);
+            else {
+              if (!target || sha256(target) !== after)
+                throw new Error('The approved file is unavailable.');
+              await writeAtomically(full, target);
+            }
           } catch (error) {
             settle.run(
               'failed',

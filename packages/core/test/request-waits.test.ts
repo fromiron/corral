@@ -1,6 +1,11 @@
 import type { RunEvent } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import { emptyProjection, type RunProjection, requestWaits } from '../src/index.ts';
+import {
+  emptyProjection,
+  pendingInteractions,
+  type RunProjection,
+  requestWaits,
+} from '../src/index.ts';
 
 const at = (minute: number) => `2026-12-23T01:${String(minute).padStart(2, '0')}:00.000Z`;
 const event = (type: string, minute: number, payload: object) =>
@@ -39,6 +44,19 @@ it('names each kind of response once, in the order the waiting began', () => {
     waits: ['question', 'approval', 'secret', 'continue'],
     since: at(1),
   });
+});
+
+it('keeps approvals without a waiting execution and shows only current questions when one waits', () => {
+  const projection = run([{ approvalId: 'review' }]);
+  const question = asked('q_1', 1);
+  const history = () => [question, asked('q_2', 2), asked('q_2', 3, 'user_input.answered')];
+  const approval = { kind: 'approval', approval: projection.approvals.review };
+  expect(pendingInteractions(history, { ...projection, executions: {} })).toEqual([approval]);
+  expect(pendingInteractions(history, projection)).toEqual([
+    approval,
+    { kind: 'question', event: question },
+  ]);
+  expect(pendingInteractions(history, { ...projection, status: 'cancelling' })).toEqual([]);
 });
 
 it('drops an answered request and counts from the oldest one still open', () => {

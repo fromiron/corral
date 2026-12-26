@@ -418,9 +418,11 @@ test('a rapid keyboard burst survives a real HTTP 429 with ordered PTY input and
       });
       return response.status();
     };
-    await expect.poll(prime).toBe(429);
+    // Default polling backs off to a full second, which starts a new budget on every attempt.
+    const fillWindow = () => expect.poll(prime, { intervals: [100] }).toBe(429);
+    await fillWindow();
     await expect.poll(prime).toBe(400);
-    await expect.poll(prime).toBe(429);
+    await fillWindow();
     const responses: number[] = [];
     page.on('response', (response) => {
       if (response.url() === endpoint) responses.push(response.status());

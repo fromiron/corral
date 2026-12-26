@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./startup-errors": "./src/startup-errors.ts",
+    "./studio-runtime": "./src/studio-runtime.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

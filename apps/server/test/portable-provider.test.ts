@@ -382,6 +382,8 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
     requests: 529,
     sessions: 1,
     tokens: 527 * 110,
+    input: 527 * 100,
+    otherUsd: null,
     uncached: 527 * 20,
     read: 527 * 70,
     write: 527 * 10,
@@ -391,6 +393,11 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
     subscriptions: 525,
     reportedUsd: 0,
   });
+  expect(summary.body.total.costUsd).toBeCloseTo(527 * 0.00007, 8);
+  expect(summary.body.total.uncachedUsd).toBeCloseTo(527 * 0.00002, 8);
+  expect(summary.body.total.readUsd).toBeCloseTo(527 * 0.000014, 8);
+  expect(summary.body.total.writeUsd).toBeCloseTo(527 * 0.000016, 8);
+  expect(summary.body.total.outputUsd).toBeCloseTo(527 * 0.00002, 8);
   expect(summary.body.total.estimatedUsd).toBeCloseTo(0.00014, 8);
   expect(summary.body.total.subscriptionUsd).toBeCloseTo(525 * 0.00007, 8);
   expect(summary.body.total.savingsUsd).toBeCloseTo(527 * 0.00005, 8);

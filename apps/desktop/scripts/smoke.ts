@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path';
 import { _electron, expect, type Page } from '@playwright/test';
 import {
   lastRunSucceeded,
+  openFreshWorkspace,
   openProject,
   openSettings,
   requestBox,
@@ -75,12 +76,6 @@ const showSidebar = async (page: Page) => {
   await expect(sidebar.or(opener).first()).toBeVisible({ timeout: 30000 });
   if (!(await sidebar.isVisible())) await opener.click();
   await expect(sidebar).toBeVisible();
-};
-const openFreshWorkspace = async (page: Page) => {
-  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/assistant$/, { timeout: 30000 });
-  const setup = page.getByRole('dialog', { name: 'Assistant settings', exact: true });
-  await setup.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect(setup).toBeHidden();
 };
 let application: Awaited<ReturnType<typeof launch>> | null = null;
 try {

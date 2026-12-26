@@ -125,6 +125,7 @@ export function placeEntries(
       placement.resendDropped.set(entry.resend.of, entry.dismissal);
   const steers = entries.filter((entry) => entry.intent === 'steer' && entry.state !== 'dismissed');
   const carries = entries.some((entry) => entry.carriedFrom);
+  const byDirective = new Map<string, SessionEntry>();
   const requests = new Map(
     entries.flatMap((entry) =>
       entry.intent !== 'steer' && entry.runId && inConversation(entry)
@@ -135,12 +136,19 @@ export function placeEntries(
   for (const steer of steers) {
     const request = steer.runId ? requests.get(steer.runId) : undefined;
     const directive = directiveOf(steer);
+    if (carries && directive && !byDirective.has(directive.directiveId))
+      byDirective.set(directive.directiveId, steer);
     if (!steer.runId || !request || !inConversation(steer)) continue;
-    if (directive === undefined ? carries : directive?.status !== 'delivered') continue;
-    placement.readWithin.set(steer.runId, [
-      ...(placement.readWithin.get(steer.runId) ?? []),
-      steer,
-    ]);
+    const interrupting =
+      directive?.delivery === 'interrupt' &&
+      (directive.status === 'accepted' ||
+        directive.status === 'queued' ||
+        directive.status === 'attached_to_request');
+    if (directive === undefined ? carries : directive?.status !== 'delivered' && !interrupting)
+      continue;
+    const within = placement.readWithin.get(steer.runId);
+    if (within) within.push(steer);
+    else placement.readWithin.set(steer.runId, [steer]);
     placement.runOnly.add(steer.entryId);
     placement.emptyFor.set(steer.entryId, request);
   }
@@ -149,24 +157,24 @@ export function placeEntries(
   );
   const started = (entry: SessionEntry) =>
     (entry.intent === 'next' || entry.intent === 'queue') && entry.runId != null;
-  shown.forEach((entry, at) => {
-    if (started(entry) && shown.slice(at + 1).some(started))
-      placement.superseded.add(entry.entryId);
-  });
+  let previous: SessionEntry | undefined;
+  for (const entry of shown) {
+    if (!started(entry)) continue;
+    if (previous) placement.superseded.add(previous.entryId);
+    previous = entry;
+  }
+  const positions = carries ? new Map(shown.map((entry, at) => [entry, at])) : null;
+  const unread = carries
+    ? shown.findIndex((item) => item.intent === 'steer' && item.runId != null && !directiveOf(item))
+    : -1;
   for (const entry of entries) {
-    if (!entry.carriedFrom) continue;
-    const source = steers.find((steer) => directiveOf(steer)?.directiveId === entry.carriedFrom);
+    if (!entry.carriedFrom || !positions) continue;
+    const source = byDirective.get(entry.carriedFrom);
     if (source) placement.carriedOf.set(source.entryId, entry);
-    const at = shown.indexOf(entry);
-    if (at < 0) continue;
+    const at = positions.get(entry);
+    if (at === undefined) continue;
     // Its source is here; or, while an instruction before it is unread, taken to be.
-    if (
-      source
-        ? shown.includes(source)
-        : shown
-            .slice(0, at)
-            .some((item) => item.intent === 'steer' && item.runId != null && !directiveOf(item))
-    )
+    if (source ? positions.has(source) : unread >= 0 && unread < at)
       placement.sourced.add(entry.entryId);
     const above = shown[at - 1];
     const under =

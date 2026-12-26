@@ -245,7 +245,7 @@ export class WorktreeCleanup {
       >(`
       SELECT (SELECT max(at) FROM (
         SELECT w.created_at AS at UNION ALL SELECT s.created_at
-        UNION ALL SELECT json_extract(value,'$.createdAt') FROM json_each(s.entries_json)
+        UNION ALL SELECT json_extract(value,'$.createdAt') FROM jsonb_each(s.entries_json)
         UNION ALL SELECT started_at FROM runs WHERE session_id=s.id
         UNION ALL SELECT json_extract(e.event_json,'$.recordedAt') FROM runs r JOIN run_events e ON e.run_id=r.id
           WHERE r.session_id=s.id AND e.type IN ('run.started','run.state_changed','run.completed','run.interrupted')

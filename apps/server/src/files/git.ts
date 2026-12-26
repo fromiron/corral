@@ -107,6 +107,50 @@ export async function gitText(cwd: string, args: string[], env?: Record<string, 
   return (await git(cwd, args, env ? { env } : {})).stdout.toString('utf8').trim();
 }
 
+type BlobOptions = { env?: Record<string, string>; signal?: AbortSignal };
+
+export async function blobSizes(cwd: string, blobs: string[], options: BlobOptions) {
+  const sizes = new Map<string, number>();
+  if (!blobs.length) return sizes;
+  const { stdout } = await git(
+    cwd,
+    ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'],
+    { ...options, input: Buffer.from(`${blobs.join('\n')}\n`) },
+  );
+  for (const line of stdout.toString('utf8').split('\n')) {
+    const [name, type, size] = line.split(' ');
+    if (name && type === 'blob' && size) sizes.set(name, Number(size));
+  }
+  return sizes;
+}
+
+export async function readBlobBatch(
+  cwd: string,
+  requested: ReadonlyMap<string, number>,
+  options: BlobOptions,
+) {
+  const bodies = new Map<string, Buffer>();
+  if (!requested.size) return bodies;
+  let maxBuffer = 0;
+  for (const [blob, size] of requested) maxBuffer += size + blob.length + 32;
+  const { stdout } = await git(cwd, ['cat-file', '--batch'], {
+    ...options,
+    input: Buffer.from(`${[...requested.keys()].join('\n')}\n`),
+    maxBuffer,
+  });
+  let offset = 0;
+  for (const [blob, size] of requested) {
+    const header = Buffer.from(`${blob} blob ${size}\n`);
+    const start = offset + header.length;
+    const end = start + size;
+    if (!stdout.subarray(offset, start).equals(header) || stdout[end] !== 10)
+      throw new GitError('Comparison blob unavailable', null);
+    bodies.set(blob, stdout.subarray(start, end));
+    offset = end + 1;
+  }
+  return bodies;
+}
+
 /** Check snapshots must not run repository clean/smudge/process filters on the host. */
 export async function checkGitEnvironment(cwd: string): Promise<Record<string, string>> {
   const env: Record<string, string> = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1' };

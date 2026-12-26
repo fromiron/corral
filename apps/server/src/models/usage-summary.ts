@@ -10,26 +10,10 @@ import { type Db, openReadOnlyDatabase } from '@corral/storage-sqlite';
 
 const hour = 3_600_000;
 const day = hour * 24;
-const measured = [
-  'tokens',
-  'input',
-  'uncached',
-  'read',
-  'write',
-  'output',
-  'costUsd',
-  'reportedUsd',
-  'estimatedUsd',
-  'subscriptionUsd',
-  'savingsUsd',
-  'uncachedUsd',
-  'readUsd',
-  'writeUsd',
-  'outputUsd',
-  'otherUsd',
-] as const;
 const costs = ['uncachedUsd', 'readUsd', 'writeUsd', 'outputUsd'] as const;
-type Values = Pick<UsageTotals, (typeof measured)[number]>;
+type Values = {
+  [K in keyof UsageTotals as null extends UsageTotals[K] ? K : never]: UsageTotals[K];
+};
 
 const point = (): UsagePoint => ({ tokens: null, costUsd: null, requests: 0 });
 function empty(): UsageTotals {
@@ -115,6 +99,9 @@ function amounts(u: ModelAttempt['usage']): Values {
   return values;
 }
 
+const sumKnown = (sum: number | null, value: number | null) =>
+  value === null ? sum : (sum ?? 0) + value;
+
 class Aggregate {
   readonly total = empty();
   private readonly sessions = new Set<string>();
@@ -130,10 +117,22 @@ class Aggregate {
     if (row.usage.costStatus === 'subscription') t.subscriptions++;
     if (values.input === null || values.output === null) t.missing++;
     if (values.costUsd === null) t.unpriced++;
-    for (const key of measured) {
-      const value = values[key];
-      if (value !== null) t[key] = (t[key] ?? 0) + value;
-    }
+    t.tokens = sumKnown(t.tokens, values.tokens);
+    t.input = sumKnown(t.input, values.input);
+    t.uncached = sumKnown(t.uncached, values.uncached);
+    t.read = sumKnown(t.read, values.read);
+    t.write = sumKnown(t.write, values.write);
+    t.output = sumKnown(t.output, values.output);
+    t.costUsd = sumKnown(t.costUsd, values.costUsd);
+    t.reportedUsd = sumKnown(t.reportedUsd, values.reportedUsd);
+    t.estimatedUsd = sumKnown(t.estimatedUsd, values.estimatedUsd);
+    t.subscriptionUsd = sumKnown(t.subscriptionUsd, values.subscriptionUsd);
+    t.savingsUsd = sumKnown(t.savingsUsd, values.savingsUsd);
+    t.uncachedUsd = sumKnown(t.uncachedUsd, values.uncachedUsd);
+    t.readUsd = sumKnown(t.readUsd, values.readUsd);
+    t.writeUsd = sumKnown(t.writeUsd, values.writeUsd);
+    t.outputUsd = sumKnown(t.outputUsd, values.outputUsd);
+    t.otherUsd = sumKnown(t.otherUsd, values.otherUsd);
   }
 }
 
@@ -219,8 +218,8 @@ export async function usageSummary(
         const bin = source.points[index(Date.parse(row.startedAt))];
         if (bin) {
           bin.requests++;
-          if (values.tokens !== null) bin.tokens = (bin.tokens ?? 0) + values.tokens;
-          if (values.costUsd !== null) bin.costUsd = (bin.costUsd ?? 0) + values.costUsd;
+          bin.tokens = sumKnown(bin.tokens, values.tokens);
+          bin.costUsd = sumKnown(bin.costUsd, values.costUsd);
         }
         slot(models, JSON.stringify([provider, modelId]), () => ({
           provider,

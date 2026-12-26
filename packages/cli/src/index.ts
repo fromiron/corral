@@ -4,7 +4,6 @@ import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
 import {
   CodingEvalSuite,
   Identifier,
@@ -25,12 +24,15 @@ import {
 import type { StudioConnection } from '@corral/server';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { runGoal } from './conversation-goal.ts';
+import { type CliIO, type CliOptions, usage } from './entry.ts';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
-import { headless, writeProof } from './headless.ts';
+import { writeProof } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
 import { serveMcp } from './mcp.ts';
 import { RUN_LIST_LIMIT, type RunView, runReader } from './observe.ts';
 import { workDesk } from './outside-work.ts';
+
+export { type CliIO, runCli } from './entry.ts';
 
 const terminal = (p: Pick<RunProjection, 'status'>) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
@@ -149,113 +151,18 @@ export async function watchRun(
   });
 }
 
-export interface CliIO {
-  newCommandId?: () => string;
-  cwd: string;
-  defaultPort?: number;
-  write(line: string): void;
-  signal: AbortSignal;
-  onLine?(listener: (line: string) => void): () => void;
-  lines?(): AsyncIterable<string>;
-}
-
-const usage = [
-  'Usage:',
-  '  corral dev [--demo] [--port <number>] [--workspace <dir>]',
-  '  corral config inspect <dir> [--json]',
-  '  corral verify <dir> (--list | --check <id> --trust-hash <hash>)',
-  '  corral runs [--session <id>] [--status <status>] [--limit <number>] [--json]',
-  '  corral status <run-id> [--wait] [--timeout <seconds>] [--json]',
-  '  corral proof <run-id> [--db <path>] [--json]',
-  '  corral mcp [--workspace <dir>]',
-  '  corral eval list <dir> [--json]',
-  '  corral run (--input <file> | --text <brief>) [--model-profile <id>] [--effort <level>] [--session <id>] [--watch] [--demo] [--port <number>]',
-  '  corral inspect <run-id> | corral inspect --archive <file>',
-  '  corral export <run-id> [--redact | --private] [--out <file>]',
-  '  corral local-ai install|status [--data-dir <dir>]',
-  '  corral exec (--input <file> | --text <brief>) [--session <id>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--studio <bootstrap-link>] [--demo] [--json]',
-  '  corral exec --text "/goal [criteria|clear]" [--session <id>] [--workspace <dir>]',
-  '  corral eval <suite.json> [--demo] [--out <file>]',
-  '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
-].join('\n');
-
 const DEFAULT_PORT = 4317;
 const MAX_WAIT_SECONDS = 86_400;
-const GENERIC_FAILURE = 'Command failed. Check the input, workspace, port and local model setup.';
 
-export async function runCli(args: string[], io: CliIO): Promise<number> {
+export async function runWorkspaceCommand(
+  command: string,
+  target: string | undefined,
+  values: CliOptions,
+  io: CliIO,
+): Promise<number> {
   let server: import('@corral/server').CorralServer | undefined;
   let activeRunId: string | null = null;
   try {
-    const { values, positionals } = parseArgs({
-      args,
-      allowPositionals: true,
-      options: {
-        db: { type: 'string' },
-        check: { type: 'string' },
-        list: { type: 'boolean' },
-        'trust-hash': { type: 'string' },
-        demo: { type: 'boolean', default: false },
-        watch: { type: 'boolean', default: false },
-        input: { type: 'string' },
-        text: { type: 'string' },
-        answers: { type: 'string' },
-        session: { type: 'string' },
-        studio: { type: 'string' },
-        'model-profile': { type: 'string' },
-        effort: { type: 'string' },
-        workspace: { type: 'string' },
-        port: { type: 'string' },
-        static: { type: 'string' },
-        redact: { type: 'boolean', default: false },
-        private: { type: 'boolean', default: false },
-        archive: { type: 'string' },
-        'data-dir': { type: 'string' },
-        json: { type: 'boolean', default: false },
-        out: { type: 'string' },
-        'hashline-binary': { type: 'string' },
-        status: { type: 'string' },
-        limit: { type: 'string' },
-        wait: { type: 'boolean', default: false },
-        timeout: { type: 'string' },
-        help: { type: 'boolean', short: 'h' },
-      },
-    });
-    const [command, target, extra] = positionals;
-    if (values.help || !command) {
-      io.write(usage);
-      return 0;
-    }
-    if (
-      !extra &&
-      (command === 'runs' ||
-        command === 'status' ||
-        command === 'mcp' ||
-        (command === 'proof' && values.db === undefined))
-    )
-      return await observe(command, target, values, resolve(io.cwd, values.workspace ?? '.'), io);
-    if (
-      ['proof', 'config', 'verify'].includes(command) ||
-      (command === 'eval' && target === 'list')
-    )
-      return await headless(positionals, values, io);
-    if (
-      extra ||
-      ((command === 'exec' || command === 'run') && target !== undefined) ||
-      !['dev', 'run', 'inspect', 'export', 'local-ai', 'exec', 'eval'].includes(command)
-    ) {
-      io.write(usage);
-      return 1;
-    }
-    if (
-      (values['model-profile'] !== undefined ||
-        values.effort !== undefined ||
-        values.session !== undefined) &&
-      command !== 'exec' &&
-      command !== 'run'
-    )
-      throw new CliError('Use --model-profile, --effort and --session with exec or run.');
-    if (command === 'local-ai') return await localAi(target, values['data-dir'], io);
     const workspace = resolve(io.cwd, values.workspace ?? '.');
     const mode = values.demo ? 'mock' : 'live';
     if (command === 'eval') {
@@ -388,7 +295,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           return status === 'succeeded' ? 0 : status === 'cancelled' ? 130 : 1;
         }
       }
-      const { openExecStudio } = await import('@corral/server');
+      const { openExecStudio } = await import('@corral/server/studio-runtime');
       const studio = await openExecStudio(workspace, values.studio);
       const goal = values.text && !values.input ? parseGoalCommand(values.text) : null;
       const answers =
@@ -500,9 +407,6 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
     } finally {
       db.close();
     }
-  } catch (error) {
-    io.write(await failureLine(error));
-    return 1;
   } finally {
     if (server) {
       if (activeRunId && !terminal(server.coordinator.getSnapshot(activeRunId).projection)) {
@@ -532,7 +436,7 @@ function wholeNumber(value: string | undefined, name: string, max: number): numb
   return number;
 }
 
-async function observe(
+export async function observe(
   command: 'runs' | 'status' | 'mcp' | 'proof',
   target: string | undefined,
   values: {
@@ -592,7 +496,7 @@ async function observe(
 }
 
 async function localConnection(server: import('@corral/server').CorralServer) {
-  const { connectExecStudio } = await import('@corral/server');
+  const { connectExecStudio } = await import('@corral/server/studio-runtime');
   const token = new URLSearchParams(new URL(server.bootstrapUrl).hash.slice(1)).get('bootstrap');
   if (!token) throw new CliError('Local Studio session is unavailable.');
   return connectExecStudio(server.url, token);
@@ -617,80 +521,15 @@ function effortLevel(value: string) {
   return level.data;
 }
 
-async function failureLine(error: unknown): Promise<string> {
-  if (error instanceof CliError) return error.message;
-  const { argumentFailure, startupMessage } = await import('@corral/server');
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS'))
-    return argumentFailure(error, 'corral --help');
-  if (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB')
-    return startupMessage({ kind: 'damaged', file: '.corral-state/corral.db' });
-  return GENERIC_FAILURE;
-}
-
 async function opened<T>(start: () => Promise<T>): Promise<T> {
   try {
     return await start();
   } catch (error) {
-    const { startupMessage, startupProblem } = await import('@corral/server');
+    const { startupMessage, startupProblem } = await import('@corral/server/startup-errors');
     const problem = startupProblem(error);
     if (problem.kind === 'unknown') throw error;
     throw new CliError(startupMessage(problem));
   }
-}
-
-/**
- * `corral local-ai install|status`: the local AI bundle (embedding model and runtime library)
- * lives in the OS's standard per-user data directory, one folder per release. Installing
- * downloads ≈200 MB from the pinned URLs in the bundled manifest and checks every file's size
- * and sha256.
- */
-async function localAi(action: string | undefined, dataDir: string | undefined, io: CliIO) {
-  const {
-    bundleDir,
-    bundledManifest,
-    defaultLocalAiDir,
-    installBundle,
-    installState,
-    runtimeTarget,
-  } = await import('@corral/local-intelligence');
-  const root = dataDir ? resolve(io.cwd, dataDir) : defaultLocalAiDir();
-  const bundle = bundledManifest();
-  const target = runtimeTarget(bundle, process.platform, process.arch);
-  const dir = bundleDir(root, bundle);
-  const install = '`corral local-ai install`';
-  if (action === 'status') {
-    const state = installState(root, target, bundle);
-    io.write(
-      state === 'current'
-        ? `${bundle.release} installed in ${dir}`
-        : state === 'stale'
-          ? `an older release is installed in ${root}; run ${install}`
-          : state === 'unsupported'
-            ? `local AI has no runtime for ${process.platform}-${process.arch}`
-            : `not installed (${dir}); run ${install}`,
-    );
-    return 0;
-  }
-  if (action !== 'install') {
-    io.write(usage);
-    return 1;
-  }
-  if (!target) throw new Error(`local AI has no runtime for ${process.platform}-${process.arch}`);
-  io.write(`Installing ${bundle.release} into ${dir}.`);
-  let current = '';
-  await installBundle(root, {
-    bundle,
-    target,
-    signal: io.signal,
-    onProgress: ({ file, total }) => {
-      if (file === current) return;
-      current = file;
-      io.write(`Downloading ${file} (${Math.round(total / 1e6)} MB).`);
-    },
-  });
-  io.write(`${bundle.release} installed.`);
-  return 0;
 }
 
 /** The local server without Studio: nothing is built or served (exec, eval). */

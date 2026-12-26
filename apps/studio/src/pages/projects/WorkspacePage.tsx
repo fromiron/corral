@@ -925,6 +925,12 @@ function SessionList({
   canStart: boolean;
 }) {
   const { sessions, runs } = useProjectMeetings(loadedSessions, loadedRuns);
+  const ago = useSessionAge();
+  const runsBySession = useMemo(() => Map.groupBy(runs, (run) => run.sessionId), [runs]);
+  const attentionBySession = useMemo(
+    () => Map.groupBy(inbox.items, (item) => item.sessionId),
+    [inbox.items],
+  );
   const t = useTranslations('Sessions');
   const tp = useTranslations('Projects');
   const tf = useTranslations('Workspace.folder');
@@ -1140,8 +1146,9 @@ function SessionList({
                     row={row}
                     facts={sessionFacts(inbox.evidence.get(row.session.sessionId))}
                     factsOf={(session) => sessionFacts(inbox.evidence.get(session.sessionId))}
-                    runs={runs}
-                    attention={inbox.items}
+                    runsBySession={runsBySession}
+                    attentionBySession={attentionBySession}
+                    ago={ago}
                     pinSlot={pinSlot}
                     archivable={Boolean(row.session.archivedAt) || row.empty}
                     archiving={archiving !== null}
@@ -1238,8 +1245,9 @@ function SessionRow({
   row,
   facts,
   factsOf,
-  runs,
-  attention,
+  runsBySession,
+  attentionBySession,
+  ago,
   pinSlot,
   archivable,
   archiving,
@@ -1252,8 +1260,9 @@ function SessionRow({
   factsOf: (session: WorkSession) => SessionFact[];
   /** Check · decision · applied, as recorded; none when they could not be read. */
   facts: SessionFact[];
-  runs: RunSummary[];
-  attention: NeedsYouItem[];
+  runsBySession: ReadonlyMap<string | null, RunSummary[]>;
+  attentionBySession: ReadonlyMap<string, NeedsYouItem[]>;
+  ago: ReturnType<typeof useSessionAge>;
   /** Some listed row is pinned: every row keeps the pin's room. */
   pinSlot: boolean;
   archivable: boolean;
@@ -1267,11 +1276,12 @@ function SessionRow({
   const ti = useTranslations('Inbox');
   const imported = useTranslations('CliImport');
   const format = useFormatter();
-  const ago = useSessionAge();
   const size = useSize();
+  const runs = runsBySession.get(x.sessionId) ?? [];
+  const attention = attentionBySession.get(x.sessionId) ?? [];
   const terminal = uncertainSessionTerminal(x.sessionId, attention);
   const Icon = x.meeting ? Users : MessageCircle;
-  const runCount = runs.filter((r) => r.sessionId === x.sessionId).length;
+  const runCount = runs.length;
   // A run's state is the one state name this row writes: Needs attention does not name it.
   const reason = (value: AttentionReason) =>
     value === 'uncertain_terminal'
@@ -1436,8 +1446,9 @@ function SessionRow({
               depth={depth + 1}
               facts={factsOf(child.session)}
               factsOf={factsOf}
-              runs={runs}
-              attention={attention}
+              runsBySession={runsBySession}
+              attentionBySession={attentionBySession}
+              ago={ago}
               pinSlot={pinSlot}
               archivable={Boolean(child.session.archivedAt) || child.empty}
               archiving={archiving}

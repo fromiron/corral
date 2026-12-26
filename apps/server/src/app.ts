@@ -6093,23 +6093,7 @@ async function createCorralServer(
       .code(result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201)
       .send(result);
   });
-  app.get('/api/v1/image-profiles', async () => {
-    const profiles = imageProfiles.list();
-    return {
-      profiles,
-      statuses: Object.fromEntries(
-        profiles.map((profile) => [
-          profile.profileId,
-          {
-            available: Boolean(imageProfiles.resolve(profile.profileId)),
-            reason: imageProfiles.resolve(profile.profileId)
-              ? null
-              : 'Requires a configured OpenAI or compatible model profile with an API key; subscription sign-ins are unsupported.',
-          },
-        ]),
-      ),
-    };
-  });
+  app.get('/api/v1/image-profiles', async () => imageProfiles.listWithStatuses());
   app.put<{ Params: { profileId: string } }>(
     '/api/v1/image-profiles/:profileId',
     async (request, reply) => {

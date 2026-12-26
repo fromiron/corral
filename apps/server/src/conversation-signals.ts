@@ -87,7 +87,7 @@ export class ConversationSignals {
          OR coalesce((SELECT json_extract(origin_json,'$.messageCount') FROM imported_cli_sessions WHERE session_id=s.id),0)>0) AS hasContent,
        CASE WHEN s.auto_start THEN (
         SELECT json_group_array(CASE WHEN json_extract(e.value,'$.state')='queued' THEN NULL ELSE json_extract(e.value,'$.runId') END)
-        FROM json_each(s.entries_json) e
+        FROM jsonb_each(s.entries_json) e
         WHERE json_extract(e.value,'$.state')='queued' OR
           (json_extract(e.value,'$.state')='started' AND json_extract(e.value,'$.runId') IS NOT NULL)
        ) END AS pending

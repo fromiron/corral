@@ -38,7 +38,7 @@
   },
   "cli": {
     "packages/cli/src/exec.ts": 1,
-    "packages/cli/src/index.ts": 9
+    "packages/cli/src/index.ts": 3
   },
   "client": {
     "packages/client/src/index.ts": 85,
@@ -483,7 +483,7 @@
     "apps/studio/src/vitest.setup.ts": 1,
     "apps/studio/src/workbench/AutoModelMenu.tsx": 3,
     "apps/studio/src/workbench/Breadcrumbs.tsx": 11,
-    "apps/studio/src/workbench/ChatView.tsx": 164,
+    "apps/studio/src/workbench/ChatView.tsx": 161,
     "apps/studio/src/workbench/CheckpointPanel.tsx": 4,
     "apps/studio/src/workbench/ChecksView.tsx": 15,
     "apps/studio/src/workbench/ComposerInput.tsx": 14,

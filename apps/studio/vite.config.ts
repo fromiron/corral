@@ -23,6 +23,7 @@ export default defineConfig({
   },
   // Opening the lazy file viewer must not restart the in-memory demo runtime.
   optimizeDeps: { include: ['@pierre/diffs/react'] },
+  worker: { format: 'es' },
   build: {
     assetsInlineLimit: fontsStayFiles,
     rolldownOptions: {

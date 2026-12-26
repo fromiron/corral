@@ -240,7 +240,10 @@ export function ReviewBar({
               </Button>
             ) : null}
             <div className="flex min-w-0 items-center gap-px">
-              <div ref={setApplySlot} className="peer contents [&:has(+*)>button]:rounded-r-none" />
+              <div
+                ref={setApplySlot}
+                className={more ? 'peer contents [&>button]:rounded-r-none' : 'peer contents'}
+              />
               {more ? (
                 <Menu>
                   <Tooltip content={t('more')}>
