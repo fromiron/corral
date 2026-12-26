@@ -4,6 +4,7 @@ import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Gate, simulatedReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
+import { waitForStill } from '../flow/probe.ts';
 import {
   chooseRecipients,
   decisionPanel,
@@ -893,10 +894,14 @@ test.describe('default simulation', () => {
       .toBe(1);
     // The secretary's line opens its draft, whole, on the narrowest screen.
     await page.setViewportSize({ width: 320, height: 800 });
-    await page
+    const draft = page
       .getByTestId('chat-timeline')
-      .getByRole('button', { name: /Draft to hand off: Try the meeting handoff in simulation/ })
-      .click();
+      .getByRole('button', { name: /Draft to hand off: Try the meeting handoff in simulation/ });
+    await expect(draft).toBeVisible();
+    await waitForStill(page, { stillMs: 200 });
+    // At the bottom edge, Jump to latest can appear over the draft between press and release.
+    await draft.evaluate((button) => button.scrollIntoView({ block: 'end' }));
+    await draft.click();
     const sheet = page.getByRole('dialog', { name: 'Hand off to work', exact: true });
     const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
     await expect(goal).toHaveValue('Try the meeting handoff in simulation');

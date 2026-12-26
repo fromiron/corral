@@ -6,6 +6,20 @@ Sources: packages/agent-runtime/src/stream-coalescer.ts, context-budget.ts, requ
 
 Corral changes: use Pi stream events instead of UI envelopes, reconstruct text/thinking/tool arguments at the receiver, bound buffered deltas, inject time/IDs, and connect policy and accounting through the host. Source files in src/ are the corresponding modified sources. No Cordis, Electron or Rust runtime is imported.
 
-The server loads this package separately from its installed `@corral/pi-runtime-port` directory. Studio includes the environment-neutral budget module in its browser bundle. Desktop preparation compiles deployed TypeScript to JavaScript and places the complete application source, modified library source, lockfile, patches and build scripts under `runtime/corresponding-source/corral`; `manifest.json` records the source checksums. Symbolic links in the source tree are not copied; `manifest.json` lists each one and its target under `links`, so a link can be recreated from that list. The browser bundle can therefore be rebuilt with a modified library. The server library can also be replaced with an interface-compatible JavaScript build.
+The server loads `@corral/pi-runtime-port` separately, so you can replace it with an interface-compatible JavaScript build. Studio bundles the environment-neutral budget module. Rebuild the browser bundle to use a modified copy of that module.
 
-Use the Node version pinned in the root `.node-version` file and pnpm 12.26.0. From the corresponding-source directory, initialize a local Git index if needed (`git init`, `git add .`), install with `pnpm install --frozen-lockfile`, then run `pnpm --filter @corral/studio build` and `pnpm --filter @corral/desktop prepare:runtime`. `pnpm --filter @corral/desktop package` builds an installer for the current platform. These steps include modified application/library sources without requiring access to the original developer's checkout. Modifications and reverse engineering for debugging this library are permitted. See LICENSE (LGPLv3), COPYING (GPLv3), and PORTING.md.
+Desktop preparation compiles deployed TypeScript to JavaScript. It ships the application and modified library sources, lockfile, patches and build scripts under `runtime/corresponding-source/corral`. The adjacent `runtime/corresponding-source/manifest.json` records source checksums under `files`. Its `links` map records each source symlink and target so you can recreate the links in the extracted tree.
+
+## Rebuild with a modified library
+
+Run the commands from `runtime/corresponding-source/corral` on the target OS and architecture. Use the Node version in [`.node-version`](../../.node-version), the pnpm version in [`package.json`](../../package.json) and a Rust toolchain with Cargo. If the extracted copy has no Git index, initialize one there with `git init` and `git add .`.
+
+```sh
+pnpm install --frozen-lockfile
+node apps/desktop/node_modules/electron/install.js
+pnpm --filter @corral/studio build
+pnpm --filter @corral/desktop prepare:runtime
+pnpm --filter @corral/desktop package
+```
+
+These steps build the modified application and library from the supplied sources. See the [desktop build guide](../../apps/desktop/README.md) for platform requirements. Modifications and reverse engineering for debugging this library are permitted. See [LICENSE](LICENSE) (LGPLv3), [COPYING](COPYING) (GPLv3), and [PORTING.md](PORTING.md).

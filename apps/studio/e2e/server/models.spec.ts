@@ -368,7 +368,9 @@ test('an API key typed under Models runs live, is never shown, and can be remove
 
   await openModels(page);
   await expand(openai);
-  await openai.getByRole('button', { name: 'Disconnect OpenAI', exact: true }).click();
+  const disconnect = openai.getByRole('button', { name: 'Disconnect OpenAI', exact: true });
+  await expect(disconnect).toBeInViewport({ ratio: 1 });
+  await disconnect.click();
   await expect(openai).toContainText('Not connected');
   expect(corral.errors).toEqual([]);
 });

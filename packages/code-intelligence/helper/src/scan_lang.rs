@@ -74,20 +74,16 @@ macro_rules! custom_lang {
 // Objective-C: the grammar accepts `$` inside identifiers (a GCC/Clang
 // extension the tree-sitter-objc lexer keeps), so no expando is needed.
 custom_lang!(ObjC, tree_sitter_objc::LANGUAGE, '$');
-// Zig identifiers are ASCII-only, so a non-ASCII expando cannot work.
-// `_` is a valid identifier start and the pattern text is never written out.
-custom_lang!(Zig, tree_sitter_zig::LANGUAGE, '_');
 // R identifiers accept unicode letters; `µ` keeps `$` free for R's own
 // list-index operator (`x$field`) which is common in patterns.
 custom_lang!(R, tree_sitter_r::LANGUAGE, 'µ');
 
 /// Every language the `--scan` mode can parse: ast-grep's builtins plus the
-/// three grammars corral-code-helper adds on top.
+/// Objective-C and R grammars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScanLang {
     Builtin(SupportLang),
     ObjC,
-    Zig,
     R,
 }
 
@@ -96,7 +92,6 @@ macro_rules! dispatch {
         match $me {
             ScanLang::Builtin(lang) => lang.$method($($arg),*),
             ScanLang::ObjC => ObjC.$method($($arg),*),
-            ScanLang::Zig => Zig.$method($($arg),*),
             ScanLang::R => R.$method($($arg),*),
         }
     };
@@ -143,7 +138,6 @@ impl ScanLang {
     pub fn id(&self) -> &'static str {
         match self {
             ScanLang::ObjC => "objc",
-            ScanLang::Zig => "zig",
             ScanLang::R => "r",
             ScanLang::Builtin(lang) => support_lang_id(*lang),
         }
@@ -190,7 +184,7 @@ impl<'de> Deserialize<'de> for ScanLang {
 }
 
 const CUSTOM_ALIASES: &[(&str, ScanLang)] =
-    &[("objc", ScanLang::ObjC), ("objectivec", ScanLang::ObjC), ("objective-c", ScanLang::ObjC), ("zig", ScanLang::Zig), ("r", ScanLang::R)];
+    &[("objc", ScanLang::ObjC), ("objectivec", ScanLang::ObjC), ("objective-c", ScanLang::ObjC), ("r", ScanLang::R)];
 
 fn support_lang_id(lang: SupportLang) -> &'static str {
     use SupportLang as S;
@@ -223,6 +217,7 @@ fn support_lang_id(lang: SupportLang) -> &'static str {
         S::Tsx => "tsx",
         S::TypeScript => "typescript",
         S::Yaml => "yaml",
+        S::Zig => "zig",
     }
 }
 
@@ -261,7 +256,7 @@ pub fn scan_lang_for_ext(ext: &str) -> Option<ScanLang> {
         "sol" => S::Solidity,
         "yaml" | "yml" => S::Yaml,
         "m" | "mm" => return Some(ScanLang::ObjC),
-        "zig" => return Some(ScanLang::Zig),
+        "zig" => S::Zig,
         "r" => return Some(ScanLang::R),
         _ => return None,
     };
@@ -483,7 +478,7 @@ mod tests {
         assert_eq!(ScanLang::from_str("typescript").unwrap(), ScanLang::Builtin(SupportLang::TypeScript));
         assert_eq!(ScanLang::from_str("TSX").unwrap(), ScanLang::Builtin(SupportLang::Tsx));
         assert_eq!(ScanLang::from_str("objective-c").unwrap(), ScanLang::ObjC);
-        assert_eq!(ScanLang::from_str("Zig").unwrap(), ScanLang::Zig);
+        assert_eq!(ScanLang::from_str("Zig").unwrap(), ScanLang::Builtin(SupportLang::Zig));
         assert_eq!(ScanLang::from_str("R").unwrap(), ScanLang::R);
         assert!(ScanLang::from_str("cobol").is_err());
     }

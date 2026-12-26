@@ -183,6 +183,9 @@
 .chat-timeline {
   scrollbar-gutter: stable;
 }
+.chat-timeline:active ~ .chat-composer .chat-jumps button {
+  pointer-events: none;
+}
 [data-chat-view] {
   container: chat-view / inline-size;
   /* The conversation column is 744px with its gutters (its text 696px), over a composer as

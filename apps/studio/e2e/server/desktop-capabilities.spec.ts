@@ -45,7 +45,7 @@ import { meetAssistant, watchErrors } from './harness.ts';
 // Coordinator approval, the native command job and managed file broker are production.
 interface CapabilityFixture {
   server: CorralServer;
-  endpoint: CompatibleEndpoint;
+  setRunReply: CompatibleEndpoint['setReply'];
   root: string;
   source: string;
   workspace: string;
@@ -147,7 +147,13 @@ const test = base.extend<{ capability: CapabilityFixture }>({
     try {
       await use({
         server,
-        endpoint,
+        setRunReply(reply) {
+          endpoint.setReply((body) => {
+            if (offeredTools(body).length === 0 && JSON.stringify(body).includes('currentTitle'))
+              return 'Local workspace tasks';
+            return reply(body);
+          });
+        },
         root,
         source,
         workspace,
@@ -329,7 +335,7 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     }
     return answer;
   };
-  capability.endpoint.setReply(writer);
+  capability.setRunReply(writer);
   const { sessionId, worktree } = await prepareSession(page, capability);
   await requestBox(page).fill('Run the local writer command, then update the note using Hashline.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -401,7 +407,7 @@ for (const cancelScope of ['run', 'command'] as const) {
       expect(lastToolResult(body)).toMatchObject({ state: 'cancelled', cleanupConfirmed: true });
       return answer;
     };
-    capability.endpoint.setReply(writer);
+    capability.setRunReply(writer);
     const { sessionId, worktree } = await prepareSession(page, capability);
     await requestBox(page).fill('Run the long local job so I can cancel its whole process tree.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -449,6 +455,7 @@ for (const cancelScope of ['run', 'command'] as const) {
     await expect
       .poll(() => current(capability).projection.status, { timeout: 30000 })
       .toBe(cancelScope === 'run' ? 'cancelled' : 'succeeded');
+    if (cancelScope === 'command') expect(step).toBe(2);
     if (cancelScope === 'run')
       await test.info().attach('confirmed-cancellation-state', {
         body: JSON.stringify(current(capability).projection, null, 2),
@@ -503,7 +510,7 @@ test('a session writer and another session’s writer keep separate controls', a
   test.setTimeout(180000);
   let commandIssued = false;
   let commandConfirmed = false;
-  capability.endpoint.setReply((body) => {
+  capability.setRunReply((body) => {
     const offered = offeredTools(body);
     const messages = (body as { messages: { role: string; content: unknown }[] }).messages;
     // Corral's current state follows the request as the last user message, so the

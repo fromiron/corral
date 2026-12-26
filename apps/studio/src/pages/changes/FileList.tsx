@@ -89,20 +89,20 @@ export function FileList({
       (!finding || kind === 'all' || f.status === kind) &&
       (!finding || !unreviewedOnly || !reviewed.changeReviewed(f)),
   );
-  const main = matches.filter((f) => !foldedFile(f));
+  const included = finding && groups ? new Set(matches) : null;
   const sections = groups
     ? groups
         .map(({ runId, files }) => ({
           runId,
-          rows: files
-            .filter((file) => main.includes(file))
-            .map((file): Row => ({ key: `${runId ?? ''}\n${file.path}`, file, inGroup: true })),
+          rows: (included ? files.filter((file) => included.has(file)) : files).map(
+            (file): Row => ({ key: `${runId ?? ''}\n${file.path}`, file, inGroup: true }),
+          ),
         }))
         .filter(({ rows }) => rows.length > 0)
     : null;
   const plain = (list: FileChangeView[], unmarked = false) =>
     list.map((file): Row => ({ key: `\n${file.path}`, file, unmarked }));
-  const flat = plain(main);
+  const flat = sections ? [] : plain(matches.filter((f) => !foldedFile(f)));
   const pulledIn = plain(matches.filter(pulledInFile), true);
   const generated = plain(matches.filter((f) => foldedFile(f) && !pulledInFile(f)));
   const listed = sections ? sections.flatMap(({ rows }) => rows) : flat;
@@ -141,9 +141,14 @@ export function FileList({
     ]);
     if (next) onChoose(next.file.path);
   };
-  const act = useRef({ onChoose, toggle });
-  act.current = { onChoose, toggle };
+  const act = useRef({ onChoose, toggle, mark, every });
+  act.current = { onChoose, toggle, mark, every };
   const chooseFile = useCallback((path: string) => act.current.onChoose(path), []);
+
+  const onRow = useCallback((key: string, action: 'toggle' | 'mark') => {
+    const row = act.current.every.find((item) => item.key === key);
+    if (row) act.current[action](row);
+  }, []);
 
   const line = (row: Row) => {
     const { file, inGroup, unmarked } = row;
@@ -155,12 +160,11 @@ export function FileList({
         file={file}
         whole={whole}
         unmarked={unmarked}
-        open={open.has(row.key)}
+        rowKey={row.key}
         reviewed={isReviewed}
         read={!isReviewed && reviewed.contentRead(file)}
-        onToggle={() => toggle(row)}
-        onMark={() => mark(row)}
-        detail={detail}
+        onRow={onRow}
+        detail={open.has(row.key) ? detail : undefined}
       />
     ) : (
       <li key={row.key}>
@@ -337,27 +341,26 @@ export function FileList({
   );
 }
 
-function FoldingFile({
+const FoldingFile = memo(function FoldingFile({
   file,
   whole,
   unmarked = false,
-  open,
+  rowKey,
   reviewed,
   read,
-  onToggle,
-  onMark,
+  onRow,
   detail,
 }: {
   file: FileChangeView;
   whole: boolean;
   unmarked?: boolean | undefined;
-  open: boolean;
+  rowKey: string;
   reviewed: boolean;
   read: boolean;
-  onToggle(): void;
-  onMark(): void;
-  detail: FileDetail;
+  onRow(key: string, action: 'toggle' | 'mark'): void;
+  detail: FileDetail | undefined;
 }) {
+  const open = detail !== undefined;
   const t = useTranslations('Files');
   const [tools, setTools] = useState<HTMLElement | null>(null);
   const Mark = reviewed ? CircleCheck : Circle;
@@ -376,7 +379,7 @@ function FoldingFile({
           reviewed={reviewed}
           read={read}
           unmarked={unmarked}
-          onChoose={onToggle}
+          onChoose={() => onRow(rowKey, 'toggle')}
           data-review-file={file.path}
           className="min-w-0 flex-1 rounded-none pl-1"
         />
@@ -387,7 +390,7 @@ function FoldingFile({
             size="compact"
             aria-pressed={reviewed}
             aria-label={`${t('reviewedFile')} · ${file.path}`}
-            onClick={onMark}
+            onClick={() => onRow(rowKey, 'mark')}
             className={cn('shrink-0 px-2', reviewed ? 'text-success' : 'text-muted-foreground')}
           >
             <Mark aria-hidden />
@@ -407,4 +410,4 @@ function FoldingFile({
       ) : null}
     </li>
   );
-}
+});

@@ -22,7 +22,7 @@ try {
   });
   try {
     const page = await instance.firstWindow();
-    await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/projects/, { timeout: 30000 });
+    await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/assistant$/, { timeout: 30000 });
     const result = await page.evaluate(async () => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const headers = { 'x-corral-csrf': csrfToken, 'content-type': 'application/json' };

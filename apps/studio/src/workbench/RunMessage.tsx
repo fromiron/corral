@@ -147,6 +147,40 @@ function StreamingReply({ children }: { children: ReactNode }) {
   );
 }
 
+export interface RunInstruction {
+  entryId: string;
+  modelCallId: string | null;
+  content: ReactNode;
+}
+
+function instructionsBeforeReplies(
+  messages: readonly RunInstruction[] | undefined,
+  calls: RunProjection['modelCalls'],
+  stopped: readonly [string, unknown][],
+) {
+  if (!messages?.length) return [];
+  const slots = new Map<string, number>();
+  if (stopped.length) {
+    let next = 0;
+    for (const id of Object.keys(calls)) {
+      slots.set(id, next);
+      if (stopped[next]?.[0] === id) next++;
+    }
+  }
+  const groups = Array.from({ length: stopped.length + 1 }, (): RunInstruction[] => []);
+  for (const message of messages) {
+    const slot = message.modelCallId ? slots.get(message.modelCallId) : undefined;
+    groups[slot ?? stopped.length]?.push(message);
+  }
+  return groups.map((group) =>
+    group.length ? (
+      <div key={group[0]?.entryId} className="flex flex-col [&>.chat-turn]:mb-0!">
+        {group.map((message) => message.content)}
+      </div>
+    ) : null,
+  );
+}
+
 /** Expandable work log and response surface, projected from Corral executions. */
 export function RunMessage({
   runId,
@@ -172,7 +206,7 @@ export function RunMessage({
   answer?: { text: string; attribution: string } | undefined;
   /** What the person can do next when the turn did not finish: retry, restore. */
   endActions?: ReactNode;
-  midway?: ReactNode;
+  midway?: readonly RunInstruction[] | undefined;
   reviewAction?: ReactNode;
   /**
    * The run's state as the run list has it: said to assistive tech in the state's place while
@@ -801,6 +835,7 @@ export function RunMessage({
       (reasonHead === 'adapter_worker_lost' &&
         (endFailure?.error === 'acp_worker_lost' || endFailure?.error === 'acp_prompt_timeout')) ||
       (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.purpose);
+    const instructions = instructionsBeforeReplies(midway, projection.modelCalls, stopped);
     const toolBody = {
       of: (ref: string) => {
         const text = state.artifactTexts[ref];
@@ -936,7 +971,8 @@ export function RunMessage({
         }
       >
         {[
-          ...stopped.map(([id, stream], index) => (
+          ...stopped.flatMap(([id, stream], index) => [
+            instructions[index],
             // Drawn as the reply being written is, so a cut takes nothing from its height; it
             // reads as interrupted once something follows it or the run has ended.
             <ReplyText
@@ -949,13 +985,9 @@ export function RunMessage({
               {index < stopped.length - 1 || shownText || shownResults.length || !working ? (
                 <CutNote truncated={stream.truncated} />
               ) : null}
-            </ReplyText>
-          )),
-          midway ? (
-            <div key="midway" className="flex flex-col [&>.chat-turn]:mb-0!">
-              {midway}
-            </div>
-          ) : null,
+            </ReplyText>,
+          ]),
+          instructions[stopped.length],
           shownText ? (
             <ReplyText
               key="reply"

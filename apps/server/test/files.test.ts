@@ -3307,13 +3307,18 @@ describe('path search for `@` references', () => {
 
 describe('review, applying and reverting', () => {
   it('[WB-REV-004/005] applies the approved tree, skips or refuses conflicts, and reverts only what is unchanged', async () => {
-    const { db, service, call, original } = await setup();
+    const { db, service, call, original } = await setup(undefined, undefined, undefined, (root) => {
+      writeFileSync(join(root, 'old file.txt'), 'two\n');
+    });
     const { ReviewService } = await import('../src/files/review.ts');
     const review = new ReviewService({ db, clock: new FakeClock(), files: service });
     await call('read_file', { path: 'a.txt' });
     await call('write_file', { path: 'a.txt', text: 'two\n' });
     await call('write_file', { path: 'b.txt', text: 'bee\n' });
     await call('write_file', { path: 'c.txt', text: 'sea\n' });
+    await call('read_file', { path: 'old file.txt' });
+    await call('delete_file', { path: 'old file.txt' });
+    await call('write_file', { path: 'same.txt', text: 'bee\n' });
     const copy = service.copyOf('session_1');
     if (!copy) throw new Error('no copy');
     const to = (await service.latestTree('session_1')) as string;
@@ -3349,6 +3354,7 @@ describe('review, applying and reverting', () => {
 
     // c.txt already exists in the folder with other content: a conflict, never overwritten.
     writeFileSync(join(original, 'c.txt'), 'mine\n');
+    writeFileSync(join(original, 'same.txt'), 'bee\n');
     const decisionId = review.decide('session_1', {
       from: copy.baseTree,
       to,
@@ -3360,6 +3366,14 @@ describe('review, applying and reverting', () => {
       'a.txt': 'apply',
       'b.txt': 'apply',
       'c.txt': 'conflict',
+      'old file.txt': 'apply',
+      'same.txt': 'skip',
+    });
+    expect(plan.find((p) => p.path === 'old file.txt')).toEqual({
+      path: 'old file.txt',
+      action: 'delete',
+      outcome: 'apply',
+      reason: null,
     });
     const applied = await review.integrate('session_1', decisionId);
     expect(applied.state).toBe('partial');
@@ -3367,6 +3381,7 @@ describe('review, applying and reverting', () => {
     expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('two\n');
     expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('bee\n');
     expect(readFileSync(join(original, 'c.txt'), 'utf8')).toBe('mine\n');
+    expect(existsSync(join(original, 'old file.txt'))).toBe(false);
 
     // A person edits b.txt afterwards: reverting leaves it, and undoes a.txt.
     writeFileSync(join(original, 'b.txt'), 'edited\n');
@@ -3375,7 +3390,11 @@ describe('review, applying and reverting', () => {
       'a.txt': 'reverted',
       'b.txt': 'revert_conflict',
       'c.txt': 'conflict',
+      'old file.txt': 'reverted',
+      'same.txt': 'skipped',
     });
+    expect(readFileSync(join(original, 'old file.txt'), 'utf8')).toBe('two\n');
+    expect(readFileSync(join(original, 'same.txt'), 'utf8')).toBe('bee\n');
     expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('one\n');
     expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('edited\n');
 
@@ -3418,16 +3437,23 @@ describe('change review evidence', () => {
       await call('write_file', { path: 'c.txt', text: 'agent sea\n' });
       await call('read_file', { path: 'c.txt' });
       await call('delete_file', { path: 'c.txt' });
+      await call('write_file', { path: 'copy.txt', text: 'agent\n' });
+      await call('write_file', { path: 'large.txt', text: 'small\n' });
       const root = service.copyOf('session_1')?.worktree as string;
       // A person (or a task) edits one of the agent's files and adds one of their own.
       writeFileSync(join(root, 'b.txt'), 'agent bee\nand a person\n');
       writeFileSync(join(root, 'd.txt'), 'person\n');
+      writeFileSync(join(root, 'large.txt'), 'x'.repeat(2 * 1024 * 1024));
+      writeFileSync(join(root, 'same.txt'), 'agent\n');
       const changes = await service.changes('session_1', { kind: 'session' }, () => false);
       const provenance = Object.fromEntries(changes.files.map((f) => [f.path, f.provenance]));
       expect(provenance).toEqual({
         'a.txt': 'managed_agent',
         'b.txt': 'mixed',
+        'copy.txt': 'managed_agent',
         'd.txt': 'external_observed',
+        'large.txt': 'mixed',
+        'same.txt': 'external_observed',
       });
       db.prepare("UPDATE file_operations SET state='uncertain' WHERE path='a.txt'").run();
       const unconfirmed = await service.changes('session_1', { kind: 'session' }, () => false);

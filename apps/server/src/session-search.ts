@@ -84,13 +84,17 @@ export class SessionSearch {
       );
       const sessions = this.db
         .prepare(
-          `SELECT s.id,s.title,s.objective,s.revision,p.name AS project_name,p.revision AS project_revision,
-            w.last_observed_branch,w.copy_generation,pr.number AS pr_number,pr.url AS pr_url,
+          `WITH candidates AS (
+           SELECT s.id,s.title,s.objective,s.revision,p.name AS project_name,
+            w.last_observed_branch,pr.number AS pr_number,pr.url AS pr_url,
             meta.cursor AS indexed,
+            json_array(3,s.revision,p.revision,w.copy_generation,w.last_observed_branch,pr.number,pr.url) AS metadata_cursor,
             CASE WHEN ? AND entries.cursor IS NOT CAST(s.revision AS TEXT) THEN s.entries_json END AS entries_json
            FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL ${metadataJoins}
            LEFT JOIN session_search_state_v1 meta ON meta.id='metadata:'||s.id
-           LEFT JOIN session_search_state_v1 entries ON entries.id='entries:'||s.id`,
+           LEFT JOIN session_search_state_v1 entries ON entries.id='entries:'||s.id
+          )
+          SELECT * FROM candidates WHERE indexed IS NOT metadata_cursor OR entries_json IS NOT NULL`,
         )
         .all(Number(includeTranscript)) as {
         id: string;
@@ -98,27 +102,18 @@ export class SessionSearch {
         objective: string;
         revision: number;
         project_name: string;
-        project_revision: number;
+        metadata_cursor: string;
         indexed: string | null;
         entries_json: string | null;
         last_observed_branch: string | null;
-        copy_generation: number | null;
         pr_number: number | null;
         pr_url: string | null;
       }[];
       const metadata = new Map<string, string>();
       const entriesToReplace: string[] = [];
       for (const session of sessions) {
-        const cursor = JSON.stringify([
-          3,
-          session.revision,
-          session.project_revision,
-          session.copy_generation,
-          session.last_observed_branch,
-          session.pr_number,
-          session.pr_url,
-        ]);
-        if (session.indexed !== cursor) metadata.set(`metadata:${session.id}`, cursor);
+        if (session.indexed !== session.metadata_cursor)
+          metadata.set(`metadata:${session.id}`, session.metadata_cursor);
         if (session.entries_json !== null) entriesToReplace.push(session.id);
       }
       this.db

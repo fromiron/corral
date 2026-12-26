@@ -1881,6 +1881,30 @@ it('a held row stays held when Tab moves the focus within the view, or focus is 
   expect(chat.top).toBe(held);
 });
 
+it('keeps a newly focused action visible when the browser scrolled to it before focus', async () => {
+  sessionStorage.clear();
+  const chat = await mountLong(60, (index) => <button type="button">Open {index}</button>);
+  await act(async () => {
+    placeChatRow('session-follow', 'turn-30', 0);
+  });
+  await chat.scroll(chat.top);
+  await chat.resize();
+  const target = chat.container.querySelector<HTMLButtonElement>(
+    '[data-chat-item="turn-31"] button',
+  );
+  if (!target) throw new Error('Row action missing');
+  const visibleTop = chat.top + 220;
+  target.getBoundingClientRect = () => ({ top: 40, bottom: 68, height: 28 }) as DOMRect;
+  await act(async () => {
+    chat.top = visibleTop;
+    target.focus();
+  });
+  await chat.scroll(visibleTop);
+  await chat.resize();
+  expect(document.activeElement).toBe(target);
+  expect(chat.top).toBe(visibleTop);
+});
+
 for (const key of ['End', 'Home'] as const) {
   it(`${key} in a focused box that scrolls on its own is that box’s, the conversation staying`, async () => {
     sessionStorage.clear();

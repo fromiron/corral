@@ -49,7 +49,7 @@ test('inventory recognizes the reviewed diagram dependencies only at their pinne
   const reviewed = [
     ['elkjs', '0.12.2', 'EPL-2.0 OR GPL-3.0-or-later', 'EPL-2.0 OR GPL-3.0-or-later'],
     ['khroma', '2.1.0', 'Unknown', 'MIT'],
-    ['victory-vendor', '38.1.1', 'MIT AND ISC AND BSD-3-Clause', 'MIT AND ISC AND BSD-3-Clause'],
+    ['victory-vendor', '38.2.1', 'MIT AND ISC AND BSD-3-Clause', 'MIT AND ISC AND BSD-3-Clause'],
   ] as const;
   for (const [name, version, reported, declared] of reviewed) {
     const inventory = (name: string, version: string) =>

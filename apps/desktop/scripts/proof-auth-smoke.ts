@@ -93,6 +93,10 @@ export async function signedInCapture(application: ElectronApplication, page: Pa
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   await selectPanelTab(page, 'Changes');
+  await page
+    .getByRole('complementary', { name: 'Evidence', exact: true })
+    .getByRole('button', { name: /^Visual comparison\b/, expanded: false })
+    .click();
   const block = page.getByTestId('brief-visual');
   await block.getByRole('button', { name: 'Capture signed in' }).click({ timeout: 15000 });
   await expect(block.getByText(/Private · Excluded/)).toBeVisible({ timeout: 45000 });

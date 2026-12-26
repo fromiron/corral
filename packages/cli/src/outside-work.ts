@@ -116,7 +116,7 @@ export function workDesk(workspace: string, folder: string): WorkDesk {
   const studio = async (): Promise<StudioConnection> => {
     const found = await findStudio(workspace);
     if (found) {
-      const { connectExecStudio } = await import('@corral/server');
+      const { connectExecStudio } = await import('@corral/server/studio-runtime');
       const connected = await connectExecStudio(found.origin, found.token).catch(() => null);
       if (connected) return connected;
     }

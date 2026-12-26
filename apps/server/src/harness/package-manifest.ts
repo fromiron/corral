@@ -21,7 +21,8 @@ export function inspectPackageManifest(
     throw new Error('invalid package location');
   const root = realpathSync(directory);
   const target = packagePath === null ? root : join(root, packagePath);
-  if (!inside(root, realpathSync(target))) throw new Error('invalid package location');
+  if (packagePath !== null && !inside(root, realpathSync(target)))
+    throw new Error('invalid package location');
   const file = join(target, 'package.json');
   if (!existsSync(file)) return null;
   const stat = lstatSync(file);

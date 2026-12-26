@@ -164,7 +164,7 @@ try {
 
 `<journey>.steps.json` holds `steps` already in the run record's step shape (`transition`, `result`, `landed`, `evidence`), the screenshot paths and the page errors. A diverged step names its `landed` state when one of `elsewhere` showed; otherwise name it from the screenshot. Put the actual assertions in `arrive` and return a concrete observation from `seen`. If evidence capture throws, stop and report that gap. Leave the unverified step out of the run. Check console and page errors on every tab. Identify expected errors by cause and count, including a deliberately dropped response. Investigate anything else before reporting success.
 
-Rules, from the [testing guide](../../../docs/guides/testing.md) ("추가·수정 기준"):
+Rules, from the [testing guide](../../../docs/guides/testing.md#추가수정-기준):
 
 - Locate by role and accessible name, scoped to a region when a name repeats. Use a test id for a handle named in a feature file or an interaction check.
 - Act on the real handle: no `force`, no dispatched events, no `waitForTimeout` to get past a covered target.
@@ -192,7 +192,7 @@ Each journey walked leaves one [map-flows](../../../apps/server/resources/builti
   "limitations": [ "simulated agents", "one viewport, pointer only, no assistive technology", "uncommitted changes, if git status showed any" ] }
 ```
 
-`recorded_at` is the full date-time with offset that `date -Iseconds` prints when the walk ends (`2026-11-16T09:27:32+09:00`), never a bare date: `analyze_flow.py` takes a transition's latest run by sorting `recorded_at` as text, then the run name, so same-day bare dates rank by name, and only a single offset keeps the text order true. A step that did not land is recorded as it happened, and the run ends there with its honest outcome. When a step lands on a state the map reaches under another scenario's facts (the map's `requires` show which), record that divergence, then walk the scenario whose facts held as its own run.
+Use `date -Iseconds` when the walk ends to give `recorded_at` a precise time and offset. The [flow analyzer](../../../apps/server/resources/builtin/design/skills/map-flows/references/analysis.md) compares instants in UTC. A bare date spans the whole day. If several records could be the latest, the worse result wins. Record an unsuccessful step as it happened and end that run. If a different scenario’s `requires` explain the landing, record the divergence before walking that scenario separately.
 
 **Where it goes, then validate:**
 

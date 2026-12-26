@@ -6,6 +6,7 @@ import en from '../../../../packages/react/src/messages/en.json' with { type: 'j
 import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
+import { entryMessage } from './scene.ts';
 
 // A sent message's meta line (features/composer-flow.md "보낸 메시지의 메타 줄"): one line under
 // the message that says what became of it, from the run's own record. While an instruction waits,
@@ -71,18 +72,28 @@ const thinking = (seconds: number) => ({
   thinking: 'Weighing the next step. '.repeat(Math.ceil(seconds * 6)),
 });
 
-function expectStill(result: ShiftResult, { resultLine = false } = {}) {
+function expectStill(result: ShiftResult, { resultLine = false, bodyGrowth = 0 } = {}) {
   expect(result.samples.frames, `${result.name}: frames`).toBeGreaterThan(0);
   expect(result.samples.duplicateIds, `${result.name}: duplicate ids`).toBe(0);
   // A meta line is right-aligned and its words change, so its left edge follows their length;
   // its top must hold (its right edge is checked where its words change).
   const movedDown = (item: ShiftResult['items'][number]) =>
     item.maxContainerShiftYPx > 1 && !(resultLine && shiftedByResultLine(item));
-  const moved = result.items.filter((item) =>
-    item.id.endsWith('data-chat-part=meta')
+  const tail = result.items.find((item) => item.id.endsWith('/data-chat-part=tail'));
+  if (bodyGrowth) {
+    // Sending inserts the instruction in the body. Only its tail follows the new bottom.
+    expect(tail?.frames).toBe(result.samples.frames);
+    expect(tail?.steps).toBe(1);
+    expect(tail?.maxContainerShiftXPx).toBeLessThanOrEqual(1);
+    expect(tail?.maxContainerShiftYPx).toBeLessThanOrEqual(bodyGrowth + 1);
+    expect(Math.abs((tail?.finalContainerShiftYPx ?? 0) - bodyGrowth)).toBeLessThanOrEqual(1);
+  }
+  const moved = result.items.filter((item) => {
+    if (bodyGrowth && item === tail) return false;
+    return item.id.endsWith('data-chat-part=meta')
       ? movedDown(item)
-      : item.maxContainerShiftXPx > 1 || movedDown(item),
-  );
+      : item.maxContainerShiftXPx > 1 || movedDown(item);
+  });
   expect(moved, `${result.name}: moved`).toEqual([]);
 }
 
@@ -215,10 +226,8 @@ test('the meta line says what became of each message and moves nothing', async (
   await first.reached;
   await waitForStill(page);
   const items = page.locator('[data-chat-item]');
-  // The item whose own message says it: a run row's log may also quote an instruction.
-  const message = (text: string) =>
-    items.filter({ has: page.locator('p').getByText(text, { exact: true }) });
-  const status = (text: string) => message(text).getByTestId('entry-status').first();
+  const message = (text: string) => entryMessage(page, text);
+  const status = (text: string) => message(text).getByTestId('entry-status');
 
   await page.locator('input[type=file][aria-label="Attach files"]').setInputFiles({
     name: 'notes.txt',
@@ -227,14 +236,20 @@ test('the meta line says what became of each message and moves nothing', async (
   });
   await box.fill('Run the tests too');
   await waitForStill(page);
+  const body = page.locator('[data-chat-part="body"]');
+  const height = () => body.evaluate((node) => node.getBoundingClientRect().height);
+  const beforeSend = await height();
   let probe = createProbe(page, probeOptions);
   await probe.start('join-send');
   await box.press('Enter');
   await expect(box).toHaveValue('');
   await expect(status('Run the tests too')).toHaveText(/^Waiting for the next step/);
   await waitForStill(page);
-  expectStill(await probe.stop());
+  const bodyGrowth = (await height()) - beforeSend;
+  expect(bodyGrowth).toBeGreaterThan(0);
+  expectStill(await probe.stop(), { bodyGrowth });
   await expect(message('Run the tests too')).toContainText('notes.txt');
+  await expect(body.getByTestId('entry-status')).toHaveText(/^Waiting for the next step/);
   const joinMeta = message('Run the tests too').locator('[data-chat-part="meta"]');
   const waiting = await joinMeta.boundingBox();
   await shot(page, 'join-waiting-attachment');
@@ -254,6 +269,7 @@ test('the meta line says what became of each message and moves nothing', async (
   expectStill(await probe.stop());
   // The same height, and the same right edge, whatever it says.
   const read = await joinMeta.boundingBox();
+  expect(Math.abs((read?.y ?? 0) - (waiting?.y ?? 0))).toBeLessThan(1);
   expect(Math.abs((read?.height ?? 0) - (waiting?.height ?? 0))).toBeLessThan(1);
   expect(
     Math.abs((read?.x ?? 0) + (read?.width ?? 0) - (waiting?.x ?? 0) - (waiting?.width ?? 0)),
@@ -292,7 +308,7 @@ test('the meta line says what became of each message and moves nothing', async (
     holder.__said = [];
     holder.__stop = false;
     const frame = () => {
-      const line = [...document.querySelectorAll('[data-chat-item]')]
+      const line = [...document.querySelectorAll('article[data-testid^="entry-"] > div')]
         .find((item) => item.textContent?.includes('Also check the cache'))
         ?.querySelector('[data-testid="entry-status"]')?.textContent;
       if (line != null && holder.__said.at(-1) !== line) holder.__said.push(line);
@@ -462,11 +478,7 @@ test('a page opened again while the run goes follows the instruction to its end'
     projection()!.executionOrder[0]!,
     'Run the tests too',
   );
-  const status = page
-    .locator('[data-chat-item]')
-    .filter({ has: page.locator('p').getByText('Run the tests too', { exact: true }) })
-    .getByTestId('entry-status')
-    .first();
+  const status = entryMessage(page, 'Run the tests too').getByTestId('entry-status');
   await expect(status).toHaveText(/^Waiting for the next step/);
   // Opened again while the run goes.
   await page.reload();

@@ -8,7 +8,7 @@ import type { RunSummary, WorkSession } from '@corral/core';
 import { Button, cn, EmptyView, fontWeights, Select, Tooltip } from '@corral/react/components';
 import { CircleAlert, CircleCheck, FilePen, MessageSquare, Search } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -44,7 +44,7 @@ import { CommentsPanel, SentComments } from './CommentsPanel.tsx';
 import { type ComparisonJump, ComparisonSearch } from './ComparisonSearch.tsx';
 import { DecisionPanel } from './DecisionPanel.tsx';
 import { EvidenceRow } from './EvidenceRow.tsx';
-import { changeMark, FileDiff, type View } from './FileDiff.tsx';
+import { type ComparedFile, changeMark, FileDiff, type View } from './FileDiff.tsx';
 import { FileList, foldedFile } from './FileList.tsx';
 import { LspProposals } from './LspProposals.tsx';
 import { ReviewBar } from './ReviewBar.tsx';
@@ -399,7 +399,21 @@ export function ReviewContent({
   const nextGitOffset = loadedChanges?.readFor === readFor ? loadedChanges.nextOffset : null;
 
   const listed = changes && !changes.unavailable ? changes.files : [];
-  const groups = changeGroups(changes, foldedFile);
+  const { groups, recent } = useMemo(
+    () => ({
+      groups: changeGroups(changes, foldedFile),
+      recent: new Map<string, ComparedFile>(),
+    }),
+    [changes],
+  );
+  const commentsByPath = useMemo(
+    () =>
+      Map.groupBy(
+        own ? comments.filter((c) => c.from === changes?.from && c.to === changes?.to) : [],
+        (c) => c.path,
+      ),
+    [own, comments, changes?.from, changes?.to],
+  );
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
   const selected =
     (basis || scope?.kind === 'session') &&
@@ -654,6 +668,7 @@ export function ReviewContent({
           fill
           path={path}
           loadKey={key}
+          recent={recent}
           keepAs={key}
           load={() =>
             (workspaces as NonNullable<typeof workspaces>).fileVersions(
@@ -669,9 +684,7 @@ export function ReviewContent({
           navigation={path === selected ? hunkNav : undefined}
           view={view}
           onView={setView}
-          comments={
-            own ? comments.filter((c) => c.from === from && c.to === to && c.path === path) : []
-          }
+          comments={commentsByPath.get(path)}
           {...(own
             ? {
                 commentSlot,

@@ -131,6 +131,7 @@ delegated('linked delegation restores focus and private files', async ({ page, c
   await expect(page).toHaveURL((url) => url.searchParams.get('message') === messageId);
   await expect(requestBox(page)).toHaveValue('Parent still has a draft');
   await expect(row.locator('[data-delegation-focus]')).toBeFocused();
+  await expect(row.locator('[data-delegation-focus]')).toBeInViewport();
   expect(Math.abs((await rowOffset()) - before)).toBeLessThanOrEqual(2);
   const linked = row.getByRole('link', { name: /^Open separate sub-session/ });
   await linked.scrollIntoViewIfNeeded();
@@ -140,6 +141,7 @@ delegated('linked delegation restores focus and private files', async ({ page, c
   await back.click();
   await expect(requestBox(page)).toHaveValue('Parent still has a draft');
   await expect(row.locator('[data-delegation-focus]')).toBeFocused();
+  await expect(row.locator('[data-delegation-focus]')).toBeInViewport();
   expect(Math.abs((await rowOffset()) - beforeLink)).toBeLessThanOrEqual(2);
 
   await linked.click();

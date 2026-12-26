@@ -27,6 +27,12 @@ import {
 const OUT = join(import.meta.dirname, '..', '..', 'test-results', 'flow');
 const REPORT = join(OUT, 'report.json');
 
+// A running turn can contain several messages, each with its own delivery status.
+export const entryMessage = (page: Page, text: string) =>
+  page
+    .locator('article[data-testid^="entry-"] > div')
+    .filter({ has: page.locator('p').getByText(text, { exact: true }) });
+
 /** The pass marks (docs/guides/testing.md "흐름 장면"). */
 export const MARKS = {
   /** Existing conversation items and sidebar session rows, in their container. */

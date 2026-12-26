@@ -1,8 +1,8 @@
-# Stage 3-A call-site goldens
+# Call-site fixtures
 
-Fixtures encode **language semantics** for an additive `FileRecord.calls`
-array. They are not dumps of an extractor. Each language lives in
-`<lang>/sample.<ext>` + `<lang>/expected.json`.
+The [protocol test](../../protocol.rs) compares `FileRecord.calls` with
+`<lang>/expected.json` for each `<lang>/sample.<ext>`. Define the expected
+calls from the language rules below, independently of extractor output.
 
 `tsx/` is a TypeScript graph-language file parsed with the TSX grammar
 (`.tsx`). That is the 25th fixture for 24 extraction languages.
@@ -16,17 +16,23 @@ Where the language can express the construct, the sample contains:
 | Top-level plain call | `plain()` | `kind: call`, `inSymbol: ""` when the call is not inside an outline symbol |
 | Call in a function | `inner()` in `run` | `inSymbol: "run"` |
 | Nested argument | `nest(leaf(1))` | both `nest` and `leaf` |
-| Chain | `a.b().c()` | `b` recv `a`; `c` recv `a.b()` (exact source text) |
+| Chain | `a.b().c()` | `b` receives `a` and `c` receives `a.b()` |
 | Class method | `helper()` in `act` | `inSymbol: "act"` (method name, not the class) |
 | Method with receiver | `this.ping()` / `self.ping()` / … | `kind: method`, `recv` = receiver source text |
 | Instantiation | `new Widget()` or the language's form | see constructor table |
 | Negatives | `hidden()` in a comment **and** a string | absent from `expected.json` |
 | Column pin | `"μ"` (U+03BC) earlier on a call line | character columns, not bytes |
 
-Callee `name` is the last identifier segment only. Calls are ordered by
-`(line, col)`. `line` is 1-based; `col`/`endCol` are 0-based Unicode scalar
-values of the callee **name** token (half-open). `recv` is omitted when there
-is no receiver/qualifier.
+The [helper](../../../src/calls.rs) sends a v2 tuple
+`[name, line, col, kind, recv, inSymbol]` for each call in `(line, col)` order.
+The test converts it to the readable object in `expected.json`. It maps
+`0/1/2` to `call/method/new` and omits an empty `recv`. Receiver whitespace
+collapses to single spaces. A receiver over 64 characters becomes the first
+63 characters plus `…`.
+
+`name` is the last identifier segment. Lines start at 1. Columns start at 0
+and count Unicode scalars. The test derives the exclusive `endCol` by adding
+the length of `name` to `col`.
 
 `inSymbol` is the **simple name** of the innermost enclosing FileRecord
 outline symbol by **span containment**, with no exceptions (decorator call
@@ -52,28 +58,18 @@ JS/TS `const`/`let`/`var` initializer is inside that binding (`const view =`
 
 Kotlin/Swift/Python bare type call is `call` per contract, not `new`.
 
-## Columns
+## Regenerate expected calls
 
-Columns were computed from the source as Unicode scalar values (JS
-`[...line]` / Python `len` on BMP). `μ` is 1 character and 2 UTF-8 bytes, so
-the `seed`/`format` column on that line is **not** a byte offset.
+After changing a sample, update the matching source lines and call rules in
+[`_gen_expected.mjs`](_gen_expected.mjs). Run this from the repository root.
 
-Regenerate `expected.json` after editing a sample:
-
-```
-node native/corral-code-helper/tests/fixtures/calls/_gen_expected.mjs
+```sh
+node packages/code-intelligence/helper/tests/fixtures/calls/_gen_expected.mjs
 ```
 
-## Syntax checks run here
-
-- `node --check` on `javascript/sample.js`
-- `ast.parse` on `python/sample.py`
-- `rustc --edition 2021 --emit=metadata` on `rust/sample.rs`
-
-Other languages were reviewed by hand for parse-level validity (not full
-typecheck / unused-symbol compile).
-
----
+The generator rewrites each language's `expected.json`. Review the changes
+before accepting them. It counts Unicode scalars with `[...line]`, so `μ`
+advances the column by one even though it takes two UTF-8 bytes.
 
 ## Per-language decisions
 
@@ -142,11 +138,9 @@ Top-level `plain()`. `Widget()` is `kind: call`. recv `self`.
 
 ### c
 
-**Cannot express** method-with-receiver, `new T`, `a.b().c()`, or a class
-method. C has no those forms in ISO C (a function-pointer member is not
-`obj.method()`). Nested `nest(leaf(1))`, file-scope `int g = plain()`, and a
-call inside `seed_line` are present. `μ` is in a string, not an identifier
-(C identifiers are ASCII).
+The C sample covers nested `nest(leaf(1))`, file-scope `int g = plain()`
+and a call inside `seed_line`. It uses `μ` in a string. The fixture has no
+class methods, receiver chains or `new T` expressions.
 
 ### cpp
 
@@ -165,11 +159,10 @@ Scala 3 top-level. `new Widget()` is `kind: new`.
 
 ### bash
 
-Only user-defined function invocations and `$(...)`, per contract. Nested
-form is `nest "$(leaf)"`. **No** methods, constructors, JS-style chains, or
-classes. The contract has **no** general builtin exclusion; the one listed
-exception is bash's null command `:` inside `{ :; }`, which is **not** in
-expected. `echo`/`printf`/`[` are not in the sample.
+The [Bash rule](../../../rules/calls/bash.yml) counts named commands,
+including functions, external programs and builtins, as `call`. It excludes
+the null command `:` in `{ :; }`. The sample uses functions only.
+`nest "$(leaf)"` emits both `nest` and `leaf`.
 
 ### lua
 
@@ -203,7 +196,7 @@ struct literal, not a call. `@import` / other `@` builtins are omitted.
 
 `.` is part of identifiers, so chain/method use `$`: `a$b()$c()` recv `a` and
 `a$b()`; `self$ping()` recv `self`. Outline only extracts `name <- function`,
-so the “class method” is a top-level `act <- function`. `Widget()` is
+so a top-level `act <- function` stands in for an R6 or S3 method. `Widget()` is
 `kind: call`. `invisible(NULL)` in stub bodies is a genuine `call` named
 `invisible` (no builtin exclusion outside bash `:`).
 
@@ -215,7 +208,8 @@ No file-level statements. `plain()` is a contract state initializer
 
 ### haskell
 
-Per contract: named function application, **head identifier only**.
+The [Haskell rules](../../../rules/calls/haskell.yml) count the head
+identifier of a function application once and exclude operator expressions.
 `nest (leaf x)` emits `nest` and `leaf`. Qualified `Foo.bar x` is `name: bar`,
 `kind: method`, recv `Foo`. Data constructor `Widget 1` is `kind: call`.
 **No** JS-style `a.b().c()` (`.` is module qualification / composition).
@@ -234,30 +228,3 @@ class methods. Everything lives in a block:
 - nested + `format` in `resource "aws_instance" "web"` → `inSymbol: "aws_instance.web"`
 
 `μ` is in the interpolation string on the `format` line.
-
----
-
-## Settled contract (adjudicated against the emitter)
-
-- **`inSymbol`** = innermost enclosing outline symbol by span containment, no
-  exceptions. Decorators that are call syntax (`@deco()`) are calls; their
-  `inSymbol` is whatever outline span covers them.
-- **Elixir** `def` / `defmodule` (and the other declaration macros listed
-  above) are declarations, not call-sites.
-- **Go** `new(T)` is `kind: call`, `name: new`.
-- **JSX tags** are not calls; `{expr()}` inside JSX is.
-- **Builtins:** no general exclusion. Bash's null command `:` is the listed
-  exception. R `invisible(...)` is a call.
-
-## Remaining language limits (not invented)
-
-**c**, **bash**, **hcl** — no method/receiver, no `new X`, no `a.b().c()`, no
-class method. **haskell** — no JS-style chain and no `kind: new`.
-
-Chained `recv` is exact source (`a.b()`, `$a->b()`, `a$b()`, `[a b]`). C++ /
-PHP / Lua recv is `this` not `this->`; `$this` includes `$`; colon methods
-recv `self`. R6/S3 classes are not outline symbols (`act <- function` stands
-in). Haskell data constructors and qualified names use the head / last
-segment; operators are not named-function heads here. Zig / C / Solidity /
-Haskell put `μ` in a string because those identifiers are ASCII. Bash
-`$(leaf)` is a call to `leaf`.

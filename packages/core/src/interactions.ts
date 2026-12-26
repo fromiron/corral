@@ -16,7 +16,7 @@ export type InteractionView =
 
 /** A read model over existing facts. Each domain retains its own response command. */
 export function pendingInteractions(
-  events: readonly RunEvent[],
+  events: readonly RunEvent[] | (() => readonly RunEvent[]),
   projection: RunProjection | null,
 ): InteractionView[] {
   if (
@@ -25,8 +25,18 @@ export function pendingInteractions(
     projection.status === 'cancelling'
   )
     return [];
+  const approvals = Object.values(projection.approvals)
+    .filter((a) => a.status === 'pending')
+    .map((approval) => ({ kind: 'approval' as const, approval }));
+  if (
+    (typeof events !== 'function' && !events.length) ||
+    !Object.values(projection.executions).some(
+      (execution) => execution.status === 'waiting_approval',
+    )
+  )
+    return approvals;
   const pending = new Map<string, InteractionView>();
-  for (const event of events) {
+  for (const event of typeof events === 'function' ? events() : events) {
     if (event.type === 'extension.ui_requested' || event.type === 'user_input.requested') {
       const execution = projection.executions[event.payload.executionId];
       if (
@@ -49,12 +59,7 @@ export function pendingInteractions(
     )
       pending.delete(event.payload.requestId);
   }
-  return [
-    ...Object.values(projection.approvals)
-      .filter((a) => a.status === 'pending')
-      .map((approval) => ({ kind: 'approval' as const, approval })),
-    ...pending.values(),
-  ];
+  return [...approvals, ...pending.values()];
 }
 
 const waitOf = (view: InteractionView): NeedsYouWait => {

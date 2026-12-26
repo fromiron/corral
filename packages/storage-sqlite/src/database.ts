@@ -45,6 +45,12 @@ export function openDatabase(path: string): Db {
     db.pragma('busy_timeout = 2000');
     initialize(db, true);
     db.pragma('journal_mode = WAL');
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS runs_waiting_by_session ON runs(session_id)
+        WHERE status IN ('awaiting_user','paused');
+      CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(session_id,created_at)
+        WHERE decision='approved';
+    `);
     return db;
   } catch (error) {
     db.close();

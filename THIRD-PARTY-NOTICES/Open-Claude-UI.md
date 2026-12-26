@@ -16,27 +16,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## What was adapted
 
-| Upstream file | Use | Corral | Tests |
-| --- | --- | --- | --- |
-| `code-examples/ModelSwitcherWithTokenGauge.tsx` | code adaptation of the circular gauge, segmented bar, and summary/detail split | `apps/studio/src/workbench/widgets/ChatWidgets.tsx` (`ContextGauge`, `SegmentBar`, `ContextUsageChip`) | TC-WIDGET-002 |
-| `code-examples/ThinkingAccordion.tsx` | pattern reference for a short activity header and disclosure | `ComposerPlan` in the same file | TC-WIDGET-001 |
-| `code-examples/StatusIndicators.tsx` | code adaptation of QuietDotsWave's staggered activity rhythm | `QuietActivity` in the same file and `corral-quiet-wave` in `apps/studio/src/index.css`; static with reduced motion | TC-WIDGET-001 |
-| `code-examples/ChatComposerChin.tsx` | pattern reference for a shallow companion sharing the composer surface; moved above the input for the accepted WorkPlan contract | `ComposerPlan`, `ComposerDock` and the shared composer outline in `apps/studio/src/workbench/session/Composer.tsx` | TC-WIDGET-001 |
-| `code-examples/ContainerResponsiveBar.tsx` | pattern reference for container-width adaptation; current user correction places desktop widgets in the upper-right card | `WorkbenchLayout` named container and `.session-summary-slot` / `.session-widget-access` in `apps/studio/src/index.css` | TC-WIDGET-001, `e2e/chat-surface.spec.ts` |
-| `code-examples/useClaudeScrollPinning.ts` | pattern reference only. Corral keeps `ChatView`'s existing scroll owner | `ChatView.tsx` restores entry ID/offset on viewport changes and follows the end only while opted in | TC-WIDGET-001, `e2e/chat-surface.spec.ts` |
+The upstream examples are under `code-examples/`. Studio paths below are relative to `apps/studio/src/workbench/`.
 
-The integrated tests are `apps/studio/e2e/server/chat-widgets.spec.ts` (actual request,
-Coordinator plan updates, context details, retained manual disclosure, one event subscription,
-scoped decisions, and narrow columns) and `apps/studio/e2e/chat-surface.spec.ts`
-(scroll ownership, input identity, result selection and response focus).
+| Upstream file | Adaptation | Current implementation |
+| --- | --- | --- |
+| `ModelSwitcherWithTokenGauge.tsx` | Adapted the circular gauge, segmented bar and summary/detail split. | `ContextGauge`, `SegmentBar` and `ContextDetail` in `widgets/ChatWidgets.tsx`, with `OverviewPopover` in `widgets/OverviewWidgets.tsx`. |
+| `ThinkingAccordion.tsx` | Used the short activity header and disclosure as a pattern. | `session/ComposerActivity.tsx` controls the disclosure for the current run. |
+| `StatusIndicators.tsx` | The original adaptation used the staggered rhythm of `QuietDotsWave`. | The shared `packages/react/src/components/ActivityBar.tsx` crossfades changing text and swaps it immediately with reduced motion. |
+| `ChatComposerChin.tsx` | Used a shallow companion to the input as a pattern. | `session/ComposerActivity.tsx` places `ComposerPlan` above the input. |
+| `ContainerResponsiveBar.tsx` | Used container-width adaptation as a pattern. | `widgets/OverviewWidgets.tsx` gives access to the details through `.session-widget-access`. |
+| `useClaudeScrollPinning.ts` | Used as a pattern only. | `ChatView.tsx` owns the row ID and offset and follows the end while opted in. |
+
+`apps/studio/e2e/server/chat-widgets.spec.ts` covers live plans, manual collapse,
+context details and focus on resize. `apps/studio/e2e/chat-surface.spec.ts` covers
+narrow summary access and where the conversation displays the final answer.
 
 ## Removed or changed
 
 - Fixed Claude model lists, a 200k window, sample token values, and summing input, output, and cache tokens are not used. The gauge is display-only and does not replace Corral's model control.
-- A live thinking state no longer forces the disclosure open or blocks the toggle. Preference is `auto`, `open`, or `closed`. Collapsed plan text is not mounted, so it leaves the keyboard and accessibility tree. Private reasoning text is not requested.
+- The activity bar remembers which run the user expanded. Changing runs clears that choice. The closed bar can show the current step and counts while keeping the full list out of the keyboard and accessibility tree.
 - Header controls are buttons with `aria-expanded`, not clickable divs.
 - Sample retry, local queue storage, and the upstream send shortcut are not included.
 - Upstream CSS variables, Claude branding, and the upstream Tailwind setup are not loaded. Motion uses Corral's existing reduced-motion rule.
-- No new font, audio, Electron code, or package was added.
-
-The existing T3 UI notice was removed in commit `ec5e244` before this work. This change does not restore that file.
+- The adaptation added no font, audio, Electron code or package.

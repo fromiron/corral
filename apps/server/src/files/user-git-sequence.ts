@@ -69,7 +69,7 @@ async function fileBytes(path: string, max: number): Promise<Buffer | null> {
 async function stateFiles(root: string) {
   const files = new Map<string, Buffer>();
   let total = 0;
-  for (const name of [
+  const markers = [
     'MERGE_HEAD',
     'MERGE_MSG',
     'MERGE_MODE',
@@ -78,12 +78,18 @@ async function stateFiles(root: string) {
     'REBASE_HEAD',
     'CHERRY_PICK_HEAD',
     'REVERT_HEAD',
-  ]) {
-    const bytes = await fileBytes(await gitPath(root, name), 1024 * 1024);
-    if (bytes) files.set(name, bytes);
-  }
-  for (const name of ['rebase-merge', 'rebase-apply', 'sequencer']) {
-    const path = await gitPath(root, name);
+  ];
+  const stateNames = [...markers, 'rebase-merge', 'rebase-apply', 'sequencer'];
+  const args = stateNames.flatMap((name) => ['--git-path', name]);
+  const paths = (await gitText(root, ['rev-parse', ...args], env)).split(/\r?\n/);
+  for (const [index, name] of stateNames.entries()) {
+    const entry = paths.length === stateNames.length && paths[index];
+    const path = entry ? resolve(root, entry) : await gitPath(root, name);
+    if (index < markers.length) {
+      const bytes = await fileBytes(path, 1024 * 1024);
+      if (bytes) files.set(name, bytes);
+      continue;
+    }
     let names: string[];
     try {
       if (!(await lstat(path)).isDirectory())

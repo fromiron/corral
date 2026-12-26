@@ -1,91 +1,138 @@
-# `corral exec`와 `corral eval`로 실행 비교하기
+# 실행 비교와 평가 데이터 준비
 
-같은 입력과 시작 상태에서 한 조건씩 바꾸고 성공률, 비용과 대기 시간을 비교한다. 실제 모델의 효과는 모의 실행과 분리해 기록한다.
+저장소 루트에서는 `pnpm corral`을 쓴다. 데스크톱에서 [CLI](../../packages/cli/README.md)를 PATH에 추가했다면 `corral`로 시작한다. 아래 예시는 모의 응답을 쓴다. `--demo`를 빼면 연결된 모델의 사용량과 비용이 발생할 수 있다. 실제 호출은 승인받은 공급자로만 진행하고 실행을 지켜본다.
 
-## `corral exec`로 한 번 실행하기
-
-```sh
-corral exec --input brief.txt --json
-```
-
-- `--input <file>`은 지시문 파일이고, 글을 바로 넘기려면 `--text <brief>`를 쓴다(둘 중 하나).
-- 같은 작업 공간에서 Studio가 실행 중이면 거기서 실행한다. `--studio <bootstrap-link>`로 연결할 수도 있다. 실행 중인 Studio가 없으면 독립 서버에서 실행한다.
-- 검사나 검토 뒤에 보완이 이어지면 마지막 회차의 결과와 요청 전체의 사용량을 준다. 조건을 충족하지 못해 보완이 끝나면 종료 코드 1, 결과 채택이 필요하면 3을 반환한다.
-- `--demo`를 쓰면 모의 응답으로 동작을 확인한다. 실제 모델을 쓰려면 로컬에서 연결한 프로필을 `--model-profile`로 지정한다.
-- **사람의 결정을 대신하지 않는다(스펙 §12).** 연결된 실행은 질문이나 승인을 만나면 종료 코드 3과 해당 Run의 Studio 주소를 준다. 그 주소에서 답하면 같은 Run이 이어진다. 독립 실행은 승인에서 취소하고 질문에서 `needs_input`으로 끝난다. 같은 작업 공간의 Studio를 먼저 열고 다시 실행하면 거기서 답할 수 있다.
-- 종료 코드 0은 성공, 1은 실패 또는 실행 중 취소, 3은 사용자 확인 대기다. 실행 전에 중단하면 130을 반환한다.
-- `--json`은 상태, 출력, 모델 호출 수, 확인된 출력 토큰, 미확인 토큰, 실행 수, 걸린 시간을 낸다.
-
-## `corral eval`로 조건 비교하기
+## 한 번 실행하기
 
 ```sh
-corral eval examples/eval/suite.json --demo --out report.json
+pnpm corral exec --text "HTTP 캐시가 도움이 되는 경우를 설명해 줘" --demo --json
 ```
 
-같은 지시문을 각 조건으로 한 번에 하나씩 실행한다. 표에서 성공·사람 필요·실패 수와 평균 모델 호출·출력 토큰·시간·실행 수를 확인한다. JSON 보고서에는 실행별 결과와 출력 전문이 있다.
+지시문 파일은 `--text` 대신 `--input brief.txt`로 지정한다. 모델을 고르려면 `--model-profile`에 [연결된 프로필](models.ko.md)의 ID를 준다.
 
-[예제](../../examples/eval/suite.json)는 두 모델을 비교한다. 각 `variant`에는 고유한 `id`와 모델 선택인 `choice`가 필요하다. 모델을 고정하고 하네스를 비교하려면 `harness`로 프로필과 리비전을 지정한다.
+`exec`는 같은 작업공간의 Studio가 열려 있으면 거기에 연결한다. 질문이나 승인이 필요하면 종료 코드 3을 반환한다. [입력 대기와 종료 코드](../../packages/cli/README.md#waiting-for-input)에서 연결 상태에 따른 대응을 확인한다.
 
-## 고정 정답 조건과 하네스 비교
+보완이 이어지면 마지막 회차의 결과와 요청 전체의 사용량을 확인한다. `outputTokens`는 확인된 출력 토큰 수이고 `unknownCalls`는 출력 사용량을 확인하지 못한 호출 수다.
 
-각 brief에 `expected`를 넣으면 실행 상태와 별도로 채점한다. `phase`는 `calibration` 또는 `holdout`이며 생략하면 holdout이다. 두 단계는 합산하지 않는다.
+## 조건 비교하기
 
-```json
-{
-  "id": "add",
-  "brief": "Return the JSON object {\"answer\":4} and no other text.",
-  "phase": "holdout",
-  "expected": { "kind": "json", "value": { "answer": 4 } }
-}
+```sh
+pnpm corral eval examples/eval/suite.json --demo --out report.json
 ```
 
-지원 조건은 `exact` + `text`, `includes` + 비어 있지 않은 문자열 배열 `all`, `json` + JSON `value`다. 임의 코드나 모델을 채점기로 실행하지 않는다. `expected`가 없으면 품질 값은 미측정(null)이다.
+[예제](../../examples/eval/suite.json)는 두 지시문을 두 모델 프로필로 각각 실행한다. 각 `brief`와 `variant`의 ID는 해당 목록 안에서 고유해야 한다. `variant.choice`에 모델을 지정하고 하네스를 고정하려면 `harness`에 실제 `profileId`와 `revision`을 넣는다.
 
-- 최종 정답률: 고정 정답이 있는 전체 실행 중 정확한 최종 결과를 전달한 비율. 결과를 전달하지 못한 실행도 분모에 남는다.
-- 잘못된 통과: 실행이 성공했지만 최종 답이 고정 정답 조건을 어겼다.
-- 불필요한 반려: 후보는 정답이지만 검토 규칙의 품질 판정 뒤 시도/수정/무진전 한도에서 중단됐다. 승인 대기·검사 오류·취소·예산/시간 부족은 품질 반려로 세지 않는다.
-- 재시도는 SDK 모델 요청 retry, execution 재시작, 보완 회차를 따로 기록한다. 사용자 개입 요청 수도 별도다. 이벤트 이력을 끝까지 확인하지 못한 계측은 null/불완전으로 남긴다.
-- 보고서에 요청 ID와 Run ID, 실행 명세와 하네스의 해시, 실제로 실행한 도구 이름을 남긴다. 같은 조건에서도 모델 출력은 달라질 수 있다.
+`eval`은 Studio와 독립적으로 한 건씩 실행한다. 자동 승인은 하지 않는다. 보고서는 출력 전문과 질문을 포함할 수 있고 `--out`은 기존 파일을 덮어쓴다. 민감한 결과는 공유하지 않는다.
 
-suite에 `comparison: "personal_harness"`를 지정하면 정확히 다섯 variant가 필요하다. 각 variant의 `group`은 `baseline`, `mandatory_skill`, `deterministic_check`, `review_repair`, `coding_tool` 중 하나이며 중복할 수 없다. 하네스를 적용할 때는 해당 변형의 `harness`에 저장한 `profileId`와 `revision`을 지정한다. 그룹 이름은 실험 조건의 선언이며 기능 사용/효과의 증거가 아니다. 보고서의 실제 적용 hash와 도구 기록도 함께 확인한다.
+**종료 코드 0만으로 평가를 통과했다고 판단하지 않는다.** 일반 평가에서는 각 조건과 단계의 요약 행마다 실행이 한 건 이상 있으면 0을 반환한다. 예정한 건수가 모두 있는지, 실패와 사용자 개입이 있었는지, 정답 조건을 만족했는지 따로 확인한다.
 
-같은 과제·모델·실행 한도로 비교하고 기준을 조정한 calibration 과제를 holdout으로 재사용하지 않는다. 파일 변경을 비교할 때는 각 실행의 초기 워크트리도 같아야 한다. 승인·신뢰는 Studio에서 미리 검토하며 headless 실행이 대신 승인하지 않는다.
+## 비교 조건 고정하기
 
-파일 도구 비교에서는 suite에 `workspace: { "projectId": "default", "baseCommit": "전체 Git commit hash" }`를 넣는다. 이미 연결하고 신뢰한 프로젝트에서 각 과제 × 변형마다 새 세션/워크트리를 만든다. 지정 커밋이 로컬에 없으면 실패하며 HEAD로 대체하지 않는다. 결과의 `workspace`에는 세션과 실제 기준 커밋이 남는다. 비교 뒤 워크트리는 검토를 위해 보존하며 Studio에서 정리할 수 있다. 원본 폴더의 미커밋 변경은 비교 초기 상태에 포함되지 않는다.
+- `comparison`이 `personal_harness`이면 `baseline`, `mandatory_skill`, `deterministic_check`, `review_repair`, `coding_tool`을 각각 한 번씩 넣는다.
+- `skill_quality`이면 `baseline`에 `prompt_only`, `core_skills`, `design_skills`, `specialist_skills` 중 하나 이상을 중복 없이 더한다. 이 비교만 `repetitions`를 받는다. 기본 1회, 최대 10회이고 지시문 수 × 조건 수 × 반복 수는 500 이하다.
+- 모델, 권한, 도구와 실행 한도를 고정한다. 파일 변경을 비교한다면 미리 연결하고 신뢰한 프로젝트의 `projectId`와 로컬에 있는 전체 커밋 해시 `baseCommit`을 최상위 `workspace`에 넣는다. 각 실행은 지정한 커밋에서 새 세션과 워크트리로 시작한다. 미커밋 변경은 들어가지 않고 지정 커밋이 없으면 실패한다. 보고서의 실제 기준 커밋과 결과를 확인한 뒤 Studio에서 작업 사본을 정리한다.
 
-실제 모델 실행은 비용·사용량이 생긴다. 일반 CI는 시뮬레이션 또는 명시적인 로컬 fake provider만 쓴다(AGENTS 4). 결정적 테스트의 정답률은 계측/기능 검증이며 실제 모델의 품질 개선 수치가 아니다.
-
-## 기본팩 비교
-
-`comparison: "skill_quality"`는 기존 `personal_harness`와 별개다. `baseline`과 비교할 군을 선택한다. 허용 군은 `baseline`, `prompt_only`, `core_skills`, `design_skills`, `specialist_skills`이며 중복·혼합·baseline 누락을 실행 전에 거절한다. 기존 5군 비교의 의미는 바뀌지 않는다.
-
-`repetitions`는 이 비교 종류에서만 사용할 수 있으며 기본 1, 최대 10이다. brief × variant × repetitions는 최대 500이다. 각 반복은 독립 Run이며 workspace가 지정되면 같은 고정 commit에서 새 세션/워크트리를 만든다. 취소 후에는 다음 반복을 시작하지 않는다. 개별 Run의 기존 예산도 그대로 적용된다.
+아래 `core`는 예시다. 저장해 둔 프로필과 리비전으로 바꿔 쓴다.
 
 ```json
 {
   "schemaVersion": "0.1",
   "comparison": "skill_quality",
   "repetitions": 3,
-  "briefs": [{
-    "id": "scope",
-    "brief": "검토만 요청한 작업의 조작 범위를 JSON으로 답하세요.",
-    "phase": "holdout",
-    "expected": { "kind": "json", "value": { "scope": "review_only" } }
-  }],
+  "briefs": [
+    {
+      "id": "scope",
+      "brief": "검토만 요청한 작업의 조작 범위를 JSON으로 답하세요.",
+      "phase": "holdout",
+      "expected": { "kind": "json", "value": { "scope": "review_only" } }
+    }
+  ],
   "variants": [
     { "id": "base", "group": "baseline", "choice": { "modelProfile": "model-a" } },
     {
-"id": "core",
-"group": "core_skills",
-"choice": { "modelProfile": "model-a" },
-"harness": { "profileId": "core", "revision": 1 }
+      "id": "core",
+      "group": "core_skills",
+      "choice": { "modelProfile": "model-a" },
+      "harness": { "profileId": "core", "revision": 1 }
     }
   ]
 }
 ```
 
-`core`는 예시 프로필이다. 실제로 비교할 프로필과 리비전을 지정한다. 같은 모델, 권한, 도구, 시작 파일과 평가 기준을 고정하고 각 반복에서 사용한 하네스의 버전을 기록한다. 모의 실행은 비교 절차만 검증한다.
+## 결과 읽기
 
-## 기록
+조정에 쓴 `calibration` 과제는 최종 평가용 `holdout`에 재사용하지 않는다. `phase`를 생략하면 `holdout`이다. 두 단계의 결과는 분리한다.
 
-H4 편집 도구 비교는 [fixture 실행 안내](../../tools/evaluation/README.md)를 따른다. `corral eval examples/eval/coding-tools.json --hashline-binary <fixture-driver>`가 현재 전체 쓰기·Pi edit·원본 Hashline을 동일 broker 조건에서 비교한다. 이 실험은 위의 LLM 대조군 평가와 별도다.
+- `expected`는 `exact`와 `text`로 전문을 대조하거나, `includes`와 `all`로 모든 문자열을 확인하거나, `json`과 `value`로 JSON 값을 비교한다. 정답 조건이 없으면 품질은 미측정(`null`)이다.
+- 최종 정답률의 분모에는 정답 조건이 있는 모든 실행이 들어간다. 결과를 전달하지 못한 실행도 포함한다. 성공 처리한 오답은 잘못된 통과다. 사용자 개입 없이 정답 후보를 내고도 `needs_revision`으로 멈추면 불필요한 반려다.
+- 모델 요청 재시도, 실행 재시작, 보완 회차와 사용자 개입은 따로 본다. `metricsComplete`와 `null` 값을 확인한다. 누락된 계측을 0으로 간주하지 않는다.
+- 그룹 이름만으로 스킬 사용을 판단할 수 없다. 하네스 해시와 실행한 도구를 확인한다. `brief.skillExpectation`에 `required`와 `forbidden` 목록을 넣으면 모델에 전달된 스킬에서 누락과 금지 항목을 집계한다. 전달 여부만으로 지시를 따랐는지 알 수 없다.
+
+## 로컬 하네스 평가
+
+저장소 루트에서 실행한다. 두 실험 모두 유료 모델을 호출하지 않는다. 모델의 실제 품질을 판단할 때는 [비교 조건](#비교-조건-고정하기)을 고정한다.
+
+### 다섯 비교군 SDK fixture
+
+```sh
+node tools/evaluation/personal-harness.ts /tmp/corral-personal-harness-report.json
+pnpm exec vitest run packages/cli/test/harness-comparison.test.ts
+```
+
+실제 SDK와 고정 응답을 주는 로컬 공급자로 기본 조건, 필수 스킬, 결정적 검사, 검토와 수정, Pi 코딩 도구를 비교한다. 각 조건의 calibration과 holdout은 같은 fixture 커밋에서 만든 별도 작업 사본을 쓴다. 보고서의 `baseCommit`은 fixture의 기준점이고 `sourceCommit`과 `workingTreeDirty`는 Corral 소스의 상태다. 10건의 실행 결과로 도구 호출과 계측이 의도대로 작동하는지 확인한다.
+
+### 편집 도구 비교
+
+Corral이 제공하는 `read_hashline`과 `edit_hashline`은 이 실험의 외부 실행 파일이 없어도 동작한다. 아래 명령은 전체 쓰기, Pi edit, 외부 `pi-edit`를 같은 Corral broker에서 비교할 때만 사용한다.
+
+[oh-my-pi의 고정 커밋](https://github.com/can1357/oh-my-pi/tree/647f9fa5dfae227d48a9588251f1a8439811e0e2)의 `pi-edit` 18.11.3과 Rust `nightly-2026-10-06`을 쓴다. 원본 MIT 라이선스는 해당 저장소의 LICENSE에 있다. [Rust 어댑터](../../tools/evaluation/hashline-driver.rs)는 원본의 `HashlineEngine.stage`를 호출한다.
+
+소스와 빌드할 코드를 먼저 검토한다. CLI는 지정한 실행 파일을 셸 없이 실행하며 따로 내려받거나 빌드하지 않는다. 일반 CI는 대체 변환기와 실제 Corral broker를 사용한다.
+
+```sh
+source_dir=$(mktemp -d)
+git clone https://github.com/can1357/oh-my-pi "$source_dir"
+git -C "$source_dir" checkout --detach 647f9fa5dfae227d48a9588251f1a8439811e0e2
+mkdir -p "$source_dir/crates/pi-edit/examples"
+cp tools/evaluation/hashline-driver.rs "$source_dir/crates/pi-edit/examples/corral_fixture.rs"
+cargo +nightly-2026-10-06 build --manifest-path "$source_dir/Cargo.toml" -p pi-edit --example corral_fixture --locked --target-dir "$source_dir/target"
+pnpm corral eval examples/eval/coding-tools.json --hashline-binary "$source_dir/target/debug/examples/corral_fixture" --out /tmp/corral-coding-tools-report.json
+```
+
+각 방법은 같은 바이트로 시작하는 별도 Git 작업 사본을 쓴다. 어댑터는 임시 `fixture.txt`에서 읽은 태그로 `{tag}`를 바꿔 변경을 계산한다. 보고서에는 원본 커밋, 실행 파일 해시와 최종 내용 해시가 남는다.
+
+- 일반 사례에서 `correct`는 편집을 적용해 기대한 바이트를 만들었는지 나타낸다. 읽은 뒤 외부 변경을 넣은 사례에서는 그 편집을 거절하고 외부 변경을 보존해야 참이다.
+- CLI는 결과에 `error`가 있으면 1을 반환한다. 거절이나 `correct: false`만으로는 실패하지 않는다. 예컨대 Pi edit가 중복 문자열의 위치를 특정할 수 없어 거절할 때는 실제 파일도 확인한다.
+- 전체 쓰기는 완성된 정답을 입력받는다. `argumentBytes`는 JSON 인자의 바이트 수이고 Hashline 태그 자리는 네 글자로 계산한다. 시간에는 외부 프로세스를 시작하는 비용도 들어간다. 이 수치로 실제 모델의 편집 성공률이나 토큰 절감량을 추산하지 않는다.
+
+## 실제 회의 기록에 라벨 붙이기
+
+자신이 열람할 수 있는 작업공간의 회의 기록만 사용한다. 원문과 라벨, 임베딩은 Git 작업 트리 밖에 두고 공유 페이지에도 올리지 않는다. [회의 선택기 평가](../specs/features/transparent-context.md#회의-선택기-평가)에서 데이터 분할과 판정 기준, 결과 보고 원칙을 확인한다.
+
+### 항목 추출
+
+저장소 루트에서 실행한다. 다른 작업공간을 읽으려면 `--workspace`에 그 경로를 지정한다.
+
+```sh
+gold="$HOME/.local/share/corral-training/gold"
+node tools/local-intelligence/gold/extract.ts --workspace "$PWD" --out "$gold"
+```
+
+- [추출기](../../tools/local-intelligence/gold/extract.ts)는 작업공간의 `.corral-state/corral.db`를 읽기 전용으로 열고 통계만 출력한다. 같은 입력과 `--seed`에서 같은 표본을 만든다.
+- 매번 `items.jsonl`을 덮어쓴다. 다른 표본을 만들 때는 라벨이 섞이지 않게 새 디렉터리를 쓴다.
+- 도구는 Git 작업 트리 안의 경로를 거부하고 디렉터리 권한을 `0700`, 작성한 파일 권한을 `0600`으로 설정한다. 알려진 키·토큰·이메일과 홈 경로를 가려도 대화 내용은 남는다.
+
+### 판정과 재개
+
+```sh
+node tools/local-intelligence/gold/label.ts "$gold"
+```
+
+터미널에 표시된 주소를 브라우저에서 연다. 기본값은 `http://127.0.0.1:4179/`다. 다른 포트를 쓰려면 디렉터리 뒤에 포트 번호를 붙인다. 서버는 모든 요청의 Host를 확인하고 GET 이외의 요청은 Origin도 확인한다.
+
+1. 메시지와 앞선 발언, 참가자 역할을 보고 답할 사람을 고른다. 판단하기 어려우면 **모호함**을 선택한다. 화면에는 데이터 분할, 출처, 재판정 여부와 모델 예측이 보이지 않는다.
+2. 수신자를 직접 고른 `mention` 발언은 그 선택을 라벨로 쓴다. 직접 `@`를 입력한 `mention`과 답글은 추출에서 뺀다. 직접 선택한 수신자가 없는 항목 중 10%를 올림해 다른 ID로 다시 제시한다.
+3. 판정과 취소는 `labels.jsonl`에 차례대로 추가된다. 중단 후 같은 디렉터리로 [판정 도구](../../tools/local-intelligence/gold/label.ts)를 다시 실행하면 미판정 항목부터 이어진다.
+4. 별도로 수집한 모델 판정은 `labels.<모델 ID>.jsonl`에 `{id, label, at, rater}` 형태로 저장한다. 사람의 판정과 섞거나, 이전 답을 볼 수 있는 모델의 두 번째 답을 독립 재판정으로 세지 않는다.
+
+결과에는 표본의 언어, 참여자 수와 작업 범위를 함께 적는다. 추출과 라벨링 도구는 `node --test tools/local-intelligence/gold/*.test.ts`로 점검한다.

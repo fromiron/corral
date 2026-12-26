@@ -18,7 +18,7 @@ pub const ENABLED_LANGS: &[ScanLang] = &[
     ScanLang::Builtin(SupportLang::Scala),
     ScanLang::Builtin(SupportLang::Lua),
     ScanLang::Builtin(SupportLang::Dart),
-    ScanLang::Zig,
+    ScanLang::Builtin(SupportLang::Zig),
     ScanLang::R,
     ScanLang::Builtin(SupportLang::Solidity),
     ScanLang::Builtin(SupportLang::Haskell),
@@ -311,8 +311,11 @@ mod tests {
             ("types.ts", "interface T { ranges: import('monaco-editor').Range[]; }\n"),
             ("comp.tsx", "interface P { key: import('monaco-editor').Range[]; }\n"),
             ("Sample.kt", "sealed interface S { data object Empty : S }\n"),
-            ("bridge.swift", "func f(_ d: [String: Any]) -> [String: String] { return d[\"k\"] as? [String: String] ?? [:] }\n"),
-            ("pat.cs", "class C { int F(int[] a) => a switch { [1, .. var rest] => rest.Length, _ => 0 }; }\n"),
+            (
+                "accessor.swift",
+                "struct S {\n    var x: Int\n    var value: Int {\n        @storageRestrictions(initializes: x)\n        init(newValue) { x = newValue }\n        get { x }\n    }\n}\n",
+            ),
+            ("token.cs", "public readonly ref struct Token<T> where T : allows ref struct { }\n"),
             ("tmpl.php", "<?php if ($ok): ?><div><?= $x ?></div><?php endif; ?>\n"),
             ("page.ex", "defmodule P do\n  def render(assigns), do: ~H\"\"\"<div><%= @name %></div>\"\"\"\nend\n"),
         ];
@@ -337,6 +340,17 @@ mod tests {
         // HTML and Markdown are error-tolerant markup/prose grammars.
         assert!(lang_for_path(Path::new("index.html")).is_none());
         assert!(lang_for_path(Path::new("README.md")).is_none());
+    }
+
+    #[test]
+    fn swift_dictionary_casts_and_csharp_list_patterns_parse_cleanly() {
+        for (filename, source) in [
+            ("bridge.swift", "func f(_ d: [String: Any]) -> [String: String] { return d[\"k\"] as? [String: String] ?? [:] }\n"),
+            ("pat.cs", "class C { int F(int[] a) => a switch { [1, .. var rest] => rest.Length, _ => 0 }; }\n"),
+        ] {
+            let lang = scan_lang_for_path(Path::new(filename)).unwrap();
+            assert!(!parse_has_error(lang, source), "{filename} must parse cleanly");
+        }
     }
 
     #[test]

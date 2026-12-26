@@ -33,6 +33,20 @@ export async function openLibrary(page: Page, view: 'Resources' | 'Skills') {
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
+export async function openFreshWorkspace(page: Page, timeout = 30000) {
+  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/assistant$/, { timeout });
+  const setup = page.getByRole('dialog', { name: /^(Assistant settings|비서 설정)$/ });
+  await setup.getByRole('button', { name: /^(Start|이대로 시작)$/ }).click();
+  await expect(setup).toBeHidden();
+  await expect(page.getByTestId('app-sidebar')).toBeVisible();
+  if (await page.getByRole('button', { name: '설정', exact: true }).isVisible()) {
+    await page.getByRole('button', { name: '설정', exact: true }).click();
+    await page.getByRole('combobox', { name: '언어', exact: true }).click();
+    await page.getByRole('option', { name: 'English', exact: true }).click();
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+  }
+}
+
 /**
  * On a project page: starts an empty conversation from the page header, or by the shortcut while
  * the project is empty and its header has no such button.
