@@ -89,7 +89,7 @@ export interface SessionEvidence {
 // One statement for every session of the project: each table is read once, ranked per session,
 // and only the latest row of each is kept. A write counts when it was recorded strictly later.
 const SESSION_EVIDENCE = `
-WITH s AS (
+WITH s AS MATERIALIZED (
   SELECT id, pinned, updated_at FROM ${publishedWorkSessions} WHERE project_id = ? AND archived_at IS NULL
 ),
 v AS (
@@ -158,11 +158,13 @@ async function writeAtomically(full: string, bytes: Buffer) {
 
 export class ReviewService {
   private readonly db: Db;
+  private readonly selectEvidence;
   private readonly clock: Clock;
   private readonly files: WorkspaceService;
 
   constructor(options: { db: Db; clock: Clock; files: WorkspaceService }) {
     this.db = options.db;
+    this.selectEvidence = this.db.prepare(SESSION_EVIDENCE);
     this.clock = options.clock;
     this.files = options.files;
     // A file whose write was planned when the server stopped has an unknown outcome.
@@ -717,7 +719,7 @@ export class ReviewService {
    */
   sessionEvidence(projectId: string): SessionEvidence[] | null {
     if (!this.db.prepare('SELECT 1 FROM projects WHERE id = ?').get(projectId)) return null;
-    const rows = this.db.prepare(SESSION_EVIDENCE).all(projectId) as {
+    const rows = this.selectEvidence.all(projectId) as {
       session_id: string;
       check_name: string | null;
       check_state: string | null;

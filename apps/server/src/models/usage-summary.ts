@@ -174,66 +174,71 @@ export async function usageSummary(
   const providers = new Map<string, { stats: Aggregate; points: UsagePoint[] }>();
   const models = new Map<string, { provider: string; modelId: string; stats: Aggregate }>();
   const sessions = new Map<string, Aggregate>();
-  const reader = openReadOnlyDatabase(db.name);
-  try {
-    reader.exec('BEGIN');
-    const rows = reader.prepare<
-      [number, number, number, number, string | null, string | null],
-      { record: string; sessionId: string | null }
-    >(`
-   SELECT a.record_json AS record,s.id AS sessionId
-   FROM model_attempts a
-   LEFT JOIN runs r ON r.id=json_extract(a.record_json,'$.intent.owner.runId')
-   LEFT JOIN work_sessions s ON s.id=COALESCE(r.session_id,json_extract(a.record_json,'$.intent.owner.sessionId'))
-   WHERE a.rowid>? AND a.rowid<=? AND unixepoch(json_extract(a.record_json,'$.startedAt'),'subsec') BETWEEN ? AND ?
-     AND (? IS NULL OR COALESCE(r.project_id,s.project_id)=?)
- `);
-    const pageEnd = reader.prepare<[number], { last: number }>(
-      'SELECT rowid AS last FROM model_attempts WHERE rowid>? ORDER BY rowid LIMIT 1 OFFSET 511',
-    );
-    let after = 0;
-    for (;;) {
-      if (cancelled()) throw new Error('usage request cancelled');
-      const next = pageEnd.get(after)?.last;
-      for (const { record, sessionId } of rows.iterate(
-        after,
-        next ?? Number.MAX_SAFE_INTEGER,
-        begin / 1000,
-        end / 1000,
-        query.projectId ?? null,
-        query.projectId ?? null,
-      )) {
-        const row = JSON.parse(record) as ModelAttempt;
-        const { provider, modelId } = row;
-        if (row.policy?.auth === 'mock') continue;
-        available.add(provider);
-        if (query.provider && provider !== query.provider) continue;
-        const values = amounts(row.usage);
-        total.add(row, sessionId, values);
-        const source = slot(providers, provider, () => ({
-          stats: new Aggregate(),
-          points: buckets.map(point),
-        }));
-        source.stats.add(row, sessionId, values);
-        const bin = source.points[index(Date.parse(row.startedAt))];
-        if (bin) {
-          bin.requests++;
-          bin.tokens = sumKnown(bin.tokens, values.tokens);
-          bin.costUsd = sumKnown(bin.costUsd, values.costUsd);
+  if (db.inTransaction || db.prepare('SELECT 1 FROM model_attempts LIMIT 1').get()) {
+    const reader = openReadOnlyDatabase(db.name);
+    try {
+      reader.exec('BEGIN');
+      const rows = reader.prepare<
+        [number, number, number, number, string | null, string | null],
+        { record: string; sessionId: string | null }
+      >(`
+     SELECT a.record_json AS record,s.id AS sessionId
+     FROM model_attempts a
+     LEFT JOIN runs r ON r.id=json_extract(a.record_json,'$.intent.owner.runId')
+     LEFT JOIN work_sessions s ON s.id=COALESCE(r.session_id,json_extract(a.record_json,'$.intent.owner.sessionId'))
+     WHERE a.rowid>? AND a.rowid<=? AND unixepoch(json_extract(a.record_json,'$.startedAt'),'subsec') BETWEEN ? AND ?
+       AND (? IS NULL OR COALESCE(r.project_id,s.project_id)=?)
+   `);
+      const pageEnd = reader.prepare<[number], { last: number }>(
+        'SELECT rowid AS last FROM model_attempts WHERE rowid>? ORDER BY rowid LIMIT 1 OFFSET 511',
+      );
+      let after = 0;
+      for (;;) {
+        if (cancelled()) throw new Error('usage request cancelled');
+        const next = pageEnd.get(after)?.last;
+        for (const { record, sessionId } of rows.iterate(
+          after,
+          next ?? Number.MAX_SAFE_INTEGER,
+          begin / 1000,
+          end / 1000,
+          query.projectId ?? null,
+          query.projectId ?? null,
+        )) {
+          const row = JSON.parse(record) as ModelAttempt;
+          const { provider, modelId } = row;
+          if (row.policy?.auth === 'mock') continue;
+          available.add(provider);
+          if (query.provider && provider !== query.provider) continue;
+          const values = amounts(row.usage);
+          total.add(row, sessionId, values);
+          const source = slot(providers, provider, () => ({
+            stats: new Aggregate(),
+            points: buckets.map(point),
+          }));
+          source.stats.add(row, sessionId, values);
+          const bin = source.points[index(Date.parse(row.startedAt))];
+          if (bin) {
+            bin.requests++;
+            bin.tokens = sumKnown(bin.tokens, values.tokens);
+            bin.costUsd = sumKnown(bin.costUsd, values.costUsd);
+          }
+          slot(models, JSON.stringify([provider, modelId]), () => ({
+            provider,
+            modelId,
+            stats: new Aggregate(),
+          })).stats.add(row, sessionId, values);
+          if (sessionId)
+            slot(sessions, sessionId, () => new Aggregate()).add(row, sessionId, values);
         }
-        slot(models, JSON.stringify([provider, modelId]), () => ({
-          provider,
-          modelId,
-          stats: new Aggregate(),
-        })).stats.add(row, sessionId, values);
-        if (sessionId) slot(sessions, sessionId, () => new Aggregate()).add(row, sessionId, values);
+        if (next === undefined) break;
+        after = next;
+        await yieldToServer();
       }
-      if (next === undefined) break;
-      after = next;
-      await yieldToServer();
+    } finally {
+      reader.close();
     }
-  } finally {
-    reader.close();
+  } else if (cancelled()) {
+    throw new Error('usage request cancelled');
   }
   const work = Array.from(sessions, ([sessionId, stats]) => ({ sessionId, total: stats.total }));
   const highlights = new Set<string>();

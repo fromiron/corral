@@ -37,6 +37,9 @@ interface ReadRow extends Omit<SessionReadState, 'unread' | 'latestRoundId' | 's
 export class ConversationSignals {
   private readonly db: Db;
   private readonly clock: Clock;
+  private readonly selectInventory;
+  private readonly selectLatest;
+  private readonly readQueries = new Map<string, ReturnType<ConversationSignals['prepareRows']>>();
   private readonly activeCollaboration: (id: string) => 'running' | 'cancelling' | undefined;
   constructor(
     db: Db,
@@ -46,15 +49,17 @@ export class ConversationSignals {
     this.activeCollaboration = activeCollaboration;
     this.db = db;
     this.clock = clock;
+    this.selectLatest = db.prepare<[], { at: string }>(
+      `SELECT e.at ${fromCompletions} ORDER BY e.at DESC LIMIT 1`,
+    );
+    this.selectInventory = db.prepare<[], SessionLocation>(`
+      SELECT s.id AS sessionId,s.project_id AS projectId
+      FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id
+      WHERE p.deleted_at IS NULL`);
   }
 
   inventory() {
-    return this.db
-      .prepare<[], SessionLocation>(`
-   SELECT s.id AS sessionId,s.project_id AS projectId
-   FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id
-   WHERE p.deleted_at IS NULL`)
-      .all();
+    return this.selectInventory.all();
   }
 
   navigation(): SessionNavigation[] {
@@ -114,16 +119,8 @@ export class ConversationSignals {
     );
   }
 
-  rows(
-    projectId: string | null,
-    sessionId: string | null = null,
-    sidebar = false,
-  ): SessionSidebarState[] {
-    const scope = sessionId ? 's.id=?' : projectId ? 's.project_id=?' : '1';
-    const value = sessionId ?? projectId;
-    const active = sidebar ? `AND ${inSidebar}` : '';
-    const rows = this.db
-      .prepare<string[], ReadRow>(`
+  private prepareRows(filter: string) {
+    return this.db.prepare<string[], ReadRow>(`
       SELECT s.id AS sessionId,s.revision,v.opened_at AS openedAt,seen.run_id AS seenRunId,last.run_id AS latestRunId,
         seen.round_id AS seenRoundId,last.round_id AS latestRoundId,
         coalesce(last.position,0)>coalesce(v.through_event,0) AS unread,
@@ -141,17 +138,48 @@ export class ConversationSignals {
       LEFT JOIN conversation_completions seen ON seen.position=v.through_event AND seen.session_id=s.id
       LEFT JOIN conversation_completions last ON last.position=(
         SELECT max(position) FROM conversation_completions WHERE session_id=s.id)
-      WHERE ${scope} ${active} ORDER BY s.id`)
-      .all(...(value ? [value] : []));
+      WHERE ${filter} ORDER BY s.id`);
+  }
+
+  rows(
+    projectId: string | null,
+    sessionId: string | null = null,
+    sidebar = false,
+  ): SessionSidebarState[] {
+    const scope = sessionId
+      ? 's.id=CAST(? AS TEXT)'
+      : projectId
+        ? 's.project_id=CAST(? AS TEXT)'
+        : '1';
+    const value = sessionId ?? projectId;
+    const filter = sidebar ? `${scope} AND ${inSidebar}` : scope;
+    let query = this.readQueries.get(filter);
+    if (!query) {
+      query = this.prepareRows(filter);
+      this.readQueries.set(filter, query);
+    }
+    const rows = value ? query.all(value) : query.all();
     return rows.map(
-      ({ sessionId, revision, unread, result, seenRoundId, latestRoundId, ...rest }) => {
+      ({
+        sessionId,
+        revision,
+        unread,
+        result,
+        seenRoundId,
+        latestRoundId,
+        openedAt,
+        seenRunId,
+        latestRunId,
+      }) => {
         const collaborationStatus = this.activeCollaboration(sessionId) ?? result;
         return {
           sessionId,
           revision,
           ...(collaborationStatus ? { collaborationStatus } : {}),
           readState: {
-            ...rest,
+            openedAt,
+            seenRunId,
+            latestRunId,
             ...(seenRoundId ? { seenRoundId } : {}),
             ...(latestRoundId ? { latestRoundId } : {}),
             unread: !!unread,
@@ -198,9 +226,7 @@ export class ConversationSignals {
   }
 
   private latest(): CompletionBoundary {
-    const latest = this.db
-      .prepare<[], { at: string }>(`SELECT e.at ${fromCompletions} ORDER BY e.at DESC LIMIT 1`)
-      .get();
+    const latest = this.selectLatest.get();
     if (!latest) return emptyCompletionBoundary;
     const ties = this.db
       .prepare<[string], { id: string }>(

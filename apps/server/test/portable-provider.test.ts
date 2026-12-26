@@ -284,6 +284,17 @@ it('enforces the injected total byte ceiling and imports a Codex transcript afte
 it('aggregates the whole usage window once per physical attempt, preserving price sources, session and project scope', async () => {
   const f = fixture();
   const { send } = await f.boot();
+  const path = '/usage-summary?period=7d&offset=540';
+  const empty = await send(path);
+  expect(empty.body).toMatchObject({
+    from: '2026-11-30T15:00:00.000Z',
+    total: { requests: 0, tokens: null, costUsd: null },
+    availableProviders: [],
+    providers: [],
+    models: [],
+    conversations: [],
+  });
+  expect(empty.body.buckets).toHaveLength(7);
   const session = await send('/sessions', 'POST', { projectId: 'default', title: 'Private title' });
   const sessionId = session.body.session.sessionId;
   const db = openDatabase(join(f.workspace, '.corral-state', 'corral.db'));
@@ -373,7 +384,6 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
   } finally {
     db.close();
   }
-  const path = '/usage-summary?period=7d&offset=540';
   const summary = await send(path);
   expect(summary.status).toBe(200);
   expect(summary.body.buckets).toHaveLength(7);

@@ -20,9 +20,17 @@ import type { Db } from './database.ts';
 export class SqliteHarnessStore {
   private readonly db: Db;
   private readonly clock: Clock;
+  private readonly selectEntry;
+  private readonly selectPackage;
   constructor(db: Db, clock: Clock) {
     this.db = db;
     this.clock = clock;
+    this.selectEntry = db.prepare(
+      'SELECT revision, archived_at, successor_json, display_name FROM harness_entry_management WHERE hash = ? AND entry = ? AND kind = ?',
+    );
+    this.selectPackage = db.prepare(
+      'SELECT revision, status, updated_at FROM harness_package_management WHERE hash = ?',
+    );
   }
 
   receipt<T>(operationId: string, input: unknown, work: () => T): T {
@@ -79,11 +87,7 @@ export class SqliteHarnessStore {
   entryManagement(
     key: HarnessEntryKey,
   ): HarnessManagementState & { successor: HarnessEntryKey | null; displayName: string | null } {
-    const row = this.db
-      .prepare(
-        'SELECT revision, archived_at, successor_json, display_name FROM harness_entry_management WHERE hash = ? AND entry = ? AND kind = ?',
-      )
-      .get(key.resourceHash, key.entry, key.kind) as
+    const row = this.selectEntry.get(key.resourceHash, key.entry, key.kind) as
       | {
           revision: number;
           archived_at: string | null;
@@ -135,9 +139,7 @@ export class SqliteHarnessStore {
 
   packageManagement(hash: string) {
     ContentHash.parse(hash);
-    const row = this.db
-      .prepare('SELECT revision, status, updated_at FROM harness_package_management WHERE hash = ?')
-      .get(hash) as
+    const row = this.selectPackage.get(hash) as
       | { revision: number; status: 'enabled' | 'disabled' | 'removed'; updated_at: string }
       | undefined;
     return {
@@ -256,6 +258,7 @@ export class SqliteHarnessStore {
       this.listProfiles().map((profile) => [`${profile.profileId}:${profile.revision}`, profile]),
     );
     for (const { binding } of this.currentBindings()) {
+      if (profiles.has(`${binding.profileId}:${binding.revision}`)) continue;
       const profile = this.getProfile(binding);
       if (profile) profiles.set(`${profile.profileId}:${profile.revision}`, profile);
     }
@@ -383,13 +386,15 @@ export class SqliteHarnessStore {
   }
 
   listResources(): HarnessResourceView[] {
-    return (
-      this.db
-        .prepare('SELECT hash FROM harness_resources ORDER BY created_at DESC, hash')
-        .all() as { hash: string }[]
-    ).flatMap((row) => {
-      const resource = this.getResource(row.hash);
-      return resource ? [resource] : [];
+    const rows = this.db
+      .prepare<[], { hash: string; resource_json: string; trusted_at: string | null }>(`
+      SELECT r.hash, r.resource_json, t.trusted_at FROM harness_resources r
+      LEFT JOIN harness_resource_trust t ON t.hash = r.hash
+      ORDER BY r.created_at DESC, r.hash`)
+      .all();
+    return rows.map((row) => {
+      ContentHash.parse(row.hash);
+      return { ...HarnessResource.parse(JSON.parse(row.resource_json)), trustedAt: row.trusted_at };
     });
   }
 

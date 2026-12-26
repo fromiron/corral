@@ -7,14 +7,18 @@ export const CanvasRegistration = z.strictObject({
     .string()
     .min(1)
     .max(CANVAS_MAX_BYTES)
-    .refine(
-      (value) =>
-        Array.from(value).reduce((size, char) => {
-          const code = char.codePointAt(0) ?? 0;
-          return size + (code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4);
-        }, 0) <= CANVAS_MAX_BYTES,
-      'Canvas exceeds byte limit',
-    ),
+    .refine((value) => {
+      if (value.length > CANVAS_MAX_BYTES) return false;
+      if (value.length * 3 <= CANVAS_MAX_BYTES || !/[\u0080-\uffff]/.test(value)) return true;
+      let bytes = 0;
+      for (let i = 0; i < value.length; i++) {
+        const code = value.codePointAt(i) ?? 0;
+        bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+        if (bytes > CANVAS_MAX_BYTES) return false;
+        if (code >= 65536) i++;
+      }
+      return true;
+    }, 'Canvas exceeds byte limit'),
   theme: z
     .strictObject({
       '--background': color.optional(),

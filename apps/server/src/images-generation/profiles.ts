@@ -6,17 +6,19 @@ import type { ResolvedImageProfile } from './service.ts';
 
 export class ImageProfileStore {
   private readonly db: Db;
+  private readonly selectProfiles;
   private readonly registry: () => ModelRegistry | null;
   constructor(db: Db, registry: () => ModelRegistry | null) {
     this.db = db;
     this.registry = registry;
+    this.selectProfiles = db.prepare<[], { config_json: string }>(
+      'SELECT config_json FROM image_generation_profiles ORDER BY profile_id',
+    );
   }
   list(): ImageGenerationProfile[] {
-    return (
-      this.db
-        .prepare('SELECT config_json FROM image_generation_profiles ORDER BY profile_id')
-        .all() as { config_json: string }[]
-    ).map((row) => ImageGenerationProfile.parse(JSON.parse(row.config_json)));
+    return this.selectProfiles
+      .all()
+      .map((row) => ImageGenerationProfile.parse(JSON.parse(row.config_json)));
   }
   listWithStatuses() {
     const profiles = this.list();

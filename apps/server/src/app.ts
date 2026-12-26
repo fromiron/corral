@@ -4788,10 +4788,12 @@ async function createCorralServer(
       fail(reply, 'REVISION_CONFLICT', 'Reload the notification setting.')
     );
   });
+  const completionQuery = z.strictObject({
+    after: z.string().min(1).optional(),
+    inApp: z.literal('1').optional(),
+  });
   app.get('/api/v1/notifications/run-completions', (request, reply) => {
-    const input = z
-      .strictObject({ after: z.string().min(1).optional(), inApp: z.literal('1').optional() })
-      .safeParse(request.query);
+    const input = completionQuery.safeParse(request.query);
     if (!input.success) {
       const invalidFlag = input.error.issues.some((issue) => issue.path[0] === 'inApp');
       return fail(

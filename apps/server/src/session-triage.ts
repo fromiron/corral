@@ -40,6 +40,8 @@ const triageOf = (row: SessionRow | undefined): SessionTriageView | null =>
 
 export class SessionTriage {
   private readonly selectSession;
+  private readonly selectRefresh;
+  private readonly selectTriage;
   private readonly selectEvidence;
   private readonly selectActivity;
   private readonly db: Db;
@@ -55,6 +57,32 @@ export class SessionTriage {
     this.shares = shares;
     this.selectEvidence = this.prepareEvidence();
     this.selectActivity = this.prepareActivity();
+    this.selectRefresh = db.prepare<{ projectId: string | null }, { id: string }>(`
+      SELECT s.id FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
+      WHERE s.archived_at IS NULL
+        AND (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
+        AND (
+          json_extract(s.triage_json,'$.settled')=1 OR EXISTS (
+            SELECT 1 FROM session_triage_observations o
+            JOIN session_worktrees w ON w.session_id=o.session_id AND w.copy_generation=o.copy_generation
+            WHERE o.session_id=s.id AND o.kind IN ('pr_merged','parent_merged') AND w.removed_at IS NULL
+              AND o.observed_at>coalesce(s.triage_evidence_at,'')
+          ) OR EXISTS (
+            SELECT 1 FROM ${effectiveReviewDecisions} d WHERE d.session_id=s.id AND d.decision='approved'
+              AND d.created_at>coalesce(s.triage_evidence_at,'')
+          )
+        )
+    `);
+    this.selectTriage = db.prepare<
+      { projectId: string | null },
+      Omit<ProjectSessionTriage, 'triage'> & { triage_json: string }
+    >(`
+      SELECT s.id AS sessionId,s.revision,s.updated_at AS updatedAt,s.triage_json
+      FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
+      WHERE (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
+        AND s.archived_at IS NULL AND s.triage_json IS NOT NULL
+      ORDER BY s.id
+    `);
     this.selectSession = db.prepare<[string], SessionRow>(`
       SELECT revision, pinned, archived_at, triage_json, triage_watermark, triage_activity_watermark,
         triage_evidence_at
@@ -401,40 +429,13 @@ export class SessionTriage {
   }
 
   async refreshList(projectId?: string) {
-    const rows = this.db
-      .prepare(`
-      SELECT s.id FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
-      WHERE s.archived_at IS NULL
-        AND (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
-        AND (
-          json_extract(s.triage_json,'$.settled')=1 OR EXISTS (
-            SELECT 1 FROM session_triage_observations o
-            JOIN session_worktrees w ON w.session_id=o.session_id AND w.copy_generation=o.copy_generation
-            WHERE o.session_id=s.id AND o.kind IN ('pr_merged','parent_merged') AND w.removed_at IS NULL
-              AND o.observed_at>coalesce(s.triage_evidence_at,'')
-          ) OR EXISTS (
-            SELECT 1 FROM ${effectiveReviewDecisions} d WHERE d.session_id=s.id AND d.decision='approved'
-              AND d.created_at>coalesce(s.triage_evidence_at,'')
-          )
-        )
-    `)
-      .all({ projectId: projectId ?? null }) as { id: string }[];
+    const rows = this.selectRefresh.all({ projectId: projectId ?? null });
     for (const row of rows) await this.refresh(row.id);
   }
 
   async list(projectId?: string): Promise<ProjectSessionTriage[]> {
     await this.refreshList(projectId);
-    const rows = this.db
-      .prepare(`
-      SELECT s.id AS sessionId,s.revision,s.updated_at AS updatedAt,s.triage_json
-      FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
-      WHERE (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
-        AND s.archived_at IS NULL AND s.triage_json IS NOT NULL
-      ORDER BY s.id
-    `)
-      .all({ projectId: projectId ?? null }) as (Omit<ProjectSessionTriage, 'triage'> & {
-      triage_json: string;
-    })[];
+    const rows = this.selectTriage.all({ projectId: projectId ?? null });
     return rows.map(({ triage_json, ...row }) => ({
       ...row,
       triage: JSON.parse(triage_json) as SessionTriageView,

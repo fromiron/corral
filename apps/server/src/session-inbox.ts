@@ -48,19 +48,40 @@ export function inboxQuery({ terminalsOnly = false, shares = false } = {}) {
   FROM items i JOIN listed s ON s.id=i.session_id`;
 }
 
-export function readInbox(
-  db: Db,
-  scope: { projectId?: string; sessionId?: string; terminalsOnly?: boolean; shares?: boolean } = {},
-): NeedsYouItem[] {
-  const rows = db
-    .prepare<
-      Record<string, string | null>,
-      Omit<NeedsYouItem, 'terminalId' | 'since'> & { terminalId: string | null; since: string }
-    >(`
+type InboxScope = {
+  projectId?: string;
+  sessionId?: string;
+  terminalsOnly?: boolean;
+  shares?: boolean;
+};
+
+function prepareInbox(db: Db, scope: InboxScope) {
+  return db.prepare<
+    Record<string, string | null>,
+    Omit<NeedsYouItem, 'terminalId' | 'since'> & { terminalId: string | null; since: string }
+  >(`
     SELECT projectId,sessionId,sessionTitle,kind,runId,detail,terminalId,at AS since FROM (${inboxQuery(scope)})
     ORDER BY projectId,sessionId,kind,position
-  `)
-    .all({ projectId: scope.projectId ?? null, sessionId: scope.sessionId ?? null });
+  `);
+}
+
+const statements = new WeakMap<
+  Db,
+  Partial<Record<'terminals' | 'shared' | 'all', ReturnType<typeof prepareInbox>>>
+>();
+
+export function readInbox(db: Db, scope: InboxScope = {}): NeedsYouItem[] {
+  let queries = statements.get(db);
+  if (!queries) {
+    queries = {};
+    statements.set(db, queries);
+  }
+  const mode = scope.terminalsOnly ? 'terminals' : scope.shares ? 'shared' : 'all';
+  queries[mode] ??= prepareInbox(db, scope);
+  const rows = queries[mode].all({
+    projectId: scope.projectId ?? null,
+    sessionId: scope.sessionId ?? null,
+  });
   return rows.map(({ terminalId, since, ...item }) => ({
     ...item,
     ...(terminalId ? { terminalId } : {}),
@@ -70,7 +91,9 @@ export function readInbox(
 
 const requestTypes = REQUEST_EVENT_TYPES.map((type) => `'${type}'`).join(',');
 
-export function readInboxWaits(db: Db, scope: Parameters<typeof readInbox>[1] = {}) {
+export function readInboxWaits(db: Db, scope: InboxScope = {}) {
+  const items = readInbox(db, scope);
+  if (!items.some((item) => item.kind === 'decision')) return items;
   const projection = db.prepare<[string], { json: string }>(
     'SELECT projection_json AS json FROM runs WHERE id=?',
   );
@@ -81,7 +104,7 @@ export function readInboxWaits(db: Db, scope: Parameters<typeof readInbox>[1] = 
     SELECT json_extract(event_json,'$.recordedAt') AS at FROM run_events
     WHERE run_id=? AND type='run.state_changed' AND json_extract(event_json,'$.payload.to')='paused'
     ORDER BY seq DESC LIMIT 1`);
-  return readInbox(db, scope).map((item): NeedsYouItem => {
+  return items.map((item): NeedsYouItem => {
     if (item.kind !== 'decision' || !item.runId) return item;
     if (item.detail === 'paused') {
       const since = paused.get(item.runId)?.at;

@@ -65,7 +65,7 @@ export class SqliteCorralRepository implements CorralRepository {
       sessions: db.prepare(`${visibleSessions} WHERE project_id = ?`),
       sessionTitles: db.prepare(
         `SELECT id, title, archived_at, meeting_json IS NOT NULL AS meeting FROM ${publishedWorkSessions} AS work_sessions
-           WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC, id ASC`,
+           WHERE project_id = CAST(? AS TEXT) ORDER BY pinned DESC, updated_at DESC, id ASC`,
       ),
       session: db.prepare(`${visibleSessions} WHERE id = ?`),
       upsertSession: db.prepare(
