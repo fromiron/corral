@@ -1,5 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { followsUp } from '../src/meeting-follow-up.ts';
+import { followsUp, isClosing } from '../src/meeting-follow-up.ts';
+
+describe('ending an ongoing discussion', () => {
+  it.each([
+    '오늘은 여기까지 할게요.',
+    '그럼 여기서 마치겠습니다. 다들 수고하셨어요!',
+    '네, 수고 많으셨습니다.',
+    '감사합니다! 이만 마칠게요.',
+    '오늘 회의는 이쯤에서 마무리하죠.',
+  ])('finishes without another turn for %s', (text) => {
+    expect(isClosing(text)).toBe(true);
+  });
+
+  it.each([
+    '오늘은 여기까지 할까요?',
+    '오늘은 여기까지 할게요. 다음 회의 일정 좀 잡아 줘',
+    '오늘 회의는 이쯤에서 마무리하죠？',
+    '다들 수고하셨어요. 아까 두 번째 안은 왜 뺀 거죠',
+    '고맙습니다. 여기서 마치기 전에 반론을 더 들어 보자',
+    '그럼 이만 정리해 줘',
+    '네, 확인했습니다.',
+  ])('passes requests and ambiguous acknowledgements through for %s', (text) => {
+    expect(isClosing(text)).toBe(false);
+  });
+});
 
 describe('a message that follows up on the last answer', () => {
   it.each([

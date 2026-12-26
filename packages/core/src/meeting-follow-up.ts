@@ -15,8 +15,15 @@ const POINTS_BACK =
 
 export const isBareProbe = (message: string) => PROBE_ONLY.test(message.normalize('NFC').trim());
 
-const CLOSING =
-  /^(?:(?:네|넵|예|확인했습니다|알겠습니다|알겠어요|ok|okay|understood|got it|はい|了解です) )*(?:감사합니다|고맙습니다|고마워요?|수고하셨습니다|thanks(?: everyone| all)?|thank you(?: everyone| all)?|ありがとう(?:ございます)?)(?: (?:오늘은 )?여기까지(?: 할게요| 하죠|입니다)?| that's all| for now)?$/iu;
+const THANKS =
+  '(?:(?:다들 |모두 )?(?:감사합니다|고맙습니다|고마워요?|(?:수고|고생) ?(?:하|많으)셨(?:습니다|어요))|(?:thanks|thank you)(?: everyone| all)?|ありがとう(?:ございます)?)';
+const FINISH =
+  '(?:(?:오늘은 |오늘 회의는 |회의는 )?(?:여기까지(?: 할게요?| 하죠| 하겠습니다|입니다)?|(?:이만|여기서|이쯤에서) (?:마치겠습니다|마칠게요?|마치죠|마무리하죠|마무리하겠습니다|끝낼게요?)))';
+const CLOSING = new RegExp(
+  '^(?:(?:네|넵|예|그럼|확인했습니다|알겠습니다|알겠어요|ok|okay|understood|got it|はい|了解です) )*' +
+    `(?:${THANKS}(?: (?:${FINISH}|that's all|for now))?|${FINISH}(?: ${THANKS})?)$`,
+  'iu',
+);
 
 export function isClosing(message: string): boolean {
   const text = message
