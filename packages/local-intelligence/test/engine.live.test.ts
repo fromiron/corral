@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { bundledManifest } from '../src/bundle.ts';
 import { LocalEmbeddingEngine } from '../src/engine/engine.ts';
 import { builtHelperPath, type HelperLauncher, spawnHelper } from '../src/engine/helper.ts';
+import { LocalMeetingSelector } from '../src/meeting/selector.ts';
 import { cpuThreads, runtimeTarget } from '../src/platform.ts';
 
 const live = process.env.CORRAL_LOCAL_AI_LIVE === '1' && !!process.env.CORRAL_LOCAL_AI_DIR;
@@ -74,6 +75,35 @@ describe.skipIf(!live)('local embedding engine with the real model', () => {
       await instance.close();
     }
   }, 60_000);
+
+  it('changes the selected participant when the last speaker changes on a request for another view', async () => {
+    const { instance } = engine();
+    try {
+      await instance.warmUp();
+      const selector = new LocalMeetingSelector(instance, bundledManifest().release);
+      const participants = [
+        { participantId: 'a', name: 'Sol', role: '현장 운영', prompt: '' },
+        { participantId: 'b', name: 'Bo', role: '진행 계획', prompt: '' },
+      ];
+      const turns = [
+        { participantId: 'a', text: '입구에서 대기 번호를 나눠 줍시다.' },
+        { participantId: 'b', text: '출구 안내는 눈에 잘 띄게 붙이죠.' },
+      ];
+      const answers = [];
+      for (const history of [turns, turns.toReversed()]) {
+        const result = await selector.select({
+          participants,
+          message: '방금 답한 분 말고 나머지 한 분이 검토해 주시겠어요?',
+          history,
+        });
+        answers.push(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId);
+        expect(result).not.toHaveProperty('needsReply');
+      }
+      expect(answers).toEqual(['a', 'b']);
+    } finally {
+      await instance.close();
+    }
+  }, 30_000);
 
   it('drops a cancelled caller and stops the helper on close', async () => {
     const { instance } = engine();

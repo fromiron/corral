@@ -5,6 +5,7 @@ import {
   DEFAULT_LIMITS,
   type DecisionCancellation,
   type ImageAttachment,
+  MEETING_HISTORY_LIMIT,
   type MeetingAnswer,
   type MeetingAnswerView,
   MeetingBoardRequest,
@@ -1141,7 +1142,7 @@ export class MeetingService {
         if (sealedBlindRound(view)) continue;
         for (const [n, answer] of view.answers.entries()) {
           if (TOOK_TURN.has(answer.status)) hadTurn.add(answer.participantId);
-          if (answer.status === 'answered' && answer.text)
+          if (answer.status === 'answered' && answer.text?.trim())
             history.push({
               id: `answer:${answer.runId}`,
               order: answerOrder(past, index, past.answers[n]!, n),
@@ -1163,7 +1164,7 @@ export class MeetingService {
             prompt,
           })),
         history: history
-          .slice(-12)
+          .slice(-MEETING_HISTORY_LIMIT)
           .map(({ id, participantId, text }) => ({ id, participantId, text })),
       };
       const budgets = this.deps.meetingBudgets;
@@ -1684,7 +1685,12 @@ export class MeetingService {
       meeting.rounds.slice(0, index + 1).map((round) => this.roundView(sessionId, round)),
     );
     if (!readableRound(rounds[index]!)) return;
-    const lastReviewed = read.findLastIndex((r) => !r.error && r.action !== 'defer');
+    const lastReviewed = read.findLastIndex(
+      ({ error, action, cardIds }) =>
+        !error &&
+        action !== 'defer' &&
+        (action === undefined || action === 'skip' || cardIds.length > 0),
+    );
     const request = liveNotesRequest({
       sessionId,
       config: meeting.config,

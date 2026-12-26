@@ -124,8 +124,8 @@ export function createLocalIntelligence(options: LocalIntelligenceOptions = {}):
   const selector = () => (meetingSelector ??= new LocalMeetingSelector(engine, bundle.release));
   const meeting: LocalIntelligence['meeting'] = {
     select: (input) => selector().select(input),
-    rankNotes: (message, examples, cancellation) =>
-      selector().rankNotes(message, examples, cancellation),
+    rankNotes: (message, examples, cancellation, context) =>
+      selector().rankNotes(message, examples, cancellation, context),
   };
   const installer = new BundleInstaller({
     root,

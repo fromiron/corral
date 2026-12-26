@@ -1,13 +1,20 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MeetingJudgeOption, ModelAttempt } from '@corral/contracts';
+import { type MeetingJudgeOption, MeetingNoteAction, type ModelAttempt } from '@corral/contracts';
+import { createLocalIntelligence } from '@corral/local-intelligence';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import {
+  judgeInput,
+  localNoteAction,
+  noteInput,
+  noteSelection,
+} from '../src/models/meeting-judge.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const chat = { kind: 'chat', provider: 'openai', modelId: 'gpt-test-b', profileId: 'model-b' };
@@ -323,6 +330,7 @@ it.each([openai, google, chat])(
     expect(body).toContain('Good morning!');
     expect(body).not.toContain('private instructions');
     expect(body).not.toContain('private secretary instructions');
+    expect(body).not.toContain('P1');
     const attempts: ModelAttempt[] = (await call(`/model-attempts?sessionId=${session.sessionId}`))
       .body.items;
     expect(attempts.filter((x) => x.intent.purpose === 'meeting_notes_judge')).toHaveLength(1);
@@ -458,4 +466,171 @@ it('counts a failed classifier against the message cap and never retries on anot
   });
   expect(requests).toHaveLength(1);
   expect(fake.seen.hostRequests).toHaveLength(0);
+});
+
+it.each([openai, chat])(
+  'carries a lone proposal forward when $kind mistakes the same speaker for a consensus',
+  async (judge) => {
+    const { call, create, responses, fake } = await setup({ secretary: true });
+    const { session } = (await create(judge)).body;
+    const path = `/sessions/${session.sessionId}/meeting`;
+    fake.setResponses([
+      fauxAssistantMessage('I propose a short trial and stand by it.'),
+      fauxAssistantMessage('{"action":"agreements"}'),
+    ]);
+    if (judge.kind === 'classifier') {
+      responses.push(
+        Response.json({
+          answers: [
+            {
+              name: 'action',
+              type: 'choice',
+              choice: 'agreements',
+              confidence: 1,
+              probabilities: MeetingNoteAction.options.map((value) => ({
+                value,
+                probability: Number(value === 'agreements'),
+              })),
+            },
+          ],
+          usage: { input_tokens: 45, output_tokens: 0 },
+        }),
+      );
+    }
+    await call(`${path}/rounds`, {
+      kind: 'message',
+      mode: 'live',
+      commandId: 'one-voice',
+      mentions: ['sol'],
+      text: 'Propose a plan.',
+    });
+    await vi.waitFor(async () => {
+      const view = (await call(path)).body;
+      expect(view.liveNotes.readings).toHaveLength(1);
+    });
+    const view = (await call(path)).body;
+    expect(view.liveNotes.readings[0]).toMatchObject({
+      action: 'defer',
+      judge: { ...judge, applied: true },
+      error: null,
+      cardIds: [],
+    });
+    expect(view.board.cards).toHaveLength(0);
+    const attempts: ModelAttempt[] = (await call(`/model-attempts?sessionId=${session.sessionId}`))
+      .body.items;
+    expect(attempts.filter((a) => a.intent.purpose === 'meeting_notes_judge')).toHaveLength(1);
+    expect(fake.seen.hostRequests).toHaveLength(Number(judge.kind === 'chat'));
+  },
+);
+
+it('distinguishes a changed amount from a board reference or a repeated claim for both remote judges', () => {
+  const review = (amount: string) =>
+    noteInput({
+      board: ['- [b9] [unverified, open] The reported quantity was 20.'],
+      cards: [{ kind: 'unverified', text: 'The reported quantity was 20.' }],
+      newest: [
+        {
+          message: 'Any update on day 5?',
+          replies: [
+            {
+              name: 'Sol',
+              speaker: 'P1',
+              text: `I heard the reported quantity was ${amount}.`,
+            },
+          ],
+        },
+      ],
+    });
+  expect(review('９').context.state).toMatchObject({ newQuantities: ['9'] });
+  expect(review('20').context.state).not.toHaveProperty('newQuantities');
+  expect(review('20 kg').context.state).toMatchObject({ newQuantities: ['20kg'] });
+});
+
+it('rejects incomplete probability tables before an unsupported skip can discard replies', () => {
+  expect(
+    noteSelection({
+      stopReason: 'stop',
+      answers: {
+        action: { type: 'choice', choice: 'skip', confidence: 0.42, probabilities: { skip: 0.42 } },
+      },
+    }),
+  ).toBeNull();
+});
+
+it.skipIf(process.env.CORRAL_LOCAL_AI_LIVE !== '1' || !process.env.CORRAL_LOCAL_AI_DIR)(
+  'distinguishes a new supporter and a changed claim from repetition with the real local model',
+  async () => {
+    const local = createLocalIntelligence({ root: process.env.CORRAL_LOCAL_AI_DIR });
+    cleanups.push(() => local.close());
+    await local.engine.warmUp();
+    const judge = (lines: [string, string][], cards: string[] = []) =>
+      localNoteAction(
+        {
+          board: cards.map((text, i) => `- [b${i + 1}] [unverified, open] ${text}`),
+          cards: cards.map((text) => ({ kind: 'unverified', text })),
+          newest: lines.map(([speaker, text]) => ({
+            message: '',
+            replies: [{ speaker, text, name: 'Member' }],
+          })),
+        },
+        local.meeting.rankNotes,
+        { aborted: false, onCancel: () => () => {} },
+      );
+    const proposal: [string, string] = ['P1', '우선 하루만 체험하도록 합시다.'];
+    const reply = '저도 하루 체험에 찬성합니다.';
+    const estimate = '사용량이 45% 줄었다는 보고는 원자료로 검증해야 합니다.';
+    const card = estimate;
+    const delay =
+      '임시 통행로가 14시간 동안 막힐 수도 있다고 합니다. 공지 원문부터 확인해야 합니다.';
+    const later = Array.from({ length: 11 }, (_, i) => `${i + 1}월 행사 장소는 추후 협의합니다.`);
+    expect([
+      await judge([proposal, ['P1', reply]]),
+      await judge([proposal, ['P2', reply]]),
+      await judge([['P1', estimate]], [card]),
+      await judge([['P1', estimate]], [card.replace('45%', '12%')]),
+      await judge([['P1', estimate]], [card, ...later]),
+      await judge([['P1', delay]], [delay.replace('14시간', '14분')]),
+      await judge([['P1', '45%라는 건 어느 달과 비교한 수치인가요?']], [card]),
+      await judge(
+        [['P1', '사용량이 28% 줄었다는 얘기를 들었어요. 원자료를 확인해 볼까요?']],
+        [card],
+      ),
+      await judge(
+        [['P1', '체험을 하루로 제한하는 데는 반대합니다. 주말 이용자가 불리합니다.']],
+        [proposal[1]],
+      ),
+    ]).toEqual([
+      'defer',
+      'agreements',
+      'skip',
+      'unverifiedFacts',
+      'skip',
+      'unverifiedFacts',
+      'defer',
+      'unverifiedFacts',
+      'remainingDissent',
+    ]);
+  },
+  30_000,
+);
+
+it('identifies the last eligible speaker consistently without sharing private IDs or prompts', () => {
+  const { context } = judgeInput({
+    message: 'What does the other person think?',
+    participants: [
+      { participantId: 'private-left', name: 'Sol', role: 'Design', prompt: 'private-one' },
+      { participantId: 'private-right', name: 'Bo', role: 'Quality', prompt: 'private-two' },
+    ],
+    history: [
+      { participantId: 'private-right', text: 'We could try both.' },
+      { participantId: 'private-removed', text: 'Thank you.' },
+      { participantId: 'private-left', text: '  ' },
+      { participantId: null, text: 'I see.' },
+    ],
+  });
+  expect(context.state).toMatchObject({
+    lastSpeaker: 'B',
+    history: [{ speaker: 'B' }, { speaker: 'other' }, { speaker: 'user' }],
+  });
+  expect(JSON.stringify(context.state)).not.toContain('private-');
 });

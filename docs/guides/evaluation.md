@@ -105,6 +105,23 @@ pnpm corral eval examples/eval/coding-tools.json --hashline-binary "$source_dir/
 - CLI는 결과에 `error`가 있으면 1을 반환한다. 거절이나 `correct: false`만으로는 실패하지 않는다. 예컨대 Pi edit가 중복 문자열의 위치를 특정할 수 없어 거절할 때는 실제 파일도 확인한다.
 - 전체 쓰기는 완성된 정답을 입력받는다. `argumentBytes`는 JSON 인자의 바이트 수이고 Hashline 태그 자리는 네 글자로 계산한다. 시간에는 외부 프로세스를 시작하는 비용도 들어간다. 이 수치로 실제 모델의 편집 성공률이나 토큰 절감량을 추산하지 않는다.
 
+## 회의 판정 분류기 비교
+
+[로컬 판정](../../packages/local-intelligence/src/meeting/selector.ts)은 EmbeddingGemma 2를 그대로 둔다. 분류용 768차원 벡터에 적용할 가중치만 한국어 합성 자료로 학습했다. 모델 파일의 SHA-256이 일치할 때만 사용한다. 발언 원문과 학습용 벡터는 제품에 넣지 않는다.
+
+- [실시간 정리](../../packages/local-intelligence/src/meeting/notes.ts)는 중복을 제외한 395건으로 여섯 동작을 구분하는 다항 로지스틱 회귀를 학습했다. 발언 묶음과 마지막 답의 벡터, 첫 발언자와 마지막 발언자의 관계를 쓴다. 결정판이 있는 265건으로 기존 항목과의 중복을 따로 학습했다. 두 학습 집합은 108건을 공유한다.
+- 확인 질문용 계수는 첫 집합에 102건을 더해 같은 방법으로 학습한 보류와 미확인 사실의 점수 차이다. 마지막 답의 숫자와 물음표를 추가로 반영한다. 새 수치가 담긴 보고가 질문으로 끝나도 놓치지 않도록, 마지막 답의 수치가 한 카드에 모두 있을 때만 이 계수로 미확인 사실을 재검토한다.
+- [응답자 선택](../../packages/local-intelligence/src/meeting/participant-ko.json)은 20개 주제의 질문 300건에서 적합한 후보와 다른 후보를 짝지어 비교했다. 후보 수에 관계없이 질문별 가중치는 같다. 후보를 서로 바꿔 양쪽 방향으로 학습하고 주제별로 나눠 검증했다.
+- 벡터에 곱하는 계수는 행마다 별도 배율을 둔 부호 있는 16비트 정수로 저장한다. 기존 예시 방식과 학습한 판정, 연결한 채팅 모델과 전용 모델을 비교할 때 같은 발언과 결정판, 후보를 사용한다. 주제별로 조정용과 평가용을 나누고 조건을 고정한 뒤 새 발언으로 평가한다. 실제 모델이 가상의 상황에 맞춰 작성한 답변은 합성 평가로 보고한다.
+
+자동 정리는 여섯 동작 일치율과 함께 불필요한 호출, 필요한 정리 누락과 잘못된 합의 판정을 구분한다. 판정 결과와 실제로 출처 검사를 통과한 카드는 따로 센다. 발언은 같고 발언자나 결정판 수치만 바꾼 쌍도 비교한다. 응답자 선택에서는 답변이 필요한 경우와 마무리 발언을 따로 보고한다. 외부 호출이 실패해 로컬로 대체한 결과를 외부 모델의 정답으로 세지 않는다.
+
+먼저 `pnpm --filter @corral/local-intelligence build:helper`로 실행 파일을 빌드한다. 이미 설치한 로컬 모델로 [발언자](../../packages/local-intelligence/test/engine.live.test.ts)와 [자동 정리](../../apps/server/test/meeting-judge.test.ts)의 회귀 사례를 확인하려면 설치 루트를 `CORRAL_LOCAL_AI_DIR`에 지정한다. 이 검사는 외부 모델을 호출하지 않는다.
+
+```sh
+CORRAL_LOCAL_AI_LIVE=1 pnpm exec vitest run packages/local-intelligence/test/engine.live.test.ts apps/server/test/meeting-judge.test.ts --maxWorkers=1
+```
+
 ## 실제 회의 기록에 라벨 붙이기
 
 자신이 열람할 수 있는 작업공간의 회의 기록만 사용한다. 원문과 라벨, 임베딩은 Git 작업 트리 밖에 두고 공유 페이지에도 올리지 않는다. [회의 선택기 평가](../specs/features/transparent-context.md#회의-선택기-평가)에서 데이터 분할과 판정 기준, 결과 보고 원칙을 확인한다.

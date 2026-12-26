@@ -54,6 +54,18 @@ describe('meeting selector', () => {
     expect(embeddings.embed).toHaveBeenCalledTimes(4);
   });
 
+  it('keeps scoring examples for an unknown encoder with the same vector size', async () => {
+    const vector = Array.from({ length: 768 }, (_, i) => Number(i === 0));
+    const local = new LocalMeetingSelector(engine({}, vector), 'another-release');
+    const result = await local.rankNotes(
+      '다음 주에 다시 얘기하면 어떨까요?',
+      { defer: '한 주 미루고 더 의견을 듣죠.' },
+      { aborted: false, onCancel: () => () => {} },
+      { last: '다음 주에 다시 얘기하면 어떨까요?', speakers: ['P1'], board: [] },
+    );
+    expect(result).toEqual([{ action: 'defer', score: 1 }]);
+  });
+
   it('uses the name, the role and only the turns each participant posted', () => {
     const { message, participants } = meetingTexts(input);
     expect(message).toBe('question');

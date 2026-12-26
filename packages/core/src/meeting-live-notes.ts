@@ -53,7 +53,8 @@ export interface MeetingNotesRequest {
   content: string;
   review: {
     board: string[];
-    newest: { message: string; replies: { name: string; text: string }[] }[];
+    cards: { kind: MeetingBoardState['cards'][number]['kind'] | 'decision point'; text: string }[];
+    newest: { message: string; replies: { speaker: string; name: string; text: string }[] }[];
   };
   answers: { roundId: string; participantId: string; name: string; text: string }[];
   board: MeetingBoardState;
@@ -66,6 +67,16 @@ const EARLIER_TEXT = 1500;
 const NEWEST_TEXT = 6000;
 const BOARD_CARDS = 80;
 const BOARD_TEXT = 300;
+const REVIEW_CARDS = 12;
+type Answer = RoundView['answers'][number];
+
+function isParticipantReply(answer: Answer): answer is Answer & { text: string } {
+  return (
+    answer.participantId !== SECRETARY_ID &&
+    answer.status === 'answered' &&
+    Boolean(answer.text?.trim())
+  );
+}
 
 const clip = (text: string, limit: number) =>
   text.length > limit ? `${text.slice(0, limit)}…` : text;
@@ -83,7 +94,7 @@ export function readableRound(round: RoundView) {
     !round.stoppedAt &&
     Boolean(round.mode) &&
     settled(round) &&
-    round.answers.some((answer) => answer.status === 'answered' && answer.text)
+    round.answers.some(isParticipantReply)
   );
 }
 
@@ -96,7 +107,9 @@ function boardLines(board: MeetingBoardState) {
   const shown = [
     ...board.alternativeGroups.map((group) => ({
       targetId: group.groupId,
-      text: `[decision point] ${clip(group.label, BOARD_TEXT)}: ${group.cardIds
+      kind: 'decision point' as const,
+      description: 'decision point',
+      text: `${clip(group.label, BOARD_TEXT)}: ${group.cardIds
         .flatMap((id) => board.cards.find((card) => card.cardId === id) ?? [])
         .map((card) => `(${state(card.cardId)}) ${line(card)}`)
         .join(' | ')}`,
@@ -105,15 +118,18 @@ function boardLines(board: MeetingBoardState) {
       .filter((card) => !grouped.has(card.cardId))
       .map((card) => ({
         targetId: card.cardId,
-        text: `[${card.kind}, ${state(card.cardId)}] ${line(card)}`,
+        kind: card.kind,
+        description: `${card.kind}, ${state(card.cardId)}`,
+        text: line(card),
       })),
   ]
     .slice(-BOARD_CARDS)
     .map((item, index) => ({ ...item, ref: `b${index + 1}` }));
   return {
     lines: shown.length
-      ? shown.map((item) => `- [${item.ref}] ${item.text}`)
+      ? shown.map((item) => `- [${item.ref}] [${item.description}] ${item.text}`)
       : ['The whiteboard is empty.'],
+    cards: shown.slice(-REVIEW_CARDS).map(({ kind, text }) => ({ kind, text })),
     refs: shown.map(({ ref, targetId }) => ({ ref, targetId })),
   };
 }
@@ -142,8 +158,7 @@ export function liveNotesRequest(input: {
       ? []
       : [`[roundId=${round.roundId}] Person: ${clip(round.message, limit)}`]),
     ...round.answers.flatMap((answer) => {
-      if (answer.participantId === SECRETARY_ID || answer.status !== 'answered' || !answer.text)
-        return [];
+      if (!isParticipantReply(answer)) return [];
       answers.push({
         roundId: round.roundId,
         participantId: answer.participantId,
@@ -159,6 +174,12 @@ export function liveNotesRequest(input: {
     .filter((round) => !newest.includes(round))
     .flatMap((round) => render(round, EARLIER_TEXT));
   const whiteboard = boardLines(board);
+  const identities = new Map<string, string>();
+  const speaker = (id: string) => {
+    const label = identities.get(id) ?? `P${identities.size + 1}`;
+    identities.set(id, label);
+    return label;
+  };
   const content = [
     'Whiteboard now:',
     ...whiteboard.lines,
@@ -180,14 +201,15 @@ export function liveNotesRequest(input: {
     systemPrompt: `${SECRETARY_LIVE_NOTES_INSTRUCTIONS}${config.participants.length === 1 ? `\n${LIVE_NOTES_ONE_VIEW}` : ''}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}`,
     content,
     review: {
-      board: whiteboard.lines.slice(-12),
+      board: whiteboard.lines.slice(-REVIEW_CARDS),
+      cards: whiteboard.cards,
       newest: newest.map((round) => ({
         message: clip(round.message ?? '', 600),
-        replies: round.answers.flatMap((answer) =>
-          answer.participantId !== SECRETARY_ID && answer.status === 'answered' && answer.text
-            ? [{ name: nameOf(answer.participantId), text: clip(answer.text, 1000) }]
-            : [],
-        ),
+        replies: round.answers.filter(isParticipantReply).map((answer) => ({
+          speaker: speaker(answer.participantId),
+          name: nameOf(answer.participantId),
+          text: clip(answer.text, 1000),
+        })),
       })),
     },
     answers,

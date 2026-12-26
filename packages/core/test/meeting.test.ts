@@ -3427,6 +3427,30 @@ describe('secretary live notes', () => {
     ]);
   });
 
+  it('never counts an empty answer as a speaker or a source for an agreement', async () => {
+    const f = await fixture();
+    await f.send('opinions', 'What do you suggest?', ['architect', 'tester']);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    const round = view.rounds[0]!;
+    const request = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: view.board!,
+      rounds: [
+        {
+          ...round,
+          answers: round.answers.map((answer) =>
+            answer.participantId === 'tester' ? { ...answer, text: ' \n\t' } : answer,
+          ),
+        },
+      ],
+      coveredRoundIds: new Set(),
+    });
+    expect(request.review.newest[0]?.replies.map((r) => r.name)).toEqual(['Architect']);
+    expect(request.answers.map((answer) => answer.participantId)).toEqual(['architect']);
+  });
+
   const notesOf = (request: MeetingNotesRequest) => {
     const [first, second] = request.answers.filter((a) => a.roundId === request.roundId);
     return JSON.stringify({
@@ -3496,6 +3520,11 @@ describe('secretary live notes', () => {
     expect(newest).toContain('An initial suggestion');
     expect(newest).toContain('An objection');
     expect(newest).not.toContain('Good morning');
+    const identities = request?.review.newest.flatMap((round) =>
+      round.replies.map((reply) => reply.speaker),
+    );
+    expect(identities).toEqual([expect.any(String), identities?.[0]]);
+    expect(identities).not.toContain('architect');
     const view = MeetingView.parse(await viewOf(f));
     expect(view.liveNotes?.readings).toMatchObject([
       { action: 'skip', cardIds: [], error: null },
@@ -3508,6 +3537,56 @@ describe('secretary live notes', () => {
     const next = takeNotes.mock.calls[1]?.[0].content.split('Newest replies:')[1];
     expect(next).toContain('More evidence');
     expect(next).not.toContain('An initial suggestion');
+    expect(takeNotes.mock.calls[1]?.[0].review.cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'unverified',
+          text: expect.stringContaining('Unchecked in'),
+        }),
+      ]),
+    );
+  });
+
+  it('keeps a proposal with no card available to a later supporter, then retires both replies', async () => {
+    const reviewed: string[][] = [];
+    const judgeNotes: NonNullable<MeetingServiceDeps['judgeNotes']> = async (request) => {
+      const messages = request.review.newest.map(({ message }) => message);
+      reviewed.push(messages);
+      const action =
+        messages.length > 1 ? 'agreements' : messages[0] === 'Proposal' ? 'decisionPoints' : 'skip';
+      return { action, remote: false };
+    };
+    const f = await fixture({
+      persistent: true,
+      judgeNotes,
+      takeNotes: async (request) =>
+        JSON.stringify({
+          agreements:
+            request.roundId === 'round_2'
+              ? [
+                  {
+                    text: 'Try a single morning session',
+                    supporters: [ref('round_1', 'architect'), ref('round_2', 'tester')],
+                  },
+                ]
+              : [],
+        }),
+    });
+    for (const [id, text, who] of [
+      ['one', 'Proposal', 'architect'],
+      ['two', 'Endorsement', 'tester'],
+      ['three', 'Thanks', 'builder'],
+    ] as const) {
+      await f.send(id, text, [who]);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(reviewed).toEqual([['Proposal'], ['Proposal', 'Endorsement'], ['Thanks']]);
+    expect((await viewOf(f)).board?.cards).toMatchObject([
+      {
+        kind: 'agreement',
+        sourceRefs: [ref('round_1', 'architect'), ref('round_2', 'tester')],
+      },
+    ]);
   });
 
   it('cancels a pending notes decision when paused and never sends a late result to the secretary', async () => {
@@ -3623,11 +3702,14 @@ describe('secretary live notes', () => {
       coveredRoundIds: new Set(),
     });
     expect(early.answers).toEqual([]);
+    expect(early.review.newest.flatMap((round) => round.replies)).toEqual([]);
     expect(early.content).not.toContain('answers');
 
     release();
     await f.meetings.idle(f.sessionId);
     expect(takeNotes).toHaveBeenCalledTimes(1);
+    const shown = takeNotes.mock.calls[0]![0].review.newest.flatMap((round) => round.replies);
+    expect(new Set(shown.map((entry) => entry.speaker)).size).toBe(3);
     expect(takeNotes.mock.calls[0]![0].answers.map((a) => a.participantId).sort()).toEqual([
       'architect',
       'builder',

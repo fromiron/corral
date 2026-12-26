@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
-import type {
-  DecisionCancellation,
-  MeetingNoteAction,
-  MeetingSelectionInput,
-  MeetingSelectorResult,
-  Scheduler,
+import {
+  type DecisionCancellation,
+  type MeetingNoteAction,
+  type MeetingSelectionInput,
+  type MeetingSelectorResult,
+  meetingJudgeHistory,
+  type Scheduler,
 } from '@corral/contracts';
+import type { Bundle } from '../bundle.ts';
 import type { EmbedRequest } from '../engine/engine.ts';
+import { coefficients, dot, embeddingSize } from './linear.ts';
+import { type NoteContext, noteEncoder, rankContext } from './notes.ts';
+import participant from './participant-ko.json' with { type: 'json' };
 
 export const MEETING_PREPROCESS_VERSION = 'meeting-text-v2';
 /** The share of a score that comes from name and role; the rest is the person's own turns. */
@@ -18,7 +23,9 @@ const clean = (text: string) => [...text.trim()].slice(0, 1800).join('');
 
 /** The message, then each participant's name, aliases, role and the turns they posted. */
 export function meetingTexts(input: MeetingSelectionInput) {
+  const { history, lastSpeaker } = meetingJudgeHistory(input);
   return {
+    lastSpeaker,
     message: clean(input.message),
     participants: input.participants.map((person) => ({
       participantId: person.participantId,
@@ -27,7 +34,7 @@ export function meetingTexts(input: MeetingSelectionInput) {
           .filter((part) => part?.trim())
           .join('\n'),
       ),
-      turns: input.history
+      turns: history
         .filter((turn) => turn.participantId === person.participantId)
         .map((turn) => clean(turn.text))
         .filter(Boolean),
@@ -35,14 +42,18 @@ export function meetingTexts(input: MeetingSelectionInput) {
   };
 }
 
+interface ParticipantSimilarity {
+  participantId: string;
+  role: number | null;
+  history: number | null;
+}
+
 /**
  * Each participant's score from role and history similarity. Someone without turns has
  * `history: null` and stands on their role, or whoever spoke first would keep every turn; someone
  * without a role has `role: null` and stands on their turns. Who answers is the policy's call.
  */
-export function blendedScores(
-  scores: { participantId: string; role: number | null; history: number | null }[],
-): MeetingSelectorResult['scores'] {
+export function blendedScores(scores: ParticipantSimilarity[]): MeetingSelectorResult['scores'] {
   return scores.map(({ participantId, role, history }) => ({
     participantId,
     score:
@@ -54,14 +65,29 @@ export function blendedScores(
   }));
 }
 
-const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i]! * b[i]!;
-  return sum;
-};
+const recent = coefficients(participant.recent, [participant.scale], embeddingSize)[0]!;
+
+function rankParticipants(
+  scores: ParticipantSimilarity[],
+  query: Float32Array,
+  lastSpeaker: string,
+) {
+  const continuation = participant.bias + dot(query, recent);
+  const logits = scores.map(
+    ({ participantId, role, history }) =>
+      (role === null ? 0 : role * participant.role + participant.withRole) +
+      (history === null ? 0 : history * participant.history + participant.withHistory) +
+      (participantId === lastSpeaker ? continuation : 0),
+  );
+  const max = Math.max(...logits);
+  const weights = logits.map((logit) => Math.exp(logit - max));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  return scores.map(({ participantId }, i) => ({ participantId, score: weights[i]! / total }));
+}
 
 /** The part of the embedding engine the selector uses. */
 export interface MeetingEngine {
+  readonly bundle?: Bundle;
   available(): true | string;
   embed(request: EmbedRequest, cancellation?: DecisionCancellation): Promise<Float32Array[]>;
 }
@@ -84,6 +110,10 @@ export class LocalMeetingSelector {
     this.engine = engine;
     this.release = release;
     this.timers = timers;
+  }
+
+  private supports(encoder: string, query: Float32Array) {
+    return this.engine.bundle?.models.meeting.sha256 === encoder && query.length === embeddingSize;
   }
 
   private async vector(text: string, cancellation: DecisionCancellation) {
@@ -114,7 +144,7 @@ export class LocalMeetingSelector {
 
   private async compare<T>(
     message: string,
-    rank: (similarity: (text: string) => Promise<number>) => Promise<T>,
+    rank: (query: Float32Array, vector: (text: string) => Promise<Float32Array>) => Promise<T>,
     parent?: DecisionCancellation,
   ): Promise<T | null> {
     if (!message || parent?.aborted || this.engine.available() !== true) return null;
@@ -132,7 +162,7 @@ export class LocalMeetingSelector {
     };
     try {
       const query = await this.vector(message, cancellation);
-      const result = await rank(async (text) => dot(query, await this.vector(text, cancellation)));
+      const result = await rank(query, (text) => this.vector(text, cancellation));
       return abort.signal.aborted ? null : result;
     } catch {
       return null;
@@ -146,17 +176,20 @@ export class LocalMeetingSelector {
     message: string,
     examples: Partial<Record<MeetingNoteAction, string | string[]>>,
     cancellation: DecisionCancellation,
+    context?: NoteContext,
   ) {
     return this.compare(
       clean(message),
-      async (similarity) => {
+      async (query, vector) => {
+        if (context && this.supports(noteEncoder, query))
+          return rankContext(message, query, vector, context);
         const scores = [];
         for (const action of Object.keys(examples) as MeetingNoteAction[]) {
           const value = examples[action];
           if (!value?.length) continue;
           const choices = typeof value === 'string' ? [value] : value;
           let score = -Infinity;
-          for (const text of choices) score = Math.max(score, await similarity(text));
+          for (const text of choices) score = Math.max(score, dot(query, await vector(text)));
           scores.push({ action, score });
         }
         return scores.sort((a, b) => b.score - a.score);
@@ -168,14 +201,15 @@ export class LocalMeetingSelector {
   /** Scores only; this selector reports no `needsReply`, so it never asks for silence. */
   async select(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null> {
     if (input.participants.length < 2) return null;
-    const { message, participants } = meetingTexts(input);
+    const { message, participants, lastSpeaker } = meetingTexts(input);
     const described = input.participants.map((person) =>
       Boolean(person.prompt.trim() || person.role?.trim()),
     );
     // Without any role only turns tell people apart, and someone yet to speak has none to compare.
     if (!described.some(Boolean) && participants.some((person) => !person.turns.length))
       return null;
-    return this.compare(message, async (similarity) => {
+    return this.compare(message, async (query, vector) => {
+      const similarity = async (text: string) => dot(query, await vector(text));
       const scores = [];
       for (const [index, { participantId, role, turns }] of participants.entries()) {
         // A name or alias alone says nothing about what someone can answer.
@@ -187,6 +221,13 @@ export class LocalMeetingSelector {
           role: roleScore,
           history: turnScores.length ? Math.max(...turnScores) : null,
         });
+      }
+      if (
+        lastSpeaker &&
+        this.supports(participant.encoder, query) &&
+        /\p{Script=Hangul}/u.test(message)
+      ) {
+        return { scores: rankParticipants(scores, query, lastSpeaker) };
       }
       return { scores: blendedScores(scores) };
     });
