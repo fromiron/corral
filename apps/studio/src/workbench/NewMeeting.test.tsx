@@ -168,7 +168,7 @@ it('preselects the stored meeting judge and blocks a disconnected default until 
   expect(missing.container.textContent).toContain('judge.missing');
 });
 
-it('keeps selection local until a specific judge is chosen, with inexpensive chat models first', async () => {
+it('lets a meeting use recent or inexpensive chat judges without changing the chosen model', async () => {
   const chat = { kind: 'chat', provider: 'google', modelId: 'flash', profileId: 'fast' } as const;
   const dedicated = { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' } as const;
   const f = await mount([profile('fast')], true, undefined, null, [
@@ -176,9 +176,16 @@ it('keeps selection local until a specific judge is chosen, with inexpensive cha
       judge: { ...chat, modelId: 'pro', profileId: 'large' },
       name: 'Pro',
       providerName: 'Google',
+      releaseDate: '2026-09-30',
       price: { input: 2, output: 10 },
     },
-    { judge: chat, name: 'Flash', providerName: 'Google', price: { input: 0.1, output: 0.4 } },
+    {
+      judge: chat,
+      name: 'Flash',
+      providerName: 'Google',
+      releaseDate: '2026-06-15',
+      price: { input: 0.1, output: 0.4 },
+    },
     { judge: dedicated, name: 'GPT-6 Luna', providerName: 'OpenAI' },
   ]);
   const field = (name: string) => {
@@ -195,11 +202,19 @@ it('keeps selection local until a specific judge is chosen, with inexpensive cha
   expect(field('judge.method').value).toBe('local');
   await choose('judge.method', 'chat');
   expect(f.button('create')?.disabled).toBe(true);
+  expect(
+    Array.from(field('judge.model').options)
+      .filter((o) => o.value)
+      .map((o) => o.textContent),
+  ).toEqual(['Pro', 'Flash']);
+  await choose('judge.order', 'price');
   const choices = Array.from(field('judge.model').options).filter((o) => o.value);
   expect(choices.map((o) => o.textContent)).toEqual(['Flash', 'Pro']);
   const [cheapest] = choices;
   if (!cheapest) throw new Error('No chat models offered');
   await choose('judge.model', cheapest.value);
+  await choose('judge.order', 'newest');
+  expect(field('judge.model').value).toBe(cheapest.value);
   expect(f.button('create')?.disabled).toBe(false);
   await choose('judge.method', 'classifier');
   expect(f.button('create')?.disabled).toBe(true);

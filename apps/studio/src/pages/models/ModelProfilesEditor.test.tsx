@@ -131,6 +131,23 @@ afterEach(async () => {
 });
 
 describe('Profiles tab', () => {
+  it('presents new releases first when choosing a model for a profile', async () => {
+    await show({
+      profiles: [
+        view({ modelId: 'gemini-3.9', modelName: 'Gemini 3.9' }),
+        view({ modelId: 'gemini-3.10', modelName: 'Gemini 3.10' }),
+        view({ modelId: 'gemini-4', modelName: 'Gemini 4' }),
+      ],
+    });
+    await click(control('Add profile'));
+    await settle();
+    expect(all('[role="option"]').map((item) => item.getAttribute('aria-label'))).toEqual([
+      'Gemini 4',
+      'Gemini 3.10',
+      'Gemini 3.9',
+    ]);
+  });
+
   it('names a new profile after its model and follows the model until the name is edited', async () => {
     await show();
     // Adding opens the model picker first.
