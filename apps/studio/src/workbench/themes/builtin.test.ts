@@ -125,8 +125,8 @@ describe('built-in themes', () => {
     }
   });
 
-  it('reads its source palettes from @shikijs/themes 4.5.0', () => {
-    expect(themesPackage.version).toBe('4.5.0');
+  it('reads its source palettes from @shikijs/themes 4.8.2', () => {
+    expect(themesPackage.version).toBe('4.8.2');
   });
 
   describe.each(BUILTIN_THEMES.map((theme) => [theme.palette.name, theme] as const))(

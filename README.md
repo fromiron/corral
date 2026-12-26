@@ -126,7 +126,7 @@ AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it
 
 ## Build from source
 
-Use [Node 26.14.0](.node-version) or a later 26.x and [pnpm 12.26.0](package.json). On Linux, building `node-pty` requires Python 3, `make` and a C++ compiler. [Desktop packaging](apps/desktop/README.md) also requires Rust and Cargo.
+Use [Node 26.14.0](.node-version) or a later 26.x and [pnpm 12.31.0](package.json). On Linux, building `node-pty` requires Python 3, `make` and a C++ compiler. [Desktop packaging](apps/desktop/README.md) also requires Rust and Cargo.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -141,7 +141,7 @@ Open the link printed in the terminal. `pnpm dev` runs Studio with simulated age
 | `pnpm serve` | Rebuild Studio and serve it from the local server. |
 | `pnpm corral dev` | Serve the existing Studio build. The CLI builds it only if `apps/studio/dist/index.html` is missing. |
 
-On Linux and macOS, run `pnpm --filter @corral/code-intelligence build:helper` with Rust and Cargo to speed up file content searches in the local server. The desktop package includes the helper. Windows and checkouts without the helper use the built-in search.
+On Linux and macOS, run `pnpm --filter @corral/code-intelligence build:helper` with Rust 1.96 or later and Cargo to speed up file content searches in the local server. The desktop package includes the helper. Windows and checkouts without the helper use the built-in search.
 
 Run `pnpm storybook` to work on UI components. See `pnpm corral --help` for running requests and inspecting results.
 

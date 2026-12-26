@@ -407,43 +407,23 @@ test('a rapid keyboard burst survives a real HTTP 429 with ordered PTY input and
     const terminalId = terminalList.terminals[0].terminalId as string;
     const input = panel.getByRole('textbox', { name: 'Terminal output and input' });
     await input.click();
-    // Malformed input consumes the same pre-dispatch limiter without touching the PTY. It goes on
-    // until the person's own typing meets the limit, however slowly the keys arrive.
-    const statuses = await page.evaluateHandle(
-      async ({ sessionId, terminalId }) => {
-        const session = await (await fetch('/api/v1/session')).json();
-        const seen = { last: 0, running: true };
-        const prime = async () => {
-          while (seen.running) {
-            const { status } = await fetch(
-              `/api/v1/sessions/${sessionId}/terminals/${terminalId}/input`,
-              {
-                method: 'POST',
-                headers: {
-                  'x-corral-csrf': session.csrfToken,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({ data: 'x'.repeat(90_000) }),
-              },
-            );
-            seen.last = status;
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-        };
-        void prime();
-        return seen;
-      },
-      { sessionId, terminalId },
-    );
-    await expect.poll(() => statuses.evaluate(({ last }) => last)).toBe(429);
+    // Resizing may have started the current window. Fill a fresh one before typing.
+    // These invalid frames consume the byte budget without writing to the PTY.
+    const endpoint = `${corral.server.url}/api/v1/sessions/${sessionId}/terminals/${terminalId}/input`;
+    const session = await (await page.request.get(`${corral.server.url}/api/v1/session`)).json();
+    const prime = async () => {
+      const response = await page.request.post(endpoint, {
+        headers: { origin: corral.server.url, 'x-corral-csrf': session.csrfToken },
+        data: { data: 'x'.repeat(90_000) },
+      });
+      return response.status();
+    };
+    await expect.poll(prime).toBe(429);
+    await expect.poll(prime).toBe(400);
+    await expect.poll(prime).toBe(429);
     const responses: number[] = [];
     page.on('response', (response) => {
-      if (
-        response.url().endsWith(`/terminals/${terminalId}/input`) &&
-        response.request().postDataJSON()?.data &&
-        !response.request().postDataJSON().data.startsWith('xxx')
-      )
-        responses.push(response.status());
+      if (response.url() === endpoint) responses.push(response.status());
     });
     const payload = `burst-${'a0123456789'.repeat(100)}`;
     await Promise.all([
@@ -452,13 +432,7 @@ test('a rapid keyboard burst survives a real HTTP 429 with ordered PTY input and
         panel.getByText(
           'Input is arriving too quickly. It is kept in order and will resume shortly.',
         ),
-      )
-        .toBeVisible()
-        .finally(() =>
-          statuses.evaluate((seen) => {
-            seen.running = false;
-          }),
-        ),
+      ).toBeVisible(),
     ]);
     await expect
       .poll(async () => {
@@ -471,6 +445,7 @@ test('a rapid keyboard burst survives a real HTTP 429 with ordered PTY input and
       })
       .toBe(payload);
     expect(responses).toContain(429);
+    expect(responses.at(-1)).toBe(200);
     expect(responses.length).toBeLessThan(payload.length / 2);
     await expect(
       panel.getByText('The last input acknowledgement was lost. Input is paused.'),

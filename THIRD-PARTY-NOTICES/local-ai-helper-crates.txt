@@ -5,9 +5,9 @@ It lists every locked crate, including those used only to build the helper or on
 
 cfg-if 1.0.5: MIT OR Apache-2.0
 itoa 1.0.19: MIT OR Apache-2.0
-libloading 0.8.9: ISC
+libloading 0.9.1: ISC
 memchr 2.8.4: Unlicense OR MIT
-proc-macro2 1.0.107: MIT OR Apache-2.0
+proc-macro2 1.0.109: MIT OR Apache-2.0
 quote 1.0.47: MIT OR Apache-2.0
 serde 1.0.230: MIT OR Apache-2.0
 serde_core 1.0.230: MIT OR Apache-2.0
@@ -455,7 +455,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
------ libloading 0.8.9, LICENSE -----
+----- libloading 0.9.1, LICENSE -----
 
 Copyright © 2015, Simonas Kazlauskas
 
@@ -527,11 +527,11 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <http://unlicense.org/>
 
------ proc-macro2 1.0.107, LICENSE-APACHE -----
+----- proc-macro2 1.0.109, LICENSE-APACHE -----
 
 Same text as itoa 1.0.19, LICENSE-APACHE.
 
------ proc-macro2 1.0.107, LICENSE-MIT -----
+----- proc-macro2 1.0.109, LICENSE-MIT -----
 
 Same text as itoa 1.0.19, LICENSE-MIT.
 

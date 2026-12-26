@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "release": "corral-local-ai-3",
+  "release": "corral-local-ai-4",
   "models": {
     "meeting": {
       "name": "EmbeddingGemma 2 Text 270M",
@@ -14,61 +14,61 @@
   },
   "runtime": {
     "name": "litert-lm-api",
-    "version": "0.19.2",
+    "version": "0.21.0",
     "apiVersion": {
       "major": 1,
       "minor": 0
     },
     "targets": {
       "linux-x64": {
-        "url": "https://files.pythonhosted.org/packages/f4/5a/718d90cc2ebf3057e01d7201d0f91f9075501ff98bc39aa2c94b0e1887dd/litert_lm_api-0.19.2-py3-none-manylinux_2_27_x86_64.whl",
-        "size": 33192191,
-        "sha256": "e1f470487b9cac4870dc31c372921e8009ec62ca844b1d5ca55963330231791d",
+        "url": "https://files.pythonhosted.org/packages/b8/47/c273b02d2f0bd97fc90707d18ed99918ade660f8d5d5a7a7142a25c6c223/litert_lm_api-0.21.0-py3-none-manylinux_2_27_x86_64.whl",
+        "size": 31594965,
+        "sha256": "abd1741a9236016f6d43d0ee64a5bc9e40752181021a314eaac48e2879656709",
         "library": "liblitert-lm.so",
         "files": {
           "liblitert-lm.so": {
             "member": "litert_lm/liblitert-lm.so",
-            "size": 85057096,
-            "sha256": "cb9e2dc1a80d3e5f7c8d04143a20422d161bd46ada1011d9770ae1094e40ae6d"
+            "size": 78693144,
+            "sha256": "b68125d85517febb87a198dcddcd8c8eb4db1079afb462a3282dae60597ebe3d"
           }
         }
       },
       "linux-arm64": {
-        "url": "https://files.pythonhosted.org/packages/54/2d/8de13dc435e803c06acb3ed617160a84130cacac1a363443a45a43638d83/litert_lm_api-0.19.2-py3-none-manylinux_2_27_aarch64.whl",
-        "size": 32198922,
-        "sha256": "1fff0ed0f3704db2c0a95cd27ba017d16c5496c7d2d91ae4dc5b6c6aaf959e1c",
+        "url": "https://files.pythonhosted.org/packages/02/ed/fcc1b32cbfb9b87378b2347ce5264960ff3317fdb6a3ef3822bb55c41d34/litert_lm_api-0.21.0-py3-none-manylinux_2_27_aarch64.whl",
+        "size": 28658867,
+        "sha256": "6d8a4fae92bbdd2cbb6dfcd9134201c4f1db1fda20e6b370babbae66637f612e",
         "library": "liblitert-lm.so",
         "files": {
           "liblitert-lm.so": {
             "member": "litert_lm/liblitert-lm.so",
-            "size": 84598424,
-            "sha256": "eddaec47d7969e7843cee1dc06f8bc0e41a0b7c245c5eb200d76b94c78ad0983"
+            "size": 72700344,
+            "sha256": "c4f5ec9c8d8c8a8cb9bd4a13212ecd7c8e6e3ed072bcb6172168938545f1e2d9"
           }
         }
       },
       "darwin-arm64": {
-        "url": "https://files.pythonhosted.org/packages/7c/29/489d33e8f8de497fb0b019ef38e44a79a3cc60933ed975a690d9a301d4bf/litert_lm_api-0.19.2-py3-none-macosx_12_0_arm64.whl",
-        "size": 17232378,
-        "sha256": "733fae8ded2341ee8e8a5123cb977bb5a3ddb855582e83c6de26b4ed89533d46",
+        "url": "https://files.pythonhosted.org/packages/e8/82/0907a6286c28d78461be48517e27cec8b5537dbc84b43ff01793a8745b13/litert_lm_api-0.21.0-py3-none-macosx_12_0_arm64.whl",
+        "size": 17256071,
+        "sha256": "dea8e951c0d3ee071b5699d28b21d3029b100bb5096340984e8250f2d5c05a42",
         "library": "liblitert-lm.dylib",
         "files": {
           "liblitert-lm.dylib": {
             "member": "litert_lm/liblitert-lm.dylib",
-            "size": 50610352,
-            "sha256": "134219987d6550d49c5e2998fe1c1964f944016cd3c656e790e2cfb9bbc7d06c"
+            "size": 41402992,
+            "sha256": "5fc05c39fc6084df976fc43ad46a913e3056e989ff6b7b32a952110080bde49e"
           }
         }
       },
       "win32-x64": {
-        "url": "https://files.pythonhosted.org/packages/4a/3a/bccdc5c8c87e28b4b38f423e700af0bce07a67ac8460107b9fd6b755205e/litert_lm_api-0.19.2-py3-none-win_amd64.whl",
-        "size": 27506911,
-        "sha256": "e0ce1e031852bc6feba65d87d39e2385fb2080ce23432d6535501fee81e0a81d",
+        "url": "https://files.pythonhosted.org/packages/6f/31/b4b2ef6b65193ee61dcb6aeb1c211bfc86f4f063596948710fe4785e75af/litert_lm_api-0.21.0-py3-none-win_amd64.whl",
+        "size": 30906538,
+        "sha256": "61cb47b03af6fb0627dd3e426aa3d98577ef35c33ed2a82d4d212014d3c73dde",
         "library": "litert-lm.dll",
         "files": {
           "litert-lm.dll": {
             "member": "litert_lm/litert-lm.dll",
-            "size": 52798976,
-            "sha256": "858bf49735a4c9a747f97b318973dfcb8bbdbe8c60249a8769c52fbaf7da63af"
+            "size": 61988352,
+            "sha256": "303336effbb8e427dd385a1b0ff1f41700138e87213d7274964d7dde569a1877"
           },
           "dxcompiler.dll": {
             "member": "litert_lm/dxcompiler.dll",

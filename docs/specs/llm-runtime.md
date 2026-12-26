@@ -41,7 +41,7 @@ Corral은 사람이 고른 모델과 실행 주체를 고정한다. 연결 실�
 
 [Pi 추론 매핑](../../packages/adapter-pi/src/reasoning.ts)은 모델 능력과 직렬화 설정을 함께 고정한다. 고정 수준은 요청 사본에만 적용하고 능력 식별자가 달라지면 거절한다. 알려진 호스트는 해당 매핑을 쓰고, Pi가 강도를 전송하지 않는 호스트는 기본값만 제공한다. 일반 호환 주소에서 추론을 켜면 `low`·`medium`·`high`를 `reasoning_effort`로 보내고 지시문은 `system`에 넣는다. Hive의 별도 매핑은 등록된 주소와 모델 ID가 모두 맞을 때만 쓴다.
 
-[설치 대상](../../packages/adapter-pi/package.json)의 Pi 패키지는 1.10.0이다. [워크스페이스 패치](../../pnpm-workspace.yaml)와 [도구 스키마](../../packages/adapter-pi/src/pi-tool-schemas.json)를 함께 확인한다. [체크포인트](../../packages/contracts/src/runtime-checkpoints.ts)의 `piVersion: '1.3.0'`, 추론 식별자의 `pi-1.3.0`, `pi-ai-1.3.0-catalog`, 확장 출처의 `@1.3.0`은 저장·비교에 쓰는 식별자다. 패키지 버전에 맞춰 일괄 치환하면 기존 기록을 읽거나 같은 설정으로 판정할 수 없다. 이식한 코드의 재빌드·교체 조건은 [고지문](../../THIRD-PARTY-NOTICES/llm-runtime-ports.md)에 있다.
+[설치 대상](../../packages/adapter-pi/package.json)의 Pi 패키지는 1.11.0이다. [워크스페이스 패치](../../pnpm-workspace.yaml)와 [도구 스키마](../../packages/adapter-pi/src/pi-tool-schemas.json)를 함께 확인한다. [체크포인트](../../packages/contracts/src/runtime-checkpoints.ts)의 `piVersion: '1.3.0'`, 추론 식별자의 `pi-1.3.0`, `pi-ai-1.3.0-catalog`, 확장 출처의 `@1.3.0`은 저장·비교에 쓰는 식별자다. 패키지 버전에 맞춰 일괄 치환하면 기존 기록을 읽거나 같은 설정으로 판정할 수 없다. 이식한 코드의 재빌드·교체 조건은 [고지문](../../THIRD-PARTY-NOTICES/llm-runtime-ports.md)에 있다.
 
 ## Pi 요청과 전송
 

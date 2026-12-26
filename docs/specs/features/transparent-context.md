@@ -71,7 +71,7 @@ Studio에서 사람이 대화를 찾는 기능과 모델에 발췌를 보내는 
 
 ## 로컬 AI 설치와 실행
 
-설정의 로컬 AI 또는 `corral local-ai install`에서 직접 설치한다. `corral local-ai status`로 상태를 확인한다. 미설치·구버전·미지원 환경에서도 요청이 다운로드를 시작하지 않는다. [번들](../../../packages/local-intelligence/src/bundle.json)의 모델과 플랫폼별 런타임은 HTTPS로 받아 크기와 SHA-256을 확인한 뒤 사용자 앱 데이터에 설치한다. 헬퍼는 앱에 포함한다. 소스 체크아웃에서는 `pnpm --filter @corral/local-intelligence build:helper`로 빌드한다. `CORRAL_LOCAL_AI_HELPER`를 지정하면 해당 실행 파일을 우선한다.
+설정의 로컬 AI 또는 `corral local-ai install`에서 직접 설치한다. `corral local-ai status`로 상태를 확인한다. 미설치·구버전·미지원 환경에서도 요청이 다운로드를 시작하지 않는다. 런타임만 교체해도 새 번들로 배포한다. 기존 버전은 실행 중인 헬퍼를 위해 남기고, 사용자가 설치를 요청하면 새 폴더에 모델과 런타임을 함께 받는다. [번들](../../../packages/local-intelligence/src/bundle.json)의 모델과 플랫폼별 런타임은 HTTPS로 받아 크기와 SHA-256을 확인한 뒤 사용자 앱 데이터에 설치한다. 헬퍼는 앱에 포함한다. 소스 체크아웃에서는 `pnpm --filter @corral/local-intelligence build:helper`로 빌드한다. `CORRAL_LOCAL_AI_HELPER`를 지정하면 해당 실행 파일을 우선한다.
 
 - 서버 하나에서 동시에 여러 번 설치를 요청해도 진행 중인 설치 하나를 공유한다. 취소·종료 시 부분 파일을 지우고 완료로 표시하지 않는다. 확인 후 제거할 때는 설치 중이거나 계산이 대기·진행 중이면 거절한다. 이전·현재 회의 분석 번들만 지우고, 뒤늦은 설치 완료가 제거 결과를 뒤집지 못하게 한다.
 - 회의 분석과 회상은 한 번에 한 건만 로컬에서 계산한다. 헬퍼는 네트워크 포트를 열지 않는다. 시간 초과로 결과를 버려도 실제 계산이 끝날 때까지 자리를 내주지 않는다. 헬퍼 오류 후 60초가 지나면 다음 요청에서 재시작할 수 있다.

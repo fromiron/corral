@@ -4,6 +4,7 @@ import { createConnection } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { PLAYWRIGHT_MCP_VERSION } from '@corral/contracts';
 import { MANAGED_REDIRECT_LIMIT, OwnedBrowserLaunch } from './browser-policy.ts';
 
 const launch = OwnedBrowserLaunch.parse(JSON.parse(readFileSync(process.argv[2]!, 'utf8')));
@@ -20,7 +21,9 @@ const timeoutMs = launch.kind === 'preview' ? launch.timeoutMs : server!.timeout
 const executablePath = launch.kind === 'preview' ? launch.executablePath : recipe!.executablePath;
 const directory = dirname(process.argv[2]!);
 const backend = dirname(fileURLToPath(import.meta.resolve('@playwright/mcp/package.json')));
-if (JSON.parse(readFileSync(join(backend, 'package.json'), 'utf8')).version !== '0.0.83')
+if (
+  JSON.parse(readFileSync(join(backend, 'package.json'), 'utf8')).version !== PLAYWRIGHT_MCP_VERSION
+)
   throw new Error('browser backend version mismatch');
 const children: ChildProcess[] = [];
 const controller = new AbortController();

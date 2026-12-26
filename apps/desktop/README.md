@@ -8,7 +8,7 @@ Choose **Settings → About → Add to PATH**. Open a new terminal and run `corr
 
 ## Build and package
 
-Build on the target OS and architecture. Use the exact [Node version](../../.node-version) with its LICENSE beside the executable or one directory above it, the [pinned pnpm](../../package.json), and Rust with Cargo. Run these commands from the repository root.
+Build on the target OS and architecture. Use the exact [Node version](../../.node-version) with its LICENSE beside the executable or one directory above it, the [pinned pnpm](../../package.json), and Rust 1.96 or later with Cargo. The [code helper](../../packages/code-intelligence/helper/Cargo.toml) needs this toolchain for the grep crates. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -47,6 +47,8 @@ pnpm --filter @corral/desktop exec node scripts/app-smoke.ts "release/Corral-$ve
 ```
 
 For the longer Linux lifecycle check, choose the prepared development app or pass the packaged AppImage.
+
+Use a display with a window manager so the check can maximize the window. If FUSE mounting is blocked, run the packaged check with `APPIMAGE_EXTRACT_AND_RUN=1`, `NO_CLEANUP=1` and a private temporary `TMPDIR`. The second launch otherwise removes files still in use by the first. Remove that temporary directory after both instances exit.
 
 ```sh
 pnpm --filter @corral/desktop exec node scripts/smoke.ts

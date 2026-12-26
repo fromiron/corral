@@ -1,0 +1,34 @@
+diff --git a/toast/viewport/ToastViewport.js b/toast/viewport/ToastViewport.js
+--- a/toast/viewport/ToastViewport.js
++++ b/toast/viewport/ToastViewport.js
+@@ -69,5 +69,5 @@
+     function handleGlobalKeyDown(event) {
+       // Skip presses another viewport already handled.
+-      if (event.key !== 'F6' || event.defaultPrevented) {
++      if (event.key !== 'F6' || event.defaultPrevented || viewport.hasAttribute('data-corral-region-navigation')) {
+         return;
+       }
+@@ -115,5 +115,5 @@
+       return;
+     }
+-    const isF6 = event.key === 'F6';
++    const isF6 = event.key === 'F6' && !event.currentTarget.hasAttribute('data-corral-region-navigation');
+     if (isF6) {
+       // Keep F6 pressed inside the viewport away from the global F6 listeners (including this
+diff --git a/toast/viewport/ToastViewport.mjs b/toast/viewport/ToastViewport.mjs
+--- a/toast/viewport/ToastViewport.mjs
++++ b/toast/viewport/ToastViewport.mjs
+@@ -65,5 +65,5 @@
+     function handleGlobalKeyDown(event) {
+       // Skip presses another viewport already handled.
+-      if (event.key !== 'F6' || event.defaultPrevented) {
++      if (event.key !== 'F6' || event.defaultPrevented || viewport.hasAttribute('data-corral-region-navigation')) {
+         return;
+       }
+@@ -111,5 +111,5 @@
+       return;
+     }
+-    const isF6 = event.key === 'F6';
++    const isF6 = event.key === 'F6' && !event.currentTarget.hasAttribute('data-corral-region-navigation');
+     if (isF6) {
+       // Keep F6 pressed inside the viewport away from the global F6 listeners (including this

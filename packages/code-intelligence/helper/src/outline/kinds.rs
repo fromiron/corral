@@ -497,6 +497,11 @@ macro_rules! shout { () => {} }
     }
 
     #[test]
+    fn haskell_type_synonyms_are_symbols() {
+        assert_eq!(kinds("haskell", "hs", "module M where\ntype UserId = Int\n"), named(&[("module", "M"), ("type", "UserId")]));
+    }
+
+    #[test]
     fn lua_kinds() {
         assert_eq!(
             kinds("lua", "lua", "function f() end\nfunction M.g() end\nfunction M:h() end\n"),

@@ -126,7 +126,7 @@ AppImage에는 FUSE 2(`libfuse2`, Ubuntu 24.04에서는 `libfuse2t64`)가 필요
 
 ## 소스에서 빌드
 
-[Node 26.14.0](.node-version) 이상의 26.x와 [pnpm 12.26.0](package.json)을 사용합니다. Linux에서 `node-pty`를 빌드하려면 Python 3, `make`, C++ 컴파일러가 필요합니다. [데스크톱 패키징](apps/desktop/README.md)에는 Rust와 Cargo도 필요합니다.
+[Node 26.14.0](.node-version) 이상의 26.x와 [pnpm 12.31.0](package.json)을 사용합니다. Linux에서 `node-pty`를 빌드하려면 Python 3, `make`, C++ 컴파일러가 필요합니다. [데스크톱 패키징](apps/desktop/README.md)에는 Rust와 Cargo도 필요합니다.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -141,7 +141,7 @@ pnpm dev
 | `pnpm serve` | Studio를 다시 빌드하고 로컬 서버에서 엽니다. |
 | `pnpm corral dev` | 기존 Studio 빌드를 엽니다. CLI는 `apps/studio/dist/index.html`이 없을 때만 빌드합니다. |
 
-Linux와 macOS에서 로컬 서버의 파일 내용 검색을 가속하려면 Rust와 Cargo를 설치하고 `pnpm --filter @corral/code-intelligence build:helper`를 실행하세요. 데스크톱 패키지에는 도우미가 포함됩니다. Windows와 도우미를 빌드하지 않은 소스 환경에서는 내장 검색을 사용합니다.
+Linux와 macOS에서 로컬 서버의 파일 내용 검색을 가속하려면 Rust 1.96 이상과 Cargo를 설치하고 `pnpm --filter @corral/code-intelligence build:helper`를 실행하세요. 데스크톱 패키지에는 도우미가 포함됩니다. Windows와 도우미를 빌드하지 않은 소스 환경에서는 내장 검색을 사용합니다.
 
 UI 컴포넌트를 개발할 때는 `pnpm storybook`을 실행하세요. 요청을 실행하고 결과를 조회하는 명령은 `pnpm corral --help`에서 확인할 수 있습니다.
 

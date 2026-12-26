@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path';
 import { _electron, expect, type Page } from '@playwright/test';
 import {
   lastRunSucceeded,
-  newConversation,
+  openProject,
   openSettings,
   requestBox,
   runGoing,
@@ -60,7 +60,10 @@ const launch = async () => {
   return instance;
 };
 const pauseActiveRun = async (page: Page) => {
-  await expect(runGoing(page)).toBeVisible();
+  await expect(runGoing(page)).toBeAttached();
+  await expect(
+    page.locator('[data-slot="composer-host"]').getByRole('button', { name: 'Stop', exact: true }),
+  ).toBeVisible();
   await slash(page, 'pause');
   await expect(
     page.getByTestId('activity-bar').getByRole('button', { name: 'Resume', exact: true }),
@@ -73,6 +76,12 @@ const showSidebar = async (page: Page) => {
   if (!(await sidebar.isVisible())) await opener.click();
   await expect(sidebar).toBeVisible();
 };
+const openFreshWorkspace = async (page: Page) => {
+  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/assistant$/, { timeout: 30000 });
+  const setup = page.getByRole('dialog', { name: 'Assistant settings', exact: true });
+  await setup.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(setup).toBeHidden();
+};
 let application: Awaited<ReturnType<typeof launch>> | null = null;
 try {
   console.log('Launching isolated app');
@@ -81,6 +90,8 @@ try {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   console.log('Window attached');
+  await openFreshWorkspace(page);
+  await openProject(page, 'My project');
   await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/projects\/default$/, { timeout: 30000 });
   // the system draws the window buttons over the top bar; Studio draws none of its own.
   await expect(page.getByRole('button', { name: 'Close window' })).toHaveCount(0);
@@ -216,9 +227,12 @@ try {
       items.flatMap((item) => (item.submenu ? [find(item.submenu.items)] : [])).find(Boolean);
     find(Menu.getApplicationMenu()?.items ?? [])?.click();
   });
-  await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
   await page.keyboard.press('Escape');
-  await newConversation(page);
+  await expect(palette).toBeHidden();
+  await page.keyboard.press('Control+n');
+  await expect(page).toHaveURL(/\/sessions\/session_/);
   await requestBox(page).fill('Desktop packaged smoke');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await pauseActiveRun(page);
@@ -393,7 +407,7 @@ try {
   rmSync(blocked);
   mkdirSync(blocked);
   await recovery.getByRole('button', { name: 'Try again', exact: true }).click();
-  await recovery.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 30000 });
+  await openFreshWorkspace(recovery);
   await application.evaluate(({ dialog }, workspace) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
@@ -407,11 +421,10 @@ try {
     }),
   ]);
   await showSidebar(recovery);
-  await expect(
-    recovery.getByTestId('app-sidebar').getByRole('link', { name: /^Desktop packaged smoke/ }),
-  ).toBeVisible({
-    timeout: 30000,
-  });
+  const conversation = recovery
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: /\bDesktop packaged smoke\b/ });
+  await expect(conversation).toBeVisible({ timeout: 30000 });
   // an obsolete recovery load must not report that the installation is broken.
   assert.deepEqual(
     await application.evaluate(
@@ -420,10 +433,7 @@ try {
     [],
     'Retrying and switching workspaces must not report a missing recovery screen',
   );
-  await recovery
-    .getByTestId('app-sidebar')
-    .getByRole('link', { name: /^Desktop packaged smoke/ })
-    .click();
+  await conversation.click();
   // Both unfinished turns have a terminal status in their own conversation rows.
   await expect(recovery.locator(stoppedRunSelector)).toHaveCount(2);
   console.log('Checking renderer recovery');
