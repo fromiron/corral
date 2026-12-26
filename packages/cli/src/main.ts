@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
-import { runCli } from './index.ts';
+import { runCli } from './entry.ts';
 
 const controller = new AbortController();
 const interrupt = () => controller.abort();

@@ -1,6 +1,7 @@
 import type { HarnessApi } from '@corral/client';
 import {
   McpServerDraft,
+  PLAYWRIGHT_MCP_VERSION,
   type ProjectToolConfigRevision,
   type RegisteredMcpServer,
 } from '@corral/contracts';
@@ -120,7 +121,7 @@ export function McpEditor({
               ? {
                   browser: {
                     fixtureOnly: true,
-                    backendVersion: '0.0.83',
+                    backendVersion: PLAYWRIGHT_MCP_VERSION,
                     origin: browserOrigin,
                     executablePath: browserExecutable,
                     readyText,
@@ -218,7 +219,9 @@ export function McpEditor({
                 />
                 {localBrowser ? (
                   <>
-                    <p className="text-caption text-muted-foreground">{t('browserFixtureHint')}</p>
+                    <p className="text-caption text-muted-foreground">
+                      {t('browserFixtureHint', { version: PLAYWRIGHT_MCP_VERSION })}
+                    </p>
                     <label className="flex flex-col gap-1 text-body">
                       {t('browserOrigin')}
                       <Input

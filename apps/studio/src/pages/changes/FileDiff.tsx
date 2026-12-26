@@ -159,13 +159,22 @@ interface LinePick {
   open: boolean;
 }
 
+export interface ComparedFile {
+  before: string;
+  after: string;
+  diff: FileDiffMetadata;
+}
+
+const noComments: ReviewCommentView[] = [];
+
 export function FileDiff({
   path,
   loadKey,
+  recent,
   keepAs,
   load,
   mark,
-  comments = [],
+  comments = noComments,
   onComment,
   commentSlot,
   onComposing,
@@ -183,11 +192,12 @@ export function FileDiff({
   pathMark?: ReactNode;
   toolSlot?: HTMLElement | null | undefined;
   loadKey: string;
+  recent?: Map<string, ComparedFile>;
   /** Where a comment not added yet is kept after the review goes (the file in this review). */
   keepAs?: string;
   load: () => Promise<{ before: FileSideView; after: FileSideView }>;
   mark?: ChangeMark | undefined;
-  comments?: ReviewCommentView[];
+  comments?: ReviewCommentView[] | undefined;
   onComment?: (comment: NewComment) => Promise<void>;
   commentSlot?: HTMLElement | null;
   onComposing?: ((open: boolean) => void) | undefined;
@@ -245,6 +255,11 @@ export function FileDiff({
         const before = sideText(versions.before);
         const after = sideText(versions.after);
         if (before === null || after === null) return;
+        const saved = recent?.get(loadKey);
+        if (saved && saved.before === before && saved.after === after) {
+          setDiff(saved.diff);
+          return;
+        }
         const worker =
           idleWorker.current ??
           new Worker(new URL('../../diff.worker.ts', import.meta.url), { type: 'module' });
@@ -265,6 +280,13 @@ export function FileDiff({
           worker.onerror = null;
           pending = null;
           idleWorker.current = worker;
+          if (recent) {
+            recent.set(loadKey, { before, after, diff: event.data.diff });
+            if (recent.size > 2) {
+              const oldest = recent.keys().next();
+              if (!oldest.done) recent.delete(oldest.value);
+            }
+          }
           setDiff(event.data.diff);
         };
         worker.postMessage({ path, before, after });

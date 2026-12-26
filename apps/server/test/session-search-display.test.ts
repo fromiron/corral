@@ -14,6 +14,31 @@ function setup(path = ':memory:') {
   return db;
 }
 
+it('refreshes renamed projects and sessions without hiding pending transcript changes', () => {
+  const db = setup();
+  try {
+    const search = new SessionSearch(db);
+    const hits = (query: string, includeTranscript = false) =>
+      search.search({ query, includeTranscript }).hits;
+    expect(hits('Search fixture', true)).toHaveLength(1);
+
+    db.prepare("UPDATE projects SET name=?, revision=revision+1 WHERE id='default'").run(
+      'Renamed project',
+    );
+    expect(hits('Renamed project')).toHaveLength(1);
+    db.prepare(
+      "UPDATE work_sessions SET title=?, entries_json=?, revision=revision+1 WHERE id='session_search'",
+    ).run('Updated conversation', JSON.stringify([{ entryId: 'new', text: 'Private transcript' }]));
+    expect(hits('Search fixture')).toEqual([]);
+    expect(hits('Updated conversation')).toHaveLength(1);
+    expect(hits('Private transcript')).toEqual([]);
+    expect(hits('Private transcript', true)).toMatchObject([{ entryId: 'new' }]);
+    expect(hits('Private transcript')).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 /** A settled run whose sources are its readable outputs (the artifact lifetime contract). */
 function settledProjection(id: string, sources: string[]) {
   const projection = emptyProjection(id);

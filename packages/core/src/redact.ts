@@ -14,10 +14,10 @@ interface RedactEdit {
 }
 
 function applyRedactEdits(
-  segments: readonly RedactSegment[],
+  segments: RedactSegment[],
   edits: readonly RedactEdit[],
 ): RedactSegment[] {
-  if (edits.length === 0) return [...segments];
+  if (edits.length === 0) return segments;
   const next: RedactSegment[] = [];
   let segIndex = 0;
   let segPos = 0;
@@ -63,13 +63,16 @@ function applyRedactEdits(
 }
 
 function runRedactStep(
-  segments: readonly RedactSegment[],
+  segments: RedactSegment[],
   pattern: RegExp,
   editOf: (match: RegExpExecArray) => RedactEdit,
 ): RedactSegment[] {
-  const combined = segments.map((seg) => seg.text).join('');
+  const combined =
+    segments.length <= 1 ? (segments[0]?.text ?? '') : segments.map((seg) => seg.text).join('');
   const edits: RedactEdit[] = [];
-  for (const match of combined.matchAll(pattern)) edits.push(editOf(match));
+  for (let match = pattern.exec(combined); match; match = pattern.exec(combined)) {
+    edits.push(editOf(match));
+  }
   return applyRedactEdits(segments, edits);
 }
 
@@ -170,6 +173,7 @@ export function redactCredentialsAndPaths(
   for (const root of workspaceRoots) if (root) text = text.split(root).join('[workspace]');
   text = redactCredentials(text, preserveLines);
   if (additionalPathPattern) text = text.replace(additionalPathPattern, '[path]');
+  if (!text.includes('/') && !text.includes('\\')) return text;
   return text
     .replace(/"\\\\[^\\/\r\n"]+\\[^\\/\r\n"]+(?:\\[^\r\n"]*)?"/g, '"[path]"')
     .replace(/'\\\\[^\\/\r\n']+\\[^\\/\r\n']+(?:\\[^\r\n']*)?'/g, "'[path]'")

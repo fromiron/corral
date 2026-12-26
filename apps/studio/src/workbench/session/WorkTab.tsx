@@ -224,13 +224,22 @@ export function WorkTab({
     runs,
     { started: sessionReads.started, onWatchedExpiry: onChange },
   );
+  const byCommand = new Map<string, Map<string, SteerRecord>>();
   const steerRecord = (entry: (typeof session.entries)[number]): SteerRecord | null | undefined => {
-    const record = entry.runId ? records.get(entry.runId) : undefined;
+    if (!entry.runId) return undefined;
+    const record = records.get(entry.runId);
     if (!record) return undefined;
-    const directive = Object.values(record.projection.directives).find(
-      (item) => entry.commandId != null && item.commandId === entry.commandId,
-    );
-    return directive ? { ...record, directive } : null;
+    if (entry.commandId == null) return null;
+    let commands = byCommand.get(entry.runId);
+    if (!commands) {
+      commands = new Map();
+      for (const directive of Object.values(record.projection.directives)) {
+        const id = directive.commandId;
+        if (id != null && !commands.has(id)) commands.set(id, { ...record, directive });
+      }
+      byCommand.set(entry.runId, commands);
+    }
+    return commands.get(entry.commandId) ?? null;
   };
   const placement = placeEntries(session.entries, (entry) => {
     const record = steerRecord(entry);
@@ -278,7 +287,11 @@ export function WorkTab({
         arriving={Boolean(entry.runId && arriving.has(entry.runId))}
         failedStarts={placement.failedStarts.get(entry.entryId)}
         superseded={placement.superseded.has(entry.entryId)}
-        readWithin={within?.map((steer) => entryCard(steer, false))}
+        readWithin={within?.map((steer) => ({
+          entryId: steer.entryId,
+          modelCallId: steerRecord(steer)?.directive.modelCallId ?? null,
+          content: entryCard(steer, false),
+        }))}
       />
     );
   };
@@ -412,10 +425,14 @@ export function WorkTab({
                       group.createdAt >= (entries[index - 1]?.createdAt ?? ''),
                   )
                   .map(groupItem),
-                {
-                  id: entry.entryId,
-                  content: entryCard(entry, placement.runOnly.has(entry.entryId)),
-                },
+                ...(placement.emptyFor.has(entry.entryId)
+                  ? []
+                  : [
+                      {
+                        id: entry.entryId,
+                        content: entryCard(entry, placement.runOnly.has(entry.entryId)),
+                      },
+                    ]),
                 ...(followUps.get(entry.entryId) ?? []).map(runItem),
               ]),
               ...unplaced.map(runItem),

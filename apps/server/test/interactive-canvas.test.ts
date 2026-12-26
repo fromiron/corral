@@ -1,3 +1,4 @@
+import { CANVAS_MAX_BYTES } from '@corral/contracts';
 import { expect, it } from 'vitest';
 import { registerCanvas } from '../src/interactive-canvas/service.ts';
 
@@ -40,7 +41,25 @@ it('serves one immutable credential-free iframe document under a dedicated polic
     await canvas.close();
   }
 });
+
+it('accepts a mixed Unicode document at the byte limit and rejects one extra byte', async () => {
+  const studio = 'http://127.0.0.1:4000';
+  const html = `${'🌱'.repeat(CANVAS_MAX_BYTES / 4 - 1)}글!`;
+  const canvas = await registerCanvas(studio, { html });
+  try {
+    expect(canvas.descriptor.bytes).toBe(CANVAS_MAX_BYTES);
+    await expect(registerCanvas(studio, { html: `${html}x` })).rejects.toThrow(
+      'Canvas exceeds byte limit',
+    );
+  } finally {
+    await canvas.close();
+  }
+});
+
 it('refuses oversized byte inputs and non-color theme values', async () => {
+  await expect(
+    registerCanvas('http://127.0.0.1:4000', { html: 'x'.repeat(CANVAS_MAX_BYTES + 1) }),
+  ).rejects.toThrow('Canvas exceeds byte limit');
   for (const body of [
     { html: '글'.repeat(100000) },
     { html: 'ok', theme: { '--background': 'url(test)' } },

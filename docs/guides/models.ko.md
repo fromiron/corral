@@ -1,155 +1,101 @@
 # 모델 연결
 
-영문 [models.md](models.md)가 정본이다. 두 문서가 다르면 영문을 따른다.
+[영문 안내](models.md)가 정본이다.
 
-**설정 → 모델 → 연결**에서 모델 공급자에 연결한다. [소스에서 실행](../../README.ko.md#소스에서-빌드)할 때는 `pnpm serve`로 새로 빌드하거나 `pnpm corral dev`로 기존 빌드를 연다. 화면을 편집하며 변경 사항을 바로 보려면 `pnpm dev --live`를 실행하고 터미널에 나온 `http://localhost:5173/#bootstrap=…` 링크를 연다. **공급자 추가**는 Pi가 지원하는 모든 공급자, OpenAI 호환 주소, 외부 ACP 에이전트를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)).
+**설정 → 모델 → 연결 → 공급자 추가**에서 공급자, OpenAI 호환 주소 또는 외부 ACP 에이전트를 고른다. 연결한 모델은 입력창에서 선택한다. 대부분 별도 프로필 없이 바로 쓸 수 있다.
 
-자격 증명은 작업 공간 밖의 `credentials.json`(0600)에 저장한다. 기본 설정 폴더는 `$XDG_CONFIG_HOME/corral/playbook-profile` 또는 `~/.config/corral/playbook-profile`이고, Windows에서는 `%APPDATA%\corral\playbook-profile`이다. `CORRAL_CONFIG_DIR`을 지정하면 그 폴더를 쓴다. 프로젝트, SQLite, 이벤트, 내보낸 기록이나 화면에 자격 증명을 포함하지 않는다.
+[소스에서 실행](../../README.ko.md#소스에서-빌드)할 때는 `pnpm serve`로 새로 빌드하거나 `pnpm corral dev`로 기존 빌드를 연다. 화면 변경을 바로 확인하려면 `pnpm dev --live`를 실행하고 터미널의 `http://localhost:5173/#bootstrap=…` 링크를 연다. 이 링크는 공유하지 않는다. `pnpm dev`만 실행하면 모의 응답을 쓴다.
 
 ## 연결 방법
 
-| 방법 | 쓰는 곳 | 비고 |
-|---|---|---|
-| 구독 로그인 | OpenAI(ChatGPT), Anthropic(Claude), GitHub Copilot 등 Pi가 구독 로그인을 지원하는 공급자 | 공급자 페이지에서 직접 로그인. 토큰은 서버가 갱신. 그 구독이 부를 수 있는 모델만 나온다 |
-| Codex CLI 로그인 | `openai-codex` | Corral 로그인이 없고 `~/.codex/auth.json`(또는 `$CODEX_HOME`)이 있으면 읽기 전용으로 사용. 갱신·수정하지 않으므로 만료되면 `codex`를 다시 실행 |
-| API 키 입력 | API 키를 받는 공급자(OpenAI, Anthropic 등)와 사용자 정의 엔드포인트 | Models 화면에 입력. 다시 보여 주지 않으며 "키 지우기"로 삭제 |
-| 환경 변수 | 같음 | 예: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. 입력한 키가 있으면 그것이 우선 |
+| 방법 | 연결 절차 |
+| --- | --- |
+| 구독 | ChatGPT, Claude, GitHub Copilot 등 지원하는 로그인 방식을 고른 뒤 공급자 페이지에서 로그인한다. 이용 약관과 사용 가능한 모델을 확인한다. Corral은 직접 저장한 로그인을 갱신할 수 있다. |
+| Codex CLI | `openai-codex` 연결에 `$CODEX_HOME/auth.json` 또는 `~/.codex/auth.json`을 읽어 쓸 수 있다. Corral은 이 파일을 수정하거나 갱신하지 않는다. 만료되면 Codex에서 다시 로그인한다. |
+| API 키 | 연결 창에 입력한다. 표준 키 인증을 쓰는 내장 공급자는 서버 환경 변수(`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` 등)보다 저장한 키를 우선한다. |
 
-구독 로그인과 API 키 중 무엇을 쓸지는 사용자가 정한다. 구독을 다른 앱에서 쓰는 것을 허용하는지는 공급자의 약관을 따른다.
+Corral은 직접 받은 자격 증명을 `credentials.json`에 권한 `0600`으로 저장한다. 저장 위치를 바꾸려면 `CORRAL_CONFIG_DIR`에 작업공간 밖의 디렉터리를 지정한다. Unix 기본값은 `$XDG_CONFIG_HOME/corral/playbook-profile` 또는 `~/.config/corral/playbook-profile`이다. Windows에서 `APPDATA`가 있으면 `%APPDATA%\corral\playbook-profile`을 쓴다. 연결을 해제해도 환경 변수와 외부 로그인은 남는다.
 
 ## 프로필
 
-프로필은 모델에 붙인 이름이다(`model-a`, `model-b` 등). 프로필마다 컨텍스트와 압축 값을 따로 정할 수 있다. 연결된 공급자의 다른 모델은 프로필 없이 바로 고를 수 있으므로, 이름이나 모델별 설정이 필요할 때만 프로필을 만든다. 프로필 수에는 한도가 없다. Models 화면의 **모델 편집**에서 고르거나, 작업 공간의 `.corral-state/config.json`을 직접 고친다. 화면에서 저장하면 두 키(`modelProfiles`, `modelProviders`)만 바뀌고 서버를 다시 시작하지 않아도 다음 Run부터 쓰인다.
+CLI에서 쓸 이름이나 별도 컨텍스트 설정이 필요하면 **설정 → 모델 → 프로필 → 프로필 추가**에서 모델을 고른 뒤 저장한다. 변경 사항은 이후 실행부터 적용된다. 다른 곳에서 프로필을 변경했다면 편집 중인 내용이 화면에 남는다. **최신 설정에서 다시 시작**을 누르기 전에 옮길 내용을 확인한다.
 
-```json
-{
-  "schemaVersion": "0.1",
-  "modelProfiles": [
-    { "id": "model-a", "provider": "anthropic", "model": "claude-sonnet-5-5" },
-    { "id": "model-b", "provider": "ollama", "model": "llama3.2" }
-  ]
-}
-```
+작업공간의 `.corral-state/config.json`에서 지정할 수도 있다. `modelProfiles` 배열이 있으면 빈 배열 `[]`도 그대로 따른다. 이 필드가 없을 때만 아래 기본값을 쓴다.
 
-프로필이 없으면 OpenAI 프로필 두 개를 쓴다. Corral 자체 로그인이 없고 Codex 로그인이 있으면 같은 모델을 `openai-codex`로 쓴다.
+| 자격 증명 | 기본 프로필 |
+| --- | --- |
+| Corral이 저장한 OpenAI 자격 증명이 있음 | `openai`의 `model-a`와 `model-b` |
+| 그 자격 증명이 없고 Codex CLI 로그인이 있음 | `openai-codex`의 같은 두 프로필 |
+| 둘 다 없음. 환경 변수 키만 있는 경우도 포함 | 기본 프로필 없음. 연결한 모델을 고르거나 `--model-profile`에 지정할 프로필을 만든다. |
+
+대화에 저장한 모델과 새 대화의 기본 모델은 별도다. 저장한 선택을 쓸 수 없으면 전송 전에 사용 가능한 모델을 다시 고른다.
 
 ## OpenAI 호환 엔드포인트 (Ollama, LM Studio, OpenRouter)
 
-`modelProviders`에 엔드포인트를 선언한다. 주소와 인증만 적으면 서버가 그 주소의 `/models`에서 모델 목록을 가져오고, 한도와 능력은 응답과 models.dev 카탈로그에서 채운다. `models`에 적은 항목은 가져온 목록에 더해지고 같은 ID면 적은 값이 이긴다. 가져온 목록은 설정 파일에 쓰지 않는다. 이름이나 모델별 설정이 필요하면 프로필에서 그 id를 쓴다.
+1. **공급자 추가 → OpenAI 호환 주소**에서 `http://127.0.0.1:11434/v1` 같은 API 기본 주소를 입력한다. Studio가 연결 ID를 만든다. 이름을 비우면 호스트를 표시 이름으로 쓴다.
+2. 주소는 HTTPS를 쓴다. `localhost`, `127.0.0.1`, `[::1]`에만 HTTP를 허용한다. 사용자 정보, 쿼리와 프래그먼트는 넣지 않는다.
+3. **API 키** 또는 **키 없음**을 선택하고 새 주소는 **연결**, 수정한 주소는 **저장**을 누른다. `access: "none"`이면 고정 대체값 `no-key`만 보낸다. `api_key`는 키를 입력한 origin에 묶인다. 프로토콜, 호스트 또는 포트가 바뀌면 키를 다시 입력한다.
+4. `/models`에서 가져온 목록을 확인한다. 주소, 키 순서로 저장한 뒤 목록을 가져온다. **API 키** 방식에서 키를 비워 두려면 같은 origin에 이미 저장한 키가 있어야 한다. 오류가 나면 창에서 다시 시도하고 필요하면 키를 다시 입력한다. API 오류 응답을 받으면 입력한 키를 지운다. 저장 전 통신이 끊기면 입력값이 남을 수 있다.
+
+직접 설정할 때는 아래에서 필요한 항목만 기존 배열에 추가한다. 내장 공급자와 겹치지 않는 고유한 ID를 쓴다. 엔드포인트는 최대 10개, 각 엔드포인트에 직접 적는 모델은 최대 50개다. **설정 파일이나 채팅에 키를 적지 않는다.** 키는 연결 화면에서 저장한다. 아래 한도는 예시다.
 
 ```json
 {
   "schemaVersion": "0.1",
   "modelProviders": [
     {
-      "id": "ollama",
+      "id": "local-ollama",
       "name": "Ollama",
       "baseUrl": "http://127.0.0.1:11434/v1",
       "access": "none",
       "models": [{ "id": "llama3.2", "contextWindow": 128000, "maxOutput": 4096 }]
     },
     {
-      "id": "router",
-      "name": "OpenRouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
+      "id": "hive",
+      "name": "Hive",
+      "baseUrl": "https://api-cdn.thehive.ai/api/v3",
       "access": "api_key",
-      "models": [{ "id": "deepseek/deepseek-chat" }]
+      "models": [{ "id": "deepseek-ai/deepseek-v4.1-flash-1017" }]
     }
   ],
   "modelProfiles": [
-    { "id": "model-a", "provider": "ollama", "model": "llama3.2" },
-    { "id": "model-b", "provider": "router", "model": "deepseek/deepseek-chat" }
+    { "id": "local-chat", "provider": "local-ollama", "model": "llama3.2" },
+    {
+      "id": "deepseek-hive",
+      "provider": "hive",
+      "model": "deepseek-ai/deepseek-v4.1-flash-1017",
+      "contextWindow": 120000,
+      "compaction": { "reserveTokens": 16384, "keepRecentTokens": 20000 }
+    }
   ]
 }
 ```
 
-- `baseUrl` 규칙:
-  - `https:`만 허용한다. 예외로 `http:`는 `localhost`, `127.0.0.1`, `[::1]`에만 허용한다.
-  - 주소에 사용자 정보, query, fragment를 넣을 수 없다.
-- `access`:
-  - `"none"`: 키가 없는 로컬 서버용이다. 고정 자리표시자 `no-key`만 보내고, 저장된 키는 보내지 않는다.
-  - `"api_key"`: Models 화면에서 넣은 키를 쓴다.
-- 키는 넣을 때의 주소(origin)에 묶인다. 설정의 `baseUrl` origin이 바뀌면 그 키를 쓰지 않는다. 화면에는 "키를 다시 넣으세요"가 보인다.
-- id는 pi-ai 내장 공급자 이름(`openai`, `anthropic` 등)과 겹칠 수 없다.
-- 설정 파일에는 키를 넣을 수 없다. 키처럼 보이는 필드가 있으면 서버가 시작을 거부한다.
-- 설정, `/models` 응답, models.dev 어디에도 한도가 없는 모델은 context 32,000, 출력 4,096 토큰을 쓴다.
-- 추론을 지원하는 모델은 `low`, `medium`, `high`를 OpenAI식 `reasoning_effort`로 보낸다. 그 형식을 받지 않는 서버에서는 그 모델에 `"reasoning": false`를 적는다.
+한도와 기능은 항목별로 모델에 직접 적은 값 → 알려진 주소와 모델 조합 → `/models` 응답 → models.dev 카탈로그 → 기본값 순으로 정한다. 기본값은 컨텍스트 32,000토큰, 출력 4,096토큰, 텍스트 입력, 추론 꺼짐이다. 가져온 목록을 설정 파일에 쓰지 않는다.
+
+Pi가 인식하지 못하는 호스트의 추론 모델에는 `low`, `medium`, `high`를 `reasoning_effort`로 보낸다. 서버가 이 형식을 거절하면 해당 모델에 `"reasoning": false`를 지정한다. 알려진 호스트는 Pi의 매핑을 따르며 공급자 기본값만 제공하는 곳도 있다. 자세한 규칙은 [모델 실행 명세](../specs/llm-runtime.md)를 따른다.
 
 ## Hive의 DeepSeek V4.1 Flash
 
-Models → 모델 편집에서 엔드포인트와 프로필을 추가한다. 이 연결은 DeepSeek 직접 API가 아닌 Hive 서비스 API 키를 사용한다.
+Hive API 키와 `https://api-cdn.thehive.ai/api/v3`를 쓴다. VA1 계정이면 `https://api-va1.thehive.ai/api/v3`를 쓴다. 아래 설정은 이 두 주소에서 모델 ID까지 일치할 때만 적용된다.
 
-| 필드 | 값 |
-|---|---|
-| 엔드포인트 ID / 이름 | `hive` / `Hive` |
-| API 주소 | `https://api-cdn.thehive.ai/api/v3` |
-| 인증 | API 키 |
-| 모델 ID | `deepseek-ai/deepseek-v4.1-flash-1017` |
-| 새 프로필 ID / 공급자 | `deepseek-hive` / `hive` |
-
-인증을 API 키로 고르면 바로 아래에 키 입력란이 나온다. 기본적으로 가려지며 눈 아이콘으로 입력 중인 값만 표시하거나 숨긴다. **모델 저장**은 설정을 먼저 저장하고 키를 별도 credential 저장소에 보관한다. 키만 저장에 실패하면 입력을 유지하므로 다시 저장해 재시도한다. 빈 키는 기존 키를 유지하며, 저장된 키는 다시 불러오지 않는다. 엔드포인트 저장 후 Hive 카드에서도 키를 넣을 수 있다.
-
-`hive`는 프로필이 참조하는 연결 ID이고 `Hive`는 선택적인 표시 이름이다. 표시 이름은 비워도 된다. 기존 OpenAI 프로필은 유지하고 새 프로필을 추가한다. 키는 채팅이나 `.corral-state/config.json`에 적지 않는다. VA1 계정은 `https://api-va1.thehive.ai/api/v3`를 사용하고, origin 변경 시 해당 주소에서 사용할 키를 다시 입력한다.
-
-아래는 기존 설정의 각 배열에 추가할 항목이다. 기존 배열 전체를 덮어쓰지 않는다.
-
-```json
-{
-  "modelProviders": [{
-    "id": "hive",
-    "name": "Hive",
-    "baseUrl": "https://api-cdn.thehive.ai/api/v3",
-    "access": "api_key",
-    "models": [{ "id": "deepseek-ai/deepseek-v4.1-flash-1017" }]
-  }],
-  "modelProfiles": [{
-    "id": "deepseek-hive",
-    "provider": "hive",
-    "model": "deepseek-ai/deepseek-v4.1-flash-1017"
-  }]
-}
-```
-
-공식 두 주소와 정확한 모델 ID에는 context 1,000,000, 이미지 입력, `off/low/high/max` 추론을 등록한다. 출력 기본 상한은 기존 4,096을 유지하며 명시한 모델 한도·기능 설정이 우선한다. Pi 1.3.0의 `thinkingLevelMap`과 OpenAI completions compatibility를 사용해 `off`는 `none`, `max`는 `max`로 보낸다. provider default는 effort를 생략한다. 모델 ID가 같더라도 다른 gateway에 이 설정을 적용하지 않는다.
-
-근거: [Hive 모델 API](https://docs.thehive.ai/docs/deepseek-v41-flash), [연결·인증·도구 호출 문서](https://docs.thehive.ai/docs/chat-completions-openai-compatible-llms). Hive 요청은 `max_completion_tokens`와 SSE를 사용한다. 2026-10-19 별도 opt-in 시험에서 실제 Hive 모델의 `high` 요청 2회와 산출물 작성·제출, usage 응답을 확인했다. 모델 품질 개선·최대 추론의 실제 청구량과는 구분한다. 비용 정보가 없는 사용자 정의 엔드포인트를 무료라고 해석하지 않는다.
+[DeepSeek V4.1 Flash](https://docs.thehive.ai/docs/deepseek-v41-flash)는 `deepseek-ai/deepseek-v4.1-flash-1017`을 고른다. Corral에 등록된 값은 컨텍스트 1,000,000토큰, 출력 4,096토큰, 이미지 입력 지원이다. 위 예시 프로필은 창을 120,000토큰으로 줄였다. 추론은 `off`(`none`으로 전송), `low`, `high`, `max`를 고를 수 있다.
 
 ## Hive의 GLM 5.3 Flash
 
-같은 Hive 엔드포인트에 모델 ID `zai-org/glm-5.3-flash`로 프로필을 더한다. 키와 주소는 위의 Hive 연결을 그대로 쓴다.
+같은 연결에서 `zai-org/glm-5.3-flash`를 고른다. [GLM 5.3 Flash](https://docs.thehive.ai/docs/glm-53-flash)는 추론 `low`, `high`, `max`를 지원한다. `off`는 없다. 한도는 모델에 직접 적은 값 → `/models` 응답 → 카탈로그 → 기본값 순으로 정한다.
 
-공식 두 주소와 정확한 모델 ID에는 `low/high/max` 추론을 등록한다. 이 모델은 추론을 끌 수 없어 `off`가 없고, 공급자 기본값은 effort를 생략한다(Hive의 기본값은 `max`다). 요청은 DeepSeek과 같이 `max_completion_tokens`와 SSE를 쓰고 `developer` 역할을 보내지 않는다. context와 출력 한도는 등록하지 않으며 설정, `/models` 응답, 기본값의 순서를 그대로 따른다. 모델 ID가 같더라도 다른 gateway에 이 설정을 적용하지 않는다.
+두 모델 모두 공급자 기본값을 고르면 추론 수준을 보내지 않는다. [Hive 채팅 API](https://docs.thehive.ai/docs/chat-completions-openai-compatible-llms)에 SSE와 `max_completion_tokens`를 쓰고 `developer` 역할은 보내지 않는다.
 
-근거: [Hive 모델 API](https://docs.thehive.ai/docs/glm-53-flash). 문서의 `reasoning_effort`는 `low`, `high`, `max`이고 기본값이 `max`다. `none`과 `medium`은 문서에 없어 등록하지 않는다.
+## 사용량과 비용
 
-## Ultra (제거됨)
-
-복수 모델 Ultra와 후보 비교·경쟁은 제거됐다. 입력창·`/ultra`·HTTP·CLI(`--ultra`, `--ultra-models`, `--ultra-verifier`)·회의 인계 어디에서도 시작할 수 없다. 이전 Ultra Run은 더 이상 열리지 않는다. 세션에는 Ultra가 제거되어 열 수 없다는 안내가 표시되고, 끝나지 않은 Run은 다른 Run처럼 재시작 때 중단된다. Ultra로 저장된 회의 인계는 시작할 수 없다. 모델 프로필은 지원하는 추론 수준을 표시한다.
-
-## 사용량 한도 없음
-
-일반 실행과 회의 모두 기본 사용량 예산이 없다. 사용자가 명시한 예산만 적용하며, 호출당 출력은 모델 한도와 남은 컨텍스트 공간을 따른다. 진행 없음은 관측한 증거 변화에 따른 경고이며, 기본 무제한 실행을 횟수만으로 종료하지 않는다. 끝나지 않는 실행은 **직접 취소할 때까지** 계속되고 비용이 발생한다. 공급자 쪽 사용량 제한·과금은 그대로다. 사용량 화면은 한도 대신 확인된 출력·호출 수·진행 중·사용량 미확인 호출을 보여 주며 미확인 사용량을 0으로 계산하지 않는다. 모델 요청 동시성 기본값은 6, resident execution 기본값은 12이며 사용량 예산과 별도로 설정한다.
+실행과 회의에는 기본 사용량 예산이 없다. 진행이 없다는 경고만으로는 비용 발생이 멈추지 않는다. 실제 실행을 지켜보고 필요하면 취소한다. 공급자의 한도와 과금은 그대로 적용된다. 사용량이나 요금 정보가 없다고 무료로 보지 않는다. 동시 모델 요청 6개와 상주 실행 12개는 동시성 기본값이다.
 
 ## 프로필 컨텍스트와 압축
 
-모델 편집에서 프로필별 **컨텍스트 창**, **요약 여유 토큰**, **최근 기록 토큰**을 지정할 수 있다. 빈 칸은 상속, `0`은 명시값이다. 컨텍스트는 1~10,000,000, 압축값은 0 이상의 안전한 정수만 받는다.
+**프로필**에서 고급 설정을 연다. **컨텍스트 창**에는 1~10,000,000토큰, **요약 여유**와 **최근 기록**에는 0 이상의 안전한 정수를 넣는다. 비우면 상속한다. 압축 설정에 입력한 0은 명시한 값으로 쓴다.
 
-```json
-{
-  "id": "deepseek-hive",
-  "provider": "hive",
-  "model": "deepseek-ai/deepseek-v4.1-flash-1017",
-  "contextWindow": 120000,
-  "compaction": { "reserveTokens": 16384, "keepRecentTokens": 20000 }
-}
-```
-
-컨텍스트는 프로필 명시값 → 그 공급자·모델에 적은 모델 단위 값 → 해당 연결 모델의 명시값 → 같은 provider/model 카탈로그 → 연결 기본값 순서다. 모델 단위 값은 설정 → 모델 → 연결의 모델 줄이나 입력창의 `/autocompaction 200k`로 적고, 프로필 없이 고른 모델에도 쓰인다([모델 연결](../specs/features/model-connections.md#모델-단위-컨텍스트-창)). 압축 기본값은 PI-Desktop에서 이식한 모델 window·출력 한도 비례 정책이다. 새 명시 정책은 `reserve < context`, `keep < context - reserve`를 만족해야 한다. 관계가 잘못된 새 설정은 거절하며 과거 snapshot은 당시 정책으로 읽는다. 모든 입력을 지우면 기본 경로로 돌아간다.
-
-화면은 입력값과 별도로 유효값·출처·추정 압축 임계점·설정 버전을 표시한다. 공통 자동 압축 조건은 계측 입력이 `floor((context - reserve) × 0.9)`보다 **클 때**다. 실제 provider overflow는 별도로 한 번 압축 복구를 시도한다. `reserve=0`은 압축 끄기가 아니며 `keep=0`도 모든 원문 제거를 보장하지 않는다. reserve는 일반 응답 길이 설정이 아니다. 요약 요청의 최종 출력 한도는 기존 Corral permit을 따른다.
-
-Core와 SDK에 같은 압축 엔진을 적용한다. SDK 공개 요청 준비 hook과 session compaction entry를 사용하며 SDK 내부 자동 압축·retry와 중복 실행하지 않는다. 이 설정은 공급자의 실제 컨텍스트 한도를 늘리지 않는다.
-
-값은 최초 모델 호출 전부터 Run에 고정된다. 실행 중 설정을 바꿔도 같은 실행의 후속 호출과 병렬 조사는 원래 값을 사용한다. 다음 Run과 실제 시작되는 대기 요청부터 새 값을 쓴다. 과거 정책이 기록되지 않은 Run은 현재 설정으로 추정하지 않는다.
-
-편집 중 다른 설정을 저장하면 기존 초안 저장은 충돌로 거절된다. 입력은 남지만, 취소 후 다시 열어 최신 설정에서 편집해야 한다. 저장 실패가 이미 실행 중인 Run 정책을 바꾸지는 않는다.
+- 컨텍스트는 프로필에 직접 적은 값 → 공급자와 모델 조합에 적은 값 → 모델 자체 한도 순으로 정한다. **연결** 화면이나 `/autocompaction 200k`로 바꿀 때 프로필에 직접 적은 값이 있으면 해당 프로필을 고친다. 없으면 공급자와 모델 조합에 적용하므로 프로필 없이 고른 모델에도 쓰인다.
+- 압축 기본값은 창 크기와 출력 한도에 맞춰 정한다. `reserve < context`와 `keep < context - reserve`를 지킨다. 편집 화면에는 실제 적용값과 출처가 나온다. 창을 늘려도 공급자의 실제 한도는 늘어나지 않는다.
+- 일반적인 입력 기준은 `max(1, floor((context - reserve) × 0.9))`다. 측정한 입력이 이 값을 넘으면 자동 압축할 수 있다. 이력 관리나 공급자의 한도 초과로도 별도 압축이 일어날 수 있다. 요약 여유 0은 압축을 끄지 않고 최근 기록 0은 원문 전체 삭제를 보장하지 않는다. 요약 여유로 답변 길이를 정할 수는 없다.
+- 실행 중에는 병렬 작업까지 시작 때의 정책을 유지한다. 새 값은 이후 실행부터 적용한다. 대기 중인 요청은 실제로 시작할 때 적용한다.

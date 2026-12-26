@@ -84,9 +84,7 @@ export function ToastViewport({ labels }: { labels: ToastLabels }) {
     <Toast.Portal className="fixed right-2 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 max-sm:top-[calc(3.5rem+env(safe-area-inset-top))] max-sm:bottom-auto max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] scroll-p-1 overflow-y-auto overscroll-contain">
       <Toast.Viewport
         aria-label={labels.region}
-        render={({ ref: focusRef, ...props }, { expanded }) => (
-          <div {...props} ref={expanded ? focusRef : null} />
-        )}
+        data-corral-region-navigation=""
         className={cn(
           'flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 transition-none',
           visible && 'm-2',
@@ -114,7 +112,6 @@ export function ToastViewport({ labels }: { labels: ToastLabels }) {
               )}
             >
               <Toast.Action
-                aria-label={message.actionLabel}
                 className={cn(
                   'flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-lg p-2 text-start text-body hover:bg-hover active:bg-active',
                   focusRing,
@@ -128,12 +125,13 @@ export function ToastViewport({ labels }: { labels: ToastLabels }) {
                   <Icon size={16} />
                 </span>
                 <span className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-                  <Toast.Title render={<span />} className="font-medium" />
+                  <Toast.Title render={<span />} className="font-medium" />{' '}
                   <Toast.Description
                     render={<span />}
                     className="text-caption text-muted-foreground"
                   />
-                </span>
+                </span>{' '}
+                <span className="sr-only">{message.actionLabel}</span>
               </Toast.Action>
               <Toast.Close
                 aria-label={labels.close}

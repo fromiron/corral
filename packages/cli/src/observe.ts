@@ -63,7 +63,7 @@ export function openWorkspace(workspace: string): Db {
 }
 
 export async function findStudio(workspace: string) {
-  const { locateStudio } = await import('@corral/server');
+  const { locateStudio } = await import('@corral/server/studio-runtime');
   return locateStudio(workspace).catch(() => null);
 }
 
@@ -93,7 +93,7 @@ export function needsPerson(store: SqliteRunStore, run: Pick<RunSummary, 'runId'
   if (TERMINAL_RUN_STATUSES.has(run.status) || run.status === 'cancelling') return false;
   const projection = store.getRun(run.runId)?.projection;
   return Boolean(
-    projection && pendingInteractions(store.readEvents(run.runId, 0), projection).length,
+    projection && pendingInteractions(() => store.readEvents(run.runId, 0), projection).length,
   );
 }
 
@@ -148,10 +148,10 @@ export function runReader(workspace: string): RunReader {
       const db = open();
       try {
         const store = new SqliteRunStore(db);
-        await readUntil(db, () => view(store, summary(store, runId)), settled, wait);
-        const checks = runChecks(db, runId);
+        if (wait) await readUntil(db, () => view(store, summary(store, runId)), settled, wait);
+        else summary(store, runId);
         const origin = (await studio())?.origin;
-        return { ...view(store, summary(store, runId), origin), checks };
+        return { ...view(store, summary(store, runId), origin), checks: runChecks(db, runId) };
       } finally {
         db.close();
       }
@@ -164,7 +164,7 @@ export function runReader(workspace: string): RunReader {
         const latest = sessionId && store.listRuns({ sessionId }).find((run) => !run.aside);
         const found = latest && latest.runId === runId ? await studio() : null;
         if (found) {
-          const { connectExecStudio } = await import('@corral/server');
+          const { connectExecStudio } = await import('@corral/server/studio-runtime');
           await connectExecStudio(found.origin, found.token)
             .then(({ http }) => http.request(`/sessions/${sessionId}/proof-brief`))
             .catch(() => undefined);

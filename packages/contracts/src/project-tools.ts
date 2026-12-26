@@ -80,9 +80,10 @@ export const McpUrl = z
         /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?][^#]*)?$/i.test(value))
     );
   }, 'MCP requires HTTPS or loopback HTTP without URL credentials');
+export const PLAYWRIGHT_MCP_VERSION = '0.0.88';
 export const LocalBrowserRecipe = z.strictObject({
   fixtureOnly: z.literal(true),
-  backendVersion: z.literal('0.0.83'),
+  backendVersion: z.enum(['0.0.83', PLAYWRIGHT_MCP_VERSION]),
   origin: z
     .string()
     .regex(/^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}$/)

@@ -294,6 +294,14 @@ it('demo restores the previous pin and triage once and refuses stale updates and
   });
 });
 
+function openConversationAction(toast: Element) {
+  const action = [...toast.querySelectorAll('button')].find((button) =>
+    button.textContent.endsWith('Open conversation'),
+  );
+  if (!action) throw new Error('Missing Open conversation action');
+  return action;
+}
+
 it('keeps composer focus, F6 and unread state through a toast, then opens the next completion in-app with the draft intact', async () => {
   const world = await createShellWorld({ holds: () => false });
   const here = await world.createConversation('Current');
@@ -352,9 +360,7 @@ it('keeps composer focus, F6 and unread state through a toast, then opens the ne
   expect(shell.router.state.location.pathname).toBe(`/sessions/${here}`);
   expect((await seen(world))?.unread).toBe(true);
   await complete();
-  await act(async () =>
-    toast()!.querySelector<HTMLElement>('[aria-label="Open conversation"]')!.click(),
-  );
+  await act(async () => openConversationAction(toast()!).click());
   await settle();
   expect(shell.router.state.location.pathname).toBe(`/sessions/${world.sessionId}`);
   expect(shell.router.state.location.state).not.toHaveProperty('corralEntry', 'outside');
@@ -436,9 +442,7 @@ it('distinguishes tied demo completions from attention for the same run and skip
   await poll();
   await poll();
   expect(alerts()).toEqual(['attention', 'error', 'success']);
-  const success = document.querySelector<HTMLElement>(
-    '[data-type="success"] [aria-label="Open conversation"]',
-  )!;
+  const success = openConversationAction(document.querySelector('[data-type="success"]')!);
   const session = await services.repository.getSession(sessionId);
   await act(async () => {
     await services.repository.updateSession(sessionId, {

@@ -1,155 +1,101 @@
 # Model connections
 
-Connect model providers in **Settings → Models → Connections**. From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse an existing build. For hot reload, run `pnpm dev --live` and open the `http://localhost:5173/#bootstrap=…` link printed in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
+[한국어](models.ko.md)
 
-Corral stores credentials in `credentials.json` (mode 0600) outside the workspace. The default folder is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile` on Unix and `%APPDATA%\corral\playbook-profile` on Windows. Set `CORRAL_CONFIG_DIR` to specify a different folder. Credentials stay out of the project, SQLite, events, exports and screens.
+Open **Settings → Models → Connections → Add provider**. Choose a provider, an OpenAI-compatible address or an external ACP agent. After connecting, pick a model in the composer. Most connections work without a named profile.
 
-A Korean version of this guide is in [models.ko.md](models.ko.md).
+From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse a built Studio. For hot reload, run `pnpm dev --live` and open the terminal’s `http://localhost:5173/#bootstrap=…` link. Keep that link private. Plain `pnpm dev` uses simulated responses.
 
 ## Connection methods
 
-| Method | Used for | Notes |
-|---|---|---|
-| Subscription sign-in | OpenAI (ChatGPT), Anthropic (Claude), GitHub Copilot and the other providers whose subscription sign-in Pi supports | Sign in on the provider's page. The server refreshes the token. Only the models that subscription can call appear |
-| Codex CLI sign-in | `openai-codex` | Used read-only when there is no Corral sign-in and `~/.codex/auth.json` (or `$CODEX_HOME`) exists. Corral never refreshes or edits it, so run `codex` again when it expires |
-| API key | Providers that take an API key (OpenAI, Anthropic and others) and custom endpoints | Entered in the Models settings. It is never shown again |
-| Environment variable | The same | For example `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. An entered key takes precedence |
+| Method | How to connect |
+| --- | --- |
+| Subscription | Choose a supported sign-in, such as ChatGPT, Claude or GitHub Copilot. Sign in on the provider’s page. Check the provider’s terms and available models. Corral can refresh its own sign-in. |
+| Codex CLI | Corral can read `$CODEX_HOME/auth.json` or `~/.codex/auth.json` for `openai-codex`. It never writes or refreshes that file. Sign in through Codex again when it expires. |
+| API key | Enter it in the connection form. For built-in providers with standard key authentication, a saved key takes priority over a server environment variable such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. |
 
-You choose between subscription sign-in and an API key. Whether a subscription may be used from another app is up to the provider's terms.
+Corral stores its own credentials in `credentials.json` with mode `0600`. Set `CORRAL_CONFIG_DIR` to a directory outside the workspace to override the default. On Unix, the default is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile`. On Windows it uses `%APPDATA%\corral\playbook-profile` when available. Disconnecting a provider leaves environment variables and external sign-ins in place.
 
 ## Profiles
 
-A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Set them up in **Settings → Models → Profiles**, or edit the workspace's `.corral-state/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
+Use **Settings → Models → Profiles → Add profile** to name a model for the CLI or give it separate context settings. Save to apply changes to future runs. When profiles changed elsewhere, the editor keeps your draft. Note your changes before choosing **Start from the latest**.
 
-```json
-{
-  "schemaVersion": "0.1",
-  "modelProfiles": [
-    { "id": "model-a", "provider": "anthropic", "model": "claude-sonnet-5-5" },
-    { "id": "model-b", "provider": "ollama", "model": "llama3.2" }
-  ]
-}
-```
+The workspace file `.corral-state/config.json` can also define profiles. An explicit `modelProfiles` array wins, even `[]`. If the field is absent, Corral uses the following defaults.
 
-Without profiles, Corral uses two OpenAI profiles. If there is no Corral sign-in but there is a Codex sign-in, the same models are used through `openai-codex`.
+| Available credentials | Default profiles |
+| --- | --- |
+| OpenAI credentials saved by Corral | `model-a` and `model-b` on `openai` |
+| Only a Codex CLI sign-in for these providers | The same two profiles on `openai-codex` |
+| Neither, including an environment key alone | No default profiles. Select a connected model or create a profile for `--model-profile`. |
+
+These defaults are separate from the model saved for a conversation or for new conversations. If a saved choice becomes unavailable, select another usable model before sending.
 
 ## OpenAI-compatible endpoints (Ollama, LM Studio, OpenRouter)
 
-Declare the endpoint in `modelProviders`, or add it with **Add provider → OpenAI-compatible address**. With only the address and the access method, the server reads the model list from the address's `/models` and fills limits and capabilities from that response and the models.dev catalog. Entries in `models` are added to the fetched list, and for the same ID the written value wins. The fetched list is not written to the settings file. When you need a name or per-model settings, use that ID in a profile.
+1. Choose **Add provider → OpenAI-compatible address**. Enter the API base URL, such as `http://127.0.0.1:11434/v1`. Studio generates the connection ID. If you leave the name blank, it uses the host as the label.
+2. Use HTTPS. HTTP is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Omit credentials, query strings and fragments.
+3. Choose **API key** or **No key**, then **Connect** for a new address or **Save** for an edit. With `access: "none"`, Corral sends only the placeholder `no-key`. With `api_key`, the saved key is bound to the origin. Re-enter it after changing the scheme, host or port.
+4. Check the list returned by `/models`. Corral saves the address, then the key, then fetches the list. With **API key**, leave the field blank only to keep a saved key for the same origin. After an error, retry in the dialog and re-enter the key if required. An API error clears the typed key. A network failure before saving can leave it in place.
+
+For manual configuration, merge the entries you need into the existing arrays. Use unique IDs that do not shadow built-in providers. Add at most 10 endpoints and 50 explicit models per endpoint. **Never put a key in this file or a chat.** Save keys through Connections. The example limits are illustrative.
 
 ```json
 {
   "schemaVersion": "0.1",
   "modelProviders": [
     {
-      "id": "ollama",
+      "id": "local-ollama",
       "name": "Ollama",
       "baseUrl": "http://127.0.0.1:11434/v1",
       "access": "none",
       "models": [{ "id": "llama3.2", "contextWindow": 128000, "maxOutput": 4096 }]
     },
     {
-      "id": "router",
-      "name": "OpenRouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
+      "id": "hive",
+      "name": "Hive",
+      "baseUrl": "https://api-cdn.thehive.ai/api/v3",
       "access": "api_key",
-      "models": [{ "id": "deepseek/deepseek-chat" }]
+      "models": [{ "id": "deepseek-ai/deepseek-v4.1-flash-1017" }]
     }
   ],
   "modelProfiles": [
-    { "id": "model-a", "provider": "ollama", "model": "llama3.2" },
-    { "id": "model-b", "provider": "router", "model": "deepseek/deepseek-chat" }
+    { "id": "local-chat", "provider": "local-ollama", "model": "llama3.2" },
+    {
+      "id": "deepseek-hive",
+      "provider": "hive",
+      "model": "deepseek-ai/deepseek-v4.1-flash-1017",
+      "contextWindow": 120000,
+      "compaction": { "reserveTokens": 16384, "keepRecentTokens": 20000 }
+    }
   ]
 }
 ```
 
-- `baseUrl` rules:
-  - Only `https:` is allowed, except that `http:` is allowed for `localhost`, `127.0.0.1` and `[::1]`.
-  - The address cannot contain user information, a query or a fragment.
-- `access`:
-  - `"none"`: for local servers without a key. Corral sends only the fixed placeholder `no-key` and never a stored key.
-  - `"api_key"`: uses the key entered in the Models settings.
-- A key is bound to the address (origin) it was entered for. If the origin of `baseUrl` in the settings changes, that key is not used, and the screen asks you to enter the key again.
-- The ID cannot match a built-in pi-ai provider name (`openai`, `anthropic` and so on).
-- The settings file cannot hold keys. If a field looks like a key, the server refuses to start.
-- A model with no limits in the settings, the `/models` response or models.dev uses a context of 32,000 and an output of 4,096 tokens.
-- For a model that supports reasoning, `low`, `medium` and `high` are sent as OpenAI-style `reasoning_effort`. For a server that does not accept that format, write `"reasoning": false` on that model.
+For each limit or capability Corral takes the first available value from the model entry, a known address/model pair, the `/models` response, the models.dev catalog and finally the defaults. Those defaults are 32,000 context tokens, 4,096 output tokens, text input and no reasoning. Fetched entries stay out of the settings file.
+
+For a reasoning model on an unrecognized host, Corral sends `low`, `medium` or `high` as `reasoning_effort`. Set `"reasoning": false` if the server rejects that format. Recognized hosts follow Pi’s mapping. Some offer only the provider default. See the [model runtime contract](../specs/llm-runtime.md).
 
 ## DeepSeek V4.1 Flash on Hive
 
-Add the endpoint and a profile. This connection uses a Hive service API key, not the DeepSeek API directly.
+Use a Hive API key with `https://api-cdn.thehive.ai/api/v3` or, for VA1, `https://api-va1.thehive.ai/api/v3`. The special settings apply only to these two addresses and the exact model IDs below.
 
-| Field | Value |
-|---|---|
-| Endpoint ID / name | `hive` / `Hive` |
-| API address | `https://api-cdn.thehive.ai/api/v3` |
-| Access | API key |
-| Model ID | `deepseek-ai/deepseek-v4.1-flash-1017` |
-| New profile ID / provider | `deepseek-hive` / `hive` |
-
-Choosing API key access shows a key field. Saving stores the settings first and keeps the key in the separate credential store. If only the key fails to save, the input stays so you can save again. A blank key keeps the existing key, and a stored key is never loaded back into the field.
-
-`hive` is the connection ID that profiles refer to, and `Hive` is an optional display name; the display name may be left blank. Keep the existing OpenAI profiles and add the new one. Never put the key in a chat or in `.corral-state/config.json`. VA1 accounts use `https://api-va1.thehive.ai/api/v3`; when the origin changes, enter the key for that address again.
-
-These are the entries to add to each array of the existing settings. Do not overwrite the existing arrays.
-
-```json
-{
-  "modelProviders": [{
-    "id": "hive",
-    "name": "Hive",
-    "baseUrl": "https://api-cdn.thehive.ai/api/v3",
-    "access": "api_key",
-    "models": [{ "id": "deepseek-ai/deepseek-v4.1-flash-1017" }]
-  }],
-  "modelProfiles": [{
-    "id": "deepseek-hive",
-    "provider": "hive",
-    "model": "deepseek-ai/deepseek-v4.1-flash-1017"
-  }]
-}
-```
-
-For the two official addresses and this exact model ID, Corral registers a context of 1,000,000, image input and `off/low/high/max` reasoning. The default output cap stays at 4,096, and model limits or capabilities written in the settings take precedence. Through Pi 1.3.0's `thinkingLevelMap` and OpenAI completions compatibility, `off` is sent as `none` and `max` as `max`. The provider default omits the effort. These values are not applied to another gateway, even with the same model ID.
-
-Sources: [Hive model API](https://docs.thehive.ai/docs/deepseek-v41-flash), [connection, authentication and tool-call documentation](https://docs.thehive.ai/docs/chat-completions-openai-compatible-llms). Hive requests use `max_completion_tokens` and SSE. A separate opt-in test with the real Hive model confirmed two `high` requests, an artifact written and submitted, and a usage response. That test says nothing about model quality or what maximum reasoning actually bills. A custom endpoint without cost information is not treated as free.
+For [DeepSeek V4.1 Flash](https://docs.thehive.ai/docs/deepseek-v41-flash), select `deepseek-ai/deepseek-v4.1-flash-1017`. Corral registers a 1,000,000-token window, 4,096 output tokens and image input. The example profile above narrows its window to 120,000. Reasoning levels are `off` (sent as `none`), `low`, `high` and `max`.
 
 ## GLM 5.3 Flash on Hive
 
-Add a profile with the model ID `zai-org/glm-5.3-flash` on the same Hive endpoint. It uses the key and address of the Hive connection above.
+Select `zai-org/glm-5.3-flash` on the same connection. [GLM 5.3 Flash](https://docs.thehive.ai/docs/glm-53-flash) offers `low`, `high` and `max`. It has no `off` setting. Its limits come from explicit model settings, `/models`, the catalog and defaults, in that order.
 
-For the two official addresses and this exact model ID, Corral registers `low/high/max` reasoning. This model cannot turn reasoning off, so there is no `off`, and the provider default omits the effort (Hive's default is `max`). Like DeepSeek, requests use `max_completion_tokens` and SSE and do not send the `developer` role. No context or output limits are registered; they follow the settings, the `/models` response and the defaults, in that order. These values are not applied to another gateway, even with the same model ID.
+For both models, the provider default omits the reasoning level. Corral uses [Hive chat completions](https://docs.thehive.ai/docs/chat-completions-openai-compatible-llms) with SSE, `max_completion_tokens` and no `developer` role.
 
-Source: [Hive model API](https://docs.thehive.ai/docs/glm-53-flash). The documented `reasoning_effort` values are `low`, `high` and `max`, with `max` as the default. `none` and `medium` are not documented, so they are not registered.
+## Usage and costs
 
-## Ultra (removed)
-
-Multi-model Ultra and candidate comparison and competition have been removed. They cannot be started from the message box, `/ultra`, HTTP, the CLI (`--ultra`, `--ultra-models`, `--ultra-verifier`) or a meeting hand-off. Earlier Ultra runs no longer open. The conversation shows that Ultra was removed and the run cannot be opened, and an unfinished run is stopped on restart like any other run. A meeting hand-off saved as Ultra cannot be started. Model profiles still report their supported reasoning levels.
-
-## No usage limits
-
-Neither ordinary runs nor meetings have a default usage budget. Only a budget you set applies, and the output of each call follows the model's limit and the remaining context space. No progress is a warning based on observed changes in evidence; a run with the default no-limit setting is never ended by a count alone. A run that does not finish keeps going, and keeps costing money, **until you cancel it**. The provider's own usage limits and billing still apply. Instead of limits, the usage screen shows confirmed output, the number of calls, calls in progress and calls with unconfirmed usage, and it never counts unconfirmed usage as zero. Model request concurrency defaults to 6 and resident executions to 12; these are set separately from usage budgets.
+Runs and meetings have no default usage budget. A lack-of-progress warning alone does not stop spending. Monitor live work and cancel it when needed. Provider limits and charges still apply. Missing usage or pricing data does not mean zero cost. The defaults of 6 concurrent model requests and 12 resident executions limit concurrency only.
 
 ## Profile context and compaction
 
-Under **Profiles**, each profile can set its own **Context window**, **Summary reserve** and **Recent history** token values. A blank field inherits; `0` is an explicit value. The context accepts 1 to 10,000,000, and the compaction values accept safe integers from 0.
+Under **Profiles**, open a profile’s advanced settings. **Context window** accepts 1–10,000,000 tokens. **Summary reserve** and **Recent history** accept nonnegative safe integers. Leave a field blank to inherit. An explicit zero is meaningful for the two compaction fields.
 
-```json
-{
-  "id": "deepseek-hive",
-  "provider": "hive",
-  "model": "deepseek-ai/deepseek-v4.1-flash-1017",
-  "contextWindow": 120000,
-  "compaction": { "reserveTokens": 16384, "keepRecentTokens": 20000 }
-}
-```
-
-The context is taken in this order: the profile's explicit value → a per-model value written for that provider and model → the explicit value of that connection's model → the catalog for the same provider/model → the connection default. Write a per-model value on the model's line under Settings → Models → Connections, or with `/autocompaction 200k` in the message box; it also applies to models picked without a profile ([Model connections spec](../specs/features/model-connections.md#모델-단위-컨텍스트-창)). The compaction defaults are the PI-Desktop policy, proportional to the model's window and output limit. A new explicit policy must satisfy `reserve < context` and `keep < context - reserve`. A new setting with invalid relations is refused, and past snapshots are read with the policy of their time. Clearing every field returns to the default path.
-
-Besides the entered values, the screen shows the effective values, their sources, the estimated compaction threshold and the settings version. Automatic compaction happens when the measured input is **greater than** `floor((context - reserve) × 0.9)`. An actual provider overflow separately triggers one compaction recovery attempt. `reserve=0` does not turn compaction off, and `keep=0` does not guarantee that all original text is removed. The reserve is not a general response-length setting. The final output cap of the summary request follows Corral's existing permit.
-
-Core and the SDK use the same compaction engine. It uses the SDK's public request-preparation hook and session compaction entries, and it never runs alongside the SDK's internal automatic compaction or retry. This setting does not raise the provider's actual context limit.
-
-Corral fixes these values before the first model call. If you change the settings during a run, later calls and parallel investigations in that run keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
-
-If another setting is saved while you edit, saving the earlier draft is refused as a conflict. The input stays, but cancel and reopen to edit from the latest settings. A failed save never changes the policy of a run already in progress.
+- Context priority is the profile override, then the provider/model override, then the model’s own limit. In **Connections** or with `/autocompaction 200k`, an existing explicit profile override is edited first. Otherwise the setting applies to the provider/model pair, including unprofiled selections.
+- Default compaction values adapt to the window and output limit. Keep `reserve < context` and `keep < context - reserve`. The editor shows effective values and their sources. Increasing the window here cannot increase a provider’s actual limit.
+- The normal input threshold is `max(1, floor((context - reserve) × 0.9))`. Measured input above it can trigger compaction. History management and provider overflow can trigger it separately. A zero reserve keeps compaction enabled, and zero recent tokens does not guarantee removal of every original message. Reserve does not set reply length.
+- A run keeps the policy it started with, including parallel work. New settings apply to later runs, including queued requests when they start.

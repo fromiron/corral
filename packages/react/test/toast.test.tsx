@@ -18,6 +18,7 @@ import {
 } from '../src/components/ui/toast.tsx';
 
 const labels = { region: '앱 내 알림', close: '알림 닫기' };
+const actionName = '실행이 완료되었습니다 새 프로젝트 대화 열기';
 
 function message(overrides: Partial<ToastMessage> = {}): ToastMessage {
   return {
@@ -68,6 +69,7 @@ it.each(['success', 'error', 'attention'] as const)(
     expect(group).toHaveAttribute('data-type', type);
     expect(group).toHaveAccessibleDescription(toast.description);
     expect(within(group).getByText(toast.title)).toBeVisible();
+    expect(within(group).getByRole('button', { name: actionName })).toBeVisible();
     expect(within(group).getByRole('button', { name: labels.close })).toBeVisible();
     expect(group.querySelector('button button')).toBeNull();
   },
@@ -87,6 +89,27 @@ it('leaves F6 and Shift+F6 to the workspace even while a toast is visible', () =
   }
 });
 
+it('lets workspace navigation receive F6 from a focused toast action', () => {
+  const { add } = mount();
+  const toast = message();
+  act(() => {
+    add(toast);
+  });
+  const action = screen.getByRole('button', { name: actionName });
+  act(() => action.focus());
+  const keys: boolean[] = [];
+  const navigate = (event: KeyboardEvent) => {
+    if (event.key === 'F6' && !event.defaultPrevented) keys.push(event.shiftKey);
+  };
+  document.addEventListener('keydown', navigate);
+  try {
+    for (const shiftKey of [false, true]) fireEvent.keyDown(action, { key: 'F6', shiftKey });
+    expect(keys).toEqual([false, true]);
+  } finally {
+    document.removeEventListener('keydown', navigate);
+  }
+});
+
 it('dismisses immediately when the keyboard activates the message, even for a pending action', async () => {
   const user = userEvent.setup();
   const { add } = mount();
@@ -96,7 +119,7 @@ it('dismisses immediately when the keyboard activates the message, even for a pe
   });
   await user.tab();
   await user.tab();
-  expect(screen.getByRole('button', { name: toast.actionLabel })).toHaveFocus();
+  expect(screen.getByRole('button', { name: actionName })).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(toast.onAction).toHaveBeenCalledOnce();
   await waitFor(() => expect(screen.queryByRole('group')).toBeNull());
@@ -144,7 +167,7 @@ it.each(['idle', 'hover', 'focus'])('counts down six active seconds on %s', asyn
   act(() => {
     add(toast);
   });
-  const action = screen.getByRole('button', { name: toast.actionLabel });
+  const action = screen.getByRole('button', { name: actionName });
   advance(2000);
   if (mode !== 'idle') {
     if (mode === 'hover') fireEvent.mouseEnter(action);
@@ -202,6 +225,7 @@ it('adds, updates and closes a message through the provider-local hook', async (
   });
   expect(screen.getByRole('group', { name: '확인이 필요합니다' })).toBeVisible();
   expect(screen.queryByText('새 프로젝트')).toBeNull();
+  expect(screen.getByRole('button', { name: '확인이 필요합니다 대화 열기' })).toBeVisible();
   act(() => result.current.close(toast.id));
   await waitFor(() => expect(screen.queryByRole('group')).toBeNull());
 });

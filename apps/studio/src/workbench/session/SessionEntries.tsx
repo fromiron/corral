@@ -35,7 +35,7 @@ import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
 import { SentQuotes } from '../ReplySelection.tsx';
-import { RunMessage } from '../RunMessage.tsx';
+import { type RunInstruction, RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
@@ -101,7 +101,7 @@ export const EntryCard = memo(function EntryCard({
   arriving?: boolean;
   superseded?: boolean;
   failedStarts?: readonly SessionEntry[] | undefined;
-  readWithin?: ReactNode;
+  readWithin?: readonly RunInstruction[] | undefined;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -425,7 +425,7 @@ export const RunCard = memo(function RunCard({
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: (continuable: boolean) => ReactNode;
-  readWithin?: ReactNode;
+  readWithin?: readonly RunInstruction[] | undefined;
 }) {
   const { harnesses, transport, live } = useServices();
   const t = useTranslations('Sessions');

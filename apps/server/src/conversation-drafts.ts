@@ -43,6 +43,7 @@ export class ConversationDrafts {
   private readonly files: WorkspaceService;
   private readonly images: ImageStore;
   private readonly maxBytes: number;
+  private readonly selectPreparing;
   constructor(
     db: Db,
     clock: Clock,
@@ -57,6 +58,9 @@ export class ConversationDrafts {
     this.files = files;
     this.images = images;
     this.maxBytes = maxBytes;
+    this.selectPreparing = db.prepare(
+      'SELECT 1 FROM conversation_branch_drafts WHERE session_id=? AND ready=0',
+    );
   }
 
   private row(column: 'session_id' | 'command_id', id: string) {
@@ -67,11 +71,7 @@ export class ConversationDrafts {
       .get(id);
   }
   preparing(id: string): boolean {
-    return Boolean(
-      this.db
-        .prepare('SELECT 1 FROM conversation_branch_drafts WHERE session_id=? AND ready=0')
-        .get(id),
-    );
+    return Boolean(this.selectPreparing.get(id));
   }
 
   context = (id: string) => {

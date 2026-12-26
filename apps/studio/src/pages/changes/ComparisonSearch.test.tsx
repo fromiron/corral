@@ -155,6 +155,7 @@ it('cancels the earlier search when a new one starts and keeps only the latest a
       }),
   );
   const container = document.createElement('div');
+  document.body.append(container);
   const root = createRoot(container);
   try {
     await act(async () =>
@@ -207,6 +208,7 @@ it('marks the hits where the server placed them, keeps a short run of whole word
     ],
   } satisfies ComparisonSearchResult);
   const container = document.createElement('div');
+  document.body.append(container);
   const root = createRoot(container);
   const render = (line: number | null) =>
     root.render(

@@ -272,7 +272,7 @@ export function ChatView({
   // Where the view last put the end in view itself; its scroll event may arrive after the turn
   // has grown again, which is not the reader leaving the end.
   const followedTop = useRef(Number.POSITIVE_INFINITY);
-  /** The position the last scroll or pointer event saw, to tell moving down from moving up. */
+  /** Last observed scroll offset, including the position held for a linked row. */
   const seenTop = useRef(0);
   const leftHeight = useRef<number | null>(null);
   const restoreTop = useRef<number | null>(null);
@@ -482,6 +482,7 @@ export function ChatView({
           // A write, even of the same offset, stops a scroll the browser is animating. A reader's
           // own scroll goes on; a restored or linked row is held until the person moves up.
           if (anchor === restoreAnchor.current || Math.abs(shift) >= 0.5) box.scrollTop += shift;
+          if (anchor === restoreAnchor.current) seenTop.current = box.scrollTop;
           restoreTop.current = null;
         } else if (!item)
           rows.scrollToIndex(
@@ -872,13 +873,12 @@ export function ChatView({
         onFocus={(event) => {
           const box = timeline.current;
           if (!box || contentPointer.current || event.target === event.currentTarget) return;
-          // Tab taking the focus out of view moves the conversation to it: the held row lets go,
-          // and the focus is brought above the composer. Where the focus stood is read at the
-          // offset the key was pressed at: the browser may have scrolled to it already, and
-          // leaves a focus behind the composer, inside the scrollport, where it is. Within the
-          // view, the row stays.
-          const pressedAt = tabbedTop.current;
-          if (pressedAt !== null && !inView(event.target, box, box.scrollTop - pressedAt)) {
+          // Focus can arrive after the browser has already scrolled a control into view.
+          // A held row must not pull that control back behind the composer.
+          const previousTop =
+            tabbedTop.current ??
+            (restoreAnchor.current && box.scrollTop !== seenTop.current ? seenTop.current : null);
+          if (previousTop !== null && !inView(event.target, box, box.scrollTop - previousTop)) {
             letGo();
             event.target.scrollIntoView?.({ block: 'nearest' });
           }
@@ -1048,7 +1048,7 @@ export function ChatView({
         ) : null}
         {!expandedHeader && (!atEnd || back) ? (
           // Centered over the composer, where the conversation continues.
-          <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex items-center justify-center gap-2 pb-3">
+          <div className="chat-jumps pointer-events-none absolute inset-x-0 bottom-full z-20 flex items-center justify-center gap-2 pb-3">
             {back ? (
               <Button
                 variant="tertiary"
@@ -1078,8 +1078,8 @@ export function ChatView({
             )}
           </div>
         ) : null}
-        <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1 has-data-perch:pointer-events-none has-data-perch:relative has-data-perch:z-10 has-data-perch:-mt-8 has-data-perch:pt-9 has-data-perch:*:pointer-events-auto">
-          <div className="mx-auto w-full max-w-(--chat-composer-width)">
+        <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1 has-data-perch:pointer-events-none has-data-perch:relative has-data-perch:z-10 has-data-perch:-mt-8 has-data-perch:pt-9">
+          <div className="mx-auto w-full max-w-(--chat-composer-width) has-data-perch:pointer-events-auto">
             <CenteredEmptyContext.Provider value={centered}>
               <FileDropContext.Provider value={fileDrop.drop}>{composer}</FileDropContext.Provider>
             </CenteredEmptyContext.Provider>

@@ -89,15 +89,6 @@ const STARTUP = 'corral://startup/';
 const runtime = app.isPackaged
   ? join(process.resourcesPath, 'runtime')
   : resolve(import.meta.dirname, '../staging');
-const cliPath = app.isPackaged
-  ? createCliPath({
-      runtime,
-      userData: app.getPath('userData'),
-      home: app.getPath('home'),
-      platform: process.platform,
-      env: { ...process.env, SHELL: process.env.SHELL || userInfo().shell || undefined },
-    })
-  : null;
 const stateFile = join(app.getPath('userData'), 'desktop.json');
 interface SavedState {
   workspace: string;
@@ -959,6 +950,15 @@ if (process.argv.includes('--corral-canvas-viewer')) {
     .catch(() => app.exit(1));
 } else if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  const cliPath = app.isPackaged
+    ? createCliPath({
+        runtime,
+        userData: app.getPath('userData'),
+        home: app.getPath('home'),
+        platform: process.platform,
+        env: { ...process.env, SHELL: process.env.SHELL || userInfo().shell || undefined },
+      })
+    : null;
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
     window?.show();

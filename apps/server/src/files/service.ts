@@ -201,7 +201,7 @@ import {
 } from './desktop-editor-target.ts';
 import { DirectCheckpointStore, type DirectCommandChanges } from './direct-checkpoints.ts';
 import { FileEditProposals } from './file-edit-proposals.ts';
-import { checkGitEnvironment, GitError, git, gitText } from './git.ts';
+import { blobSizes, checkGitEnvironment, GitError, git, gitText, readBlobBatch } from './git.ts';
 import { assertGitLoginCommand, gitCommandLine } from './git-login.ts';
 import {
   applyHashline,
@@ -482,6 +482,74 @@ export class WorkspaceError extends Error {
 }
 
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+
+function* changedEntries(raw: string[]) {
+  const blob = (sha: string | undefined) => (sha && !/^0+$/.test(sha) ? sha : null);
+  for (let i = 0; i < raw.length - 1; i += 2) {
+    const meta = raw[i];
+    if (!meta) continue;
+    const fields = meta.trim().split(' ');
+    const status = fields.at(-1)?.[0];
+    const path = raw[i + 1];
+    if (status && path)
+      yield {
+        path,
+        status,
+        beforeBlob: blob(fields[2]),
+        afterBlob: blob(fields[3]),
+        sameMode: fields[0]?.slice(1) === fields[1],
+      };
+  }
+}
+
+async function blobHashes(
+  directory: string,
+  blobs: Set<string>,
+  { env, maxBuffer }: { env?: Record<string, string>; maxBuffer?: number } = {},
+) {
+  const hashes = new Map<string, string>();
+  const readOne = async (id: string) => {
+    const result = await git(directory, ['cat-file', 'blob', id], {
+      env,
+      maxBuffer,
+    }).catch(() => null);
+    if (result) hashes.set(id, sha256(result.stdout));
+  };
+  const ids = [...blobs];
+  for (let i = 0; i < ids.length; i += 512) {
+    const page = ids.slice(i, i + 512);
+    const sizes =
+      page.length > 1 ? await blobSizes(directory, page, { env }).catch(() => null) : null;
+    if (!sizes) {
+      for (const id of page) await readOne(id);
+      continue;
+    }
+    const batch = new Map<string, number>();
+    let bytes = 0;
+    const flush = async () => {
+      const bodies = await readBlobBatch(directory, batch, { env }).catch(() => null);
+      if (bodies) {
+        for (const [id, body] of bodies) hashes.set(id, sha256(body));
+      } else {
+        for (const id of batch.keys()) await readOne(id);
+      }
+      batch.clear();
+      bytes = 0;
+    };
+    for (const [id, size] of sizes) {
+      if (maxBuffer !== undefined && size > maxBuffer) continue;
+      if (size > 8 * MAX_TEXT) {
+        await readOne(id);
+        continue;
+      }
+      if (bytes + size > 8 * MAX_TEXT) await flush();
+      batch.set(id, size);
+      bytes += size;
+    }
+    await flush();
+  }
+  return hashes;
+}
 
 /** The key a durable workspace reservation is held under: the folder's real path. */
 const accessKey = (path: string) => {
@@ -5256,16 +5324,9 @@ export class WorkspaceService implements FileTools {
     }
     const managed = sessionId ? this.managedPaths(sessionId, runId) : null;
     const files: FileChange[] = [];
-    for (let i = 0; i < raw.length - 1; i += 2) {
-      const meta = raw[i] as string;
-      const path = raw[i + 1] as string;
-      const fields = meta.trim().split(' ');
-      const status = fields.at(-1)?.[0];
-      if (!status || !path) continue;
-      const blob = (sha: string | undefined) => (sha && !/^0+$/.test(sha) ? sha : null);
+    for (const { path, status, beforeBlob, afterBlob, sameMode } of changedEntries(raw)) {
       const count = counts.get(path);
-      if (options.ignoreWhitespace && !count && status === 'M' && fields[0]?.slice(1) === fields[1])
-        continue;
+      if (options.ignoreWhitespace && !count && status === 'M' && sameMode) continue;
       files.push({
         path,
         status:
@@ -5280,27 +5341,23 @@ export class WorkspaceService implements FileTools {
         deletions: count?.del ?? null,
         binary: count ? count.add === null : false,
         provenance: 'external_observed',
-        beforeBlob: blob(fields[2]),
-        afterBlob: blob(fields[3]),
+        beforeBlob,
+        afterBlob,
       });
     }
-    for (const file of files) {
-      const write = managed?.get(file.path);
-      if (!write) continue;
-      const expected = write.hash;
-      let actual: string | null = null;
-      if (file.afterBlob) {
-        // Corral writes at most 1 MiB, so a larger result cannot be its write.
-        const bytes = await git(directory, ['cat-file', 'blob', file.afterBlob], {
-          env,
-          maxBuffer: MAX_TEXT + 1,
-        }).then(
-          (result) => result.stdout,
-          () => null,
-        );
-        actual = bytes ? sha256(bytes) : 'unreadable';
+    if (managed?.size) {
+      const blobs = new Set<string>();
+      for (const file of files) {
+        if (file.afterBlob && managed.has(file.path)) blobs.add(file.afterBlob);
       }
-      file.provenance = actual === expected ? 'managed_agent' : 'mixed';
+      // Corral writes at most 1 MiB, so a larger result cannot be its write.
+      const hashes = await blobHashes(directory, blobs, { env, maxBuffer: MAX_TEXT + 1 });
+      for (const file of files) {
+        const write = managed.get(file.path);
+        if (!write) continue;
+        const actual = file.afterBlob ? hashes.get(file.afterBlob) : null;
+        file.provenance = actual === write.hash ? 'managed_agent' : 'mixed';
+      }
     }
     if (sessionId) {
       const unknown = this.unconfirmedAuthors(sessionId, runId);
@@ -5355,6 +5412,7 @@ export class WorkspaceService implements FileTools {
         (r) => r.stdout.toString('utf8').split('\0'),
         () => [],
       );
+      const prior = new Map<FileChange, string>();
       for (let i = 0; i + 1 < raw.length; i += 2) {
         const header = raw[i];
         const path = raw[i + 1];
@@ -5366,14 +5424,15 @@ export class WorkspaceService implements FileTools {
         remaining.delete(file.path);
         const [, , before, after] = header.split(' ');
         if (!before || before === after || after !== file.afterBlob) continue;
-        const hash = await git(directory, ['cat-file', 'blob', before], {
-          env,
-          maxBuffer: MAX_TEXT + 1,
-        }).then(
-          (r) => sha256(r.stdout),
-          () => null,
-        );
-        if (hash && hash === write?.hash) file.commandWindow = true;
+        prior.set(file, before);
+      }
+      const hashes = await blobHashes(directory, new Set(prior.values()), {
+        env,
+        maxBuffer: MAX_TEXT + 1,
+      });
+      for (const [file, before] of prior) {
+        const hash = hashes.get(before);
+        if (hash && hash === managed.get(file.path)?.hash) file.commandWindow = true;
       }
     }
   }
@@ -12009,11 +12068,38 @@ export class WorkspaceService implements FileTools {
     return out;
   }
 
+  async changedFileHashes(worktree: string, from: string, to: string) {
+    const { stdout } = await git(worktree, [
+      'diff-tree',
+      '-r',
+      '-z',
+      '--no-renames',
+      '--no-abbrev',
+      '--raw',
+      from,
+      to,
+      '--',
+    ]);
+    const entries = [...changedEntries(stdout.toString('utf8').split('\0'))];
+    const ids = new Set<string>();
+    for (const entry of entries) {
+      entry.path = safeRelative(entry.path);
+      if (entry.beforeBlob) ids.add(entry.beforeBlob);
+      if (entry.afterBlob) ids.add(entry.afterBlob);
+    }
+    const hashes = await blobHashes(worktree, ids);
+    return entries.map(({ path, status, beforeBlob, afterBlob }) => ({
+      path,
+      status,
+      before: beforeBlob ? (hashes.get(beforeBlob) ?? null) : null,
+      after: afterBlob ? (hashes.get(afterBlob) ?? null) : null,
+    }));
+  }
+
   /** A file's bytes in a tree, or null when the tree has no such file. */
   async blob(worktree: string, tree: string, path: string): Promise<Buffer | null> {
     try {
-      const sha = await gitText(worktree, ['rev-parse', '--verify', '--quiet', `${tree}:${path}`]);
-      return (await git(worktree, ['cat-file', 'blob', sha])).stdout;
+      return (await git(worktree, ['cat-file', 'blob', '--', `${tree}:${path}`])).stdout;
     } catch {
       return null;
     }

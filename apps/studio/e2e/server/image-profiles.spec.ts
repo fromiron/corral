@@ -21,6 +21,11 @@ test('saves an image profile, selects it for one request and removes it after a 
   // Image profiles are the Images tab of the models settings; a reload opens on Sign-in.
   await modelSettingsGroup(page, 'Image generation');
   const section = page.getByRole('region', { name: 'Image generation', exact: true });
+  const expectSaved = async () => {
+    const status = section.getByRole('status');
+    await expect(status.filter({ hasText: /^Image profile saved\.$/ })).toBeVisible();
+    await expect(status.filter({ hasText: 'Saving…' })).toHaveCount(0);
+  };
   await section.getByRole('button', { name: 'Add image profile' }).click();
   await section.getByRole('combobox', { name: 'Provider model profile', exact: true }).click();
   const options = page.getByRole('option');
@@ -33,11 +38,11 @@ test('saves an image profile, selects it for one request and removes it after a 
   await expect(id).toHaveText(`${profile}:image-test`);
   const profileId = `${profile}:image-test`;
   await section.getByRole('button', { name: 'Save image profile' }).click();
-  await expect(section.getByRole('status')).toHaveText('Image profile saved.');
+  await expectSaved();
   await section.getByRole('button', { name: 'Edit', exact: true }).click();
   await section.getByLabel('Timeout (seconds)').fill('90');
   await section.getByRole('button', { name: 'Save image profile' }).click();
-  await expect(section.getByRole('status')).toHaveText('Image profile saved.');
+  await expectSaved();
   await page.reload();
   await modelSettingsGroup(page, 'Image generation');
   await expect(section.getByText(profileId, { exact: true })).toBeVisible();

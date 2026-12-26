@@ -4,7 +4,7 @@ import type {
   ComparisonSearchResult,
 } from '@corral/contracts';
 import { isSecretName, redactCredentialsMap } from '@corral/core';
-import { GitError, git } from './git.ts';
+import { blobSizes, git, readBlobBatch } from './git.ts';
 
 export const COMPARISON_SEARCH_LIMITS = {
   files: 200,
@@ -49,34 +49,15 @@ function changedFiles(raw: Buffer): Changed[] {
   return files;
 }
 
-async function blobSizes(cwd: string, blobs: string[], signal: AbortSignal) {
-  const sizes = new Map<string, number>();
-  if (blobs.length === 0) return sizes;
-  const out = await git(
-    cwd,
-    ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'],
-    {
-      input: Buffer.from(`${blobs.join('\n')}\n`),
-      signal,
-    },
-  );
-  for (const line of out.stdout.toString('utf8').split('\n')) {
-    const [name, type, size] = line.split(' ');
-    if (name && type === 'blob' && size) sizes.set(name, Number(size));
-  }
-  return sizes;
-}
-
 async function readSides(cwd: string, files: Changed[], signal: AbortSignal) {
   const eligible = files.flatMap((file) =>
     isSecretName(file.path) ? [] : file.sides.filter((side) => REGULAR.has(side.mode)),
   );
-  const sizes = await blobSizes(cwd, [...new Set(eligible.map((side) => side.blob))], signal);
-  const requested = new Map<string, { size: number; sides: Side[] }>();
-  const bodies = new Map<Side, Buffer>();
+  const sizes = await blobSizes(cwd, [...new Set(eligible.map((side) => side.blob))], { signal });
+  const requested = new Map<string, number>();
+  const included: Side[] = [];
   let remaining = COMPARISON_SEARCH_LIMITS.readBytes;
   let stop: Side | undefined;
-  let maxBuffer = 0;
   for (const side of eligible) {
     const size = sizes.get(side.blob);
     if (size === undefined || size > COMPARISON_SEARCH_LIMITS.fileBytes) continue;
@@ -85,30 +66,11 @@ async function readSides(cwd: string, files: Changed[], signal: AbortSignal) {
       break;
     }
     remaining -= size;
-    const existing = requested.get(side.blob);
-    if (existing) existing.sides.push(side);
-    else {
-      requested.set(side.blob, { size, sides: [side] });
-      maxBuffer += size + side.blob.length + 32;
-    }
+    requested.set(side.blob, size);
+    included.push(side);
   }
-  if (requested.size === 0) return { bodies, stop };
-  const { stdout } = await git(cwd, ['cat-file', '--batch'], {
-    input: Buffer.from(`${[...requested.keys()].join('\n')}\n`),
-    maxBuffer,
-    signal,
-  });
-  let offset = 0;
-  for (const [blob, { size, sides }] of requested) {
-    const header = Buffer.from(`${blob} blob ${size}\n`);
-    const start = offset + header.length;
-    const end = start + size;
-    if (!stdout.subarray(offset, start).equals(header) || stdout[end] !== 10)
-      throw new GitError('Comparison blob unavailable', null);
-    const bytes = stdout.subarray(start, end);
-    for (const side of sides) bodies.set(side, bytes);
-    offset = end + 1;
-  }
+  const blobs = await readBlobBatch(cwd, requested, { signal });
+  const bodies = new Map(included.map((side) => [side, blobs.get(side.blob)]));
   return { bodies, stop };
 }
 

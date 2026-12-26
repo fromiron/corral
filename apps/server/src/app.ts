@@ -4788,10 +4788,12 @@ async function createCorralServer(
       fail(reply, 'REVISION_CONFLICT', 'Reload the notification setting.')
     );
   });
+  const completionQuery = z.strictObject({
+    after: z.string().min(1).optional(),
+    inApp: z.literal('1').optional(),
+  });
   app.get('/api/v1/notifications/run-completions', (request, reply) => {
-    const input = z
-      .strictObject({ after: z.string().min(1).optional(), inApp: z.literal('1').optional() })
-      .safeParse(request.query);
+    const input = completionQuery.safeParse(request.query);
     if (!input.success) {
       const invalidFlag = input.error.issues.some((issue) => issue.path[0] === 'inApp');
       return fail(
@@ -6093,23 +6095,7 @@ async function createCorralServer(
       .code(result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201)
       .send(result);
   });
-  app.get('/api/v1/image-profiles', async () => {
-    const profiles = imageProfiles.list();
-    return {
-      profiles,
-      statuses: Object.fromEntries(
-        profiles.map((profile) => [
-          profile.profileId,
-          {
-            available: Boolean(imageProfiles.resolve(profile.profileId)),
-            reason: imageProfiles.resolve(profile.profileId)
-              ? null
-              : 'Requires a configured OpenAI or compatible model profile with an API key; subscription sign-ins are unsupported.',
-          },
-        ]),
-      ),
-    };
-  });
+  app.get('/api/v1/image-profiles', async () => imageProfiles.listWithStatuses());
   app.put<{ Params: { profileId: string } }>(
     '/api/v1/image-profiles/:profileId',
     async (request, reply) => {

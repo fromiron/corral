@@ -26,7 +26,7 @@ const REVIEWED = new Set([
   'MIT',
   'Apache-2.0',
   'MPL-2.0',
-  // DOMPurify 3.4.15 offers either already-reviewed license; its Apache-2.0 terms apply.
+  // DOMPurify offers either already-reviewed license; its Apache-2.0 terms apply.
   '(MPL-2.0 OR Apache-2.0)',
   'MIT OR Apache-2.0',
   'MIT-0',
@@ -114,7 +114,7 @@ const PINNED_LICENSES = [
   },
   {
     name: 'victory-vendor',
-    version: '38.1.1',
+    version: '38.2.1',
     reported: 'MIT AND ISC AND BSD-3-Clause',
     license: 'MIT AND ISC AND BSD-3-Clause',
   },

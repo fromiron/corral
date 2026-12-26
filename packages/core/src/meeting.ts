@@ -333,16 +333,23 @@ export class MeetingService {
   async view(sessionId: string): Promise<MeetingView | null> {
     let session = await this.deps.repository.getSession(sessionId);
     if (!session?.meeting) return null;
+    let recordedMinutes = false;
     for (const round of session.meeting.rounds) {
       if (
         round.kind === 'secretary' &&
         !session.meeting.minutes?.some((item) => item.roundId === round.roundId)
-      )
+      ) {
         await recordMeetingMinutes(this.deps, sessionId, round.roundId);
+        recordedMinutes = true;
+      }
     }
-    session = await this.deps.repository.getSession(sessionId);
-    if (!session?.meeting) return null;
-    const stops = this.deps.meetingBudgets?.stops(sessionId);
+    if (recordedMinutes) {
+      session = await this.deps.repository.getSession(sessionId);
+      if (!session?.meeting) return null;
+    }
+    const stops = session.meeting.rounds.length
+      ? this.deps.meetingBudgets?.stops(sessionId)
+      : undefined;
     const cache = new Map<MeetingAnswer, Promise<MeetingAnswerView>>();
     const rounds = await Promise.all(
       session.meeting.rounds.map((round, _, all) =>

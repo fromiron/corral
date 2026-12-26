@@ -261,13 +261,14 @@ export class HarnessService {
           })),
         ].map((entry) => {
           const key = { resourceHash: resource.hash, entry: entry.entry, kind: entry.kind };
+          const management = this.store.entryManagement(key);
           const { files, ...bundle } = resource;
           return {
             ...entry,
             ...key,
-            ...this.store.entryManagement(key),
+            ...management,
             resource: { ...bundle, fileCount: files.length },
-            name: this.store.entryManagement(key).displayName ?? entry.name,
+            name: management.displayName ?? entry.name,
             profiles: profiles
               .filter((profile) =>
                 profile.resources.some(

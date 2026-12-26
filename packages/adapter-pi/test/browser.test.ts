@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { RegisteredMcpServer } from '@corral/contracts';
+import { LocalBrowserRecipe, RegisteredMcpServer } from '@corral/contracts';
 import { McpClient } from '@earendil-works/pi-mcp';
 import { expect, it } from 'vitest';
 import {
@@ -91,6 +91,10 @@ it('the local fixture policy refuses external origins, arbitrary code and file o
     fixtureOnly: true,
     backendVersion: '0.0.83',
   };
+  expect(LocalBrowserRecipe.parse(config)).toEqual(config);
+  const current = { ...config, backendVersion: '0.0.88' };
+  expect(LocalBrowserRecipe.parse(current)).toEqual(current);
+  expect(LocalBrowserRecipe.safeParse({ ...config, backendVersion: '0.0.84' }).success).toBe(false);
   expect(
     RegisteredMcpServer.safeParse({
       id: 'browser',
@@ -365,7 +369,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
       exposure: 'direct',
       browser: {
         fixtureOnly: true,
-        backendVersion: '0.0.83',
+        backendVersion: '0.0.88',
         origin,
         readyText: 'fixture ready',
         executablePath: process.env.CORRAL_BROWSER_EXECUTABLE,

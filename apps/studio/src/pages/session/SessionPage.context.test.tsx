@@ -954,6 +954,7 @@ async function selectMaterial(f: Awaited<ReturnType<typeof mount>>) {
   );
   expect(option).toBeDefined();
   await act(async () => option?.click());
+  return picker!;
 }
 
 it('ignores completion from a dismissed picker while its replacement is still loading', async () => {
@@ -984,11 +985,13 @@ it('ignores completion from a dismissed picker while its replacement is still lo
     references: [],
   });
   const f = await mount(id, null);
-  await selectMaterial(f);
+  const picker = await selectMaterial(f);
   expect(pending).toHaveLength(1);
+  await vi.waitFor(() => expect(picker.getAttribute('aria-expanded')).toBe('false'));
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
   );
+  expect(picker.isConnected).toBe(false);
   await selectMaterial(f);
   expect(pending).toHaveLength(2);
   await act(async () => pending[0]?.({ attachment }));

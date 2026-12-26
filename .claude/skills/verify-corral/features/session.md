@@ -19,8 +19,9 @@ can still describe an earlier layout. Record any divergence you observe.
 
 ## How to get to it
 
-In a fresh workspace on `/projects/default`, use the main area's `New conversation`
-button. The sidebar entry with the same name is a link. Wait for a new
+On `/projects/default`, use the main area's `New conversation` button when visible.
+In an empty project, wait for `project-request` and press Ctrl+Alt+N, as in
+[the workbench helper](../../../../apps/studio/e2e/workbench.ts). Wait for a new
 `/sessions/session_…` path and a visible `Request` textbox. This is
 `conversation-idle`. The [setup snippet](../references/interactions.md#set-up-one-conversation)
 provides `input`, `button`, `expect` and `readSession`.

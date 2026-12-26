@@ -15,7 +15,7 @@ Catalog:
 - `diagram_diff`: `title`, `nodes` of `{ nodeId, label, change }` where change is `added`, `removed`, `changed` or `unchanged`, `edges` of `{ from, to }` naming node IDs, and `fileBindings` of `{ nodeId, path, line }` (line optional) for nodes that stand for one file. Show the parts the change touches and their direct neighbors, about a dozen nodes.
 
 Every block carries `provenance`. Anything you computed, estimated, read off a log or wrote yourself is `{ "kind": "agent_summary" }`.
-Claim `observed` only by copying, unchanged, the provenance the host returned with an immutable record (a verification report, checkpoint, capture, review record or artifact version) whose content is exactly this block. The host checks the record and turns anything else into an agent summary. Never invent a source ID, a tree hash or a measurement, and never round, fill in or extrapolate a measured value.
+In a Proof Brief, copy `observed` provenance only from a host measurement for a completed check. The source ID and the full block content must match the record. The host checks the target tree for staleness and treats unmatched blocks as agent summaries. Never invent a source ID, a tree hash or a measurement, and never round, fill in or extrapolate a measured value.
 The host checks file bindings against the tree and drops a path that does not exist or a line past its end. Bind only files you opened.
 If a measurement could not be taken, say so in text. Do not emit a block with guessed values.
 

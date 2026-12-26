@@ -1,0 +1,11 @@
+diff --git a/lib/jsdom/browser/RenderingScheduler.js b/lib/jsdom/browser/RenderingScheduler.js
+--- a/lib/jsdom/browser/RenderingScheduler.js
++++ b/lib/jsdom/browser/RenderingScheduler.js
+@@ -1,5 +1,7 @@
+ "use strict";
+
++const { setTimeout, clearTimeout } = require("node:timers");
++
+ // Each top-level window and its descendant frames share one rendering opportunity.
+ // https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering
+ module.exports = class RenderingScheduler {

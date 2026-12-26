@@ -948,6 +948,13 @@ it('opens and closes each file in place below three columns, several at once', a
   await act(async () => view.fileButton('corral.ts')?.click());
   expect(open()).toEqual([]);
   expect(diffs()).toBe(0);
+  const workspace = fixture.services.workspaces as { fileVersions: ReturnType<typeof vi.fn> };
+  workspace.fileVersions.mockRejectedValueOnce(new Error('Comparison no longer available'));
+  await act(async () => view.fileButton('outside.ts')?.click());
+  expect(view.container.querySelector('nav [role="alert"]')?.textContent).toContain(
+    'Comparison no longer available',
+  );
+  expect(diffs()).toBe(0);
 });
 
 const reviewMark = (view: { container: HTMLElement }, path: string) =>

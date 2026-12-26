@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron, expect, type Page } from '@playwright/test';
+import { openFreshWorkspace } from '../../studio/e2e/workbench.ts';
 
 // One real Desktop feedback loop: a managed preview started from the work tab opens as the
 // session panel's browser tab, and one page note on it goes out with the sidecar's mock mode,
@@ -165,14 +166,7 @@ try {
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(15000);
   page.on('pageerror', (error) => rendererErrors.push(error.message));
-  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 30000 });
-  await expect(page.getByTestId('app-sidebar')).toBeVisible();
-  if (await page.getByRole('button', { name: '설정', exact: true }).isVisible()) {
-    await page.getByRole('button', { name: '설정', exact: true }).click();
-    await page.getByRole('combobox', { name: '언어', exact: true }).click();
-    await page.getByRole('option', { name: 'English', exact: true }).click();
-    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-  }
+  await openFreshWorkspace(page);
 
   phase('isolated fixture setup');
   await api('/projects/default/workspace', 'PUT', { path: original });

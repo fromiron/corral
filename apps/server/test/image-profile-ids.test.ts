@@ -23,7 +23,10 @@ it('resolves an agent by the image profile id that was saved', () => {
   const db = openDatabase(':memory:');
   try {
     const registry = {
-      resolve: () => ({ ok: true as const, snapshot: { auth: 'api_key', provider: 'openai' } }),
+      resolve: (id: string) =>
+        id === 'keyed'
+          ? { ok: true as const, snapshot: { auth: 'api_key', provider: 'openai' } }
+          : { ok: false as const },
       endpointOf: () => null,
       credentials: async () => 'test-key',
     } as unknown as ModelRegistry;
@@ -55,6 +58,11 @@ it('resolves an agent by the image profile id that was saved', () => {
         .map((profile) => profile.profileId)
         .sort(),
     ).toEqual(['illustration', 'keyed:gpt-image-1']);
+    store.put({ ...custom, modelProfileId: 'removed' });
+    expect(store.listWithStatuses().statuses).toEqual({
+      illustration: { available: false, reason: expect.any(String) },
+      'keyed:gpt-image-1': { available: true, reason: null },
+    });
   } finally {
     db.close();
   }

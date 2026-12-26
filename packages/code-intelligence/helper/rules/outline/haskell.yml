@@ -133,13 +133,12 @@ name: $NAME
 isExported: true
 ---
 # corral-kind: type
-# Grammar node is `type_synomym` (upstream spelling).
 id: haskell-type
 language: Haskell
 role: item
 symbolType: struct
 rule:
-  kind: type_synomym
+  kind: type_synonym
   has:
     field: name
     pattern: $NAME

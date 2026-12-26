@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   mkdirSync,
   mkdtempSync,
@@ -12,14 +13,14 @@ import {
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { _electron, expect } from '@playwright/test';
 import {
   closePanel,
   closeSettings,
   lastRunSucceeded,
-  newConversation,
+  openFreshWorkspace,
   openPanelTab,
+  openProject,
   openProjectSettings,
   requestBox,
   selectPanelTab,
@@ -174,14 +175,7 @@ try {
   });
   page.on('requestfinished', (request) => pendingRequests.delete(request));
   page.on('requestfailed', (request) => pendingRequests.delete(request));
-  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 60000 });
-  await expect(page.getByTestId('app-sidebar')).toBeVisible();
-  if (await page.getByRole('button', { name: '설정', exact: true }).isVisible()) {
-    await page.getByRole('button', { name: '설정', exact: true }).click();
-    await page.getByRole('combobox', { name: '언어', exact: true }).click();
-    await page.getByRole('option', { name: 'English', exact: true }).click();
-    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-  }
+  await openFreshWorkspace(page, 60000);
   assert.equal(
     await page.evaluate(async () => {
       try {
@@ -195,6 +189,7 @@ try {
     'NotAllowedError',
   );
   console.log('Native permission boundary: microphone and camera denied.');
+  await openProject(page, 'My project');
   const folder = await openProjectSettings(page);
   await application.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
@@ -212,7 +207,8 @@ try {
   ]);
   assert.equal(linkedResponse.status(), 201);
   await closeSettings(page);
-  await newConversation(page);
+  await page.keyboard.press('Control+n');
+  await expect(page).toHaveURL(/\/sessions\/session_/);
   await openPanelTab(page, 'Changes');
   const workingCopy = page.getByRole('region', { name: 'Worktree', exact: true });
   const createCopy = workingCopy.getByRole('button', { name: /Make a worktree from/ });
@@ -242,6 +238,10 @@ try {
     )
     .toBe('no-debugger');
   await openPanelTab(page, 'Changes');
+  await page
+    .getByRole('complementary', { name: 'Evidence', exact: true })
+    .getByRole('button', { name: /^Checks\b/, expanded: false })
+    .click();
   const structural = page.getByRole('region', { name: 'Structural checks', exact: true });
   await expect(structural).toBeVisible({ timeout: 15000 });
   await structural.getByText(/Already present/).click();
@@ -380,11 +380,14 @@ try {
     .toBe(false);
   assert.equal(application.process().exitCode, null, 'closing to tray retains the real host');
   // A second real process uses Electron's single-instance lock to restore the hidden window.
-  await promisify(execFile)(binary, [`--data-dir=${data}`, '--mock-only', '--lang=en-US'], {
+  const secondLaunch = spawn(binary, [`--data-dir=${data}`, '--mock-only', '--lang=en-US'], {
     env,
     timeout: 10000,
     windowsHide: true,
+    stdio: 'ignore',
   });
+  const [exitCode] = await once(secondLaunch, 'exit');
+  assert.equal(exitCode, 0, 'second launch forwards to the hidden window');
   await expect
     .poll(() =>
       application?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()),

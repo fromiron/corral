@@ -3443,7 +3443,7 @@
       "browser": "Local browser verification"
     },
     "browserFixture": "Owned local browser fixture",
-    "browserFixtureHint": "Linux · Playwright MCP 0.0.83. Starts this dev server in the worktree and an isolated browser. Use a trusted anonymous fixture. External origins, redirects, WebSockets, uploads and arbitrary code are blocked. This is not OS isolation. Existing runtime permissions still apply.",
+    "browserFixtureHint": "Playwright MCP {version}. Starts this dev server in the worktree and an isolated browser. Use a trusted anonymous fixture. External origins, redirects, WebSockets, uploads and arbitrary code are blocked. This is not OS isolation. Existing runtime permissions still apply.",
     "browserOrigin": "Fixture origin (127.0.0.1 and port)",
     "browserExecutable": "Installed Chromium executable",
     "browserReady": "Text required in the HTTP readiness response",

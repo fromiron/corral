@@ -1,66 +1,56 @@
 # Contributing to Corral
 
-This page is for people who report problems with Corral or change its code or documents. It covers issues, setup, the order of work, the checks a change must pass and how a pull request is merged.
+Use English or Korean for issues and pull requests. Corral is in alpha. Report the version and how you launched it so maintainers can reproduce the behavior.
 
-Corral is in alpha, so behavior and stored data can change between versions. Most specs, and the testing and release guides, are written in Korean; machine translation is fine for reading them. Write issues and pull requests in English or Korean.
+## Report a problem or propose a change
 
-## Report a bug or suggest a feature
+Search the [open issues](https://github.com/fromiron/corral/issues) first. If you need a new issue, use the bug or feature form.
+Give steps from a screen others can reach, what happened, and what you expected. Describe the problem a new feature would solve.
+Leave keys, tokens, private paths and conversation text out of public reports.
 
-Search the [open issues](https://github.com/fromiron/corral/issues) first: a comment on an existing issue helps more than a duplicate. Otherwise open an issue with the **Bug report** or **Feature request** form.
+Report vulnerabilities [privately on GitHub](https://github.com/fromiron/corral/security/advisories/new).
+Include the version, launch method and reproduction steps.
 
-- A bug report needs the version, how you run Corral, and steps that start from a screen anyone can reach.
-- A feature request starts from the problem you have, not from the solution.
-- Issues are public. Leave out API keys, tokens, local paths and conversation text.
+Discuss behavior changes in an issue before submitting a pull request. Typos, broken links and small fixes can go straight to review.
 
-Open an issue before a pull request that changes how the product behaves, so the behavior is agreed before the spec and the code change. Typos, broken links and small bug fixes can go straight to a pull request.
+## Set up and verify
 
-## Report a security vulnerability
+1. Follow [Build from source](README.md#build-from-source). Use simulated agents for ordinary development.
+2. Inspect the implementation and relevant tests. Follow the [living documentation rules](AGENTS.md#living-ssot-rules).
+   Update the [existing owner](AGENTS.md#active-ssot-index) when a contract changes or you find a discrepancy.
+3. For new behavior or a permission, data or cancellation boundary, reproduce the counterexample before implementing the change.
+   For UI text, keep the [English](packages/react/src/messages/en.json) and [Korean](packages/react/src/messages/ko.json) keys aligned.
+4. Run the applicable [checks](README.md#checks) and [targeted tests](docs/guides/testing.md). Normal CI uses no paid models or search.
+   If you use a coding agent, review its diff and verification yourself. [AGENTS.md](AGENTS.md) also covers design, dependencies and live tests.
 
-Do not open a public issue for a vulnerability. Report it privately through [GitHub's vulnerability reporting](https://github.com/fromiron/corral/security/advisories/new) (**Security → Report a vulnerability**), where only you and the maintainers see it. Include the version, how you run Corral and the steps that show the problem.
+## Branches and review
 
-## Set up
+Branch from `develop`. Use a prefix such as `fix/`, `docs/` or `ci/`. Write a short commit subject about the outcome and include the issue number when applicable.
+Open the pull request against `develop`. Keep it to one topic. Follow the [review template](.github/pull_request_template.md).
+Include the checks you ran, results, verification gaps and before-and-after screenshots for visible UI changes.
+A maintainer reviews changes before a merge commit into `develop`. The release process advances `main`.
 
-1. Install the tools in [Build from source](README.md#build-from-source): Node from `.node-version`, pnpm, and on Linux the build tools `node-pty` needs.
-2. Clone the repository and run `pnpm install --frozen-lockfile`.
-3. Run `pnpm dev` for Studio with simulated agents, or `pnpm dev --live` to call the models you connect. [Model connections](docs/guides/models.md) explains how to connect one.
+## Commit attribution
 
-## Work spec-first
+[Claude settings](.claude/settings.json) disable default commit and PR attribution.
+The optional [Git hook](.githooks/prepare-commit-msg) strips lines that match known AI co-author
+names and addresses. It preserves human credits, body text and line endings.
 
-The specs in [`docs/specs`](docs/specs/README.md) define how the product behaves. A change that alters behavior follows this order:
+From the repository root, check the current hook path and run the Python 3 self-test.
 
-1. Change the spec.
-2. Write a test that fails without the change.
-3. Implement until the test passes.
+```sh
+git config --show-origin --get core.hooksPath
+.githooks/prepare-commit-msg --self-test
+```
 
-When a spec and the code disagree, say so in the issue or pull request rather than editing either to match.
+If no path is configured, Git uses its default hooks directory. Check that directory
+for hooks you still need. Setting a new path replaces the entire set of hooks for
+this clone. Integrate the script with existing hooks if necessary. To use this
+directory for the clone, run `git config --local core.hooksPath .githooks`.
 
-UI text goes in both message catalogs, [English](packages/react/src/messages/en.json) and [Korean](packages/react/src/messages/ko.json); a test checks that they have the same keys. [AGENTS.md](AGENTS.md) holds the full working rules for changes to Corral, including design and new dependencies.
-
-## Work with a coding agent
-
-[AGENTS.md](AGENTS.md) is also the instruction file for coding agents in this repository. Claude Code reads it through `CLAUDE.md`, and agents that support `AGENTS.md` read it directly. You answer for an agent's change as if you had written it: read its diff and run the checks yourself before you open a pull request.
-
-## Check your change
-
-Run the checks in [Checks](README.md#checks) that apply to it. At minimum run `pnpm lint`, `pnpm typecheck` and the tests for the packages you touched. [Testing](docs/guides/testing.md) says which tests and browser checks to run when. No check calls a paid model or search; live provider tests run only when someone starts them on purpose.
-
-List the commands you ran and what they showed in the pull request.
-
-## Branches and commits
-
-- Branch from `develop` and name the branch for the kind of change, such as `fix/…`, `docs/…` or `ci/…`.
-- Write the commit subject as what is true after the change, with a scope if it helps: `fix(workbench): keep the folder mark in place while a run state change reads it again`, or `Server: check that shownModel matches the profile list for connection models`. Put an issue number at the end, as in `(#310)`.
-
-## Open a pull request
-
-Open the pull request against `develop`, not `main`. The template asks why the change is needed, what changed (including the spec), how you verified it, and what you could not verify.
-
-Keep one topic per pull request. Refactoring that a fix needs can come along with it; unrelated cleanups go in their own pull request. Add before and after screenshots for a visible UI change.
-
-## Review and merge
-
-A maintainer reviews each pull request. Pull requests are merged into `develop` with a merge commit, and `main` moves only when a release is cut.
+`git commit --no-verify` still runs `prepare-commit-msg`. Check PR bodies,
+API-created commits and commits made with a different hook path separately.
 
 ## License
 
-Corral is released under the [MIT License](LICENSE). By contributing, you agree that your contribution is licensed under it as well.
+By contributing you agree to license your contribution under the [MIT License](LICENSE).

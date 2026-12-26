@@ -1,9 +1,8 @@
 # electron-updater
 
-- Version: 6.8.11, pinned runtime dependency of `@corral/desktop`.
-- License: MIT; unmodified license text in `electron-updater-LICENSE`.
+- [The desktop manifest](../apps/desktop/package.json) pins the runtime dependency `electron-updater` and the Electron and electron-builder versions.
+- The MIT license text is in `electron-updater-LICENSE`.
 - Source: https://github.com/electron-userland/electron-builder/tree/master/packages/electron-updater
 - Official integration documentation: https://www.electron.build/v26/docs/features/auto-update/
-- Purpose: owner-configured NSIS/macOS/AppImage update discovery, integrity checks, download and explicit install.
-- Runtime: Electron main process only, independent of the server Node ABI. The package declares no Node engines or peer dependencies. Corral pins Electron 45.6.1 and builder 26.18.0.
-- No feed, signing credentials, publication or live installer download is configured by this dependency addition.
+- [Packaging](../apps/desktop/scripts/package.ts) reads the owner's feed configuration. The package itself supplies no feed or signing credentials.
+- The [updater](../apps/desktop/src/updater.ts) runs in Electron's main process, independently of the server Node ABI. It checks NSIS, macOS and AppImage updates for compatibility and integrity metadata. Downloads and installation require explicit actions.

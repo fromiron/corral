@@ -1,101 +1,91 @@
 # 출시 증거와 게이트
 
-이 문서는 코드가 존재하는 것, 결정적 검증 통과, live 검증, 공개 배포를 구분한다. 일반 CI와 `release:gate`는 실제 LLM이나 유료 검색을 호출하지 않는다. 테스트를 통과해도 자동으로 배포하거나 패키지를 발행하지 않는다.
+출시 준비를 확인하려면 같은 소스에서 전체 게이트와 별도로 승인한 OpenAI 스모크를 통과한 뒤 `pnpm release:check tests/live/.last-run.json`을 실행한다. [태그 워크플로](../../.github/workflows/desktop-release.yml)는 기본 게이트와 플랫폼 빌드만으로 초안을 만들 수 있다. 초안이 있어도 전체 검증과 공개 여부는 따로 확인한다.
 
 ## 실행
 
+저장소 루트에서 [테스트 환경](testing.md#준비)을 준비한다. [고정 Node](../../.node-version), [pnpm](../../package.json), Linux의 Bubblewrap, Chromium과 Firefox가 필요하다. 이미 같은 환경을 준비했다면 설치 단계를 반복할 필요가 없다.
+
 ```sh
 pnpm install --frozen-lockfile
-pnpm deps:check
 pnpm --filter @corral/studio exec playwright install --with-deps chromium firefox
 pnpm release:gate
 ```
 
-gate는 순서대로 의존성 버전·Node/peer 호환성, contracts:check, lint, typecheck, unit/contract/integration/Storybook axe, release policy self-test, production build, 전체 브라우저 E2E(키보드·IME 포함), production 정적 데모의 Chromium/Firefox 핵심 흐름, 고정 부하 성능, 라이선스/SBOM을 실행한다. 실패한 단계에서 멈추며 `test-results/release/evidence.json`에 단계별 결과와 시각을 남긴다. green 결과를 만들려고 retry하지 않는다.
+[실행 순서](../../tools/release/gate.ts)는 아래와 같다. `deps:check`도 게이트에 들어 있다. 일반 CI와 두 게이트 모두 실제 모델과 유료 검색을 호출하지 않는다.
 
-`pnpm release:gate --core`는 브라우저 E2E, 정적 데모, 성능 단계를 빼고 나머지만 실행한다. 이 증거는 그 단계들만 통과했음을 보이며, 모든 단계를 요구하는 `release:check`로는 출시 준비가 되지 않는다.
+| 명령 | 범위 |
+| --- | --- |
+| `pnpm release:gate --core` | 의존성, 계약, lint, 타입, 단위·통합·Storybook 접근성 검사, 출시 정책 테스트, production 빌드, 라이선스와 SBOM |
+| `pnpm release:gate` | 위 검사에 더해 빌드와 라이선스 조사 사이에 전체 확장 E2E, 정적 데모, 고정 부하 성능 검사를 실행한다. [데모와 성능 합격선](testing.md)을 확인한다. |
 
+처음 실패한 단계에서 멈추고 각 단계의 판정과 완료 시각을 `test-results/release/evidence.json`에 쓴다. 실행할 때마다 같은 파일을 다시 쓰므로 전체 결과를 `--core`로 덮어쓰지 않는다. 실패한 trace에는 로컬 경로나 본문이 담길 수 있다. [실패 분류 절차](testing.md#흔들리는-테스트-분류-절차)에 따라 로컬에서 원인을 확인한다.
 
-## 현재 후보와 live 결과
+[Release evidence](../../.github/workflows/release.yml)는 수동 실행 또는 태그 워크플로의 호출을 받아 `--core`를 실행하고 `deterministic-release-evidence`에 결과와 인벤토리를 보관한다. 담당자는 브라우저와 성능까지 포함한 전체 게이트를 로컬에서 확인한다. `--core` 결과만 사용하면 최종 검사가 실패한다.
 
-source SHA256은 Git이 추적하는 파일 및 ignore되지 않은 새 파일의 경로·내용을 정렬해 계산한다. 수정되거나 삭제된 파일도 반영한다. 심볼릭 링크는 가리키는 대상의 내용이 아니라 링크에 적힌 경로 문자열로 반영한다. 생성 결과와 credential, DB, `test-results/`는 ignore된다. 같은 commit 안의 미커밋 변경도 다른 후보가 된다. 검증 중 소스를 변경하면 다시 실행해야 한다.
+## 현재 후보와 실제 모델 결과
 
-실제 공급자 smoke는 필요할 때 사용자가 명시적으로 실행한다.
+[소스 SHA-256](../../tools/release/candidate.ts)은 Git 추적 파일과 무시되지 않은 새 파일의 경로를 정렬하고 작업 트리의 내용을 읽어 계산한다. 삭제, 미커밋 수정, 심볼릭 링크에 적힌 경로도 반영한다. 같은 커밋이라도 이 값이 바뀌면 다른 후보다. 검증을 시작한 뒤 소스를 바꾸면 바뀐 후보에 맞는 증거가 필요하다.
+
+**다음 스모크는 실제 OpenAI 계정의 사용량과 비용을 발생시킬 수 있다.** 실행자가 목적과 사용할 모델을 밝히고 직접 지켜본다. 사람이 직접 시작하거나 해당 공급자 호출을 명시적으로 승인한 경우에만 실행한다. [모델 연결](models.ko.md)에서 Corral에 OpenAI 로그인을 저장한다. 이 검사는 Corral의 자격 저장소를 사용하며 Codex CLI 로그인 파일을 빌려 오지 않는다.
 
 ```sh
-# 비용/계정 사용을 의도적으로 허용할 때만 실행
-CORRAL_LIVE=1 pnpm test:live
+CORRAL_LIVE=1 pnpm test:live openai-oauth.live.test.ts
+```
+
+[OpenAI 스모크](../../tests/live/openai-oauth.live.test.ts)는 [기본 프로필](../../apps/server/src/models/registry.ts) 두 개(`model-a`의 `gpt-6-luna`, `model-b`의 `gpt-6.1-sol`)에 추론 수준을 지정하지 않고 짧은 결과와 보고된 사용량을 확인한다. 각 프로필에 최대 3회, 스트림 취소에 1회를 허용해 현재 최대 7회다. 프로필을 추가해 총 허용량이 10회를 넘으면 호출 전에 거절한다. 호출당 출력 허용량은 256토큰이고 공급자가 보고한 출력량도 확인한다. 이 상한은 해당 출시 검사에만 적용한다.
+
+검사는 모든 프로필과 취소 검증의 결과, 후보 해시, 완료 시각과 상한을 `tests/live/.last-run.json`에 기록한다. 최종 검사는 아래 명령으로 실행한다. 이 단계는 모델을 호출하지 않는다.
+
+```sh
 pnpm release:check tests/live/.last-run.json
 ```
 
-OpenAI OAuth 스모크는 추론을 지정하지 않은 두 프로필에서 짧은 최종 답변을 받고, Coordinator가 그 답변을 결과로 제출하는지 확인한다. 프로필마다 최대 3회, 스트림 취소는 1회로 총 7회까지 모델 요청을 허가한다. 요청당 출력 허용량은 256토큰이다. OAuth 전송에서 출력 한도 필드를 지원하지 않으므로 완료 응답의 보고된 출력 토큰 수도 검사한다. profile 추가로 10 calls를 넘으면 호출 전에 거절한다. `.last-run.json`은 결과·실행 후보·상한을 기록하며 모든 profile과 취소 검증이 통과해야 `passed`가 true다. 결과 본문과 token/credential은 기록하지 않는다. `release:check`는 live call을 시작하지 않으며, 최신 후보에 맞는 bounded live 증거가 없으면 실패한다. 이전 P3 live 증거는 역사적 사실이며 새 후보의 증거를 대신하지 않는다.
+[최종 판정](../../tools/release/policy.ts)은 현재 후보와 해시가 같은 전체 게이트와 실제 모델 검증 결과를 요구한다. 결과 누락, 실패, 유효하지 않은 완료 시각, 소스 불일치, 호출 상한 1~10회 또는 호출당 출력 상한 1~256토큰을 벗어난 기록은 거절한다.
 
 ## 라이선스와 SBOM
 
-`pnpm deps:check`는 네트워크 호출이나 기록 갱신 없이 workspace의 직접 의존성 exact pin·설치 버전·라이선스·Node/peer 메타데이터를 `docs/dependency-lock.json`의 검토 기록과 대조한다. 새 버전은 기존 버전의 검토를 물려받지 않는다. 설치된 전체 전이 의존성도 실제 Node 버전과 각 패키지 위치에서 해석한 peer 버전으로 검사한다. optional peer는 미설치일 때만 생략하며 설치된 잘못된 버전은 실패한다. Node 지원 범위는 루트 `package.json`에서 확인한다. CI, 최종 검증과 Desktop 패키징은 [`.node-version`](../../.node-version)의 고정값을 사용한다.
+- `pnpm deps:check`는 네트워크 호출이나 파일 갱신 없이 직접 의존성의 고정 버전, 설치 버전과 메타데이터를 [검토 기록](../dependency-lock.json)에 대조한다. 설치한 전이 의존성은 실제 Node와 패키지별로 해석한 peer 버전도 확인한다. 선택적 peer도 설치돼 있으면 호환돼야 한다.
+- 직접 의존성을 바꿀 때는 `pnpm deps:record`로 레지스트리 정보를 갱신한다. 저장소 정보가 없으면 배포 태그를 확인해 `reviewedSources`에 버전별 근거를 남긴다. 사전 출시 전이 의존성의 `reviewedPrereleases`에는 정확한 버전, 라이선스, 출처, Node·peer 정보와 이유를 별도로 기록한다. 버전을 바꾸면 새로 검토한다.
+- `pnpm release:inventory`는 [pnpm 라이선스 목록](https://pnpm.io/cli/licenses)에서 설치된 개발·배포 의존성과 전이 의존성을 읽고 [검토한 소스 이식본](../../tools/release/policy.ts)도 포함한다. 검토하지 않은 라이선스 표현은 출시를 막는다. 패키지의 라이선스 필드가 없을 때도 원문을 확인해 정확한 버전에 한정한 예외가 있어야 한다.
+- `test-results/release/sbom.spdx.json`은 버전, purl, 라이선스와 후보를 담는다. [SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3.1/) [고정 스키마](../../tools/release/spdx.schema.json)로 검증한다. 같은 폴더의 `THIRD-PARTY-NOTICES.txt`에는 배포된 최상위 LICENSE·NOTICE·COPYING과 스키마 고지문을 모은다. 로컬 설치 경로는 출력하지 않는다.
 
-전이 의존성의 사전 출시 버전은 [의존성 기록](../dependency-lock.json)의 `reviewedPrereleases`에 정확한 버전·라이선스·출처·Node 및 peer 메타데이터와 검토 이유를 남긴다. 새 버전은 별도로 검토한다. `pnpm deps:record`는 직접 의존성의 registry 정보만 갱신하며 이 예외를 만들거나 바꾸지 않는다. registry에 저장소 정보가 빠져 있으면 upstream 배포 태그를 확인해 `reviewedSources`에 버전별 근거를 기록한다.
+플랫폼마다 설치한 선택적 패키지가 다르므로 배포 대상마다 인벤토리를 생성한다. 번들에 포함한 코드의 실제 라이선스와 고지 의무를 확인한다. 이 목록만으로 취약점이나 법적 적합성을 판정할 수 없다.
 
-버전 범위 비교에는 [루트 개발 의존성](../../package.json)의 `semver`를 쓴다. 검사의 범위는 [검사 코드](../../tools/deps/check.ts)와 [출시 정책](../../tools/release/policy.ts)을 따른다.
+## 데스크톱 배포 후보
 
-`pnpm release:inventory`는 설치된 pnpm dependency tree에서 production/dev 의존성 모두를 확인한다. `test-results/release/sbom.spdx.json`에는 package/version/purl/license와 source 후보가, `THIRD-PARTY-NOTICES.txt`에는 패키지가 배포한 최상위 LICENSE/NOTICE/COPYING 내용이 들어간다. pnpm 내부 설치 경로는 포함하지 않는다. 다른 OS의 설치되지 않은 optional dependency는 이 inventory에 포함하지 않으므로 배포할 각 플랫폼에서 다시 생성한다.
+세 워크플로는 `main` 대상 PR(Markdown만 바꾼 경우 제외), 수동 실행, 태그 워크플로의 호출로 동작한다. `develop` 대상 PR은 자동 빌드하지 않는다. 성공한 실행의 **Artifacts**에서 후보를 받는다.
 
-허용한 정확한 SPDX 표현은 `tools/release/policy.ts`에서 검토한다. permissive 라이선스 외 axe 등 MPL-2.0 도구와 CC-BY-4.0 데이터도 있으므로 MIT 프로젝트라는 이유로 제3자 의무가 사라지지 않는다. 알 수 없는 표현은 fail closed한다. 버전 변경 시 [의존성 기록](../dependency-lock.json), upstream LICENSE/NOTICE, 번들에 포함되는 범위를 함께 검토한다. SPDX 생성은 취약점 감사나 법률 판정이 아니다.
+| 대상과 아티팩트 | 확인하는 항목 |
+| --- | --- |
+| [Windows x64](../../.github/workflows/windows-distribution.yml) · `corral-windows-x64` | 미서명 portable EXE와 현재 사용자용 NSIS 설치형 EXE. 두 앱의 설정 화면과 정상 종료, 설치형 제거 뒤 파일과 제거 등록이 사라졌는지 확인한다. |
+| [Linux x64](../../.github/workflows/linux-distribution.yml) · `corral-linux-x64` | 미서명 `x86_64.AppImage`. 가상 디스플레이에서 새 프로필로 설정 화면과 정상 종료를 확인한다. |
+| [macOS arm64](../../.github/workflows/macos-distribution.yml) · `corral-macos-arm64` | DMG 무결성, ZIP에서 푼 앱의 아키텍처와 서명, 번들 Node로 실행한 `check-runtime.mjs`를 확인한다. 실제 앱 실행은 대상 기기에서 별도로 확인한다. |
 
-형식 근거: [pnpm licenses](https://pnpm.io/cli/licenses), [SPDX 2.3](https://spdx.github.io/spdx-spec/v2.3.1/). 새 의존성 없이 설치된 pnpm 12.26.0의 `licenses list --json --recursive` 출력(워크스페이스 전체 프로젝트)과 표준 SPDX package inventory를 사용한다. SPDX 프로젝트의 2.3 공식 JSON Schema(CC-BY-3.0, 원본 LICENSE 동봉)를 `tools/release/spdx.schema.json`에 고정하고 루트 개발 의존성 ajv로 매번 생성 결과를 검증한다.
-
-`.github/workflows/release.yml`은 수동 실행 때, 그리고 아래 **Desktop release**가 버전 태그에서 부를 때 `--core` gate를 실행하고 그 증거와 inventory를 보관한다. GitHub의 4코어 러너는 로컬보다 몇 배 느려서 브라우저 E2E의 타이밍과 성능 예산을 그 위에서 판정하지 않는다. 이 셋은 릴리스 담당자가 로컬에서 전체 gate로 돌린다. Playwright trace는 로컬 진단용이며 소스 경로를 포함할 수 있어 공개 artifact에 자동 업로드하지 않는다. 이 workflow는 live 증명이나 공개 릴리스를 발행하지 않는다.
-
-
-## Windows x64 배포 후보
-
-GitHub Actions의 **Windows x64 distribution**은 `main`으로 가는 릴리스 PR(Markdown만 바꾼 경우 제외), 수동 실행, `v*` 태그에서 동작한다. `develop`으로 가는 PR에서는 빌드하지 않는다. Windows 러너에서 같은 소스로 사용자별 NSIS 설치형과 포터블 EXE를 만든다. 포터블은 직접 실행하고, 설치형은 현재 사용자로 설치한 뒤 설치된 앱을 실행한다. 두 앱에서 Studio 설정을 열고 정상 종료를 확인한다. 설치형은 제거한 뒤 실행 파일과 프로그램 제거 등록이 사라졌는지도 확인한다.
-
-성공한 실행의 **Artifacts → corral-windows-x64**에서 `-setup.exe`와 `-portable.exe`를 함께 내려받는다. 이 단계의 결과는 미서명 배포 후보다. 공개 배포와 업데이트 채널의 서명 절차는 [Desktop 안내](../../apps/desktop/README.md)를 따른다.
-
-## Linux x64 배포 후보
-
-GitHub Actions의 **Linux x64 distribution**은 Windows와 같은 조건(`main`으로 가는 릴리스 PR, 수동 실행, `v*` 태그)에서 동작한다. Ubuntu 러너에서 같은 소스로 AppImage를 만들고, 가상 디스플레이에서 새 프로필로 실행해 Studio 설정을 열고 정상 종료를 확인한다.
-
-성공한 실행의 **Artifacts → corral-linux-x64**에서 `-x86_64.AppImage`를 내려받는다. 이 단계의 결과도 미서명 배포 후보다.
-
-## macOS Apple Silicon 배포 후보
-
-**macOS arm64 distribution**은 Windows와 같은 조건에서 실행한다. `macos-15`에서 Studio와 네이티브 런타임을 빌드한 뒤 `package --arch arm64`로 DMG와 ZIP을 만든다. 러너는 DMG 무결성을 확인하고 ZIP에서 꺼낸 앱의 arm64 실행 파일과 코드 서명을 검사한다. 이어서 앱에 포함된 Node로 `check-runtime.mjs`를 실행한다. 성공한 실행의 **Artifacts → corral-macos-arm64**에서 두 파일을 내려받는다.
-
-PR에서는 Apple 자격 증명을 전달하지 않는다. 수동 실행이나 릴리스 태그에 다음 GitHub Actions secrets를 설정할 수 있다.
-
-| 설정 | 패키징과 검증 |
-|---|---|
-| `CSC_LINK` 없음 | 인증서 자동 검색을 끄고 Apple Silicon 실행에 필요한 ad hoc 서명을 적용한다. 결과는 `signed=false`, `notarized=false`다. |
-| `CSC_LINK` 설정 | Developer ID Application 인증서와 개인 키를 담은 Base64 PKCS#12를 사용한다. 암호는 `CSC_KEY_PASSWORD`에 둔다. ZIP 안의 앱이 Developer ID 서명 검사를 통과해야 `signed=true`가 된다. |
-| 서명 설정과 `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` 모두 설정 | electron-builder가 앱을 공증한다. ZIP을 푼 뒤 공증 티켓과 Gatekeeper 검사를 통과해야 `notarized=true`가 된다. 세 값 중 하나라도 빠지면 서명만 한다. |
+PR에는 Apple 자격 증명을 전달하지 않는다. 수동·태그 실행에서 `CSC_LINK`가 없으면 ad hoc 서명을 쓰고 `signed=false`, `notarized=false`를 기록한다. Developer ID 서명에는 Base64 PKCS#12 형식의 인증서와 개인 키를 `CSC_LINK`에, 암호를 `CSC_KEY_PASSWORD`에 둔다. ZIP에서 푼 앱의 서명을 검사한다. `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`까지 모두 있으면 공증하고 티켓과 Gatekeeper 검사를 통과해야 한다.
 
 ## 데스크톱 릴리스
 
-`v*` 태그를 push하면 **Desktop release**가 결정적 gate(`release.yml`)와 위의 세 배포 워크플로를 그대로 불러 태그의 소스로 검증하고 빌드한다. 네 작업이 모두 통과하면 설치형·포터블 EXE, AppImage, arm64 DMG와 ZIP, 다섯 파일의 체크섬 `SHA256SUMS.txt`를 첨부한 GitHub **draft prerelease**를 만든다.
-
-- 태그는 `v` 뒤에 `apps/desktop/package.json`의 버전을 그대로 쓴다(예: `v0.0.1-alpha.1`). 배포 파일 이름이 태그의 버전과 맞지 않으면 draft를 만들지 않는다.
-- draft는 공개되지 않는다. 릴리스 담당자가 파일과 노트를 확인한 뒤 GitHub에서 직접 Publish한다.
-- gate나 배포 워크플로 가운데 하나라도 실패하면 draft를 만들지 않는다.
-- draft 노트에는 수동 설치 방식, Windows SmartScreen, Linux FUSE 2, macOS 서명·공증 검사 결과가 표시된다. Developer ID 서명이 없는 앱을 신뢰하고 체크섬을 확인했다면, 한 번 실행을 시도한 뒤 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**를 사용할 수 있다.
+1. [데스크톱 버전](../../apps/desktop/package.json)에 `v`를 붙인 태그를 사용한다. 태그를 push하면 **Desktop release**가 해당 소스로 기본 게이트와 세 플랫폼 작업을 실행한다.
+2. 네 작업이 모두 통과하고 버전에 맞는 파일이 있어야 **draft prerelease**를 만든다. EXE 2개, AppImage, arm64 DMG와 ZIP, 다섯 파일의 `SHA256SUMS.txt`가 첨부된다.
+3. 담당자가 전체 검증 결과, 파일, 체크섬과 릴리스 노트를 확인하고 GitHub에서 직접 **Publish**한다. 노트에는 수동 설치 방법, Windows SmartScreen과 Linux FUSE 2 안내, macOS 서명·공증 결과를 표시한다.
 
 ## 릴리스 담당자의 업데이트 피드
 
-태그 빌드는 수동 설치용이다. 업데이트를 제공하려면 각 플랫폼에서 패키징하기 전에 같은 `CORRAL_UPDATE_URL`(담당자가 운영하는 HTTPS 디렉터리)과 `CORRAL_UPDATE_CHANNEL`(기본값 `latest`)을 설정한다. Windows에서는 `CORRAL_UPDATE_PUBLISHER`를 실제 Authenticode 인증서의 게시자 이름으로 지정한다. 패키징 스크립트가 앱에 채널 정보를 포함한다.
+태그 빌드는 수동 설치용이다. 자동 업데이트 대상 앱은 패키징할 때부터 같은 `CORRAL_UPDATE_URL`(HTTPS 디렉터리)과 `CORRAL_UPDATE_CHANNEL`(기본 `latest`)을 지정한다. Windows에는 Authenticode 인증서의 실제 게시자 이름을 `CORRAL_UPDATE_PUBLISHER`로 설정한다. [데스크톱 업데이트](../../apps/desktop/README.md#updates)의 호환성 조건도 확인한다.
 
-릴리스 담당자는 서명을 마친 NSIS 설치형 EXE, Linux AppImage, macOS arm64 ZIP을 원래 파일 이름 그대로 한 디렉터리에 모은다. Windows 설치형에는 게시자와 일치하는 서명이 필요하고 macOS에는 같은 Developer ID로 서명한 앱이 필요하다. 동일한 피드 설정과 Windows 게시자 이름을 지정한 환경에서 저장소 루트에서 실행한다.
+서명을 마친 Windows x64 NSIS 설치형, Linux x86_64 AppImage와 macOS arm64 ZIP을 원래 파일 이름 그대로 한 폴더에 둔다. Windows 서명은 설정한 게시자와 일치해야 하고 macOS 앱은 같은 Developer ID로 서명한다. 위 환경 변수와 아래 셸 변수에 실제 값을 설정한 뒤 저장소 루트에서 실행한다.
 
 ```sh
 node apps/desktop/scripts/update-manifest.ts "$artifact_dir" "$version" "$storage_min" "$storage_max"
 ```
 
-두 저장소 버전은 릴리스에서 확인한 SQLite `PRAGMA user_version` 호환 범위의 양 끝값이다. 마지막 인자로 시간대가 있는 ISO 8601 릴리스 시각을 줄 수 있다. 생략하면 시각 필드를 추가하지 않는다. 명령은 각 파일을 읽어 SHA-512와 바이트 수를 계산하고 같은 디렉터리에 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`, `update-channel.json`을 쓴다. 사용자 지정 채널이면 파일 이름의 `latest`가 그 채널명으로 바뀐다. 담당자가 먼저 세 다운로드 파일을 피드 디렉터리에 올린 뒤 해당 채널의 YML 파일을 게시한다. `update-channel.json`은 패키징 설정과 대조할 수 있는 채널 기록이다. 이미 배포한 수동 설치 앱에는 채널 설정이 추가되지 않는다.
+`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. 마지막 인자로 시간대가 포함된 ISO 8601 시각을 추가할 수 있다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 SHA-512와 파일 크기를 계산해 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`과 `update-channel.json`을 같은 디렉터리에 쓴다. 다른 채널을 선택하면 `latest` 자리에 채널명이 들어간다. 세 다운로드 파일을 먼저 올리고 YML을 게시한다. 채널 기록은 패키징 설정과 대조한다.
 
 ## AUR 패키지
 
-[Publish AUR](../../.github/workflows/aur.yml)는 GitHub 릴리스를 공개할 때 사전 릴리스를 포함해 `corral-desktop-bin`을 갱신한다. 태그 push와 draft 생성만으로는 실행하지 않는다. 실패한 경우 main에서 워크플로를 수동 실행하고 공개된 태그를 입력한다.
+[Publish AUR](../../.github/workflows/aur.yml)는 `fromiron/corral`에서 정식 또는 사전 릴리스를 **공개할 때** `corral-desktop-bin`을 갱신한다. 태그 push나 초안 생성만으로 실행되지 않는다. 재실행은 `main`에서 공개된 태그를 지정한다. 태그는 `vX.Y.Z` 또는 뒤에 `-alpha.N`, `-beta.N`, `-rc.N`을 붙인 형식이어야 한다.
 
-main의 [패키지 템플릿](../../apps/desktop/aur/PKGBUILD)을 임시 디렉터리에 복사한다. 공개 AppImage와 SHA256SUMS.txt를 대조하고 해당 태그의 LICENSE와 데스크톱 파일의 해시를 계산한다. Arch에서 패키지를 빌드하고 .SRCINFO를 생성한다. 같은 버전이나 이전 버전은 건너뛴다. 생성된 PKGBUILD, .SRCINFO, corral.desktop만 AUR master에 push한다. 원본 템플릿은 변경하지 않는다.
+[패키징 스크립트](../../tools/release/aur.sh)는 `main`의 [PKGBUILD](../../apps/desktop/aur/PKGBUILD)와 데스크톱 파일을 임시 폴더에서 사용한다. 같은 버전과 이전 버전은 건너뛴다. 공개 AppImage를 `SHA256SUMS.txt`와 대조하고 태그의 LICENSE와 데스크톱 파일 해시를 계산한다. Arch에서 빌드 후 생성한 `PKGBUILD`, `.SRCINFO`, `corral.desktop`만 AUR의 `master`에 push한다.
 
-GitHub 환경 `aur`에서 main 브랜치와 v* 태그만 허용한다. 전용 SSH 개인키는 환경 secret `AUR_SSH_PRIVATE_KEY`에, 공개키는 AUR 관리 계정에 등록한다. 호스트 키 교체 시 [AUR](https://aur.archlinux.org/)의 Ed25519 지문을 확인하고 워크플로를 갱신한다.
+GitHub 환경 `aur`에는 `main` 브랜치와 `v*` 태그만 허용한다. 전용 SSH 개인 키는 환경 secret `AUR_SSH_PRIVATE_KEY`에, 공개 키는 AUR 관리 계정에 등록한다. 호스트 키 교체 시 [AUR](https://aur.archlinux.org/)의 Ed25519 지문을 확인한 뒤 워크플로를 갱신한다.

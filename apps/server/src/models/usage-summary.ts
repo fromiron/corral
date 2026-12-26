@@ -10,26 +10,10 @@ import { type Db, openReadOnlyDatabase } from '@corral/storage-sqlite';
 
 const hour = 3_600_000;
 const day = hour * 24;
-const measured = [
-  'tokens',
-  'input',
-  'uncached',
-  'read',
-  'write',
-  'output',
-  'costUsd',
-  'reportedUsd',
-  'estimatedUsd',
-  'subscriptionUsd',
-  'savingsUsd',
-  'uncachedUsd',
-  'readUsd',
-  'writeUsd',
-  'outputUsd',
-  'otherUsd',
-] as const;
 const costs = ['uncachedUsd', 'readUsd', 'writeUsd', 'outputUsd'] as const;
-type Values = Pick<UsageTotals, (typeof measured)[number]>;
+type Values = {
+  [K in keyof UsageTotals as null extends UsageTotals[K] ? K : never]: UsageTotals[K];
+};
 
 const point = (): UsagePoint => ({ tokens: null, costUsd: null, requests: 0 });
 function empty(): UsageTotals {
@@ -115,6 +99,9 @@ function amounts(u: ModelAttempt['usage']): Values {
   return values;
 }
 
+const sumKnown = (sum: number | null, value: number | null) =>
+  value === null ? sum : (sum ?? 0) + value;
+
 class Aggregate {
   readonly total = empty();
   private readonly sessions = new Set<string>();
@@ -130,10 +117,22 @@ class Aggregate {
     if (row.usage.costStatus === 'subscription') t.subscriptions++;
     if (values.input === null || values.output === null) t.missing++;
     if (values.costUsd === null) t.unpriced++;
-    for (const key of measured) {
-      const value = values[key];
-      if (value !== null) t[key] = (t[key] ?? 0) + value;
-    }
+    t.tokens = sumKnown(t.tokens, values.tokens);
+    t.input = sumKnown(t.input, values.input);
+    t.uncached = sumKnown(t.uncached, values.uncached);
+    t.read = sumKnown(t.read, values.read);
+    t.write = sumKnown(t.write, values.write);
+    t.output = sumKnown(t.output, values.output);
+    t.costUsd = sumKnown(t.costUsd, values.costUsd);
+    t.reportedUsd = sumKnown(t.reportedUsd, values.reportedUsd);
+    t.estimatedUsd = sumKnown(t.estimatedUsd, values.estimatedUsd);
+    t.subscriptionUsd = sumKnown(t.subscriptionUsd, values.subscriptionUsd);
+    t.savingsUsd = sumKnown(t.savingsUsd, values.savingsUsd);
+    t.uncachedUsd = sumKnown(t.uncachedUsd, values.uncachedUsd);
+    t.readUsd = sumKnown(t.readUsd, values.readUsd);
+    t.writeUsd = sumKnown(t.writeUsd, values.writeUsd);
+    t.outputUsd = sumKnown(t.outputUsd, values.outputUsd);
+    t.otherUsd = sumKnown(t.otherUsd, values.otherUsd);
   }
 }
 
@@ -175,66 +174,71 @@ export async function usageSummary(
   const providers = new Map<string, { stats: Aggregate; points: UsagePoint[] }>();
   const models = new Map<string, { provider: string; modelId: string; stats: Aggregate }>();
   const sessions = new Map<string, Aggregate>();
-  const reader = openReadOnlyDatabase(db.name);
-  try {
-    reader.exec('BEGIN');
-    const rows = reader.prepare<
-      [number, number, number, number, string | null, string | null],
-      { record: string; sessionId: string | null }
-    >(`
-   SELECT a.record_json AS record,s.id AS sessionId
-   FROM model_attempts a
-   LEFT JOIN runs r ON r.id=json_extract(a.record_json,'$.intent.owner.runId')
-   LEFT JOIN work_sessions s ON s.id=COALESCE(r.session_id,json_extract(a.record_json,'$.intent.owner.sessionId'))
-   WHERE a.rowid>? AND a.rowid<=? AND unixepoch(json_extract(a.record_json,'$.startedAt'),'subsec') BETWEEN ? AND ?
-     AND (? IS NULL OR COALESCE(r.project_id,s.project_id)=?)
- `);
-    const pageEnd = reader.prepare<[number], { last: number }>(
-      'SELECT rowid AS last FROM model_attempts WHERE rowid>? ORDER BY rowid LIMIT 1 OFFSET 511',
-    );
-    let after = 0;
-    for (;;) {
-      if (cancelled()) throw new Error('usage request cancelled');
-      const next = pageEnd.get(after)?.last;
-      for (const { record, sessionId } of rows.iterate(
-        after,
-        next ?? Number.MAX_SAFE_INTEGER,
-        begin / 1000,
-        end / 1000,
-        query.projectId ?? null,
-        query.projectId ?? null,
-      )) {
-        const row = JSON.parse(record) as ModelAttempt;
-        const { provider, modelId } = row;
-        if (row.policy?.auth === 'mock') continue;
-        available.add(provider);
-        if (query.provider && provider !== query.provider) continue;
-        const values = amounts(row.usage);
-        total.add(row, sessionId, values);
-        const source = slot(providers, provider, () => ({
-          stats: new Aggregate(),
-          points: buckets.map(point),
-        }));
-        source.stats.add(row, sessionId, values);
-        const bin = source.points[index(Date.parse(row.startedAt))];
-        if (bin) {
-          bin.requests++;
-          if (values.tokens !== null) bin.tokens = (bin.tokens ?? 0) + values.tokens;
-          if (values.costUsd !== null) bin.costUsd = (bin.costUsd ?? 0) + values.costUsd;
+  if (db.inTransaction || db.prepare('SELECT 1 FROM model_attempts LIMIT 1').get()) {
+    const reader = openReadOnlyDatabase(db.name);
+    try {
+      reader.exec('BEGIN');
+      const rows = reader.prepare<
+        [number, number, number, number, string | null, string | null],
+        { record: string; sessionId: string | null }
+      >(`
+     SELECT a.record_json AS record,s.id AS sessionId
+     FROM model_attempts a
+     LEFT JOIN runs r ON r.id=json_extract(a.record_json,'$.intent.owner.runId')
+     LEFT JOIN work_sessions s ON s.id=COALESCE(r.session_id,json_extract(a.record_json,'$.intent.owner.sessionId'))
+     WHERE a.rowid>? AND a.rowid<=? AND unixepoch(json_extract(a.record_json,'$.startedAt'),'subsec') BETWEEN ? AND ?
+       AND (? IS NULL OR COALESCE(r.project_id,s.project_id)=?)
+   `);
+      const pageEnd = reader.prepare<[number], { last: number }>(
+        'SELECT rowid AS last FROM model_attempts WHERE rowid>? ORDER BY rowid LIMIT 1 OFFSET 511',
+      );
+      let after = 0;
+      for (;;) {
+        if (cancelled()) throw new Error('usage request cancelled');
+        const next = pageEnd.get(after)?.last;
+        for (const { record, sessionId } of rows.iterate(
+          after,
+          next ?? Number.MAX_SAFE_INTEGER,
+          begin / 1000,
+          end / 1000,
+          query.projectId ?? null,
+          query.projectId ?? null,
+        )) {
+          const row = JSON.parse(record) as ModelAttempt;
+          const { provider, modelId } = row;
+          if (row.policy?.auth === 'mock') continue;
+          available.add(provider);
+          if (query.provider && provider !== query.provider) continue;
+          const values = amounts(row.usage);
+          total.add(row, sessionId, values);
+          const source = slot(providers, provider, () => ({
+            stats: new Aggregate(),
+            points: buckets.map(point),
+          }));
+          source.stats.add(row, sessionId, values);
+          const bin = source.points[index(Date.parse(row.startedAt))];
+          if (bin) {
+            bin.requests++;
+            bin.tokens = sumKnown(bin.tokens, values.tokens);
+            bin.costUsd = sumKnown(bin.costUsd, values.costUsd);
+          }
+          slot(models, JSON.stringify([provider, modelId]), () => ({
+            provider,
+            modelId,
+            stats: new Aggregate(),
+          })).stats.add(row, sessionId, values);
+          if (sessionId)
+            slot(sessions, sessionId, () => new Aggregate()).add(row, sessionId, values);
         }
-        slot(models, JSON.stringify([provider, modelId]), () => ({
-          provider,
-          modelId,
-          stats: new Aggregate(),
-        })).stats.add(row, sessionId, values);
-        if (sessionId) slot(sessions, sessionId, () => new Aggregate()).add(row, sessionId, values);
+        if (next === undefined) break;
+        after = next;
+        await yieldToServer();
       }
-      if (next === undefined) break;
-      after = next;
-      await yieldToServer();
+    } finally {
+      reader.close();
     }
-  } finally {
-    reader.close();
+  } else if (cancelled()) {
+    throw new Error('usage request cancelled');
   }
   const work = Array.from(sessions, ([sessionId, stats]) => ({ sessionId, total: stats.total }));
   const highlights = new Set<string>();

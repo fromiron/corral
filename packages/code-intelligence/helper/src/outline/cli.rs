@@ -237,7 +237,7 @@ pub fn outline_files(root: &Path, rels: &[String], rules: Option<&str>) -> Resul
 
 /// `--outline` entry point: dump the raw outline items per file so rule
 /// authors can validate a rule file against real sources, including the
-/// grammars the ast-grep CLI cannot load (objc/zig/r). Never writes files.
+/// grammars the ast-grep CLI cannot load (objc/r). Never writes files.
 pub fn run(root: &Path, args: &[String]) -> Result<(), crate::scan::ScanError> {
     use crate::scan::ScanError;
     use std::io::Write;

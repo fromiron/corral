@@ -167,6 +167,10 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
           const value = attribute ? element.getAttribute(attribute) : null;
           const own = value ? `${attribute}=${value}` : `#${index}`;
           if (kind !== 'part') return own;
+          if (value === 'meta') {
+            const entry = element.closest('article[data-testid^="entry-"]');
+            if (entry) return `data-testid=${entry.getAttribute('data-testid')}/${own}`;
+          }
           const item = element.closest(config.itemSelector);
           const parent = item && itemAttribute ? item.getAttribute(itemAttribute) : null;
           return `${itemAttribute}=${parent ?? '?'}/${own}`;
