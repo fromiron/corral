@@ -16,6 +16,18 @@ From a [source checkout](../../README.md#build-from-source), use `pnpm serve` fo
 
 Corral stores its own credentials in `credentials.json` with mode `0600`. Set `CORRAL_CONFIG_DIR` to a directory outside the workspace to override the default. On Unix, the default is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile`. On Windows it uses `%APPDATA%\corral\playbook-profile` when available. Disconnecting a provider leaves environment variables and external sign-ins in place.
 
+## Meeting judge
+
+Go to **Settings → Models → Meeting judge**, choose a method and click **Save meeting default**. Studio uses this choice for new meetings with at least two participants. Override it when creating a meeting or open **Participants** to change just that meeting.
+
+| Method | How to choose |
+| --- | --- |
+| Local · EmbeddingGemma 2 | The initial default. Install Local AI for on-device judging. Without it, Corral uses recent turns and rotation to pick a speaker and the secretary reviews replies directly. |
+| Connected chat model | Known input prices appear lowest first. Check the provider and subscription label when names match. For Luna on your Codex subscription, select **OpenAI Codex · Subscription**. |
+| Dedicated decision model | Connect an OpenAI or Google API key and select GPT-6 Luna or Gemini Decision 2. |
+
+An external judge receives the message, recent turns, candidate names and roles to pick a speaker. With **Live notes** on, it separately reviews excerpts from questions, replies and the board after replies finish to decide what to record now. Each check can incur usage charges. **Take notes now** asks the secretary directly.
+
 ## Profiles
 
 Use **Settings → Models → Profiles → Add profile** to name a model for the CLI or give it separate context settings. Save to apply changes to future runs. When profiles changed elsewhere, the editor keeps your draft. Note your changes before choosing **Start from the latest**.

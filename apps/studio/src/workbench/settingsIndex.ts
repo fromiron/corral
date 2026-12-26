@@ -188,6 +188,12 @@ export function findSettings(query: string, available: Availability): SettingRow
           ...(['connections', 'profiles', 'localAi', 'images'] as const).map((id) =>
             row(`models:${id}`, 'models', (m) => m.Models.parts[id], 'models 모델'),
           ),
+          row(
+            'models:meetingJudge',
+            'models',
+            (m) => m.Models.parts.meetingJudge,
+            'meeting selector classifier decisions embeddinggemma 응답자 선정 자동 정리 판정 모델',
+          ),
           row('usage:limits', 'usage', (m) => m.WorkspaceUsage.limits, 'quota limits 한도 사용량'),
           row(
             'usage:requests',

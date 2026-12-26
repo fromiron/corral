@@ -951,6 +951,74 @@ test.describe('secretary failure', () => {
   });
 });
 
+test.describe('meeting judge in a connected workspace', () => {
+  test.use({ live: true, codexLogin: true });
+
+  test('creates with a chosen chat model and switches back to local in Participants', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/settings/models');
+    const method = page.getByRole('combobox', { name: 'Meeting judge type', exact: true });
+    const setting = page.getByRole('region', { name: 'Meeting judge', exact: true });
+    const saveDefault = setting.getByRole('button', { name: 'Save meeting default' });
+    await expect(method).toContainText('EmbeddingGemma 2');
+    await method.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'Dedicated decision model' }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await expect(setting.getByRole('alert')).toContainText('No connected decision model');
+    await expect(saveDefault).toBeDisabled();
+    await method.click();
+    await page.getByRole('option', { name: 'Connected chat model' }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await chooseModel(page, 'Meeting judge model', /Test B/);
+    await saveDefault.click();
+    await expect(
+      setting.getByRole('status').filter({ hasText: 'Saved for new meetings' }),
+    ).toBeVisible();
+    await expect(
+      setting.getByRole('button', { name: /Meeting judge model: Test B/ }),
+    ).toBeVisible();
+    await page.goto(`${corral.server.url}/projects/default`);
+    await page.getByRole('button', { name: 'New meeting', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
+    await expect(dialog.getByRole('button', { name: /Meeting judge model: Test B/ })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Meeting message' })).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').at(-1);
+    if (!id) throw new Error('Expected a new meeting');
+    expect((await meeting(page, id)).config.judge).toMatchObject({
+      kind: 'chat',
+      profileId: 'model-b',
+    });
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+    await page.reload();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page
+      .getByRole('banner')
+      .getByRole('button', { name: /Actions for/ })
+      .click();
+    await page.getByRole('menuitem', { name: 'Participants', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Meeting judge model: Test B/ })).toBeVisible();
+    await method.click();
+    await page.getByRole('option', { name: /EmbeddingGemma 2/ }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    const save = page.getByRole('button', { name: 'Save meeting judge' });
+    await save.click();
+    await expect(save).toBeHidden();
+    await expect(method).toContainText('EmbeddingGemma 2');
+    expect((await meeting(page, id)).config.judge).toBeUndefined();
+    await page.goto(`${corral.server.url}/settings/models`);
+    await expect(
+      setting.getByRole('button', { name: /Meeting judge model: Test B/ }),
+    ).toBeVisible();
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
 async function renameMeeting(tab: Page, name: string) {
   await tab
     .getByRole('banner')

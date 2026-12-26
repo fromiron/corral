@@ -15,6 +15,10 @@ Corral은 사람이 고른 모델과 실행 주체를 고정한다. 연결 실�
 - 연결 해제는 Corral이 저장한 해당 자격만 지운다. 환경 변수, 외부 로그인, 프로필과 엔드포인트 정의는 유지한다. 키만으로 인증할 수 없는 공급자는 저장 전에 거절한다. 자격을 얻지 못하면 모델을 부르지 않고 인증 실패와 미전송 사실을 기록한다.
 - 이미지 생성은 구독 로그인을 제외한 연결과 직접 적은 이미지 모델을 `openai-images` 프로필에 묶는다. 새 ID는 연결 모델과 같은 방식으로 만들고 충돌하면 `-2`부터 붙인다. 저장 후에는 ID가 바뀌지 않는다. 작성창에서 고른 프로필은 이번 요청에만 적용한다. 이미지 **입력** 지원은 별도로 확인한다. [이미지 호출과 산출물](desktop-contract.md)을 따른다.
 
+- Pi의 [모델 가져오기](../../apps/server/src/models/imports/parsers.ts)는 `models.json`에서 `type`이 없거나 `chat`인 항목만 채팅 프로필로 제안한다. `classifier`와 `image`는 같은 ID의 채팅 모델과 구분하며 이 경로로 가져오지 않는다. 이미지 입력이 가능한 채팅 모델도 채팅에 속한다.
+- [회의 판정 모델](../../apps/server/src/models/registry.ts)은 연결된 채팅 프로필이나 내장 공급자의 전용 판정 모델 중에서 고른다. 채팅은 저장한 프로필과 공급자·모델 ID가 일치해야 한다. 전용 모델은 Pi의 `classifier` 목록과 호출 경로를 쓴다. [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions)는 API 키로 `POST /v1/decisions`를 호출한다. Pi 1.11.0의 Google 키 연결에는 전용 목록이 없어 [Gemini Decision 2](https://aistudio.google.com/docs/decisions-api)를 별도로 제공하고 [Google 형식](../../apps/server/src/models/meeting-judge.ts)으로 `POST /v1beta/decisions`를 호출한다.
+- 응답자 선정과 실시간 정리 판정은 각각 한 번만 요청하고 5초까지 기다린다. 연결이 끊기거나 유효한 판정을 받지 못하면 로컬 방식을 쓴다. 다른 연결로 자동 전환하지 않는다. [회의 판정의 적용 범위](features/meeting-decisions.md)를 따른다.
+
 ## 호환 엔드포인트와 설정 우선순위
 
 [프로필 편집기](../../apps/studio/src/pages/models/ModelProfilesEditor.tsx)는 로컬 검증을 통과한 초안만 서버에 미리 보낸다. 다른 초안의 미리보기를 재사용하지 않는다. 저장할 때 서버가 다시 검증하고 편집을 시작한 뒤 같은 설정이 바뀌었으면 덮어쓰지 않는다.
@@ -55,7 +59,7 @@ Core와 SDK, 일반·격리 작업 프로세스 모두 [호스트의 모델 연�
 
 ### 재시도와 응답 종료
 
-[관리형 스트림](../../packages/adapter-pi/src/request-retry.ts)은 첫 시도 뒤 최대 두 번 더 보낸다. 추론 반복, 일시 오류, 컨텍스트 초과 복구가 같은 두 번을 나눠 쓴다. 공급자와 SDK의 자체 재시도를 겹치지 않는다. 호스트는 독립 검토와 목표 판정에 이 자동 재시도를 적용하지 않는다.
+[관리형 스트림](../../packages/adapter-pi/src/request-retry.ts)은 첫 시도 뒤 최대 두 번 더 보낸다. 추론 반복, 일시 오류, 컨텍스트 초과 복구가 같은 두 번을 나눠 쓴다. 공급자와 SDK의 자체 재시도를 겹치지 않는다. 호스트는 독립 검토와 목표 판정, 회의 판정에 이 자동 재시도를 적용하지 않는다.
 
 | 관측 | 처리 |
 |---|---|

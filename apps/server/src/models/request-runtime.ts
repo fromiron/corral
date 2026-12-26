@@ -11,12 +11,15 @@ import type {
 import { accountModelStream } from '@corral/pi-runtime-port';
 import {
   type AssistantMessage,
+  type ClassifierOptions,
   createAssistantMessageEventStream,
   type Model,
   type Models,
   normalizeContext,
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
+
+import type { DecisionResult, JudgeRequest } from './meeting-judge.ts';
 
 export function cancellationFromSignal(signal: AbortSignal): DecisionCancellation {
   return {
@@ -65,6 +68,126 @@ export class ModelRequestRuntime {
     if (remaining <= 0) this.cooldowns.delete(provider);
     return Math.max(0, remaining);
   }
+  private attempt(
+    model: Pick<ModelAttempt, 'provider' | 'modelId'>,
+    intent: ModelRequestIntent,
+    subscription = false,
+  ): ModelAttempt {
+    return {
+      version: 2,
+      attemptId: this.options.newId?.() ?? randomUUID(),
+      intent,
+      provider: model.provider,
+      modelId: model.modelId,
+      startedAt: (this.options.now?.() ?? new Date()).toISOString(),
+      endedAt: null,
+      status: 'started',
+      payloadHash: null,
+      payloadBytes: null,
+      firstEventAt: null,
+      failure: null,
+      usage: {
+        version: 2,
+        inputTokens: null,
+        outputTokens: null,
+        reasoningTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        source: 'unknown',
+        costStatus: subscription ? 'subscription' : 'unknown',
+        costUsd: null,
+      },
+    };
+  }
+
+  async classify(
+    request: JudgeRequest,
+    signal: AbortSignal,
+    subscription: boolean,
+    send: typeof fetch,
+    dispatch: (options: ClassifierOptions) => Promise<DecisionResult>,
+  ): Promise<DecisionResult | null> {
+    const { judge, sessionId, roundId } = request;
+    const id = `${request.purpose}_${roundId}`;
+    const now = () => (this.options.now?.() ?? new Date()).toISOString();
+    const attempt = this.attempt(
+      judge,
+      {
+        requestId: id,
+        owner: { kind: 'draft', id, sessionId },
+        purpose: request.purpose,
+        revision: 0,
+      },
+      subscription,
+    );
+    if (this.retryAfterMs(judge.provider)) return null;
+    const release = await this.options.acquire(cancellationFromSignal(signal));
+    let finish: (() => void) | null | undefined;
+    let response: { status: number; headers: Headers } | undefined;
+    try {
+      signal.throwIfAborted();
+      if (this.retryAfterMs(judge.provider)) return null;
+      const revision = this.options.quotaRevision?.(judge.provider);
+      finish = request.reserve?.();
+      if (finish === null) return null;
+      this.options.store.put(attempt);
+      try {
+        const decision = await dispatch({
+          signal,
+          maxRetries: 0,
+          fetch: async (input, init) => {
+            signal.throwIfAborted();
+            const received = await send(input, init);
+            response = { status: received.status, headers: received.headers };
+            this.options.onResponseHeaders?.(judge.provider, received.headers, now(), revision);
+            return received;
+          },
+        });
+        const usage = decision.usage;
+        if (usage) {
+          attempt.usage = {
+            ...attempt.usage,
+            source: 'reported',
+            inputTokens: usage.input + usage.cacheRead + usage.cacheWrite,
+            outputTokens: usage.output,
+            cacheReadTokens: usage.cacheRead,
+            cacheWriteTokens: usage.cacheWrite,
+            ...(!subscription && usage.cost
+              ? {
+                  costUsd: usage.cost.total,
+                  costStatus: usage.cost.totalFromProvider ? 'reported' : 'estimated',
+                }
+              : {}),
+          };
+        }
+        if (signal.aborted || decision.stopReason === 'aborted') attempt.status = 'cancelled';
+        else if (decision.stopReason === 'stop') attempt.status = 'completed';
+        else {
+          attempt.status = 'failed';
+          attempt.failure = providerFailure(decision.errorMessage ?? '', response, {
+            responseStarted: false,
+          });
+          if (attempt.failure.code === 'RATE_LIMIT' && attempt.failure.retryAfterMs)
+            this.cooldowns.set(
+              judge.provider,
+              Date.parse(now()) +
+                Math.max(this.retryAfterMs(judge.provider), attempt.failure.retryAfterMs),
+            );
+        }
+        return attempt.status === 'completed' ? decision : null;
+      } catch {
+        attempt.status = signal.aborted ? 'cancelled' : 'failed';
+        return null;
+      } finally {
+        attempt.endedAt = now();
+        this.options.store.put(attempt);
+      }
+    } finally {
+      finish?.();
+      release();
+    }
+  }
+
   stream(
     models: Pick<Models, 'streamSimple'>,
     model: Model<string>,
@@ -84,31 +207,11 @@ export class ModelRequestRuntime {
     const quotaRevision = this.options.quotaRevision?.(model.provider);
     const signal = options.signal ?? new AbortController().signal;
     const normalizedContext = normalizeContext(context);
-    const attempt: ModelAttempt = {
-      version: 2,
-      attemptId: this.options.newId?.() ?? randomUUID(),
+    const attempt = this.attempt(
+      { provider: model.provider, modelId: model.id },
       intent,
-      provider: model.provider,
-      modelId: model.id,
-      startedAt: now(),
-      endedAt: null,
-      status: 'started',
-      payloadHash: null,
-      payloadBytes: null,
-      firstEventAt: null,
-      failure: null,
-      usage: {
-        version: 2,
-        inputTokens: null,
-        outputTokens: null,
-        reasoningTokens: null,
-        cacheReadTokens: null,
-        cacheWriteTokens: null,
-        source: 'unknown',
-        costStatus: billing?.subscription ? 'subscription' : 'unknown',
-        costUsd: null,
-      },
-    };
+      billing?.subscription,
+    );
     const save = () => this.options.store.put(attempt);
     let lease: ReturnType<NonNullable<RequestRuntimeOptions['adopt']>> | undefined;
     let providerReportedUsage = false;
@@ -270,7 +373,8 @@ export class ModelRequestRuntime {
           contextWindow: model.contextWindow,
           maxOutputTokens: model.maxTokens,
           cacheRetention: options.cacheRetention ?? 'short',
-          maxRetries: 2,
+          maxRetries:
+            intent.purpose === 'meeting_judge' || intent.purpose === 'meeting_notes_judge' ? 0 : 2,
           providerRetries: 0,
           ...(snapshot
             ? {

@@ -7,6 +7,7 @@ import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { ImageProfileSettings } from './ImageProfileSettings.tsx';
 import { LocalAiPanel } from './LocalAiPanel.tsx';
+import { MeetingJudgeSettings } from './MeetingJudgeSettings.tsx';
 import { ModelConnections } from './ModelConnections.tsx';
 import {
   ModelProfilesEditor,
@@ -44,6 +45,9 @@ export function ModelSettingsPage() {
           ) : (
             <>
               {loaded ? <ModelRoles profiles={profiles} /> : null}
+              <div {...target('models:meetingJudge')} className="outline-none">
+                {config ? <MeetingJudgeSettings config={config} /> : null}
+              </div>
               <div {...target('models:connections')} className="outline-none">
                 {/* Drawn once the lists are read, so its first rows are not announced as new. */}
                 {loaded ? (

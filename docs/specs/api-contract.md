@@ -15,6 +15,9 @@
 
 | 요청 | 외부 계약 |
 |---|---|
+| `GET /meeting-judges` | 연결된 채팅 프로필과 전용 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
+| `GET`, `PUT /settings/meeting-judge` | 새 회의 기본값을 읽거나 저장한다. 저장할 때 `choice`와 작업공간 설정의 `expectedRevision`을 보낸다. `null`은 로컬 방식이다. |
+| `PUT /sessions/:sessionId/meeting/judge` | `judge`와 해당 세션의 `expectedRevision`을 보낸다. `null`로 로컬 방식으로 돌아간다. 새 회의 기본값은 바뀌지 않는다. |
 | `POST /runs/branch/preview` | [MessageBranchPoint](../../packages/contracts/src/session-continuity.ts)로 원래 요청 시작점이나 결과 버전 하나를 고른다. 사본을 만들거나 실행하지 않는다. |
 | `POST /runs/branch` | 검토한 지점에 명령 ID와 미리보기의 `expectedHash`를 함께 보낸다. 기준이 바뀌면 새로 확인한다. |
 | `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 개별 시작 실패를 전체 미접수로 해석하지 않는다. |

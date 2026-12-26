@@ -13,6 +13,19 @@ const ASKS_FOR_MORE = new RegExp(
 const POINTS_BACK =
   /^(?:그거|그건|그게|그걸|그것|그중|그 중|방금|아까|それ|その|そっち|そこ|さっき|今の)|^(?:that|it|those)\b/iu;
 
+export const isBareProbe = (message: string) => PROBE_ONLY.test(message.normalize('NFC').trim());
+
+const CLOSING =
+  /^(?:(?:네|넵|예|확인했습니다|알겠습니다|알겠어요|ok|okay|understood|got it|はい|了解です) )*(?:감사합니다|고맙습니다|고마워요?|수고하셨습니다|thanks(?: everyone| all)?|thank you(?: everyone| all)?|ありがとう(?:ございます)?)(?: (?:오늘은 )?여기까지(?: 할게요| 하죠|입니다)?| that's all| for now)?$/iu;
+
+export function isClosing(message: string): boolean {
+  const text = message
+    .normalize('NFKC')
+    .replace(/[\s.,!~…。、]+/gu, ' ')
+    .trim();
+  return CLOSING.test(text);
+}
+
 export function followsUp(message: string): boolean {
   const text = message.normalize('NFC').trim();
   return PROBE_ONLY.test(text) || ASKS_FOR_MORE.test(text) || POINTS_BACK.test(text);
