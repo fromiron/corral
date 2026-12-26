@@ -544,6 +544,8 @@ it('distinguishes a changed amount from a board reference or a repeated claim fo
   expect(review('９').context.state).toMatchObject({ newQuantities: ['9'] });
   expect(review('20').context.state).not.toHaveProperty('newQuantities');
   expect(review('20 kg').context.state).toMatchObject({ newQuantities: ['20kg'] });
+  expect(review('20 마리').context.state).toMatchObject({ newQuantities: ['20마리'] });
+  expect(review('20그루').context.state).toMatchObject({ newQuantities: ['20그루'] });
 });
 
 it('rejects incomplete probability tables before an unsupported skip can discard replies', () => {
@@ -632,6 +634,14 @@ it.skipIf(process.env.CORRAL_LOCAL_AI_LIVE !== '1' || !process.env.CORRAL_LOCAL_
         ['기부액이 16만원 정도 될 거라는 소식을 전해 들었다.'],
       ),
     ).toBe('unverifiedFacts');
+
+    const inventory = '동물원 수달이 17마리 남았다는 보고는 확인이 필요합니다.';
+    expect(await judge([['P1', inventory.replace('수달', '비버')]], [inventory])).toBe(
+      'unverifiedFacts',
+    );
+    expect(await judge([['P1', inventory.replace('남았', '줄었')]], [inventory])).toBe(
+      'unverifiedFacts',
+    );
 
     expect(
       await judge([

@@ -59,7 +59,7 @@ export function relevantCards(board: NoteCard[], message: string, last: string) 
 }
 
 const quantity =
-  /([-+]?\d+(?:[.,]\d+)*)(?:[ \t]*(%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억]?원|건|도|장|(?:km|cm|mm|ms|kg|mg|mb|gb|m|g)(?![a-z])))?/g;
+  /([-+]?\d+(?:[.,]\d+)*)(?:[ \t]*(%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억]?원|건|도|장|마리|그루|권|곳|톤|(?:km|cm|mm|ms|kg|mg|mb|gb|m|g)(?![a-z])))?/g;
 
 function measurements(text: string) {
   const normalized = text.normalize('NFKC').toLowerCase().replaceAll('−', '-');
@@ -105,10 +105,10 @@ function matchingSides(current: Measurements, previous: Measurements) {
   const claim = current[0]!.match;
   const note = previous[0]!.match;
   const subject = before(note);
-  const predicate = after(note).slice(0, 2);
+  const predicate = after(note).slice(0, 3);
   return (
     Number(subject.length >= 2 && before(claim).endsWith(subject)) +
-    Number(predicate.length === 2 && after(claim).startsWith(predicate))
+    Number(predicate.length === 3 && after(claim).startsWith(predicate))
   );
 }
 
