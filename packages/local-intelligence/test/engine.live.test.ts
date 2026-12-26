@@ -100,6 +100,16 @@ describe.skipIf(!live)('local embedding engine with the real model', () => {
         expect(result).not.toHaveProperty('needsReply');
       }
       expect(answers).toEqual(['a', 'b']);
+      for (const history of [turns, turns.toReversed()]) {
+        const result = await selector.select({
+          participants,
+          message: '직전에 말씀 주신 분, 다른 예시도 드실 수 있을까요?',
+          history,
+        });
+        expect(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId).toBe(
+          history.at(-1)?.participantId,
+        );
+      }
     } finally {
       await instance.close();
     }

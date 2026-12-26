@@ -28,7 +28,7 @@ Go to **Settings → Models → Meeting judge**, choose a method and click **Sav
 | Connected chat model | Browse recent models first or choose **Lowest input price** to compare costs. Check the provider and subscription label when names match. For Luna on your Codex subscription, select **OpenAI Codex · Subscription**. |
 | Dedicated decision model | Connect an OpenAI or Google API key and select GPT-6 Luna or Gemini Decision 2. |
 
-For Korean conversations, the local judge uses the last speaker and recent turns to route follow-ups. For live notes it checks who spoke and compares the replies with the board. Both checks run on your device.
+For Korean conversations, the local judge uses recent turns to tell whether you want the last speaker to continue or someone else to weigh in. For live notes it checks who spoke and compares the replies with the board. Both checks run on your device.
 
 An external judge receives the message, recent turns, candidate names and roles to pick a speaker. With **Live notes** on, it separately reviews excerpts from questions, replies and the board after replies finish to decide what to record now. It labels speakers across turns and highlights quantities missing from the board. When a reply repeats a number, the judge may also receive the surrounding phrases to check whether the subject or outcome changed. Each check can incur usage charges. **Take notes now** asks the secretary directly.
 

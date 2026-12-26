@@ -66,19 +66,42 @@ export function blendedScores(scores: ParticipantSimilarity[]): MeetingSelectorR
 }
 
 const recent = coefficients(participant.recent, [participant.scale], embeddingSize)[0]!;
+const intent = coefficients(
+  participant.intent.coefficients,
+  participant.intent.scale,
+  embeddingSize + 1,
+);
+
+function speakerIntent(query: Float32Array) {
+  const relativeToTopic = (row: Float64Array) => row[0]! + dot(query, row, 1);
+  const same = relativeToTopic(intent[0]!);
+  const other = relativeToTopic(intent[1]!);
+  if (same - Math.max(0, other) > participant.intent.continueMargin) return 'continue';
+  if (other - Math.max(0, same) > participant.intent.otherMargin) return 'other';
+  return 'topic';
+}
 
 function rankParticipants(
   scores: ParticipantSimilarity[],
   query: Float32Array,
   lastSpeaker: string,
 ) {
+  const request = speakerIntent(query);
+  if (request === 'continue') {
+    return scores.map(({ participantId }) => ({
+      participantId,
+      score: Number(participantId === lastSpeaker),
+    }));
+  }
   const continuation = participant.bias + dot(query, recent);
-  const logits = scores.map(
-    ({ participantId, role, history }) =>
+  const logits = scores.map(({ participantId, role, history }) => {
+    if (request === 'other' && participantId === lastSpeaker) return -Infinity;
+    return (
       (role === null ? 0 : role * participant.role + participant.withRole) +
       (history === null ? 0 : history * participant.history + participant.withHistory) +
-      (participantId === lastSpeaker ? continuation : 0),
-  );
+      (participantId === lastSpeaker ? continuation : 0)
+    );
+  });
   const max = Math.max(...logits);
   const weights = logits.map((logit) => Math.exp(logit - max));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
