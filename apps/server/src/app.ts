@@ -59,6 +59,8 @@ import {
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
   MeetingConfig,
+  MeetingJudge,
+  MeetingJudgeUpdate,
   MeetingRoundRequest,
   MeetingWithdrawDecisionRequest,
   MessageBranchPoint,
@@ -402,6 +404,7 @@ export interface ServerOptions {
 }
 
 export interface LiveModels {
+  decisionFetch?: typeof fetch;
   /** pi-ai's model catalog, resolving request auth from `credentials`. */
   models: MutableModels;
   credentials: CredentialStore;
@@ -717,6 +720,7 @@ async function createCorralServer(
       workspace.config.modelProfiles ?? (await options.live.defaultProfiles?.()) ?? [],
       {
         credentials: options.live.credentials,
+        ...(options.live.decisionFetch ? { decisionFetch: options.live.decisionFetch } : {}),
         getDeviceId: options.live.getDeviceId,
         ...(options.live.subscriptionModels
           ? { subscriptionModels: options.live.subscriptionModels }
@@ -1076,6 +1080,13 @@ async function createCorralServer(
   // meeting rounds start each answer as its own Run through the same Coordinator.
   const meetings = new MeetingService({
     meetingBudgets,
+    ...(registry
+      ? {
+          judgeParticipants: (request) => registry.judgeParticipants(request),
+          judgeNotes: (request, judge, signal, reserve) =>
+            registry.judgeNotes(request, judge, signal, reserve, local?.meeting.rankNotes),
+        }
+      : {}),
     meetingReadsAllowed: (id) => files.meetingReadsAllowed(id),
     webSearch: inputs.webSearchEnabled,
     ...(local
@@ -1112,6 +1123,7 @@ async function createCorralServer(
                   systemPrompt: request.systemPrompt,
                   content: request.content,
                   operationId: `meeting_notes_${request.roundId}`,
+                  sessionId: request.sessionId,
                   onDispatch: reserve,
                   profileId: request.modelProfile,
                   ...(request.reasoning ? { reasoning: request.reasoning } : {}),
@@ -1486,7 +1498,7 @@ async function createCorralServer(
 
   // ── models ─────────────────────────────────────────────────────────
   // Status and expiry only; tokens never appear in these answers.
-  app.get('/api/v1/model-profiles', async () => registry?.profilesView() ?? []);
+  app.get('/api/v1/model-profiles', async () => registry?.profilesView('newest') ?? []);
   app.get('/api/v1/model-auth', async () => registry?.authView() ?? []);
   type ProviderParams = { Params: { providerId: string } };
   app.post<ProviderParams>('/api/v1/models/providers/:providerId/quota', async (request, reply) => {
@@ -1677,6 +1689,46 @@ async function createCorralServer(
     registry?.setModelContextWindows(written.config.modelContextWindows ?? [], written.revision);
     return { choice: body.choice, revision: written.revision };
   });
+  const meetingJudgeSetting = '/api/v1/settings/meeting-judge';
+  app.get(meetingJudgeSetting, async (_request, reply) => {
+    try {
+      const { config, revision } = readWorkspaceConfig(workspace.root);
+      return reply.header('Cache-Control', 'private, no-store').send({
+        choice: config.newMeetingJudge ?? null,
+        revision,
+      });
+    } catch {
+      return fail(reply, 'SCHEMA_INVALID', 'workspace configuration is invalid');
+    }
+  });
+  app.put(meetingJudgeSetting, async (request, reply) => {
+    const body = parse(
+      z.strictObject({
+        choice: MeetingJudge.nullable(),
+        expectedRevision: z.string().min(1).max(100),
+      }),
+      request,
+      reply,
+    );
+    if (!body) return reply;
+    if (body.choice && !(await registry?.canJudge(body.choice)))
+      return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
+    const written = writeConfigFields(
+      workspace.root,
+      { newMeetingJudge: body.choice },
+      body.expectedRevision,
+    );
+    if (!written.ok)
+      return fail(
+        reply,
+        written.conflict ? 'REVISION_CONFLICT' : 'SCHEMA_INVALID',
+        written.errors.join('; '),
+      );
+    workspace.config = written.config;
+    workspace.configRevision = written.revision;
+    registry?.setModelContextWindows(written.config.modelContextWindows ?? [], written.revision);
+    return { choice: body.choice, revision: written.revision };
+  });
   app.get('/api/v1/model-config', async (_request, reply) => {
     if (!registry) return noLive(reply);
     let snapshot: ReturnType<typeof readWorkspaceConfig>;
@@ -1690,6 +1742,9 @@ async function createCorralServer(
         snapshot.config.modelProfiles ?? (await options.live?.defaultProfiles?.()) ?? [],
       modelProviders: snapshot.config.modelProviders ?? [],
       modelContextWindows: snapshot.config.modelContextWindows ?? [],
+      ...(snapshot.config.newMeetingJudge
+        ? { newMeetingJudge: snapshot.config.newMeetingJudge }
+        : {}),
       usingDefaults: snapshot.config.modelProfiles === undefined,
       revision: snapshot.revision,
       effectiveProfiles: registry.contextPolicies(
@@ -5005,6 +5060,8 @@ async function createCorralServer(
     if (!body) return reply;
     if (body.projectId === ASSISTANT_PROJECT_ID && body.meeting)
       return fail(reply, 'CAPABILITY_DENIED', 'A meeting belongs to a project.');
+    if (body.meeting?.judge && !(await registry?.canJudge(body.meeting.judge)))
+      return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
     return sessionReply(reply, await corrals.createSession(body), true);
   });
   const cliProjectFolder = db.prepare(
@@ -5808,6 +5865,18 @@ async function createCorralServer(
       );
     return reply.send({ ...result, view: await meetings.view(sessionId) });
   };
+  app.get('/api/v1/meeting-judges', async () => registry?.meetingJudges() ?? []);
+  app.put<{ Params: { sessionId: string } }>(
+    '/api/v1/sessions/:sessionId/meeting/judge',
+    async (request, reply) => {
+      const body = parse(MeetingJudgeUpdate, request, reply);
+      if (!body) return reply;
+      if (body.judge && !(await registry?.canJudge(body.judge)))
+        return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
+      const { sessionId } = request.params;
+      return meetingReply(reply, sessionId, await meetings.setJudge(sessionId, body));
+    },
+  );
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/meeting',
     async (request, reply) =>

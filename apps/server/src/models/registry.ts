@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { aborted } from 'node:util';
 import {
   ContextMeter,
   type EndpointSpec,
@@ -11,6 +12,9 @@ import {
 import { providerFailure } from '@corral/adapter-pi/request-policy';
 import type {
   AgentStartInput,
+  DecisionCancellation,
+  MeetingJudge,
+  MeetingJudgeOption,
   ModelProfileSnapshot,
   ModelRequestIntent,
   ProfileContextOverrides,
@@ -22,12 +26,16 @@ import { AnswerReviewDecision, canonicalJson, ReviewDecision } from '@corral/con
 import {
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
+  type MeetingNotesRequest,
   type ModelContextWindow,
   type ModelResolution,
   type ModelResolver,
+  newestModels,
+  type ReserveNote,
   resolveProfileContext,
   type ShownModel,
 } from '@corral/core';
+import type { LocalIntelligence } from '@corral/local-intelligence';
 import { accountModelStream, withSessionAffinityOptions } from '@corral/pi-runtime-port';
 import type {
   Api,
@@ -60,6 +68,19 @@ import {
   registeredEndpointIds,
   type ValueSource,
 } from './endpoints.ts';
+import {
+  chatSelection,
+  decisionSelection,
+  GOOGLE_DECISION,
+  GOOGLE_DECISION_PRICE,
+  googleDecision,
+  type JudgeRequest,
+  judgeInput,
+  localNoteAction,
+  noteInput,
+  noteSelection,
+  type SpeakerRequest,
+} from './meeting-judge.ts';
 import { ModelRequestRuntime, type RequestRuntimeOptions } from './request-runtime.ts';
 
 const TEXT_MAX_OUTPUT_TOKENS = 6000;
@@ -205,6 +226,7 @@ export interface ModelProfileView {
   providerName: string;
   modelId: string;
   modelName: string | null;
+  releaseDate?: string;
   available: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;
@@ -219,6 +241,7 @@ export interface ModelProfileView {
 }
 
 export interface RegistryOptions {
+  decisionFetch?: typeof fetch;
   configRevision?: string;
   credentials: CredentialStore;
   getDeviceId(): string;
@@ -360,6 +383,8 @@ export class ModelRegistry implements ModelResolver {
       }
     };
     return admitted ||
+      intent.purpose === 'meeting_judge' ||
+      intent.purpose === 'meeting_notes_judge' ||
       intent.purpose === 'goal_judgement' ||
       intent.purpose === 'independent_review'
       ? open()
@@ -706,6 +731,174 @@ export class ModelRegistry implements ModelResolver {
     return auth?.auth.apiKey ?? null;
   }
 
+  async meetingJudges(): Promise<MeetingJudgeOption[]> {
+    const choices: MeetingJudgeOption[] = [];
+    const rates = (provider: string, { input, output }: { input: number; output: number }) => {
+      if (this.status.get(provider)?.method === 'oauth') return { subscription: true };
+      if (!this.isBuiltin(provider) || (!input && !output)) return {};
+      return { price: { input, output } };
+    };
+    for (const profile of this.profilesView()) {
+      const { profileId, provider, modelId } = profile;
+      if (
+        !profile.available ||
+        !profile.method ||
+        this.shadowedLogin(provider) ||
+        !this.status.get(provider)?.models.some((m) => m.id === modelId)
+      )
+        continue;
+      const model = this.models.getModel(provider, modelId);
+      if (!model) continue;
+      choices.push({
+        judge: { kind: 'chat', profileId, provider, modelId },
+        ...(profile.releaseDate ? { releaseDate: profile.releaseDate } : {}),
+        name:
+          profile.source === 'profile' && profileId !== modelId
+            ? `${model.name} · ${profileId}`
+            : model.name,
+        providerName: profile.providerName,
+        ...rates(provider, model.cost),
+      });
+    }
+    for (const model of await this.models.getAvailableOfType('classifier')) {
+      const { provider, id: modelId, name, cost } = model;
+      if (!this.isBuiltin(provider) || !this.isConnection(provider)) continue;
+      choices.push({
+        judge: { kind: 'classifier', provider, modelId },
+        ...this.modelDate(provider, modelId),
+        name,
+        providerName: this.providerName(provider),
+        ...rates(provider, cost),
+      });
+    }
+    if (this.isBuiltin('google') && this.status.get('google')?.method === 'api_key')
+      choices.push({
+        judge: { kind: 'classifier', provider: 'google', modelId: GOOGLE_DECISION },
+        ...this.modelDate('google', GOOGLE_DECISION),
+        name: 'Gemini Decision 2',
+        providerName: this.providerName('google'),
+        price: GOOGLE_DECISION_PRICE,
+      });
+    return choices;
+  }
+
+  private judgeProfile(judge: Extract<MeetingJudge, { kind: 'chat' }>) {
+    const resolved = this.resolve(judge.profileId, 'live');
+    if (
+      !resolved.ok ||
+      resolved.snapshot.provider !== judge.provider ||
+      resolved.snapshot.modelId !== judge.modelId ||
+      !this.isConnection(judge.provider) ||
+      !this.status.get(judge.provider)?.models.some((m) => m.id === judge.modelId)
+    )
+      return null;
+    return resolved.snapshot;
+  }
+
+  async canJudge(judge: MeetingJudge, signal?: AbortSignal) {
+    if (judge.kind === 'chat') return !!this.judgeProfile(judge);
+    if (!this.isBuiltin(judge.provider) || !this.isConnection(judge.provider)) return false;
+    if (judge.provider === 'google')
+      return judge.modelId === GOOGLE_DECISION && this.status.get('google')?.method === 'api_key';
+    return (await this.models.getAvailableOfType('classifier', judge.provider, { signal })).some(
+      (m) => m.id === judge.modelId,
+    );
+  }
+
+  async judgeParticipants({ input, ...request }: SpeakerRequest) {
+    const result = await this.judge({ ...request, ...judgeInput(input), purpose: 'meeting_judge' });
+    if (result === null) return null;
+    return typeof result === 'string'
+      ? chatSelection(input, result)
+      : decisionSelection(input, result);
+  }
+
+  async judgeNotes(
+    request: MeetingNotesRequest,
+    judge: MeetingJudge | undefined,
+    cancellation: DecisionCancellation,
+    reserve: ReserveNote,
+    local?: LocalIntelligence['meeting']['rankNotes'],
+  ) {
+    if (!request.externalAgent && !this.textProfile(request.modelProfile, true)) return null;
+    if (judge && !cancellation.aborted) {
+      const { sessionId, roundId } = request;
+      const action = await this.judge(
+        {
+          purpose: 'meeting_notes_judge',
+          sessionId,
+          roundId,
+          judge,
+          reserve,
+          ...noteInput(request.review),
+        },
+        cancellation,
+      )
+        .then((result) => (result === null ? null : noteSelection(result)))
+        .catch(() => null);
+      if (action) return { action, remote: true };
+    }
+    if (!local || cancellation.aborted) return null;
+    const action = await localNoteAction(request.review, local, cancellation);
+    return action ? { action, remote: false } : null;
+  }
+
+  private async judge(request: JudgeRequest, cancellation?: DecisionCancellation) {
+    const stop = new AbortController();
+    const off = cancellation?.onCancel(() => stop.abort());
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]);
+    try {
+      if (cancellation?.aborted) return null;
+      const pending = this.dispatchJudge(request, signal);
+      return await Promise.race([pending, aborted(signal, pending).then(() => null)]);
+    } finally {
+      off?.();
+    }
+  }
+
+  private async dispatchJudge(request: JudgeRequest, signal: AbortSignal) {
+    const { judge, context, systemPrompt, purpose, sessionId, roundId } = request;
+    if (!this.requests || this.requests.retryAfterMs(judge.provider)) return null;
+    if (judge.kind === 'chat') {
+      const pinned = this.judgeProfile(judge);
+      if (!pinned) return null;
+      const answer = await this.requestOneText(
+        {
+          profileId: judge.profileId,
+          exactProfile: true,
+          pinned,
+          meetingJudge: purpose,
+          sessionId,
+          operationId: `${purpose}_${roundId}`,
+          systemPrompt,
+          content: JSON.stringify(context.state),
+          maxTokens: 256,
+          ...(request.reserve ? { onDispatch: request.reserve } : {}),
+        },
+        signal,
+      );
+      return !signal.aborted && answer.ok && answer.stopReason === 'stop' ? answer.text : null;
+    }
+    if (!(await this.canJudge(judge, signal)) || signal.aborted) return null;
+    const { provider, modelId } = judge;
+    const model = this.models.getModelOfType('classifier', provider, modelId);
+    return this.requests.classify(
+      request,
+      signal,
+      this.status.get(provider)?.method === 'oauth',
+      this.options.decisionFetch ?? fetch,
+      async (options) => {
+        if (provider === 'google') {
+          const key = (await this.models.getAuth(provider, { signal }))?.auth.apiKey;
+          if (!key) throw new Error('Missing Gemini API key');
+          return googleDecision(key, context, options);
+        }
+        if (!model) throw new Error('Missing classifier');
+        return this.models.classify(model, context, options);
+      },
+    );
+  }
+
   textProfile(profileId: string | null, exactProfile = false) {
     const runnable = (view: ReturnType<ModelRegistry['profilesView']>[number]) =>
       view.available &&
@@ -725,6 +918,7 @@ export class ModelRegistry implements ModelResolver {
       operationId: string;
       profileId: string | null;
       exactProfile?: boolean;
+      meetingJudge?: JudgeRequest['purpose'];
       reasoning?: ReasoningPolicy;
       sessionId?: string;
       goalRunId?: string;
@@ -824,7 +1018,11 @@ export class ModelRegistry implements ModelResolver {
             id: operationId,
             ...(request.sessionId && { sessionId: request.sessionId }),
           },
-          purpose: review ? 'independent_review' : request.goalRunId ? 'goal_judgement' : 'draft',
+          purpose: review
+            ? 'independent_review'
+            : request.goalRunId
+              ? 'goal_judgement'
+              : (request.meetingJudge ?? 'draft'),
           revision: review?.round ?? 0,
         },
         false,
@@ -1024,6 +1222,17 @@ export class ModelRegistry implements ModelResolver {
     );
   }
 
+  private modelDate(provider: string, id: string) {
+    const releaseDate =
+      this.options.endpoints?.get(provider)?.createdDates?.get(id) ??
+      this.options.endpointModels?.catalog?.releaseDate(provider, id);
+    return releaseDate ? { releaseDate } : {};
+  }
+
+  private recentModels(provider: string, models: readonly Model<Api>[]) {
+    return newestModels(models, ({ id, name }) => ({ id, name, ...this.modelDate(provider, id) }));
+  }
+
   /**
    * Providers and their models for the profile editor and the connection list; no credentials
    * or status. Endpoint models carry each limit and ability with its source.
@@ -1042,7 +1251,7 @@ export class ModelRegistry implements ModelResolver {
           // A provider with a list it fetches may have none before it is connected.
           dynamic: Boolean(provider.refreshModels),
           methods: this.methods(provider.id),
-          models: provider.getModels().map((m) => {
+          models: this.recentModels(provider.id, provider.getModels()).map((m) => {
             const limits = endpoint ? limitsOf(endpoint, m.id) : null;
             return {
               id: m.id,
@@ -1220,7 +1429,7 @@ export class ModelRegistry implements ModelResolver {
    * Named profiles first, then the models of every connected provider that no named profile
    * already points at. Capabilities are worked out only for those connected models.
    */
-  profilesView(): ModelProfileView[] {
+  profilesView(order: 'provider' | 'newest' = 'provider'): ModelProfileView[] {
     const named = this.profiles.map((profile) => ({
       ...this.profileView(profile),
       source: 'profile' as const,
@@ -1233,7 +1442,9 @@ export class ModelRegistry implements ModelResolver {
     for (const provider of this.statusProviders()) {
       const status = this.status.get(provider);
       if (!status || !this.isConnection(provider) || !this.knownProvider(provider)) continue;
-      for (const model of status.models) {
+      const models =
+        order === 'newest' ? this.recentModels(provider, status.models) : status.models;
+      for (const model of models) {
         if (pointed.has(`${provider}\u0000${model.id}`)) continue;
         const id = connectionProfileId(provider, model.id);
         const owner = index.get(id);
@@ -1269,6 +1480,7 @@ export class ModelRegistry implements ModelResolver {
       providerName: this.providerName(profile.provider),
       modelId: profile.model,
       modelName: model?.name ?? null,
+      ...this.modelDate(profile.provider, profile.model),
       available: Boolean(model),
       reasoning: model?.reasoning ?? null,
       imageInput: model ? model.input.includes('image') : null,

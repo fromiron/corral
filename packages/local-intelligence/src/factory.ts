@@ -59,7 +59,7 @@ export interface LocalIntelligence {
   /** `<platform>-<arch>`, or null when the bundle has no runtime for this machine. */
   readonly target: string | null;
   readonly engine: LocalEmbeddingEngine;
-  readonly meeting: Pick<LocalMeetingSelector, 'select'>;
+  readonly meeting: Pick<LocalMeetingSelector, 'select' | 'rankNotes'>;
   status(): LocalAiStatus;
   /** Starts installing this release in the background unless it cannot or need not. */
   install(): LocalAiStatus;
@@ -121,12 +121,11 @@ export function createLocalIntelligence(options: LocalIntelligenceOptions = {}):
     threads: cpuThreads(arch, options.logicalCores ?? availableParallelism()),
   });
   let meetingSelector: LocalMeetingSelector | undefined;
+  const selector = () => (meetingSelector ??= new LocalMeetingSelector(engine, bundle.release));
   const meeting: LocalIntelligence['meeting'] = {
-    async select(input) {
-      if (engine.available() !== true) return null;
-      meetingSelector ??= new LocalMeetingSelector(engine, bundle.release);
-      return meetingSelector.select(input);
-    },
+    select: (input) => selector().select(input),
+    rankNotes: (message, examples, cancellation) =>
+      selector().rankNotes(message, examples, cancellation),
   };
   const installer = new BundleInstaller({
     root,

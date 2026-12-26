@@ -52,7 +52,33 @@ export const MeetingParticipant = z.strictObject({
 });
 export type MeetingParticipant = z.infer<typeof MeetingParticipant>;
 
-/** Local-only selection input: posted text and configured roles, never provider credentials. */
+const judgeModel = {
+  provider: z.string().min(1).max(128),
+  modelId: z.string().min(1).max(256),
+};
+const chatJudge = z.strictObject({ kind: z.literal('chat'), ...judgeModel, profileId: Identifier });
+const classifier = z.strictObject({ kind: z.literal('classifier'), ...judgeModel });
+export const MeetingJudge = z.discriminatedUnion('kind', [chatJudge, classifier]);
+export type MeetingJudge = z.infer<typeof MeetingJudge>;
+const MeetingJudgeUse = z.discriminatedUnion('kind', [
+  chatJudge.extend({ applied: z.boolean() }),
+  classifier.extend({ applied: z.boolean() }),
+]);
+export interface MeetingJudgeOption {
+  judge: MeetingJudge;
+  name: string;
+  providerName: string;
+  releaseDate?: string;
+  price?: { input: number; output: number };
+  subscription?: boolean;
+}
+export const MeetingJudgeUpdate = z.strictObject({
+  expectedRevision: z.int().positive(),
+  judge: MeetingJudge.nullable(),
+});
+export type MeetingJudgeUpdate = z.infer<typeof MeetingJudgeUpdate>;
+
+/** Host input. External judges get only the question, public turns, names and roles. */
 export interface MeetingSelectionInput {
   message: string;
   participants: {
@@ -85,7 +111,7 @@ export interface MeetingSelectorResult {
 export const MEETING_SELECTION_REASONS = {
   explicit: ['composer_recipients', 'request_minutes', 'rebuttal', 'saved_recipients'],
   mention: ['mention', 'participant_mention'],
-  address: ['addressed'],
+  address: ['addressed', 'follow_up', 'closing'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
   fallback: [
     'reply_target',
@@ -103,6 +129,7 @@ export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrate
 /** How a round's recipients were chosen, kept with the round. */
 export const MeetingSelection = z
   .strictObject({
+    judge: MeetingJudgeUse.optional(),
     /** explicit: chosen by the person; mention: @mention; address: the message's address rules;
      * selector: selector scores and the policy; fallback: the fallback rule. */
     strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback']),
@@ -125,6 +152,7 @@ export type MeetingSelection = z.infer<typeof MeetingSelection>;
 export const MeetingConfig = z
   .strictObject({
     version: z.literal(1),
+    judge: MeetingJudge.optional(),
     participants: z.array(MeetingParticipant).min(1).max(6),
     secretary: z.strictObject({
       ...meetingModel,
@@ -132,6 +160,10 @@ export const MeetingConfig = z
       prompt: z.string().trim().min(1).max(4000).optional(),
     }),
   })
+  .refine(
+    ({ judge, participants }) => !judge || participants.length > 1,
+    'Choosing a speaker requires at least two participants.',
+  )
   .refine(
     ({ participants, secretary }) =>
       [...participants, secretary].every((model) => !model.externalAgent || !model.reasoning),
@@ -460,7 +492,18 @@ export const MeetingLiveNotesDocument = z.strictObject({
 });
 export type MeetingLiveNotesDocument = z.infer<typeof MeetingLiveNotesDocument>;
 
+export const MeetingNoteAction = z.enum([
+  'skip',
+  'defer',
+  'decisionPoints',
+  'agreements',
+  'remainingDissent',
+  'unverifiedFacts',
+]);
+export type MeetingNoteAction = z.infer<typeof MeetingNoteAction>;
 const LiveNotesReading = z.strictObject({
+  action: MeetingNoteAction.optional(),
+  judge: MeetingJudgeUse.optional(),
   roundId: Identifier,
   createdAt: z.string(),
   cardIds: z.array(Identifier),

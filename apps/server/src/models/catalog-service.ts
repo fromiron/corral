@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { z } from 'zod';
 import type { ModelValues } from './endpoint-models.ts';
 
 export interface ModelMetadata {
   provider: string;
   id: string;
   name: string;
+  releaseDate?: string;
   inputCost?: number;
   outputCost?: number;
   contextWindow?: number;
@@ -28,6 +30,7 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 const finite = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+const release = z.union([z.iso.date(), z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)]);
 
 export function parseCatalog(text: string): ModelMetadata[] {
   return parseEntries(text).models;
@@ -48,6 +51,7 @@ function parseEntries(text: string) {
   const data = record(JSON.parse(text));
   const models: ModelMetadata[] = [];
   const values = new Map<string, ModelValues[]>();
+  const dates = new Map<string, string>();
   for (const [provider, raw] of Object.entries(data)) {
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(provider)) continue;
     for (const [id, rawModel] of Object.entries(record(record(raw).models))) {
@@ -59,10 +63,13 @@ function parseEntries(text: string) {
       const inputCost = finite(cost.input);
       const outputCost = finite(cost.output);
       const contextWindow = finite(limit.context);
+      const releaseDate = release.safeParse(model.release_date).data;
+      if (releaseDate) dates.set(`${provider}/${id}`, releaseDate);
       models.push({
         provider,
         id,
         name: model.name,
+        ...(releaseDate ? { releaseDate } : {}),
         ...(inputCost !== undefined ? { inputCost } : {}),
         ...(outputCost !== undefined ? { outputCost } : {}),
         ...(contextWindow !== undefined ? { contextWindow } : {}),
@@ -83,7 +90,8 @@ function parseEntries(text: string) {
     }
   }
   if (!models.length) throw new Error('Catalog has no valid model metadata.');
-  return { models, values };
+  models.sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''));
+  return { models, values, dates };
 }
 
 /** Metadata never registers a model or changes capabilities, profiles or pinned Run snapshots. */
@@ -102,6 +110,7 @@ export class ModelCatalogService {
   };
   private pending: Promise<CatalogMetadataView> | undefined;
   private values = new Map<string, ModelValues[]>();
+  private dates = new Map<string, string>();
   constructor(file: string, request: typeof fetch = fetch, now = Date.now) {
     this.file = file;
     this.request = request;
@@ -118,10 +127,11 @@ export class ModelCatalogService {
         !Number.isFinite(Date.parse(saved.fetchedAt))
       )
         return;
-      const { models, values } = parseEntries(saved.body);
+      const { models, values, dates } = parseEntries(saved.body);
       const hash = createHash('sha256').update(saved.body).digest('hex');
       if (saved.hash !== hash) return;
       this.values = values;
+      this.dates = dates;
       this.snapshot = {
         source: 'models.dev',
         version: 1,
@@ -134,6 +144,12 @@ export class ModelCatalogService {
     } catch {
       /* Empty/corrupt cache is explicitly unavailable until refresh. */
     }
+  }
+  releaseDate(provider: string, id: string) {
+    return (
+      this.dates.get(`${provider}/${id}`) ??
+      (provider === 'openai-codex' ? this.dates.get(`openai/${id}`) : this.dates.get(id))
+    );
   }
   view(): CatalogMetadataView {
     return {
@@ -195,7 +211,7 @@ export class ModelCatalogService {
         await reader.cancel().catch(() => {});
       }
       const body = Buffer.concat(chunks).toString('utf8');
-      const { models, values } = parseEntries(body);
+      const { models, values, dates } = parseEntries(body);
       const hash = createHash('sha256').update(body).digest('hex');
       const fetchedAt = new Date(this.now()).toISOString();
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
@@ -205,6 +221,7 @@ export class ModelCatalogService {
       });
       renameSync(temporary, this.file);
       this.values = values;
+      this.dates = dates;
       this.snapshot = {
         source: 'models.dev',
         version: 1,

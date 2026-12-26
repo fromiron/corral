@@ -324,6 +324,29 @@ describe('Connections tab', () => {
     expect(all('p', container).filter((p) => visibleText(p).length > 40)).toEqual([]);
   });
 
+  it('shows the latest release before an older model with a saved profile in the connection list', async () => {
+    await show(providers, {
+      models: [
+        view({
+          source: 'profile',
+          profileId: 'saved',
+          modelId: 'nova-4',
+          modelName: 'Nova 4',
+          releaseDate: '2026-05-03',
+        }),
+        view({ modelId: 'nova-flash', modelName: 'Nova Flash', releaseDate: '2026-11-18' }),
+        view({ modelId: 'nova-3', modelName: 'Nova 3', releaseDate: '2025-01-01' }),
+      ],
+    });
+    await toggle('OpenAI');
+    const list = all('ul').find((el) => el.getAttribute('aria-label') === 'Models of OpenAI');
+    expect(all('li', list).map((li) => visibleText(li).split(' 128k')[0])).toEqual([
+      'Nova Flash',
+      'Nova 4',
+      'Nova 3',
+    ]);
+  });
+
   it('a connected provider expands into its models, with a filter for a long list', async () => {
     await show();
     await click(row('OpenAI')?.querySelector('[data-connection-row]'));

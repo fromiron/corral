@@ -34,6 +34,7 @@ export interface ModelCatalogMetadata {
     provider: string;
     id: string;
     name: string;
+    releaseDate?: string;
     inputCost?: number;
     outputCost?: number;
     contextWindow?: number;

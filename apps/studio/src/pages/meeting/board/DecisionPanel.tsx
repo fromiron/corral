@@ -397,15 +397,19 @@ function PanelStatus({
     .flatMap((note) => (note ? [note] : []))
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const busy = noting(view);
-  const words = busy
-    ? t('liveNotes.reading')
-    : last?.error
-      ? t('liveNotes.failed')
-      : view.liveNotes?.available && view.liveNotes.paused
-        ? t('liveNotes.paused')
-        : last
-          ? t('liveNotes.at', { age: age(last.createdAt) })
-          : null;
+  const status = () => {
+    if (busy) return t('liveNotes.reading');
+    if (last?.error) return t('liveNotes.failed');
+    if (view.liveNotes?.available && view.liveNotes.paused) return t('liveNotes.paused');
+    if (!last) return null;
+    if ('action' in last && last.action) {
+      if (last.action === 'skip' || last.action === 'defer') return t(`liveNotes.${last.action}`);
+      if (!last.cardIds.length) return t('liveNotes.noNewCards');
+      return t('liveNotes.added', { count: last.cardIds.length, age: age(last.createdAt) });
+    }
+    return t('liveNotes.at', { age: age(last.createdAt) });
+  };
+  const words = status();
   return words ? (
     <span
       data-panel-status
@@ -414,7 +418,7 @@ function PanelStatus({
       <AgentAvatar name={name} face={face} size={18} pose={busy ? 'running' : undefined} round />
       <span
         role="status"
-        title={last?.error && !busy ? words : undefined}
+        title={busy ? undefined : words}
         className={cn('truncate', busy && 'shimmer-text')}
       >
         {words}

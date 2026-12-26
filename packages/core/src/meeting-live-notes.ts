@@ -6,6 +6,7 @@ import {
   MeetingImportance,
   MeetingLiveDissent,
   type MeetingLiveNotesDocument,
+  type MeetingNoteAction,
   MeetingNoteAgreement,
   MeetingNoteFact,
   type MeetingView,
@@ -26,6 +27,21 @@ Notes are proposals for the person to review. Never say something was decided or
 const LIVE_NOTES_ONE_VIEW =
   'This meeting has one participant. One person’s view is not an agreement: return an empty agreements array. A single recommendation is not a decision point; record one only when that participant set out two or more alternatives for the person to choose between, citing them as the source of each.';
 
+const focus = {
+  decisionPoints:
+    'Keep the competing options separate and credit each to the participant who proposed it.',
+  agreements:
+    "Check whether two different participants support the same concrete proposal. A person proposing it counts as a supporter even if they invite feedback or say consensus is still pending. If another participant explicitly endorses that proposal later, record the agreement with both speakers and their own round IDs in supporters. Asking a question, reporting someone else's opinion or considering an idea does not imply support. Never turn one person's repetitions into an agreement.",
+  remainingDissent:
+    'Identify the objection and its author. If it challenges an existing choice, use the matching whiteboard reference in contests.',
+  unverifiedFacts:
+    'Record only concrete claims that need checking and cite the participant who made each claim. Do not convert a preference into a fact.',
+} satisfies Record<Exclude<MeetingNoteAction, 'skip' | 'defer'>, string>;
+
+export function noteFocus(action: keyof typeof focus) {
+  return `\nFocus on ${action} in the newest replies. Include other supported changes if relevant. Do not force an item when there is no evidence.\n${focus[action]}`;
+}
+
 export interface MeetingNotesRequest {
   sessionId: string;
   roundId: string;
@@ -35,6 +51,10 @@ export interface MeetingNotesRequest {
   reasoning?: MeetingConfig['secretary']['reasoning'];
   systemPrompt: string;
   content: string;
+  review: {
+    board: string[];
+    newest: { message: string; replies: { name: string; text: string }[] }[];
+  };
   answers: { roundId: string; participantId: string; name: string; text: string }[];
   board: MeetingBoardState;
   boardRefs: { ref: string; targetId: string }[];
@@ -159,6 +179,17 @@ export function liveNotesRequest(input: {
     ...(config.secretary.reasoning ? { reasoning: config.secretary.reasoning } : {}),
     systemPrompt: `${SECRETARY_LIVE_NOTES_INSTRUCTIONS}${config.participants.length === 1 ? `\n${LIVE_NOTES_ONE_VIEW}` : ''}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}`,
     content,
+    review: {
+      board: whiteboard.lines.slice(-12),
+      newest: newest.map((round) => ({
+        message: clip(round.message ?? '', 600),
+        replies: round.answers.flatMap((answer) =>
+          answer.participantId !== SECRETARY_ID && answer.status === 'answered' && answer.text
+            ? [{ name: nameOf(answer.participantId), text: clip(answer.text, 1000) }]
+            : [],
+        ),
+      })),
+    },
     answers,
     board,
     boardRefs: whiteboard.refs,
@@ -226,7 +257,9 @@ export function readLiveNotes(
     }),
     agreements: list('agreements', 20).flatMap((item) => {
       const agreement = MeetingNoteAgreement.safeParse(item);
-      return agreement.success && real(agreement.data.supporters) ? [agreement.data] : [];
+      if (!agreement.success || !real(agreement.data.supporters)) return [];
+      const speakers = new Set(agreement.data.supporters.map((ref) => ref.participantId));
+      return speakers.size >= 2 ? [agreement.data] : [];
     }),
     remainingDissent: list('remainingDissent', 20).flatMap((item) => {
       const statement = MeetingLiveDissent.safeParse(item);

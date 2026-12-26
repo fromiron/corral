@@ -76,18 +76,21 @@ export function parseModelImport(source: ImportSource, text: string): ImportDraf
     throw new Error('Configuration is malformed or uses unsupported model field syntax.');
   }
   const result: ImportDraft[] = [];
+  const seen = new Set<string>();
   function add(
     provider: string,
     model: unknown,
     baseUrl?: unknown,
     secret?: unknown,
     unsupported?: string,
+    type = 'chat',
   ) {
     if (typeof model !== 'string' || !model.trim()) return;
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(provider) || model.length > 200 || /[\r\n]/.test(model))
       throw new Error('Invalid provider or model identifier.');
-    if (result.some((item) => item.provider === provider && item.model === model))
-      throw new Error('Duplicate model identifier.');
+    const id = JSON.stringify([provider, type, model]);
+    if (seen.has(id)) throw new Error('Duplicate model identifier.');
+    seen.add(id);
     const warnings: string[] = [];
     const value = key(secret, warnings);
     let url = str(baseUrl);
@@ -188,14 +191,26 @@ export function parseModelImport(source: ImportSource, text: string): ImportDraf
     for (const [provider, raw] of Object.entries(providers)) {
       const config = obj(raw);
       const options = source === 'pi' ? config : obj(config.options);
-      const models =
+      const models: Record<string, unknown>[] =
         source === 'pi'
           ? Array.isArray(config.models)
-            ? config.models.map((m) => obj(m).id)
+            ? config.models.map(obj)
             : []
-          : Object.keys(obj(config.models));
-      for (const model of models) {
+          : Object.keys(obj(config.models)).map((id) => ({ id }));
+      for (const { id: model, type = 'chat', api = config.api } of models) {
         if (source === 'opencode' && `${provider}/${model}` === defaultModel) continue;
+        if (type !== 'chat') {
+          const kind = type === 'image' || type === 'classifier' ? type : 'unknown';
+          add(
+            provider,
+            model,
+            undefined,
+            undefined,
+            `Pi ${kind} models cannot be imported as chat profiles.`,
+            kind,
+          );
+          continue;
+        }
         add(
           provider,
           model,
@@ -203,7 +218,7 @@ export function parseModelImport(source: ImportSource, text: string): ImportDraf
           options.apiKey,
           (options.baseUrl || options.baseURL) &&
             (source === 'pi'
-              ? config.api && config.api !== 'openai-completions'
+              ? api && api !== 'openai-completions'
               : config.npm &&
                 !['@ai-sdk/openai-compatible', '@ai-sdk/openai'].includes(String(config.npm)))
             ? 'Custom endpoint transport is not OpenAI compatible.'

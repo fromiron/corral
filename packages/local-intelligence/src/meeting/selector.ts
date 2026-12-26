@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
   DecisionCancellation,
+  MeetingNoteAction,
   MeetingSelectionInput,
   MeetingSelectorResult,
   Scheduler,
@@ -86,6 +87,7 @@ export class LocalMeetingSelector {
   }
 
   private async vector(text: string, cancellation: DecisionCancellation) {
+    if (cancellation.aborted) throw new Error('meeting analysis cancelled');
     const key = createHash('sha256')
       .update(`classification\0${MEETING_PREPROCESS_VERSION}\0${this.release}\0${text}`)
       .digest('hex');
@@ -110,20 +112,14 @@ export class LocalMeetingSelector {
     return vector;
   }
 
-  /** Scores only; this selector reports no `needsReply`, so it never asks for silence. */
-  async select(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null> {
-    if (this.engine.available() !== true || input.participants.length < 2) return null;
-    const { message, participants } = meetingTexts(input);
-    const described = input.participants.map((person) =>
-      Boolean(person.prompt.trim() || person.role?.trim()),
-    );
-    // Without any role only turns tell people apart, and someone yet to speak has none to compare.
-    if (
-      !message ||
-      (!described.some(Boolean) && participants.some((person) => !person.turns.length))
-    )
-      return null;
+  private async compare<T>(
+    message: string,
+    rank: (similarity: (text: string) => Promise<number>) => Promise<T>,
+    parent?: DecisionCancellation,
+  ): Promise<T | null> {
+    if (!message || parent?.aborted || this.engine.available() !== true) return null;
     const abort = new AbortController();
+    const off = parent?.onCancel(() => abort.abort());
     const stop = this.timers.after(1500, () => abort.abort());
     const cancellation: DecisionCancellation = {
       get aborted() {
@@ -136,7 +132,50 @@ export class LocalMeetingSelector {
     };
     try {
       const query = await this.vector(message, cancellation);
-      const similarity = async (text: string) => dot(query, await this.vector(text, cancellation));
+      const result = await rank(async (text) => dot(query, await this.vector(text, cancellation)));
+      return abort.signal.aborted ? null : result;
+    } catch {
+      return null;
+    } finally {
+      stop();
+      off?.();
+    }
+  }
+
+  rankNotes(
+    message: string,
+    examples: Partial<Record<MeetingNoteAction, string | string[]>>,
+    cancellation: DecisionCancellation,
+  ) {
+    return this.compare(
+      clean(message),
+      async (similarity) => {
+        const scores = [];
+        for (const action of Object.keys(examples) as MeetingNoteAction[]) {
+          const value = examples[action];
+          if (!value?.length) continue;
+          const choices = typeof value === 'string' ? [value] : value;
+          let score = -Infinity;
+          for (const text of choices) score = Math.max(score, await similarity(text));
+          scores.push({ action, score });
+        }
+        return scores.sort((a, b) => b.score - a.score);
+      },
+      cancellation,
+    );
+  }
+
+  /** Scores only; this selector reports no `needsReply`, so it never asks for silence. */
+  async select(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null> {
+    if (input.participants.length < 2) return null;
+    const { message, participants } = meetingTexts(input);
+    const described = input.participants.map((person) =>
+      Boolean(person.prompt.trim() || person.role?.trim()),
+    );
+    // Without any role only turns tell people apart, and someone yet to speak has none to compare.
+    if (!described.some(Boolean) && participants.some((person) => !person.turns.length))
+      return null;
+    return this.compare(message, async (similarity) => {
       const scores = [];
       for (const [index, { participantId, role, turns }] of participants.entries()) {
         // A name or alias alone says nothing about what someone can answer.
@@ -149,11 +188,7 @@ export class LocalMeetingSelector {
           history: turnScores.length ? Math.max(...turnScores) : null,
         });
       }
-      return abort.signal.aborted ? null : { scores: blendedScores(scores) };
-    } catch {
-      return null;
-    } finally {
-      stop();
-    }
+      return { scores: blendedScores(scores) };
+    });
   }
 }

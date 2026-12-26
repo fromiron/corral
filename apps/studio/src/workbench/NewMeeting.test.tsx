@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
-import type { AssistantProfile, MeetingBotBook, MeetingConfig } from '@corral/contracts';
+import type {
+  AssistantProfile,
+  MeetingBotBook,
+  MeetingConfig,
+  MeetingJudgeOption,
+} from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -89,6 +94,8 @@ async function mount(
   live = true,
   book: MeetingBotBook | Error = { bots: [], teams: [] },
   assistant: AssistantProfile | null = null,
+  judges?: MeetingJudgeOption[],
+  initialJudge: MeetingConfig['judge'] = undefined,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const createSession = vi.fn(async (_input: { meeting: MeetingConfig }) => ({
@@ -99,6 +106,14 @@ async function mount(
   state.services = {
     mode: live ? 'server' : 'browser',
     live,
+    ...(judges
+      ? {
+          models: {
+            meetingJudges: async () => judges,
+            newMeetingJudge: async () => ({ choice: initialJudge ?? null, revision: 'initial' }),
+          },
+        }
+      : {}),
     repository: { createSession },
     assistant: { profile: async () => assistant },
     meetingBots: {
@@ -136,6 +151,80 @@ async function submit(f: Awaited<ReturnType<typeof mount>>) {
   );
   return f.createSession.mock.calls.at(-1)?.[0].meeting;
 }
+
+it('preselects the stored meeting judge and blocks a disconnected default until a new choice is made', async () => {
+  const judge = { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' } as const;
+  const f = await mount(
+    [profile('one'), profile('two')],
+    true,
+    undefined,
+    null,
+    [{ judge, name: 'GPT-6 Luna', providerName: 'OpenAI' }],
+    judge,
+  );
+  expect((await submit(f))?.judge).toEqual(judge);
+  const missing = await mount([profile('one'), profile('two')], true, undefined, null, [], judge);
+  expect(missing.button('create')?.disabled).toBe(true);
+  expect(missing.container.textContent).toContain('judge.missing');
+});
+
+it('lets a meeting use recent or inexpensive chat judges without changing the chosen model', async () => {
+  const chat = { kind: 'chat', provider: 'google', modelId: 'flash', profileId: 'fast' } as const;
+  const dedicated = { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' } as const;
+  const f = await mount([profile('fast')], true, undefined, null, [
+    {
+      judge: { ...chat, modelId: 'pro', profileId: 'large' },
+      name: 'Pro',
+      providerName: 'Google',
+      releaseDate: '2026-09-30',
+      price: { input: 2, output: 10 },
+    },
+    {
+      judge: chat,
+      name: 'Flash',
+      providerName: 'Google',
+      releaseDate: '2026-06-15',
+      price: { input: 0.1, output: 0.4 },
+    },
+    { judge: dedicated, name: 'GPT-6 Luna', providerName: 'OpenAI' },
+  ]);
+  const field = (name: string) => {
+    const select = f.container.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`);
+    if (!select) throw new Error(`Missing field ${name}`);
+    return select;
+  };
+  const choose = async (name: string, value: string) =>
+    act(async () => {
+      const node = field(name);
+      node.value = value;
+      node.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  expect(field('judge.method').value).toBe('local');
+  await choose('judge.method', 'chat');
+  expect(f.button('create')?.disabled).toBe(true);
+  expect(
+    Array.from(field('judge.model').options)
+      .filter((o) => o.value)
+      .map((o) => o.textContent),
+  ).toEqual(['Pro', 'Flash']);
+  await choose('judge.order', 'price');
+  const choices = Array.from(field('judge.model').options).filter((o) => o.value);
+  expect(choices.map((o) => o.textContent)).toEqual(['Flash', 'Pro']);
+  const [cheapest] = choices;
+  if (!cheapest) throw new Error('No chat models offered');
+  await choose('judge.model', cheapest.value);
+  await choose('judge.order', 'newest');
+  expect(field('judge.model').value).toBe(cheapest.value);
+  expect(f.button('create')?.disabled).toBe(false);
+  await choose('judge.method', 'classifier');
+  expect(f.button('create')?.disabled).toBe(true);
+  const options = Array.from(field('judge.model').options).filter((o) => o.value);
+  expect(options.map((o) => o.textContent)).toEqual(['GPT-6 Luna']);
+  const [classifier] = options;
+  if (!classifier) throw new Error('No dedicated model offered');
+  await choose('judge.model', classifier.value);
+  expect((await submit(f))?.judge).toEqual(dedicated);
+});
 
 /** The text nodes a sighted person reads, without the select's option lists. */
 function visibleTexts(root: Element) {
