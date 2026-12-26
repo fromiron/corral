@@ -523,6 +523,37 @@ it.each([openai, chat])(
   },
 );
 
+it('distinguishes a suggestion echoed from the question from an existing board item for both judges', () => {
+  const newest = [
+    {
+      message: '토요일 오전에 모이자는 제안을 해 주세요.',
+      replies: [{ speaker: 'P1', name: 'Sol', text: '토요일 오전에 모이면 좋겠어요.' }],
+    },
+  ];
+  const empty = noteInput({ newest, board: ['The whiteboard is empty.'], cards: [] });
+  const recorded = noteInput({
+    newest,
+    board: ['- [b1] [pin, open] 토요일 오전에 모이기'],
+    cards: [{ kind: 'pin', text: '토요일 오전에 모이기' }],
+  });
+  const alternatives = noteInput({
+    newest: [
+      {
+        message: '선택지가 어떻게 되죠?',
+        replies: [{ speaker: 'P1', name: 'Sol', text: '토요일 오전과 일요일 오후가 가능해요.' }],
+      },
+    ],
+    board: ['The whiteboard is empty.'],
+    cards: [],
+  });
+  expect(empty.context.questions.action.criteria.skip).not.toBe(
+    recorded.context.questions.action.criteria.skip,
+  );
+  expect(alternatives.context.questions).toEqual(recorded.context.questions);
+  expect(empty.systemPrompt).not.toBe(recorded.systemPrompt);
+  expect(alternatives.systemPrompt).toBe(recorded.systemPrompt);
+});
+
 it('distinguishes a changed amount from a board reference or a repeated claim for both remote judges', () => {
   const review = (amount: string) =>
     noteInput({

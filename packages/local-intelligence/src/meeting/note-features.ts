@@ -38,6 +38,10 @@ function overlap(a: Set<string>, b: Set<string>) {
   return (2 * hits) / Math.max(1, a.size + b.size);
 }
 
+export function meetingTextOverlap(first: string, second: string) {
+  return overlap(grams(compact(first)), grams(compact(second)));
+}
+
 const MAX_EMBEDDED_CARDS = 4;
 
 export function relevantCards(board: NoteCard[], message: string, last: string) {

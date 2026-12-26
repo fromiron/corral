@@ -6,7 +6,11 @@ import {
   meetingJudgeHistory,
 } from '@corral/contracts';
 import type { MeetingNotesRequest, MeetingServiceDeps } from '@corral/core';
-import { type LocalIntelligence, meetingQuantityContext } from '@corral/local-intelligence';
+import {
+  type LocalIntelligence,
+  meetingQuantityContext,
+  meetingTextOverlap,
+} from '@corral/local-intelligence';
 import type {
   ClassifierContext,
   ClassifierOptions,
@@ -151,6 +155,17 @@ const noteActions = {
 
 export function noteInput(review: MeetingNotesRequest['review']) {
   const acrossRounds = review.newest.length > 1;
+  const opening = !review.cards.length && !acrossRounds ? review.newest[0] : undefined;
+  const reply = opening?.replies.length === 1 ? opening.replies[0] : undefined;
+  const criteria =
+    opening && reply && meetingTextOverlap(opening.message, reply.text) >= 0.25
+      ? {
+          ...noteActions,
+          skip: 'Only greetings, thanks or small talk. There is nothing on the board to repeat.',
+          defer:
+            'One proposal awaiting another opinion, even if it restates the user’s suggestion. Keep it for the next round. Also use for a clarification question.',
+        }
+      : noteActions;
   const { newQuantities, quantityComparison } = meetingQuantityContext(
     review.newest.flatMap(({ replies }) => replies),
     review.cards,
@@ -185,11 +200,11 @@ export function noteInput(review: MeetingNotesRequest['review']) {
   return {
     context: {
       state,
-      questions: { action: { type: 'choice', instructions, criteria: noteActions } },
+      questions: { action: { type: 'choice', instructions, criteria } },
     } satisfies ClassifierContext,
     systemPrompt: [
       instructions,
-      JSON.stringify(noteActions),
+      JSON.stringify(criteria),
       'Return only a JSON object with one "action" set to a key from this list.',
     ].join('\n'),
   };
