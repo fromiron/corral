@@ -378,6 +378,16 @@ it('says when the secretary is taking notes, missed a round or was paused', asyn
   const status = () =>
     panel.container.querySelector('[data-panel-status] [role="status"]')?.textContent;
   expect(status()).toBe('liveNotes.at(now)');
+  await panel.show(notes({ readings: [{ ...reading, action: 'skip' }] }));
+  expect(status()).toBe('liveNotes.skip');
+  await panel.show(notes({ readings: [{ ...reading, action: 'defer' }] }));
+  expect(status()).toBe('liveNotes.defer');
+  await panel.show(notes({ readings: [{ ...reading, action: 'agreements', cardIds: [] }] }));
+  expect(status()).toBe('liveNotes.noNewCards');
+  await panel.show(
+    notes({ readings: [{ ...reading, action: 'decisionPoints', cardIds: ['a', 'b'] }] }),
+  );
+  expect(status()).toBe('liveNotes.added(2, now)');
   await panel.show(notes({ readingRoundId: 'r1' }));
   expect(status()).toBe('liveNotes.reading');
   await panel.show(notes({ readings: [{ ...reading, error: 'bad' }] }));

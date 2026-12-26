@@ -18,7 +18,10 @@ async function readModels(api: ModelsApi | null) {
 
 /** Refresh only settings data, never the work route behind settings. */
 export function useModelSettings(api: ModelsApi | null) {
-  const [data, setData] = useState<Awaited<ReturnType<typeof readModels>>>({
+  const [data, setData] = useState<
+    Awaited<ReturnType<typeof readModels>> & { catalogVersion: number }
+  >({
+    catalogVersion: 0,
     profiles: [],
     providers: [],
     catalog: [],
@@ -36,7 +39,11 @@ export function useModelSettings(api: ModelsApi | null) {
       if (generation.current === request) {
         // A config that failed to read this time keeps the last one read, so open editors and
         // their drafts stay; the other lists are replaced.
-        setData((before) => ({ ...value, config: value.config ?? before.config }));
+        setData((before) => ({
+          ...value,
+          catalogVersion: request,
+          config: value.config ?? before.config,
+        }));
         modelsChanged();
         setError(false);
         setLoaded(true);

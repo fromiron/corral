@@ -1,5 +1,6 @@
 import {
   Identifier,
+  MeetingJudge,
   ModelChoice,
   ProfileContextOverrides,
   type RunLimits,
@@ -100,6 +101,7 @@ export const WorkspaceConfig = z.strictObject({
   schemaVersion: SchemaVersion,
   worktreeCleanup: WorktreeCleanupRules.optional(),
   newConversationModel: ModelChoice.nullable().optional(),
+  newMeetingJudge: MeetingJudge.nullable().optional(),
   hardCaps: z
     .strictObject(
       Object.fromEntries(

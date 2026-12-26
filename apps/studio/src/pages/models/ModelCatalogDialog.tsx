@@ -12,6 +12,7 @@ import { Search, X } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 
 /** How many catalog rows show at once; the filter narrows the rest. */
 const SHOWN = 100;
@@ -32,6 +33,7 @@ export function ModelCatalogDialog({
   const ta = useTranslations('AddConnection');
   const format = useFormatter();
   const { models } = useServices();
+  const reloadModels = useModelSettingsRefresh();
   const [metadata, setMetadata] = useState<ModelCatalogMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +42,10 @@ export function ModelCatalogDialog({
     let live = true;
     const read = refresh ? models?.refreshCatalogMetadata() : models?.catalogMetadata();
     void Promise.resolve(read)
-      .then((value) => live && setMetadata(value ?? null))
+      .then(async (value) => {
+        if (live) setMetadata(value ?? null);
+        if (refresh && value && !value.error) await reloadModels();
+      })
       .catch(
         (failure) => live && setError(failure instanceof Error ? failure.message : t('failed')),
       )
@@ -48,7 +53,7 @@ export function ModelCatalogDialog({
     return () => {
       live = false;
     };
-  }, [models, refresh, t]);
+  }, [models, refresh, reloadModels, t]);
   const q = query.trim().toLowerCase();
   const matches =
     metadata?.models.filter((model) =>

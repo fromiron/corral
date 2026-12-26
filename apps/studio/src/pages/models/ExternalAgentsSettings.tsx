@@ -318,10 +318,12 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const search = catalog.models.length > MODEL_FILTER_THRESHOLD ? query.trim().toLowerCase() : '';
-  const shown = catalog.models.filter((model) =>
-    `${model.name} ${model.modelId}`.toLowerCase().includes(search),
+  const models = externalCatalogModels(agent);
+  const shown = models.filter(
+    (model) =>
+      !model.userConfigured && `${model.name} ${model.modelId}`.toLowerCase().includes(search),
   );
-  const customModels = externalCatalogModels(agent).filter((model) => model.userConfigured);
+  const customModels = models.filter((model) => model.userConfigured);
   const confirmed = (modelId: string, configId: string | null, value: string) =>
     catalog.confirmed.find(
       (seen) => seen.modelId === modelId && seen.configId === configId && seen.value === value,

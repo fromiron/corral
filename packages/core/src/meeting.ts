@@ -9,6 +9,9 @@ import {
   type MeetingAnswerView,
   MeetingBoardRequest,
   type MeetingConfig,
+  type MeetingJudge,
+  MeetingJudgeUpdate,
+  type MeetingNoteAction,
   type MeetingRound,
   MeetingRoundRequest,
   type MeetingRunOrigin,
@@ -51,10 +54,11 @@ import {
 } from './meeting-collaboration.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
-import { followsUp } from './meeting-follow-up.ts';
+import { followsUp, isBareProbe, isClosing } from './meeting-follow-up.ts';
 import {
   liveNotesRequest,
   type MeetingNotesRequest,
+  noteFocus,
   readableRound,
   readLiveNotes,
   sealedBlindRound,
@@ -68,6 +72,8 @@ import {
 import type { CorralRepository, SessionResult, WorkSession } from './repository/index.ts';
 import { type RuntimeTransport, waitForProjection } from './transport.ts';
 import { usageTotals } from './usage.ts';
+
+type NoteAssessment = { action: MeetingNoteAction; remote: boolean };
 
 // Chat messages ask for read-only replies through the Coordinator. Persisted
 // batch IDs remain stable for cancellation, replay and references from existing minutes.
@@ -87,10 +93,23 @@ export interface MeetingServiceDeps {
   random(): number;
   /** Scores the participants; the meeting policy decides who answers. */
   selectParticipants?(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null>;
+  judgeParticipants?(request: {
+    judge: MeetingJudge;
+    input: MeetingSelectionInput;
+    sessionId: string;
+    roundId: string;
+    reserve?: ReserveNote;
+  }): Promise<MeetingSelectorResult | null>;
   /** The selection policy's values; the default when absent. */
   meetingPolicy?: MeetingPolicy;
   modelNames?: ModelNames;
   meetingBudgets?: MeetingBudgets;
+  judgeNotes?(
+    request: MeetingNotesRequest,
+    judge: MeetingJudge | undefined,
+    signal: DecisionCancellation,
+    reserve: ReserveNote,
+  ): Promise<NoteAssessment | null>;
   takeNotes?(
     request: MeetingNotesRequest,
     signal: DecisionCancellation,
@@ -388,6 +407,31 @@ export class MeetingService {
       decisionWithdrawals: session.meeting.decisionWithdrawals ?? [],
       rebuttal: rounds.some((round) => round.active) ? null : this.nextRebuttal(session.meeting),
     };
+  }
+
+  setJudge(sessionId: string, input: MeetingJudgeUpdate): Promise<MeetingResult> {
+    return this.locked(sessionId, async () => {
+      const parsed = MeetingJudgeUpdate.safeParse(input);
+      if (!parsed.success) return err('invalid', 'Invalid meeting judge.');
+      const session = await this.deps.repository.getSession(sessionId);
+      if (!session?.meeting) return err('not_found', 'No such meeting.');
+      const { judge, expectedRevision } = parsed.data;
+      const { judge: previous, ...config } = session.meeting.config;
+      const unchanged = canonicalJson(previous ?? null) === canonicalJson(judge);
+      if (unchanged) return { ok: true, outcome: 'updated' };
+      if (session.revision !== expectedRevision)
+        return err('conflict', 'The meeting changed. Read it again before updating.');
+      if (judge && config.participants.length < 2)
+        return err('invalid', 'Choosing a speaker requires at least two participants.');
+      return this.save(
+        session,
+        {
+          ...session.meeting,
+          config: judge ? { ...config, judge } : config,
+        },
+        { ok: true, outcome: 'updated' },
+      );
+    });
   }
 
   board(sessionId: string, input: MeetingBoardRequest): Promise<MeetingResult> {
@@ -1037,6 +1081,7 @@ export class MeetingService {
     preparedRoundId?: string,
   ): Promise<MeetingResult> {
     const meeting = session.meeting!;
+    const roundId = preparedRoundId ?? this.deps.newRoundId();
     let participantIds = [...spec.participantIds];
     let selection: MeetingSelection =
       spec.selection ??
@@ -1044,6 +1089,7 @@ export class MeetingService {
         ? { strategy: 'fallback', reason: 'analysis_off' }
         : { strategy: 'mention', reason: spec.replyTo ? 'participant_mention' : 'mention' });
     const message = !spec.blind && spec.kind === 'all' ? spec.message : null;
+    const judge = spec.mode === 'live' ? meeting.config.judge : undefined;
     const address = message
       ? readMeetingAddress(
           message.replace(FILE_LINE_REFERENCE, ' '),
@@ -1052,12 +1098,32 @@ export class MeetingService {
         )
       : null;
     if (address) participantIds = participantIds.filter((id) => !address.excluded.includes(id));
+    const plain =
+      spec.mode === 'live' && !spec.attachments?.length && !spec.images?.length ? message : null;
+    const previous = meeting.rounds.at(-1);
+    const single = previous?.answers.length === 1 ? previous.answers[0] : undefined;
+    const followUp =
+      plain &&
+      isBareProbe(plain) &&
+      previous &&
+      !previous.stoppedAt &&
+      !previous.collaboration &&
+      single &&
+      participantIds.includes(single.participantId)
+        ? (await this.roundView(session.sessionId, previous)).answers[0]
+        : undefined;
     if (address?.participantIds.length) {
       participantIds = address.participantIds;
       selection = { strategy: 'address', reason: 'addressed' };
     } else if (message && meeting.config.participants.length === 1) {
       selection = { strategy: 'fallback', reason: 'only_participant' };
-    } else if (message && this.deps.selectParticipants) {
+    } else if (plain && previous && isClosing(plain)) {
+      participantIds = [];
+      selection = { strategy: 'address', reason: 'closing' };
+    } else if (followUp?.status === 'answered' && followUp.text) {
+      participantIds = [followUp.participantId];
+      selection = { strategy: 'address', reason: 'follow_up' };
+    } else if (message && (this.deps.selectParticipants || judge)) {
       const history: { id: string; order: number; participantId: string | null; text: string }[] =
         [];
       const hadTurn = new Set<string>();
@@ -1072,6 +1138,7 @@ export class MeetingService {
           });
         if (past.collaboration && past.kind !== 'synthesis') continue;
         const view = await this.roundView(session.sessionId, past, undefined, meeting.rounds);
+        if (sealedBlindRound(view)) continue;
         for (const [n, answer] of view.answers.entries()) {
           if (TOOK_TURN.has(answer.status)) hadTurn.add(answer.participantId);
           if (answer.status === 'answered' && answer.text)
@@ -1084,23 +1151,38 @@ export class MeetingService {
         }
       }
       history.sort((a, b) => a.order - b.order);
-      const result = await this.deps
-        .selectParticipants({
-          message,
-          participants: meeting.config.participants
-            .filter(({ participantId }) => participantIds.includes(participantId))
-            .map(({ participantId, name, aliases, role, prompt }) => ({
-              participantId,
-              name,
-              ...(aliases?.length ? { aliases } : {}),
-              ...(role?.trim() ? { role: role.trim() } : {}),
-              prompt,
-            })),
-          history: history
-            .slice(-12)
-            .map(({ id, participantId, text }) => ({ id, participantId, text })),
-        })
-        .catch(() => null);
+      const input: MeetingSelectionInput = {
+        message,
+        participants: meeting.config.participants
+          .filter(({ participantId }) => participantIds.includes(participantId))
+          .map(({ participantId, name, aliases, role, prompt }) => ({
+            participantId,
+            name,
+            ...(aliases?.length ? { aliases } : {}),
+            ...(role?.trim() ? { role: role.trim() } : {}),
+            prompt,
+          })),
+        history: history
+          .slice(-12)
+          .map(({ id, participantId, text }) => ({ id, participantId, text })),
+      };
+      const budgets = this.deps.meetingBudgets;
+      const requested = judge && participantIds.length > 1 ? judge : undefined;
+      const judged = requested
+        ? await this.deps
+            .judgeParticipants?.({
+              judge: requested,
+              input,
+              sessionId: session.sessionId,
+              roundId,
+              ...(budgets
+                ? { reserve: () => budgets.note(session.sessionId, roundId, roundId) }
+                : {}),
+            })
+            .catch(() => null)
+        : null;
+      const result =
+        judged ?? (await this.deps.selectParticipants?.(input).catch(() => null)) ?? null;
       const allowed = participantIds.filter((id) => id !== SECRETARY_ID);
       const recent = history.findLast(
         (entry) => entry.participantId !== null && allowed.includes(entry.participantId),
@@ -1110,7 +1192,10 @@ export class MeetingService {
         result,
         this.deps.meetingPolicy ?? DEFAULT_MEETING_POLICY,
         {
-          continuityId: history.findLast((entry) => entry.participantId !== null)?.participantId,
+          continuityId:
+            !judged || followsUp(message) || /[?？]\s*$/u.test(message)
+              ? history.findLast((entry) => entry.participantId !== null)?.participantId
+              : null,
           fallback: fallbackSpeaker(participantIds, {
             replyTo: spec.replyTo?.participantId,
             recent,
@@ -1123,6 +1208,7 @@ export class MeetingService {
       participantIds = choice.participantIds;
       selection = {
         strategy: choice.strategy,
+        ...(requested ? { judge: { ...requested, applied: !!judged } } : {}),
         ...(choice.scores ? { scores: choice.scores } : {}),
         reason: choice.reason,
       };
@@ -1135,7 +1221,7 @@ export class MeetingService {
       ...spec,
       participantIds,
       ...(spec.blind ? {} : { selection }),
-      roundId: preparedRoundId ?? this.deps.newRoundId(),
+      roundId,
       createdAt: this.deps.clock.nowIso(),
       stoppedAt: null,
       order: nextOrder(meeting),
@@ -1598,32 +1684,51 @@ export class MeetingService {
       meeting.rounds.slice(0, index + 1).map((round) => this.roundView(sessionId, round)),
     );
     if (!readableRound(rounds[index]!)) return;
+    const lastReviewed = read.findLastIndex((r) => !r.error && r.action !== 'defer');
     const request = liveNotesRequest({
       sessionId,
       config: meeting.config,
       board: currentMeetingBoard(meeting),
       rounds,
-      coveredRoundIds: new Set(read.filter((r) => !r.error).map((r) => r.roundId)),
+      coveredRoundIds: new Set(
+        read
+          .slice(0, lastReviewed + 1)
+          .filter((r) => !r.error)
+          .map((r) => r.roundId),
+      ),
     });
     const stop = cancellable();
     this.noting.set(sessionId, { roundId, stop });
-    let text: string | null;
+    let text: string | null = null;
     let failed = false;
     let denied = false;
+    const judge = request.mode === 'live' ? meeting.config.judge : undefined;
+    let assessment: NoteAssessment | null = null;
+    const reserve = () => {
+      if (!budgets) return () => {};
+      const release = budgets.note(sessionId, messageId, roundId);
+      denied = release === null;
+      return release;
+    };
     try {
-      text = await this.deps.takeNotes!(request, stop.signal, () => {
-        if (!budgets) return () => {};
-        const release = budgets.note(sessionId, messageId, roundId);
-        denied = release === null;
-        return release;
-      });
+      if (request.mode === 'live' && this.deps.judgeNotes)
+        assessment = await this.deps
+          .judgeNotes(request, judge, stop.signal, reserve)
+          .catch(() => null);
+      if (denied || stop.signal.aborted) return;
+      const action = assessment?.action;
+      if (action !== 'skip' && action !== 'defer') {
+        if (action) request.systemPrompt += noteFocus(action);
+        text = await this.deps.takeNotes!(request, stop.signal, reserve);
+        if (text === null) return;
+      }
     } catch {
       text = null;
       failed = !denied;
     } finally {
       this.noting.delete(sessionId);
     }
-    if (stop.signal.aborted || (text === null && !failed)) return;
+    if (stop.signal.aborted || denied) return;
     const document = text === null ? null : readLiveNotes(text, request);
     await this.locked(sessionId, async () => {
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -1645,9 +1750,11 @@ export class MeetingService {
                 ...readings,
                 {
                   roundId,
+                  ...(assessment ? { action: assessment.action } : {}),
+                  ...(judge ? { judge: { ...judge, applied: assessment?.remote ?? false } } : {}),
                   createdAt: this.deps.clock.nowIso(),
                   cardIds: added?.cardIds ?? [],
-                  error: failed ? 'unavailable' : document ? null : 'unreadable',
+                  error: failed ? 'unavailable' : text !== null && !document ? 'unreadable' : null,
                 },
               ],
             },

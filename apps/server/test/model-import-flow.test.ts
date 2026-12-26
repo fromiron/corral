@@ -53,6 +53,47 @@ async function start() {
 }
 
 describe('import through the authenticated model settings API', () => {
+  it('keeps Pi classifiers and image generators out of chat profiles even with a shared id', async () => {
+    const { request } = await start();
+    const path = join(temp(), 'models.json');
+    writeFileSync(
+      path,
+      JSON.stringify({
+        providers: {
+          local: {
+            api: 'openai-completions',
+            baseUrl: 'http://127.0.0.1:12345/v1',
+            models: [
+              { id: 'shared', type: 'classifier' },
+              { id: 'shared', type: 'image' },
+              { id: 'shared', type: 'chat', input: ['text', 'image'] },
+              { id: 'untyped', input: ['text', 'image'] },
+              { id: 'custom', type: 'unknown' },
+            ],
+          },
+        },
+      }),
+    );
+    const preview = await request('/model-imports/preview', { source: 'pi', path });
+    expect(preview.status).toBe(200);
+    expect(preview.body.candidates).toMatchObject([
+      { supported: false, reason: expect.stringMatching(/classifier/i) },
+      { supported: false, reason: expect.stringMatching(/image/i) },
+      { supported: true, model: 'shared' },
+      { supported: true, model: 'untyped' },
+      { supported: false },
+    ]);
+    const commit = (id: string) =>
+      request('/model-imports/commit', {
+        previewId: preview.body.previewId,
+        revision: preview.body.revision,
+        selected: [{ id, copyKey: false }],
+      });
+    expect((await commit('0')).status).toBe(400);
+    expect((await commit('1')).status).toBe(400);
+    expect((await commit('2')).status).toBe(200);
+  });
+
   it('previews chosen file, explicitly copies key, saves atomically and reads profiles back', async () => {
     const { workspace, configDir, request } = await start();
     const path = join(temp(), 'models.json');

@@ -4,7 +4,7 @@ import type {
   ModelProfileView,
   ProviderAuthView,
 } from '@corral/client';
-import { readableModelName, sha256Hex } from '@corral/core';
+import { newestModels, readableModelName, sha256Hex } from '@corral/core';
 import { profileReady } from '../../workbench/modelReadiness.ts';
 
 export const MODEL_FILTER_THRESHOLD = 6;
@@ -169,32 +169,33 @@ export interface ConnectedModel {
 
 export const modelKey = (provider: string, modelId: string) => `${provider}\u0000${modelId}`;
 
-/**
- * The models a profile can point at: every connected provider's models, including the ones a
- * named profile already points at (the server lists those under the profile only).
- */
-export function connectedModels(profiles: ModelProfileView[]): ConnectedModel[] {
-  const seen = new Set<string>();
-  const out: ConnectedModel[] = [];
+export function connectionModels(profiles: ModelProfileView[]) {
+  const seen = new Map<string, ModelProfileView>();
   for (const view of profiles) {
     if (!modelReady(view)) continue;
     const key = modelKey(view.provider, view.modelId);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      key,
+    if (!seen.has(key)) seen.set(key, view);
+  }
+  return newestModels([...seen.values()], (view) => ({
+    id: view.modelId,
+    name: view.modelName,
+    releaseDate: view.releaseDate,
+  }));
+}
+
+/** Include models a named profile already points at when picking another profile's model. */
+export function connectedModels(profiles: ModelProfileView[]): ConnectedModel[] {
+  return [...Map.groupBy(profiles, (view) => view.providerName)]
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .flatMap(([, group]) => connectionModels(group))
+    .map((view) => ({
+      key: modelKey(view.provider, view.modelId),
       provider: view.provider,
       providerName: view.providerName,
       modelId: view.modelId,
       name: readableModelName(view),
       imageInput: view.imageInput === true,
-    });
-  }
-  return out.sort(
-    (a, b) =>
-      a.providerName.localeCompare(b.providerName, undefined, { sensitivity: 'base' }) ||
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  );
+    }));
 }
 
 const HASH_LENGTH = 8;

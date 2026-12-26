@@ -496,6 +496,28 @@ describe('External agents in the connection list', () => {
     expect(discoverExternalAgentCatalog).toHaveBeenCalledExactlyOnceWith('agent_claude');
   });
 
+  it('shows the newest reported model first without changing the agent default', async () => {
+    const catalog = {
+      ...reported,
+      models: [
+        ...reported.models,
+        { modelId: 'gemini-4-flash', name: 'Gemini 4 Flash', options: null },
+      ],
+    };
+    fixture.automation = {
+      externalAgents: async () => ({ agents: [agent({}, { catalog })], presets }),
+    };
+    await show();
+    await click(row('Claude Code ACP')?.querySelector('[data-connection-row]'));
+    const items = all('[data-external-agent="agent_claude"] [data-model]');
+    expect(items.map((item) => item.dataset.model)).toEqual([
+      'gemini-4-flash',
+      'gemini-3-pro',
+      'gemini-3-flash',
+    ]);
+    expect(items[1]?.textContent).toContain('Default');
+  });
+
   it('keeps the models an agent reported after a failed request, names their source once, and asks again', async () => {
     const discoverExternalAgentCatalog = vi.fn(async () => agent({}, { catalog: reported }));
     fixture.automation = {

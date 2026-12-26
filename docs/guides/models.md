@@ -6,6 +6,8 @@ Open **Settings → Models → Connections → Add provider**. Choose a provider
 
 From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse a built Studio. For hot reload, run `pnpm dev --live` and open the terminal’s `http://localhost:5173/#bootstrap=…` link. Keep that link private. Plain `pnpm dev` uses simulated responses.
 
+The picker keeps your saved profiles first and shows recent releases first within each provider. When release dates are missing, it uses version numbers and date suffixes within the same model family. Saved defaults and favorite shortcuts keep their order.
+
 ## Connection methods
 
 | Method | How to connect |
@@ -15,6 +17,18 @@ From a [source checkout](../../README.md#build-from-source), use `pnpm serve` fo
 | API key | Enter it in the connection form. For built-in providers with standard key authentication, a saved key takes priority over a server environment variable such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. |
 
 Corral stores its own credentials in `credentials.json` with mode `0600`. Set `CORRAL_CONFIG_DIR` to a directory outside the workspace to override the default. On Unix, the default is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile`. On Windows it uses `%APPDATA%\corral\playbook-profile` when available. Disconnecting a provider leaves environment variables and external sign-ins in place.
+
+## Meeting judge
+
+Go to **Settings → Models → Meeting judge**, choose a method and click **Save meeting default**. Studio uses this choice for new meetings with at least two participants. Override it when creating a meeting or open **Participants** to change just that meeting.
+
+| Method | How to choose |
+| --- | --- |
+| Local · EmbeddingGemma 2 | The initial default. Install Local AI for on-device judging. Without it, Corral uses recent turns and rotation to pick a speaker and the secretary reviews replies directly. |
+| Connected chat model | Browse recent models first or choose **Lowest input price** to compare costs. Check the provider and subscription label when names match. For Luna on your Codex subscription, select **OpenAI Codex · Subscription**. |
+| Dedicated decision model | Connect an OpenAI or Google API key and select GPT-6 Luna or Gemini Decision 2. |
+
+An external judge receives the message, recent turns, candidate names and roles to pick a speaker. With **Live notes** on, it separately reviews excerpts from questions, replies and the board after replies finish to decide what to record now. Each check can incur usage charges. **Take notes now** asks the secretary directly.
 
 ## Profiles
 

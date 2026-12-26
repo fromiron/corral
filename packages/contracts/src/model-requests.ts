@@ -23,6 +23,8 @@ export const ModelRequestIntent = z.strictObject({
     'image',
     'goal_judgement',
     'independent_review',
+    'meeting_judge',
+    'meeting_notes_judge',
   ]),
   revision: z.int().nonnegative(),
 });
@@ -40,7 +42,7 @@ export const RequestPolicySnapshotV2 = z.strictObject({
   contextWindow: z.int().positive(),
   maxOutputTokens: z.int().positive(),
   cacheRetention: z.enum(['none', 'short', 'long']),
-  maxRetries: z.literal(2),
+  maxRetries: z.union([z.literal(0), z.literal(2)]),
   providerRetries: z.literal(0),
   profileId: Identifier.optional(),
   endpointHash: z.string().optional(),

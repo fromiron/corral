@@ -537,6 +537,29 @@ describe('the registry fetches, caches and applies endpoint lists', () => {
     expect(net.seen).toEqual([]);
   });
 
+  it('keeps newer endpoint models first across restarts even when their ids have no version', async () => {
+    const first = setup();
+    key(first.credentials, 'k');
+    first.net.answer(() =>
+      list([
+        { id: 'alpha', created: 1704067200 },
+        { id: 'beta', created: 1767225600 },
+        { id: 'unknown', created: 'unavailable' },
+      ]),
+    );
+    await first.registry.refreshEndpointModels('router');
+    const again = setup({ configDir: first.configDir });
+    key(again.credentials, 'k');
+    await again.registry.refreshStatus();
+    expect(
+      again.registry
+        .catalog()
+        .find((entry) => entry.providerId === 'router')
+        ?.models.map((model) => model.id),
+    ).toEqual(['beta', 'alpha', 'unknown']);
+    expect(again.net.seen).toEqual([]);
+  });
+
   it('a restart reads the cache and sends nothing; an address with another origin does not use it', async () => {
     const first = setup();
     key(first.credentials, 'k');

@@ -90,7 +90,11 @@ function HowChosen({
   const t = useTranslations('Meetings');
   const format = useFormatter();
   const { selection } = round;
-  const ranked = rankedScores(selection, round.participantIds, nameIn);
+  const judge = selection?.judge;
+  const ranked =
+    judge?.applied && judge.kind === 'chat'
+      ? []
+      : rankedScores(selection, round.participantIds, nameIn);
   return (
     <Popover>
       <PopoverTrigger
@@ -102,6 +106,13 @@ function HowChosen({
       <PopoverPopup align="end" width="md" aria-label={t('selection.title')}>
         <div data-meeting-selection className="flex flex-col gap-3 text-caption">
           {selection ? <p className="text-foreground">{sentence(t, selection)}</p> : null}
+          {judge ? (
+            <p className="wrap-anywhere text-muted-foreground">
+              {t(judge.applied ? 'judge.used' : 'judge.fallback', {
+                model: `${t(`judge.${judge.kind}`)} · ${judge.provider} · ${judge.modelId}`,
+              })}
+            </p>
+          ) : null}
           {ranked.length ? (
             <ol aria-label={t('selection.ranking')} className="flex flex-col gap-1.5">
               {ranked.map((item) => (

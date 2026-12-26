@@ -36,6 +36,24 @@ function engine(vectors: Record<string, number[]>, fallback = [0, 0, 1]) {
 }
 
 describe('meeting selector', () => {
+  it('ranks note categories separately from speakers and stops work when notes are paused', async () => {
+    const embeddings = engine({
+      question: [1, 0, 0],
+      objection: [1, 0, 0],
+      greeting: [0, 1, 0],
+    });
+    const selector = new LocalMeetingSelector(embeddings, 'release');
+    const cancellation = { aborted: false, onCancel: () => () => {} };
+    const examples = { skip: 'greeting', remainingDissent: ['risk', 'objection'] };
+    expect(await selector.rankNotes('question', examples, cancellation)).toEqual([
+      { action: 'remainingDissent', score: 1 },
+      { action: 'skip', score: 0 },
+    ]);
+    cancellation.aborted = true;
+    expect(await selector.rankNotes('new question', examples, cancellation)).toBeNull();
+    expect(embeddings.embed).toHaveBeenCalledTimes(4);
+  });
+
   it('uses the name, the role and only the turns each participant posted', () => {
     const { message, participants } = meetingTexts(input);
     expect(message).toBe('question');

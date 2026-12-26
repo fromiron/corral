@@ -234,6 +234,82 @@ describe('connection model ids', () => {
 });
 
 describe('connecting any provider Pi knows', () => {
+  it('lists new releases first across providers without moving saved profiles or fetching metadata on read', async () => {
+    const requests: string[] = [];
+    const fake = fakeOpenAI({
+      configDir: temp('config'),
+      env: { OPENAI_API_KEY: 'test' },
+      fetch: async (url) => {
+        requests.push(String(url));
+        return Response.json({
+          openai: {
+            models: {
+              'gpt-test-a': { name: 'A', release_date: '2025-09-01' },
+              'gpt-test-b': { name: 'B', release_date: '2026-12-04' },
+            },
+          },
+          other: {
+            models: {
+              'gpt-test-a': { name: 'A', release_date: '2026-12-24' },
+            },
+          },
+        });
+      },
+    });
+    for (const provider of ['openai-codex', 'another']) {
+      const ids =
+        provider === 'openai-codex'
+          ? ['gpt-test-a', 'gpt-test-b']
+          : [
+              'nova-3.1',
+              'nova-3.9',
+              'nova-3.10',
+              'nova-4',
+              'deepseek-ai/deepseek-v4.1-flash-1017',
+              'deepseek-ai/deepseek-v4.1-flash-1214',
+            ];
+      const faux = createFauxCore({ provider, models: ids.map((id) => ({ id })) });
+      fake.live.models.setProvider(
+        createProvider({
+          id: provider,
+          name: provider,
+          auth: { apiKey: envApiKeyAuth('Key', ['OPENAI_API_KEY']) },
+          models: faux.models,
+          api: { stream: faux.stream, streamSimple: faux.streamSimple },
+        }),
+      );
+    }
+    const context = await start(fake.live, {
+      modelProfiles: [{ id: 'saved', provider: 'openai', model: 'gpt-test-b-api-only' }],
+    });
+    const api = new ModelsApi({ baseUrl: context.server.url, fetch: context.call });
+    const order = async (provider: string) =>
+      (await api.profiles()).filter((p) => p.provider === provider).map((p) => p.profileId);
+    expect(
+      (await api.profiles()).filter((p) => p.provider === 'another').map((p) => p.modelId),
+    ).toEqual([
+      'nova-4',
+      'nova-3.10',
+      'nova-3.9',
+      'nova-3.1',
+      'deepseek-ai/deepseek-v4.1-flash-1214',
+      'deepseek-ai/deepseek-v4.1-flash-1017',
+    ]);
+    expect(requests).toEqual([]);
+    expect((await context.json('/model-catalog/metadata/refresh', { method: 'POST' })).status).toBe(
+      200,
+    );
+    expect(await order('openai')).toEqual(['saved', 'openai:gpt-test-b', 'openai:gpt-test-a']);
+    expect(await order('openai-codex')).toEqual([
+      'openai-codex:gpt-test-b',
+      'openai-codex:gpt-test-a',
+    ]);
+    expect((await api.catalog()).find((p) => p.providerId === 'another')?.models[0]?.id).toBe(
+      'nova-4',
+    );
+    expect(requests).toEqual(['https://models.dev/api.json']);
+  });
+
   it('has no synthetic profiles on an unconfigured and disconnected workspace', async () => {
     const fake = fakeOpenAI({ configDir: temp('config') });
     const context = await start(fake.live, {});

@@ -23,6 +23,7 @@ import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { useAssistant } from './assistant.ts';
 import { BotPickList } from './MeetingBotEditor.tsx';
+import { useMeetingJudge } from './MeetingJudgeField.tsx';
 import { facesOf, parseAliases, type TeamCard, useMeetingBots } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
 import {
@@ -40,6 +41,7 @@ import {
 } from './meetingRoster.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import { NEW_MEETING, type NewMeetingRequest, type NewMeetingSeed } from './newMeetingRequest.ts';
+import { useReading } from './reading.ts';
 import { writeComposerDraft } from './sessionDraft.ts';
 
 const TEMPLATE = ['architect', 'builder', 'tester'] as const;
@@ -87,7 +89,7 @@ export function NewMeetingDialog({
   const tb = useTranslations('MeetingBots');
   const ts = useTranslations('Sessions');
   const settings = useSettingsNavigation();
-  const { repository } = useServices();
+  const { repository, live, models: api } = useServices();
   const navigate = useNavigate();
   const formId = useId();
   const [saving, setSaving] = useState(false);
@@ -121,6 +123,15 @@ export function NewMeetingDialog({
   const [secretaryChoice, setSecretary] = useState<ModelChoice>(NO_MODEL);
   const [secretaryWanted, setSecretaryWanted] = useState(seed?.secretary);
   const secretary = settled(secretaryChoice, secretaryWanted ?? profile?.model, 0);
+  const defaults = useReading('new-meeting-judge', '', async () =>
+    live && api ? (await api.newMeetingJudge()).choice : null,
+  );
+  const pendingDefault = participants.length > 1 && live && !!api && defaults.state === 'loading';
+  const judge = useMeetingJudge(
+    participants.length > 1,
+    saving || pendingDefault,
+    defaults.value ?? undefined,
+  );
   const [error, setError] = useState('');
   const { isAvailable, field } = models;
   const unavailable = participants.filter((item) => !isAvailable(item.choice));
@@ -131,6 +142,8 @@ export function NewMeetingDialog({
   );
   const misnamed = [...problems.values()].some((problem) => problem.name || problem.aliases);
   const ready =
+    !pendingDefault &&
+    judge.ready &&
     unavailable.length === 0 &&
     isAvailable(secretary) &&
     !misnamed &&
@@ -156,6 +169,7 @@ export function NewMeetingDialog({
     if (saving || !ready) return;
     const meeting: MeetingConfig = {
       version: 1,
+      ...(judge.judge ? { judge: judge.judge } : {}),
       participants: participants.map((item, index) => {
         const aliases = parseAliases(item.aliases, item.name);
         const role = item.role.trim();
@@ -526,6 +540,12 @@ export function NewMeetingDialog({
                   </p>
                 )}
               </div>
+              {judge.field}
+              {judge.field && defaults.state === 'failed' ? (
+                <p role="status" className="text-caption text-warning">
+                  {t('judge.defaultUnavailable')}
+                </p>
+              ) : null}
             </div>
           </ScrollArea>
           <div>

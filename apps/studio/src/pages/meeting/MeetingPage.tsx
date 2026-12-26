@@ -737,6 +737,7 @@ function MeetingRoom({
       />
       <MeetingParticipants
         view={view}
+        refresh={refresh}
         projectId={session.projectId}
         open={people}
         onOpenChange={setPeople}
