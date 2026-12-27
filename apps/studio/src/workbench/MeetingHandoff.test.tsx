@@ -472,6 +472,29 @@ describe('what became of a handoff', () => {
     expect(f.container.textContent).toContain('filesChanged');
   });
 
+  it('notices a pass after an advisory-only result without polling an empty handoff', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    cleanup.push(async () => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const empty = await show([ended()], evidence({ checks: [] }));
+    const f = await show(
+      [ended()],
+      evidence({ checks: [check({ verdict: 'fail', advisory: 'already_failing' })] }),
+    );
+    expect(f.said[0]).toContain('checksAlreadyFailing: unit');
+    f.workspaces.runResultBundle.mockImplementation(evidence().runResultBundle);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(empty.workspaces.runResultBundle).toHaveBeenCalledOnce();
+    expect(f.container.textContent).toContain('checksPassed');
+    expect(f.container.textContent).not.toContain('checksAlreadyFailing');
+    expect(f.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
+  });
+
   it('does not call the files changed when there is no working copy to compare', async () => {
     for (const worktree of [null, { missing: true, removedAt: null }]) {
       const f = await show([ended()], evidence({ stale: true, worktree }));
@@ -536,6 +559,30 @@ describe('what became of a handoff', () => {
     expect((await show([ended()], evidence({ checks: [before] }))).said[0]).toEqual([
       'completed',
       'checksAlreadyFailing: lint',
+    ]);
+  });
+
+  it('names a dropped check in the summary and details until it runs on the final files', async () => {
+    const skipped = { state: 'skipped', reason: 'untrusted_content', attempts: 0 };
+    const checkQueue = [
+      { ...skipped, commandId: 'lint', name: 'Lint scripts', advisory: 'unavailable' },
+      { ...skipped, commandId: 'other', name: 'Not selected' },
+    ];
+    const f = await show([ended()], evidence({ checkQueue }));
+    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'checksUnjudged: Lint scripts']);
+    await act(async () => f.named('details').click());
+    expect([...f.container.querySelectorAll('li li')].map((row) => row.textContent)).toEqual([
+      'unitpass',
+      'Lint scriptsunverified',
+    ]);
+    expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksUnjudged: Lint scripts',
+    ]);
+    const lint = check({ name: 'Lint scripts', commandId: 'lint' });
+    expect((await show([ended()], evidence({ checks: [lint], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
     ]);
   });
 

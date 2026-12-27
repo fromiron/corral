@@ -32,6 +32,7 @@ import {
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { queuedCheckNames } from './background-checks/queue-read.ts';
 import type { PreparedScheduleCopy, WorkspaceService } from './files/service.ts';
 import type { HarnessService } from './harness/service.ts';
 
@@ -51,11 +52,22 @@ type ResultConditions = Pick<
   'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
 >;
 function resultConditions(
+  db: Db,
   runId: string,
   work: ResultConditions,
   repairCount: number,
 ): Pick<MeetingWorkResult, 'round' | 'checks' | 'review' | 'goal' | 'adoption' | 'reason'> {
-  const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
+  const checks =
+    work.checks?.filter(
+      (check) =>
+        check.runId === runId ||
+        (check.verdict === 'unverified' &&
+          check.advisory === 'unavailable' &&
+          !check.verificationId),
+    ) ?? [];
+  const queued = checks.some((check) => check.advisory === 'unavailable' && !check.name)
+    ? queuedCheckNames(db, runId)
+    : undefined;
   const names = new Set([
     ...(work.options.checkIds ?? []),
     ...checks.map((check) => check.commandId),
@@ -66,8 +78,10 @@ function resultConditions(
     round: repairCount + 1,
     checks: [...names].map((id) => {
       const check = checks.findLast((c) => c.commandId === id);
+      const name =
+        check?.name ?? (check?.advisory === 'unavailable' ? (queued?.get(id) ?? id) : undefined);
       return {
-        ...(check?.name ? { name: check.name } : {}),
+        ...(name ? { name } : {}),
         verdict: check?.verdict ?? 'not run',
         ...(check?.reason || check?.advisory ? { reason: check.reason ?? check.advisory } : {}),
       };
@@ -961,7 +975,7 @@ export class MeetingHandoffService {
       status: result.status,
       phase: result.phase,
       points: speaker ? [...new Set([...speaker.raised, ...speaker.objected])] : [],
-      ...resultConditions(result.runId, result.conditions, result.repairCount),
+      ...resultConditions(this.db, result.runId, result.conditions, result.repairCount),
       shortened,
       text:
         shortened && result.text

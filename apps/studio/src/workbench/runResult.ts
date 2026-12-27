@@ -61,12 +61,17 @@ export interface AdvisedCheck {
 }
 
 export function advisedChecks(bundle: CheckRecords): AdvisedCheck[] {
-  const missing = new Set(missingCheckCommands(bundle).map(({ id }) => id));
-  const here = bundle.checks.filter((check) => check.matchesFinalTree);
-  return latestChecks(here).flatMap((check) => {
-    const { commandId, name, advisory } = check;
-    return advisory && !missing.has(commandId) ? [{ commandId, name, advisory }] : [];
-  });
+  const advised = new Map<string, AdvisedCheck>();
+  for (const { commandId, name, advisory } of bundle.checkQueue) {
+    if (advisory) advised.set(commandId, { commandId, name, advisory });
+  }
+  for (const { commandId, name, advisory, matchesFinalTree } of bundle.checks) {
+    if (!matchesFinalTree) continue;
+    if (advisory) advised.set(commandId, { commandId, name, advisory });
+    else advised.delete(commandId);
+  }
+  for (const { id } of missingCheckCommands(bundle)) advised.delete(id);
+  return [...advised.values()];
 }
 
 export function checkCoverage(
