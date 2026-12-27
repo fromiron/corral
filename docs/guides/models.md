@@ -14,7 +14,7 @@ The picker keeps your saved profiles first and shows recent releases first withi
 | --- | --- |
 | Subscription | Choose a supported sign-in, such as ChatGPT, Claude or GitHub Copilot. Sign in on the provider’s page. Check the provider’s terms and available models. Corral can refresh its own sign-in. |
 | Codex CLI | Corral can read `$CODEX_HOME/auth.json` or `~/.codex/auth.json` for `openai-codex`. It never writes or refreshes that file. Sign in through Codex again when it expires. |
-| API key | Enter it in the connection form. For built-in providers with standard key authentication, a saved key takes priority over a server environment variable such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. |
+| API key | Enter it in the connection form. For built-in providers with standard key authentication, a saved key takes priority over a server environment variable such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. The model picker marks a provider that uses the environment with **Environment credential**. |
 
 Corral stores its own credentials in `credentials.json` with mode `0600`. Set `CORRAL_CONFIG_DIR` to a directory outside the workspace to override the default. On Unix, the default is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile`. On Windows it uses `%APPDATA%\corral\playbook-profile` when available. Disconnecting a provider leaves environment variables and external sign-ins in place.
 

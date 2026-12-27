@@ -6847,6 +6847,7 @@
     "empty": "모델이 없습니다"
   },
   "Connections": {
+    "environmentCredential": "환경 변수 인증",
     "heading": "연결",
     "add": "공급자 추가",
     "more": "연결 메뉴 더 보기",

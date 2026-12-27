@@ -14,7 +14,7 @@
 | --- | --- |
 | 구독 | ChatGPT, Claude, GitHub Copilot 등 지원하는 로그인 방식을 고른 뒤 공급자 페이지에서 로그인한다. 이용 약관과 사용 가능한 모델을 확인한다. Corral은 직접 저장한 로그인을 갱신할 수 있다. |
 | Codex CLI | `openai-codex` 연결에 `$CODEX_HOME/auth.json` 또는 `~/.codex/auth.json`을 읽어 쓸 수 있다. Corral은 이 파일을 수정하거나 갱신하지 않는다. 만료되면 Codex에서 다시 로그인한다. |
-| API 키 | 연결 창에 입력한다. 표준 키 인증을 쓰는 내장 공급자는 서버 환경 변수(`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` 등)보다 저장한 키를 우선한다. |
+| API 키 | 연결 창에 입력한다. 표준 키 인증을 쓰는 내장 공급자는 서버 환경 변수(`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` 등)보다 저장한 키를 우선한다. 환경 변수를 쓰는 공급자는 모델 선택기에 **환경 변수 인증**으로 표시한다. |
 
 Corral은 직접 받은 자격 증명을 `credentials.json`에 권한 `0600`으로 저장한다. 저장 위치를 바꾸려면 `CORRAL_CONFIG_DIR`에 작업공간 밖의 디렉터리를 지정한다. Unix 기본값은 `$XDG_CONFIG_HOME/corral/playbook-profile` 또는 `~/.config/corral/playbook-profile`이다. Windows에서 `APPDATA`가 있으면 `%APPDATA%\corral\playbook-profile`을 쓴다. 연결을 해제해도 환경 변수와 외부 로그인은 남는다.
 

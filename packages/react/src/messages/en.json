@@ -6847,6 +6847,7 @@
     "empty": "No models"
   },
   "Connections": {
+    "environmentCredential": "Environment credential",
     "heading": "Connections",
     "add": "Add provider",
     "more": "More connection actions",
