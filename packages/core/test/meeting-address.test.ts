@@ -1,5 +1,68 @@
 import { describe, expect, it } from 'vitest';
 import { readMeetingAddress } from '../src/meeting-address.ts';
+import { isClosing } from '../src/meeting-follow-up.ts';
+
+describe('who is asked to speak in an ongoing meeting', () => {
+  const everyone = ['아키텍트', '구현', '검증', '루프', '핀'];
+  const roster = everyone.map((name) => ({
+    participantId: name,
+    name,
+    aliases: name === '핀' ? ['Pin', 'ピン'] : [],
+  }));
+  const judge: string[] = [];
+  const cases: [string, string[] | 'closing', string[]?][] = [
+    ['검증 없이 배포해도 될까요?', judge],
+    ['구현은 언제 시작할까요?', judge],
+    ['검증은 생략해도 된다고 생각해?', judge],
+    ['검증 혹시 생략할 수 있나요?', judge],
+    ['검증과 구현을 생략해줘', judge],
+    ['검증 답변은 어디에 저장되나요?', judge],
+    ['루프 없이 구현할 수 있나요?', judge],
+    ['핀은 어디에 저장되나요?', judge],
+    ['핀은 어떻게 보관하나요?', judge],
+    ['검증 빼고 배포하면 어때?', judge],
+    ['Can we edit everything except Pin?', judge],
+    ['Pin your message to the top.', judge],
+    ['ピンはどこに保存されますか？', judge],
+    ['검증님', ['검증']],
+    ['구현은 어떻게 생각해?', ['구현']],
+    ['Pin, what do you think?', ['핀']],
+    ['ピンさんはどう思う？', ['핀']],
+    ['검증 말고 답해줘', judge, ['검증']],
+    ['검증님 빼고 구현이 답해줘', ['구현'], ['검증']],
+    ['ピンは答えないで。', judge, ['핀']],
+    ['사용자 각자 설정을 저장하면 어떨까요?', judge],
+    ['사용자 각자 의견은 어디에 저장되나요?', judge],
+    ['다들 설정을 바꿀 수 있나요?', judge],
+    ['Can everyone edit the file?', judge],
+    ['みんなの設定を…', judge],
+    ['みんなの設定を変えてもいいですか？', judge],
+    ['みんながそう思う理由は？', judge],
+    ['검증 없이 배포해도 될지 각자 의견 줘', everyone],
+    ['각자 생각은 어때?', everyone],
+    ['Can everyone share their thoughts?', everyone],
+    ['What does everyone except Pin think?', everyone.filter((name) => name !== '핀'), ['핀']],
+    ['みんなはどう思う？', everyone],
+    ['皆さんの意見を聞かせてください', everyone],
+    ['감사합니다 👍', 'closing'],
+    ['감사합니다^^', 'closing'],
+    ['감사해요', 'closing'],
+    ['회의 마칠게요', 'closing'],
+    ['회의 끝낼게요', 'closing'],
+    ['ありがとうございました', 'closing'],
+    ['今日はここまで', 'closing'],
+    ["That's all for today", 'closing'],
+    ['감사합니다. 이걸로 진행하죠', judge],
+    ['감사합니다. 그런데 비용은요?', judge],
+    ['ありがとうございました。次の手順を教えてください', judge],
+  ];
+  it.each(cases)('%s', (text, expected, excluded = []) => {
+    const address = readMeetingAddress(text, roster);
+    expect(address.excluded).toEqual(excluded);
+    expect(address.participantIds).toEqual(expected === 'closing' ? [] : expected);
+    expect(isClosing(text)).toBe(expected === 'closing');
+  });
+});
 
 const people = [
   { participantId: 'p1', name: 'OpenAI · GPT-6 Luna', aliases: ['루나', 'Luna'] },
@@ -211,6 +274,8 @@ describe('meeting address by model', () => {
     expect(readMeetingAddress('GPT-6-Luna 빼고 다들 어때?', duo, modelNames)).toEqual({
       participantIds: ['sol'],
       excluded: ['luna'],
+      exclusions: [{ participantIds: ['luna'], phrase: 'GPT-6-Luna 빼고' }],
+      everyone: true,
     });
   });
 
