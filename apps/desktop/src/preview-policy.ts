@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 export interface DesktopPreviewTarget {
   url: string;
   origin: string;
@@ -49,6 +51,10 @@ export function validatePreviewTarget(value: unknown): DesktopPreviewTarget {
       throw new Error('Invalid preview socket');
   }
   return target;
+}
+
+export function samePreviewTarget(target: DesktopPreviewTarget, next: unknown): boolean {
+  return isDeepStrictEqual(target, validatePreviewTarget(next));
 }
 
 export function previewRequestAllowed(

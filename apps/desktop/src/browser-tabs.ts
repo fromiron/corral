@@ -72,6 +72,7 @@ import { observationUrl } from './preview-observation.ts';
 import {
   type DesktopPreviewTarget,
   previewRequestAllowed,
+  samePreviewTarget,
   validatePreviewTarget,
 } from './preview-policy.ts';
 import { applyLeaseRules } from './preview-session.ts';
@@ -313,7 +314,11 @@ export class BrowserTabs {
         before.lease?.leaseId !== leaseId)
     )
       throw new Error('This browser tab holds another kind of page');
-    if (before?.contents) return;
+    if (before?.contents && before.lease) {
+      if (!(await this.checkLease(before, before.lease)) || this.tabs.get(tabId) !== before)
+        throw new Error('Preview lease changed');
+      return;
+    }
     const closes = this.closes.get(tabId) ?? 0;
     const generation = this.generation;
     const target = structuredClone(
@@ -344,7 +349,7 @@ export class BrowserTabs {
       });
     const lease = tab.lease;
     if (!lease || tab.contents) return;
-    if (lease.session && JSON.stringify(lease.target) !== JSON.stringify(target)) {
+    if (lease.session && !samePreviewTarget(lease.target, target)) {
       void lease.session.clearStorageData().catch(() => {});
       lease.session = null;
     }
@@ -358,7 +363,7 @@ export class BrowserTabs {
       this.ports.createView({ session: lease.session, webPreferences: { ...PAGE_PREFERENCES } }),
     );
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-    tab.capture = { contents, target, revision: 0, captureEpoch: 0 };
+    tab.capture = { contents, target, revision: 0 };
     this.watchLease(tab, lease);
     this.show(tab, target.url);
     try {
@@ -375,6 +380,8 @@ export class BrowserTabs {
     const existing = this.sharedPreviews.get(leaseId);
     if (existing) {
       if (existing.tab.lease?.sessionId !== sessionId) throw new Error('Preview identity changed');
+      if (!samePreviewTarget(existing.tab.lease.target, target))
+        throw new Error('Preview lease changed');
       return existing;
     }
     const session = this.ports.session(`corral-preview-${this.ports.id()}`);
@@ -406,7 +413,7 @@ export class BrowserTabs {
     );
     tab.view?.setBounds({ x: -1280, y: -720, width: 1280, height: 720 });
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-    tab.capture = { contents, target, revision: 0, captureEpoch: 0 };
+    tab.capture = { contents, target, revision: 0 };
     this.show(tab, target.url);
     const retired = new AbortController();
     const start = async () => {
@@ -542,7 +549,7 @@ export class BrowserTabs {
     send: (message: object) => void,
     detached: () => void,
   ) {
-    const target = validatePreviewTarget(rawTarget);
+    const target = structuredClone(validatePreviewTarget(rawTarget));
     const page = this.sharedPreview(sessionId, leaseId, target);
     const contents = page.tab.contents;
     const shared = page.tab.lease?.shared;
@@ -1102,15 +1109,14 @@ export class BrowserTabs {
       !this.canInteract(tab)
     )
       throw new Error('Open this preview first');
-    this.cancelCapture(tab);
     return capturePreviewSelection({
       sessionId: lease.sessionId,
       leaseId: lease.leaseId,
       surface,
       options,
-      alive: () => tab.capture === surface && tab.contents === surface.contents,
+      alive: () =>
+        tab.capture === surface && tab.contents === surface.contents && this.canInteract(tab),
       resolveTarget: () => this.ports.resolveLease(lease.sessionId, lease.leaseId),
-      cancel: () => this.cancelCapture(tab),
       reveal: () => {},
     });
   }
@@ -1638,20 +1644,16 @@ export class BrowserTabs {
     }
     const epoch = lease.shared?.state.epoch;
     // A preview reloads only while its lease still holds.
-    void this.ports
-      .resolveLease(lease.sessionId, lease.leaseId)
-      .then((next) => {
-        if (JSON.stringify(validatePreviewTarget(next)) !== JSON.stringify(lease.target))
-          this.leaseUnavailable(tab, lease);
-        else if (
-          this.canInteract(tab) &&
-          lease.shared?.state.epoch === epoch &&
-          tab.contents === contents &&
-          !contents.isDestroyed()
-        )
-          contents.reload();
-      })
-      .catch(() => this.leaseUnavailable(tab, lease));
+    void this.checkLease(tab, lease).then((valid) => {
+      if (
+        valid &&
+        this.canInteract(tab) &&
+        lease.shared?.state.epoch === epoch &&
+        tab.contents === contents &&
+        !contents.isDestroyed()
+      )
+        contents.reload();
+    });
   }
 
   /** The page's right-click menu; an item picked once its page is gone does nothing. */
@@ -1744,22 +1746,23 @@ export class BrowserTabs {
     lease.stopWatch = this.ports.every(1000, () => {
       if (checking) return;
       checking = true;
-      void this.ports
-        .resolveLease(lease.sessionId, lease.leaseId)
-        .then((next) => {
-          if (JSON.stringify(validatePreviewTarget(next)) !== JSON.stringify(lease.target))
-            this.leaseUnavailable(tab, lease);
-        })
-        .catch(() => this.leaseUnavailable(tab, lease))
-        .finally(() => {
-          checking = false;
-        });
+      void this.checkLease(tab, lease).finally(() => {
+        checking = false;
+      });
     });
   }
 
-  private leaseUnavailable(tab: Tab, lease: Lease) {
+  private async checkLease(tab: Tab, lease: Lease) {
+    const contents = tab.contents;
+    const valid = await this.ports
+      .resolveLease(lease.sessionId, lease.leaseId)
+      .then((next) => samePreviewTarget(lease.target, next))
+      .catch(() => false);
+    if (tab.contents !== contents || tab.lease !== lease) return false;
+    if (valid) return true;
     if (lease.shared) this.retireShared(lease);
     else this.endLease(tab, lease);
+    return false;
   }
 
   /** "미리보기가 끝났습니다": the page unloads and its storage is cleared; the tab stays. */
@@ -1787,9 +1790,7 @@ export class BrowserTabs {
   }
 
   private cancelCapture(tab: Tab) {
-    if (!tab.capture) return;
-    tab.capture.captureEpoch++;
-    tab.capture.cancel?.();
+    tab.capture?.cancel?.();
   }
 
   private onPermissionRequest(

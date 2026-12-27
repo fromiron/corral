@@ -29,8 +29,12 @@ import type {
 } from './annotate-bridge.ts';
 import { jsonWithin, OVERLAY_URL } from './annotate-overlay.ts';
 import type { BrowserEvent } from './browser-bridge.ts';
-import { observationUrl, safeObservationText } from './preview-observation.ts';
-import { type DesktopPreviewTarget, validatePreviewTarget } from './preview-policy.ts';
+import {
+  appendPreviewConsole,
+  observationUrl,
+  safeObservationText,
+} from './preview-observation.ts';
+import { type DesktopPreviewTarget, samePreviewTarget } from './preview-policy.ts';
 
 /** Every page read's limit (계약: 읽기의 시간 한도). */
 export const READ_LIMIT_MS = 1000;
@@ -377,12 +381,8 @@ export class TabAnnotation {
   consoleMessage(level: unknown, message: unknown) {
     const mode = this.mode;
     const lease = this.host.lease();
-    if (!mode || !lease || this.host.kind !== 'preview' || typeof message !== 'string') return;
-    mode.console.push({
-      level: String(level).slice(0, 20),
-      message: safeObservationText(message, lease.target).slice(0, 1000),
-    });
-    if (mode.console.length > 20) mode.console.shift();
+    if (mode && lease && this.host.kind === 'preview')
+      appendPreviewConsole(mode.console, lease.target, level, message);
   }
 
   /** The app page's context for the overlay; kept for the next overlay too. */
@@ -803,19 +803,19 @@ export class TabAnnotation {
     const still = () =>
       submit.settled
         ? 'cancelled'
-        : this.same(mode, page, generation) && this.host.lease() === lease
+        : this.same(mode, page, generation) &&
+            this.host.lease() === lease &&
+            (!lease || !page.isLoadingMainFrame())
           ? null
           : 'page-changed';
     if (lease) {
-      let target: DesktopPreviewTarget;
-      try {
-        target = validatePreviewTarget(await this.host.resolveLease());
-      } catch {
+      if (
+        page.isLoadingMainFrame() ||
+        !samePreviewTarget(lease.target, await this.host.resolveLease())
+      )
         return { kind: 'page-changed' };
-      }
       const changed = still();
       if (changed) return { kind: changed };
-      if (JSON.stringify(target) !== JSON.stringify(lease.target)) return { kind: 'page-changed' };
     }
     const shot = await this.read(mode, 'shot', { pickId: note.pickId });
     if (shot.kind === 'busy') return { kind: 'page-busy' };
@@ -878,10 +878,12 @@ export class TabAnnotation {
         sha256: createHash('sha256').update(bytes).digest('hex'),
       };
     }
-    const material = this.material(page, lease, pick, note, bounds, screenshot, mode);
-    if (!material) return { kind: 'page-changed' };
+    if (lease && !samePreviewTarget(lease.target, await this.host.resolveLease()))
+      return { kind: 'page-changed' };
     const last = still();
     if (last) return { kind: last };
+    const material = this.material(page, lease, pick, note, bounds, screenshot, mode);
+    if (!material) return { kind: 'page-changed' };
     submit.submitId = this.host.id();
     this.host.send({
       type: 'annotate-submit',

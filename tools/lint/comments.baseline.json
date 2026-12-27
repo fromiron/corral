@@ -132,7 +132,7 @@
     "apps/desktop/src/locale.ts": 3,
     "apps/desktop/src/main.ts": 21,
     "apps/desktop/src/preload.cjs": 5,
-    "apps/desktop/src/preview-capture.ts": 11,
+    "apps/desktop/src/preview-capture.ts": 10,
     "apps/desktop/src/preview-observation.ts": 1,
     "apps/desktop/src/preview-session.ts": 7,
     "apps/desktop/src/preview.ts": 1,
