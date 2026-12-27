@@ -54,6 +54,18 @@ describe('meeting selector', () => {
     expect(embeddings.embed).toHaveBeenCalledTimes(4);
   });
 
+  it('keeps scoring examples for an unknown encoder with the same vector size', async () => {
+    const vector = Array.from({ length: 768 }, (_, i) => Number(i === 0));
+    const local = new LocalMeetingSelector(engine({}, vector), 'another-release');
+    const result = await local.rankNotes(
+      '다음 주에 다시 얘기하면 어떨까요?',
+      { defer: '한 주 미루고 더 의견을 듣죠.' },
+      { aborted: false, onCancel: () => () => {} },
+      { replies: [{ text: '다음 주에 다시 얘기하면 어떨까요?', speaker: 'P1' }], board: [] },
+    );
+    expect(result).toEqual([{ action: 'defer', score: 1 }]);
+  });
+
   it('uses the name, the role and only the turns each participant posted', () => {
     const { message, participants } = meetingTexts(input);
     expect(message).toBe('question');
@@ -399,5 +411,21 @@ describe('meeting selector', () => {
   it('treats a nonfinite embedding as no judgment', async () => {
     const selector = new LocalMeetingSelector(engine({ question: [Number.NaN, 0, 0] }), 'release');
     await expect(selector.select(input)).resolves.toBeNull();
+  });
+
+  it('bounds uncached turn embeddings on a cold six-participant call so it stays within budget', async () => {
+    const fake = engine({ question: [1, 0, 0] });
+    const selector = new LocalMeetingSelector(fake, 'release');
+    const participants = Array.from({ length: 6 }, (_, i) => ({
+      participantId: `p${i + 1}`,
+      name: `P${i + 1}`,
+      prompt: `role ${i + 1}`,
+    }));
+    const history = participants.flatMap((p) => [
+      { participantId: p.participantId, text: `old turn ${p.participantId}` },
+      { participantId: p.participantId, text: `latest turn ${p.participantId}` },
+    ]);
+    await selector.select({ message: 'question', participants, history });
+    expect(fake.embed.mock.calls.length).toBe(13);
   });
 });

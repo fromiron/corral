@@ -5,6 +5,7 @@ import {
   DEFAULT_LIMITS,
   type DecisionCancellation,
   type ImageAttachment,
+  MEETING_HISTORY_LIMIT,
   type MeetingAnswer,
   type MeetingAnswerView,
   MeetingBoardRequest,
@@ -61,6 +62,7 @@ import {
   noteFocus,
   readableRound,
   readLiveNotes,
+  repeatsRecordedReport,
   sealedBlindRound,
 } from './meeting-live-notes.ts';
 import {
@@ -1141,7 +1143,7 @@ export class MeetingService {
         if (sealedBlindRound(view)) continue;
         for (const [n, answer] of view.answers.entries()) {
           if (TOOK_TURN.has(answer.status)) hadTurn.add(answer.participantId);
-          if (answer.status === 'answered' && answer.text)
+          if (answer.status === 'answered' && answer.text?.trim())
             history.push({
               id: `answer:${answer.runId}`,
               order: answerOrder(past, index, past.answers[n]!, n),
@@ -1163,7 +1165,7 @@ export class MeetingService {
             prompt,
           })),
         history: history
-          .slice(-12)
+          .slice(-MEETING_HISTORY_LIMIT)
           .map(({ id, participantId, text }) => ({ id, participantId, text })),
       };
       const budgets = this.deps.meetingBudgets;
@@ -1193,7 +1195,7 @@ export class MeetingService {
         this.deps.meetingPolicy ?? DEFAULT_MEETING_POLICY,
         {
           continuityId:
-            !judged || followsUp(message) || /[?？]\s*$/u.test(message)
+            followsUp(message) || /[?？]\s*$/u.test(message)
               ? history.findLast((entry) => entry.participantId !== null)?.participantId
               : null,
           fallback: fallbackSpeaker(participantIds, {
@@ -1684,7 +1686,12 @@ export class MeetingService {
       meeting.rounds.slice(0, index + 1).map((round) => this.roundView(sessionId, round)),
     );
     if (!readableRound(rounds[index]!)) return;
-    const lastReviewed = read.findLastIndex((r) => !r.error && r.action !== 'defer');
+    const lastReviewed = read.findLastIndex(
+      ({ error, action, cardIds }) =>
+        !error &&
+        action !== 'defer' &&
+        (action === undefined || action === 'skip' || cardIds.length > 0),
+    );
     const request = liveNotesRequest({
       sessionId,
       config: meeting.config,
@@ -1711,10 +1718,11 @@ export class MeetingService {
       return release;
     };
     try {
-      if (request.mode === 'live' && this.deps.judgeNotes)
-        assessment = await this.deps
-          .judgeNotes(request, judge, stop.signal, reserve)
-          .catch(() => null);
+      if (request.mode === 'live' && this.deps.judgeNotes) {
+        assessment = repeatsRecordedReport(request, rounds.at(-2))
+          ? { action: 'skip', remote: false }
+          : await this.deps.judgeNotes(request, judge, stop.signal, reserve).catch(() => null);
+      }
       if (denied || stop.signal.aborted) return;
       const action = assessment?.action;
       if (action !== 'skip' && action !== 'defer') {

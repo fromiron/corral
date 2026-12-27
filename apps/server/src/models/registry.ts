@@ -79,7 +79,9 @@ import {
   localNoteAction,
   noteInput,
   noteSelection,
+  obviousNoteAction,
   type SpeakerRequest,
+  supportedNote,
 } from './meeting-judge.ts';
 import { ModelRequestRuntime, type RequestRuntimeOptions } from './request-runtime.ts';
 
@@ -821,26 +823,29 @@ export class ModelRegistry implements ModelResolver {
     local?: LocalIntelligence['meeting']['rankNotes'],
   ) {
     if (!request.externalAgent && !this.textProfile(request.modelProfile, true)) return null;
-    if (judge && !cancellation.aborted) {
-      const { sessionId, roundId } = request;
-      const action = await this.judge(
-        {
-          purpose: 'meeting_notes_judge',
-          sessionId,
-          roundId,
-          judge,
-          reserve,
-          ...noteInput(request.review),
-        },
-        cancellation,
-      )
-        .then((result) => (result === null ? null : noteSelection(result)))
-        .catch(() => null);
-      if (action) return { action, remote: true };
-    }
-    if (!local || cancellation.aborted) return null;
-    const action = await localNoteAction(request.review, local, cancellation);
-    return action ? { action, remote: false } : null;
+    if (cancellation.aborted) return null;
+    const { sessionId, roundId, review } = request;
+    const obvious = obviousNoteAction(review);
+    if (obvious) return { action: obvious, remote: false };
+    const remote = judge
+      ? await this.judge(
+          {
+            purpose: 'meeting_notes_judge',
+            sessionId,
+            roundId,
+            judge,
+            reserve,
+            ...noteInput(review),
+          },
+          cancellation,
+        )
+          .then((result) => (result === null ? null : noteSelection(result)))
+          .catch(() => null)
+      : null;
+    if (cancellation.aborted) return null;
+    if (remote) return { action: supportedNote(remote, review), remote: true };
+    const action = local ? await localNoteAction(review, local, cancellation) : null;
+    return action && !cancellation.aborted ? { action, remote: false } : null;
   }
 
   private async judge(request: JudgeRequest, cancellation?: DecisionCancellation) {

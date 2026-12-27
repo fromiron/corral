@@ -91,6 +91,26 @@ export interface MeetingSelectionInput {
   history: { id?: string; participantId: string | null; text: string }[];
 }
 
+export const MEETING_HISTORY_LIMIT = 12;
+
+export function meetingTextKey(text: string) {
+  const tokens = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('−', '-')
+    .match(/[\p{L}\p{M}]+|\p{N}+(?:[.,:/]\p{N}+)*|!=|-(?=\s*\p{N})|[\p{Sm}\p{Sc}%‰°]/gu);
+  return tokens?.join(' ') ?? '';
+}
+
+export function meetingJudgeHistory(input: MeetingSelectionInput) {
+  const eligible = new Set(input.participants.map((p) => p.participantId));
+  const history = input.history.filter(({ text }) => text.trim()).slice(-MEETING_HISTORY_LIMIT);
+  const lastSpeaker = history.findLast(
+    ({ participantId }) => participantId !== null && eligible.has(participantId),
+  )?.participantId;
+  return { history, lastSpeaker };
+}
+
 /** One participant's selector score; higher fits the message better. */
 export const MeetingSelectionScore = z.strictObject({
   participantId: Identifier,

@@ -898,6 +898,27 @@ describe('meeting selection record', () => {
     });
   });
 
+  it('respects a local selector closing decision when the message is not a question or follow-up', async () => {
+    const f = await fixture({
+      scoreParticipants: async () => ({
+        scores: [
+          { participantId: 'builder', score: 0.8 },
+          { participantId: 'tester', score: 0.2 },
+        ],
+        needsReply: 0,
+      }),
+    });
+    await f.send('first', 'Your view?', ['builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('second', '결정은 주말에 하면 되겠다. 둘 다 수고 많았어.');
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder']);
+    expect(await selectionOf(f, 1)).toMatchObject({
+      strategy: 'selector',
+      reason: 'no_reply_needed',
+    });
+  });
+
   it('records a selector judgement that no reply is needed', async () => {
     const f = await fixture({
       scoreParticipants: async () => ({
@@ -3395,6 +3416,78 @@ it('chooses one alternative for the whole group, reopens it, and ungroups withou
 
 describe('secretary live notes', () => {
   const ref = (roundId: string, participantId: string) => ({ roundId, participantId });
+  it('recognizes a readback of the same cited report even when the secretary paraphrased it', async () => {
+    const reports = [
+      ['tester', 'The reported cancellation rate is 1.5%.'],
+      ['tester', 'The reported cancellation rate is 15%.'],
+      ['tester', 'The reported cancellation rate is 15%.'],
+      ['builder', 'The reported cancellation rate is 15%.'],
+    ] as const;
+    let statement = '';
+    const judged: string[] = [];
+    const f = await fixture({
+      persistent: true,
+      reply: () => statement,
+      judgeNotes: async (request) => {
+        judged.push(request.roundId);
+        return { action: 'unverifiedFacts', remote: true };
+      },
+      takeNotes: async ({ roundId, answers }) =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [
+            {
+              text: 'Check cancellations at ' + (statement.includes('1.5') ? '1.5%' : '15%'),
+              sources: [ref(roundId, answers.at(-1)!.participantId)],
+            },
+          ],
+        }),
+    });
+    for (const [i, [speaker, text]] of reports.entries()) {
+      statement = text;
+      await f.send(`readback_${i}`, 'Read the latest figure.', [speaker]);
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(judged).toEqual(['round_1', 'round_2', 'round_4']);
+    expect(view.liveNotes?.readings[2]).toMatchObject({ action: 'skip', cardIds: [], error: null });
+    expect(view.board?.cards).toHaveLength(2);
+  });
+
+  it('keeps numerical corrections on the board while collapsing punctuation-only repeats', async () => {
+    const reports = [
+      '성장률은 +5%입니다.',
+      '성장률은 −5%입니다.',
+      '성장률은 -5%입니다!',
+      'The rate is 1.5%.',
+      'The rate is 15%.',
+      'Alarm if x < 10',
+      'Alarm if x > 10',
+      'ALARM if x > 10.',
+    ];
+    let report = '';
+    const f = await fixture({
+      persistent: true,
+      reply: () => report,
+      takeNotes: async () =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [{ text: report }],
+        }),
+    });
+    const expected = reports.filter((_, i) => i !== 2 && i !== 7);
+    for (const [i, line] of reports.entries()) {
+      report = line;
+      await f.send(`report_${i}`, 'What changed?', ['tester']);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect((await viewOf(f)).board?.cards.map((card) => card.text)).toEqual(expected);
+  });
+
   it('requires two different successful speakers for an agreement, even across several replies', async () => {
     const takeNotes = async (request: MeetingNotesRequest) =>
       JSON.stringify({
@@ -3424,6 +3517,67 @@ describe('secretary live notes', () => {
         text: 'Two people agree',
         sourceRefs: [ref('round_1', 'tester'), ref('round_3', 'architect')],
       }),
+    ]);
+  });
+
+  it('never counts an empty answer as a speaker or a source for an agreement', async () => {
+    const f = await fixture();
+    await f.send('opinions', 'What do you suggest?', ['architect', 'tester']);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    const round = view.rounds[0]!;
+    const request = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: view.board!,
+      rounds: [
+        {
+          ...round,
+          answers: round.answers.map((answer) =>
+            answer.participantId === 'tester' ? { ...answer, text: ' \n\t' } : answer,
+          ),
+        },
+      ],
+      coveredRoundIds: new Set(),
+    });
+    expect(request.review.newest[0]?.replies.map((r) => r.name)).toEqual(['Architect']);
+    expect(request.answers.map((answer) => answer.participantId)).toEqual(['architect']);
+  });
+
+  it('keeps board card titles in display lines without polluting review card text', async () => {
+    const f = await fixture();
+    await f.send('report', '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.', [
+      'architect',
+    ]);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    const round = view.rounds[0]!;
+    const request = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: {
+        ...view.board!,
+        cards: [
+          {
+            cardId: 'card_titled',
+            kind: 'unverified',
+            title: '장비 임차료 인상',
+            text: '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+            sourceRefs: [],
+          },
+        ],
+      },
+      rounds: [round],
+      coveredRoundIds: new Set(),
+    });
+    expect(request.review.board[0]).toContain(
+      '장비 임차료 인상: 개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+    );
+    expect(request.review.cards).toEqual([
+      {
+        kind: 'unverified',
+        text: '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+      },
     ]);
   });
 
@@ -3496,6 +3650,11 @@ describe('secretary live notes', () => {
     expect(newest).toContain('An initial suggestion');
     expect(newest).toContain('An objection');
     expect(newest).not.toContain('Good morning');
+    const identities = request?.review.newest.flatMap((round) =>
+      round.replies.map((reply) => reply.speaker),
+    );
+    expect(identities).toEqual([expect.any(String), identities?.[0]]);
+    expect(identities).not.toContain('architect');
     const view = MeetingView.parse(await viewOf(f));
     expect(view.liveNotes?.readings).toMatchObject([
       { action: 'skip', cardIds: [], error: null },
@@ -3508,6 +3667,56 @@ describe('secretary live notes', () => {
     const next = takeNotes.mock.calls[1]?.[0].content.split('Newest replies:')[1];
     expect(next).toContain('More evidence');
     expect(next).not.toContain('An initial suggestion');
+    expect(takeNotes.mock.calls[1]?.[0].review.cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'unverified',
+          text: expect.stringContaining('Unchecked in'),
+        }),
+      ]),
+    );
+  });
+
+  it('keeps a proposal with no card available to a later supporter, then retires both replies', async () => {
+    const reviewed: string[][] = [];
+    const judgeNotes: NonNullable<MeetingServiceDeps['judgeNotes']> = async (request) => {
+      const messages = request.review.newest.map(({ message }) => message);
+      reviewed.push(messages);
+      const action =
+        messages.length > 1 ? 'agreements' : messages[0] === 'Proposal' ? 'decisionPoints' : 'skip';
+      return { action, remote: false };
+    };
+    const f = await fixture({
+      persistent: true,
+      judgeNotes,
+      takeNotes: async (request) =>
+        JSON.stringify({
+          agreements:
+            request.roundId === 'round_2'
+              ? [
+                  {
+                    text: 'Try a single morning session',
+                    supporters: [ref('round_1', 'architect'), ref('round_2', 'tester')],
+                  },
+                ]
+              : [],
+        }),
+    });
+    for (const [id, text, who] of [
+      ['one', 'Proposal', 'architect'],
+      ['two', 'Endorsement', 'tester'],
+      ['three', 'Thanks', 'builder'],
+    ] as const) {
+      await f.send(id, text, [who]);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(reviewed).toEqual([['Proposal'], ['Proposal', 'Endorsement'], ['Thanks']]);
+    expect((await viewOf(f)).board?.cards).toMatchObject([
+      {
+        kind: 'agreement',
+        sourceRefs: [ref('round_1', 'architect'), ref('round_2', 'tester')],
+      },
+    ]);
   });
 
   it('cancels a pending notes decision when paused and never sends a late result to the secretary', async () => {
@@ -3623,11 +3832,14 @@ describe('secretary live notes', () => {
       coveredRoundIds: new Set(),
     });
     expect(early.answers).toEqual([]);
+    expect(early.review.newest.flatMap((round) => round.replies)).toEqual([]);
     expect(early.content).not.toContain('answers');
 
     release();
     await f.meetings.idle(f.sessionId);
     expect(takeNotes).toHaveBeenCalledTimes(1);
+    const shown = takeNotes.mock.calls[0]![0].review.newest.flatMap((round) => round.replies);
+    expect(new Set(shown.map((entry) => entry.speaker)).size).toBe(3);
     expect(takeNotes.mock.calls[0]![0].answers.map((a) => a.participantId).sort()).toEqual([
       'architect',
       'builder',
