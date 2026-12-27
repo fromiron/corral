@@ -115,6 +115,38 @@ export function toolPermission(
   };
 }
 
+export function automaticCheckSelection(
+  ids: string[],
+  harness: EffectiveHarnessSnapshot | null | undefined,
+  mode: PermissionMode,
+  resolve: (id: string) => EffectiveHarnessSnapshot['projectTools'],
+) {
+  if (harness && !harness.allowedTools.includes('run_check')) return;
+  const descriptor = harness?.tools.find((tool) => tool.name === 'run_check');
+  const hash = descriptor && toolDescriptorHash(descriptor);
+  let selection: EffectiveHarnessSnapshot['projectTools'];
+  for (const commandId of ids) {
+    const permission = toolPermission(
+      harness?.permissionPolicies,
+      { name: 'run_check', args: { commandId } },
+      hash,
+      mode,
+      descriptor,
+      'owned_worktree',
+    );
+    if (permission.action !== 'allow') continue;
+    try {
+      const check = resolve(commandId);
+      if (!check?.checkIds.includes(commandId)) continue;
+      selection ??= { ...check, checkIds: [] };
+      selection.checkIds.push(commandId);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SqliteError') throw error;
+    }
+  }
+  return selection;
+}
+
 function protectedFileMutation({ name, args }: ToolProposal): boolean {
   const paths =
     name === 'move_file'

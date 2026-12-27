@@ -128,11 +128,21 @@ export class BackgroundChecks {
     if (signal.aborted || this.closed) return verdicts;
     const row = this.db
       .prepare<[string, string, string], RunEvidenceRow>(
-        `SELECT first.* FROM result_run_targets first JOIN result_run_targets current
-          ON current.session_id=first.session_id AND current.copy_identity=first.copy_identity
-         WHERE first.session_id=? AND first.run_id=? AND current.run_id=?`,
+        `WITH RECURSIVE starts(id) AS (
+           VALUES (?)
+           UNION ALL
+           SELECT json_extract(w.record_json,'$.runIds[0]') FROM starts
+           JOIN run_interruptions i ON i.successor_run_id=starts.id AND i.status='continued'
+           JOIN runs r ON r.id=i.source_run_id
+           JOIN work_requests w ON w.request_id=r.request_id
+         )
+         SELECT first.* FROM starts JOIN result_run_targets first ON first.run_id=starts.id
+         JOIN result_run_targets current
+           ON current.session_id=first.session_id AND current.copy_identity=first.copy_identity
+         WHERE first.session_id=? AND current.run_id=?
+           AND NOT EXISTS (SELECT 1 FROM run_interruptions WHERE successor_run_id=starts.id)`,
       )
-      .get(sessionId, work.runIds[0]!, runId);
+      .get(work.runIds[0]!, sessionId, runId);
     if (!row) return verdicts;
     const tree = await retainedRunStart(
       this.db,

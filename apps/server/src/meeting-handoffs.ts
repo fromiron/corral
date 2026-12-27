@@ -17,6 +17,7 @@ import {
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
+  automaticCheckSelection,
   type Coordinator,
   decisionBrief,
   handoffSpeakers,
@@ -27,8 +28,7 @@ import {
   planSessionEntry,
   type SessionResult,
   selectMeetingCriteria,
-  toolDescriptorHash,
-  toolPermission,
+  type WorkSession,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -48,11 +48,12 @@ export interface MeetingHandoffStart {
 type StartResult = { runId: string | null; receipt: Receipt; requestId?: string };
 type ResultConditions = Pick<
   WorkRequest,
-  'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
+  'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
 >;
 function resultConditions(
   runId: string,
   work: ResultConditions,
+  repairCount: number,
 ): Pick<MeetingWorkResult, 'round' | 'checks' | 'review' | 'goal' | 'adoption' | 'reason'> {
   const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
   const names = new Set([
@@ -62,7 +63,7 @@ function resultConditions(
   const review = work.reviews?.findLast((item) => item.target.runId === runId);
   const goal = work.judgements?.findLast((item) => item.runId === runId);
   return {
-    round: work.round,
+    round: repairCount + 1,
     checks: [...names].map((id) => {
       const check = checks.findLast((c) => c.commandId === id);
       return {
@@ -130,26 +131,14 @@ async function allowedChecks(
       undefined,
       sessionId,
     ).snapshot;
-  if (harness && !snapshot?.allowedTools.includes('run_check')) return [];
-  const descriptor = snapshot?.tools.find((tool) => tool.name === 'run_check');
-  const allowed = config.checks.filter(({ id }) => {
-    const permission = toolPermission(
-      snapshot?.permissionPolicies,
-      { name: 'run_check', args: { commandId: id } },
-      descriptor && toolDescriptorHash(descriptor),
-      mode,
-      descriptor,
-      'owned_worktree',
-    );
-    if (permission.action !== 'allow') return false;
-    try {
-      harnesses.projectChecks(sessionId, [id]);
-      return true;
-    } catch (error) {
-      if (error instanceof Error && error.name === 'SqliteError') throw error;
-      return false;
-    }
-  });
+  if (harness && !snapshot) return [];
+  const selection = automaticCheckSelection(
+    config.checks.map(({ id }) => id),
+    snapshot,
+    mode,
+    (id) => harnesses.projectChecks(sessionId, [id]),
+  );
+  const allowed = config.checks.filter(({ id }) => selection?.checkIds.includes(id));
   const missing = await Promise.all(
     allowed.map(({ argv }) => files.commandMissing(sessionId, argv[0]!)),
   );
@@ -413,6 +402,45 @@ export class MeetingHandoffService {
     return this.begin(stored);
   }
 
+  private otherWork(target: WorkSession, ownEntryId?: string) {
+    let newTarget = false;
+    const busy = target.entries.some((entry) => {
+      if (entry.entryId === ownEntryId) return false;
+      if (entry.state !== 'undelivered') return entry.state === 'queued';
+      const origin = entry.meetingHandoff;
+      if (!origin || origin.targetSessionId !== target.sessionId) return true;
+      const sibling = this.stored(origin.sourceSessionId, origin.commandId);
+      if (
+        !sibling ||
+        sibling.receipt.state !== 'drafted' ||
+        sibling.receipt.targetSessionId !== target.sessionId ||
+        sibling.receipt.entryId !== entry.entryId ||
+        sibling.receipt.startCommandId !== entry.commandId ||
+        sibling.receipt.decisionVersionId !== origin.decisionVersionId
+      )
+        return true;
+      newTarget ||= !!sibling.newTarget;
+      return false;
+    });
+    return { busy, newTarget };
+  }
+
+  private availableTarget(stored: Stored) {
+    const target = this.repository.session(stored.receipt.targetSessionId);
+    if (
+      !target ||
+      target.archivedAt ||
+      target.meeting ||
+      !this.db
+        .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL')
+        .get(target.projectId) ||
+      this.deps.activeRun(target.sessionId)
+    )
+      return null;
+    const { busy, newTarget } = this.otherWork(target, stored.receipt.entryId);
+    return busy ? null : { target, newTarget };
+  }
+
   private begin(stored: Stored, resume = false) {
     if (stored.receipt.state === 'uncertain') {
       stored.receipt.state = 'starting';
@@ -420,10 +448,18 @@ export class MeetingHandoffService {
       this.save(stored);
     }
     const key = stored.start.commandId;
+    const available = this.availableTarget(stored);
+    if (available?.newTarget && !stored.newTarget) {
+      const copy = this.deps.workspace?.files.worktreeView(stored.start.sessionId);
+      if (!copy || (copy.setup && copy.setup.state !== 'succeeded')) {
+        stored.newTarget = true;
+        this.save(stored);
+      }
+    }
     const background =
       resume ||
       Boolean(stored.newTarget && this.deps.workspace?.files.sessionLinked(stored.start.sessionId));
-    const work = this.dispatch(stored);
+    const work = this.dispatch(stored, available);
     this.pending.set(key, { work, background });
     const clear = () => this.pending.delete(key);
     void work.then(clear, (error: unknown) => {
@@ -461,23 +497,13 @@ export class MeetingHandoffService {
       throw new MeetingHandoffError('Only a current, adopted decision version can be started.');
   }
 
-  private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
-    const { sourceSessionId, commandId, entryId } = stored.receipt;
+  private async dispatch(
+    stored: Stored,
+    available = this.availableTarget(stored),
+  ): Promise<MeetingHandoffReceipt> {
+    const { sourceSessionId, commandId } = stored.receipt;
     this.requireCurrentDecision(stored);
-    // Recheck after recovery or asynchronous configuration lookup; never enter an active target.
-    const target = this.repository.session(stored.receipt.targetSessionId);
-    if (
-      !target ||
-      target.archivedAt ||
-      target.meeting ||
-      !this.db
-        .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL')
-        .get(target.projectId) ||
-      this.deps.activeRun(target.sessionId) ||
-      target.entries.some(
-        (entry) => entry.entryId !== entryId && ['queued', 'undelivered'].includes(entry.state),
-      )
-    ) {
+    if (!available) {
       stored.receipt.state = 'drafted';
       explain(
         stored,
@@ -487,13 +513,20 @@ export class MeetingHandoffService {
       this.save(stored);
       return this.view(stored);
     }
+    const { target } = available;
     const workspace = this.deps.workspace;
     if (workspace && stored.newTarget) {
       const controller = new AbortController();
       this.preparing.set(stored.start.commandId, controller);
       let failed: 'worktree_failed' | 'setup_failed' | null = null;
       try {
-        await this.prepareCopy(workspace.files, target.projectId, stored, controller.signal);
+        await this.prepareCopy(
+          workspace.files,
+          target.projectId,
+          stored,
+          controller.signal,
+          Boolean(stored.launch || available.newTarget),
+        );
       } catch {
         failed = workspace.files.worktreeView(target.sessionId)
           ? 'setup_failed'
@@ -534,7 +567,8 @@ export class MeetingHandoffService {
     if (!current) throw new MeetingHandoffError('The handoff does not exist.', 404);
     if (current.cancelRequested) return this.cancel(sourceSessionId, commandId);
     if (current.receipt.state === 'cancelled') return this.view(current);
-    if (this.deps.activeRun(target.sessionId)) return this.dispatch(current);
+    // Another request can arrive while the server looks up the allowed checks.
+    if (!this.availableTarget(current)) return this.dispatch(current, null);
     stored = current;
     stored.receipt.execution = execution;
     if (!stored.start.execution.checkIds && execution.checkIds?.length) {
@@ -572,6 +606,7 @@ export class MeetingHandoffService {
     projectId: string,
     stored: Stored,
     signal: AbortSignal,
+    retrySetup: boolean,
   ) {
     const { sessionId } = stored.start;
     let copy = files.worktreeView(sessionId);
@@ -601,7 +636,7 @@ export class MeetingHandoffService {
     else if (
       copy.setup.reason === 'interrupted' ||
       (copy.setup.state === 'cancelled' && stored.setupId === copy.setup.operationId) ||
-      (stored.launch && ['failed', 'cancelled'].includes(copy.setup.state))
+      (retrySetup && ['failed', 'cancelled'].includes(copy.setup.state))
     ) {
       const { target } = files.setupDetail(sessionId, copy.setup.operationId);
       setup = await files.startSetup(sessionId, {
@@ -735,9 +770,7 @@ export class MeetingHandoffService {
           ...lineage,
         };
         const active = this.deps.activeRun(target.sessionId);
-        const pending = target.entries.some((entry) =>
-          ['queued', 'undelivered'].includes(entry.state),
-        );
+        const pending = this.otherWork(target).busy;
         const held = request.targetHasDraft
           ? 'draft_open'
           : active
@@ -934,7 +967,7 @@ export class MeetingHandoffService {
       status: result.status,
       phase: result.phase,
       points: speaker ? [...new Set([...speaker.raised, ...speaker.objected])] : [],
-      ...resultConditions(result.runId, result.conditions),
+      ...resultConditions(result.runId, result.conditions, result.repairCount),
       shortened,
       text:
         shortened && result.text
@@ -1037,6 +1070,14 @@ export class MeetingHandoffService {
     const targetTitle = titleOf(stored.receipt.targetTitle, stored.receipt.targetSessionId);
     return {
       ...stored.receipt,
+      ...(stored.receipt.automaticChecks && result
+        ? {
+            execution: {
+              ...stored.receipt.execution,
+              checkIds: result.conditions.options.checkIds,
+            },
+          }
+        : {}),
       ...(stored.newTarget && stored.receipt.state === 'starting' ? { preparingCopy: true } : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
       ...(targetTitle ? { targetTitle } : {}),
@@ -1045,6 +1086,7 @@ export class MeetingHandoffService {
         ? {
             runId: result.runId,
             phase: result.phase,
+            repairCount: result.repairCount,
             status: result.status,
             artifactVersionId: result.artifactVersionId,
           }

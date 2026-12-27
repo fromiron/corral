@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -330,6 +338,14 @@ async function gitMeeting(
   const token = 'test-handoff-token-0123456789abcdef';
   let copy = '';
   const replies: { ready: boolean; writable: boolean; revision: string }[] = [];
+  const barriers = new Map<number, Gate>();
+  let attempt = 0;
+  const pause = (n: number) => {
+    const gate = new Gate();
+    barriers.set(n, gate);
+    cleanups.push(() => gate.open());
+    return gate;
+  };
   const connect = async () => {
     const server = await startCorralServer({
       workspace: join(root, 'state'),
@@ -340,6 +356,7 @@ async function gitMeeting(
         turns: 1,
         collaborate: false,
         appendNotes: false,
+        beforeReply: async () => barriers.get(++attempt)?.wait(),
         reply: (_turn, input) => {
           const revision =
             input.inputs.find((item) => item.name === 'Revision request')?.text ?? '';
@@ -428,19 +445,33 @@ async function gitMeeting(
     mode: 'mock',
   };
   const target = (sessionId: string) => (copy = join(copies, binding.bindingId, sessionId));
-  const db = openDatabase(join(root, 'state', '.corral-state', 'corral.db'));
+  const dbFile = join(root, 'state', '.corral-state', 'corral.db');
+  let db = openDatabase(dbFile);
+  const interrupt = async (gate: Gate) => {
+    const image = join(root, 'interrupted.sqlite');
+    db.prepare('VACUUM INTO ?').run(image);
+    await current.handoffs.cancel(id, request.commandId);
+    gate.open();
+    await current.server.close();
+    db.close();
+    copyFileSync(image, dbFile);
+    db = openDatabase(dbFile);
+    current = await connect();
+    return current;
+  };
   cleanups.push(() => {
     db.close();
   });
-  const waitFor = (state: MeetingHandoffReceipt['state']) =>
+  const waitFor = (state: MeetingHandoffReceipt['state'], commandId = request.commandId) =>
     vi.waitFor(async () => {
-      const { handoff } = await current.handoffs.receipt(id, request.commandId);
+      const { handoff } = await current.handoffs.receipt(id, commandId);
       expect(handoff?.state, handoff?.reason).toBe(state);
       return handoff!;
     }, WAIT);
   return {
     server,
     id,
+    decision: adopted.decision,
     repo,
     harnesses: new HarnessApi(options),
     options,
@@ -454,9 +485,131 @@ async function gitMeeting(
     git,
     restart,
     copies,
-    db,
+    get db() {
+      return db;
+    },
+    pause,
+    interrupt,
   };
 }
+
+it.each([
+  { action: 'draft', failedSetup: false },
+  { action: 'start', failedSetup: false },
+  { action: 'draft', failedSetup: true },
+  { action: 'start', failedSetup: true },
+] as const)(
+  'prepares the original target for a newer $action when its first draft is superseded (failed setup $failedSetup)',
+  async ({ action, failedSetup }) => {
+    const f = await gitMeeting(
+      failedSetup
+        ? 'if test -f tried; then echo ready >> ready; else touch tried; exit 1; fi'
+        : 'echo ready >> ready',
+    );
+    const { handoff: first } = await f.handoffs.send(f.id, {
+      ...f.request,
+      action: failedSetup ? 'start' : 'draft',
+    });
+    if (failedSetup) expect((await f.waitFor('drafted')).reason).toBe('setup_failed');
+    const copy = f.target(first.targetSessionId);
+    const updated = await new MeetingsApi(f.options).adopt(f.id, {
+      commandId: 'replacement',
+      content: { ...f.decision.content, goal: 'Use the updated plan' },
+      supersedesVersionId: first.decisionVersionId,
+    });
+    if (!updated.ok) throw Error(updated.message);
+    const launch = { commandId: 'launch', targetHasDraft: false };
+    await expect(f.handoffs.start(f.id, first.commandId, launch)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('current, adopted decision'),
+    });
+    const { handoff: second } = await f.handoffs.send(f.id, {
+      ...f.request,
+      commandId: 'second',
+      action,
+      decisionVersionId: updated.decision.versionId,
+      target: { kind: 'existing', sessionId: first.targetSessionId },
+    });
+    const current = action === 'draft' ? await f.restart() : f;
+    const started =
+      action === 'draft'
+        ? (await current.handoffs.start(f.id, second.commandId, launch)).handoff
+        : second;
+    expect(started).toMatchObject({ state: 'starting', preparingCopy: true });
+    const receipt = await f.waitFor('started', second.commandId);
+    await vi.waitFor(
+      () =>
+        expect(current.server.coordinator.getWorkRequest(receipt.requestId!)?.phase).toBe(
+          'completed',
+        ),
+      WAIT,
+    );
+    expect(f.replies).toEqual([{ ready: true, writable: true, revision: '' }]);
+    expect(readFileSync(join(copy, 'ready'), 'utf8')).toBe('ready\n');
+    expect((await f.waitFor('drafted')).runId).toBeNull();
+    expect((await current.repo.getSession(first.targetSessionId))?.entries).toMatchObject([
+      { entryId: first.entryId, state: 'undelivered', runId: null },
+      { entryId: second.entryId, state: 'started', runId: receipt.runId },
+    ]);
+  },
+  15000,
+);
+
+it('keeps a request queued while the handoff is checking the target', async () => {
+  const f = await gitMeeting(null, true, ['unit']);
+  const gate = new Gate();
+  afterCheckPreview(() => gate.wait());
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  try {
+    await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+    const queued = await f.repo.addSessionEntry(handoff.targetSessionId, {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Already queued',
+    });
+    expect(queued.ok).toBe(true);
+  } finally {
+    gate.open();
+  }
+  const receipt = await vi.waitFor(async () => {
+    const { handoff } = await f.handoffs.receipt(f.id, f.request.commandId);
+    expect(handoff?.state).not.toBe('starting');
+    return handoff;
+  }, WAIT);
+  expect(receipt).toMatchObject({ state: 'drafted', reason: 'target_busy' });
+  expect(f.replies).toEqual([]);
+}, 15000);
+
+it('starts just one of two saved handoffs racing to set up the same new conversation', async () => {
+  const f = await gitMeeting('echo ready >> ready');
+  const { handoff: first } = await f.handoffs.send(f.id, { ...f.request, action: 'draft' });
+  const copy = f.target(first.targetSessionId);
+  const { handoff: second } = await f.handoffs.send(f.id, {
+    ...f.request,
+    commandId: 'second',
+    target: { kind: 'existing', sessionId: first.targetSessionId },
+    action: 'draft',
+  });
+  const gate = f.pause(1);
+  const starts = await Promise.all(
+    [second, first].map(({ commandId }) =>
+      f.handoffs.start(f.id, commandId, { commandId: 'start_' + commandId, targetHasDraft: false }),
+    ),
+  );
+  expect(starts.map(({ handoff }) => handoff.state).sort()).toEqual(['drafted', 'starting']);
+  await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+  gate.open();
+  await vi.waitFor(
+    () => expect(f.server.coordinator.hasPendingWork(first.targetSessionId)).toBe(false),
+    WAIT,
+  );
+  expect(readFileSync(join(copy, 'ready'), 'utf8')).toBe('ready\n');
+  expect(f.replies).toEqual([{ ready: true, writable: true, revision: '' }]);
+  expect((await f.handoffs.list(f.id)).handoffs.map((h) => h.state).sort()).toEqual([
+    'drafted',
+    'started',
+  ]);
+}, 15000);
 
 it('starts a saved handoff in a ready new copy, requires trusted checks and fixes a failure once', async () => {
   const f = await gitMeeting('echo ready >> ready', true);
@@ -573,6 +726,222 @@ it.each([
   },
   30000,
 );
+
+it.each([
+  { pauseAt: 1, commands: ['lint'], repairs: 0, phase: 'completed' },
+  { pauseAt: 1, commands: ['lint', 'unit'], repairs: 1, phase: 'completed' },
+  { pauseAt: 2, commands: ['broken'], repairs: 1, phase: 'needs_revision' },
+])(
+  'follows only the linked handoff after interrupting reply $pauseAt with $commands',
+  async ({ pauseAt, commands, repairs, phase }) => {
+    const f = await gitMeeting(null, true, commands);
+    const gate = f.pause(pauseAt);
+    const { handoff } = await f.handoffs.send(f.id, f.request);
+    const copy = f.target(handoff.targetSessionId);
+    const first = await f.waitFor('started');
+    await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+    if (commands.includes('unit')) {
+      mkdirSync(join(copy, 'notes'), { recursive: true });
+      writeFileSync(join(copy, 'notes/main.md'), 'unfinished');
+    }
+    const { server, handoffs, options } = await f.interrupt(gate);
+    const { coordinator } = server;
+    const snapshot = await vi.waitFor(() => {
+      const successor = coordinator
+        .listRuns()
+        .map((r) => coordinator.getRunSnapshot(r.runId))
+        .find((run) => run?.recoveryOf);
+      expect(successor).toBeDefined();
+      expect(coordinator.hasPendingWork(first.targetSessionId)).toBe(false);
+      return successor!;
+    }, WAIT);
+    expect(snapshot.meetingHandoff).toEqual(
+      coordinator.getRunSnapshot(first.runId!)!.meetingHandoff,
+    );
+    const work = coordinator.getWorkRequest(snapshot.requestId)!;
+    expect(work).toMatchObject({ phase, remainingContinuations: 1 - repairs });
+    expect(f.replies).toHaveLength(1 + repairs);
+    if (commands.includes('lint'))
+      expect(work.checks).toContainEqual(
+        expect.objectContaining({ commandId: 'lint', advisory: 'already_failing' }),
+      );
+    const later = await handoffs.send(f.id, {
+      ...f.request,
+      commandId: 'later',
+      target: { kind: 'existing', sessionId: first.targetSessionId },
+      execution: { ...f.request.execution, checkIds: [] },
+    });
+    expect(later.handoff.runId).toBeTruthy();
+    const result = { runId: work.currentRunId, phase, repairCount: repairs };
+    expect((await handoffs.cancel(f.id, first.commandId)).handoff).toMatchObject({
+      runId: first.runId,
+      result,
+    });
+    await handoffs.rediscuss(f.id, first.commandId, { commandId: 'discuss', mode: 'mock' });
+    const meeting = await new MeetingsApi(options).view(f.id);
+    expect(meeting?.rounds.at(-1)?.workResult).toMatchObject({
+      diagnostics: { runId: work.currentRunId },
+      phase,
+      round: repairs + 1,
+    });
+    await vi.waitFor(
+      () =>
+        expect(coordinator.getSnapshot(later.handoff.runId!).projection.status).toBe('succeeded'),
+      WAIT,
+    );
+  },
+  20000,
+);
+
+it('stops the active repair after a restart through the original handoff', async () => {
+  const f = await gitMeeting(null, true, ['unit']);
+  const before = f.pause(1);
+  const repair = f.pause(3);
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  f.target(handoff.targetSessionId);
+  const first = await f.waitFor('started');
+  await vi.waitFor(() => expect(before.waiting).toBe(1), WAIT);
+  const { handoffs } = await f.interrupt(before);
+  await vi.waitFor(() => expect(repair.waiting).toBe(1), WAIT);
+  const active = (await f.waitFor('started')).result!;
+  expect(active).toMatchObject({ phase: 'working', repairCount: 1 });
+  expect(active.runId).not.toBe(first.runId);
+  await handoffs.cancel(f.id, first.commandId);
+  repair.open();
+  expect((await f.waitFor('cancelled')).result).toMatchObject({
+    runId: active.runId,
+    phase: 'cancelled',
+  });
+}, 20000);
+
+function afterCheckPreview(change: (id: string) => void | Promise<void>) {
+  const missing = WorkspaceService.prototype.commandMissing;
+  const preview = vi
+    .spyOn(WorkspaceService.prototype, 'commandMissing')
+    .mockImplementationOnce(async function (this: WorkspaceService, id, program) {
+      await change(id);
+      return missing.call(this, id, program);
+    });
+  cleanups.push(() => {
+    preview.mockRestore();
+  });
+}
+
+it.each(['admission', 'repair', 'recovery'])(
+  'drops only the check whose script lost trust at %s',
+  async (stage) => {
+    const f = await gitMeeting(null, true, ['lint', 'unit']);
+    const gate = stage === 'admission' ? null : f.pause(1);
+    const revoke = (id: string) => writeFileSync(join(f.target(id), 'lint.sh'), 'echo changed');
+    if (!gate) afterCheckPreview(revoke);
+    let current = { server: f.server, handoffs: f.handoffs };
+    const { handoff } = await f.handoffs.send(f.id, f.request);
+    f.target(handoff.targetSessionId);
+    if (gate) {
+      await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+      revoke(handoff.targetSessionId);
+      if (stage === 'recovery') current = await f.interrupt(gate);
+      else gate.open();
+    }
+    const { coordinator } = current.server;
+    const receipt = await vi.waitFor(async () => {
+      const { handoff } = await current.handoffs.receipt(f.id, f.request.commandId);
+      expect(handoff?.state).not.toBe('starting');
+      expect(coordinator.hasPendingWork(handoff!.targetSessionId)).toBe(false);
+      return handoff!;
+    }, WAIT);
+    expect(receipt).toMatchObject({
+      state: 'started',
+      execution: { checkIds: ['unit'] },
+      result: { phase: 'completed', repairCount: 1 },
+    });
+    const snapshot = coordinator.getRunSnapshot(receipt.result!.runId)!;
+    expect(snapshot.checks?.checkIds).toEqual(['unit']);
+    const work = coordinator.getWorkRequest(snapshot.requestId)!;
+    expect(work.options.checkIds).toEqual(['unit']);
+    expect(work.checks?.filter((c) => c.commandId === 'unit').map((c) => c.verdict)).toEqual([
+      'fail',
+      'pass',
+    ]);
+    expect(work.checks).toContainEqual(
+      expect.objectContaining({
+        commandId: 'lint',
+        runId: stage === 'repair' ? work.currentRunId : work.runIds[0],
+        verdict: 'unverified',
+        advisory: 'unavailable',
+      }),
+    );
+    expect(f.replies).toHaveLength(2);
+    expect(f.replies[1]?.revision).toContain('fix missing');
+  },
+  20000,
+);
+
+it.each(['permission mode', 'harness'])(
+  'admits a handoff without checks when the actual %s no longer allows any',
+  async (rule) => {
+    const f = await gitMeeting(null, true, ['unit']);
+    if (rule === 'harness') {
+      const base = {
+        name: 'Work',
+        policy: 'trusted-native' as const,
+        resources: [],
+        startupCommands: [],
+        allowedTools: ['write_file', 'read_file', 'list_files'],
+      };
+      const { profileId, revision } = await f.harnesses.save('work', 0, {
+        ...base,
+        allowedTools: [...base.allowedTools, 'run_check'],
+      });
+      f.request.execution.harness = { profileId, revision };
+      const project = await f.harnesses.save('narrow', 0, base);
+      const current = await f.harnesses.default('project', 'default');
+      afterCheckPreview(async () => {
+        await f.harnesses.setDefault(current, {
+          profileId: project.profileId,
+          revision: project.revision,
+        });
+      });
+    } else {
+      afterCheckPreview(() => {
+        f.db.prepare("UPDATE projects SET permission_mode='accept_edits' WHERE id='default'").run();
+      });
+    }
+    await f.handoffs.send(f.id, f.request);
+    const started = await f.waitFor('started');
+    const snapshot = f.server.coordinator.getRunSnapshot(started.runId!)!;
+    if (rule === 'permission mode') expect(snapshot.permissionMode).toBe('accept_edits');
+    else expect(snapshot.harnesses?.main?.allowedTools).not.toContain('run_check');
+    expect(snapshot.checks).toBeUndefined();
+    expect(started.execution.checkIds).toEqual([]);
+    await vi.waitFor(
+      () =>
+        expect(f.server.coordinator.getWorkRequest(started.requestId!)).toMatchObject({
+          phase: 'completed',
+          options: { checkIds: [] },
+          checks: [{ commandId: 'unit', verdict: 'unverified', advisory: 'unavailable' }],
+        }),
+      WAIT,
+    );
+  },
+  15000,
+);
+
+it('refuses the same untrusted script when the person explicitly required it', async () => {
+  const f = await gitMeeting(null, true, ['lint', 'unit']);
+  const existing = await f.repo.createSession({ projectId: 'default', title: 'Work' });
+  if (!existing.ok) throw Error(existing.message);
+  const id = existing.session.sessionId;
+  await f.workspaces.createWorktree(id);
+  writeFileSync(join(f.target(id), 'lint.sh'), 'echo changed');
+  const { handoff } = await f.handoffs.send(f.id, {
+    ...f.request,
+    target: { kind: 'existing', sessionId: id },
+    execution: { ...f.request.execution, checkIds: ['lint', 'unit'] },
+  });
+  expect(handoff).toMatchObject({ state: 'refused', reason: 'REPOSITORY_TRUST_REQUIRED' });
+  expect(f.replies).toEqual([]);
+});
 
 it('compares with the prepared start tree and treats inconclusive baselines as advisory', async () => {
   const f = await gitMeeting('touch ready', true, ['setup-lint', 'inconclusive']);
@@ -980,7 +1349,11 @@ it('retries an unrecorded start after restart and reconciles the recorded start 
   });
   expect(retry.handoff.runId).toBe(restored.runId);
   expect(server.coordinator.listRuns()).toHaveLength(1);
-  await vi.waitFor(() => expect(f.replies).toHaveLength(1), WAIT);
+  await vi.waitFor(
+    () => expect(server.coordinator.getWorkRequest(restored.requestId!)?.phase).toBe('completed'),
+    WAIT,
+  );
+  expect(f.replies).toHaveLength(1);
   f.db.prepare('UPDATE meeting_handoffs SET payload_json=?').run(boundary);
   const again = await f.restart();
   expect((await f.waitFor('started')).runId).toBe(restored.runId);
