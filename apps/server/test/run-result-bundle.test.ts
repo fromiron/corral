@@ -452,7 +452,9 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   seedCheck(s, 'check_later_same_bytes', scope.to, execution(second));
   seedCheck(s, 'check_later_tree', later.to, manual);
   seedCheck(s, 'check_still_running', scope.to, manual, null);
-  seedCheck(s, 'check_finished_last', scope.to, manual, '2026-12-01T00:00:01.000Z');
+  seedCheck(s, 'check_finished_last', scope.to, manual, '2026-12-01T00:00:01.000Z', {
+    startedAt: '2026-12-01T00:00:00.500Z',
+  });
   seedCheck(s, 'check_manual', scope.to, manual);
   const pair = seedPair(s, 'captured_first', scope.from, scope.to);
   expect((await s.get(`/proof-brief/captures/${pair.base.captureId}/image`)).status).toBe(200);
@@ -4036,3 +4038,50 @@ it('cancels a running host check without starting a revision, second check or ad
     bundle.checks.some((check: { qualifiesForRunEnd: boolean }) => check.qualifiesForRunEnd),
   ).toBe(false);
 }, 15000);
+
+it('retains a cancelled manual check after the final tree moved and labels a clean earlier check separately', async () => {
+  const s = await evidenceFixture();
+  const run = await s.finishRun({ 'result.txt': 'later' });
+  const end = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: run });
+  assert(end.endTree);
+  const earlier = 'e'.repeat(40);
+  seedCheck(s, 'earlier', earlier, {
+    kind: 'execution',
+    runId: run,
+    executionId: 'exec_old',
+    attemptNo: 1,
+    effectId: 'effect_old',
+  });
+  s.db
+    .prepare(
+      "UPDATE verifications SET report_json=json_set(report_json,'$.targetUnchanged',json('true')) WHERE id='earlier'",
+    )
+    .run();
+  const projection = s.server.coordinator.getSnapshot(run).projection;
+  expect
+    .soft(
+      s.evidence.selectedChecks(
+        projection,
+        end.endTree,
+        {
+          projectId: 'default',
+          revision: 1,
+          hash: hash('unit'),
+          checkIds: ['unit'],
+          lspServerIds: [],
+        },
+        true,
+      ),
+    )
+    .toMatchObject([{ verdict: 'unverified', reason: 'checked_earlier_tree' }]);
+  writeFileSync(join(s.copy, 'result.txt'), 'newer');
+  seedCheck(s, 'stopped', earlier, { kind: 'manual', sessionId: s.sessionId }, stamp, {
+    state: 'cancelled',
+    verdict: 'not_evaluated',
+    exitCode: null,
+  });
+  expect((await (await s.bundle(run)).json()).sessionReview.check).toMatchObject({
+    verificationId: 'stopped',
+    state: 'cancelled',
+  });
+});

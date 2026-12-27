@@ -18,12 +18,19 @@ test('unknown files stay opaque and links and escaping cwd are individually reje
   writeFileSync(
     join(folder, 'checks.json'),
     JSON.stringify([
+      {
+        id: 'installer',
+        name: 'Install',
+        argv: ['pwd'],
+        timeoutMs: 1000,
+        preparation: 'pnpm_frozen',
+      },
       { id: 'bad', name: 'Bad', argv: ['pwd'], timeoutMs: 1000, cwd: '../outside' },
       { id: 'ok', name: 'OK', argv: ['pwd'], timeoutMs: 1000 },
     ]),
   );
   const view = inspectConfig(root);
-  expect(view.invalid).toHaveLength(2);
+  expect(view.invalid).toHaveLength(3);
   expect(view.notLoaded).toEqual([{ path: 'unknown' }]);
   expect(view.commands.map((c) => c.id)).toEqual(['ok']);
 });

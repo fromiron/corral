@@ -153,7 +153,7 @@ export interface SessionResultReview {
     reason?: VerificationReport['reason'];
     name: string;
     tree: string;
-    state: 'running' | 'passed' | 'failed' | 'error';
+    state: 'running' | 'passed' | 'failed' | 'error' | 'cancelled';
   } | null;
   integration: {
     integrationId: string;

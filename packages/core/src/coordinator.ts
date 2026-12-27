@@ -12288,7 +12288,10 @@ export class Coordinator {
             )
               throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
           }
-          cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
+          cancelTimer = this.timers.after(
+            plan.timeoutMs + (plan.preparation?.timeoutMs ?? 0) + 120000,
+            timeout,
+          );
           const target: DispatchTarget = {
             kind: 'project_tool',
             id: plan.commandId,

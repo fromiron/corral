@@ -426,7 +426,8 @@ export class RunEndEvidence {
       if (r.verdict === 'inconclusive') return { ...result, reason: 'inconclusive' };
       if (!tree || (final && (!row?.end_confirmed || row.end_tree !== tree || !row.start_tree)))
         return { ...result, reason: 'snapshot_missing' };
-      if (r.tree !== tree || !r.targetUnchanged) return { ...result, reason: 'target_changed' };
+      if (r.targetUnchanged !== true) return { ...result, reason: 'target_unconfirmed' };
+      if (r.tree !== tree) return { ...result, reason: 'checked_earlier_tree' };
       const check = qualifiedEndCheck(this.db, row, projection, tree, r);
       if (!check || (r.verdict !== 'pass' && r.verdict !== 'fail'))
         return { ...result, reason: 'unverified' };

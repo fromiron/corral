@@ -377,3 +377,34 @@ it('connects a criterion to its meeting item and dissent cards', () => {
     ).rows[0],
   ).toMatchObject({ meetingItemId: 'item_1', meetingDissentCardIds: ['d1'] });
 });
+
+it('keeps historical preparation readable and permits no diagnostics in setup evidence', () => {
+  const row = report('unit', head, 'inconclusive');
+  const preparation = { method: 'pnpm_frozen', inputDigest: 'd'.repeat(64) };
+  expect(VerificationReport.parse({ ...row.report, preparation }).preparation).toEqual(preparation);
+  const current = {
+    ...row.report,
+    state: 'error',
+    reason: 'setup_changed_tree',
+    preparation: { ...preparation, state: 'failed', durationMs: 55 },
+  };
+  row.report = VerificationReport.parse(current);
+  for (const extra of [
+    { durationMs: -1 },
+    { durationMs: 0.5 },
+    { argv: ['pnpm'] },
+    { env: {} },
+    { output: 'private' },
+    { path: 'private' },
+  ])
+    expect(
+      VerificationReport.safeParse({
+        ...current,
+        preparation: { ...current.preparation, ...extra },
+      }).success,
+    ).toBe(false);
+  expect(checksCompare(base, head, [], [row]).rows[0]).toMatchObject({
+    change: 'comparison_unavailable',
+    head: { reason: 'setup_changed_tree' },
+  });
+});

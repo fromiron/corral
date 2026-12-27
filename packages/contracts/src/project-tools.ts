@@ -28,7 +28,10 @@ const Launch = {
     .min(1000)
     .max(30 * 60_000),
 };
-export const RegisteredCheck = z.strictObject(Launch);
+export const RegisteredCheck = z.strictObject({
+  ...Launch,
+  preparation: z.literal('pnpm_frozen').optional(),
+});
 export type RegisteredCheck = z.infer<typeof RegisteredCheck>;
 export const RegisteredLspServer = z.strictObject({
   ...Launch,

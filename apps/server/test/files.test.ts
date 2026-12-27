@@ -45,6 +45,7 @@ import { HarnessService } from '../src/harness/service.ts';
 import * as ownedProcesses from '../src/processes/owned-process.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
 import { readInbox } from '../src/session-inbox.ts';
+import { writeWorkspace } from './fixtures/frozen-workspace.ts';
 import { stdioProgram } from './fixtures/stdio-mcp.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
@@ -4307,4 +4308,109 @@ describe('review scopes for a call, another run and Git', () => {
       s.db.close();
     }
   });
+});
+
+it('binds frozen preparation to reviewed input, consumes one grant and refuses a changed or duplicate dispatch', async () => {
+  const { service, db } = await setup(undefined, undefined, undefined, writeWorkspace);
+  try {
+    const command: RegisteredCheck = {
+      id: 'ok',
+      name: 'Local',
+      argv: [process.execPath, '--version'],
+      timeoutMs: 2000,
+      preparation: 'pnpm_frozen',
+    };
+    await service.configure('default', { verifyCommands: [command] });
+    const config = service.projectTools.latest('default')!;
+    const input = {
+      runId: 'run_1',
+      executionId: 'exec_1',
+      attemptNo: 1,
+      effectId: 'prepare_1',
+      commandId: 'ok',
+      selection: {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: ['ok'],
+        lspServerIds: [],
+      },
+    };
+    const cancellation = { aborted: false, onCancel: () => () => {} };
+    await expect(
+      service.planCheck({ ...input, isolation: 'linux-bwrap' }, cancellation),
+    ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+    await expect(service.planCheck(input, cancellation)).rejects.toMatchObject({
+      code: 'REPOSITORY_TRUST_REQUIRED',
+    });
+    reviewLocalCheck(service);
+    const plan = await service.planCheck(input, cancellation);
+    expect(plan.preparation).toEqual({
+      method: 'pnpm_frozen',
+      timeoutMs: 300000,
+      inputDigest: expect.any(String),
+    });
+    expect(plan.fingerprint).toBe(
+      (await service.inspectProjectTool('default', 'check', 'ok')).fingerprint,
+    );
+    const grant = vi.fn();
+    await expect(
+      service.runCheck(
+        input,
+        { ...plan, preparation: undefined },
+        plan.fingerprint,
+        cancellation,
+        grant,
+      ),
+    ).rejects.toThrow();
+    expect(grant).not.toHaveBeenCalled();
+    const report = await service.runCheck(input, plan, plan.fingerprint, cancellation, grant);
+    expect(report).toMatchObject({
+      state: 'completed',
+      verdict: 'pass',
+      preparation: { state: 'succeeded', inputDigest: plan.preparation!.inputDigest },
+    });
+    await expect(
+      service.runCheck(input, plan, plan.fingerprint, cancellation, grant),
+    ).rejects.toThrow(/already|duplicate/);
+    expect(grant).toHaveBeenCalledOnce();
+    const revokeAfterAdmission = vi.fn(() => service.sharedConfig.revoke('default'));
+    const revoked = await service.runCheck(
+      { ...input, effectId: 'review_revoked' },
+      plan,
+      plan.fingerprint,
+      cancellation,
+      revokeAfterAdmission,
+    );
+    expect(revokeAfterAdmission).toHaveBeenCalledOnce();
+    expect(revoked).toMatchObject({
+      state: 'error',
+      verdict: 'inconclusive',
+      preparation: { state: 'failed' },
+      exitCode: null,
+      output: { bytes: 0 },
+      cleanupConfirmed: true,
+    });
+    expect(
+      (await service.sessionReview('session_1')).executions!.find(
+        (entry) => entry.recordId === revoked.verificationId,
+      )?.executionTrust.launchedCommand,
+    ).toBeNull();
+    reviewLocalCheck(service);
+    const copy = service.copyOf('session_1')!.worktree;
+    writeFileSync(
+      join(copy, 'packages/local/package.json'),
+      JSON.stringify({ name: 'fixture-local', version: '2.0.0' }),
+    );
+    await expect(
+      service.planCheck({ ...input, effectId: 'prepare_2' }, cancellation),
+    ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+    const review = await service.sessionReview('session_1');
+    const head = review.entries!['check:ok']!;
+    expect(head.inputs['packages/local/package.json']).toEqual({ hash: expect.any(String) });
+    expect(review.entries!['check-base:ok']!.digest).not.toBe(head.digest);
+  } finally {
+    await service.dispose();
+    db.close();
+  }
 });

@@ -2539,7 +2539,7 @@ it('records a failed native completion once and keeps the worker completion prot
   }
 });
 
-it.each(['stale', 'cancel', 'timeout'] as const)(
+it.each(['stale', 'cancel', 'timeout', 'prepared_timeout'] as const)(
   'keeps the registered-check %s dispatch diagnostic out of its terminal reason',
   async (scenario) => {
     const plan: CheckPlan = {
@@ -2547,10 +2547,20 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
       name: 'Types',
       argv: ['node', 'private/check.mjs'],
       timeoutMs: 10000,
+      ...(scenario === 'prepared_timeout'
+        ? {
+            preparation: {
+              method: 'pnpm_frozen' as const,
+              inputDigest: 'b'.repeat(64),
+              timeoutMs: 300000 as const,
+            },
+          }
+        : {}),
       configRevision: 1,
       fingerprint: 'e'.repeat(64),
       tree: 'f'.repeat(40),
     };
+    let aborted = () => false;
     const entered = new Gate(),
       release = new Gate();
     const s = setup(
@@ -2573,6 +2583,7 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
           execute: async () => ({}),
           planCheck: async () => plan,
           runCheck: async (input, _plan, _approved, _cancel, dispatch) => {
+            aborted = () => _cancel.aborted;
             dispatch!();
             entered.open();
             await release.wait();
@@ -2634,6 +2645,12 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
           },
         });
       if (scenario === 'timeout') s.clock.advance(plan.timeoutMs + 120001);
+      if (scenario === 'prepared_timeout') {
+        s.clock.advance(plan.timeoutMs + 120001);
+        expect(aborted()).toBe(false);
+        s.clock.advance(300000);
+        expect(aborted()).toBe(true);
+      }
       release.open();
       const outcome = await pending;
       const code = scenario === 'stale' ? 'REVISION_CONFLICT' : 'TARGET_TERMINAL';
@@ -2655,7 +2672,7 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
             error:
               scenario === 'stale'
                 ? 'tool_target_changed'
-                : scenario === 'timeout'
+                : scenario === 'timeout' || scenario === 'prepared_timeout'
                   ? 'tool_timeout'
                   : 'tool_cancelled',
             errorCode: code,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
@@ -13,6 +13,7 @@ import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
 import { readWorkspaceStatus } from '../src/workspace-status.ts';
+import { packageManager, workspaceFiles, writeWorkspace } from './fixtures/frozen-workspace.ts';
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 });
 
@@ -49,8 +50,10 @@ function repository(directory: string, files: Record<string, string>) {
   mkdirSync(directory);
   git('init', '-q', '-b', 'main');
   writeFileSync(join(directory, 'base.txt'), 'initial\n');
-  for (const [path, contents] of Object.entries(files))
+  for (const [path, contents] of Object.entries(files)) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
     writeFileSync(join(directory, path), contents);
+  }
   git('add', '.');
   git('commit', '-qm', 'base');
 }
@@ -224,6 +227,7 @@ async function setup(
       return server;
     },
     files: files_,
+    read: (url: string) => call(url),
     ...first,
     session,
     start,
@@ -1063,3 +1067,159 @@ it('preempts a structural scan for a foreground run and discards its late reply'
   expect((await s.ws.proofBrief(s.sessionId)).checksCompare.structural?.head.verdict).toBe('pass');
   expect(calls).toBe(3);
 }, 30000);
+
+it('refuses a missing installer before a manual dispatch and reconciles a successful retry once', async () => {
+  const s = await setup(workspaceFiles);
+  const prepared = { ...check('unit', '--version'), preparation: 'pnpm_frozen' as const };
+  await s.register([prepared]);
+  for (const file of ['package.json', 'pnpm-lock.yaml'] as const)
+    writeFileSync(
+      join(s.copy!, file),
+      workspaceFiles[file].replaceAll(packageManager.slice('pnpm@'.length), '12.9999.9999'),
+    );
+  await expect(s.ws.verify(s.sessionId, 'unit', 'request')).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+    reason: 'runtime_unavailable',
+  });
+  expect(s.reports()).toEqual([]);
+  writeWorkspace(s.copy!);
+  const first = await s.ws.verify(s.sessionId, 'unit', 'request');
+  expect(await s.ws.verify(s.sessionId, 'unit', 'request')).toEqual(first);
+  const report = await s.files.waitVerification(first.verificationId);
+  expect(report).toMatchObject({ verdict: 'pass', preparation: { state: 'succeeded' } });
+  expect(s.reports()).toHaveLength(1);
+  await expect(s.ws.preparationOutput(s.sessionId, 'missing')).rejects.toMatchObject({
+    status: 404,
+  });
+});
+
+it('keeps frozen setup failures as reports and private output only for the owning session until restart', async () => {
+  const s = await setup();
+  const prepared = { ...check('unit', 'test.cjs'), preparation: 'pnpm_frozen' as const };
+  const plain = { ...check('version', '--version') };
+  for (const path of [s.original, s.copy!]) {
+    writeWorkspace(path);
+    writeFileSync(join(path, 'test.cjs'), "console.log('must not run')");
+    writeFileSync(
+      join(path, 'pnpm-lock.yaml'),
+      workspaceFiles['pnpm-lock.yaml'].replace('workspace:*', 'workspace:^'),
+    );
+    execFileSync('git', ['add', '.'], { cwd: path });
+  }
+  await s.register([plain, prepared]);
+  const saved = await s.register([prepared, plain]);
+  expect(saved.verifyCommands).toEqual([prepared, plain]);
+  const run = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue().filter((row) => row.state === 'done')).toHaveLength(2),
+    LOW_PRIORITY,
+  );
+  const id = s.queue().find((row) => row.command_id === 'unit')!.verification_id!;
+  const report = await s.files.waitVerification(id);
+  expect(report).toMatchObject({
+    state: 'error',
+    reason: 'setup_failed',
+    preparation: { state: 'failed' },
+    output: { bytes: 0, text: '' },
+  });
+  const path = (session: string) =>
+    s.server.url + '/api/v1/sessions/' + session + '/verifications/' + id + '/preparation-output';
+  expect((await fetch(path(s.sessionId))).status).toBe(401);
+  const response = await s.read(path(s.sessionId));
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  const diagnostics = await s.ws.preparationOutput(s.sessionId, id);
+  expect(diagnostics).toMatchObject({
+    available: true,
+    text: expect.stringContaining('ERR_PNPM'),
+    truncated: false,
+  });
+  expect((await s.read(path((await s.session('default')).sessionId))).status).toBe(404);
+  expect(
+    await s.ws.preparationOutput(
+      s.sessionId,
+      s.queue().find((row) => row.command_id === 'version')!.verification_id!,
+    ),
+  ).toEqual({ available: false });
+  const stored = s.db
+    .prepare('SELECT output_tail,report_json FROM verifications WHERE id=?')
+    .get(id);
+  expect(
+    JSON.stringify([stored, await s.bundle(run), await s.ws.verifications(s.sessionId)]),
+  ).not.toMatch(/ERR_PNPM|must not run/);
+  await s.reopen(() => {
+    s.db
+      .prepare(
+        "UPDATE verifications SET state='running',ended_at=NULL,report_json=json_set(report_json,'$.state','running','$.preparation.state','running') WHERE id=?",
+      )
+      .run(id);
+  });
+  expect(await s.ws.preparationOutput(s.sessionId, id)).toEqual({ available: false });
+  expect(
+    (await s.ws.verifications(s.sessionId)).find((v) => v.verificationId === id)?.report,
+  ).toMatchObject({ state: 'error', preparation: { state: 'failed' }, cleanupConfirmed: false });
+});
+
+it('checks pinned dependencies after the session moves and cannot borrow Head review for a distinct Base', async () => {
+  const s = await setup({
+    ...workspaceFiles,
+    'check.cjs': "process.exit(require('fixture-local')==='loaded'?0:1)",
+  });
+  const runId = await s.finishRun();
+  const base = await s.files.currentTree(s.sessionId);
+  assert(base);
+  await s.register([{ ...check('unit', 'check.cjs'), preparation: 'pnpm_frozen' }]);
+  const revision = s.files.projectTools.latest('default')!.revision;
+  const version = workspaceFiles['pnpm-lock.yaml'] + '# head\n';
+  for (const root of [s.original, s.copy!]) writeFileSync(join(root, 'pnpm-lock.yaml'), version);
+  const tree = await s.files.currentTree(s.sessionId);
+  assert(tree);
+  const scope = s.files.sharedConfig.projectScope('default')!;
+  s.files.sharedConfig.trustScope(scope, s.files.sharedConfig.view(scope).diskHash!);
+  const entry = {
+    runId,
+    id: 'planned',
+    attempt: 0,
+    sessionId: s.sessionId,
+    tree,
+    commandId: 'unit',
+    baseFor: null,
+    revision,
+  };
+  writeFileSync(join(s.copy!, 'pnpm-lock.yaml'), 'invalid live input');
+  const plan = await s.files.planBackgroundCheck(entry);
+  expect(plan).toHaveProperty('start');
+  assert('start' in plan);
+  const head = plan.start();
+  const complete = await head.completion;
+  expect(complete).toMatchObject({
+    skip: null,
+    report: { tree, verdict: 'pass', preparation: { state: 'succeeded' } },
+  });
+  const baseline = { ...entry, id: 'baseline', baseFor: head.id, tree: base };
+  expect(await s.files.planBackgroundCheck(baseline)).toEqual({ skip: 'untrusted_content' });
+  writeFileSync(join(s.copy!, 'pnpm-lock.yaml'), version);
+  const review = await s.files.sessionReview(s.sessionId);
+  expect(review.entries!['check-base:unit']?.digest).not.toBe(
+    review.entries!['check:unit']?.digest,
+  );
+  await s.files.sessionReview(s.sessionId, { expectedHash: review.diskHash! });
+  const approved = await s.files.planBackgroundCheck({ ...baseline, attempt: 1 });
+  assert('start' in approved);
+  const compared = await approved.start().completion;
+  expect(compared).toMatchObject({
+    skip: null,
+    report: {
+      tree: base,
+      verdict: 'pass',
+      preparation: { state: 'succeeded' },
+      comparisonFingerprint: complete.report!.comparisonFingerprint,
+    },
+  });
+  expect(compared.report?.preparation?.inputDigest).not.toBe(
+    complete.report?.preparation?.inputDigest,
+  );
+  expect(compared.report?.fingerprint).not.toBe(complete.report?.fingerprint);
+  expect(await s.files.planBackgroundCheck({ ...entry, attempt: 1 })).toMatchObject({
+    reuse: head.id,
+  });
+});

@@ -260,6 +260,7 @@ export function createDemoWorkspaces(
     folderFileVersions: (projectId, path) => as(call('folderFileVersions', projectId, path)),
     markReviewed: (sessionId) => as(call('markReviewed', sessionId)),
     verifications: (sessionId) => as(call('verifications', sessionId)),
+    preparationOutput: async () => ({ available: false }),
     verify: () => as(call('verify')),
     cancelVerification: () => as(call('verify')),
     fileOperations: (sessionId, filter) => as(call('fileOperations', sessionId, filter)),

@@ -51,7 +51,14 @@
 
 [실행기](../../apps/server/src/files/verification.ts)는 명령이 정상적으로 끝나고 대상과 정리를 확인하면 종료 코드 0을 `pass`, 그 밖의 코드를 `fail`로 기록한다. 출력 문구나 종료 코드 127만으로 기동 오류를 추정하지 않는다. 검사 중 파일이 바뀌면 출력과 종료 코드를 보존하고 `completed`와 `inconclusive`, 사유 `target_changed`를 남긴다. 실행 환경·기동·시간 초과·시그널·격리·대상 확인·정리 오류는 `error`와 `inconclusive`로 기록하며 [보고서](../../packages/contracts/src/verification.ts)의 `reason`으로 구분한다. 취소한 검사는 `not_evaluated`다.
 
-[실행 지문](../../apps/server/src/files/launch-fingerprint.ts) `fingerprint`는 설정 버전과 스크립트·잠금 파일을 포함하며 승인과 결과 재사용에 쓴다. `comparisonFingerprint`는 명령 인자와 제한 시간, 실행 파일과 런타임, 격리 정책을 비교한다. 두 tree의 입력 파일은 달라도 된다. 준비 과정을 기록할 때는 `preparation.method`와 `inputDigest`를 구분한다. 비교 지문으로 실행을 승인하거나 다른 tree의 결과를 재사용하지 않는다.
+로컬 검사에 `preparation: "pnpm_frozen"`을 저장하면 호스트가 [의존성 준비](../../apps/server/src/files/check-preparation.ts)를 계획한다. 생략하면 꺼진다. 모델 인자나 LSP 계획으로 선택할 수 없다. 설치는 네트워크를 쓸 수 있다. 네트워크를 차단하는 `linux-bwrap`을 요구하면 준비와 검사를 모두 거절하고 격리 수준을 유지한다.
+
+1. 루트 `package.json`의 `packageManager`는 설치된 pnpm 12의 정확한 버전이어야 하며 `pnpm-lock.yaml`은 Git이 추적해야 한다. 계획할 때 저장소 코드를 실행하거나 패키지 관리자를 내려받지 않는다. 실제 실행할 네이티브 pnpm을 확인하지 못하면 시작하지 않는다. 잠금 파일은 8 MiB, 나머지 입력은 각각 512 KiB, 합계 32 MiB까지 일반 파일로 읽는다. 외부 경로·인증 정보·실행 훅·런타임 교체를 요구하는 설정과 설치 경로의 링크를 거절한다.
+2. 호스트가 캡처한 tree로 임시 커밋과 detached 워크트리를 만들고 HEAD, tree, 미추적 파일을 포함한 Git 상태를 확인한다. 승인 대상과 등록·소유권을 대조하고 첫 프로세스를 시작하기 직전에 실행 허용을 한 번만 소비한다. 사본 루트에서 셸 없이 `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-runtime`을 실행한다. `--store-dir`, `--state-dir`, `--npmrc-auth-file`은 사본 밖의 전용 디렉터리와 빈 파일을 가리킨다. HOME·XDG·임시 경로를 분리하고 패키지는 복사한다. 호스트의 인증 정보, SSH 에이전트, 쓰기 가능한 캐시는 넘기지 않는다.
+3. 준비 제한은 300,000ms다. 프로세스와 자식 그룹의 종료를 확인한 뒤 HEAD·tree·Git 상태, 입력 해시와 지문, [내용 승인](workbench.md#누가-실행을-시작했는가), 등록·소유권·취소를 다시 확인한다. 준비가 사본을 바꾸면 `setup_changed_tree`, 설치가 실패하면 `setup_failed`로 검사를 중단한다. 검사 자체의 제한 시간은 검사를 시작할 때부터 센다. Coordinator는 계획에 30초, 실행에 준비와 검사 제한 시간의 합에 120초를 더한 시간을 허용한다.
+4. 보고서의 `preparation`에는 `method`, `inputDigest`, `state`와 밀리초 단위 `durationMs`만 남긴다. 설치 시작 전에 `running`을 기록하고 `succeeded`·`failed`·`cancelled` 중 하나로 마친다. 프로세스가 시작되지 않았으면 필드를 생략한다. 예전 기록은 상태와 시간이 없어도 읽는다. 재시작으로 중단된 준비는 실패로 마감하고 정리를 미확인으로 남긴다. 두 단계의 자식 그룹 종료와 사본·전용 HOME·저장소 제거까지 확인해야 정리가 끝난다.
+
+[실행 지문](../../apps/server/src/files/launch-fingerprint.ts) `fingerprint`는 설정 버전, 검사 정의, 실행 파일과 스크립트·잠금 파일, 준비 입력과 정책을 포함하며 승인과 결과 재사용에 쓴다. 준비한 검사는 실제 pnpm과 Node의 버전과 바이너리 해시도 포함한다. `comparisonFingerprint`는 명령 인자와 제한 시간, 실행 파일·런타임, 플랫폼·아키텍처, 격리와 준비 방식·버전·옵션을 비교한다. 설정 버전, tree, 준비 입력 해시, 임시 경로는 비교에서 뺀다. 비교 지문으로 실행을 승인하거나 다른 tree의 결과를 재사용하지 않는다.
 
 [백그라운드 검사](../../apps/server/src/background-checks/scheduler.ts)는 고정된 종료 tree에서 돈다. [회의 인계](features/meeting-decisions.md#결정-버전과-인계)의 필수 검사도 대기열에 넣고 이미 실행한 검사와 연결해 근거와 비교 결과를 남긴다. 해당 회차에서 같은 검사·tree·실행 지문으로 오류나 시간 초과가 기록된 경우에도 다시 실행하지 않는다. 요청의 필수 검사, 목표 판정이나 PR의 선행 조건으로 소급하지 않는다. 직접 모드나 신뢰하지 않은 실행 내용에서는 자동 실행하지 않는다. 같은 세션의 같은 검사·tree·실행 지문으로 끝난 보고서만 재사용한다. 실패하면 기준 tree에서 같은 명령을 실행해 비교한다. 인계에서 자동 선택한 검사가 실패하면 복구 후에도 최초 작업 요청의 첫 회차에 보관한 시작 tree와 대조한다. 같은 작업 사본인지 확인할 수 없으면 비교하지 않는다. 시작 tree가 기준 tree와 다르면 두 비교 결과를 구분한다. 중단된 시도는 결과로 세지 않는다.
 

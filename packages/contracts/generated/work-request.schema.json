@@ -682,7 +682,8 @@
             ]
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "checked_earlier_tree for a clean earlier snapshot, target_changed for a modified check copy or ambiguous legacy record, setup_changed_tree for preparation changes"
           }
         },
         "required": [

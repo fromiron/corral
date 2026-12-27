@@ -45,6 +45,13 @@ export const CheckComparisonChange = z.enum([
 export const CheckComparisonReason = z.literal('configuration_changed');
 export const CheckPlan = z
   .strictObject({
+    preparation: z
+      .strictObject({
+        method: z.literal('pnpm_frozen'),
+        inputDigest: ContentHash,
+        timeoutMs: z.literal(300000),
+      })
+      .optional(),
     purpose: z.literal('lsp').optional(),
     query: LspQuery.optional(),
     commandId: Identifier,
@@ -61,7 +68,9 @@ export const CheckPlan = z
   })
   .refine(
     (plan) =>
-      plan.purpose === 'lsp' ? plan.query?.serverId === plan.commandId : plan.query === undefined,
+      plan.purpose === 'lsp'
+        ? !plan.preparation && plan.query?.serverId === plan.commandId
+        : plan.query === undefined,
     'invalid launch purpose',
   );
 export type CheckPlan = z.infer<typeof CheckPlan>;
@@ -83,6 +92,8 @@ export const VerificationReport = z.strictObject({
   preparation: z
     .strictObject({
       method: Identifier,
+      state: z.enum(['running', 'succeeded', 'failed', 'cancelled']).optional(),
+      durationMs: z.int().nonnegative().optional(),
       inputDigest: ContentHash,
     })
     .optional(),
@@ -115,4 +126,6 @@ export const VerificationReport = z.strictObject({
     truncated: z.boolean(),
   }),
 });
+export type PreparationOutput =
+  { available: true; text: string; truncated: boolean } | { available: false };
 export type VerificationReport = z.infer<typeof VerificationReport>;

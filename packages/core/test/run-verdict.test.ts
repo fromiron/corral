@@ -96,26 +96,29 @@ it('counts a partial check set once per command, separately from waiting and bas
   expect(runChecks([], [], false)).toEqual({ kind: 'unconfigured' });
 });
 
-it('retains the concrete reason and report of an unverified advisory retry', () => {
-  const check = {
-    commandId: 'unit',
-    name: 'Unit',
-    state: 'completed',
-    verdict: 'fail',
-    matchesFinalTree: true,
-  } as const;
-  const retry = {
-    ...check,
-    state: 'error',
-    verdict: 'inconclusive',
-    reason: 'timed_out',
-    verificationId: 'retry',
-    advisory: 'unavailable',
-  } as const;
-  expect(summarizeChecks([check, retry], [])).toMatchObject({
-    passed: [],
-    failed: [],
-    advised: [],
-    unconfirmed: [{ verificationId: 'retry', reason: 'timed_out' }],
-  });
-});
+it.each(['timed_out', 'setup_failed', 'setup_changed_tree'] as const)(
+  'retains %s and the report of an unverified advisory retry',
+  (reason) => {
+    const check = {
+      commandId: 'unit',
+      name: 'Unit',
+      state: 'completed',
+      verdict: 'fail',
+      matchesFinalTree: true,
+    } as const;
+    const retry = {
+      ...check,
+      state: 'error',
+      verdict: 'inconclusive',
+      reason,
+      verificationId: 'retry',
+      advisory: 'unavailable',
+    } as const;
+    expect(summarizeChecks([check, retry], [])).toMatchObject({
+      passed: [],
+      failed: [],
+      advised: [],
+      unconfirmed: [{ verificationId: 'retry', reason }],
+    });
+  },
+);

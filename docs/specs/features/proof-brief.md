@@ -119,7 +119,9 @@ Git 커밋은 이력의 위치를, tree는 비교한 파일 내용을 식별한�
 
 [검사 화면](../../../apps/studio/src/workbench/ChecksView.tsx)과 [인계 요약](../../../apps/studio/src/workbench/handoffChecks.ts)은 창이 보이고 포커스가 있을 때 완료한 검사와 현재 사본을 주기적으로 다시 대조한다. 창으로 돌아오거나 연결이 복구돼도 다시 읽는다. 파일이 바뀌면 이전 버전의 결과임을 표시하고 원래 판정은 유지한다.
 
-판정하지 못한 검사는 [공통 문구](../../../packages/react/src/components/UnconfirmedChecks.tsx)로 사유를 한 번 표시하고 확인된 실패와 구분한다. 검사 화면은 실행 근거를 펼치면 다음 조치를 먼저 보여 주고 `start_failed`이면 프로젝트 설정으로 연결한다. 수정 요청은 검사가 끝까지 실행돼 `fail`로 판정된 경우에만 작성할 수 있다. 작업 요청의 `target_changed`는 검사 뒤 tree가 달라진 경우도 포함하므로 검사가 파일을 바꿨다고 단정하지 않는다.
+판정하지 못한 검사는 [공통 문구](../../../packages/react/src/components/UnconfirmedChecks.tsx)로 사유를 한 번 표시하고 확인된 실패와 구분한다. 검사 화면은 실행 근거를 펼치면 다음 조치를 먼저 보여 주고 `start_failed`이면 프로젝트 설정으로 연결한다. 수정 요청은 검사가 끝까지 실행돼 `fail`로 판정된 경우에만 작성할 수 있다. 작업 요청에서 깨끗하게 검사한 tree가 확정한 종료 tree보다 이르면 `checked_earlier_tree`, 등록 검사가 사본을 바꾸면 `target_changed`, 준비가 사본을 바꾸면 `setup_changed_tree`로 구분한다. 예전 작업 요청의 `target_changed`는 검사 뒤 tree 변경도 포함한다. 적용 시점의 `target_changed`는 계속 적용 대상의 변경을 뜻한다. 실행 뒤 파일이 달라져도 수동 검사 요약은 취소된 보고서의 `cancelled`를 유지한다.
+
+[의존성 준비](../harness-contract.md#등록-검사와-회귀-근거)가 실패하면 판정은 미확인이다. 준비 진단은 [전용 API](../api-contract.md#혼동하기-쉬운-경계)로만 읽는다. Base와 Head는 각자 승인된 입력으로 준비한다. 잠금 파일이 달라도 명령과 도구·준비·격리 정책의 비교 지문이 같으면 두 판정을 비교할 수 있다.
 
 **검사 뒤 변경**은 이전 내용을 검사한 기록을 사람이 고르면 그 검사 tree와 같은 실행의 끝 tree를 비교한다. `GET /sessions/:sessionId/runs/:runId/checks/:verificationId/changes`는 완료 기록의 소유자, 사본과 보존한 두 지점을 확인한다. 수동 검사나 다른 사본의 기록, 진행 중인 검사, 임의의 tree를 받지 않는다. 경로를 고르면 그 목록에서 실제로 바뀐 파일의 전후만 돌려준다. 명령 출력과 사용자 요청은 포함하지 않는다.
 

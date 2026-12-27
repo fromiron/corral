@@ -153,7 +153,8 @@ export class ResultBundles {
           reportReason: VerificationReport['reason'] | null;
         }
       >(`
-      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree, state,
+      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree,
+        CASE WHEN json_extract(report_json,'$.state')='cancelled' THEN 'cancelled' ELSE state END AS state,
         json_extract(report_json,'$.reason') reportReason
       FROM verifications WHERE session_id=? AND (report_json IS NULL OR json_extract(report_json,'$.owner.kind')='manual')
       ORDER BY started_at DESC, rowid DESC LIMIT 1

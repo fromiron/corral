@@ -57,7 +57,9 @@ it('resource entries stay relative to immutable bundles', () => {
   ).toBe(false);
 });
 
-import { RegisteredMcpServer } from '../src/project-tools.ts';
+import { RegisteredCheck, RegisteredMcpServer } from '../src/project-tools.ts';
+import { SharedItem } from '../src/repo-config.ts';
+import { CheckPlan } from '../src/verification.ts';
 
 it('MCP server IDs cannot contain the tool namespace separator', () => {
   const server = {
@@ -195,4 +197,46 @@ describe('model-visible tools', () => {
       expect(tools).not.toContain(tool);
     }
   });
+});
+
+it('limits frozen installation to local checks with a host-selected plan and deadline', () => {
+  const command = {
+    id: 'test',
+    name: 'Test',
+    argv: ['pnpm', 'test'],
+    timeoutMs: 60000,
+    preparation: 'pnpm_frozen',
+  };
+  expect(RegisteredCheck.parse(command)).toEqual(command);
+  expect(
+    SharedItem.safeParse({ kind: 'check', path: 'checks.json', definition: command }).success,
+  ).toBe(false);
+  const preparation = { method: 'pnpm_frozen', inputDigest: 'a'.repeat(64), timeoutMs: 300000 };
+  const plan = {
+    commandId: command.id,
+    name: command.name,
+    argv: command.argv,
+    timeoutMs: command.timeoutMs,
+    configRevision: 1,
+    tree: 'd'.repeat(40),
+    fingerprint: 'e'.repeat(64),
+    preparation,
+  };
+  expect(CheckPlan.parse(plan)).toEqual(plan);
+  for (const invalid of [
+    { method: 'npm' },
+    { timeoutMs: 1 },
+    { argv: ['install'] },
+    { inputDigest: 'a' },
+  ])
+    expect(
+      CheckPlan.safeParse({ ...plan, preparation: { ...preparation, ...invalid } }).success,
+    ).toBe(false);
+  const lsp = {
+    ...plan,
+    purpose: 'lsp',
+    query: { operation: 'diagnostics', serverId: command.id, path: 'test.ts' },
+  };
+  expect(CheckPlan.safeParse(lsp).success).toBe(false);
+  expect(CheckPlan.safeParse({ ...lsp, preparation: undefined }).success).toBe(true);
 });

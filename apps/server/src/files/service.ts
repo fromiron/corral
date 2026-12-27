@@ -121,6 +121,7 @@ import {
   PiEditInput,
   PiWriteInput,
   type PortCandidate,
+  type PreparationOutput,
   type PreviewServiceRegistration,
   ProjectToolConfig,
   type RegisteredCheck,
@@ -191,7 +192,8 @@ import { type ReviewRequest, SharedConfig } from '../repo-config/service.ts';
 import { systemTimers } from '../runtime.ts';
 import { headAt, isGitImport, listAuthoredPaths, unixSeconds } from './authored-paths.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
-import { redactToolText } from './check-output.ts';
+import { PreparationDiagnostics, redactToolText } from './check-output.ts';
+import { PreparationRuntimeUnavailable } from './check-preparation.ts';
 import { searchComparison } from './comparison-search.ts';
 import { DeploymentTasks } from './deployment-tasks.ts';
 import {
@@ -900,6 +902,7 @@ export class WorkspaceService implements FileTools {
   private readonly io: MutationIo;
   readonly projectTools: SqliteProjectToolStore;
   readonly sharedConfig: SharedConfig;
+  private readonly preparationDiagnostics = new PreparationDiagnostics();
   private readonly verificationRunner: VerificationRunner;
   private readonly backgroundRunner: VerificationRunner;
   private readonly backgroundChecks = new Map<
@@ -1172,7 +1175,11 @@ export class WorkspaceService implements FileTools {
       .prepare(
         `UPDATE verifications SET state = 'error', ended_at = ?,
            output_tail = output_tail || '\n[the server stopped during this check]',
-           report_json = CASE WHEN report_json IS NULL THEN NULL ELSE json_set(report_json, '$.state', 'error', '$.verdict', 'inconclusive', '$.cleanupConfirmed', json('false'), '$.endedAt', ?) END
+           report_json = CASE WHEN report_json IS NULL THEN NULL ELSE json_set(
+             CASE WHEN json_extract(report_json,'$.preparation.state')='running'
+              THEN json_set(report_json,'$.preparation.state','failed','$.reason','setup_failed')
+              ELSE report_json END,
+             '$.state', 'error', '$.verdict', 'inconclusive', '$.cleanupConfirmed', json('false'), '$.endedAt', ?) END
          WHERE state = 'running'`,
       )
       .run(this.clock.nowIso(), this.clock.nowIso());
@@ -1511,7 +1518,10 @@ export class WorkspaceService implements FileTools {
     );
     if (!config || !command)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'no such registered tool');
-    const { fingerprint } = await launchFingerprint(binding.root_path, config.revision, command);
+    const { fingerprint } =
+      kind === 'check'
+        ? await checkLaunchFingerprint(binding.root_path, config.revision, command)
+        : await launchFingerprint(binding.root_path, config.revision, command);
     const scope = this.sharedConfig.projectScope(projectId)!;
     let reviewedAt: string | null = null;
     try {
@@ -7379,11 +7389,13 @@ export class WorkspaceService implements FileTools {
     owner: ContentLaunchOwner,
     launchRoot = scope.root,
     automatic = false,
+    preview = false,
   ) {
     return this.sharedConfig.execution(scope, 'check', command.id, command, command.argv, {
       tree,
       owner,
       launchRoot,
+      preview,
       ...(automatic ? { automatic, sideTree: tree, readTree: launchRoot === scope.root } : {}),
     });
   }
@@ -7424,7 +7436,7 @@ export class WorkspaceService implements FileTools {
           'finish the working copy writer before checking',
         );
       const tree = await this.snapshotTree(row.worktree_path);
-      const launch = await launchFingerprint(row.worktree_path, revision, command).catch(
+      const launch = await checkLaunchFingerprint(row.worktree_path, revision, command).catch(
         (error) => {
           if (error instanceof ExecutableMissing)
             throw new FeatureError(
@@ -8203,6 +8215,7 @@ export class WorkspaceService implements FileTools {
           configRevision: config.revision,
           tree,
           fingerprint: launch.fingerprint,
+          ...(launch.preparation ? { preparation: launch.preparation } : {}),
           ...(evidence
             ? {
                 contentReview: {
@@ -8248,6 +8261,7 @@ export class WorkspaceService implements FileTools {
     const { sessionId, row, config, command, scope: contextScope } = this.checkContext(input);
     const now = await this.planCheck(input, cancellation);
     if (
+      canonicalJson(plan.preparation ?? null) !== canonicalJson(now.preparation ?? null) ||
       plan.tree !== now.tree ||
       plan.fingerprint !== now.fingerprint ||
       plan.commandId !== now.commandId ||
@@ -8257,12 +8271,6 @@ export class WorkspaceService implements FileTools {
       throw new ToolRefusal('REVISION_CONFLICT', 'check target tree or launch fingerprint changed');
     if (approvedFingerprint !== null && approvedFingerprint !== now.fingerprint)
       throw new ToolRefusal('CAPABILITY_DENIED', 'check approval was for another launch');
-    const duplicate = this.db
-      .prepare(
-        `SELECT 1 FROM verifications WHERE json_extract(report_json, '$.owner.runId') = ? AND json_extract(report_json, '$.owner.executionId') = ? AND json_extract(report_json, '$.owner.attemptNo') = ? AND json_extract(report_json, '$.owner.effectId') = ?`,
-      )
-      .get(input.runId, input.executionId, input.attemptNo, input.effectId);
-    if (duplicate) throw new ToolRefusal('CAPABILITY_DENIED', 'this check effect already ran');
     const owner = {
       kind: 'execution' as const,
       runId: input.runId,
@@ -8272,6 +8280,12 @@ export class WorkspaceService implements FileTools {
     };
     const scope = await this.contentScope(sessionId, row.worktree_path, plan.tree);
     const evidence = this.checkContent(scope, command, plan.tree, owner);
+    const duplicate = this.db
+      .prepare(
+        `SELECT 1 FROM verifications WHERE json_extract(report_json, '$.owner.runId') = ? AND json_extract(report_json, '$.owner.executionId') = ? AND json_extract(report_json, '$.owner.attemptNo') = ? AND json_extract(report_json, '$.owner.effectId') = ?`,
+      )
+      .get(input.runId, input.executionId, input.attemptNo, input.effectId);
+    if (duplicate) throw new ToolRefusal('CAPABILITY_DENIED', 'this check effect already ran');
     const id = this.startCheck(
       sessionId,
       config.projectId,
@@ -8397,13 +8411,27 @@ export class WorkspaceService implements FileTools {
           configRevision,
           fingerprint,
           command,
-          authorizeDispatch,
-          beforeDispatch: undefined,
+          authorizeDispatch: authorizeDispatch
+            ? () => this.sharedConfig.decisions.admit(content.evidence, authorizeDispatch)
+            : undefined,
+          onPreparationOutput: this.retainPreparationOutput(id, sessionId),
           verifyContent: () => {
-            const evidence = this.checkContent(content.scope, command, tree, content.owner);
-            if (evidence?.reviewRef !== content.evidence?.reviewRef)
+            const evidence = this.checkContent(
+              content.scope,
+              command,
+              tree,
+              content.owner,
+              content.scope.root,
+              false,
+              true,
+            );
+            if (
+              evidence?.reviewRef !== content.evidence?.reviewRef ||
+              evidence?.digest !== content.evidence?.digest
+            )
               throw new ContentReviewRequired();
-            this.sharedConfig.decisions.admit(evidence, authorizeDispatch);
+            if (command.preparation) this.assertPreparedRegistration(content.scope, command);
+            revalidate?.();
           },
           onSpawn: content?.evidence
             ? (executable) => this.sharedConfig.decisions.started(id, executable)
@@ -8421,11 +8449,18 @@ export class WorkspaceService implements FileTools {
               const scope = await this.contentScope(sessionId, sourceDirectory, actualTree);
               if (scope.key !== content.scope.key || (content.evidence && actualTree !== tree))
                 throw new ToolRefusal('REVISION_CONFLICT', 'The registered check target changed');
-              const evidence = this.checkContent(scope, command, tree, content.owner, directory);
+              const evidence = this.checkContent(
+                scope,
+                command,
+                tree,
+                content.owner,
+                directory,
+                false,
+                true,
+              );
               if (evidence?.reviewRef !== content.evidence?.reviewRef)
                 throw new ContentReviewRequired();
             }
-            revalidate?.();
             if (current.fingerprint !== fingerprint) throw new Error('launch fingerprint changed');
             return current;
           },
@@ -8440,6 +8475,41 @@ export class WorkspaceService implements FileTools {
     this.checks.set(id, { sessionId, cancel: () => controller.abort(), completion });
     void completion.catch(() => {});
     return id;
+  }
+
+  private assertPreparedRegistration(scope: ContentScope, command: RegisteredCheck) {
+    const config = this.sharedConfig.effectiveConfig(
+      scope,
+      this.projectTools.latest(scope.projectId),
+    );
+    const current = config?.checks.find((check) => check.id === command.id);
+    if (!current || canonicalJson(current) !== canonicalJson(command))
+      throw new ToolRefusal('REVISION_CONFLICT', 'The prepared check registration changed.');
+  }
+
+  private retainPreparationOutput(id: string, sessionId: string) {
+    return ({ text, truncated }: Pick<VerificationReport['output'], 'text' | 'truncated'>) => {
+      if (
+        this.disposing ||
+        !this.db
+          .prepare('SELECT 1 FROM verifications WHERE id=? AND session_id=?')
+          .get(id, sessionId)
+      )
+        return;
+      this.preparationDiagnostics.retain(sessionId, id, { text, truncated });
+    };
+  }
+
+  preparationOutput(sessionId: string, id: string): PreparationOutput {
+    if (
+      !this.db.prepare('SELECT 1 FROM verifications WHERE id=? AND session_id=?').get(id, sessionId)
+    )
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'no such verification report');
+    return this.preparationDiagnostics.read(sessionId, id);
+  }
+
+  clearPreparationOutput(sessionId: string) {
+    this.preparationDiagnostics.clear(sessionId);
   }
 
   private writeVerification(id: string, sessionId: string) {
@@ -8601,10 +8671,25 @@ export class WorkspaceService implements FileTools {
       entry.tree,
       entry.revision,
       command,
-    ).catch((error) => (error instanceof ExecutableMissing ? error : null));
-    if (launch instanceof ExecutableMissing)
+    ).catch((error) =>
+      error instanceof ExecutableMissing || error instanceof PreparationRuntimeUnavailable
+        ? error
+        : null,
+    );
+    if (launch instanceof ExecutableMissing || launch instanceof PreparationRuntimeUnavailable)
       return { skip: 'command_not_found', missingCommand: launch.command };
     if (!launch) return { skip: 'fingerprint_unavailable' };
+    const owner = {
+      operationId: entry.id + '_' + entry.attempt,
+      side: entry.baseFor ? ('base' as const) : ('head' as const),
+    };
+    let evidence: RegisteredExecutionRecord | null;
+    try {
+      if (command.preparation) this.assertPreparedRegistration(scope, command);
+      evidence = this.checkContent(scope, command, entry.tree, owner, scope.root, true);
+    } catch (error) {
+      return refused(error);
+    }
     const finished = this.db
       .prepare<[string, string, string, string, number, string], { id: string }>(
         `WITH latest AS (
@@ -8627,13 +8712,6 @@ export class WorkspaceService implements FileTools {
         entry.runId,
       );
     if (finished) return { fingerprint: launch.fingerprint, reuse: finished.id };
-    const owner = { operationId: entry.id + '_' + entry.attempt };
-    let evidence: RegisteredExecutionRecord | null;
-    try {
-      evidence = this.checkContent(scope, command, entry.tree, owner, scope.root, true);
-    } catch (error) {
-      return refused(error);
-    }
     return {
       fingerprint: launch.fingerprint,
       start: () =>
@@ -8654,7 +8732,7 @@ export class WorkspaceService implements FileTools {
     launch: {
       fingerprint: string;
       scope: ContentScope;
-      owner: { operationId: string };
+      owner: { operationId: string; side: 'base' | 'head' };
       evidence: RegisteredExecutionRecord | null;
     },
   ) {
@@ -8690,10 +8768,13 @@ export class WorkspaceService implements FileTools {
     let skip: CheckQueueReason | null = null;
     let missingCommand: string | undefined;
     let copied = false;
+    let started = false;
     const accepted = (launchRoot: string) => {
       try {
-        const now = this.checkContent(scope, command, tree, owner, launchRoot, true);
-        if (now?.reviewRef !== evidence?.reviewRef) throw new ContentReviewRequired();
+        if (command.preparation) this.assertPreparedRegistration(scope, command);
+        const now = this.checkContent(scope, command, tree, owner, launchRoot, true, true);
+        if (now?.reviewRef !== evidence?.reviewRef || now?.digest !== evidence?.digest)
+          throw new ContentReviewRequired();
         return now;
       } catch (error) {
         if (error instanceof ContentReviewRequired) skip = 'untrusted_content';
@@ -8720,9 +8801,15 @@ export class WorkspaceService implements FileTools {
             configRevision: revision,
             fingerprint,
             command,
-            verifyContent: () => this.sharedConfig.decisions.admit(accepted(scope.root)),
+            verifyContent: () => {
+              accepted(scope.root);
+            },
+            onPreparationOutput: this.retainPreparationOutput(id, sessionId),
+            onReservation: (reserved) => {
+              tracked.reserved = reserved;
+            },
             onSpawn: (executable) => {
-              tracked.reserved = true;
+              started = true;
               if (evidence) this.sharedConfig.decisions.started(id, executable);
             },
             beforeLaunch: async (directory) => {
@@ -8731,7 +8818,10 @@ export class WorkspaceService implements FileTools {
                 throw new Error('the project folder is no longer linked');
               const current = await checkLaunchFingerprint(directory, revision, command).catch(
                 (error) => {
-                  if (error instanceof ExecutableMissing) {
+                  if (
+                    error instanceof ExecutableMissing ||
+                    error instanceof PreparationRuntimeUnavailable
+                  ) {
                     skip = 'command_not_found';
                     missingCommand = error.command;
                   }
@@ -8751,7 +8841,8 @@ export class WorkspaceService implements FileTools {
         )
         .then(
           (report): BackgroundCheckEnd => {
-            if (report.state === 'error' && !tracked.reserved)
+            if (report.preparation) skip = null;
+            else if (report.state === 'error' && !started)
               skip ??= copied ? 'start_failed' : 'copy_unavailable';
             return { report, skip, missingCommand };
           },
@@ -8801,6 +8892,7 @@ export class WorkspaceService implements FileTools {
 
   async dispose() {
     this.disposing = true;
+    this.preparationDiagnostics.clear();
     this.pathEngine?.dispose();
     await this.code.close();
     await this.lsp.dispose?.();

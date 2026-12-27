@@ -234,6 +234,7 @@ import {
   type McpServerDraft,
   PersonalPermissionSetting,
   type PortCandidate,
+  type PreparationOutput,
   PreviewCandidateList,
   ProjectPermissionSetting,
   type ProjectToolConfig,
@@ -2609,12 +2610,7 @@ export class HarnessApi {
   }
 }
 
-export interface VerifyCommand {
-  id: string;
-  name: string;
-  argv: string[];
-  timeoutMs: number;
-}
+export type VerifyCommand = RegisteredCheck;
 
 export interface WorkspaceBindingView {
   bindingId: string;
@@ -4257,6 +4253,11 @@ export class WorkspacesApi {
   }
   verifications(sessionId: string): Promise<VerificationResultView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/verifications`);
+  }
+  preparationOutput(sessionId: string, verificationId: string): Promise<PreparationOutput> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/verifications/${encodeURIComponent(verificationId)}/preparation-output`,
+    );
   }
   cancelVerification(sessionId: string, verificationId: string): Promise<void> {
     return this.send(

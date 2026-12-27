@@ -23,10 +23,14 @@
 | `POST /runs/branch` | 검토한 지점에 명령 ID와 미리보기의 `expectedHash`를 함께 보낸다. 기준이 바뀌면 새로 확인한다. |
 | `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 일부 후보만 시작했다면 같은 명령 ID와 입력으로 [재시도](../../apps/server/src/compare-launch.ts)한다. 서버는 시작 영수증이 있는 후보의 기존 결과를 돌려주고, 누락된 대화 항목은 같은 실행 ID로 다시 기록한다. 이미 접수한 명령 ID로 입력을 바꾸면 `409 REVISION_CONFLICT`다. |
 | `GET /sessions/:sessionId/shared-config` | 실행 대상의 공유 설정을 조회한다. 검토한 [해시](../../packages/contracts/src/repo-config.ts)로 `POST /sessions/:sessionId/shared-config/trust`를 호출한다. `POST /sessions/:sessionId/shared-config/revoke`는 현재 범위의 신뢰를 거둔다. |
-| `POST /sessions/:sessionId/verifications` | 수동 검사에서 실행 파일을 찾지 못하면 `404 CHECK_COMMAND_NOT_FOUND`와 명령 이름을 돌려준다. 실행 경로와 인자는 오류에 넣지 않는다. [자동 검사 기록](harness-contract.md#등록-검사와-회귀-근거)은 결과 묶음에서 읽는다. |
+| `PATCH /projects/:projectId/workspace` | `verifyCommands`를 보내면 [로컬 검사](../../packages/contracts/src/project-tools.ts) 목록 전체를 교체한다. 각 항목의 `preparation`은 `"pnpm_frozen"`일 때만 켜진다. 항목에서 생략하면 꺼지고 목록 자체를 생략하면 기존 목록을 유지한다. |
+| `GET /sessions/:sessionId/verifications/:verificationId/preparation-output` | 인증한 로컬 요청에만 `Cache-Control: private, no-store`로 응답한다. 세션과 검사 ID가 함께 일치하지 않으면 404다. 일치하면 보관 중인 `{ available: true, text, truncated }` 또는 `{ available: false }`를 반환한다. |
+| `POST /sessions/:sessionId/verifications` | 의존성 준비에 필요한 pnpm을 확인하지 못하면 `CAPABILITY_DENIED`와 `runtime_unavailable`을 반환한다. 등록한 명령의 실행 파일을 찾지 못하면 `404 CHECK_COMMAND_NOT_FOUND`와 명령 이름을 돌려준다. 실행 경로와 인자는 오류에 넣지 않는다. [자동 검사 기록](harness-contract.md#등록-검사와-회귀-근거)은 결과 묶음에서 읽는다. |
 | `GET /sessions/:id/permission-grants` | 실제 대화의 허용만 조회한다. [개별 철회](../../apps/server/src/permission-settings.ts)는 `DELETE /sessions/:id/permission-grants/:originRunId/:approvalId`이며 반복해도 204다. |
 | `POST /runs/:runId/secret-responses` | 전용 요청의 슬롯과 일치해야 한다. 최초 영수증은 값 접수, 이후 실행 기록은 실제 주입을 증명한다. |
 | `GET /documents/:documentId/source` | 등록된 웹 자료의 원문과 출처를 인증된 JSON으로 제공한다. HTML을 실행하지 않는다. 동일 주소에서 다시 수집해도 과거 자료를 덮지 않는다. |
+
+[준비 진단](../../apps/server/src/files/check-output.ts)은 설치 출력에서 비밀과 사본·원본·도구·전용 경로를 가리고 검사 출력과 같은 크기 제한을 적용한다. 서버 메모리에 최근 사용한 64건만 남긴다. 세션 삭제 시 해당 세션의 진단을, 서버 종료 시 전부 지운다. DB·검사 보고서·도구 결과·실행 근거·이벤트·첨부·수정 요청·PR·내보내기에 포함하지 않는다.
 
 [배포 결과](../../apps/server/src/files/deployment-tasks.ts)는 명령이 0으로 끝난 것만으로 확정하지 않는다. 종료 정리와 온전한 결과를 확인하고 작업 ID, 환경, 소스 tree와 커밋, 기존에 확인한 배포 ID를 실제 조회값과 대조한다. 출력이 잘렸거나 다른 작업을 가리키면 미확정으로 둔다. 원래 작업을 조회한 뒤에만 다음 조치를 결정한다.
 

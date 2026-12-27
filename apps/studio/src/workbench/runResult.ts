@@ -28,12 +28,12 @@ const MANUAL_TONE = { running: 'running', passed: 'pass', failed: 'fail', error:
 export function manualCheckResult({ checks, sessionReview }: RunResultBundle) {
   const check = sessionReview?.check;
   if (!check) return null;
-  const cancelled = checks.some(
-    (row) => row.verificationId === check.verificationId && row.state === 'cancelled',
-  );
-  return cancelled
-    ? ({ tone: 'waiting', reason: 'cancelled' } as const)
-    : { tone: MANUAL_TONE[check.state], reason: check.reason ?? null };
+  if (
+    check.state === 'cancelled' ||
+    checks.some((row) => row.verificationId === check.verificationId && row.state === 'cancelled')
+  )
+    return { tone: 'waiting', reason: 'cancelled' } as const;
+  return { tone: MANUAL_TONE[check.state], reason: check.reason ?? null };
 }
 
 export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>

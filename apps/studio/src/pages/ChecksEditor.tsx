@@ -72,7 +72,19 @@ function keepSavedChecks(commands: VerifyCommand[], saved: VerifyCommand[]) {
     );
     return index < 0 ? null : available.splice(index, 1)[0];
   });
-  const used = new Set(retained.map((c) => c?.id));
+  for (const check of available) {
+    if (!check.preparation) continue;
+    const sameCommand = (candidate: VerifyCommand) =>
+      JSON.stringify(candidate.argv) === JSON.stringify(check.argv);
+    const matches = commands.filter(sameCommand);
+    if (matches.length === 1 && saved.filter(sameCommand).length === 1) {
+      const renamed = matches[0]!;
+      retained[commands.indexOf(renamed)] = { ...check, name: renamed.name };
+    }
+  }
+  const used = new Set(
+    [...retained, ...available.filter((check) => check.preparation)].map((c) => c?.id),
+  );
   return commands.map((command, i) => {
     const existing = retained[i];
     if (existing) return existing;

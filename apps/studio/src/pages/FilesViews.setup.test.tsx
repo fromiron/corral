@@ -280,3 +280,23 @@ it('appends the locked install example to a draft without saving or copying the 
   expect(field?.placeholder).not.toContain('.env');
   expect(fixture.configure).not.toHaveBeenCalled();
 });
+
+it('keeps opt-in with the same command after a rename and reorder and never gives it to a replacement', async () => {
+  const prepared = {
+    id: 'check_1',
+    name: 'Notes',
+    argv: ['pnpm', 'test'],
+    timeoutMs: 42000,
+    preparation: 'pnpm_frozen' as const,
+  };
+  fixture.checks = [prepared];
+  const { field, save } = await checksEditor();
+  await edit(field, 'Notes = node other.cjs\nUnit = pnpm test');
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    verifyCommands: [
+      { id: 'check_2', name: 'Notes', argv: ['node', 'other.cjs'], timeoutMs: 600000 },
+      { ...prepared, name: 'Unit' },
+    ],
+  });
+});

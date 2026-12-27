@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
-import type { VerificationReport } from '@corral/contracts';
+import type { PreparationOutput, VerificationReport } from '@corral/contracts';
 import { redactCredentialsAndPaths } from '@corral/core';
 
 /** Redact complete bounded lines before retaining head/tail, including split UTF-8/tokens. */
@@ -108,4 +108,36 @@ export function redactToolText(raw: string, paths: string[]) {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI terminal escapes from check output
   const text = raw.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
   return redactCredentialsAndPaths(text, paths);
+}
+
+export class PreparationDiagnostics {
+  private readonly retained = new Map<
+    string,
+    { sessionId: string; text: string; truncated: boolean }
+  >();
+  retain(
+    sessionId: string,
+    id: string,
+    { text, truncated }: Pick<VerificationReport['output'], 'text' | 'truncated'>,
+  ) {
+    this.retained.delete(id);
+    this.retained.set(id, { sessionId, text, truncated });
+    if (this.retained.size > 64) {
+      const oldest = this.retained.keys().next().value;
+      if (oldest) this.retained.delete(oldest);
+    }
+  }
+
+  read(sessionId: string, id: string): PreparationOutput {
+    const item = this.retained.get(id);
+    if (!item || item.sessionId !== sessionId) return { available: false };
+    this.retain(sessionId, id, item);
+    return { available: true, text: item.text, truncated: item.truncated };
+  }
+
+  clear(sessionId?: string) {
+    if (sessionId === undefined) return this.retained.clear();
+    for (const [id, item] of this.retained)
+      if (item.sessionId === sessionId) this.retained.delete(id);
+  }
 }

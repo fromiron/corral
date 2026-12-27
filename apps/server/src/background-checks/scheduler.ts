@@ -171,7 +171,7 @@ export class BackgroundChecks {
           FROM background_checks q
           JOIN verifications b ON b.id=q.verification_id AND b.tree=q.tree AND b.session_id=q.session_id
           JOIN verifications h ON h.id=? AND h.session_id=q.session_id AND h.command_id=q.command_id
-            AND json_extract(h.command_json,'$.argv','$.timeoutMs')=json_extract(b.command_json,'$.argv','$.timeoutMs')
+            AND json_extract(h.command_json,'$.argv','$.timeoutMs','$.preparation')=json_extract(b.command_json,'$.argv','$.timeoutMs','$.preparation')
           WHERE q.id=? AND q.state='done'`,
           )
           .get(check.verificationId, base);
@@ -538,7 +538,12 @@ export class BackgroundChecks {
             rowId,
             verificationId,
           );
-      if (end.report?.verdict === 'fail') this.compareFailure(rowId);
+      if (
+        end.report?.state === 'completed' &&
+        end.report.verdict === 'fail' &&
+        !verificationReason(end.report)
+      )
+        this.compareFailure(rowId);
     });
     this.kick();
   }
