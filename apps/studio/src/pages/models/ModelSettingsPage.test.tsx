@@ -6,7 +6,9 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { useModelProfiles } from '../../workbench/useModels.ts';
 import { ModelSettingsPage } from './ModelSettingsPage.tsx';
+import { provider } from './modelTestDom.ts';
 
 const fixture = vi.hoisted(() => ({
   models: {} as ModelsApi,
@@ -95,7 +97,7 @@ afterEach(() => {
   fixture.live = true;
 });
 
-async function render() {
+async function render(behind?: ReactNode) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -130,6 +132,7 @@ async function render() {
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        {behind}
         <ModelSettingsPage />
       </IntlProvider>,
     ),
@@ -146,6 +149,66 @@ async function render() {
     },
   };
 }
+
+it('updates open model lists from Settings without another sign-in read or a late rollback', async () => {
+  function AvailableModels() {
+    const profiles = useModelProfiles();
+    return (
+      <output>
+        {profiles
+          ?.filter((p) => p.available)
+          .map((p) => p.label)
+          .join(', ')}
+      </output>
+    );
+  }
+  const page = await render(
+    <>
+      <AvailableModels />
+      <AvailableModels />
+    </>,
+  );
+  try {
+    const old = Promise.withResolvers<Awaited<ReturnType<ModelsApi['profiles']>>>();
+    fixture.models.profiles = () => old.promise;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    const auth = vi.fn(async () => [provider({ signedIn: true, method: 'oauth' })]);
+    fixture.models.auth = auth;
+    fixture.models.profiles = async () => [
+      {
+        profileId: 'model-a',
+        source: 'connection',
+        provider: 'openai',
+        providerName: 'OpenAI',
+        modelId: 'a',
+        modelName: 'Test A',
+        available: true,
+        method: 'oauth',
+        keyConfigured: false,
+        subscriptionSupported: true,
+        reasoning: null,
+        contextWindow: null,
+        maxOutputTokens: null,
+      },
+    ];
+    await act(async () => page.button('read the lists again')?.click());
+    const names = () =>
+      Array.from(page.container.querySelectorAll('output'), (node) => node.textContent);
+    expect(names()).toEqual(['OpenAI · Test A', 'OpenAI · Test A']);
+    expect(auth).toHaveBeenCalledTimes(1);
+    await act(async () => old.resolve([]));
+    expect(names()).toEqual(['OpenAI · Test A', 'OpenAI · Test A']);
+    fixture.models.profiles = async () => [];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(names()).toEqual(['', '']);
+  } finally {
+    await page.unmount();
+  }
+});
 
 it('shows what is used where, then every part of the models, on one page', async () => {
   const page = await render();
