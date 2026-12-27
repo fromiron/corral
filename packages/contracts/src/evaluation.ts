@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonicalJson } from './canonical-json.ts';
 import { PiEditInput } from './coding.ts';
 import { HarnessBindingRef } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
@@ -33,7 +34,9 @@ export const SkillEvalGroup = z.enum([
   'design_skills',
   'specialist_skills',
 ]);
-export const EvalSuiteGroup = z.union([EvalGroup, SkillEvalGroup]);
+export const ToolEvalGroup = z.enum(['baseline', 'read_batch', 'code_graph', 'both']);
+export type ToolEvalGroup = z.infer<typeof ToolEvalGroup>;
+export const EvalSuiteGroup = z.union([EvalGroup, SkillEvalGroup, ToolEvalGroup]);
 export type EvalSuiteGroup = z.infer<typeof EvalSuiteGroup>;
 export const EvalWorkspace = z.strictObject({
   projectId: Identifier,
@@ -43,7 +46,7 @@ const label = z.string().min(1).max(80);
 export const EvalSuiteDocument = z
   .strictObject({
     schemaVersion: SchemaVersion,
-    comparison: z.enum(['personal_harness', 'skill_quality']).optional(),
+    comparison: z.enum(['personal_harness', 'skill_quality', 'tool_access']).optional(),
     repetitions: z.int().min(1).max(10).optional(),
     workspace: EvalWorkspace.optional(),
     briefs: z
@@ -84,7 +87,27 @@ export const EvalSuiteDocument = z
   })
   .superRefine((suite, ctx) => {
     const groups = suite.variants.map((variant) => variant.group);
-    if (suite.comparison === 'skill_quality') {
+    if (suite.comparison === 'tool_access') {
+      if (
+        groups.length !== ToolEvalGroup.options.length ||
+        ToolEvalGroup.options.some((group) => !groups.includes(group))
+      )
+        ctx.addIssue({
+          code: 'custom',
+          message:
+            'tool_access requires one variant for each of baseline, read_batch, code_graph and both',
+        });
+      if (!suite.workspace)
+        ctx.addIssue({ code: 'custom', message: 'tool_access requires a pinned workspace' });
+      const bindings = suite.variants.map(({ choice, harness }) =>
+        canonicalJson([choice, harness ?? null]),
+      );
+      if (suite.variants.some(({ choice }) => choice.externalAgent) || new Set(bindings).size !== 1)
+        ctx.addIssue({
+          code: 'custom',
+          message: 'tool_access requires identical managed model choices and harness bindings',
+        });
+    } else if (suite.comparison === 'skill_quality') {
       if (
         groups.length < 2 ||
         !groups.includes('baseline') ||
@@ -95,14 +118,20 @@ export const EvalSuiteDocument = z
           code: 'custom',
           message: 'skill_quality requires baseline and distinct skill comparison groups',
         });
-      if (suite.briefs.length * suite.variants.length * (suite.repetitions ?? 1) > 500)
-        ctx.addIssue({ code: 'custom', message: 'skill_quality exceeds 500 case executions' });
     } else {
       if (suite.repetitions !== undefined)
-        ctx.addIssue({ code: 'custom', message: 'repetitions requires skill_quality' });
+        ctx.addIssue({
+          code: 'custom',
+          message: 'repetitions requires skill_quality or tool_access',
+        });
       if (groups.some((group) => group !== undefined && !EvalGroup.safeParse(group).success))
-        ctx.addIssue({ code: 'custom', message: 'skill comparison groups require skill_quality' });
+        ctx.addIssue({ code: 'custom', message: 'skill and tool groups require their comparison' });
     }
+    if (
+      (suite.comparison === 'skill_quality' || suite.comparison === 'tool_access') &&
+      suite.briefs.length * suite.variants.length * (suite.repetitions ?? 1) > 500
+    )
+      ctx.addIssue({ code: 'custom', message: `${suite.comparison} exceeds 500 case executions` });
     for (const [name, rows] of [
       ['brief', suite.briefs],
       ['variant', suite.variants],

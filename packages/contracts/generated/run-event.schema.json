@@ -10724,6 +10724,10 @@
               "minLength": 1,
               "maxLength": 500,
               "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+            },
+            "fallback": {
+              "type": "string",
+              "const": "server_missing"
             }
           },
           "required": [

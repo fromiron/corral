@@ -1,7 +1,18 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Coordinator, InProcessTransport } from '@corral/core';
+import { canonicalJson, deferredPiTools, FILE_TOOLS, piExecutionTools } from '@corral/contracts';
+import {
+  buildRunRequest,
+  Coordinator,
+  createWorkStarter,
+  InProcessTransport,
+  investigationAgent,
+  waitForProjection,
+} from '@corral/core';
+import { startCorralServer } from '@corral/server';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { loadSuite, runSuite } from '../src/exec.ts';
@@ -12,6 +23,292 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const choice = { modelProfile: 'model-a' };
+const toolGroups = ['baseline', 'read_batch', 'code_graph', 'both'] as const;
+const toolSuite = {
+  schemaVersion: '0.1' as const,
+  comparison: 'tool_access' as const,
+  repetitions: 2,
+  workspace: { projectId: 'default', baseCommit: 'a'.repeat(40) },
+  briefs: [
+    { id: 'one', brief: 'Read the source', expected: { kind: 'exact' as const, text: 'ok' } },
+  ],
+  variants: toolGroups.map((group, i) => ({
+    id: group === 'baseline' ? 'both' : `v${i}`,
+    group,
+    choice,
+  })),
+};
+
+it('requires four distinct tool_access groups on one pinned workspace, managed model and harness', () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-tool-access-'));
+  roots.push(root);
+  const path = join(root, 'suite.json');
+  const valid = (patch: object) => {
+    writeFileSync(path, JSON.stringify({ ...toolSuite, ...patch }));
+    return loadSuite(path).ok;
+  };
+  const harness = { profileId: 'common', revision: 1 };
+  const variants = toolSuite.variants.map((variant) => ({ ...variant, harness }));
+  const replaceFirst = (patch: object) => [{ ...variants[0], ...patch }, ...variants.slice(1)];
+  const briefs = Array.from({ length: 25 }, (_, i) => ({ id: String(i), brief: 'Read' }));
+  expect(valid({})).toBe(true);
+  expect(valid({ variants, briefs, repetitions: 5 })).toBe(true);
+  for (const patch of [
+    { workspace: undefined },
+    { workspace: { projectId: 'default', baseCommit: 'HEAD' } },
+    { comparison: undefined, repetitions: undefined },
+    { variants: variants.slice(1) },
+    { variants: replaceFirst({ group: 'both' }) },
+    { variants: replaceFirst({ group: 'coding_tool' }) },
+    { variants: replaceFirst({ choice: { modelProfile: 'other' } }) },
+    { variants: replaceFirst({ choice: { ...choice, reasoning: { mode: 'provider_default' } } }) },
+    {
+      variants: variants.map((v) => ({
+        ...v,
+        choice: { ...choice, externalAgent: { agentId: 'external' } },
+      })),
+    },
+    { variants: replaceFirst({ harness: undefined }) },
+    { variants: replaceFirst({ harness: { ...harness, revision: 2 } }) },
+    { briefs, repetitions: 6 },
+  ])
+    expect(valid(patch), JSON.stringify(patch)).toBe(false);
+});
+
+it('separates ordinary starts and tool groups when a command ID is replayed', async () => {
+  const transport = new InProcessTransport(
+    new Coordinator({
+      clock: new FakeClock(),
+      ids: new SequentialIdFactory(),
+      agents: new ScriptedAgentAdapter({ turns: 1, writeReply: () => false }),
+    }),
+    { workspace: { mode: 'copy' } },
+  );
+  const request = {
+    schemaVersion: '0.1' as const,
+    commandId: 'same',
+    brief: 'Read',
+    mode: 'mock' as const,
+    choice,
+  };
+  const first = await transport.startEvaluation(request, 'both');
+  if (!first.runId) throw new Error('Evaluation start refused');
+  await waitForProjection(transport, first.runId, (p) => p.status === 'succeeded');
+  expect(await transport.startEvaluation(request, 'both')).toEqual(first);
+  for (const retry of [
+    await transport.startEvaluation(request, 'read_batch'),
+    await transport.startEvaluation(request),
+    await transport.startRun(request),
+  ])
+    expect(retry).toMatchObject({
+      runId: null,
+      receipt: { error: { code: 'IDEMPOTENCY_CONFLICT' } },
+    });
+  const ordinary = await transport.startRun({ ...request, commandId: 'ordinary' });
+  if (!ordinary.runId) throw new Error('Ordinary start refused');
+  await waitForProjection(transport, ordinary.runId, (p) => p.status === 'succeeded');
+  expect((await transport.getRunSnapshot(ordinary.runId))?.main.allowedWorkTools).toEqual(
+    FILE_TOOLS,
+  );
+});
+
+it('scopes tool groups to editable managed evaluation mains and preserves ordinary request hashes', () => {
+  const request = {
+    schemaVersion: '0.1' as const,
+    commandId: 'scope',
+    brief: 'Read',
+    mode: 'mock' as const,
+    choice,
+  };
+  const workspace = { mode: 'copy' as const };
+  const starter = createWorkStarter({
+    fileTools: () => workspace,
+    startRun: () => {
+      throw new Error('only preflight');
+    },
+  });
+  const ordinary = starter.preflight(request);
+  const evaluation = starter.preflight(request, {
+    evaluation: { toolGroup: 'both' },
+    sessionAdvisor: choice,
+  });
+  if (!ordinary.ok || !evaluation.ok || !evaluation.body.advisor)
+    throw new Error('preflight failed');
+  const hash = createHash('sha256').update(canonicalJson(request)).digest('hex');
+  expect(ordinary.body.requestHash).toBe(hash);
+  expect(evaluation.body.requestHash).not.toBe(hash);
+  expect(evaluation.body.main.allowedWorkTools).toEqual([
+    ...FILE_TOOLS,
+    'read_batch',
+    'code_graph',
+  ]);
+  const context = { workspace, evaluation: true as const, toolGroup: 'both' as const };
+  for (const agent of [
+    ordinary.body.main,
+    evaluation.body.advisor,
+    investigationAgent(evaluation.body.main),
+    buildRunRequest(request, { workspace, toolGroup: 'both' }).main,
+    buildRunRequest(request, { ...context, workspace: { mode: 'direct' } }).main,
+    buildRunRequest(request, { ...context, workspace: { mode: 'none', reason: 'unlinked' } }).main,
+    buildRunRequest(request, { ...context, assistant: {} }).main,
+    buildRunRequest(request, { ...context, aside: true }).main,
+    buildRunRequest({ ...request, taskScope: 'review_only' }, context).main,
+    buildRunRequest(
+      { ...request, choice: { ...choice, externalAgent: { agentId: 'external' } } },
+      context,
+    ).main,
+  ]) {
+    expect(agent.allowedWorkTools).not.toContain('read_batch');
+    expect(agent.allowedWorkTools).not.toContain('code_graph');
+  }
+});
+
+it('rotates tool_access cases, offers only the group tools and edits independent pinned copies', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-tool-copies-'));
+  roots.push(root);
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      { cwd: repo, encoding: 'utf8' },
+    ).trim();
+  git('init', '-q');
+  const path = 'main.ts';
+  const seed = 'export const answer = 42;';
+  writeFileSync(join(repo, path), seed);
+  git('add', path);
+  git('commit', '-qm', 'seed');
+  const baseCommit = git('rev-parse', 'HEAD');
+  writeFileSync(join(repo, path), 'uncommitted');
+  const observations: unknown[] = [];
+  const server = await startCorralServer({
+    workspace: join(root, 'workspace'),
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    code: {
+      available: true,
+      close: async () => {},
+      async query(_binding, _request, grant) {
+        grant();
+        return {
+          id: 1,
+          rules: [],
+          items: [],
+          truncated: false,
+          unsupported: [],
+          summary: { files: 1, errors: [], matches: 0 },
+        };
+      },
+    },
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      writeReply: () => false,
+      reply: () => 'ok',
+      script: async (input, host) => {
+        const tools = piExecutionTools(input);
+        const deferred = deferredPiTools({ ...input, tools });
+        const read = await host.invokeTool({ name: 'read_file', args: { path } });
+        const batch = await host.invokeTool({
+          name: 'read_batch',
+          args: { items: [{ path }, { query: 'main' }] },
+        });
+        const graph = await host.invokeTool({
+          name: 'code_graph',
+          args: { op: 'outline', paths: [path] },
+        });
+        const write = await host.invokeTool({
+          name: 'write_file',
+          args: { path, text: input.runId },
+        });
+        observations.push({
+          initial: tools.filter((name) => !deferred.includes(name)),
+          deferred,
+          text: read.ok && read.result.text,
+          batch: batch.ok,
+          graph: graph.ok,
+          wrote: write.ok,
+        });
+        return null;
+      },
+    }),
+  });
+  try {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: server.bootstrapUrl.split('#bootstrap=')[1] }),
+    });
+    const link = await fetch(`${server.url}/api/v1/projects/default/workspace`, {
+      method: 'PUT',
+      headers: {
+        origin: server.url,
+        'content-type': 'application/json',
+        cookie: login.headers.get('set-cookie')?.split(';')[0] ?? '',
+        'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
+      },
+      body: JSON.stringify({ path: repo }),
+    });
+    expect(link.status).toBe(201);
+    const transport = new InProcessTransport(server.coordinator, { workspace: { mode: 'copy' } });
+    const report = await runSuite(
+      transport,
+      { ...toolSuite, workspace: { projectId: 'default', baseCommit } },
+      'mock',
+      {
+        signal: new AbortController().signal,
+        prepareWorkspace: (target) => server.prepareEvaluation(target),
+      },
+    );
+    expect(report.results.map((row) => [row.repetition, row.group])).toEqual([
+      ...toolGroups.map((group) => [1, group]),
+      ...['read_batch', 'code_graph', 'both', 'baseline'].map((group) => [2, group]),
+    ]);
+    expect(new Set(report.results.map((row) => row.workspace?.sessionId)).size).toBe(8);
+    for (const [i, row] of report.results.entries()) {
+      const batch = row.group === 'both' || row.group === 'read_batch';
+      const graph = row.group === 'both' || row.group === 'code_graph';
+      expect(row.workspace?.baseCommit).toBe(baseCommit);
+      expect(observations[i]).toEqual({
+        initial: ['read_file', 'update_plan'],
+        deferred: [
+          'list_files',
+          'write_file',
+          'move_file',
+          'delete_file',
+          'report_claims',
+          'ask_user',
+          'read_artifact',
+          'spawn_subagents',
+          'await_tasks',
+          'reply',
+          ...(batch ? ['read_batch'] : []),
+          ...(graph ? ['code_graph'] : []),
+        ].sort(),
+        text: seed,
+        batch,
+        graph,
+        wrote: true,
+      });
+      const counts = {
+        read_file: batch ? 2 : 1,
+        write_file: 1,
+        write_artifact: 1,
+        submit_result: 1,
+        ...(batch ? { read_batch: 1, list_files: 1 } : {}),
+        ...(graph ? { code_graph: 1 } : {}),
+      };
+      expect(row.toolStarts).toEqual(counts);
+      expect(row.toolDispatches).toEqual(counts);
+      expect(row.serverMissingFallbacks).toBe(0);
+      expect(row.quality?.finalCorrect).toBe(true);
+    }
+  } finally {
+    await server.close();
+  }
+}, 60_000);
+
 const runtime = (approval = false) =>
   new InProcessTransport(
     new Coordinator({
@@ -25,6 +322,54 @@ const runtime = (approval = false) =>
       }),
     }),
   );
+
+it('rejects a mismatched tool_access suite before preparing any workspace through core', async () => {
+  const transport = runtime();
+  const suite = { ...toolSuite, variants: toolSuite.variants.slice(1) };
+  let prepared = 0;
+  await expect(
+    runSuite(transport, suite, 'mock', {
+      signal: new AbortController().signal,
+      prepareWorkspace: async (target) => ({
+        sessionId: `session_${++prepared}`,
+        baseCommit: target.baseCommit,
+      }),
+    }),
+  ).rejects.toThrow(/tool_access/);
+  expect(prepared).toBe(0);
+});
+
+it('marks counts unknown when a metrics subscription misses an event', async () => {
+  const transport = runtime();
+  const subscribe = transport.subscribe.bind(transport);
+  transport.subscribe = (id, after, handlers) =>
+    subscribe(id, after, {
+      ...handlers,
+      onEvent(event) {
+        if (after === 0 && event.type === 'tool.authorized') return;
+        handlers.onEvent(event);
+      },
+    });
+  const report = await runSuite(
+    transport,
+    {
+      briefs: [{ id: 'one', brief: 'Answer' }],
+      variants: [{ id: 'both', choice }],
+    },
+    'mock',
+    { signal: new AbortController().signal },
+  );
+  expect(report.results[0]).toMatchObject({
+    status: 'succeeded',
+    metricsComplete: false,
+    toolStarts: null,
+    toolDispatches: null,
+    serverMissingFallbacks: null,
+    modelCalls: 1,
+    outputTokens: 13,
+    unknownCalls: 0,
+  });
+});
 it('prepares a fresh pinned work session for each comparison case', async () => {
   const transport = runtime();
   let prepared = 0;

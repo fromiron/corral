@@ -1006,7 +1006,7 @@ interface ToolFrame {
     failure?: ToolFailure | null,
     outcome?: EventPayload<'effect.settled'>['outcome'],
     progressHash?: string,
-    meetingReadPath?: string,
+    details?: Pick<EventPayload<'tool.finished'>, 'meetingReadPath' | 'fallback'>,
   ): EventDraft[];
 }
 
@@ -8955,16 +8955,16 @@ export class Coordinator {
         },
         { type: 'tool.started', executionId, payload: { executionId, toolCallId, effectId } },
       ];
-      const closing = (
-        resultRef: string | null,
-        failure: ToolFailure | null = null,
-        outcome: EventPayload<'effect.settled'>['outcome'] = failure?.reason === 'tool_cancelled'
+      const closing: ToolFrame['closing'] = (
+        resultRef,
+        failure = null,
+        outcome = failure?.reason === 'tool_cancelled'
           ? 'cancelled'
           : failure
             ? 'failed'
             : 'succeeded',
-        progressHash?: string,
-        meetingReadPath?: string,
+        progressHash,
+        details,
       ): EventDraft[] =>
         run.projection.effects[effectId] && run.projection.effects[effectId]?.status !== 'admitted'
           ? []
@@ -8979,7 +8979,7 @@ export class Coordinator {
                   ...(failure
                     ? { error: failure.reason, errorCode: failure.code }
                     : { error: null }),
-                  ...(meetingReadPath ? { meetingReadPath } : {}),
+                  ...details,
                   ...(progressHash ? { progressHash } : {}),
                 },
               },
@@ -11914,9 +11914,10 @@ export class Coordinator {
           },
         );
         check();
-        return fallback ? { ...reply, fallback: 'server_missing' } : reply;
+        return reply;
       };
       let result: Record<string, unknown>;
+      const details: Pick<EventPayload<'tool.finished'>, 'meetingReadPath' | 'fallback'> = {};
       let recordedResult: Record<string, unknown> | undefined;
       if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
         if (!this.previewTools)
@@ -12313,7 +12314,9 @@ export class Coordinator {
             cancellation.aborted
           )
             throw error;
-          result = await graph(error.fallback, true);
+          const reply = await graph(error.fallback, true);
+          details.fallback = 'server_missing';
+          result = { ...reply, fallback: details.fallback };
         }
       } else if (proposal.name === 'read') {
         const path = String(proposal.args.path);
@@ -12475,6 +12478,7 @@ export class Coordinator {
         run.snapshot.meeting && proposal.name === 'read_file'
           ? MeetingReadPath.safeParse(result.path)
           : null;
+      if (readPath?.success) details.meetingReadPath = readPath.data;
       const skillName =
         proposal.name === 'read' ? /^skills\/([^/]+)\//.exec(String(result.path))?.[1] : undefined;
       const skill =
@@ -12518,7 +12522,7 @@ export class Coordinator {
                   ? (evidence.output as { text?: unknown }).text
                   : (evidence.output ?? null),
             }),
-            readPath?.success ? readPath.data : undefined,
+            details,
           ),
           ...(skill && typeof result.sha256 === 'string'
             ? [

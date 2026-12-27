@@ -18,6 +18,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Coordinator,
+  executeOnce,
   exportRunArchive,
   type FileTools,
   InMemoryRunStore,
@@ -1309,16 +1310,18 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(submit('override', 2).receipt.error?.code).toBe('IDEMPOTENCY_CONFLICT');
     expect(store.listRuns()).toHaveLength(1);
   });
-  it.each([
+  it.for([
+    'baseline',
     'missing',
     'trust',
     'read denied',
     'read ask',
     'graph denied',
     'scope changed',
+    'cancelled',
   ] as const)(
     'falls back to structural reads only for a permitted missing LSP executable (%s)',
-    async (reason) => {
+    async (reason, { signal }) => {
       const tools: ToolDescriptor[] = ['lsp_query', 'read_file', 'code_graph'].map((name) => ({
         ...descriptor,
         name,
@@ -1362,6 +1365,7 @@ describe('Coordinator harness boundary (H2)', () => {
         ],
       };
       let graphReads = 0;
+      const dispatched = new Gate();
       const s = harnessFixture(true, selected, {
         fileTools: true,
         files: {
@@ -1378,15 +1382,21 @@ describe('Coordinator harness boundary (H2)', () => {
           runLsp: async () => {
             throw Error('no launch');
           },
-          codeGraph: async (_input, _cancellation, dispatch) => {
+          codeGraph: async (_input, cancellation, dispatch) => {
             dispatch();
             graphReads++;
+            if (reason === 'cancelled') {
+              dispatched.open();
+              await new Promise<void>((resolve) => cancellation.onCancel(resolve));
+            }
             return { provenance: 'structural', items: [{ name: 'main' }] };
           },
         },
       });
-      s.request.main.allowedWorkTools.push('code_graph');
-      expect(s.coordinator.startRun(s.request).runId).toBeTruthy();
+      if (reason !== 'baseline') s.request.main.allowedWorkTools.push('code_graph');
+      const start = s.coordinator.startRun(s.request);
+      if (!start.runId) throw Error('LSP run refused');
+      const transport = new InProcessTransport(s.coordinator);
       await s.started.wait();
       try {
         await s.host().reportHarness!({
@@ -1395,10 +1405,21 @@ describe('Coordinator harness boundary (H2)', () => {
           tools,
           diagnostics: [],
         });
-        const reply = await s.host().invokeTool({
+        const pending = s.host().invokeTool({
           name: 'lsp_query',
           args: { operation: 'symbols', serverId: 'typescript', path: 'private/source.ts' },
         });
+        if (reason === 'cancelled') {
+          await dispatched.wait();
+          await transport.sendCommand({
+            schemaVersion: '0.1',
+            runId: start.runId,
+            commandId: 'stop',
+            type: 'cancel',
+            payload: { scope: { kind: 'run' }, reason: 'stop' },
+          });
+        }
+        const reply = await pending;
         if (reason === 'missing')
           expect(reply).toMatchObject({
             ok: true,
@@ -1409,7 +1430,16 @@ describe('Coordinator harness boundary (H2)', () => {
             },
           });
         else expect(reply.ok).toBe(false);
-        expect(graphReads).toBe(reason === 'missing' ? 1 : 0);
+        const granted = reason === 'missing' || reason === 'cancelled';
+        expect(graphReads).toBe(granted ? 1 : 0);
+        if (reason === 'missing') {
+          expect(
+            await s.host().invokeTool({
+              name: 'code_graph',
+              args: { op: 'outline', paths: ['public.ts'] },
+            }),
+          ).toMatchObject({ ok: true });
+        }
         if (reason.startsWith('read')) {
           const blocked = await s.host().invokeTool({
             name: 'code_graph',
@@ -1418,6 +1448,40 @@ describe('Coordinator harness boundary (H2)', () => {
           expect(blocked.ok).toBe(false);
           expect(graphReads).toBe(0);
         }
+        const marked = s.events().filter((e) => e.type === 'tool.finished' && e.payload.fallback);
+        expect(marked).toMatchObject(
+          reason === 'missing'
+            ? [
+                {
+                  payload: {
+                    toolCallId: reply.toolCallId,
+                    error: null,
+                    fallback: 'server_missing',
+                  },
+                },
+              ]
+            : [],
+        );
+        s.done.open();
+        const result = await executeOnce(
+          transport,
+          { brief: s.request.input.brief, choice: s.request.options.choice },
+          'mock',
+          {
+            signal,
+            waitForChange: async () => {},
+            start: async () => start,
+          },
+        );
+        expect(result.serverMissingFallbacks).toBe(reason === 'missing' ? 1 : 0);
+        expect(result.toolStarts).toEqual({
+          lsp_query: 1,
+          ...(reason === 'missing' || reason.startsWith('read') ? { code_graph: 1 } : {}),
+        });
+        expect(result.toolDispatches).toEqual({
+          ...(granted ? { lsp_query: 1 } : {}),
+          ...(reason === 'missing' ? { code_graph: 1 } : {}),
+        });
       } finally {
         s.done.open();
       }
@@ -1451,6 +1515,7 @@ describe('Coordinator harness boundary (H2)', () => {
           tree: plan.tree,
           source: { path: query.path, sha256: 'b'.repeat(64), version: 1 },
           result: { kind: 'locations', locations: [] },
+          fallback: 'server_missing',
           durationMs: 1,
           truncated: false,
         }) as LspReport,
@@ -1499,6 +1564,9 @@ describe('Coordinator harness boundary (H2)', () => {
         ).ok,
       ).toBe(false);
       expect((await s.host().executeTool(authorization.toolCallId)).ok).toBe(true);
+      expect(
+        s.events().some((event) => event.type === 'tool.finished' && event.payload.fallback),
+      ).toBe(false);
       expect(s.events().some((event) => event.type === 'approval.requested')).toBe(false);
       expect(runLsp).toHaveBeenCalledTimes(1);
       s.done.open();

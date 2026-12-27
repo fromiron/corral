@@ -8,6 +8,7 @@ import {
   type RunReadiness,
   type SkillRef,
   type StartRunRequest,
+  type ToolEvalGroup,
 } from '@corral/contracts';
 import { type AssistantVoice, assistantRefusal } from './assistant.ts';
 import type { GoalWork } from './conversation-goal.ts';
@@ -25,6 +26,7 @@ type Preparation =
 type NewSession = { projectId: string; mode: SessionFiles['mode'] };
 export interface WorkStartContext<S extends StartSignal = StartSignal> {
   signal?: S;
+  evaluation?: { toolGroup?: ToolEvalGroup };
   newSession?: NewSession;
   goalWork?: GoalWork;
   preparedModels?: Models;
@@ -197,6 +199,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     const body = buildRunRequest(request, {
       assistant,
       workspace,
+      ...(context.evaluation ? { evaluation: true, toolGroup: context.evaluation.toolGroup } : {}),
       commandTools: !!harness || !!choice.externalAgent,
       criteria: context.sessionCriteria?.length ? [...context.sessionCriteria] : undefined,
       advisor,
@@ -228,9 +231,10 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       sessionHarness: choice.externalAgent ? sessionHarness : undefined,
     };
   }
-  const identity = (request: CreateRunRequest) => sha256Hex(canonicalJson(request));
+  const identity = (request: CreateRunRequest, { evaluation }: WorkStartContext<S>) =>
+    sha256Hex(canonicalJson(evaluation ? { request, evaluation } : request));
   function preflight(request: CreateRunRequest, context: WorkStartContext<S> = {}): Preparation {
-    const result = resolve(request, context, identity(request), true);
+    const result = resolve(request, context, identity(request, context), true);
     if (!result.ok) return result;
     const problem = deps.preview?.(result.body, context.newSession);
     if (!problem) return result;
@@ -261,7 +265,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       request: CreateRunRequest,
       context: WorkStartContext<S> = {},
     ): Promise<StartRunResult> {
-      const hash = identity(request);
+      const hash = identity(request, context);
       const { commandId } = request;
       const previous = deps.previousStart?.(commandId, hash, request.sessionId);
       if (previous) return previous;
