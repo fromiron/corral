@@ -1368,7 +1368,7 @@ it('lists the automatic checks still waiting or left out beside the ones with a 
   const { container } = await mount(
     server(async () =>
       resultBundle({
-        checks: [bundleCheck('lint', 'pass')],
+        checks: [bundleCheck('lint', 'pass'), bundleCheck('build', 'pass')],
         checkQueue: [
           { commandId: 'command_lint', name: 'lint', state: 'waiting', reason: null, attempts: 1 },
           {
@@ -1396,7 +1396,8 @@ it('lists the automatic checks still waiting or left out beside the ones with a 
       (check) => check.textContent,
     ),
   ).toEqual([
-    'lintRunResult.tone.pass',
+    'buildRunResult.tone.pass',
+    'lintRunResult.tone.waiting',
     'unitRunResult.tone.waiting',
     'e2eRunResult.tone.running',
     'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',

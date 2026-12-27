@@ -29,6 +29,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { type OutcomeWord, useCheckVerdict, useWorkWords } from '../handoffOutcome.tsx';
 import { useReading } from '../reading.ts';
+import { checksWaiting, latestChecks } from '../runResult.ts';
 
 export type ResultActions = {
   revise: (
@@ -244,14 +245,16 @@ export interface WorkOutcome {
   details: ReactNode;
 }
 
-function noteWith(aside: readonly OutcomeWord[], note: ReactNode) {
+type CheckWord = OutcomeWord & { failed?: boolean };
+
+function noteWith(aside: readonly CheckWord[], note: ReactNode) {
   if (!aside.length) return note;
   return (
     <>
       {note}
       {note ? ' · ' : null}
-      {aside.map(({ key, text, alarm }, index) => (
-        <span key={key} className={cn(alarm && 'text-warning')}>
+      {aside.map(({ key, text, alarm, failed }, index) => (
+        <span key={key} className={cn(alarm && 'text-warning', failed && 'text-destructive')}>
           {index ? ' · ' : null}
           {text}
         </span>
@@ -286,6 +289,7 @@ export function useWorkOutcome({
 }): WorkOutcome | null {
   const t = useTranslations('WorkResult');
   const counts = useTranslations('RunResult');
+  const status = useTranslations('RunVerdict');
   const said = useTranslations('ReviewEvidence');
   const say = useWorkWords();
   const word = useCheckVerdict();
@@ -308,31 +312,100 @@ export function useWorkOutcome({
   const failedNames =
     failedChecks.length &&
     `${failedChecks.map((check) => check.name ?? check.commandId).join(', ')} ${t('verdict.fail')}`;
-  const unconfirmed =
-    bundle && checks.length ? summarizeChecks(bundle.checks, bundle.checkQueue).unconfirmed : [];
-  const aside = [
-    ...say.advised(
-      latest.flatMap(({ advisory, commandId, name = commandId }) =>
-        advisory && !unconfirmed.some((entry) => entry.commandId === commandId)
-          ? [{ advisory, name }]
-          : [],
+  const evidence =
+    bundle && checks.length ? summarizeChecks(bundle.checks, bundle.checkQueue) : null;
+  const aside: CheckWord[] = [];
+  if (evidence && bundle) {
+    const { pending, passed, failed, unconfirmed, advised } = evidence;
+    const completed = passed.length + failed.length;
+    if (pending.length)
+      aside.push({
+        key: 'pending',
+        text: status(checksWaiting(bundle) ? 'queued' : 'running', {
+          completed,
+          total: completed + pending.length,
+        }),
+      });
+    if (failed.length)
+      aside.push({
+        key: 'failed',
+        failed: true,
+        text:
+          failed.length === 1 && failed[0]?.name
+            ? said('checkFailed', { name: failed[0].name })
+            : counts('checks.fail', { count: failed.length }),
+      });
+    const notes = say.advised(advised);
+    aside.push(...say.unconfirmed(unconfirmed), ...notes.filter((item) => item.alarm));
+    if (passed.length)
+      aside.push({
+        key: 'passed',
+        text:
+          passed.length === 1 && passed[0]?.name
+            ? said('checkPassed', { name: passed[0].name })
+            : counts('checks.pass', { count: passed.length }),
+      });
+    aside.push(...notes.filter((item) => !item.alarm));
+  } else {
+    aside.push(
+      ...say.advised(
+        latest.flatMap(({ advisory, commandId, name = commandId }) =>
+          advisory ? [{ advisory, name }] : [],
+        ),
       ),
-    ),
-    ...say.unconfirmed(unconfirmed),
-  ];
+    );
+  }
+  const sameConditions = bundle
+    ? latestChecks(bundle.checks).filter(
+        (row) =>
+          row.matchesFinalTree &&
+          row.matchesQueue !== false &&
+          row.state === 'completed' &&
+          !evidence?.pending.includes(row.commandId) &&
+          latest.some(
+            (check) =>
+              check.commandId === row.commandId &&
+              check.verificationId === row.verificationId &&
+              check.verdict === row.verdict &&
+              check.advisory === row.advisory,
+          ),
+      )
+    : [];
   const own = latest.filter((check) => !check.advisory);
   const [only] = own;
   const passed =
-    phase === 'completed' && only && own.every((check) => check.verdict === 'pass')
+    !evidence && phase === 'completed' && only && own.every((check) => check.verdict === 'pass')
       ? own.length === 1
         ? said('checkPassed', { name: only.name ?? only.commandId })
         : counts('checks.pass', { count: own.length })
       : null;
+  function outcomeReason() {
+    if (!attention || !reason) return passed;
+    if (reason === 'checks_failed' && failedNames) {
+      if (!evidence) return failedNames;
+      if (
+        failedChecks.every((original) =>
+          evidence.failed.some(
+            (row) =>
+              row.commandId === original.commandId && row.name === (original.name ?? row.name),
+          ),
+        )
+      )
+        return null;
+    }
+    if (!evidence && reason === 'repeated_failure' && failedNames)
+      return `${failedNames} · ${t(`reasons.${reason}`)}`;
+    return t.has(`reasons.${reason}`) ? (
+      t(`reasons.${reason}`)
+    ) : (
+      <RunReason code={reason} nodeLabel={label} />
+    );
+  }
   const revisable = work && failure && onRevise;
   const paused = !!run.work?.paused;
   return {
     phase,
-    checkIds: checks.map((check) => check.commandId),
+    checkIds: sameConditions.map((check) => check.commandId),
     attention,
     icon: (
       <AgentStatusIcon
@@ -364,22 +437,7 @@ export function useWorkOutcome({
         )}
       </span>
     ),
-    note: noteWith(
-      aside,
-      attention && reason ? (
-        reason === 'checks_failed' && failedNames ? (
-          failedNames
-        ) : reason === 'repeated_failure' && failedNames ? (
-          `${failedNames} · ${t(`reasons.${reason}`)}`
-        ) : t.has(`reasons.${reason}`) ? (
-          t(`reasons.${reason}`)
-        ) : (
-          <RunReason code={reason} nodeLabel={label} />
-        )
-      ) : (
-        passed
-      ),
-    ),
+    note: noteWith(aside, outcomeReason()),
     actions: (
       <>
         {failed ? (

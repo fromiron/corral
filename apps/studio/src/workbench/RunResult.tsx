@@ -149,6 +149,8 @@ export function RunResult({
 }) {
   const t = useTranslations('RunResult');
   const verdictLabel = useTranslations('RunVerdict');
+  const workLabel = useTranslations('WorkResult');
+  const checkLabel = useTranslations('Checks');
   const identity = useTranslations('RunIdentity');
   const panelLabel = useTranslations('SessionPanel');
   const traceLabel = useTranslations('RunSummary');
@@ -214,6 +216,10 @@ export function RunResult({
     (bundle.changes.reason === 'snapshot_missing' || bundle.changes.reason === 'copy_replaced');
   const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
+  const separate = (row: { commandId: string }) => !outcome?.checkIds.includes(row.commandId);
+  const checks = bundle.checks.filter(separate);
+  const queue = bundle.checkQueue.filter(separate);
+  const labelLists = !!outcome?.details && (checks.length > 0 || queue.length > 0);
   const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
@@ -244,7 +250,7 @@ export function RunResult({
     />
   ) : (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <Summary bundle={bundle} coverage={coverage} />
+      <Summary bundle={bundle} coverage={coverage} checksShown={checksAbove} />
     </span>
   );
   return (
@@ -313,6 +319,9 @@ export function RunResult({
       <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
+            {labelLists ? (
+              <span className="text-muted-foreground">{workLabel('conditions')}</span>
+            ) : null}
             {outcome?.details}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
               {briefed ? (
@@ -349,9 +358,12 @@ export function RunResult({
             ) : null}
             <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
+            {labelLists ? (
+              <span className="text-muted-foreground">{checkLabel('title')}</span>
+            ) : null}
             <RunResultChecks
-              checks={bundle.checks.filter((row) => !outcome?.checkIds.includes(row.commandId))}
-              queue={bundle.checkQueue.filter((row) => !outcome?.checkIds.includes(row.commandId))}
+              checks={checks}
+              queue={queue}
               commandSaid={Boolean(bundle.verdict) && !checksAbove}
             />
             <Criteria
@@ -416,8 +428,10 @@ export function RunResult({
 function Summary({
   bundle,
   coverage,
+  checksShown = false,
 }: {
   bundle: RunResultBundle;
+  checksShown?: boolean;
   coverage: ReturnType<typeof checkCoverage>;
 }) {
   const t = useTranslations('RunResult');
@@ -464,7 +478,7 @@ function Summary({
       key: 'ownerUnconfirmed',
       node: <span className="text-warning">{t('ownerUnconfirmed')}</span>,
     });
-  if (!bundle.verdict && coverage.unconfirmed.length) {
+  if (!checksShown && !bundle.verdict && coverage.unconfirmed.length) {
     const { fail, unconfirmed, pass } = coverage;
     if (fail)
       parts.push({
@@ -481,8 +495,8 @@ function Summary({
     });
     if (pass) parts.push({ key: 'passed', node: t('checks.pass', { count: pass }) });
   } else if (summary.checks === 'none') {
-    if (!bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
-  } else if (summary.checks && !bundle.verdict)
+    if (!checksShown && !bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
+  } else if (!checksShown && summary.checks && !bundle.verdict)
     parts.push({
       key: 'checks',
       node: (
@@ -694,13 +708,15 @@ export function RunResultChecks({
   const compare = useTranslations('Compare');
   const word = useCheckVerdict();
   const { reason } = useUnconfirmedChecks();
-  const rows = latestChecks(checks);
   const { unconfirmed: open, advised: advisories } = summarizeChecks(checks, queue);
   const unconfirmed = new Map(open.map((check) => [check.commandId, check]));
   const advised = new Map(advisories.map((check) => [check.commandId, check.advisory]));
-  const judged = new Set(rows.filter((row) => row.matchesFinalTree).map((row) => row.commandId));
-  const queued = queue.filter((entry) =>
-    entry.state === 'skipped' ? unconfirmed.has(entry.commandId) : !judged.has(entry.commandId),
+  const queued = [...new Map(queue.map((entry) => [entry.commandId, entry])).values()].filter(
+    (entry) => entry.state !== 'skipped' || unconfirmed.has(entry.commandId),
+  );
+  const queueIds = new Set(queued.map((entry) => entry.commandId));
+  const rows = latestChecks(checks).filter(
+    (row) => !row.matchesFinalTree || row.matchesQueue === false || !queueIds.has(row.commandId),
   );
   if (!rows.length && !queued.length) return null;
   return (

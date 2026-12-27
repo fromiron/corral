@@ -103,15 +103,17 @@ const startOf = (run: ComparedRun) =>
 const elapsedOf = ({ startedAt, endedAt }: RunProjection) =>
   startedAt && endedAt ? Math.max(0, Date.parse(endedAt) - Date.parse(startedAt)) : null;
 
+const checkKey = (id: string, name: string) => JSON.stringify([id, name]);
+
 function foreignEnvironments(runs: readonly ComparedRun[]): Set<string> {
   const first = new Map<string, string | null>();
   const foreign = new Set<string>();
   for (const run of runs)
     for (const check of run.bundle?.checks ?? []) {
-      if (!check.matchesFinalTree) continue;
-      if (!first.has(check.commandId)) first.set(check.commandId, check.fingerprint ?? null);
-      else if (first.get(check.commandId) !== (check.fingerprint ?? null))
-        foreign.add(run.projection.runId);
+      if (!check.matchesFinalTree || check.matchesQueue === false) continue;
+      const key = checkKey(check.commandId, check.name);
+      if (!first.has(key)) first.set(key, check.fingerprint ?? null);
+      else if (first.get(key) !== (check.fingerprint ?? null)) foreign.add(run.projection.runId);
     }
   return foreign;
 }
@@ -348,7 +350,9 @@ function RunPair({
   const withEvidence = runs.some((run) => run.evidence);
   const checkRows = [
     ...new Map(
-      runs.flatMap((run) => run.evidence?.checks ?? []).map((line) => [line.id, line.name]),
+      runs
+        .flatMap((run) => run.evidence?.checks ?? [])
+        .map(({ id, name }) => [checkKey(id, name), { id, name }]),
     ),
   ];
   const checksUnread = runs.some((run) => run.evidence && run.evidence.checks === null);
@@ -413,9 +417,15 @@ function RunPair({
   const verdict = (run: ComparedRun, id: string, name: string) => {
     const lines = run.evidence?.checks;
     if (!lines) return <span className="text-muted-foreground">{unread(run)}</span>;
-    const line = lines.find((item) => item.id === id);
-    const { unconfirmed, advisory } = line ?? {};
-    const found = unconfirmed ? 'unconfirmed' : (advisory ?? line?.verdict ?? 'none');
+    const line = lines.find((item) => item.id === id && item.name === name);
+    if (!line)
+      return (
+        <Badge variant="dot" color="gray" data-verdict="none">
+          {t('verdict.none')}
+        </Badge>
+      );
+    const { unconfirmed, advisory } = line;
+    const found = unconfirmed ? 'unconfirmed' : (advisory ?? line.verdict);
     const word =
       found === 'waiting'
         ? tq('waiting')
@@ -619,8 +629,8 @@ function RunPair({
             })}
           </div>
         ) : null}
-        {checkRows.map(([id, name], index) => (
-          <div key={id} className={ROW}>
+        {checkRows.map(([key, { id, name }], index) => (
+          <div key={key} className={ROW}>
             <div data-part="check-name" className="flex min-w-0 flex-col text-body">
               {index === 0 ? <span className={LABEL}>{t('checks')}</span> : null}
               <span className="break-words">{name}</span>

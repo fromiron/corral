@@ -380,7 +380,7 @@ export function checkLinesOf(
   );
   for (const check of [...passed, ...failed, ...advised]) {
     const id = check.commandId;
-    const name = lines.get(id)?.name ?? check.name;
+    const name = check.name || lines.get(id)?.name || id;
     const { advisory } = check;
     lines.set(id, {
       id,
@@ -391,9 +391,12 @@ export function checkLinesOf(
   }
   for (const id of pending) {
     const name =
-      lines.get(id)?.name ??
-      bundle.checkQueue.find((entry) => entry.commandId === id)?.name ??
-      bundle.checks.findLast((check) => check.commandId === id)?.name ??
+      bundle.checkQueue.findLast((entry) => entry.commandId === id && entry.state !== 'skipped')
+        ?.name ||
+      bundle.checks.findLast(
+        (check) => check.commandId === id && check.matchesFinalTree && check.matchesQueue !== false,
+      )?.name ||
+      lines.get(id)?.name ||
       id;
     lines.set(id, { id, name, verdict: 'waiting' });
   }
