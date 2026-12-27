@@ -92,18 +92,22 @@ const OUTCOME_CARD = cn(
 const ROW_LINE = 'flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1';
 const ROW_ACTIONS = 'ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5';
 
-function OutcomeWords({ outcome }: { outcome: WorkOutcome }) {
+function OutcomeWords({ outcome, children }: { outcome: WorkOutcome; children?: ReactNode }) {
   return (
     <>
       <span className="inline-flex size-4 shrink-0 items-center justify-center">
         {outcome.icon}
       </span>
       {outcome.heading}
-      {outcome.note ? (
-        <span className="min-w-0 wrap-anywhere">
-          <MetaDot /> {outcome.note}
-        </span>
-      ) : null}
+      <span className="min-w-0 wrap-anywhere empty:hidden">
+        {outcome.note ? (
+          <>
+            <MetaDot /> {outcome.note}
+          </>
+        ) : null}
+        {outcome.note && children ? ' ' : null}
+        {children}
+      </span>
     </>
   );
 }
@@ -215,6 +219,22 @@ export function RunResult({
     !bundle.integrations.length &&
     !bundle.proposals.length &&
     !Object.values(resultSummary(bundle).review).some(Boolean);
+  const line = quietInterruption ? (
+    identity('details')
+  ) : bundle.verdict ? (
+    <RunVerdictLine
+      verdict={bundle.verdict}
+      bundle={bundle}
+      workRound={workRound}
+      lead={!!outcome}
+      stateShown={!!outcome || !workRound || bundle.verdict.runStatus !== 'succeeded'}
+      checksShown={checksAbove}
+    />
+  ) : (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      <Summary bundle={bundle} />
+    </span>
+  );
   return (
     <div
       data-testid="run-result"
@@ -229,23 +249,7 @@ export function RunResult({
           onClick={toggle}
           size="inherit"
         >
-          {outcome ? <OutcomeWords outcome={outcome} /> : null}
-          {quietInterruption ? (
-            identity('details')
-          ) : bundle.verdict ? (
-            <RunVerdictLine
-              verdict={bundle.verdict}
-              bundle={bundle}
-              workRound={workRound}
-              lead={!!outcome}
-              stateShown={!!outcome || !workRound || bundle.verdict.runStatus !== 'succeeded'}
-              checksShown={checksAbove}
-            />
-          ) : (
-            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <Summary bundle={bundle} />
-            </span>
-          )}
+          {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         </TextAction>
         <div className={ROW_ACTIONS}>

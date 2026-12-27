@@ -43,7 +43,14 @@ export function RunVerdictLine({
   if (verdict.retriedBeforeSuccess) parts.push(t('recovered'));
   if (verdict.changedFilesCount !== null && !(lead && !verdict.changedFilesCount)) {
     const files = bundle && !compact ? resultSummary(bundle).files : null;
-    const changed = t('changed', { count: verdict.changedFilesCount });
+    const changed = t(
+      bundle?.source === 'direct'
+        ? 'changedProject'
+        : bundle?.source === 'worktree' || bundle?.source === 'pr_review'
+          ? 'changedWorktree'
+          : 'changed',
+      { count: verdict.changedFilesCount },
+    );
     parts.push(
       files?.counted && files.count ? (
         <>

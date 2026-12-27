@@ -8305,6 +8305,8 @@
     "noRequests": "모델 요청 없음",
     "unobserved": "실제 공급자 호출을 관측하지 못함",
     "changed": "파일 {count}개 변경",
+    "changedWorktree": "{count, plural, =0 {워크트리 변경 없음} other {워크트리 파일 #개 변경}}",
+    "changedProject": "{count, plural, =0 {프로젝트 폴더 변경 없음} other {프로젝트 파일 #개 변경}}",
     "recorded": "변경 있음",
     "applyReady": "원본에 반영 가능",
     "applied": "원본에 반영됨",

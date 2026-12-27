@@ -83,7 +83,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // The finished run says its result, with the lines it added and removed, in one closed line;
     // opened, it lists the file, which opens this run's review.
     const result = card.getByTestId('run-result-line');
-    await expect(result).toContainText(/1 file changed\s*\+[1-9]\d*\s*−0/);
+    await expect(result).toContainText(/1 worktree file changed\s*\+[1-9]\d*\s*−0/);
     await expect(result).toHaveAttribute('aria-expanded', 'false');
     await result.click();
     await expect(result).toHaveAttribute('aria-expanded', 'true');
