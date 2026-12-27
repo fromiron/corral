@@ -29,8 +29,11 @@ import { usageTotals } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { skippedRunChecks } from '../src/background-checks/queue-read.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
+import { PrBlockInputs } from '../src/pull-requests/block-inputs.ts';
+import { recordedRuns } from '../src/pull-requests/evidence.ts';
 
 const io: {
   beforeMutation?: (to: string) => Promise<void>;
@@ -594,8 +597,25 @@ it('counts current guide files separately from a finished no-change run', async 
   expect((await (await s.bundle(first)).json()).sessionReview).toBeNull();
 });
 
-async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable') {
+async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable', priorSkip = false) {
   const s = await setup();
+  if (priorSkip) {
+    await s.ws.configure('default', {
+      verifyCommands: [
+        { id: 'unit', name: 'Unit', argv: ['corral-missing-unit'], timeoutMs: 5000 },
+      ],
+    });
+    const earlier = await s.finishRun();
+    await vi.waitFor(async () => {
+      const result = await s.ws.runResultBundle?.(s.sessionId, earlier);
+      expect(result?.checkQueue).toMatchObject([{ state: 'skipped' }]);
+    });
+    s.db
+      .prepare(
+        "UPDATE background_checks SET reason='copy_unavailable', fingerprint=? WHERE run_id=?",
+      )
+      .run(hash('unit'), earlier);
+  }
   const runId = await s.finishRun();
   const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
   assert(tree);
@@ -732,6 +752,85 @@ it('keeps a skipped test separate from a recheck of different settings or execut
     list: 'pass',
   });
   expect(after.checks.map((c) => c.qualifiesForRunEnd)).toEqual([false, false, false]);
+});
+
+it('keeps a running manual recheck out of skipped handoff evidence', async () => {
+  const s = await setup();
+  await registerChecks(s, { unit: 'process.exit(0)' });
+  const runId = await s.finishRun({ 'unit.cjs': 'process.exit(1)' });
+  const result = await s.ws.runResultBundle?.(s.sessionId, runId);
+  assert(result?.changes.kind === 'snapshot');
+  await vi.waitFor(() =>
+    expect(skippedRunChecks(s.db, runId)).toMatchObject([{ commandId: 'unit' }]),
+  );
+  const manual = { kind: 'manual', sessionId: s.sessionId } as const;
+  seedCheck(s, 'running', result.changes.to, manual, null);
+  expect((await s.ws.runResultBundle?.(s.sessionId, runId))?.verdict?.checks.kind).toBe('running');
+  expect(skippedRunChecks(s.db, runId)).toEqual([]);
+});
+
+it('ends an advisory streak when another launch passes between matching rechecks', async () => {
+  const { read, again } = await advisedRun('already_failing', true);
+  expect((await read()).latest?.advisory).toBe('already_failing');
+  again('other_launch', { fingerprint: hash('replacement') });
+  again('failed_again');
+  const latest = await read();
+  expect(latest.list).toBe('fail');
+  expect(latest.latest?.advisory).toBeUndefined();
+  expect(latest.summary).toMatchObject({ kind: 'evaluated', passed: 0, evaluatedTotal: 1 });
+});
+
+it('keeps different settings out of stored and refreshed PR attempt counts', async () => {
+  const s = await setup();
+  await registerChecks(s, {
+    test: "if (require('node:fs').readFileSync('base.txt','utf8') !== 'fixed') process.exit(1)",
+    unit: 'process.exit(0)',
+  });
+  s.duringRun((_, input) => {
+    writeFileSync(join(s.copy, 'unit.cjs'), 'process.exit(1)');
+    if (input.inputs.some((item) => item.name === 'Revision request'))
+      writeFileSync(join(s.copy, 'base.txt'), 'fixed');
+  });
+  const { read } = await requiredRun(s, ['test'], { maxContinuations: 1 });
+  await vi.waitFor(() => expect(read().phase).toBe('completed'), { timeout: 10000 });
+  const { currentRunId: runId } = read();
+  const readBundle = s.ws.runResultBundle?.bind(s.ws);
+  assert(readBundle);
+  const bundle = await readBundle(s.sessionId, runId);
+  assert(bundle.changes.kind === 'snapshot');
+  const tree = bundle.changes.to;
+  await vi.waitFor(() =>
+    expect(skippedRunChecks(s.db, runId)).toMatchObject([{ commandId: 'unit' }]),
+  );
+  const manual = { kind: 'manual', sessionId: s.sessionId } as const;
+  seedCheck(s, 'new_settings', tree, manual, stamp, { configRevision: 2 });
+  const reports = (await s.ws.verifications(s.sessionId)).map((view) => ({
+    ...view,
+    report: view.report ?? null,
+  }));
+  const inputs = new PrBlockInputs({
+    db: s.db,
+    bundle: readBundle,
+    checks: () => ({ registered: [], runsNewestFirst: recordedRuns(reports) }),
+    git: async () => '',
+  });
+  await inputs.record(runId, s.sessionId);
+  const stored = s.db
+    .prepare(
+      "SELECT json_extract(input_json,'$.attempt.value.this.checks') FROM pr_block_inputs WHERE run_id=?",
+    )
+    .pluck()
+    .get(runId);
+  assert(typeof stored === 'string');
+  expect.soft(JSON.parse(stored)).toMatchObject({ passed: 1, notRun: 1 });
+  const counts = () => inputs.forTree(s.sessionId, tree)?.attempt;
+  expect.soft(counts()).toMatchObject({ value: { this: { checks: { passed: 1, notRun: 1 } } } });
+  seedCheck(s, 'same_settings', tree, manual);
+  expect(counts()).toMatchObject({ value: { this: { checks: { passed: 2, notRun: 0 } } } });
+  seedCheck(s, 'rechecking', tree, manual, null);
+  expect(counts()).toMatchObject({
+    value: { this: { checks: { passed: 1, running: 1, notRun: 0 } } },
+  });
 });
 
 it('keeps a pre-existing failure on an identical manual recheck until a pass', async () => {
