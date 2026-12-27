@@ -181,7 +181,7 @@ export function DecisionPanel({
         <OpenCard key={entry.id} entry={entry} tools={tools} />
       ),
     ),
-    wide ? t(lanes.decided ? 'allDecided' : 'empty') : undefined,
+    wide ? t(lanes.empty ? 'empty' : 'nothingToDecide') : undefined,
   );
   const verify = section(
     'verify',
@@ -311,8 +311,8 @@ export function DecisionPanel({
           >
             <div className={cn(list, lane)}>{decide}</div>
             <div className={cn(list, lane)}>
-              {verify}
               {work}
+              {verify}
             </div>
             <div className={cn(list, lane)}>
               {settled}
@@ -323,8 +323,8 @@ export function DecisionPanel({
         ) : (
           <div key="beside" className={cn(list, 'flex-1 px-3 pt-1 pb-4', arrives)}>
             {decide}
-            {verify}
             {work}
+            {verify}
             {settled}
             {agreed}
             {lanes.empty && !handoffs.receipts.length ? (
@@ -346,9 +346,9 @@ export function DecisionPanel({
                   {t('openCount', { count: lanes.open })}
                 </span>
               </>
-            ) : (
-              <span style={semibold}>{lanes.decided ? t('allDecided') : t('lanes.agreed')}</span>
-            )}
+            ) : lanes.decided ? (
+              <span style={semibold}>{t('allDecided')}</span>
+            ) : null}
           </p>
           <Button data-hand-off variant={lanes.open ? 'tertiary' : 'primary'} onClick={onHandOff}>
             {t('handOff')}

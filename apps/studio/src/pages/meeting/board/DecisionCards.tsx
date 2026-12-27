@@ -607,7 +607,6 @@ export function AgreedList({
               focusRing,
             )}
           >
-            <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
             <span className="min-w-0 flex-1 wrap-anywhere">
               {contested ? (
                 <span data-review className="block text-caption text-warning">

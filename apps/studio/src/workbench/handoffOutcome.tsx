@@ -1,14 +1,18 @@
 import {
+  MeetingHandoffReason,
   type MeetingHandoffReceipt,
   type MeetingParticipant,
   type MeetingView,
+  type MeetingWorkResult,
   TERMINAL_WORK_PHASES,
   type WorkPhase,
 } from '@corral/contracts';
-import { handoffSpeakers } from '@corral/core';
+import { activeMeetingDecision, handoffSpeakers } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   AgentAvatar,
   type AgentStatus,
+  AgentStatusIcon,
   Button,
   cn,
   usePresenceWord,
@@ -26,7 +30,7 @@ const PHASE_ICON: Partial<Record<WorkPhase, AgentStatus>> = {
   failed: 'failed',
   rejected: 'failed',
   needs_revision: 'failed',
-  unverified: 'failed',
+  unverified: 'queued',
 };
 const STATE_ICON: Record<MeetingHandoffReceipt['state'], AgentStatus> = {
   drafted: 'queued',
@@ -37,7 +41,76 @@ const STATE_ICON: Record<MeetingHandoffReceipt['state'], AgentStatus> = {
   uncertain: 'waiting',
 };
 const NO_CHECKS_EXPECTED = new Set<WorkPhase>(['failed', 'cancelled']);
-const FAILED_NAMES = 3;
+const NAMES_SHOWN = 3;
+
+export type HandoffAction = 'cancel' | 'rediscuss' | 'start';
+
+export interface HandoffMove {
+  label: 'start' | 'retry' | 'cancel';
+  action: HandoffAction;
+}
+
+const cancelling = ({ state, reason }: MeetingHandoffReceipt) =>
+  state === 'uncertain' && reason === 'cancelling';
+
+export function handoffMoves(
+  receipt: MeetingHandoffReceipt,
+  ended: boolean,
+  meeting: MeetingView | undefined,
+): HandoffMove[] {
+  const { state } = receipt;
+  if (receipt.sourceDeleted || receipt.targetDeleted) return [];
+  if (cancelling(receipt)) return [{ label: 'retry', action: 'cancel' }];
+  const moves: HandoffMove[] = [];
+  if (
+    (state === 'drafted' || state === 'uncertain') &&
+    (!meeting || activeMeetingDecision(meeting, receipt.decisionVersionId))
+  )
+    moves.push({ label: state === 'drafted' ? 'start' : 'retry', action: 'start' });
+  if (state === 'starting' || state === 'uncertain' || (state === 'started' && !ended))
+    moves.push({ label: 'cancel', action: 'cancel' });
+  return moves;
+}
+
+export function HandoffMoves({
+  moves,
+  busy,
+  onAct,
+}: {
+  moves: readonly HandoffMove[];
+  busy: boolean;
+  onAct: (action: HandoffAction) => void;
+}) {
+  const t = useTranslations('MeetingsHandoff');
+  return moves.map(({ label, action }) => (
+    <Button
+      key={label}
+      variant={label === 'cancel' ? 'ghost' : 'tertiary'}
+      size="compact"
+      disabled={busy}
+      onClick={() => onAct(action)}
+    >
+      {t(label)}
+    </Button>
+  ));
+}
+
+export function useReason(receipt: MeetingHandoffReceipt | null) {
+  const t = useTranslations('MeetingsHandoff');
+  const failure = useFailureText();
+  if (!receipt) return null;
+  const { reason, detail, state } = receipt;
+  if (state === 'cancelled') return null;
+  const known = MeetingHandoffReason.safeParse(reason);
+  if (known.success) return t(`reason.${known.data}`);
+  return reason ? failure({ code: reason }, detail ?? undefined) : detail;
+}
+
+function receiptIcon(receipt: MeetingHandoffReceipt, why: string | null): AgentStatus {
+  if (receipt.result) return phaseIcon(receipt.result.phase);
+  if (cancelling(receipt)) return 'running';
+  return receipt.state === 'drafted' && why ? 'waiting' : STATE_ICON[receipt.state];
+}
 
 export interface OutcomeWord {
   key: string;
@@ -56,10 +129,53 @@ function useAutomaticFixCount(receipt: MeetingHandoffReceipt, ended: boolean) {
   return Math.max(0, (read.value ?? 1) - 1);
 }
 
-export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: boolean) {
+export const phaseIcon = (phase: WorkPhase): AgentStatus => PHASE_ICON[phase] ?? 'running';
+
+export function useWorkWords() {
   const t = useTranslations('MeetingsHandoff');
   const phases = useTranslations('WorkResult');
   const status = usePresenceWord();
+  const result = ({ phase, status: run }: Pick<MeetingWorkResult, 'phase' | 'status'>) =>
+    phase === 'working' ? status(run) : phases(phase);
+  const named = (text: string, names: readonly string[]) => {
+    const more = names.length - NAMES_SHOWN;
+    const shown = names.slice(0, NAMES_SHOWN).join(', ');
+    return shown ? `${text}: ${shown}${more > 0 ? ` +${more}` : ''}` : text;
+  };
+  return {
+    result,
+    receipt: (receipt: MeetingHandoffReceipt) =>
+      receipt.preparingCopy
+        ? t('preparingCopy')
+        : receipt.result
+          ? result(receipt.result)
+          : t(`state.${receipt.state}`),
+    checks: (total: number, failed: number, names: readonly string[]): OutcomeWord[] =>
+      total
+        ? [
+            {
+              key: 'checks',
+              text: failed
+                ? named(t('checksFailed', { count: total, failed }), names)
+                : t('checksPassed', { count: total }),
+              alarm: failed > 0,
+            },
+          ]
+        : [],
+    unjudged: (count: number, names: readonly string[]): OutcomeWord[] =>
+      count ? [{ key: 'unjudged', text: named(t('checksUnjudged', { count }), names) }] : [],
+    missing: (commands: readonly string[]): OutcomeWord[] =>
+      commands.length
+        ? [{ key: 'missing', text: t('checksMissing', { commands: commands.join(', ') }) }]
+        : [],
+    fixes: (count: number): OutcomeWord[] =>
+      count > 0 ? [{ key: 'fixes', text: t('automaticFixes', { count }) }] : [],
+  };
+}
+
+export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: boolean) {
+  const t = useTranslations('MeetingsHandoff');
+  const say = useWorkWords();
   const { result } = receipt;
   const phase = result?.phase;
   const ended = Boolean(phase && TERMINAL_WORK_PHASES.has(phase));
@@ -71,35 +187,19 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
   );
   const fixes = useAutomaticFixCount(receipt, readable);
   const checks = read.value ?? null;
-  const words: OutcomeWord[] = [
-    {
-      key: 'state',
-      text: receipt.preparingCopy
-        ? t('preparingCopy')
-        : !result
-          ? t(`state.${receipt.state}`)
-          : result.phase === 'working'
-            ? status(result.status)
-            : phases(result.phase),
-    },
-  ];
+  const why = useReason(receipt);
+  const words: OutcomeWord[] =
+    receipt.state === 'uncertain' && why ? [] : [{ key: 'state', text: say.receipt(receipt) }];
   if (readable && phase) {
+    const missing = checks?.missing ?? [];
     if (checks?.kind === 'evaluated') {
-      const failed = checks.total - checks.passed;
-      const names = checks.rows.flatMap((row) => (row.verdict === 'pass' ? [] : [row.name]));
-      const more = names.length - FAILED_NAMES;
-      words.push({
-        key: 'checks',
-        text: failed
-          ? [
-              t('checksFailed', { count: checks.total, failed }),
-              names.slice(0, FAILED_NAMES).join(', ') + (more > 0 ? ` +${more}` : ''),
-            ]
-              .filter(Boolean)
-              .join(': ')
-          : t('checksPassed', { count: checks.total }),
-        alarm: failed > 0,
-      });
+      words.push(
+        ...say.checks(
+          checks.total,
+          checks.total - checks.passed,
+          checks.rows.flatMap((row) => (row.verdict === 'pass' ? [] : [row.name])),
+        ),
+      );
       if (checks.files !== 'same')
         words.push({
           key: 'files',
@@ -109,27 +209,67 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     } else if (checks?.kind === 'running') words.push({ key: 'checks', text: t('checksRunning') });
     else if (checks?.kind === 'waiting') words.push({ key: 'checks', text: t('checksWaiting') });
     else if (read.state === 'failed') words.push({ key: 'checks', text: t('checksUnread') });
-    else if (checks?.kind === 'none' && !NO_CHECKS_EXPECTED.has(phase))
+    else if (checks?.kind === 'none' && !missing.length && !NO_CHECKS_EXPECTED.has(phase))
       words.push({ key: 'checks', text: t('checksNone') });
-    if (fixes) words.push({ key: 'fixes', text: t('automaticFixes', { count: fixes }) });
+    words.push(...say.missing(missing), ...say.fixes(fixes));
   }
   return {
     ended,
     words,
-    rows: checks?.kind === 'evaluated' ? checks.rows : [],
-    icon: result ? (PHASE_ICON[result.phase] ?? 'running') : STATE_ICON[receipt.state],
+    why,
+    rows:
+      checks?.kind === 'evaluated'
+        ? checks.rows.map(
+            ({ verificationId, name, verdict }): CheckRow => ({
+              key: verificationId,
+              name,
+              verdict: verdict === 'pass' ? 'pass' : 'fail',
+            }),
+          )
+        : [],
+    icon: receiptIcon(receipt, why),
   };
 }
 
 export function OutcomeWords({ words }: { words: readonly OutcomeWord[] }) {
   return words.map(({ key, text, alarm }, index) => (
-    <span key={key} className="flex min-w-0 gap-1.5">
-      <span data-outcome={key} className={cn('min-w-0 wrap-anywhere', alarm && 'text-warning')}>
+    <span key={key} className="min-w-0 wrap-anywhere">
+      <span data-outcome={key} className={cn(alarm && 'text-warning')}>
         {text}
       </span>
-      {index < words.length - 1 ? <span aria-hidden>·</span> : null}
+      {index < words.length - 1 ? (
+        <span aria-hidden className="ms-1.5">
+          ·
+        </span>
+      ) : null}
     </span>
   ));
+}
+
+export interface CheckRow {
+  key: string;
+  name: string;
+  verdict: 'pass' | 'fail' | 'unverified';
+}
+const CHECK_ICON = { pass: 'done', fail: 'failed', unverified: 'queued' } as const;
+
+export function CheckRows({ rows }: { rows: readonly CheckRow[] }) {
+  const t = useTranslations('MeetingsHandoff');
+  const verdicts = useTranslations('WorkResult.verdict');
+  return rows.length ? (
+    <section className="grid gap-1">
+      <h3 className="text-caption text-muted-foreground">{t('checks')}</h3>
+      <ul className="grid gap-1">
+        {rows.map(({ key, name, verdict }) => (
+          <li key={key} className="flex min-w-0 items-center gap-2">
+            <AgentStatusIcon status={CHECK_ICON[verdict]} />
+            <span className="min-w-0 wrap-anywhere">{name}</span>
+            <span className="shrink-0 text-caption text-muted-foreground">{verdicts(verdict)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null;
 }
 
 export function resultSpeakers(

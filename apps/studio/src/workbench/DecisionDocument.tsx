@@ -6,9 +6,9 @@ type Field = Exclude<keyof MeetingDecisionContent, 'goal'>;
 
 const SECTIONS: readonly { title: string; fields: readonly Field[] }[] = [
   { title: 'scope', fields: ['scope'] },
-  { title: 'agreements', fields: ['agreements'] },
   { title: 'acceptanceCriteria', fields: ['acceptanceCriteria'] },
   { title: 'actions', fields: ['actions'] },
+  { title: 'agreements', fields: ['agreements'] },
   { title: 'remainingDissent', fields: ['remainingDissent'] },
   { title: 'risks', fields: ['risks'] },
   { title: 'evidence', fields: ['evidence'] },

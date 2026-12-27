@@ -203,11 +203,34 @@ it('shows preparation in the target with cancellation available and no second st
   expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
 });
 
+it.each(['worktree_failed', 'setup_failed'] as const)(
+  '%s says what happened and offers the start as the one action',
+  async (reason) => {
+    const f = await mount({ ...receipt, state: 'drafted', reason, detail: 'Server words' });
+    expect(f.container.textContent).toContain(`reason.${reason}`);
+    expect(f.container.textContent).not.toContain('Server words');
+    expect(f.button('cancel')).toBeUndefined();
+    f.api.receipt.mockResolvedValue({ handoff: receipt });
+    await act(async () => f.button('start').click());
+    expect(f.api.start).toHaveBeenCalledOnce();
+  },
+);
+
+it('asks again about an unconfirmed cancellation without offering to start or cancel anew', async () => {
+  const f = await mount({ ...receipt, state: 'uncertain', reason: 'cancelling' });
+  expect(f.container.textContent).toContain('reason.cancelling');
+  expect(f.container.textContent).not.toContain('state.uncertain');
+  expect(f.button('cancel')).toBeUndefined();
+  await act(async () => f.button('retry').click());
+  expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
+  expect(f.api.start).not.toHaveBeenCalled();
+});
+
 it('starting a saved handoff checks its receipt and keeps the target draft', async () => {
   writeDraft('work', 'Still editing');
   const f = await mount();
   f.api.receipt.mockResolvedValue({ handoff: receipt });
-  await act(async () => f.button('startDraft').click());
+  await act(async () => f.button('start').click());
   expect(f.api.receipt).toHaveBeenCalledWith('meeting', 'h');
   expect(f.api.start).toHaveBeenCalledWith(
     'meeting',
@@ -346,6 +369,7 @@ describe('what became of a handoff', () => {
   });
   const evidence = ({
     checks = [check()],
+    checkQueue = [] as object[],
     stale = false,
     worktree = { missing: false, removedAt: null } as object | null,
   } = {}) => {
@@ -358,7 +382,7 @@ describe('what became of a handoff', () => {
             : { kind: 'unconfigured' },
         },
         checks,
-        checkQueue: [],
+        checkQueue,
       })),
       verifications: vi.fn(async () => checks.map((item) => ({ ...item, stale }))),
       worktree: vi.fn(async () => worktree),
@@ -450,6 +474,28 @@ describe('what became of a handoff', () => {
       'checksFailed: e2e, lint, types +1',
     );
     expect((await show([ended()], evidence({ checks: [] }))).said[0]).toContain('checksNone');
+  });
+
+  it('names the command that a check could not find, instead of saying nothing was checked', async () => {
+    const checkQueue = [
+      {
+        commandId: 'unit',
+        name: 'Unit',
+        state: 'skipped',
+        reason: 'command_not_found',
+        missingCommand: 'pnpm',
+      },
+    ];
+    expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksMissing',
+    ]);
+    const other = check({ commandId: 'lint', name: 'lint' });
+    expect((await show([ended()], evidence({ checks: [other], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'checksMissing',
+    ]);
   });
 
   it('says that the work was fixed again on its own, only when it was', async () => {

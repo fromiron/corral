@@ -248,7 +248,7 @@ it('keeps a cancelled recheck visible even though the last completed check passe
   expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
-it('names a missing command on the result line and in the skipped check', async () => {
+it('names a missing command once, on the result line, and says which check was skipped', async () => {
   const { container } = await mount(
     server(async () =>
       resultBundle({
@@ -266,11 +266,14 @@ it('names a missing command on the result line and in the skipped check', async 
       }),
     ),
   );
-  expect(line(container)?.textContent).toContain('Errors.checkCommandNotFound{"command":"node"}');
+  expect(line(container)?.textContent).toContain(
+    'MeetingsHandoff.checksMissing{"commands":"node"}',
+  );
   await open(container);
   expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
-    'node',
+    'CheckQueue.reason.command_not_found',
   );
+  expect(container.textContent?.match(/node/g)).toHaveLength(1);
 });
 
 it('says that checks wait for their turn until one of them runs', async () => {

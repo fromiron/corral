@@ -1,10 +1,4 @@
-import {
-  MeetingHandoffReason,
-  type MeetingHandoffReceipt,
-  type MeetingView,
-} from '@corral/contracts';
-import { activeMeetingDecision } from '@corral/core';
-import { useFailureText } from '@corral/react';
+import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import {
   AgentStatusIcon,
   Button,
@@ -27,27 +21,16 @@ import { useTranslations } from 'use-intl';
 import { DecisionDocument } from './DecisionDocument.tsx';
 import {
   AskAgainButton,
+  CheckRows,
+  type HandoffAction,
+  HandoffMoves,
+  handoffMoves,
   OutcomeWords,
   resultSpeakers,
   useHandoffOutcome,
 } from './handoffOutcome.tsx';
 import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
 import { useSessionAge } from './useSessionAge.ts';
-
-const UNFINISHED = new Set<MeetingHandoffReceipt['state']>(['drafted', 'uncertain']);
-
-export type HandoffAction = 'cancel' | 'rediscuss' | 'start';
-
-export function useReason(receipt: MeetingHandoffReceipt | null) {
-  const t = useTranslations('MeetingsHandoff');
-  const failure = useFailureText();
-  if (!receipt) return null;
-  const { reason, detail, state } = receipt;
-  if (state === 'cancelled') return null;
-  const known = MeetingHandoffReason.safeParse(reason);
-  if (known.success) return t(`reason.${known.data}`);
-  return reason ? failure({ code: reason }, detail ?? undefined) : detail;
-}
 
 export function HandoffRow({
   receipt,
@@ -71,7 +54,6 @@ export function HandoffRow({
   onAct: (action: HandoffAction, askedId?: string) => void;
 }) {
   const t = useTranslations('MeetingsHandoff');
-  const verdicts = useTranslations('WorkResult.verdict');
   const age = useSessionAge();
   const details = useId();
   const [open, setOpen] = useState(false);
@@ -80,14 +62,13 @@ export function HandoffRow({
     setShownFor(focusItem);
     if (focusItem) setOpen(true);
   }
-  const { ended, words, rows, icon } = useHandoffOutcome(receipt, outgoing);
+  const { ended, words, why, rows, icon } = useHandoffOutcome(receipt, outgoing);
   const gone = outgoing ? receipt.targetDeleted : receipt.sourceDeleted;
   const intact = !receipt.sourceDeleted && !receipt.targetDeleted;
   const other = (outgoing ? receipt.targetTitle : receipt.sourceTitle) || t('untitledSession');
   const decision = meeting?.decisions?.find((item) => item.versionId === receipt.decisionVersionId);
   const goal = namesDecision ? decision?.content.goal : undefined;
   const subject = gone ? t('deletedSession', { title: other }) : other;
-  const why = useReason(receipt);
   const criteria = receipt.criteria ?? [];
   const leftOut = receipt.leftOutCriteria ?? [];
   const runId = receipt.targetDeleted ? null : (receipt.result?.runId ?? receipt.runId);
@@ -95,15 +76,7 @@ export function HandoffRow({
   const askable = intact && outgoing && ended;
   const speakers = askable && meeting ? resultSpeakers(receipt, meeting) : [];
   const [first, ...rest] = speakers;
-  const startable =
-    intact &&
-    UNFINISHED.has(receipt.state) &&
-    (!meeting || activeMeetingDecision(meeting, receipt.decisionVersionId));
-  const stoppable =
-    intact &&
-    (receipt.state === 'starting' ||
-      receipt.state === 'uncertain' ||
-      (receipt.state === 'started' && !ended));
+  const moves = handoffMoves(receipt, ended, meeting);
   return (
     <li
       ref={rowRef}
@@ -118,7 +91,7 @@ export function HandoffRow({
         <div
           className={cn(
             'flex flex-1 items-start gap-2.5',
-            startable || stoppable || askable ? 'min-w-48' : 'min-w-0',
+            moves.length || askable ? 'min-w-48' : 'min-w-0',
           )}
         >
           <span className="grid h-5 shrink-0 place-items-center">
@@ -156,27 +129,7 @@ export function HandoffRow({
           </div>
         </div>
         <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
-          {startable ? (
-            <Button
-              variant="tertiary"
-              size="compact"
-              disabled={busy}
-              onClick={() => onAct('start')}
-            >
-              {t(receipt.state === 'drafted' ? 'startDraft' : 'retry')}
-            </Button>
-          ) : null}
-          {stoppable ? (
-            <Button
-              variant="ghost"
-              tone="destructive"
-              size="compact"
-              disabled={busy}
-              onClick={() => onAct('cancel')}
-            >
-              {t('cancel')}
-            </Button>
-          ) : null}
+          <HandoffMoves moves={moves} busy={busy} onAct={onAct} />
           {askable ? (
             <AskAgainButton
               speaker={first}
@@ -278,22 +231,7 @@ export function HandoffRow({
               </ul>
             </section>
           ) : null}
-          {rows.length ? (
-            <section className="grid gap-1">
-              <h3 className="text-caption text-muted-foreground">{t('checks')}</h3>
-              <ul className="grid gap-1">
-                {rows.map((check) => (
-                  <li key={check.verificationId} className="flex min-w-0 items-center gap-2">
-                    <AgentStatusIcon status={check.verdict === 'pass' ? 'done' : 'failed'} />
-                    <span className="min-w-0 wrap-anywhere">{check.name}</span>
-                    <span className="text-caption text-muted-foreground">
-                      {verdicts(check.verdict === 'pass' ? 'pass' : 'fail')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
+          <CheckRows rows={rows} />
           <MeetingDiagnostics
             text={[
               `${t('decisionVersion')} · ${receipt.decisionVersionId}`,

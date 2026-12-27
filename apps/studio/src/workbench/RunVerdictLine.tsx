@@ -28,7 +28,7 @@ export function RunVerdictLine({
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
-  const errors = useTranslations('Errors');
+  const handoffs = useTranslations('MeetingsHandoff');
   const parts: ReactNode[] = [];
   if (!compact && !stateShown) {
     parts.push(
@@ -69,8 +69,7 @@ export function RunVerdictLine({
     if (attemptChecks(bundle, false).kind === 'no_record') {
       if (!compact) parts.push(t('noCheckRecord'));
     } else {
-      for (const command of new Set(missingCheckCommands(bundle).map((entry) => entry.command)))
-        notes.push(errors('checkCommandNotFound', { command }));
+      const missing = [...new Set(missingCheckCommands(bundle).map((entry) => entry.command))];
       if (fail) notes.push(results('checks.fail', { count: fail }));
       if (inconclusive) notes.push(results('checks.open', { count: inconclusive }));
       if (incomplete) notes.push(t('incomplete', { count: incomplete }));
@@ -90,7 +89,9 @@ export function RunVerdictLine({
             ? t('passed')
             : t('evaluated', { passed: checks.passed, total: checks.evaluatedTotal }),
         );
-      else if (!compact) parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
+      else if (!compact && !missing.length)
+        parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
+      if (missing.length) parts.push(handoffs('checksMissing', { commands: missing.join(', ') }));
     }
   }
   if (verdict.usageCompleteness === 'aggregating') parts.push(t('aggregating'));

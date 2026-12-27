@@ -3,15 +3,17 @@ import type { RunResultBundle } from '@corral/contracts';
 import { useRef } from 'react';
 import { useServices } from '../services.tsx';
 import { windowFocused } from './notifications.ts';
-import { checksWaiting } from './runResult.ts';
+import { checksWaiting, missingCheckCommands } from './runResult.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
 
 type BundleCheck = RunResultBundle['checks'][number];
 
 export type HandoffChecks =
-  | { kind: 'none' | 'waiting' | 'running' }
+  | { kind: 'waiting' | 'running'; missing?: undefined }
+  | { kind: 'none'; missing: string[] }
   | {
       kind: 'evaluated';
+      missing: string[];
       passed: number;
       total: number;
       files: 'same' | 'changed' | 'unknown';
@@ -43,7 +45,8 @@ export async function readHandoffChecks(
   const rollup = bundle?.verdict?.checks;
   if (!bundle || !rollup) return null;
   if (rollup.kind === 'running') return { kind: checksWaiting(bundle) ? 'waiting' : 'running' };
-  if (rollup.kind !== 'evaluated') return { kind: 'none' };
+  const missing = [...new Set(missingCheckCommands(bundle).map(({ command }) => command))];
+  if (rollup.kind !== 'evaluated') return { kind: 'none', missing };
   const [now, worktree] = await Promise.all([
     workspaces.verifications(sessionId).catch(() => []),
     workspaces.worktree(sessionId).catch(() => null),
@@ -51,6 +54,7 @@ export async function readHandoffChecks(
   const checks = bundle.checks.filter(isEvaluated);
   return {
     kind: 'evaluated',
+    missing,
     passed: rollup.passed,
     total: rollup.evaluatedTotal,
     files: filesSince(checks, now, worktree),

@@ -751,7 +751,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
   };
   const sheet = await openHandoff(page);
   const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
-  const start = sheet.getByRole('button', { name: 'Start', exact: true });
+  const start = sheet.getByRole('button', { name: 'Start work', exact: true });
   await goal.fill('Measure before releasing');
   await sheet.getByText('Options', { exact: true }).click();
   await sheet.getByRole('combobox', { name: 'Target conversation', exact: true }).click();
@@ -825,16 +825,16 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await openHandoff(page);
   await start.click();
   await expect(sheet).toBeHidden();
-  await expect(lane(page, 'work')).toContainText('Preparing the working copy');
+  await expect(lane(page, 'work')).toContainText('Preparing the worktree');
   const preparing = (await handoffs()).find((receipt) => receipt.preparingCopy);
   if (!preparing) throw new Error('Missing the accepted handoff.');
   const copy = join(`${corral.workspace}-worktrees`, bindingId, preparing.targetSessionId);
   await expect.poll(() => existsSync(join(copy, 'waiting'))).toBe(true);
   const pending = lane(page, 'work').locator(`[data-handoff="${preparing.commandId}"]`);
-  await expect(pending.getByRole('button', { name: 'Cancel handoff run' })).toBeEnabled();
+  await expect(pending.getByRole('button', { name: 'Cancel handoff' })).toBeEnabled();
   await pending.getByTitle('Open target conversation').click();
   await expect(page.getByRole('region', { name: 'Work handoffs', exact: true })).toContainText(
-    'Preparing the working copy',
+    'Preparing the worktree',
   );
   await expect(page.getByTestId('decision-brief')).toContainText('Measure before releasing');
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
@@ -964,11 +964,10 @@ test.describe('default simulation', () => {
     const sheet = page.getByRole('dialog', { name: 'Hand off to work', exact: true });
     const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
     await expect(goal).toHaveValue('Try the meeting handoff in simulation');
-    await expect(goal).toBeFocused();
     await expect(goal).toBeInViewport({ ratio: 1 });
-    await expect(sheet.getByRole('button', { name: 'Start', exact: true })).toBeInViewport({
-      ratio: 1,
-    });
+    const start = sheet.getByRole('button', { name: 'Start work', exact: true });
+    await expect(start).toBeFocused();
+    await expect(start).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       320,
     );
