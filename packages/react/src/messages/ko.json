@@ -6020,7 +6020,7 @@
       "files": "파일 {count, number}개 변경",
       "checksFailed": "검사 실패",
       "unapplied": "반영 전",
-      "checksPartial": "검사 일부만 통과",
+      "checksPartial": "미확인 검사 있음",
       "checksWaiting": "검사 대기",
       "checksPassed": "검사 통과"
     }

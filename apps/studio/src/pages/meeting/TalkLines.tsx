@@ -1,6 +1,6 @@
 import type { MeetingBotFace, MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import { AgentAvatar, AgentStatusIcon, cn, focusRing } from '@corral/react/components';
-import { Check, ChevronRight, CornerDownRight } from '@corral/react/icons';
+import { Check, ChevronRight, CircleHelp, CornerDownRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
@@ -13,7 +13,13 @@ import {
   resultSpeakers,
   useHandoffOutcome,
 } from '../../workbench/handoffOutcome.tsx';
-import { type BoardEntry, conclusionOf, NOTE_KINDS, type RoundNote } from './board/boardModel.ts';
+import {
+  type BoardEntry,
+  conclusionOf,
+  deferred,
+  NOTE_KINDS,
+  type RoundNote,
+} from './board/boardModel.ts';
 import { semibold, useRulingWord } from './board/DecisionCards.tsx';
 
 export function SecretaryLine({
@@ -110,7 +116,11 @@ export function DecidedLines({ entries }: { entries: readonly BoardEntry[] }) {
           tabIndex={-1}
           className={cn(line, 'outline-none')}
         >
-          <Check aria-hidden="true" className="mt-px size-3.5 shrink-0 text-success" />
+          {deferred(entry) ? (
+            <CircleHelp aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+          ) : (
+            <Check aria-hidden="true" className="mt-px size-3.5 shrink-0 text-success" />
+          )}
           <span className="min-w-0">
             {entry.kind === 'point' ? entry.topic : (entry.card.title ?? entry.card.text)}{' '}
             <span className="text-foreground" style={semibold}>

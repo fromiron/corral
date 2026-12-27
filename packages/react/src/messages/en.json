@@ -6020,7 +6020,7 @@
       "files": "{count, plural, one {# file changed} other {# files changed}}",
       "checksFailed": "Check failed",
       "unapplied": "Not applied",
-      "checksPartial": "Some checks not passed",
+      "checksPartial": "Unconfirmed checks",
       "checksWaiting": "Checks waiting",
       "checksPassed": "Checks passed"
     }
