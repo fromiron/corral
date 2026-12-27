@@ -19,6 +19,8 @@ describe('ending an ongoing discussion', () => {
     "Thanks. Let's call it a day.",
     'I have all I need. Have a good evening.',
     'That answered my question. See you next time!',
+    'That helped. No more questions, thanks.',
+    'That clears things up. I have no further questions.',
   ])('finishes without another turn for %s', (text) => {
     expect(isClosing(text)).toBe(true);
   });
@@ -37,6 +39,8 @@ describe('ending an ongoing discussion', () => {
     'That’s all for now. Please send me the figures.',
     'That answered my question. Add the figures before we finish. See you next time!',
     'Thanks for the update. Explain the new estimate.',
+    'No further questions. Could the other person summarize?',
+    'I have no more questions. Please write up the result.',
   ])('passes requests and ambiguous acknowledgements through for %s', (text) => {
     expect(isClosing(text)).toBe(false);
   });

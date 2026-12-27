@@ -184,17 +184,49 @@ describe.skipIf(!live)('local embedding engine with the real model', () => {
         for (const [message, expected] of [
           ['Could the other participant respond to the last speaker?', history[0]],
           ['I would like to hear from someone else.', history[0]],
+          ['I’d like a rebuttal from the one who didn’t just speak.', history[0]],
           ['Last speaker, suggest another option. Thanks.', history[1]],
           ['Last speaker, please sit this one out. What does someone else think?', history[0]],
           ['마지막에 말씀하신 분이 다른 쪽의 반론을 설명해 주세요.', history[1]],
           ['Could you explain what the other speaker meant?', history[1]],
         ] as const) {
           const result = await selector.select({ participants, message, history });
-          expect(
-            result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId,
-            message,
-          ).toBe(expected?.participantId);
+          expect
+            .soft(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId, message)
+            .toBe(expected?.participantId);
         }
+      }
+      for (const [message, expected] of [
+        ['How do we position the subs to cut down on booming bass?', 'audio'],
+        ['Last speaker, can you explain the proposed speaker setup?', 'food'],
+      ] as const) {
+        const result = await selector.select({
+          message,
+          participants: [
+            {
+              participantId: 'audio',
+              name: 'Val',
+              role: 'Stage sound and equipment setup',
+              prompt: '',
+            },
+            {
+              participantId: 'food',
+              name: 'Robin',
+              role: 'Catering and food allergies',
+              prompt: '',
+            },
+          ],
+          history: [
+            {
+              participantId: 'audio',
+              text: 'I suggest adding a satellite speaker in front of the stage before rehearsal.',
+            },
+            { participantId: 'food', text: 'I can print allergy warnings on the meal tickets.' },
+          ],
+        });
+        expect
+          .soft(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId)
+          .toBe(expected);
       }
     } finally {
       await instance.close();
