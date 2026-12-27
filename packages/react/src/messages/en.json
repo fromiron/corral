@@ -6288,6 +6288,8 @@
       "draft_open": "The conversation has unsent text, so this waits there as a draft.",
       "active_run": "The conversation was working, so this waits there as a draft.",
       "pending_requests": "The conversation has requests waiting, so this waits there as a draft.",
+      "worktree_failed": "Couldn’t create the working copy. The handoff is saved as a draft.",
+      "setup_failed": "Working copy setup didn’t finish. The handoff is saved as a draft.",
       "target_busy": "The conversation is closed or busy, so this waits there as a draft.",
       "unconfirmed": "Whether it started is not known yet.",
       "cancelling": "Cancelling. The run has not confirmed it yet.",

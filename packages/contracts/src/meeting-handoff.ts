@@ -94,6 +94,8 @@ export const MeetingHandoffReason = z.enum([
   'active_run',
   'pending_requests',
   'target_busy',
+  'worktree_failed',
+  'setup_failed',
   'unconfirmed',
   'cancelling',
   'cancelled',

@@ -123,6 +123,7 @@ export {
   grantPolicyIdentity,
   resolvePermissionMode,
   toolDescriptorHash,
+  toolPermission,
   toolPermissionPlan,
   validToolPermissionPlan,
 } from './tool-policy.ts';
