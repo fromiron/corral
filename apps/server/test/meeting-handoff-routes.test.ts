@@ -793,6 +793,39 @@ it.each([
   20000,
 );
 
+it.each(['ask', 'accept_edits', 'accept_checks'] as const)(
+  'keeps the requested %s permission for the first write after a server restart',
+  async (permissionMode) => {
+    const f = await gitMeeting(null);
+    const before = f.pause(1);
+    const { handoff } = await f.handoffs.send(f.id, { ...f.request, permissionMode });
+    const copy = f.target(handoff.targetSessionId);
+    const first = await f.waitFor('started');
+    await vi.waitFor(() => expect(before.waiting).toBe(1), WAIT);
+    const { server, handoffs } = await f.interrupt(before);
+    const result = await vi.waitFor(async () => {
+      const { handoff } = await handoffs.receipt(f.id, first.commandId);
+      const result = handoff?.result;
+      expect(result?.runId).not.toBe(first.runId);
+      expect(['awaiting_user', 'succeeded']).toContain(result?.status);
+      return result!;
+    }, WAIT);
+    expect(existsSync(join(copy, 'notes/main.md'))).toBe(permissionMode !== 'ask');
+    expect(server.coordinator.getRunSnapshot(result.runId)).toMatchObject({
+      recoveryOf: { sourceRunId: first.runId, mode: 'fresh' },
+      permissionMode,
+      permissionModeSource: 'request',
+    });
+    if (permissionMode === 'ask') {
+      const { projection } = server.coordinator.getSnapshot(result.runId);
+      expect(projection.status).toBe('awaiting_user');
+      expect(Object.values(projection.toolCalls).at(-1)?.name).toBe('write_file');
+      await handoffs.cancel(f.id, first.commandId);
+    }
+  },
+  15000,
+);
+
 it('stops the active repair after a restart through the original handoff', async () => {
   const f = await gitMeeting(null, true, ['unit']);
   const before = f.pause(1);

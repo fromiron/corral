@@ -2445,7 +2445,9 @@ export class Coordinator {
           },
         });
     }
-    const sourcePolicy = (recovery?.source ?? branch?.source ?? revisionOf?.source)?.snapshot;
+    const original =
+      recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
+    const sourcePolicy = original?.snapshot;
     const permission = sourcePolicy
       ? ({
           mode: sourcePolicy.permissionMode ?? 'legacy',
@@ -2502,8 +2504,6 @@ export class Coordinator {
         meetingContext = this.loadRuntimeCheckpoint(source.runId, source.checkpointId).state;
       }
     }
-    const original =
-      recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
     const authoredRequest = original
       ? portableRequest(original.snapshot)
       : meeting
