@@ -2855,6 +2855,7 @@ async function createCorralServer(
   });
   const recordedStart = (commandId: string) => coordinator.startResult(commandId);
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
+    workspace: { files, harnesses, coordinator },
     registeredScenarioIds: (projectId) =>
       (files.projectTools.latest(projectId)?.visualScenarios ?? []).map((s) => s.scenarioId),
     clock,

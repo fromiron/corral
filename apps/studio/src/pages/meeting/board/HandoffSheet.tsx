@@ -7,7 +7,7 @@ import {
   type ModelChoice,
   SECRETARY_ID,
 } from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import { meetingCardLine, type WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
@@ -192,11 +192,11 @@ export function HandoffSheet({
     }
   };
   const accept = async (receipt: MeetingHandoffReceipt) => {
-    if (receipt.state !== 'uncertain' && receipt.state !== 'starting') savePending(null);
+    if (receipt.state !== 'uncertain') savePending(null);
     refreshHandoffs();
     await onChange();
     if (receipt.state === 'refused') return setRefused(receipt);
-    if (receipt.state === 'uncertain' || receipt.state === 'starting') return;
+    if (receipt.state === 'uncertain') return;
     setEdit({});
     setSetAside({});
     setChosenBase(null);
@@ -272,7 +272,7 @@ export function HandoffSheet({
     attempt('retry', async () => {
       if (!api) return;
       const { handoff } = await api.receipt(sessionId, request.commandId);
-      if (handoff && !['starting', 'uncertain'].includes(handoff.state)) return accept(handoff);
+      if (handoff && handoff.state !== 'uncertain') return accept(handoff);
       const targetId =
         handoff?.targetSessionId ??
         (request.target.kind === 'existing' ? request.target.sessionId : null);
@@ -388,7 +388,11 @@ export function HandoffSheet({
             {!sent && lanes.agreed.length ? (
               <Lines id="agreed" title={tb('lanes.agreed')}>
                 {lanes.agreed.map(({ id, card }) => (
-                  <Line key={id} icon={dot} text={card.text} />
+                  <Line
+                    key={id}
+                    icon={dot}
+                    text={view.board ? meetingCardLine(view.board, card) : card.text}
+                  />
                 ))}
               </Lines>
             ) : null}

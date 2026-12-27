@@ -153,6 +153,15 @@ export class BackgroundChecks {
     if (this.closed) return;
     const checks = await this.files.automaticChecks(runId);
     if (!checks || this.closed) return;
+    const required = new Set(
+      this.db
+        .prepare<[string], string>(
+          `SELECT c.value FROM runs r, json_each(r.snapshot_json, '$.checks.checkIds') c
+           WHERE r.id=? AND json_type(r.snapshot_json, '$.meetingHandoff')='object'`,
+        )
+        .pluck()
+        .all(runId),
+    );
     const now = this.clock.nowIso();
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO background_checks
@@ -179,7 +188,8 @@ export class BackgroundChecks {
               PARSER_VERSION,
             );
         }
-        for (const commandId of checks.commandIds)
+        for (const commandId of checks.commandIds) {
+          if (required.has(commandId)) continue;
           insert.run(
             this.newId(),
             checks.sessionId,
@@ -192,6 +202,7 @@ export class BackgroundChecks {
             now,
             now,
           );
+        }
       })
       .immediate();
   }

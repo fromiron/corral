@@ -75,14 +75,14 @@ export function useMeetingHandoffs(sessionId: string, onRediscuss?: () => Promis
         commands.current.set(key, command);
         if (action === 'start') {
           const found = await api.receipt(receipt.sourceSessionId, receipt.commandId);
-          if (found.handoff && ['drafted', 'starting', 'uncertain'].includes(found.handoff.state)) {
+          if (found.handoff && ['drafted', 'uncertain'].includes(found.handoff.state)) {
             if (!command.targetHasDraft && hasUnsentInput(receipt.targetSessionId)) {
               setError(t('draftChanged'));
               return;
             }
             const next = await api.start(receipt.sourceSessionId, receipt.commandId, command);
             refreshHandoffs();
-            if (['starting', 'uncertain'].includes(next.handoff.state)) return;
+            if (next.handoff.state === 'uncertain') return;
           }
         } else {
           const result = await api.rediscuss(receipt.sourceSessionId, receipt.commandId, {

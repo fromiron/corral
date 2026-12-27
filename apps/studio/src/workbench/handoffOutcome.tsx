@@ -74,7 +74,11 @@ export function useWorkWords() {
   return {
     result,
     receipt: (receipt: MeetingHandoffReceipt) =>
-      receipt.result ? result(receipt.result) : t(`state.${receipt.state}`),
+      receipt.preparingCopy
+        ? t('preparingCopy')
+        : receipt.result
+          ? result(receipt.result)
+          : t(`state.${receipt.state}`),
     checks: (total: number, failed: number, names: readonly string[]): OutcomeWord[] =>
       total
         ? [

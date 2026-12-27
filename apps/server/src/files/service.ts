@@ -814,6 +814,11 @@ export interface PreparedScheduleCopy {
   branch: string;
   setupRevision: number;
 }
+type CopyOptions = CreateSessionWorktree & {
+  branchTitle?: string;
+  draft?: boolean;
+  beforeAdd?: (copy: PreparedScheduleCopy) => void;
+};
 interface WorktreeRow {
   session_id: string;
   binding_id: string;
@@ -1846,6 +1851,10 @@ export class WorkspaceService implements FileTools {
     }
   }
 
+  requireSetup(sessionId: string, signal: AbortSignal) {
+    return this.setups.requireReady(sessionId, signal);
+  }
+
   async startSetup(sessionId: string, input: { operationId: string; target: WorkspaceTarget }) {
     return this.setups.start(sessionId, input);
   }
@@ -1930,7 +1939,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
-    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean } = {},
+    options: CopyOptions = {},
   ): Promise<WorktreeView> {
     await this.prepareWorktree(sessionId, projectId, baseCommit, options);
     return this.worktreeView(sessionId) as WorktreeView;
@@ -1940,7 +1949,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit: string | undefined,
-    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean; checkIds?: string[] },
+    options: CopyOptions & { checkIds?: string[] },
     remember?: (copy: PreparedScheduleCopy) => void,
   ) {
     this.assertReviewWritable(sessionId);
@@ -1977,7 +1986,7 @@ export class WorkspaceService implements FileTools {
     }
     const path = join(this.worktreeRoot, binding.id, sessionId);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    if (options.draft && existsSync(path))
+    if ((options.draft || options.beforeAdd) && existsSync(path))
       throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
     const title =
       options.branchTitle ??
@@ -2054,6 +2063,7 @@ export class WorkspaceService implements FileTools {
         ),
       );
     }
+    options.beforeAdd?.(copy);
     remember?.(copy);
     if (options.draft) this.registerWorktree(copy);
     await git(
@@ -2161,6 +2171,15 @@ export class WorkspaceService implements FileTools {
       });
       if (stopped.state === 'uncertain' || stopped.state === 'running') return false;
     }
+    return this.discardUnregisteredCopy(copy, true);
+  }
+
+  async discardUnregisteredCopy(copy: PreparedScheduleCopy, force = false) {
+    if (
+      this.worktree(copy.sessionId) ||
+      join(this.worktreeRoot, copy.bindingId, copy.sessionId) !== copy.path
+    )
+      return false;
     if (!existsSync(copy.path)) return;
     if (
       !canonicalEditorWorktree(this.worktreeRoot, copy.path) ||
@@ -2171,7 +2190,7 @@ export class WorkspaceService implements FileTools {
       () => '',
     );
     if (branch !== copy.branch) return false;
-    await git(copy.original, ['worktree', 'remove', '--force', copy.path]);
+    await git(copy.original, ['worktree', 'remove', ...(force ? ['--force'] : []), copy.path]);
     await git(copy.original, [
       'update-ref',
       '-d',

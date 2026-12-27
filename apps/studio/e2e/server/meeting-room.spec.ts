@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
@@ -785,9 +786,60 @@ test('handoffs preserve existing input and start work only when requested', asyn
   expect((await meeting(page, id)).decisions).toHaveLength(1);
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
 
+  const source = join(corral.workspace, 'handoff-source');
+  mkdirSync(source);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.test', ...args], {
+      cwd: source,
+    });
+  git('init', '-q');
+  writeFileSync(
+    join(source, 'setup.cjs'),
+    [
+      "const fs = require('node:fs');",
+      "fs.writeFileSync('waiting', '');",
+      "setInterval(() => { if (fs.existsSync('ready')) process.exit(0); }, 50);",
+    ].join('\n'),
+  );
+  git('add', 'setup.cjs');
+  git('commit', '-qm', 'base');
+  const bindingId = await page.evaluate(async (path) => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const configure = async (method: string, body: object) => {
+      const response = await fetch('/api/v1/projects/default/workspace', {
+        method,
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error('Could not prepare the test project.');
+      return (await response.json()).binding;
+    };
+    const binding = await configure('PUT', { path });
+    await configure('PATCH', {
+      setupCommand: 'node setup.cjs',
+      setupRevision: binding.setupRevision,
+    });
+    return binding.bindingId as string;
+  }, source);
   await expect(sheet).toBeHidden();
   await openHandoff(page);
   await start.click();
+  await expect(sheet).toBeHidden();
+  await expect(lane(page, 'work')).toContainText('Preparing the working copy');
+  const preparing = (await handoffs()).find((receipt) => receipt.preparingCopy);
+  if (!preparing) throw new Error('Missing the accepted handoff.');
+  const copy = join(`${corral.workspace}-worktrees`, bindingId, preparing.targetSessionId);
+  await expect.poll(() => existsSync(join(copy, 'waiting'))).toBe(true);
+  const pending = lane(page, 'work').locator(`[data-handoff="${preparing.commandId}"]`);
+  await expect(pending.getByRole('button', { name: 'Cancel handoff run' })).toBeEnabled();
+  await pending.getByTitle('Open target conversation').click();
+  await expect(page.getByRole('region', { name: 'Work handoffs', exact: true })).toContainText(
+    'Preparing the working copy',
+  );
+  await expect(page.getByTestId('decision-brief')).toContainText('Measure before releasing');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(3);
+  writeFileSync(join(copy, 'ready'), '');
+  await page.goto(`${corral.server.url}/sessions/${id}`);
   await expect
     .poll(
       async () => (await handoffs()).find((receipt) => receipt.state === 'started')?.result?.status,

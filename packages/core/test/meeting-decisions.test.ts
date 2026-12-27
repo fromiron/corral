@@ -257,7 +257,10 @@ describe('structured minutes and human decisions', () => {
               { text: 'Use files', sources: [] },
             ],
           },
-          { title: 'One service or two?', options: [said('One', 'a'), said('Two', 'b')] },
+          {
+            title: 'One service or two?',
+            options: [{ ...said('Keep one service', 'a'), title: 'One' }, said('Two', 'b')],
+          },
         ],
       }),
     );
@@ -269,6 +272,13 @@ describe('structured minutes and human decisions', () => {
       'One service or two?',
     ]);
     expect(state.board?.cards.map((card) => card.text)).not.toContain('Use SQLite');
+    const board = state.board!;
+    const cardId = board.alternativeGroups[0]!.cardIds[0]!;
+    const draft = meetingBoardDraft(content, {
+      ...board,
+      cardDispositions: [{ disposition: 'adopted', field: 'scope', cardId, itemId: 'picked' }],
+    });
+    expect(draft.content.scope).toContain('One service or two?: One (Keep one service.)');
     expect(state.board?.cards.filter((card) => card.kind === 'candidate')).toHaveLength(1);
   });
 

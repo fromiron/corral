@@ -35,7 +35,7 @@ import {
 import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
 import { useSessionAge } from './useSessionAge.ts';
 
-const UNFINISHED = new Set<MeetingHandoffReceipt['state']>(['drafted', 'starting', 'uncertain']);
+const UNFINISHED = new Set<MeetingHandoffReceipt['state']>(['drafted', 'uncertain']);
 
 export type HandoffAction = 'cancel' | 'rediscuss' | 'start';
 
