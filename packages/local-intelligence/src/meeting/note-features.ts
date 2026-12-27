@@ -1,8 +1,52 @@
+import { meetingTextKey } from '@corral/contracts';
 import { dot } from './linear.ts';
 
 export interface NoteCard {
   kind: string;
   text: string;
+}
+
+export function mentionsAlternatives(text: string) {
+  return /(?:또는|아니면|어느\s*쪽|중에서|중(?:에)?\s*하나|\b(?:or|versus|vs)\b)/iu.test(text);
+}
+
+function isClarification(text: string) {
+  const line = text.normalize('NFKC').trim();
+  return (
+    /^[^.!?。]+\?+$/u.test(line) &&
+    !mentionsAlternatives(line) &&
+    /(?:언제|어디|어떤|어느|무슨|무엇|누구|어떻게|몇\s|뜻인가|말씀인가)|\b(?:when|where|which|who|whose|what(?!\s+(?:about|if))|how (?:much|many|long)|do you mean|are you referring to|clarify)\b/iu.test(
+      line,
+    )
+  );
+}
+
+export function noteSequence(replies: { speaker: string; text: string }[]) {
+  const latest = replies.at(-1);
+  const older = replies.slice(0, -1);
+  const prior = older.filter(({ text }) => !isClarification(text));
+  const speakers = new Set(prior.map(({ speaker }) => speaker));
+  const [firstProposalSpeaker] = speakers;
+  const substantive = latest && !isClarification(latest.text);
+  const multiple =
+    speakers.size > 1 ||
+    Boolean(substantive && firstProposalSpeaker && firstProposalSpeaker !== latest.speaker);
+  if (!substantive || !firstProposalSpeaker || speakers.size !== 1)
+    return { latest, prior, multiple, clarification: !substantive };
+  const asked = older.some((r) => r.speaker === latest.speaker && isClarification(r.text));
+  return {
+    latest,
+    prior,
+    multiple,
+    contrastingAmounts:
+      multiple && replies.length === 2 ? differentAmounts(prior[0]!.text, latest.text) : undefined,
+    continuity: {
+      firstProposalSpeaker,
+      latestReplySpeaker: latest.speaker,
+      sameSpeakerAsFirstProposal: firstProposalSpeaker === latest.speaker,
+      ...(asked ? { latestSpeakerAskedForClarification: true } : {}),
+    },
+  };
 }
 
 export function replyFeatures(ids: string[], last: string, first = last) {
@@ -65,9 +109,9 @@ export function isExactBoardDuplicate(
   if (replies.length !== 1 || !cards.length) return false;
   const text = replies[0]!.text.trim();
   if (!text || text.normalize('NFKC').includes('?')) return false;
-  const normalized = compact(text);
+  const normalized = meetingTextKey(text);
   if (!normalized) return false;
-  return cards.some((card) => compact(card.text) === normalized);
+  return cards.some((card) => meetingTextKey(card.text) === normalized);
 }
 
 const MAX_EMBEDDED_CARDS = 4;
@@ -75,14 +119,15 @@ const MAX_EMBEDDED_CARDS = 4;
 export function relevantCards(board: NoteCard[], message: string, last: string) {
   if (board.length <= MAX_EMBEDDED_CARDS) return board;
   const full = grams(compact(message));
-  const reply = compact(last);
-  const recent = grams(reply);
+  const reply = meetingTextKey(last);
+  const recent = grams(compact(last));
   return board
     .map((card, index) => {
-      const normalized = compact(card.text);
-      const terms = grams(normalized);
+      const terms = grams(compact(card.text));
       const score =
-        normalized === reply ? 2 : Math.max(overlap(full, terms), overlap(recent, terms));
+        meetingTextKey(card.text) === reply
+          ? 2
+          : Math.max(overlap(full, terms), overlap(recent, terms));
       return { card, index, score };
     })
     .sort((a, b) => b.score - a.score || b.index - a.index)
@@ -91,7 +136,7 @@ export function relevantCards(board: NoteCard[], message: string, last: string) 
 }
 
 const quantity =
-  /([-+]?\d+(?:[.,]\d+)*)(?:[ \t]*(%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억조]?원|달러|건|도|장|마리|그루|권|곳|톤|배|층|호|번|쪽|페이지|석|(?:km|cm|mm|ms|kg|mg|mb|gb|tb|kb|ml|m|g|l)(?![a-z])))?/g;
+  /((?:(?:[<>!]=|[<>≤≥=])[ \t]*)?(?:\p{Sc}[ \t]*)?[-+]?\d+(?:[.,:/]\d+)*)(?:[ \t]*(%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억조]?원|달러|건|도|장|마리|그루|권|곳|톤|배|층|호|번|쪽|페이지|석|(?:(?:second|minute|hour|day|week|month|year|sec|min|hr|dollar|euro)s?|km|cm|mm|ms|kg|mg|mb|gb|tb|kb|ml|m|g|l|s|h)(?![a-z])))?/gu;
 
 const CLAIM_NEGATION =
   /(?:검출되지\s*않|발견되지\s*않|발생하지\s*않|적용되지\s*않|포함되지\s*않|허용되지\s*않|해당되지\s*않|미검출|불합격|전혀\s*없|하나도\s*없)/u;
@@ -100,18 +145,26 @@ const ENDORSEMENT =
 const CONTRASTIVE_SELF =
   /(?:(?:^|[\s,.])(?:저는|전|저라면|제\s*생각(?:은|에는)|제\s*입장(?:은|에서는)|개인적으로는)|반면|오히려|차라리|대신\s+\S+)/u;
 const VERIFY_QUESTION =
-  /(?:확인해\s*(?:보|볼|보죠|보면|주|달)|대조해\s*(?:보|볼|보면)|재\s*볼|받아\s*(?:보|볼|보면)|검증해\s*(?:보|볼|보면)|점검해\s*(?:보|볼|보면)|맞는지\s*(?:확인|보)|확인\s*부탁)/u;
+  /(?:확인해\s*(?:보|볼|보죠|보면|주|달)|대조해\s*(?:보|볼|보면)|재\s*볼|받아\s*(?:보|볼|보면)|검증해\s*(?:보|볼|보면)|점검해\s*(?:보|볼|보면)|맞는지\s*(?:확인|보)|확인\s*부탁|(?:비교|시험)해\s*보)/u;
 const EXPLICIT_DISSENT =
   /(?:우려됩니다|우려돼요|우려가\s*큽니다|반대합니다|반대해요|곤란합니다|곤란해요|동의하기\s*어렵|찬성하기\s*어렵|받아들이기\s*어렵|문제가\s*생길\s*수\s*있어\s*우려|손해를\s*볼\s*수\s*있어)/u;
 const DIRECTION_PHRASE =
   /([가-힣A-Za-z0-9]{2,})\s*에서\s+([가-힣A-Za-z0-9]{2,})(?:\s*쪽)?\s*(?:으로|로|까지)/u;
 
 export function hasClaimPolarityFlip(first: string, second: string) {
-  return CLAIM_NEGATION.test(first) !== CLAIM_NEGATION.test(second);
+  return (
+    CLAIM_NEGATION.test(first) !== CLAIM_NEGATION.test(second) ||
+    negative(first) !== negative(second)
+  );
 }
 
 export function hasEndorsement(text: string) {
-  return ENDORSEMENT.test(text);
+  return (
+    ENDORSEMENT.test(text) ||
+    /\b(?:i (?:agree|support|second|back)|agreed|same here|in favor of|me too|works for me)\b/iu.test(
+      text,
+    )
+  );
 }
 
 export function hasContrastiveSelf(text: string) {
@@ -119,17 +172,77 @@ export function hasContrastiveSelf(text: string) {
 }
 
 export function isVerifyQuestion(text: string) {
-  return text.normalize('NFKC').includes('?') && VERIFY_QUESTION.test(text);
+  return (
+    text.normalize('NFKC').includes('?') &&
+    (VERIFY_QUESTION.test(text) || /\b(?:confirm|verify|double[- ]check)\b/iu.test(text))
+  );
+}
+
+const negative = (text: string) => /(?:\b(?:not|no|never|without)\b|n[’']t\b)/iu.test(text);
+
+export function reportFeatures(before: string, after: string, similarity: number) {
+  const terms = (text: string) =>
+    (
+      text
+        .normalize('NFKC')
+        .toLowerCase()
+        .match(/[\p{L}\d]+/gu) ?? []
+    )
+      .filter(
+        (t) =>
+          !/^(?:an?|the|is|are|was|were|in|of|that|be|they|has|have|we|i|had|at|there|it|its|their|did|to|reports?|reported(?:ly)?|say|said|according)$/u.test(
+            t,
+          ),
+      )
+      .map((t) => t.replace(/(?<=[a-z]{4})(?:ed|es|s|e)$/u, ''));
+  const common = (xs: string[], ys: string[]) => {
+    const vocab = new Set(ys);
+    return xs.filter((t) => vocab.has(t));
+  };
+  const a = terms(before);
+  const b = terms(after);
+  const left = common(a, b);
+  const right = common(b, a);
+  const replacements = Math.min(a.length - left.length, b.length - right.length);
+  const words = (xs: string[]) => xs.filter((t) => !/^\d+$/u.test(t));
+  const from = words(left);
+  const to = words(right);
+  return [
+    2 * similarity - 1,
+    meetingTextOverlap(before, after),
+    Number(after.includes('?')),
+    Number(/\b(?:verify|confirm|check|double-check)\b/iu.test(after)),
+    Number(negative(before) !== negative(after)),
+    left.length / Math.max(a.length, 1),
+    right.length / Math.max(b.length, 1),
+    Number(replacements === 0),
+    Number(replacements === 1),
+    Number(a.length === b.length),
+    Number(left.join(' ') !== right.join(' ')),
+    Number(from.join(' ') !== to.join(' ')),
+    Number(from[0] !== to[0]),
+    Number(from.at(-1) !== to.at(-1)),
+    Number(a[0] === b[0]),
+    Number(a.at(-1) === b.at(-1)),
+  ];
 }
 
 export function hasExplicitDissent(text: string) {
-  return EXPLICIT_DISSENT.test(text);
+  return (
+    EXPLICIT_DISSENT.test(text) ||
+    /걱정(?:됩니다|돼요)|\b(?:i disagree|i object|i oppose)\b/iu.test(text)
+  );
 }
 
 export function isDirectionSwap(first: string, second: string) {
   const left = DIRECTION_PHRASE.exec(first);
   const right = DIRECTION_PHRASE.exec(second);
-  if (!left || !right) return false;
+  if (!left || !right) {
+    const route = /\bfrom (?:the )?([\p{L}-]+) to (?:the )?([\p{L}-]+)/u;
+    const a = route.exec(first.toLowerCase());
+    const b = route.exec(second.toLowerCase());
+    return !!a && !!b && a[1] === b[2] && a[2] === b[1] && a[1] !== a[2];
+  }
   const a1 = left[1]!.slice(0, 2);
   const a2 = left[2]!.slice(0, 2);
   const b1 = right[1]!.slice(0, 2);
@@ -159,10 +272,27 @@ export function diffSpans(first: string, second: string): [string, string, numbe
 function measurements(text: string) {
   const normalized = text.normalize('NFKC').toLowerCase().replaceAll('−', '-');
   return Array.from(normalized.matchAll(quantity), (match) => ({
-    value: match[1]!.replaceAll(',', '') + (match[2] ?? ''),
+    value: match[1]!.replace(/[\s,]/gu, '') + (match[2] ?? ''),
     unit: match[2] ?? '',
     match,
   }));
+}
+
+function differentAmounts(first: string, second: string) {
+  const [a, extraA] = measurements(first);
+  const [b, extraB] = measurements(second);
+  if (!a || !b || extraA || extraB || a.unit !== b.unit || a.value === b.value) return;
+  return [a.value, b.value];
+}
+
+export function revisesMeasurement(text: string, board: NoteCard[]) {
+  if (!/\d/u.test(text) || text.normalize('NFKC').includes('?')) return false;
+  const frame = (s: string) =>
+    meetingTextKey(s.normalize('NFKC').toLowerCase().replaceAll('−', '-').replace(quantity, ' 0 '));
+  const pattern = frame(text);
+  return board.some(
+    (card) => card.kind === 'unverified' && /\d/u.test(card.text) && frame(card.text) === pattern,
+  );
 }
 
 export function meetingQuantities(text: string) {
@@ -221,11 +351,21 @@ function measurementMatch(current: Measurements, previous: Measurements) {
   };
 }
 
-function compareClaim(incoming: Measurements, board: Measurements[]) {
+type QuantityComparison =
+  | { value: string; check: 'direction' }
+  | { value: string; check: 'outcome' | 'subject'; onBoard: string; inReply: string };
+
+function compareClaim(
+  incoming: Measurements,
+  board: Measurements[],
+): QuantityComparison | undefined {
   if (incoming.length !== 1 || incoming[0]?.match.input.includes('?')) return;
   const matches = board.map((card) => measurementMatch(incoming, card)).filter((m) => m !== null);
   const [match] = matches;
-  if (!match || matches.length !== 1 || match.before === match.after) return;
+  if (!match || matches.length !== 1) return;
+  if (isDirectionSwap(match.stored.match.input, match.latest.match.input))
+    return { value: match.latest.value, check: 'direction' };
+  if (match.before === match.after) return;
   const phrase = (m: RegExpExecArray) =>
     match.before
       ? m.input
@@ -292,7 +432,7 @@ export function boardFeatures(
   let diceLast = 0;
   let diceDoc = 0;
   let referenced = false;
-  const compactLast = compact(last);
+  const lastKey = meetingTextKey(last);
   const lastAmounts = measurements(last);
   const allBoardQuantities = new Set<string>();
   const cardAmounts: Measurements[] = [];
@@ -307,7 +447,7 @@ export function boardFeatures(
     }
     if (d > cosDoc) cosDoc = d;
     if (l > cosLast) cosLast = l;
-    if (compactLast && compactLast === compact(card.text)) exact = 1;
+    if (lastKey && lastKey === meetingTextKey(card.text)) exact = 1;
     diceLast = Math.max(diceLast, meetingTextOverlap(last, card.text));
     diceDoc = Math.max(diceDoc, meetingTextOverlap(message, card.text));
     const quantities = measurements(card.text);
@@ -379,6 +519,7 @@ export function boardFeatures(
 
   return {
     referenced,
+    bestCardKind: best.kind,
     bestCardVector: best.vector,
     bestCardText: best.text,
     exactSameQuantity: exactSameQ > 0 && hasNewQ === 0 && hasUnseenQ === 0,

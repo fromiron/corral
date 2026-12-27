@@ -38,6 +38,7 @@ export {
   isExactBoardDuplicate,
   meetingQuantityContext,
   meetingTextOverlap,
+  noteSequence,
 } from './meeting/note-features.ts';
 export {
   blendedScores,
@@ -45,6 +46,7 @@ export {
   MEETING_PREPROCESS_VERSION,
   type MeetingEngine,
   meetingTexts,
+  meetingTurnReference,
 } from './meeting/selector.ts';
 export {
   cpuThreads,

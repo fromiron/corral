@@ -93,6 +93,15 @@ export interface MeetingSelectionInput {
 
 export const MEETING_HISTORY_LIMIT = 12;
 
+export function meetingTextKey(text: string) {
+  const tokens = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('−', '-')
+    .match(/[\p{L}\p{M}]+|\p{N}+(?:[.,:/]\p{N}+)*|!=|-(?=\s*\p{N})|[\p{Sm}\p{Sc}%‰°]/gu);
+  return tokens?.join(' ') ?? '';
+}
+
 export function meetingJudgeHistory(input: MeetingSelectionInput) {
   const eligible = new Set(input.participants.map((p) => p.participantId));
   const history = input.history.filter(({ text }) => text.trim()).slice(-MEETING_HISTORY_LIMIT);

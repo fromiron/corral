@@ -62,6 +62,24 @@ export interface MeetingNotesRequest {
 }
 
 type RoundView = MeetingView['rounds'][number];
+
+export function repeatsRecordedReport(request: MeetingNotesRequest, previous?: RoundView) {
+  if (!previous || request.review.newest.length !== 1) return false;
+  const current = request.answers.filter((a) => a.roundId === request.roundId);
+  const [reply] = current;
+  if (current.length !== 1 || !reply || /[?？]/u.test(reply.text)) return false;
+  const source = previous.answers.find((a) => a.participantId === reply.participantId);
+  if (!source || !isParticipantReply(source) || source.text.trim() !== reply.text.trim())
+    return false;
+  return request.board.cards.some(
+    ({ kind, sourceRefs }) =>
+      kind === 'unverified' &&
+      sourceRefs.length === 1 &&
+      sourceRefs[0]?.roundId === previous.roundId &&
+      sourceRefs[0].participantId === reply.participantId,
+  );
+}
+
 const EARLIER_ROUNDS = 6;
 const EARLIER_TEXT = 1500;
 const NEWEST_TEXT = 6000;

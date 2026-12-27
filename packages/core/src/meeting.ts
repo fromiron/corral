@@ -62,6 +62,7 @@ import {
   noteFocus,
   readableRound,
   readLiveNotes,
+  repeatsRecordedReport,
   sealedBlindRound,
 } from './meeting-live-notes.ts';
 import {
@@ -1717,10 +1718,11 @@ export class MeetingService {
       return release;
     };
     try {
-      if (request.mode === 'live' && this.deps.judgeNotes)
-        assessment = await this.deps
-          .judgeNotes(request, judge, stop.signal, reserve)
-          .catch(() => null);
+      if (request.mode === 'live' && this.deps.judgeNotes) {
+        assessment = repeatsRecordedReport(request, rounds.at(-2))
+          ? { action: 'skip', remote: false }
+          : await this.deps.judgeNotes(request, judge, stop.signal, reserve).catch(() => null);
+      }
       if (denied || stop.signal.aborted) return;
       const action = assessment?.action;
       if (action !== 'skip' && action !== 'defer') {

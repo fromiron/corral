@@ -25,11 +25,24 @@ const CLOSING = new RegExp(
   'iu',
 );
 
+const ENGLISH_FINISH =
+  /^(?:that(?:'s| is) (?:it|all)(?: for (?:me|today|now))?|let's (?:call it a day|wrap up|stop here)|have a (?:good|great|nice) (?:day|evening|weekend)|see you (?:tomorrow|later|next time))$/iu;
+const ENGLISH_ACK =
+  /^(?:(?:thanks|thank you)(?: everyone| all)?|i have (?:all|everything) i need|that answer(?:s|ed) my question|got it|okay|understood)$/iu;
+
 export function isClosing(message: string): boolean {
-  const normalized = message.normalize('NFKC');
+  const normalized = message.normalize('NFKC').replaceAll('’', "'");
   if (normalized.includes('?')) return false;
   const text = normalized.replace(/[\s.,!~…。、]+/gu, ' ').trim();
-  return CLOSING.test(text);
+  if (CLOSING.test(text)) return true;
+  const parts = normalized
+    .split(/[.!~…。]+/u)
+    .map((part) => part.replace(/[\s,]+/gu, ' ').trim())
+    .filter(Boolean);
+  return (
+    parts.some((part) => ENGLISH_FINISH.test(part)) &&
+    parts.every((part) => ENGLISH_ACK.test(part) || ENGLISH_FINISH.test(part))
+  );
 }
 
 export function followsUp(message: string): boolean {

@@ -11,6 +11,7 @@ import type { Bundle } from '../bundle.ts';
 import type { EmbedRequest, EmbedTask } from '../engine/engine.ts';
 import { coefficients, dot, embeddingSize } from './linear.ts';
 import { type NoteContext, noteEncoder, rankContext } from './notes.ts';
+import english from './participant-en.json' with { type: 'json' };
 import participant from './participant-ko.json' with { type: 'json' };
 
 export const MEETING_PREPROCESS_VERSION = 'meeting-text-v2';
@@ -20,6 +21,14 @@ const ROLE_WEIGHT = 0.25;
 const CACHED_VECTORS = 512;
 
 const clean = (text: string) => [...text.trim()].slice(0, 1800).join('');
+
+function meetingLanguage(text: string) {
+  if (/\p{Script=Hangul}/u.test(text)) return 'ko';
+  return /[a-z]{2}/iu.test(text) &&
+    !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)
+    ? 'en'
+    : null;
+}
 
 /** The message, then each participant's name, aliases, role and the turns they posted. */
 export function meetingTexts(input: MeetingSelectionInput) {
@@ -80,12 +89,53 @@ const closing = coefficients(
   [participant.closing.scale],
   embeddingSize + 2,
 )[0]!;
+const englishIntent = coefficients(
+  english.intent.coefficients,
+  english.intent.scale,
+  embeddingSize + 1,
+);
+
+function englishAddressee(message: string) {
+  const subject =
+    /^(?:(?:thanks|thank you)[!.,]?\s+)?(?:(?:can|could|would|will|please)\s+)?(?:the\s+)?(last|previous|same|other|another|different)\s+(?:participant|speaker|person)\b(?!['’]s)/iu.exec(
+      message,
+    );
+  if (subject) {
+    const last = /^(?:last|previous|same)$/iu.test(subject[1]!);
+    const excluded =
+      /^[,\s]*(?:please\s+)?(?:sit (?:this|that)(?: one| turn)? out|step aside|stand down|(?:wait and )?let (?:someone else|(?:the )?other (?:speaker|participant|person)) (?:answer|respond|speak))\b/iu.test(
+        message.slice(subject[0].length),
+      );
+    return last === excluded ? 'other' : 'last';
+  }
+  if (
+    /\bhear from (?:the )?(?:listener|(?:one|person) who (?:was listening|stayed quiet|hasn['’]t spoken))\b/iu.test(
+      message,
+    )
+  )
+    return 'other';
+  return null;
+}
+
+function englishTurn(message: string, query: Float32Array) {
+  const explicit = englishAddressee(message);
+  if (explicit) return explicit;
+  const [same, other, end] = englishIntent.map((row) => row[0]! + dot(query, row, 1)) as [
+    number,
+    number,
+    number,
+  ];
+  if (end - Math.max(0, same, other) > english.intent.closingMargin) return 'close';
+  if (same - Math.max(0, other, end) > english.intent.continueMargin) return 'last';
+  if (other - Math.max(0, same, end) > english.intent.otherMargin) return 'other';
+  return 'topic';
+}
 
 const LAST_ANCHOR =
-  '(?:방금|직전(?:에)?|바로\\s*전(?:에)?|바로\\s*앞(?:에서?)?|지금|마지막(?:으로)?|맨\\s*뒤(?:에)?|끝에|최근(?:에)?)';
+  '(?:방금|직전(?:에)?|바로\\s*전(?:에)?|바로\\s*앞(?:에서?)?|지금|마지막(?:으로|에)?|맨\\s*뒤(?:에)?|끝에|최근(?:에)?)';
 const PERSON = '(?:분|사람|쪽|발언자|편|측|명|본인)';
 const NEG_LAST = new RegExp(
-  `(?:${LAST_ANCHOR}(?:\\s+\\S+){0,4}\\s*(?:안\\s*한|지\\s*않은|지\\s*않으신|않은|않으신|못\\s*한|아닌)\\s*${PERSON}` +
+  `(?:${LAST_ANCHOR}(?:\\s+\\S+){0,4}\\s*(?:안\\s*한|(?:지\\s*)?않(?:은|으신|았던|으셨던)|못\\s*한|아닌)\\s*${PERSON}` +
     `|${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*(?:${PERSON}|발언|말)(?:은|는|을|를|도|이|가)?\\s*(?:말고|빼고|제외하고|대신|외에|아닌\\s*${PERSON})` +
     `|그\\s*분(?:은|는|을|를|도)?\\s*(?:말고|빼고|제외하고|대신|외에)` +
     `|(?:${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*${PERSON}|발언하신\\s*분)(?:은|는)?\\s*(?:잠깐|잠시|우선|여기까지|먼저)?\\s*(?:잠깐만|잠시만)?\\s*(?:쉬|기다려|기다리|멈추|빠지|여기까지\\s*듣고|듣고\\s*계))`,
@@ -107,7 +157,7 @@ const OTHER_ADDR = new RegExp(
   'u',
 );
 const LAST_ADDR = new RegExp(
-  `(?:${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*(?:${PERSON}|입장)(?:이|가|은|는|께서|께|에게서|에게|한테서|한테|만|에서|에서도)?(?:\\s|,|\\.|!|\\?|$)` +
+  `(?:${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*(?:${PERSON}|입장)(?:이|가|은|는|께서|께|에게서|에게|한테서|한테|만|에서|에서도|의(?=.{0,30}(?:듣|들어|부탁|궁금)))?(?:\\s|,|\\.|!|\\?|$)` +
     `|${LAST_ANCHOR}(?:\\s+\\S+){0,2}\\s*(?:(?:하신|한|해\\s*주신|해\\s*준|그)\\s*)?(?:말|대답|설명|의견|생각|방법|제안|얘기|이야기|게|것)(?:을|를|은|는|에서|이|가|\\s+말고)?(?:\\s|,|$)` +
     `|당신(?:이|은|는)\\s)`,
   'u',
@@ -118,6 +168,8 @@ const SWITCH_VERB =
   /(?:바꿔서|교대|차례(?:를|가)?\s*(?:넘|바)|넘겨서|넘어가서|이번엔\s*다른|이번에는\s*다른|주고받아)/u;
 const ACTIVE_REQUEST =
   /(?:(?:주|봐|해)\s*(?:세요|세|줘|주실|주시겠|주시면|줄래|볼래)|(?:보|듣|들|알|묻|물어)\s*고\s*싶|부탁(?:해요|드립|합|해)|질문\s*(?:있|하나|드릴)|넘길게요|넘겨|한마디\s*해|의견(?:을|도)?\s*(?:줘|주세|들려|말해|내|듣고)|생각(?:을|은|도)?\s*(?:말해|들려|알려|어때|어떠)|어떻게\s*(?:할|하|보|생각)|어떨까|(?:다른|나머지|옆에\s*있는|동료)\s*(?:분|사람|쪽)|상대(?:방|쪽|편)\s*(?:은|이|가|의견|생각|입장)|(?:방금|직전|마지막)\s*(?:말한|말씀하신|답한|설명한|발언한)\s*(?:분|사람)|다만\s+)/u;
+const REQUEST_ENDING =
+  /(?:줘(?:요)?|달라|부탁(?:드립니다)?|바랍니다|줄래(?:요)?)(?=[\s.,!~。]|$)|\b(?:please|could you|can you|would you)\b/iu;
 const SHORT_CLOSING_TAIL =
   /^(?:(?:다들|모두|둘\s*다|두\s*분)\s+)?(?:감사합니다|감사해요|감사했습니다|고맙습니다|고마워요?|수고(?:들)?\s*(?:하|많으)셨(?:습니다|어요|네요?)|수고(?:들)?\s*(?:했어(?:요)?|많았어(?:요)?)|고생(?:들)?\s*(?:하|많으)셨(?:습니다|어요|네요?)|고생(?:들)?\s*(?:했어(?:요)?|많았어(?:요)?)|편한\s*(?:저녁|밤|주말)\s*보내세요|(?:내일|다음에)\s*(?:또\s*)?(?:뵈어요|뵙겠습니다|만나요|봐요|봅시다|얘기하자)|(?:오늘은\s*)?(?:여기까지|이만|여기서|이쯤에서)\s*(?:하죠|할게요?|하겠습니다|마칠게요?|마치겠습니다|마치죠|마무리할게요?|마무리하죠|끝낼게요?|들어갈게요?|들어가\s*보겠습니다|나갈게요?|나간다)|(?:나\s*)?먼저\s*(?:갈게요?|나갈게요?|나간다))$/u;
 
@@ -125,16 +177,19 @@ function parseKoreanAddressee(message: string) {
   const m = message.normalize('NFKC').trim();
   const negLast = NEG_LAST.test(m);
   const withoutNeg = m.replace(new RegExp(NEG_LAST.source, 'gu'), ' [OTHER_NEG_LAST] ');
-  const otherViewReq = OTHER_VIEW_REQ.test(withoutNeg);
+  const otherViewReq =
+    OTHER_VIEW_REQ.test(withoutNeg) ||
+    /다른\s*(?:분|사람|쪽)의\s*(?:생각|의견|입장|관점)(?:을|도)?\s*부탁/u.test(withoutNeg);
   const withoutObj = withoutNeg.replace(OTHER_NON_ADDR, ' [OTHER_OBJ] ');
-  const lastAddr = LAST_ADDR.test(withoutObj);
   const otherAddr = otherViewReq || OTHER_ADDR.test(withoutObj);
+  const lastAddr = LAST_ADDR.test(withoutObj.replace(OTHER_ADDR, ' [OTHER_ADDR] '));
   const firstRef = FIRST_REF.test(m) && !negLast && !otherAddr;
   const switchVerb = SWITCH_VERB.test(withoutObj);
+  let turn: 'last' | 'other' | null = null;
+  if (negLast || (otherAddr && !lastAddr)) turn = 'other';
+  else if (!firstRef && lastAddr && !otherAddr) turn = 'last';
   return {
-    negLast,
-    lastAddr,
-    otherAddr,
+    turn,
     firstRef,
     vec: [
       Number(negLast),
@@ -148,6 +203,12 @@ function parseKoreanAddressee(message: string) {
   };
 }
 
+export function meetingTurnReference(message: string) {
+  return meetingLanguage(message) === 'ko'
+    ? parseKoreanAddressee(message).turn
+    : englishAddressee(message);
+}
+
 function closingScore(vector: Float32Array) {
   return closing[0]! + dot(vector, closing, 1);
 }
@@ -158,7 +219,9 @@ async function isLocalClosing(
   vector: (text: string, task?: EmbedTask) => Promise<Float32Array>,
 ) {
   const norm = message.normalize('NFKC').trim();
-  if (norm.includes('?') || ACTIVE_REQUEST.test(norm)) return false;
+  if (norm.includes('?') || ACTIVE_REQUEST.test(norm) || REQUEST_ENDING.test(norm)) return false;
+  const directive = norm.match(/[^.!~。\n]+해(?=\s*(?:[.,!~。]|$))/u)?.[0]?.trim();
+  if (directive && closingScore(await vector(directive)) <= 0) return false;
   if (closingScore(query) > 0) return true;
   const sentences = norm
     .split(/[.!~。]+/u)
@@ -177,12 +240,9 @@ function rankParticipants(
   message: string,
   lastSpeaker: string,
   firstSpeaker: string | null,
+  turn: ReturnType<typeof englishTurn> | null,
 ) {
   const base = blendedScores(scores);
-  const ordered = [...base].sort((a, b) => b.score - a.score);
-  const top = ordered[0];
-  const gap = ordered.length >= 2 ? top!.score - ordered[1]!.score : 0;
-  const addr = parseKoreanAddressee(message);
   const selectOnly = (targetId: string) =>
     scores.map(({ participantId }) => ({
       participantId,
@@ -193,11 +253,15 @@ function rankParticipants(
       participantId,
       score: participantId === lastSpeaker ? -1 : score,
     }));
-  if (addr.firstRef && firstSpeaker && firstSpeaker !== lastSpeaker)
-    return selectOnly(firstSpeaker);
-  if (addr.negLast) return excludeLast();
-  if (addr.lastAddr && !addr.otherAddr) return selectOnly(lastSpeaker);
-  if (addr.otherAddr && !addr.lastAddr) return excludeLast();
+  const addr = turn ? null : parseKoreanAddressee(message);
+  if (addr?.firstRef && firstSpeaker) return selectOnly(firstSpeaker);
+  const reference = turn ?? addr?.turn;
+  if (reference === 'other') return excludeLast();
+  if (reference === 'last') return selectOnly(lastSpeaker);
+  if (!addr) return base;
+  const ordered = [...base].sort((a, b) => b.score - a.score);
+  const top = ordered[0];
+  const gap = ordered.length >= 2 ? top!.score - ordered[1]!.score : 0;
   const scoreRow = (row: Float64Array) =>
     row[0]! + dot(query, row, 1) + dot(addr.vec, row, 1 + embeddingSize);
   const same = scoreRow(intent[0]!);
@@ -326,8 +390,9 @@ export class LocalMeetingSelector {
     return this.compare(
       clean(message),
       async (query, vector) => {
-        if (context && this.supports(noteEncoder, query))
-          return rankContext(message, query, vector, context);
+        const language = meetingLanguage(context?.replies.at(-1)?.text ?? message);
+        if (context && language && this.supports(noteEncoder[language], query))
+          return rankContext(message, query, vector, context, language);
         const scores = [];
         for (const action of Object.keys(examples) as MeetingNoteAction[]) {
           const value = examples[action];
@@ -343,7 +408,7 @@ export class LocalMeetingSelector {
     );
   }
 
-  /** Scores participants and reports `needsReply: 0` only on confident Korean closings. */
+  /** Scores participants and reports `needsReply: 0` only on confident closings. */
   async select(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null> {
     if (input.participants.length < 2) return null;
     const { message, participants, firstSpeaker, lastSpeaker } = meetingTexts(input);
@@ -354,9 +419,18 @@ export class LocalMeetingSelector {
     if (!described.some(Boolean) && participants.some((person) => !person.turns.length))
       return null;
     return this.compare(message, async (query, vector) => {
-      const koreanClassifier =
-        this.supports(participant.encoder, query) && /\p{Script=Hangul}/u.test(message);
-      if (koreanClassifier && (await isLocalClosing(query, message, vector))) {
+      const language = meetingLanguage(message);
+      const koreanClassifier = language === 'ko' && this.supports(participant.encoder, query);
+      const turn =
+        language === 'en' && this.supports(english.encoder, query)
+          ? englishTurn(message, query)
+          : null;
+      if (
+        (turn === 'close' &&
+          !message.normalize('NFKC').includes('?') &&
+          !REQUEST_ENDING.test(message)) ||
+        (koreanClassifier && (await isLocalClosing(query, message, vector)))
+      ) {
         return {
           scores: participants.map(({ participantId }, index) => ({
             participantId,
@@ -439,9 +513,9 @@ export class LocalMeetingSelector {
           history: historyScore,
         });
       }
-      if (lastSpeaker && koreanClassifier) {
+      if (lastSpeaker && (koreanClassifier || turn)) {
         return {
-          scores: rankParticipants(scores, query, message, lastSpeaker, firstSpeaker),
+          scores: rankParticipants(scores, query, message, lastSpeaker, firstSpeaker, turn),
         };
       }
       return { scores: blendedScores(scores) };

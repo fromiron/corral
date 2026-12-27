@@ -11,6 +11,7 @@ import {
   type MeetingMinutes,
   type MeetingNoteLine,
   type MeetingState,
+  meetingTextKey as sameWords,
 } from '@corral/contracts';
 import { sha256Hex } from './definition-hash.ts';
 
@@ -39,12 +40,7 @@ function emptyBoard(): MeetingBoardState {
 export const meetingNoteLine = (line: MeetingNoteLine) =>
   typeof line === 'string' ? { text: line } : line;
 
-export const sameWords = (text: string) =>
-  text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, ' ')
-    .trim();
+export { sameWords };
 
 const core = (importance: MeetingImportance | undefined) =>
   importance === 'core' ? { importance } : {};
