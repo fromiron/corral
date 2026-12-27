@@ -313,9 +313,10 @@ export class ReviewService {
     },
   ): string {
     // Refused and reopened drafts cannot reliably identify the original comment set.
+    const commentIds = [...new Set(input.commentIds)].sort();
     const prefix = input.commandId && `batch_${digest(input.commandId).slice(0, 32)}_`;
     const id = prefix
-      ? prefix + digest({ ...input, sessionId, commentIds: [...new Set(input.commentIds)].sort() })
+      ? prefix + digest({ ...input, sessionId, commentIds })
       : `batch_${randomUUID().slice(0, 8)}`;
     return this.db
       .transaction(() => {
@@ -328,6 +329,15 @@ export class ReviewService {
             return prior.id;
           }
         }
+        const owned = this.db
+          .prepare(
+            `SELECT 1 FROM ${publishedWorkSessions} s WHERE s.id = ? AND
+             (SELECT COUNT(*) FROM review_comments WHERE session_id = s.id
+              AND id IN (SELECT value FROM json_each(?))) = ?`,
+          )
+          .get(sessionId, JSON.stringify(commentIds), commentIds.length);
+        if (!owned)
+          throw new WorkspaceError('TARGET_NOT_FOUND', 'No such session or review comment.');
         this.db
           .prepare(
             `INSERT INTO feedback_batches (id, session_id, intent, run_id, execution_id, text, state,
@@ -349,8 +359,7 @@ export class ReviewService {
             `UPDATE review_comments SET state = 'submitted', batch_id = ?, updated_at = ?
              WHERE id = ? AND session_id = ? AND state = 'draft'`,
           );
-          for (const commentId of input.commentIds)
-            mark.run(id, now(this.clock), commentId, sessionId);
+          for (const commentId of commentIds) mark.run(id, now(this.clock), commentId, sessionId);
         }
         return id;
       })

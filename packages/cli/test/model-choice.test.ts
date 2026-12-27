@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,7 +86,7 @@ async function fixture(
     });
     return { code, output: output.at(-1) ?? '' };
   }
-  return { cli, endpoint, efforts, attach };
+  return { cli, endpoint, efforts, attach, root };
 }
 
 const brief = ['--text', 'Answer briefly.'];
@@ -228,19 +228,26 @@ it('reads and clears an existing goal with no configured models', async () => {
   expect(endpoint.models).toEqual([]);
 });
 
-it('preserves the saved external agent and its configuration without a Pi connection', async () => {
-  const { cli, attach, endpoint } = await fixture([]);
+async function registeredAgent() {
+  const { cli, attach, endpoint, root } = await fixture([]);
   const server = await attach();
   const http = await studioHttp(server);
+  const log = join(root, 'acp.jsonl');
   const agent = fileURLToPath(new URL('../../adapter-acp/test/acp-fixture.mjs', import.meta.url));
   const { agentId } = await http.json<{ agentId: string }>('/external-agents', {
     method: 'POST',
     body: JSON.stringify({
       preset: 'custom',
       command: [process.execPath, agent],
+      environment: [{ name: 'ACP_FIXTURE_LOG', value: log }],
       protocolPreference: 'v1',
     }),
   });
+  return { cli, endpoint, server, http, agentId, log };
+}
+
+it('preserves the saved external agent and its configuration without a Pi connection', async () => {
+  const { cli, server, endpoint, http, agentId } = await registeredAgent();
   const config = {
     model: { configId: 'model', value: 'beta' },
     reasoning: { configId: 'thinking', value: 'high' },
@@ -254,6 +261,10 @@ it('preserves the saved external agent and its configuration without a Pi connec
       expectedRevision: revision,
     }),
   });
+  const unconfirmed = await cli('exec', '--text', '@say Done', '--effort', 'medium');
+  expect(unconfirmed.code).toBe(1);
+  expect(unconfirmed.output).toContain('--effort medium');
+  expect(server.coordinator.listRuns()).toEqual([]);
   const result = await cli('exec', '--text', '@say Done');
   expect(result.code, result.output).toBe(0);
   const { runId } = JSON.parse(result.output);
@@ -262,4 +273,52 @@ it('preserves the saved external agent and its configuration without a Pi connec
     externalAgentConfig: config,
   });
   expect(endpoint.models).toEqual([]);
+});
+
+async function acpSession() {
+  const { cli, server, http, agentId, log } = await registeredAgent();
+  await http.json(`/external-agents/${agentId}/discover-catalog`, {
+    method: 'POST',
+    body: '{}',
+  });
+  const { session } = await http.json<{ session: WorkSession }>('/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ projectId: 'default', title: 'Saved ACP agent' }),
+  });
+  const config = {
+    model: { configId: 'model', value: 'default' },
+    reasoning: { configId: 'thinking', value: 'high' },
+  };
+  const choice = { modelProfile: 'acp-only', externalAgent: { agentId, config } };
+  const path = `/sessions/${session.sessionId}`;
+  await http.json(path, {
+    method: 'PATCH',
+    body: JSON.stringify({ choice, expectedRevision: session.revision }),
+  });
+  const run = (effort: string) =>
+    cli('exec', '--text', '@say Done', '--session', session.sessionId, '--effort', effort);
+  return { run, log, server, http, path, choice };
+}
+
+it('sends the requested effort to the saved ACP reasoning option for one request', async () => {
+  const { run, log, http, path, choice } = await acpSession();
+  const result = await run('medium');
+  expect(result.code, result.output).toBe(0);
+  const settings = readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .filter((entry) => entry.event === 'set_config_option' && entry.configId !== 'model');
+  expect(settings).toEqual([{ event: 'set_config_option', configId: 'thinking', value: 'medium' }]);
+  expect((await http.json<WorkSession>(path)).choice).toEqual(choice);
+});
+
+it('rejects unsupported ACP effort before dispatching the saved agent', async () => {
+  const { run, log, server } = await acpSession();
+  const before = readFileSync(log, 'utf8');
+  const result = await run('max');
+  expect(result.code).toBe(1);
+  expect(result.output).toContain('--effort max');
+  expect(server.coordinator.listRuns()).toEqual([]);
+  expect(readFileSync(log, 'utf8')).toBe(before);
 });

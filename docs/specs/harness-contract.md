@@ -57,7 +57,7 @@
 
 [직접 모드의 명시적 검사](workbench.md#직접-모드의-스냅숏-검사)는 세션과 작업 ID가 소유하는 `direct_snapshot`으로 기록한다. 의존성을 준비할 때와 검사 명령을 시작할 때마다 직접 모드, 폴더 식별자, 등록한 검사와 설정 판, 프로젝트 승인, 캡처한 사본의 실행 내용과 지문을 확인한다. 준비와 검사 프로세스 그룹의 종료를 확인한 뒤에만 임시 사본과 전용 저장소를 지운다. 서버가 중단되면 재실행하지 않고 미확인 판정과 정리 미확인을 남긴다. 직접 모드의 자동 검사는 계속 `direct_mode`로 건너뛰며 필수 검사는 작업 사본이 있어야 한다.
 
-[실행기](../../apps/server/src/files/verification.ts)는 명령이 정상적으로 끝나고 대상과 정리를 확인하면 종료 코드 0을 `pass`, 그 밖의 코드를 `fail`로 기록한다. 출력 문구나 종료 코드 127만으로 기동 오류를 추정하지 않는다. 검사 중 파일이 바뀌면 출력과 종료 코드를 보존하고 `completed`와 `inconclusive`, 사유 `target_changed`를 남긴다. 실행 환경·기동·시간 초과·시그널·격리·대상 확인·정리 오류는 `error`와 `inconclusive`로 기록하며 [보고서](../../packages/contracts/src/verification.ts)의 `reason`으로 구분한다. 취소한 검사는 `not_evaluated`다.
+[실행기](../../apps/server/src/files/verification.ts)는 명령이 정상적으로 끝나고 대상과 정리를 확인하면 종료 코드 0을 `pass`, 그 밖의 코드를 `fail`로 기록한다. Linux의 백그라운드 검사도 실행 대상을 직접 시작하고, 시작한 뒤 CPU와 I/O 우선순위를 낮춘다. 우선순위 조정 실패는 검사 판정에 영향을 주지 않는다. 출력 문구나 종료 코드 127만으로 기동 오류를 추정하지 않는다. 검사 중 파일이 바뀌면 출력과 종료 코드를 보존하고 `completed`와 `inconclusive`, 사유 `target_changed`를 남긴다. 실행 환경·기동·시간 초과·시그널·격리·대상 확인·정리 오류는 `error`와 `inconclusive`로 기록하며 [보고서](../../packages/contracts/src/verification.ts)의 `reason`으로 구분한다. 취소한 검사는 `not_evaluated`다.
 
 로컬 검사에 `preparation: "pnpm_frozen"`을 저장하면 호스트가 [의존성 준비](../../apps/server/src/files/check-preparation.ts)를 계획한다. 생략하면 꺼진다. 모델 인자나 LSP 계획으로 선택할 수 없다. 설치는 네트워크를 쓸 수 있다. 네트워크를 차단하는 `linux-bwrap`을 요구하면 준비와 검사를 모두 거절하고 격리 수준을 유지한다.
 

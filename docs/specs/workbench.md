@@ -75,7 +75,7 @@ HTTP 경로는 [API](api-contract.md)의 `/api/v1` 기준이다. 요청은 호�
 
 원본이 연결된 직접 모드 대화에서만 [스냅숏 검사](api-contract.md#혼동하기-쉬운-경계)를 시작할 수 있다. 작업 사본, PR 검토 계보, 독립 검토 초안은 대상에서 제외한다. 공유 개발 중에도 원본에 쓰는 작업이 진행 중이거나 종료 미확인이면 `RUN_ALREADY_ACTIVE`로 거절한다. 캡처 전후에 연결과 실제 폴더의 식별자를 확인하고, 검사 접수가 끝나면 원본 점유를 푼다.
 
-[캡처](../../apps/server/src/files/direct-checkpoints.ts)는 Git 저장소와 일반 폴더 모두에서 디스크에 저장된 일반 파일을 읽는다. stage한 버전과 현재 내용이 다르면 현재 내용을 쓴다. 무시된 미추적 파일, 자격 증명 파일, 관리 디렉터리, 심볼릭 링크와 특수 파일을 제외한다. 한도는 10,000개, 파일당 8 MiB, 전체 64 MiB다. 한도 초과는 `LIMIT_REACHED`, Git 미설치는 `GIT_NOT_INSTALLED`, 캡처 중 파일 변경은 `REVISION_CONFLICT`로 거절한다. 일부 파일만 담은 결과나 대체 지문으로 검사하지 않는다.
+[캡처](../../apps/server/src/files/direct-checkpoints.ts)는 Git 저장소와 일반 폴더 모두에서 디스크에 저장된 일반 파일을 읽는다. stage한 버전과 현재 내용이 다르면 현재 내용을 쓴다. 무시된 미추적 파일, 자격 증명 파일, 관리 디렉터리, 심볼릭 링크와 특수 파일을 제외한다. 한도는 10,000개, 파일당 8 MiB, 전체 64 MiB다. 한도 초과는 `LIMIT_REACHED`, Git 미설치는 `GIT_NOT_INSTALLED`, 캡처 중 파일 변경은 `REVISION_CONFLICT`로 거절한다. 파일 목록에 UTF-8로 읽을 수 없는 경로가 있으면 `CAPABILITY_DENIED`로 거절한다. 일부 파일만 담은 결과나 대체 지문으로 검사하지 않는다.
 
 원본 밖에 [검사 전용 Git 저장소](../../apps/server/src/files/snapshot-verifications.ts)를 새로 만들고 그 안의 tree로 임시 detached 사본을 만든다. 원본의 인덱스·ref·워크트리 등록을 바꾸지 않고 세션의 복원점 저장소나 과거 객체를 연결하지 않는다. 캡처 이후 원본을 편집해도 검사 대상은 그대로다. [검증 사례](../../apps/server/test/direct-folder.test.ts)
 

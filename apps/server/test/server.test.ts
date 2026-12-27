@@ -1602,8 +1602,55 @@ describe('review feedback', () => {
     };
     db = openDatabase(join(workspace, '.corral-state/corral.db'));
     const ids = db.prepare('SELECT id FROM feedback_batches').pluck();
-    return { ws, sessionId, batch, draft, db, ids, server, call, options };
+    return { ws, sessionId, commentId, batch, draft, db, ids, server, call, options };
   }
+
+  it('keeps the command available to the owning session after rejecting foreign feedback', async () => {
+    const { ws, server, call, sessionId, commentId, batch, ids } = await feedback();
+    const other = await newSession(server, call);
+    const request = { ...batch, commandId: 'cmd_feedback' };
+    const post = (session: string) =>
+      call(`${server.url}/api/v1/sessions/${session}/feedback`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+    const rejected = await post(other);
+    expect(rejected.status).toBe(404);
+    expect(await rejected.json()).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
+    expect(ids.all()).toEqual([]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'draft', batchId: null }]);
+
+    const accepted = await post(sessionId);
+    expect(accepted.status).toBe(201);
+    const first = await accepted.json();
+    expect(first).toEqual({ batchId: expect.any(String) });
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'submitted', ...first }]);
+    for (const state of ['submitted', 'draft']) {
+      if (state === 'draft') await ws.setCommentState(sessionId, commentId, 'draft');
+      const replay = await post(sessionId);
+      expect(replay.status).toBe(201);
+      expect(await replay.json()).toEqual(first);
+      expect(await ws.comments(sessionId)).toMatchObject([{ state }]);
+    }
+    await expect(ws.recordFeedback(other, request)).rejects.toMatchObject({
+      status: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+    expect(ids.all()).toEqual([first.batchId]);
+  });
+
+  it('rejects a missing session or one unknown comment without partially submitting a batch', async () => {
+    const { ws, sessionId, batch, ids } = await feedback();
+    const missing = { status: 404, code: 'TARGET_NOT_FOUND' };
+    await expect(ws.recordFeedback('missing', batch)).rejects.toMatchObject(missing);
+    const commentIds = [...batch.commentIds, 'missing'];
+    await expect(ws.recordFeedback(sessionId, { ...batch, commentIds })).rejects.toMatchObject(
+      missing,
+    );
+    expect(ids.all()).toEqual([]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'draft', batchId: null }]);
+  });
 
   it('returns the original batch after a lost reply without resubmitting a reopened draft', async () => {
     const { ws, sessionId, batch, draft, ids } = await feedback();

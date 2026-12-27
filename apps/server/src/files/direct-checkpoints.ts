@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -119,6 +120,8 @@ export class DirectCheckpointStore {
           { env: scopeEnv },
         )
       ).stdout;
+      if (verification && !isUtf8(paths))
+        throw new ToolRefusal('CAPABILITY_DENIED', 'Snapshot file paths must use UTF-8.');
       const files = [
         ...new Set(
           paths

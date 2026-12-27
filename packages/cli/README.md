@@ -36,7 +36,7 @@ For live requests, `run` and `exec` use the first applicable choice in this orde
 
 If several models are ready and no choice applies, the CLI lists the exact `--model-profile` options before starting work. If none are ready, [connect a provider](../../docs/guides/models.md) in **Settings → Models → Connections**.
 
-Saved choices keep their reasoning and external agent settings. Use `--effort <level>` to override the reasoning level for one request. Neither flag changes saved settings. If the selected model or reasoning level is unavailable, the CLI stops without trying another choice.
+Saved choices keep their reasoning and external agent settings. Use `--effort <level>` to override the reasoning level for one request. Neither flag changes saved settings. For a saved ACP model, the level must match a reasoning value the agent reported for that model. If the CLI cannot confirm support for the selected model or level, it stops before starting a run.
 
 ### Conversation goals
 

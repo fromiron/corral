@@ -25,7 +25,7 @@ import {
   preparationInputs,
   privateInstallation,
 } from './check-preparation.ts';
-import { backgroundLaunch } from './check-priority.ts';
+import { lowerBackgroundPriority } from './check-priority.ts';
 import { checkGitEnvironment, git, gitText } from './git.ts';
 import { ExecutableMissing } from './launch-fingerprint.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
@@ -153,8 +153,6 @@ export class VerificationRunner {
       output: CheckOutput,
       preparing: boolean,
     ) => {
-      const launch =
-        input.priority === 'background' ? backgroundLaunch(direct.executable, direct.args) : direct;
       const outcome = await new Promise<{
         code: number | null;
         signal: string | null;
@@ -206,7 +204,7 @@ export class VerificationRunner {
             finish(null, null, true);
             return;
           }
-          child = this.spawn(launch.executable, launch.args, {
+          child = this.spawn(direct.executable, direct.args, {
             cwd: directory,
             shell: false,
             detached: process.platform !== 'win32',
@@ -215,6 +213,7 @@ export class VerificationRunner {
               : ['ignore', 'pipe', 'pipe'],
             env,
           });
+          if (child.pid && input.priority === 'background') lowerBackgroundPriority(child.pid);
           if (input.isolation) {
             let info = '';
             child.stdio[3]?.on('data', (chunk: Buffer) => {

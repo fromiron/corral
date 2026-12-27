@@ -327,6 +327,49 @@ describe('explicit direct snapshot verification', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'linux').each([true, false])(
+    'rejects non-UTF-8 filenames before admitting a partial snapshot (git=%s)',
+    async (isGit) => {
+      const s = await directFolder(false, isGit);
+      try {
+        const body = await snapshotIntent(s);
+        writeFileSync(join(s.root, 'good.txt'), 'good');
+        writeFileSync(Buffer.concat([Buffer.from(`${s.root}/bad-`), Buffer.from([0xff])]), 'bad');
+        if (isGit) execFileSync('git', ['add', '.'], { cwd: s.root });
+        await expect(s.service.startSnapshotVerification('session_1', body)).rejects.toMatchObject({
+          code: 'CAPABILITY_DENIED',
+          message: expect.stringContaining('UTF-8'),
+        });
+        expect(folderWriters(s.db)).toEqual([]);
+        expect(s.service.snapshotVerifications('session_1').records).toEqual([]);
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it('preserves a leading UTF-8 BOM in the first filename of a snapshot', async () => {
+    const root = temp();
+    const store = new DirectCheckpointStore(temp());
+    const name = '\ufeff한글.txt';
+    writeFileSync(join(root, name), 'content');
+    const { tree } = await store.capture(
+      root,
+      false,
+      async (dir, path) => {
+        const bytes = readFileSync(join(dir, path));
+        return { bytes, size: bytes.length };
+      },
+      { excludedRoots: [] },
+    );
+    if (!tree) throw new Error('Missing snapshot tree');
+    const names = execFileSync('git', ['ls-tree', '-z', '--name-only', tree], {
+      cwd: store.directory,
+    });
+    expect(names).toEqual(Buffer.from(`${name}\0`));
+  });
+
   it('refuses active and uncertain writers on a shared host, oversized files and missing Git without admission', async () => {
     const s = await directFolder(true);
     try {

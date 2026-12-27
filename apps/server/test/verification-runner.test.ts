@@ -162,9 +162,13 @@ describe('owned verification runner', { timeout: 25000 }, () => {
     expect(git('rev-parse', 'HEAD')).not.toBe(before);
     expect(report).toMatchObject({ tree: f.input.tree, sourceHead: before });
   });
-  it.skipIf(process.platform !== 'linux').each([false, true])(
-    'namespace cleanup owns detached descendants (cancel=%s)',
-    async (cancelled) => {
+  it.skipIf(process.platform !== 'linux').each([
+    [false, undefined],
+    [true, undefined],
+    [true, 'background'],
+  ] as const)(
+    'namespace cleanup owns detached descendants (cancel=%s, priority=%s)',
+    async (cancelled, priority) => {
       const f = fixture(
         `import {spawn} from 'node:child_process'; spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'}).unref(); console.log('READY'); ${cancelled ? 'setInterval(()=>{},1000);' : ''}`,
       );
@@ -178,7 +182,10 @@ describe('owned verification runner', { timeout: 25000 }, () => {
           return child;
         },
       });
-      const report = await runner.run({ ...f.input, isolation: 'linux-bwrap' }, cancel.signal);
+      const report = await runner.run(
+        { ...f.input, priority, isolation: 'linux-bwrap' },
+        cancel.signal,
+      );
       expect(report, report.output.text).toMatchObject({
         state: cancelled ? 'cancelled' : 'completed',
         verdict: cancelled ? 'not_evaluated' : 'pass',
@@ -321,16 +328,49 @@ describe('owned verification runner', { timeout: 25000 }, () => {
     expect(report).toMatchObject({ state: 'error', verdict: 'inconclusive' });
     expect(launched).toEqual(process.platform === 'linux' ? ['/usr/bin/bwrap'] : []);
   });
-  it('keeps a real failure even when it prints module not found and exits 127', async () => {
-    const f = fixture("console.error('module not found'); process.exit(127)");
-    const report = await new VerificationRunner({ clock: f.clock, timers: systemTimers }).run(
-      f.input,
-      cancellation().signal,
-    );
-    expect(report).toMatchObject({ state: 'completed', verdict: 'fail', exitCode: 127 });
-    expect(report.output.text).toContain('module not found');
-    expect(report.reason).toBeUndefined();
-  });
+  it.skipIf(process.platform !== 'linux').each(['bad interpreter', 'missing', 'not executable'])(
+    'reports a startup failure at either priority when ./check cannot start (%s)',
+    async (problem) => {
+      const f = fixture('');
+      if (problem !== 'missing') {
+        writeFileSync(
+          join(f.root, 'check'),
+          problem === 'bad interpreter' ? '#!/nonexistent/corral-interpreter\n' : '#!/bin/sh\n',
+          { mode: problem === 'not executable' ? 0o644 : 0o755 },
+        );
+        execFileSync('git', ['add', 'check'], { cwd: f.root });
+        f.input.tree = execFileSync('git', ['write-tree'], { cwd: f.root }).toString().trim();
+      }
+      const runner = new VerificationRunner({ clock: f.clock, timers: systemTimers });
+      for (const priority of [undefined, 'background'] as const) {
+        const onSpawn = vi.fn();
+        const report = await runner.run(
+          { ...f.input, priority, command: { ...f.input.command, argv: ['./check'] }, onSpawn },
+          cancellation().signal,
+        );
+        expect(report).toMatchObject({
+          state: 'error',
+          verdict: 'inconclusive',
+          reason: 'start_failed',
+          cleanupConfirmed: true,
+        });
+        expect(onSpawn).not.toHaveBeenCalled();
+      }
+    },
+  );
+  it.each([undefined, 'background'] as const)(
+    'keeps a real failure even when it prints module not found and exits 127 (priority=%s)',
+    async (priority) => {
+      const f = fixture("console.error('module not found'); process.exit(127)");
+      const report = await new VerificationRunner({ clock: f.clock, timers: systemTimers }).run(
+        { ...f.input, priority },
+        cancellation().signal,
+      );
+      expect(report).toMatchObject({ state: 'completed', verdict: 'fail', exitCode: 127 });
+      expect(report.output.text).toContain('module not found');
+      expect(report.reason).toBeUndefined();
+    },
+  );
   it.skipIf(process.platform === 'win32')(
     'distinguishes a signal from a test failure',
     async () => {
