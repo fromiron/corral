@@ -2221,6 +2221,38 @@ export class Coordinator {
     return resolvePermissionMode(this.permissionDefaults?.(sessionId) ?? {}, request);
   }
 
+  private revisionRequest(
+    work: WorkRequest,
+    failed: NonNullable<WorkRequest['failures']>[number],
+  ): ResolvedInput {
+    const feedback =
+      failed.condition === 'checks'
+        ? checkFeedback({ currentRunId: failed.runId, checks: work.checks }, this.failedCheckOutput)
+        : '';
+    return {
+      name: 'Revision request',
+      kind: 'run_input',
+      artifactVersionId: null,
+      text:
+        'Revise the previous result. Address this evidence, preserve the original requirements and check the result again.\n' +
+        failed.summary +
+        feedback,
+    };
+  }
+
+  private resumeInputs(source: StoredRun, work: InterruptedWork) {
+    const inputs = continuationInputs(work);
+    let run: StoredRun | null = source;
+    while (run?.snapshot.recoveryOf) run = this.store.getRun(run.snapshot.recoveryOf.sourceRunId);
+    if (run && run.snapshot.round > 1) {
+      const request = this.store.getWorkRequest(run.snapshot.requestId);
+      const failed = request?.failures?.at(-1);
+      if (request && failed && failed.runId === request.runIds[run.snapshot.round - 2])
+        inputs.push(this.revisionRequest(request, failed));
+    }
+    return inputs;
+  }
+
   private reviseWork(work: WorkRequest) {
     const failed = work.failures?.at(-1);
     const source = this.store.getRun(work.currentRunId);
@@ -2272,15 +2304,7 @@ export class Coordinator {
                   },
                 ]
               : []),
-            {
-              name: 'Revision request',
-              kind: 'run_input',
-              artifactVersionId: null,
-              text:
-                'Revise the previous result. Address this evidence, preserve the original requirements and check the result again.\n' +
-                failed.summary +
-                (failed.condition === 'checks' ? checkFeedback(work, this.failedCheckOutput) : ''),
-            },
+            this.revisionRequest(work, failed),
           ],
         },
         goalWork: work.options.goal ? { kind: 'continue', runId: source.runId } : undefined,
@@ -3004,6 +3028,9 @@ export class Coordinator {
           message: 'The selected model, checks or resources changed.',
         });
     }
+    const extraInputs = continuation
+      ? this.resumeInputs(continuation.source, continuation.work)
+      : revisionOf?.inputs;
     const runId = this.ids.next('run');
     const requestId = previousRound?.requestId ?? this.ids.next('request');
     const round = (previousRound?.round ?? 0) + 1;
@@ -3043,11 +3070,10 @@ export class Coordinator {
           phase: 'working',
           paused: false,
           maxContinuations: limit,
-          remainingContinuations:
-            continuation && handoff
-              ? this.store.getWorkRequest(continuation.source.snapshot.requestId)!
-                  .remainingContinuations
-              : limit,
+          remainingContinuations: continuation
+            ? this.store.getWorkRequest(continuation.source.snapshot.requestId)!
+                .remainingContinuations
+            : limit,
         };
     if (handoff?.automaticChecks) {
       const dropped = checkIds.filter((id) => !checks?.checkIds.includes(id));
@@ -3360,8 +3386,7 @@ export class Coordinator {
         });
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
-    if (continuation) run.continuationInputs = continuationInputs(continuation.work);
-    if (revisionOf) run.continuationInputs = revisionOf.inputs;
+    if (extraInputs) run.continuationInputs = extraInputs;
     this.live.set(runId, run);
     const becameLive = this.onRunStarted;
     if (becameLive)

@@ -448,7 +448,7 @@ async function gitMeeting(
   const dbFile = join(root, 'state', '.corral-state', 'corral.db');
   let db = openDatabase(dbFile);
   const interrupt = async (gate: Gate) => {
-    const image = join(root, 'interrupted.sqlite');
+    const image = join(root, 'interrupted-' + attempt + '.sqlite');
     db.prepare('VACUUM INTO ?').run(image);
     await current.handoffs.cancel(id, request.commandId);
     gate.open();
@@ -825,6 +825,33 @@ it.each(['ask', 'accept_edits', 'accept_checks'] as const)(
   },
   15000,
 );
+
+it('keeps the failed command and output through repeated restarts during a repair', async () => {
+  const f = await gitMeeting(null, true, ['lint', 'unit']);
+  const before = f.pause(1);
+  const repair = f.pause(3);
+  const resumed = f.pause(4);
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  f.target(handoff.targetSessionId);
+  await vi.waitFor(() => expect(before.waiting).toBe(1), WAIT);
+  await f.interrupt(before);
+  await vi.waitFor(() => expect(repair.waiting).toBe(1), WAIT);
+  await f.interrupt(repair);
+  await vi.waitFor(() => expect(resumed.waiting).toBe(1), WAIT);
+  const { server } = await f.interrupt(resumed);
+  await vi.waitFor(() => expect(f.replies).toHaveLength(2), WAIT);
+  expect(f.replies[1]?.revision).toContain('Failed checks: unit');
+  expect(f.replies[1]?.revision).toContain('fix missing');
+  expect(f.replies[1]?.revision).not.toContain('lint');
+  await vi.waitFor(
+    () => expect(server.coordinator.hasPendingWork(handoff.targetSessionId)).toBe(false),
+    WAIT,
+  );
+  const { result } = await f.waitFor('started');
+  expect(result).toMatchObject({ phase: 'completed', repairCount: 1 });
+  const snapshot = server.coordinator.getRunSnapshot(result!.runId)!;
+  expect(server.coordinator.getWorkRequest(snapshot.requestId)?.remainingContinuations).toBe(0);
+}, 20000);
 
 it('stops the active repair after a restart through the original handoff', async () => {
   const f = await gitMeeting(null, true, ['unit']);
