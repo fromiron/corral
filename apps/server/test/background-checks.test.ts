@@ -242,6 +242,54 @@ async function setup(
   };
 }
 
+it('names a missing manual executable without exposing its path or arguments', async () => {
+  const s = await setup();
+  const command = join(s.root, 'private', 'missing-tool');
+  await s.register([{ ...check('unit', ''), argv: [command, '--private'] }]);
+  await expect(s.ws.verify(s.sessionId, 'unit')).rejects.toMatchObject({
+    status: 404,
+    code: 'CHECK_COMMAND_NOT_FOUND',
+    message: 'Command not found: missing-tool',
+  });
+  expect(s.reports()).toEqual([]);
+});
+
+it('records a missing command separately from an unreadable fingerprint without failing the run', async () => {
+  const s = await setup({ 'not-executable': 'text' });
+  const checks = [
+    { ...check('unit', ''), argv: ['corral-missing-tool', '--private'] },
+    { ...check('other', ''), argv: ['./not-executable'] },
+  ];
+  await s.register(checks);
+  const run = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue().map((row) => row.state)).toEqual(['skipped', 'skipped']),
+    WAIT,
+  );
+  await s.register([{ ...checks[0]!, argv: ['replacement'] }]);
+  const result = await s.bundle(run);
+  expect(result.checkQueue).toEqual([
+    {
+      commandId: 'unit',
+      name: 'Unit',
+      state: 'skipped',
+      reason: 'command_not_found',
+      missingCommand: 'corral-missing-tool',
+      attempts: 0,
+    },
+    {
+      commandId: 'other',
+      name: 'Other',
+      state: 'skipped',
+      reason: 'fingerprint_unavailable',
+      attempts: 0,
+    },
+  ]);
+  expect(result.verdict).toMatchObject({ runStatus: 'succeeded', checks: { kind: 'not_run' } });
+  expect(result.checks).toEqual([]);
+  expect(s.reports()).toEqual([]);
+});
+
 it('pairs fixed structural checks without a registered command, survives reopen and never reuses the wrong head', async () => {
   const seen: string[][] = [];
   const s = await setup(

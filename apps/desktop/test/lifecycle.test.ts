@@ -1,7 +1,19 @@
-import { closeSync, mkdtempSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopCommandPath } from '../src/command-path.ts';
 import {
   makeQuitShortcutHandler,
   openServerLog,
@@ -16,6 +28,84 @@ import {
   trayRunState,
 } from '../src/lifecycle.ts';
 import { recentWorkspaces } from '../src/security.ts';
+
+describe.skipIf(process.platform === 'win32')('desktop command discovery', () => {
+  let home: string;
+  let local: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'corral-command-'));
+    local = join(home, '.local/bin');
+    mkdirSync(local, { recursive: true });
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  function fixture(body: string) {
+    const shell = join(home, 'fixture-shell');
+    writeFileSync(shell, `#!${process.execPath}\nconst fs = require('node:fs');\n${body}`, {
+      mode: 0o700,
+    });
+    return {
+      platform: 'linux' as const,
+      home,
+      env: { PATH: '/inherited', SHELL: shell },
+      terminal: false,
+    };
+  }
+
+  it('finds a standard tool and its env shebang interpreter without changing inherited priority', async () => {
+    const options = fixture('process.exit(1)');
+    const path = desktopCommandPath(options);
+    expect(path.initial?.split(':')[0]).toBe('/inherited');
+    symlinkSync(process.execPath, join(local, 'test-node'));
+    writeFileSync(join(local, 'test-check'), '#!/usr/bin/env test-node\nconsole.log("passed");\n', {
+      mode: 0o700,
+    });
+    expect(
+      execFileSync('test-check', { env: { PATH: path.initial } })
+        .toString()
+        .trim(),
+    ).toBe('passed');
+    expect(await path.ready).toBe(path.initial);
+  });
+
+  it('adds only PATH from one noisy login shell, including for later server starts', async () => {
+    const manager = join(home, 'manager bin');
+    mkdirSync(manager);
+    const options = fixture(`
+      if (fs.readFileSync(0).length) process.exit(2);
+      fs.appendFileSync('calls', '1');
+      console.log('PATH=/noise');
+      console.error('ignored');
+      fs.writeSync(3, '/inherited:' + process.cwd() + '/manager bin:.:relative::/inherited');
+    `);
+    const path = desktopCommandPath(options);
+    const ready = await path.ready;
+    expect(ready?.split(':')).toEqual([...path.initial!.split(':'), manager]);
+    expect(await path.ready).toBe(ready);
+    expect(readFileSync(join(home, 'calls'), 'utf8')).toBe('1');
+  });
+
+  it.each(['process.exit(5)', 'setInterval(() => {}, 1000)'])(
+    'discards partial PATH on %s',
+    async (end) => {
+      const options = fixture(
+        `fs.writeFileSync('probed', '1'); fs.writeSync(3, '/untrusted'); ${end}`,
+      );
+      const path = desktopCommandPath({ ...options, timeoutMs: 600 });
+      expect(await path.ready).toBe(path.initial);
+      expect(existsSync(join(home, 'probed'))).toBe(true);
+    },
+  );
+
+  it('leaves Windows alone and never probes from a terminal', async () => {
+    const options = fixture("fs.writeFileSync('probed', '1')");
+    const windows = desktopCommandPath({ ...options, platform: 'win32' });
+    expect(await windows.ready).toBe(options.env.PATH);
+    const terminal = desktopCommandPath({ ...options, terminal: true });
+    expect(await terminal.ready).toBe(terminal.initial);
+    expect(existsSync(join(home, 'probed'))).toBe(false);
+  });
+});
 
 it('simultaneous runs share a blocker and terminal runs release it', () => {
   const power = { start: vi.fn(() => 17), stop: vi.fn() };
