@@ -3,6 +3,7 @@ import { constants, existsSync } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
 import { delimiter, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { canonicalJson, type RegisteredCheck } from '@corral/contracts';
+import { desktopCommandPathReady } from '../processes/command-path.ts';
 import { isolatedCheckLaunch } from './check-isolation.ts';
 import { git } from './git.ts';
 
@@ -52,6 +53,7 @@ export async function executablePath(
   root: string,
   environment?: NodeJS.ProcessEnv,
 ) {
+  if (!environment && desktopCommandPathReady) await desktopCommandPathReady;
   const env = environment ?? process.env;
   const candidates =
     command.includes('/') || command.includes('\\') || isAbsolute(command)
@@ -80,6 +82,11 @@ export async function executablePath(
   throw new Error('registered executable is unavailable');
 }
 
+async function executableIdentity(program: string, path: string) {
+  const content = await fileHash(path);
+  return /[\\/]/.test(program) || isAbsolute(program) ? content : hash({ path, content });
+}
+
 /** Private launch identity: public records receive only the resulting hash. */
 export async function launchFingerprint(
   directory: string,
@@ -88,7 +95,8 @@ export async function launchFingerprint(
   externalExecutables: string[] = [],
 ) {
   const root = await realpath(directory);
-  const executable = await executablePath(command.argv[0] as string, root);
+  const program = command.argv[0] as string;
+  const executable = await executablePath(program, root);
   const external = await Promise.all(
     externalExecutables.map(async (path) => {
       const resolved = await executablePath(path, root);
@@ -114,7 +122,7 @@ export async function launchFingerprint(
     fingerprint: hash({
       revision,
       command,
-      executable: await fileHash(executable),
+      executable: await executableIdentity(program, executable),
       files,
       ...(external.length ? { external } : {}),
       nodeVersion: process.version,
@@ -187,11 +195,13 @@ export async function treeLaunchFingerprint(
     ...(inTree(program) ? [program] : []),
   ]);
   const inside = found.get(program);
+  if (inTree(program) && inside === null)
+    throw new ExecutableMissing('registered executable is unavailable');
   if (inTree(program) && inside?.mode !== '100755')
     throw new Error('registered executable is unavailable');
   const executable = inTree(program)
     ? inside?.hash
-    : await fileHash(await executablePath(program, sourceDirectory));
+    : await executableIdentity(program, await executablePath(program, sourceDirectory));
   const files: Record<string, string | null> = {};
   for (const name of inputs) {
     const entry = isAbsolute(name) ? null : found.get(name);

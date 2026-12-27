@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -10,7 +10,7 @@ import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@cor
 import { afterEach, expect, it, vi } from 'vitest';
 import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
-import { startCorralServer } from '../src/index.ts';
+import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 });
 
@@ -241,6 +241,37 @@ async function setup(
     },
   };
 }
+
+it.skipIf(process.platform === 'win32')(
+  'uses a late desktop PATH for the first inspection and shebang launch',
+  async () => {
+    const s = await setup();
+    vi.stubEnv('PATH', process.env.PATH);
+    cleanups.push(() => {
+      vi.unstubAllEnvs();
+    });
+    symlinkSync(process.execPath, join(s.root, 'fixture-node'));
+    writeFileSync(
+      join(s.root, 'fixture-pnpm'),
+      '#!/usr/bin/env fixture-node\nconsole.log("checked");\n',
+      { mode: 0o700 },
+    );
+    await s.register([{ ...check('unit', ''), argv: ['fixture-pnpm'] }]);
+    let deliver!: (path: string) => void;
+    prepareDesktopCommandPath(
+      new Promise<string>((resolve) => {
+        deliver = resolve;
+      }),
+    );
+    const inspecting = s.files.inspectProjectTool('default', 'check', 'unit');
+    await new Promise((resolve) => setImmediate(resolve));
+    deliver(process.env.PATH + ':' + s.root);
+    const { fingerprint } = await inspecting;
+    const { verificationId } = await s.ws.verify(s.sessionId, 'unit');
+    const report = await s.files.waitVerification(verificationId);
+    expect(report).toMatchObject({ verdict: 'pass', fingerprint, output: { text: 'checked\n' } });
+  },
+);
 
 it('names a missing manual executable without exposing its path or arguments', async () => {
   const s = await setup();
