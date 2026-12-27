@@ -361,7 +361,7 @@ export function DecisionPanel({
 
 const lineOf = (point: PointEntry) => `${point.topic}: ${conclusionOf(point) ?? '—'}`;
 
-export const decidedLines = (lanes: MeetingLanes) =>
+const decidedLines = (lanes: MeetingLanes) =>
   lanes.settled.flatMap((entry) =>
     entry.kind === 'point'
       ? entry.chosen.length

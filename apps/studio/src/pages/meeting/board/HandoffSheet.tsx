@@ -7,7 +7,7 @@ import {
   type ModelChoice,
   SECRETARY_ID,
 } from '@corral/contracts';
-import { meetingCardLine, type WorkSession } from '@corral/core';
+import type { WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
@@ -23,14 +23,13 @@ import {
   Switch,
   Textarea,
 } from '@corral/react/components';
-import { Check, CircleHelp, Pencil, Plus } from '@corral/react/icons';
+import { Check, Pencil, Plus } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import { newCommandId } from '../../../sessionActions.ts';
 import { AutoModelMenu } from '../../../workbench/AutoModelMenu.tsx';
 import { firstLine } from '../../../workbench/conversationOutline.ts';
-import { DecisionDocument } from '../../../workbench/DecisionDocument.tsx';
 import { useReason } from '../../../workbench/handoffOutcome.tsx';
 import { hasUnsentInput, refreshHandoffs } from '../../../workbench/meetingHandoffs.ts';
 import { useMeetingPeople } from '../../../workbench/meetingPeople.ts';
@@ -41,21 +40,21 @@ import {
 } from '../../../workbench/modelChoice.ts';
 import { PermissionModePicker } from '../../../workbench/PermissionModePicker.tsx';
 import { type ProfileInfo, useModelProfiles } from '../../../workbench/useModels.ts';
-import type { MeetingLanes } from './boardModel.ts';
+import { cardName } from './boardModel.ts';
 import { semibold } from './DecisionCards.tsx';
-import { decidedLines, noting } from './DecisionPanel.tsx';
+import { noting } from './DecisionPanel.tsx';
 import {
   activeDecision,
-  agreedNames,
   type CriteriaEdit,
-  chosenNames,
   editedCriteria,
   type HandoffBase,
   handoffBases,
   handoffContent,
+  handoffLines,
+  handoffPreview,
+  NOTHING,
   ruledCriteria,
   sameContent,
-  undecidedLines,
 } from './handoffDraft.ts';
 
 const TITLE_MAX = 120;
@@ -95,7 +94,6 @@ function targetOptions(targets: readonly WorkSession[], lastActive: (iso: string
 export function HandoffSheet({
   session,
   view,
-  lanes,
   mode,
   open,
   onOpen,
@@ -105,7 +103,6 @@ export function HandoffSheet({
 }: {
   session: WorkSession;
   view: MeetingView;
-  lanes: MeetingLanes;
   mode: 'mock' | 'live';
   open: boolean;
   onOpen(open: boolean, done?: boolean): void;
@@ -156,12 +153,9 @@ export function HandoffSheet({
   const advisor = pending ? (pending.execution.advisor ?? null) : advisorEdit;
   const permissionMode = pending ? pending.permissionMode : permissionEdit;
 
-  const names = chosenNames(view);
-  const agreed = agreedNames(lanes);
-  const bases = handoffBases(
-    view,
-    names
-      ? t('decidedGoal', { names })
+  const bases = handoffBases(view, ({ chosen, agreed }) =>
+    chosen
+      ? t('decidedGoal', { names: chosen })
       : agreed
         ? t('agreedGoal', { names: agreed })
         : session.title,
@@ -170,16 +164,23 @@ export function HandoffSheet({
   const { goal: goalEdit = null, criteria: criteriaEdit = null } = draftEdit;
   const edit = (change: DraftEdit) => setEdit((now) => ({ ...now, ...change }));
   const sent = pending
-    ? view.decisions?.find((item) => item.versionId === pending.decisionVersionId)?.content
+    ? view.decisions?.find((item) => item.versionId === pending.decisionVersionId)
     : undefined;
-  const goal = sent?.goal ?? goalEdit ?? base.goal;
-  const written = sent ? sent.acceptanceCriteria.join('\n') : criteriaOf(criteriaEdit, base, view);
+  const goal = sent?.content.goal ?? goalEdit ?? base.goal;
+  const written = sent
+    ? sent.content.acceptanceCriteria.join('\n')
+    : criteriaOf(criteriaEdit, base, view);
   const criteria = linesOf(written);
-  const { goal: _goal, ...restLines } = base.rest;
   const restCount = linesIn(base.rest);
   const restKept = withoutRest !== base.key;
-  const decided = decidedLines(lanes);
-  const undecided = undecidedLines(view);
+  const carried = restKept ? base : { ...base, rest: NOTHING };
+  const { decided, agreed, background, backgroundCount, drafted } = handoffLines(
+    sent ?? handoffPreview(view, carried),
+  );
+  const nameOfCard = (cardId: string | undefined) => {
+    const card = view.board?.cards.find((item) => item.cardId === cardId);
+    return card ? cardName(card) : '';
+  };
   const choice = pending?.execution.choice ?? modelChoiceFor(savedChoice, profiles);
   const menuProfiles = mode === 'mock' ? SIMULATED : (profiles ?? []);
   const modelBlocked =
@@ -238,12 +239,7 @@ export function HandoffSheet({
     }
   };
   const decisionFor = async () => {
-    const adoption = handoffContent(
-      view,
-      restKept ? base : { ...base, rest: { ...base.rest, ...emptied(restLines) } },
-      goal,
-      criteria,
-    );
+    const adoption = handoffContent(view, carried, goal, criteria);
     const active = activeDecision(view);
     if (active && sameContent(active.content, adoption.content)) return active.versionId;
     const key = JSON.stringify(adoption);
@@ -387,33 +383,21 @@ export function HandoffSheet({
                 onChange={(event) => edit({ goal: event.target.value })}
               />
             </div>
-            {!sent && decided.length ? (
+            {decided.length ? (
               <Lines id="decided" title={tb('lanes.settled')}>
-                {decided.map(({ id, text }) => (
-                  <Line key={id} icon={<Check className="size-4 text-success" />} text={text} />
+                {decided.map(({ id, text, cardId }) => (
+                  <Line
+                    key={id}
+                    icon={<Check className="size-4 text-success" />}
+                    text={<Chosen line={text} name={nameOfCard(cardId)} />}
+                  />
                 ))}
               </Lines>
             ) : null}
-            {!sent && lanes.agreed.length ? (
+            {agreed.length ? (
               <Lines id="agreed" title={tb('lanes.agreed')}>
-                {lanes.agreed.map(({ id, card }) => (
-                  <Line
-                    key={id}
-                    icon={dot}
-                    text={view.board ? meetingCardLine(view.board, card) : card.text}
-                  />
-                ))}
-              </Lines>
-            ) : null}
-            {!sent && undecided.length ? (
-              <Lines id="undecided" title={t('undecided')}>
-                {undecided.map(({ id, text }) => (
-                  <Line
-                    key={id}
-                    quiet
-                    icon={<CircleHelp className="size-4 text-muted-foreground" />}
-                    text={text}
-                  />
+                {agreed.map(({ id, text }) => (
+                  <Line key={id} icon={dot} text={text} />
                 ))}
               </Lines>
             ) : null}
@@ -423,32 +407,37 @@ export function HandoffSheet({
               locked={locked}
               onChange={(text) => edit({ criteria: { text, ruled: ruledCriteria(view) } })}
             />
-            {sent ? (
+            {backgroundCount || (!sent && restCount) ? (
               <details data-draft-rest className="min-w-0">
                 <summary className="text-caption text-muted-foreground">
-                  {t('rest', { count: linesIn({ ...sent, acceptanceCriteria: [] }) })}
+                  {backgroundCount
+                    ? t(drafted ? 'rest' : 'background', { count: backgroundCount })
+                    : t('restLeftOut', { count: restCount })}
                 </summary>
-                <div className="mt-2">
-                  <DecisionDocument content={{ ...sent, acceptanceCriteria: [] }} />
-                </div>
-              </details>
-            ) : restCount ? (
-              <details data-draft-rest className="min-w-0">
-                <summary className="text-caption text-muted-foreground">
-                  {t(restKept ? 'rest' : 'restLeftOut', { count: restCount })}
-                </summary>
-                <div className="mt-2 grid gap-2">
-                  {restKept ? <DecisionDocument content={base.rest} /> : null}
-                  <div>
-                    <Button
-                      type="button"
-                      variant="tertiary"
-                      size="compact"
-                      onClick={() => setWithoutRest(restKept ? base.key : null)}
+                <div className="mt-2 grid min-w-0 gap-3">
+                  {background.map(({ field, lines }) => (
+                    <Lines
+                      key={field}
+                      id={field === 'remainingDissent' ? 'undecided' : field}
+                      title={field === 'remainingDissent' ? t('undecided') : td(field)}
                     >
-                      {t(restKept ? 'leaveOutRest' : 'keepRest')}
-                    </Button>
-                  </div>
+                      {lines.map(({ id, text }) => (
+                        <Line key={id} quiet icon={dot} text={text} />
+                      ))}
+                    </Lines>
+                  ))}
+                  {!sent && restCount ? (
+                    <div>
+                      <Button
+                        type="button"
+                        variant="tertiary"
+                        size="compact"
+                        onClick={() => setWithoutRest(restKept ? base.key : null)}
+                      >
+                        {t(restKept ? 'leaveOutRest' : 'keepRest', { count: restCount })}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               </details>
             ) : null}
@@ -586,9 +575,6 @@ const linesOf = (text: string) =>
 const criteriaOf = (edit: CriteriaEdit | null, base: HandoffBase, view: MeetingView) =>
   edit ? editedCriteria(edit, view) : base.criteria.join('\n');
 
-const emptied = (lines: Omit<MeetingDecisionContent, 'goal'>) =>
-  Object.fromEntries(Object.keys(lines).map((field) => [field, []]));
-
 const inPlace =
   '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-lg transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
 
@@ -692,7 +678,19 @@ function Lines({ id, title, children }: { id: string; title: string; children: R
   );
 }
 
-function Line({ icon, text, quiet }: { icon: ReactNode; text: string; quiet?: boolean }) {
+function Chosen({ line, name }: { line: string; name: string }) {
+  const at = line.startsWith(name) ? 0 : line.indexOf(`: ${name}`) + 2;
+  if (!name || at === 1) return line;
+  return (
+    <span className="text-muted-foreground">
+      {line.slice(0, at)}
+      <span className="text-foreground">{name}</span>
+      {line.slice(at + name.length)}
+    </span>
+  );
+}
+
+function Line({ icon, text, quiet }: { icon: ReactNode; text: ReactNode; quiet?: boolean }) {
   return (
     <li className="flex min-w-0 items-start gap-2">
       <span aria-hidden="true" className="mt-0.5 shrink-0">
