@@ -330,6 +330,11 @@ it('says that a check already failed before the work, without calling it a failu
   expect(before.querySelector('.text-destructive')).toBeNull();
   const after = await read('run_after', [bundleCheck('readme', 'fail', ours)]);
   expect(rows(after)[0]?.textContent).toContain('Files.checkState.failed');
+  const fixed = await read('run_fixed', [
+    bundleCheck('readme', 'fail', { ...ours, advisory: 'already_failing' }),
+    bundleCheck('readme', 'pass', { verificationId: 'later', commandId: 'readme' }),
+  ]);
+  expect(rows(fixed)[0]?.textContent).toContain('MeetingsHandoff.checksAlreadyFailing');
 });
 
 it('says in one line that invalid repository content refused a check, and opens no review', async () => {

@@ -12,7 +12,7 @@ import {
 import { type RunStore, runChecks, runVerdict } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
-import { readCheckQueue } from '../background-checks/queue-read.ts';
+import { endCheckReports, readCheckQueue } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
@@ -194,49 +194,52 @@ export class ResultBundles {
             };
     await this.waitForCheckQueue(runId);
     const checkQueue = readCheckQueue(this.db, sessionId, runId, interval?.to ?? null);
-    const reports = this.db
+    const records = this.db
       .prepare<
         { sessionId: string; runId: string; tree: string | null },
-        { name: string; report: string }
-      >(`SELECT json_extract(command_json,'$.name') name,json_set(report_json,'$.output.text','') report
-      FROM verifications WHERE session_id=@sessionId AND report_json IS NOT NULL AND json_extract(report_json,'$.owner.base') IS NOT 1 AND
-      ((json_extract(report_json,'$.owner.kind')='execution' AND json_extract(report_json,'$.owner.runId')=@runId)
-        OR (json_extract(report_json,'$.owner.kind')='manual' AND tree=@tree)
-        OR id IN (SELECT verification_id FROM background_checks
-          WHERE session_id=@sessionId AND tree=@tree AND state='done')) ORDER BY ended_at NULLS LAST, rowid`)
-      .all({ sessionId, runId, tree: interval?.to ?? null })
-      .flatMap((r) => {
-        const v = VerificationReport.safeParse(JSON.parse(r.report));
-        return v.success ? [{ name: r.name, report: v.data }] : [];
-      });
+        {
+          name: string;
+          report: string;
+          advisory: RunResultBundle['checks'][number]['advisory'] | null;
+          latest: number | null;
+        }
+      >(`WITH targets AS (SELECT @runId run_id, @sessionId session_id, @tree end_tree), ${endCheckReports}
+      SELECT json_extract(v.command_json,'$.name') name, json_set(v.report_json,'$.output.text','') report,
+        c.advisory, c.latest
+      FROM verifications v LEFT JOIN end_checks c ON c.id=v.id
+      WHERE v.session_id=@sessionId AND v.report_json IS NOT NULL AND json_extract(v.report_json,'$.owner.base') IS NOT 1
+        AND (c.id IS NOT NULL OR (json_extract(v.report_json,'$.owner.kind')='execution'
+          AND json_extract(v.report_json,'$.owner.runId')=@runId))
+      ORDER BY v.ended_at NULLS LAST, v.rowid`)
+      .all({ sessionId, runId, tree: interval?.to ?? null });
     const { projection, snapshot } = run;
     const work = this.store.getWorkRequest(snapshot.requestId);
-    const advisory = new Map(
-      work?.checks?.flatMap((check) =>
-        check.runId === runId && check.verificationId && check.advisory
-          ? [[check.verificationId, check.advisory] as const]
-          : [],
-      ),
-    );
-    const checks = reports.map(({ name, report: r }) => ({
-      name,
-      ...(advisory.has(r.verificationId) ? { advisory: advisory.get(r.verificationId) } : {}),
-      verificationId: r.verificationId,
-      commandId: r.commandId,
-      configRevision: r.configRevision,
-      fingerprint: r.fingerprint,
-      tree: r.tree,
-      state: r.state,
-      verdict: r.verdict,
-      match:
-        r.owner.kind === 'execution' && r.owner.runId === runId
-          ? ('run' as const)
-          : ('end_tree' as const),
-      matchesFinalTree: r.tree === interval?.to,
-      qualifiesForRunEnd: Boolean(
-        qualifiedEndCheck(this.db, row, run.projection, interval?.to ?? null, r),
-      ),
-    }));
+    const reports: { name: string; report: VerificationReport }[] = [];
+    const checks: RunResultBundle['checks'] = [];
+    const currentChecks: RunResultBundle['checks'] = [];
+    for (const { name, report, advisory, latest } of records) {
+      const r = VerificationReport.safeParse(JSON.parse(report)).data;
+      if (!r) continue;
+      reports.push({ name, report: r });
+      const check: RunResultBundle['checks'][number] = {
+        name,
+        ...(advisory ? { advisory } : {}),
+        verificationId: r.verificationId,
+        commandId: r.commandId,
+        configRevision: r.configRevision,
+        fingerprint: r.fingerprint,
+        tree: r.tree,
+        state: r.state,
+        verdict: r.verdict,
+        match: r.owner.kind === 'execution' && r.owner.runId === runId ? 'run' : 'end_tree',
+        matchesFinalTree: r.tree === interval?.to,
+        qualifiesForRunEnd: Boolean(
+          qualifiedEndCheck(this.db, row, projection, interval?.to ?? null, r),
+        ),
+      };
+      checks.push(check);
+      if (latest && !advisory) currentChecks.push(check);
+    }
     const configured =
       Boolean(snapshot.checks?.checkIds.length) ||
       Object.values(snapshot.harnesses ?? {}).some(
@@ -382,7 +385,7 @@ export class ResultBundles {
       runId,
       status: projection.status as RunResultBundle['status'],
       verdict: runVerdict(projection, {
-        checks: runChecks(checks, checkQueue, configured),
+        checks: runChecks(currentChecks, checkQueue, configured || checks.length > 0),
         changedFilesCount:
           changes.kind === 'snapshot'
             ? new Set([
