@@ -139,7 +139,7 @@ const quantity =
   /((?:(?:[<>!]=|[<>≤≥=])[ \t]*)?(?:\p{Sc}[ \t]*)?[-+]?\d+(?:[.,:/]\d+)*)(?:[ \t]*(%p?|시간|개월|분|초|시|일|월|년|주|개|대|회|명|[천만억조]?원|달러|건|도|장|마리|그루|권|곳|톤|배|층|호|번|쪽|페이지|석|(?:(?:second|minute|hour|day|week|month|year|sec|min|hr|dollar|euro)s?|km|cm|mm|ms|kg|mg|mb|gb|tb|kb|ml|m|g|l|s|h)(?![a-z])))?/gu;
 
 const CLAIM_NEGATION =
-  /(?:검출되지\s*않|발견되지\s*않|발생하지\s*않|적용되지\s*않|포함되지\s*않|허용되지\s*않|해당되지\s*않|미검출|불합격|전혀\s*없|하나도\s*없)/u;
+  /(?:(?:검출|발견|발생|적용|포함|허용|해당)되지\s*않|미검출|불합격|탈락|전혀\s*없|하나도\s*없)/u;
 const ENDORSEMENT =
   /(?:저도|나도|제\s*생각도|저\s*역시|마찬가지|동의(?:합|해|해요|합니다|입)|찬성(?:합|해|해요|합니다|입)|공감(?:합|해|해요)|지지(?:합|해|해요)|같은\s*(?:의견|생각|방향|쪽|안|방식)|그\s*(?:제안|안|방식|방향|의견|말씀|말)(?:에|도)?\s*(?:동의|찬성|좋|맞|따르|가죠|하죠|합시다)|그렇게\s*(?:하죠|합시다|가죠|할까요|하는\s*게\s*좋)|따르겠|그러죠|좋네요|좋은\s*(?:생각|안|제안|방향)|맞아요|맞습니다)/u;
 const CONTRASTIVE_SELF =
@@ -152,8 +152,18 @@ const DIRECTION_PHRASE =
   /([가-힣A-Za-z0-9]{2,})\s*에서\s+([가-힣A-Za-z0-9]{2,})(?:\s*쪽)?\s*(?:으로|로|까지)/u;
 
 export function hasClaimPolarityFlip(first: string, second: string) {
+  const negatesVerb = (text: string, other: string) => {
+    const verb = /([가-힣]{2,})하지\s*(?:않|못)/u.exec(text)?.[1];
+    if (!verb) return false;
+    const start = other.indexOf(verb);
+    return (
+      start >= 0 &&
+      /^(?:한[다답대]|합니|했|해요|함(?:\s|$))/u.test(other.slice(start + verb.length))
+    );
+  };
   return (
     CLAIM_NEGATION.test(first) !== CLAIM_NEGATION.test(second) ||
+    negatesVerb(first, second) !== negatesVerb(second, first) ||
     negative(first) !== negative(second)
   );
 }

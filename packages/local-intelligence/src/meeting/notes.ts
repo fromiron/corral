@@ -268,21 +268,19 @@ export async function rankContext(
     if (labels[pred] === 'unverifiedFacts' && clarify) pred = labels.indexOf('defer');
 
     const verifyQ = isVerifyQuestion(latest);
-    const polarityFlip = hasClaimPolarityFlip(board.bestCardText, latest);
+    const changedReport =
+      hasClaimPolarityFlip(board.bestCardText, latest) ||
+      isDirectionSwap(board.bestCardText, latest) ||
+      (board.bestCardKind === 'unverified' && hasExplicitDissent(latest));
     const compareEnglishReport =
       isEnglish && board.bestCardKind === 'unverified' && !multiReply && board.singleShared;
     if (question && board.referenced && !verifyQ && (clarify || /포함|기준|범위/u.test(latest))) {
       return [{ action: 'defer' as const, score: 1 }];
     }
     if (compareEnglishReport) {
-      if (
-        (!question || verifyQ) &&
-        !polarityFlip &&
-        !isDirectionSwap(board.bestCardText, latest) &&
-        repeatedReport(board, latest)
-      )
+      if (!changedReport && (!question || verifyQ) && repeatedReport(board, latest))
         return [{ action: 'skip' as const, score: 1 }];
-    } else {
+    } else if (!changedReport) {
       const dupLogit = duplicateScore(board, last, probs, claim, multiple, clarifyScore, isEnglish);
       let isDup = dupLogit >= 0;
       const borderlineSameQty =
@@ -292,7 +290,6 @@ export async function rankContext(
         board.exactSameQuantity &&
         board.singleShared &&
         !board.oneSide &&
-        !polarityFlip &&
         (!question || verifyQ) &&
         ((board.cosBestLast >= 0.87 && dupLogit >= dupRescueMargin) ||
           (board.cosBestLast >= 0.92 && board.diceLast >= 0.55 && verifyQ));
@@ -314,7 +311,7 @@ export async function rankContext(
         )
           isDup = true;
       }
-      if (isDup && !polarityFlip) return [{ action: 'skip' as const, score: 1 }];
+      if (isDup) return [{ action: 'skip' as const, score: 1 }];
     }
   }
 
