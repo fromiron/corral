@@ -11,7 +11,7 @@ import {
   meetingCardLine,
   sameWords,
 } from '@corral/core';
-import { type DecisionField, type MeetingLanes, meetingLanes } from './boardModel.ts';
+import { cardName, type DecisionField, meetingLanes } from './boardModel.ts';
 
 const REST_FIELDS = [
   'scope',
@@ -22,7 +22,17 @@ const REST_FIELDS = [
   'rejectedAlternatives',
 ] as const satisfies readonly DecisionField[];
 
-const NOTHING: MeetingDecisionContent = {
+const WORK_FIELDS = ['scope', 'actions'] as const satisfies readonly DecisionField[];
+const BACKGROUND_FIELDS = [
+  ...WORK_FIELDS,
+  'remainingDissent',
+  'risks',
+  'evidence',
+  'excludedScope',
+  'rejectedAlternatives',
+] as const satisfies readonly DecisionField[];
+
+export const NOTHING: MeetingDecisionContent = {
   goal: '…',
   scope: [],
   excludedScope: [],
@@ -96,27 +106,43 @@ const shortList = (names: readonly string[]) => {
   return joined.length > 90 ? joined.slice(0, 89).replace(/[\uD800-\uDBFF]$/, '') + '…' : joined;
 };
 
-export function chosenNames(view: MeetingView) {
-  const board = boardOf(view);
-  return shortList(
-    board.cardDispositions.flatMap((ruling) => {
-      if (
-        ruling.disposition !== 'adopted' ||
-        ruling.field === 'excludedScope' ||
-        ruling.field === 'rejectedAlternatives'
-      )
-        return [];
-      const card = board.cards.find((c) => c.cardId === ruling.cardId);
-      return card ? [card.title ?? card.text] : [];
-    }),
-  );
+export interface GoalNames {
+  chosen: string;
+  agreed: string;
 }
 
-export const agreedNames = (lanes: MeetingLanes) =>
-  shortList(lanes.agreed.map(({ card }) => card.title ?? card.text));
+function goalNames(
+  view: MeetingView,
+  items: readonly { cardId?: string | undefined; field?: string }[],
+): GoalNames {
+  const { cards } = boardOf(view);
+  const under = (field: string) =>
+    items.flatMap(
+      (item) => cards.find((c) => item.field === field && c.cardId === item.cardId) ?? [],
+    );
+  return {
+    chosen: shortList(WORK_FIELDS.flatMap(under).map(cardName)),
+    agreed: shortList(
+      under('agreements')
+        .toSorted((a, b) => Number(b.importance === 'core') - Number(a.importance === 'core'))
+        .map(cardName),
+    ),
+  };
+}
 
-export function handoffBases(view: MeetingView, title: string): [HandoffBase, ...HandoffBase[]] {
+const goalNamesOf = (view: MeetingView, version: MeetingDecisionVersion) =>
+  goalNames(
+    view,
+    (version.itemMetadata ?? []).map(({ boardCardId, field }) => ({ cardId: boardCardId, field })),
+  );
+
+export function handoffBases(
+  view: MeetingView,
+  goalFrom: (names: GoalNames) => string,
+): [HandoffBase, ...HandoffBase[]] {
   const active = activeDecision(view);
+  const goal = goalFrom(goalNames(view, boardRulings(boardOf(view))));
+  const written = active && active.content.goal !== goalFrom(goalNamesOf(view, active)).trim();
   const linked = new Set(
     (active?.itemMetadata ?? [])
       .filter((item) => item.boardCardId)
@@ -140,7 +166,7 @@ export function handoffBases(view: MeetingView, title: string): [HandoffBase, ..
     ? [
         {
           key: active.versionId,
-          goal: active.content.goal,
+          goal: written ? active.content.goal : goal,
           criteria: withRuled(
             view,
             active.content.acceptanceCriteria.filter(
@@ -163,7 +189,7 @@ export function handoffBases(view: MeetingView, title: string): [HandoffBase, ..
   ];
   return first
     ? [first, ...others]
-    : [{ key: 'title', goal: title, criteria: ruledCriteria(view), rest: NOTHING }];
+    : [{ key: 'title', goal, criteria: ruledCriteria(view), rest: NOTHING }];
 }
 
 export interface CriteriaEdit {
@@ -180,20 +206,12 @@ export function editedCriteria(edit: CriteriaEdit, view: MeetingView) {
   return [...kept, ...added.filter((line) => !kept.includes(line))].join('\n');
 }
 
-export function undecidedLines(view: MeetingView) {
+function undecidedLines(view: MeetingView) {
   const lanes = meetingLanes(view);
   return [...lanes.decide, ...lanes.verify].map((entry) =>
     entry.kind === 'point'
-      ? {
-          id: entry.id,
-          text: entry.question,
-          line: `${entry.question} (${entry.cards.map((card) => card.title ?? card.text).join(' / ')})`,
-        }
-      : {
-          id: entry.id,
-          text: entry.card.title ?? entry.card.text,
-          line: entry.card.text,
-        },
+      ? `${entry.question} (${entry.cards.map(cardName).join(' / ')})`
+      : entry.card.text,
   );
 }
 
@@ -212,7 +230,7 @@ export function handoffContent(
       ...base.rest,
       goal: goal.trim(),
       acceptanceCriteria: [...criteria],
-      remainingDissent: undecidedLines(view).map(({ line }) => line),
+      remainingDissent: undecidedLines(view),
     },
     board,
   );
@@ -228,6 +246,35 @@ export function handoffContent(
       ? { minutesId: base.minutesId, candidateId: base.candidateId }
       : {}),
     ...(active ? { supersedesVersionId: active.versionId } : {}),
+  };
+}
+
+export const handoffPreview = (view: MeetingView, base: HandoffBase) =>
+  handoffContent(view, base, NOTHING.goal, []);
+
+export function handoffLines({
+  content,
+  itemMetadata = [],
+}: Pick<MeetingDecisionVersion, 'content' | 'itemMetadata'>) {
+  const under = (field: 'agreements' | DecisionField) =>
+    (content[field] ?? []).map((text, index) => ({
+      id: `${field}:${index}`,
+      text,
+      cardId: itemMetadata.find((item) => item.field === field && item.index === index)
+        ?.boardCardId,
+    }));
+  const work = WORK_FIELDS.flatMap(under);
+  const decided = work.filter((line) => line.cardId);
+  const background = BACKGROUND_FIELDS.flatMap((field) => {
+    const lines = under(field).filter((line) => !decided.some(({ id }) => id === line.id));
+    return lines.length ? [{ field, lines }] : [];
+  });
+  return {
+    decided,
+    agreed: under('agreements'),
+    background,
+    backgroundCount: background.reduce((sum, { lines }) => sum + lines.length, 0),
+    drafted: work.length > decided.length,
   };
 }
 
