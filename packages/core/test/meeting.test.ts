@@ -898,6 +898,27 @@ describe('meeting selection record', () => {
     });
   });
 
+  it('respects a local selector closing decision when the message is not a question or follow-up', async () => {
+    const f = await fixture({
+      scoreParticipants: async () => ({
+        scores: [
+          { participantId: 'builder', score: 0.8 },
+          { participantId: 'tester', score: 0.2 },
+        ],
+        needsReply: 0,
+      }),
+    });
+    await f.send('first', 'Your view?', ['builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('second', '결정은 주말에 하면 되겠다. 둘 다 수고 많았어.');
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder']);
+    expect(await selectionOf(f, 1)).toMatchObject({
+      strategy: 'selector',
+      reason: 'no_reply_needed',
+    });
+  });
+
   it('records a selector judgement that no reply is needed', async () => {
     const f = await fixture({
       scoreParticipants: async () => ({
@@ -3449,6 +3470,43 @@ describe('secretary live notes', () => {
     });
     expect(request.review.newest[0]?.replies.map((r) => r.name)).toEqual(['Architect']);
     expect(request.answers.map((answer) => answer.participantId)).toEqual(['architect']);
+  });
+
+  it('keeps board card titles in display lines without polluting review card text', async () => {
+    const f = await fixture();
+    await f.send('report', '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.', [
+      'architect',
+    ]);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    const round = view.rounds[0]!;
+    const request = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: {
+        ...view.board!,
+        cards: [
+          {
+            cardId: 'card_titled',
+            kind: 'unverified',
+            title: '장비 임차료 인상',
+            text: '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+            sourceRefs: [],
+          },
+        ],
+      },
+      rounds: [round],
+      coveredRoundIds: new Set(),
+    });
+    expect(request.review.board[0]).toContain(
+      '장비 임차료 인상: 개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+    );
+    expect(request.review.cards).toEqual([
+      {
+        kind: 'unverified',
+        text: '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+      },
+    ]);
   });
 
   const notesOf = (request: MeetingNotesRequest) => {

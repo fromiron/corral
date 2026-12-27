@@ -79,6 +79,7 @@ import {
   localNoteAction,
   noteInput,
   noteSelection,
+  obviousNoteAction,
   type SpeakerRequest,
   supportedNote,
 } from './meeting-judge.ts';
@@ -824,6 +825,8 @@ export class ModelRegistry implements ModelResolver {
     if (!request.externalAgent && !this.textProfile(request.modelProfile, true)) return null;
     if (cancellation.aborted) return null;
     const { sessionId, roundId, review } = request;
+    const obvious = obviousNoteAction(review);
+    if (obvious) return { action: obvious, remote: false };
     const remote = judge
       ? await this.judge(
           {

@@ -8,7 +8,7 @@ import {
   type Scheduler,
 } from '@corral/contracts';
 import type { Bundle } from '../bundle.ts';
-import type { EmbedRequest } from '../engine/engine.ts';
+import type { EmbedRequest, EmbedTask } from '../engine/engine.ts';
 import { coefficients, dot, embeddingSize } from './linear.ts';
 import { type NoteContext, noteEncoder, rankContext } from './notes.ts';
 import participant from './participant-ko.json' with { type: 'json' };
@@ -24,7 +24,12 @@ const clean = (text: string) => [...text.trim()].slice(0, 1800).join('');
 /** The message, then each participant's name, aliases, role and the turns they posted. */
 export function meetingTexts(input: MeetingSelectionInput) {
   const { history, lastSpeaker } = meetingJudgeHistory(input);
+  const allowed = new Set(input.participants.map((person) => person.participantId));
+  const firstSpeaker =
+    history.find((turn) => turn.participantId !== null && allowed.has(turn.participantId))
+      ?.participantId ?? null;
   return {
+    firstSpeaker,
     lastSpeaker,
     message: clean(input.message),
     participants: input.participants.map((person) => ({
@@ -65,47 +70,153 @@ export function blendedScores(scores: ParticipantSimilarity[]): MeetingSelectorR
   }));
 }
 
-const recent = coefficients(participant.recent, [participant.scale], embeddingSize)[0]!;
 const intent = coefficients(
   participant.intent.coefficients,
   participant.intent.scale,
-  embeddingSize + 1,
+  embeddingSize + 8,
 );
+const closing = coefficients(
+  participant.closing.coefficients,
+  [participant.closing.scale],
+  embeddingSize + 2,
+)[0]!;
 
-function speakerIntent(query: Float32Array) {
-  const relativeToTopic = (row: Float64Array) => row[0]! + dot(query, row, 1);
-  const same = relativeToTopic(intent[0]!);
-  const other = relativeToTopic(intent[1]!);
-  if (same - Math.max(0, other) > participant.intent.continueMargin) return 'continue';
-  if (other - Math.max(0, same) > participant.intent.otherMargin) return 'other';
-  return 'topic';
+const LAST_ANCHOR =
+  '(?:방금|직전(?:에)?|바로\\s*전(?:에)?|바로\\s*앞(?:에서?)?|지금|마지막(?:으로)?|맨\\s*뒤(?:에)?|끝에|최근(?:에)?)';
+const PERSON = '(?:분|사람|쪽|발언자|편|측|명|본인)';
+const NEG_LAST = new RegExp(
+  `(?:${LAST_ANCHOR}(?:\\s+\\S+){0,4}\\s*(?:안\\s*한|지\\s*않은|지\\s*않으신|않은|않으신|못\\s*한|아닌)\\s*${PERSON}` +
+    `|${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*(?:${PERSON}|발언|말)(?:은|는|을|를|도|이|가)?\\s*(?:말고|빼고|제외하고|대신|외에|아닌\\s*${PERSON})` +
+    `|그\\s*분(?:은|는|을|를|도)?\\s*(?:말고|빼고|제외하고|대신|외에)` +
+    `|(?:${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*${PERSON}|발언하신\\s*분)(?:은|는)?\\s*(?:잠깐|잠시|우선|여기까지|먼저)?\\s*(?:잠깐만|잠시만)?\\s*(?:쉬|기다려|기다리|멈추|빠지|여기까지\\s*듣고|듣고\\s*계))`,
+  'u',
+);
+const OTHER_BASE =
+  '(?:다른\\s*(?:분들?|사람들?|쪽|팀원|참여자|동료|편|한\\s*(?:분|사람|명)|직군\\s*사람)|나머지\\s*(?:분들?|사람들?|쪽|한\\s*(?:분|사람|명))|옆(?:에\\s*있는)?\\s*(?:분|사람)|함께\\s*있는\\s*(?:분|사람)|상대(?:\\s*방|\\s*쪽|\\s*편)?|듣(?:고\\s*(?:있던|계신|계시던)|던)\\s*(?:분|사람|쪽)|반대편)';
+const OTHER_NON_ADDR = new RegExp(
+  `${OTHER_BASE}(?:` +
+    `(?:의|\\s+)(?:의견|반론|시각|관점|입장|생각|지적|우려|제안|아이디어|안|말|얘기|이야기|결론|눈|반응)(?:을|를|에도|에|은|는|과|와|도|까지|부터|보다|에서|으로|로|중)?` +
+    `|(?:이|가)\\s*(?:한\\s*말|낸\\s*의견|말한|제안한|질문하면|질문해도|반대하면|반대해도|물으면|물어보면|이해하기|해도\\s*될|볼\\s*때|보면|[^,.\\n]{1,14}(?:하면|해도|한다면|더라도))` +
+    `|(?:은|는|들|들은|도)?\\s*(?:됐고|말고|빼고|제외하고|대신|보다|외에|에게도|한테도))`,
+  'gu',
+);
+const OTHER_VIEW_REQ =
+  /(?:(?:반대편|다른\s*편|상대(?:\s*방|\s*쪽|\s*편)?|나머지\s*한\s*(?:분|사람|명))\s*(?:의\s*)?(?:생각|의견|입장|시각|관점)(?:을|를|은|는|이)?\s*(?:들|들어|물어|궁금|얘기|말해|어때|어떠|뭐)|상대(?:\s*방|\s*쪽|\s*편)?\s*입장에서\s*(?:반박|반대|답|얘기|말해|설명))/u;
+const OTHER_ADDR = new RegExp(
+  `${OTHER_BASE}(?:이|가|은|는|께서|께|에게|한테|도|만|쪽에서|쪽이)?(?:\\s|,|\\.|!|\\?|$)`,
+  'u',
+);
+const LAST_ADDR = new RegExp(
+  `(?:${LAST_ANCHOR}(?:\\s+\\S+){0,3}\\s*(?:${PERSON}|입장)(?:이|가|은|는|께서|께|에게서|에게|한테서|한테|만|에서|에서도)?(?:\\s|,|\\.|!|\\?|$)` +
+    `|${LAST_ANCHOR}(?:\\s+\\S+){0,2}\\s*(?:(?:하신|한|해\\s*주신|해\\s*준|그)\\s*)?(?:말|대답|설명|의견|생각|방법|제안|얘기|이야기|게|것)(?:을|를|은|는|에서|이|가|\\s+말고)?(?:\\s|,|$)` +
+    `|당신(?:이|은|는)\\s)`,
+  'u',
+);
+const FIRST_REF =
+  /(?:처음(?:에)?|최초(?:에)?|맨\s*처음(?:에)?|첫\s*번째(?:로)?)\s*(?:말한|답한|제안한|얘기한|꺼낸|제시한|설명한|분|사람)/u;
+const SWITCH_VERB =
+  /(?:바꿔서|교대|차례(?:를|가)?\s*(?:넘|바)|넘겨서|넘어가서|이번엔\s*다른|이번에는\s*다른|주고받아)/u;
+const ACTIVE_REQUEST =
+  /(?:(?:주|봐|해)\s*(?:세요|세|줘|주실|주시겠|주시면|줄래|볼래)|(?:보|듣|들|알|묻|물어)\s*고\s*싶|부탁(?:해요|드립|합|해)|질문\s*(?:있|하나|드릴)|넘길게요|넘겨|한마디\s*해|의견(?:을|도)?\s*(?:줘|주세|들려|말해|내|듣고)|생각(?:을|은|도)?\s*(?:말해|들려|알려|어때|어떠)|어떻게\s*(?:할|하|보|생각)|어떨까|(?:다른|나머지|옆에\s*있는|동료)\s*(?:분|사람|쪽)|상대(?:방|쪽|편)\s*(?:은|이|가|의견|생각|입장)|(?:방금|직전|마지막)\s*(?:말한|말씀하신|답한|설명한|발언한)\s*(?:분|사람)|다만\s+)/u;
+const SHORT_CLOSING_TAIL =
+  /^(?:(?:다들|모두|둘\s*다|두\s*분)\s+)?(?:감사합니다|감사해요|감사했습니다|고맙습니다|고마워요?|수고(?:들)?\s*(?:하|많으)셨(?:습니다|어요|네요?)|수고(?:들)?\s*(?:했어(?:요)?|많았어(?:요)?)|고생(?:들)?\s*(?:하|많으)셨(?:습니다|어요|네요?)|고생(?:들)?\s*(?:했어(?:요)?|많았어(?:요)?)|편한\s*(?:저녁|밤|주말)\s*보내세요|(?:내일|다음에)\s*(?:또\s*)?(?:뵈어요|뵙겠습니다|만나요|봐요|봅시다|얘기하자)|(?:오늘은\s*)?(?:여기까지|이만|여기서|이쯤에서)\s*(?:하죠|할게요?|하겠습니다|마칠게요?|마치겠습니다|마치죠|마무리할게요?|마무리하죠|끝낼게요?|들어갈게요?|들어가\s*보겠습니다|나갈게요?|나간다)|(?:나\s*)?먼저\s*(?:갈게요?|나갈게요?|나간다))$/u;
+
+function parseKoreanAddressee(message: string) {
+  const m = message.normalize('NFKC').trim();
+  const negLast = NEG_LAST.test(m);
+  const withoutNeg = m.replace(new RegExp(NEG_LAST.source, 'gu'), ' [OTHER_NEG_LAST] ');
+  const otherViewReq = OTHER_VIEW_REQ.test(withoutNeg);
+  const withoutObj = withoutNeg.replace(OTHER_NON_ADDR, ' [OTHER_OBJ] ');
+  const lastAddr = LAST_ADDR.test(withoutObj);
+  const otherAddr = otherViewReq || OTHER_ADDR.test(withoutObj);
+  const firstRef = FIRST_REF.test(m) && !negLast && !otherAddr;
+  const switchVerb = SWITCH_VERB.test(withoutObj);
+  return {
+    negLast,
+    lastAddr,
+    otherAddr,
+    firstRef,
+    vec: [
+      Number(negLast),
+      Number(lastAddr),
+      Number(otherAddr),
+      Number(firstRef),
+      Number(switchVerb),
+      Number(lastAddr && !negLast && !otherAddr),
+      Number(negLast || (otherAddr && !lastAddr) || switchVerb),
+    ],
+  };
+}
+
+function closingScore(vector: Float32Array) {
+  return closing[0]! + dot(vector, closing, 1);
+}
+
+async function isLocalClosing(
+  query: Float32Array,
+  message: string,
+  vector: (text: string, task?: EmbedTask) => Promise<Float32Array>,
+) {
+  const norm = message.normalize('NFKC').trim();
+  if (norm.includes('?') || ACTIVE_REQUEST.test(norm)) return false;
+  if (closingScore(query) > 0) return true;
+  const sentences = norm
+    .split(/[.!~。]+/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 3);
+  if (sentences.length < 2) return false;
+  const tail = sentences.at(-1)!;
+  const normalizedTail = tail.replace(/[\s,、]+/gu, ' ').trim();
+  if (SHORT_CLOSING_TAIL.test(normalizedTail)) return true;
+  return closingScore(await vector(tail)) > 0.2;
 }
 
 function rankParticipants(
   scores: ParticipantSimilarity[],
   query: Float32Array,
+  message: string,
   lastSpeaker: string,
+  firstSpeaker: string | null,
 ) {
-  const request = speakerIntent(query);
-  if (request === 'continue') {
-    return scores.map(({ participantId }) => ({
+  const base = blendedScores(scores);
+  const ordered = [...base].sort((a, b) => b.score - a.score);
+  const top = ordered[0];
+  const gap = ordered.length >= 2 ? top!.score - ordered[1]!.score : 0;
+  const addr = parseKoreanAddressee(message);
+  const selectOnly = (targetId: string) =>
+    scores.map(({ participantId }) => ({
       participantId,
-      score: Number(participantId === lastSpeaker),
+      score: Number(participantId === targetId),
     }));
+  const excludeLast = () =>
+    base.map(({ participantId, score }) => ({
+      participantId,
+      score: participantId === lastSpeaker ? -1 : score,
+    }));
+  if (addr.firstRef && firstSpeaker && firstSpeaker !== lastSpeaker)
+    return selectOnly(firstSpeaker);
+  if (addr.negLast) return excludeLast();
+  if (addr.lastAddr && !addr.otherAddr) return selectOnly(lastSpeaker);
+  if (addr.otherAddr && !addr.lastAddr) return excludeLast();
+  const scoreRow = (row: Float64Array) =>
+    row[0]! + dot(query, row, 1) + dot(addr.vec, row, 1 + embeddingSize);
+  const same = scoreRow(intent[0]!);
+  const other = scoreRow(intent[1]!);
+  const continueMargin = same - Math.max(0, other);
+  const otherMargin = other - Math.max(0, same);
+  if (
+    continueMargin > participant.intent.continueMargin &&
+    !(
+      top &&
+      top.participantId !== lastSpeaker &&
+      gap > 0.03 &&
+      continueMargin < participant.intent.continueMargin + 2.5
+    )
+  ) {
+    return selectOnly(lastSpeaker);
   }
-  const continuation = participant.bias + dot(query, recent);
-  const logits = scores.map(({ participantId, role, history }) => {
-    if (request === 'other' && participantId === lastSpeaker) return -Infinity;
-    return (
-      (role === null ? 0 : role * participant.role + participant.withRole) +
-      (history === null ? 0 : history * participant.history + participant.withHistory) +
-      (participantId === lastSpeaker ? continuation : 0)
-    );
-  });
-  const max = Math.max(...logits);
-  const weights = logits.map((logit) => Math.exp(logit - max));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  return scores.map(({ participantId }, i) => ({ participantId, score: weights[i]! / total }));
+  if (otherMargin > participant.intent.otherMargin) return excludeLast();
+  return base;
 }
 
 /** The part of the embedding engine the selector uses. */
@@ -139,11 +250,19 @@ export class LocalMeetingSelector {
     return this.engine.bundle?.models.meeting.sha256 === encoder && query.length === embeddingSize;
   }
 
-  private async vector(text: string, cancellation: DecisionCancellation) {
-    if (cancellation.aborted) throw new Error('meeting analysis cancelled');
-    const key = createHash('sha256')
-      .update(`classification\0${MEETING_PREPROCESS_VERSION}\0${this.release}\0${text}`)
+  private cacheKey(task: EmbedTask, text: string) {
+    return createHash('sha256')
+      .update(`${task}\0${MEETING_PREPROCESS_VERSION}\0${this.release}\0${text}`)
       .digest('hex');
+  }
+
+  private async vector(
+    text: string,
+    cancellation: DecisionCancellation,
+    task: EmbedTask = 'classification',
+  ) {
+    if (cancellation.aborted) throw new Error('meeting analysis cancelled');
+    const key = this.cacheKey(task, text);
     const known = this.vectors.get(key);
     if (known) {
       this.vectors.delete(key);
@@ -151,7 +270,7 @@ export class LocalMeetingSelector {
       return known;
     }
     const [vector] = await this.engine.embed(
-      { texts: [text], task: 'classification', overflow: 'truncate' },
+      { texts: [text], task, overflow: 'truncate' },
       cancellation,
     );
     if (!vector || !vector.every(Number.isFinite)) throw new Error('unusable meeting embedding');
@@ -167,7 +286,10 @@ export class LocalMeetingSelector {
 
   private async compare<T>(
     message: string,
-    rank: (query: Float32Array, vector: (text: string) => Promise<Float32Array>) => Promise<T>,
+    rank: (
+      query: Float32Array,
+      vector: (text: string, task?: EmbedTask) => Promise<Float32Array>,
+    ) => Promise<T>,
     parent?: DecisionCancellation,
   ): Promise<T | null> {
     if (!message || parent?.aborted || this.engine.available() !== true) return null;
@@ -185,7 +307,7 @@ export class LocalMeetingSelector {
     };
     try {
       const query = await this.vector(message, cancellation);
-      const result = await rank(query, (text) => this.vector(text, cancellation));
+      const result = await rank(query, (text, task) => this.vector(text, cancellation, task));
       return abort.signal.aborted ? null : result;
     } catch {
       return null;
@@ -221,10 +343,10 @@ export class LocalMeetingSelector {
     );
   }
 
-  /** Scores only; this selector reports no `needsReply`, so it never asks for silence. */
+  /** Scores participants and reports `needsReply: 0` only on confident Korean closings. */
   async select(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null> {
     if (input.participants.length < 2) return null;
-    const { message, participants, lastSpeaker } = meetingTexts(input);
+    const { message, participants, firstSpeaker, lastSpeaker } = meetingTexts(input);
     const described = input.participants.map((person) =>
       Boolean(person.prompt.trim() || person.role?.trim()),
     );
@@ -232,25 +354,95 @@ export class LocalMeetingSelector {
     if (!described.some(Boolean) && participants.some((person) => !person.turns.length))
       return null;
     return this.compare(message, async (query, vector) => {
+      const koreanClassifier =
+        this.supports(participant.encoder, query) && /\p{Script=Hangul}/u.test(message);
+      if (koreanClassifier && (await isLocalClosing(query, message, vector))) {
+        return {
+          scores: participants.map(({ participantId }, index) => ({
+            participantId,
+            score: Number(index === 0),
+          })),
+          needsReply: 0,
+        };
+      }
+      const cached = (text: string, task: EmbedTask = 'classification') =>
+        this.vectors.has(this.cacheKey(task, text));
+      const uncachedClsRoles = participants.filter(
+        ({ role }, index) => described[index] && !cached(role),
+      ).length;
+      const uncachedTurns = participants.reduce(
+        (sum, person) => sum + person.turns.filter((turn) => !cached(turn)).length,
+        0,
+      );
+      const coldLimit = uncachedClsRoles + uncachedTurns > 12;
+      const uncachedDocRoles = participants.filter(
+        ({ role }, index) => described[index] && !cached(role, 'document'),
+      ).length;
+      const uncachedDocTurns = participants.reduce(
+        (sum, person) => sum + person.turns.filter((turn) => !cached(turn, 'document')).length,
+        0,
+      );
+      const useRoleRetrieval =
+        koreanClassifier &&
+        described.some(Boolean) &&
+        !coldLimit &&
+        (uncachedDocRoles === 0 || uncachedClsRoles + uncachedTurns + uncachedDocRoles + 1 <= 14);
+      const useHistRetrieval =
+        koreanClassifier &&
+        !coldLimit &&
+        (uncachedDocTurns === 0 ||
+          uncachedClsRoles +
+            uncachedTurns +
+            (useRoleRetrieval ? uncachedDocRoles : 0) +
+            uncachedDocTurns +
+            1 <=
+            14);
+      const retrievalQuery =
+        useRoleRetrieval || useHistRetrieval ? await vector(message, 'query') : null;
+      const { roleAlign, histAlign } = participant;
+
       const similarity = async (text: string) => dot(query, await vector(text));
-      const scores = [];
+      const scores: ParticipantSimilarity[] = [];
       for (const [index, { participantId, role, turns }] of participants.entries()) {
         // A name or alias alone says nothing about what someone can answer.
-        const roleScore = described[index] ? await similarity(role) : null;
+        let roleScore: number | null = null;
+        if (described[index]) {
+          const clsRole = await similarity(role);
+          if (useRoleRetrieval && retrievalQuery) {
+            const qdRole = dot(retrievalQuery, await vector(role, 'document'));
+            const aligned = roleAlign.clsMean + (qdRole - roleAlign.qdMean) * roleAlign.qdScale;
+            roleScore = (1 - roleAlign.qdBlend) * clsRole + roleAlign.qdBlend * aligned;
+          } else {
+            roleScore = clsRole;
+          }
+        }
+        const keptTurns = coldLimit
+          ? turns.filter((turn, turnIndex) => cached(turn) || turnIndex === turns.length - 1)
+          : turns;
         const turnScores = [];
-        for (const turn of turns) turnScores.push(await similarity(turn));
+        const docTurnScores = [];
+        for (const turn of keptTurns) {
+          turnScores.push(await similarity(turn));
+          if (useHistRetrieval && retrievalQuery) {
+            docTurnScores.push(dot(retrievalQuery, await vector(turn, 'document')));
+          }
+        }
+        let historyScore = turnScores.length ? Math.max(...turnScores) : null;
+        if (historyScore !== null && docTurnScores.length) {
+          const qdHist = Math.max(...docTurnScores);
+          const aligned = histAlign.clsMean + (qdHist - histAlign.qdMean) * histAlign.qdScale;
+          historyScore = (1 - histAlign.qdBlend) * historyScore + histAlign.qdBlend * aligned;
+        }
         scores.push({
           participantId,
           role: roleScore,
-          history: turnScores.length ? Math.max(...turnScores) : null,
+          history: historyScore,
         });
       }
-      if (
-        lastSpeaker &&
-        this.supports(participant.encoder, query) &&
-        /\p{Script=Hangul}/u.test(message)
-      ) {
-        return { scores: rankParticipants(scores, query, lastSpeaker) };
+      if (lastSpeaker && koreanClassifier) {
+        return {
+          scores: rankParticipants(scores, query, message, lastSpeaker, firstSpeaker),
+        };
       }
       return { scores: blendedScores(scores) };
     });

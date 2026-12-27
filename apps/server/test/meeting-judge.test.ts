@@ -577,6 +577,161 @@ it('distinguishes a changed amount from a board reference or a repeated claim fo
   expect(review('20 kg').context.state).toMatchObject({ newQuantities: ['20kg'] });
   expect(review('20 마리').context.state).toMatchObject({ newQuantities: ['20마리'] });
   expect(review('20그루').context.state).toMatchObject({ newQuantities: ['20그루'] });
+  expect(review('50달러').context.state).toMatchObject({ newQuantities: ['50달러'] });
+  expect(review('2배').context.state).toMatchObject({ newQuantities: ['2배'] });
+  expect(review('20 and 35').context.state).toMatchObject({ newQuantities: ['35'] });
+});
+
+it('surfaces a matching board card when both sides of a shared quantity are paraphrased', () => {
+  const boardCard = '과학 잡지를 225권 옮겼다는 건 아직 확인되지 않았습니다.';
+  const reply = '과학 쪽 연속간행물 225권을 이전했다고 하지만 검수 내역이 없습니다.';
+  const { context } = noteInput({
+    board: [`- [b1] [unverified, open] ${boardCard}`],
+    cards: [{ kind: 'unverified', text: boardCard }],
+    newest: [
+      { message: '서고 정리는 끝났나요?', replies: [{ speaker: 'P1', name: 'Sol', text: reply }] },
+    ],
+  });
+  expect(context.state).not.toHaveProperty('newQuantities');
+  expect(context.state).toMatchObject({
+    sharedQuantityCard: { value: '225권', onBoard: boardCard },
+  });
+});
+
+it('skips an exact verbatim board duplicate before dispatching a remote note judge', async () => {
+  const { call, create, responses, fake, requests } = await setup({ secretary: true });
+  const { session } = (await create(openai)).body;
+  const path = `/sessions/${session.sessionId}/meeting`;
+  const claim = '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.';
+  const probabilities = {
+    skip: 0,
+    defer: 0,
+    decisionPoints: 0,
+    agreements: 0,
+    remainingDissent: 0,
+    unverifiedFacts: 1,
+  };
+  fake.setResponses([
+    fauxAssistantMessage(claim),
+    fauxAssistantMessage(
+      JSON.stringify({
+        decisionPoints: [],
+        agreements: [],
+        remainingDissent: [],
+        unverifiedFacts: [
+          {
+            title: '임차료 인상 확인 필요',
+            text: claim,
+          },
+        ],
+      }),
+    ),
+    fauxAssistantMessage(claim),
+  ]);
+  responses.push(
+    Response.json({
+      answers: [
+        {
+          name: 'action',
+          type: 'choice',
+          choice: 'unverifiedFacts',
+          confidence: 1,
+          probabilities: Object.entries(probabilities).map(([value, probability]) => ({
+            value,
+            probability,
+          })),
+        },
+      ],
+    }),
+  );
+  await call(`${path}/rounds`, {
+    kind: 'message',
+    mode: 'live',
+    commandId: 'first-claim',
+    mentions: ['sol'],
+    text: '계약 금액 확인되나요?',
+  });
+  await vi.waitFor(async () => {
+    const view = (await call(path)).body;
+    expect(view.liveNotes.readings).toHaveLength(1);
+    expect(view.board.cards).toHaveLength(1);
+  });
+  await call(`${path}/rounds`, {
+    kind: 'message',
+    mode: 'live',
+    commandId: 'exact-repeat',
+    mentions: ['sol'],
+    text: '다시 한번 확인해 주세요.',
+  });
+  await vi.waitFor(async () => {
+    const view = (await call(path)).body;
+    expect(view.liveNotes.readings).toHaveLength(2);
+  });
+  const view = (await call(path)).body;
+  expect(view.liveNotes.readings[1]).toMatchObject({ action: 'skip', error: null, cardIds: [] });
+  expect(requests).toHaveLength(1);
+});
+
+it('clarifies speaker priority, turn-taking subject vs topic, and floor handoffs for remote judges', () => {
+  const { context, systemPrompt } = judgeInput({
+    message: '발언하신 분은 여기까지 듣고 듣던 분이 이어주세요.',
+    participants: [
+      { participantId: 'a', name: 'Sol', role: 'Design', prompt: 'private' },
+      { participantId: 'b', name: 'Bo', role: 'Quality', prompt: 'private' },
+    ],
+    history: [
+      { participantId: 'a', text: 'First idea' },
+      { participantId: 'b', text: 'Second idea' },
+    ],
+  });
+  expect(context.questions.speaker.instructions).toMatch(/earlier proposal|author/i);
+  expect(context.questions.needsReply.instructions).toMatch(/hand|floor|another speaker/i);
+  expect(systemPrompt).toContain(context.questions.speaker.instructions);
+});
+
+it('surfaces proposal speaker continuity across rounds for both remote judges', () => {
+  const same = noteInput({
+    board: ['The whiteboard is empty.'],
+    cards: [],
+    newest: [
+      {
+        message: '어떻게 할까요?',
+        replies: [
+          { speaker: 'P1', name: 'Sol', text: '큰 트렁크는 보관소에 맡기죠.' },
+          { speaker: 'P2', name: 'Bo', text: '어떤 쪽을 말씀하시는 걸까요?' },
+        ],
+      },
+      {
+        message: '조금 더 듣겠습니다.',
+        replies: [{ speaker: 'P1', name: 'Sol', text: '대형 가방은 보관소에 두죠.' }],
+      },
+    ],
+  });
+  expect(same.context.state).toMatchObject({
+    proposalContinuity: {
+      firstProposalSpeaker: 'P1',
+      latestReplySpeaker: 'P1',
+      sameSpeakerAsFirstProposal: true,
+    },
+  });
+  const other = noteInput({
+    board: ['The whiteboard is empty.'],
+    cards: [],
+    newest: [
+      same.context.state.newest[0]!,
+      {
+        message: '조금 더 듣겠습니다.',
+        replies: [{ speaker: 'P2', name: 'Bo', text: '대형 가방은 보관소에 두죠.' }],
+      },
+    ] as unknown as Parameters<typeof noteInput>[0]['newest'],
+  });
+  expect(other.context.state).toMatchObject({
+    proposalContinuity: {
+      firstProposalSpeaker: 'P1',
+      latestReplySpeaker: 'P2',
+      sameSpeakerAsFirstProposal: false,
+    },
+  });
 });
 
 it('points both remote judges to changed subjects and outcomes even when the amount is unchanged', () => {
@@ -687,6 +842,26 @@ it.skipIf(process.env.CORRAL_LOCAL_AI_LIVE !== '1' || !process.env.CORRAL_LOCAL_
         ['기부액이 16만원 정도 될 거라는 소식을 전해 들었다.'],
       ),
     ).toBe('unverifiedFacts');
+    expect(
+      await judge(
+        [['P1', '유해 성분이 검출됐다는 소식은 다른 검사실 결과로 대조할 필요가 있습니다.']],
+        ['유해 성분은 검출되지 않았다는 업체 주장 검증 필요'],
+      ),
+    ).toBe('unverifiedFacts');
+    expect(
+      await judge([
+        ['P1', '그물은 어선 뒤쪽에 싣는 편이 좋겠습니다.'],
+        ['P2', '그물은 어선 앞쪽에 싣는 편이 좋겠습니다.'],
+      ]),
+    ).toBe('decisionPoints');
+    expect(
+      await judge([
+        [
+          'P1',
+          '참여 기간이 짧은 회원이 순위에서 손해를 볼 수 있어서 그 부분이 우려됩니다. 보정 기준이나 별도 표시를 두는 게 좋겠습니다.',
+        ],
+      ]),
+    ).toBe('remainingDissent');
 
     const inventory = '동물원 수달이 17마리 남았다는 보고는 확인이 필요합니다.';
     expect(await judge([['P1', inventory.replace('수달', '비버')]], [inventory])).toBe(

@@ -1194,7 +1194,7 @@ export class MeetingService {
         this.deps.meetingPolicy ?? DEFAULT_MEETING_POLICY,
         {
           continuityId:
-            !judged || followsUp(message) || /[?？]\s*$/u.test(message)
+            followsUp(message) || /[?？]\s*$/u.test(message)
               ? history.findLast((entry) => entry.participantId !== null)?.participantId
               : null,
           fallback: fallbackSpeaker(participantIds, {

@@ -34,7 +34,11 @@ export {
   installState,
   removeMeetingReleases,
 } from './install.ts';
-export { meetingQuantityContext, meetingTextOverlap } from './meeting/note-features.ts';
+export {
+  isExactBoardDuplicate,
+  meetingQuantityContext,
+  meetingTextOverlap,
+} from './meeting/note-features.ts';
 export {
   blendedScores,
   LocalMeetingSelector,

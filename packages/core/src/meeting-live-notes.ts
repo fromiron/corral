@@ -105,29 +105,34 @@ function boardLines(board: MeetingBoardState) {
   const line = (card: MeetingBoardState['cards'][number]) =>
     clip(card.title ? `${card.title}: ${card.text}` : card.text, BOARD_TEXT);
   const shown = [
-    ...board.alternativeGroups.map((group) => ({
-      targetId: group.groupId,
-      kind: 'decision point' as const,
-      description: 'decision point',
-      text: `${clip(group.label, BOARD_TEXT)}: ${group.cardIds
+    ...board.alternativeGroups.map((group) => {
+      const text = `${clip(group.label, BOARD_TEXT)}: ${group.cardIds
         .flatMap((id) => board.cards.find((card) => card.cardId === id) ?? [])
         .map((card) => `(${state(card.cardId)}) ${line(card)}`)
-        .join(' | ')}`,
-    })),
+        .join(' | ')}`;
+      return {
+        targetId: group.groupId,
+        kind: 'decision point' as const,
+        description: 'decision point',
+        display: text,
+        text,
+      };
+    }),
     ...board.cards
       .filter((card) => !grouped.has(card.cardId))
       .map((card) => ({
         targetId: card.cardId,
         kind: card.kind,
         description: `${card.kind}, ${state(card.cardId)}`,
-        text: line(card),
+        display: line(card),
+        text: clip(card.text, BOARD_TEXT),
       })),
   ]
     .slice(-BOARD_CARDS)
     .map((item, index) => ({ ...item, ref: `b${index + 1}` }));
   return {
     lines: shown.length
-      ? shown.map((item) => `- [${item.ref}] [${item.description}] ${item.text}`)
+      ? shown.map((item) => `- [${item.ref}] [${item.description}] ${item.display}`)
       : ['The whiteboard is empty.'],
     cards: shown.slice(-REVIEW_CARDS).map(({ kind, text }) => ({ kind, text })),
     refs: shown.map(({ ref, targetId }) => ({ ref, targetId })),

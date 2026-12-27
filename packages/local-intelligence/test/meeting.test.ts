@@ -412,4 +412,20 @@ describe('meeting selector', () => {
     const selector = new LocalMeetingSelector(engine({ question: [Number.NaN, 0, 0] }), 'release');
     await expect(selector.select(input)).resolves.toBeNull();
   });
+
+  it('bounds uncached turn embeddings on a cold six-participant call so it stays within budget', async () => {
+    const fake = engine({ question: [1, 0, 0] });
+    const selector = new LocalMeetingSelector(fake, 'release');
+    const participants = Array.from({ length: 6 }, (_, i) => ({
+      participantId: `p${i + 1}`,
+      name: `P${i + 1}`,
+      prompt: `role ${i + 1}`,
+    }));
+    const history = participants.flatMap((p) => [
+      { participantId: p.participantId, text: `old turn ${p.participantId}` },
+      { participantId: p.participantId, text: `latest turn ${p.participantId}` },
+    ]);
+    await selector.select({ message: 'question', participants, history });
+    expect(fake.embed.mock.calls.length).toBe(13);
+  });
 });

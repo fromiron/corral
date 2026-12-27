@@ -8,6 +8,13 @@ describe('ending an ongoing discussion', () => {
     '네, 수고 많으셨습니다.',
     '감사합니다! 이만 마칠게요.',
     '오늘 회의는 이쯤에서 마무리하죠.',
+    '다들 고생 많았어. 오늘은 여기까지.',
+    '알겠어, 고마워!',
+    '일단 여기서 마치자.',
+    '오케이 여기서 끝낼게. 내일 봐요',
+    '나 먼저 나간다.',
+    '다음에 얘기하자.',
+    '오늘은 이쯤에서 마칠게.',
   ])('finishes without another turn for %s', (text) => {
     expect(isClosing(text)).toBe(true);
   });
@@ -20,6 +27,7 @@ describe('ending an ongoing discussion', () => {
     '고맙습니다. 여기서 마치기 전에 반론을 더 들어 보자',
     '그럼 이만 정리해 줘',
     '네, 확인했습니다.',
+    '발언하신 분은 여기까지 듣고 듣던 분이 이어주세요.',
   ])('passes requests and ambiguous acknowledgements through for %s', (text) => {
     expect(isClosing(text)).toBe(false);
   });

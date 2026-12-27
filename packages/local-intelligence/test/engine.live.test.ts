@@ -110,6 +110,53 @@ describe.skipIf(!live)('local embedding engine with the real model', () => {
           history.at(-1)?.participantId,
         );
       }
+      // Nested clause mentioning other speaker's opinion while addressing lastSpeaker
+      for (const history of [turns, turns.toReversed()]) {
+        const result = await selector.select({
+          participants,
+          message: '마지막 분이 상대 의견 중에서 하나를 대신 골라주실래요?',
+          history,
+        });
+        expect(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId).toBe(
+          history.at(-1)?.participantId,
+        );
+      }
+      // Negated lastSpeaker ("바로 전에 발언을 맡지 않은 분") routes to the other speaker
+      for (const history of [turns, turns.toReversed()]) {
+        const result = await selector.select({
+          participants,
+          message: '바로 전에 발언을 맡지 않은 분은 이게 맞다고 생각하세요?',
+          history,
+        });
+        expect(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId).toBe(
+          history[0]?.participantId,
+        );
+      }
+      // Explicit first-speaker referent ("처음 제안한 방식") routes to firstSpeaker
+      for (const history of [turns, turns.toReversed()]) {
+        const result = await selector.select({
+          participants,
+          message: '처음 제안한 방식이 더 나은 이유를 얘기해 줘.',
+          history,
+        });
+        expect(result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId).toBe(
+          history[0]?.participantId,
+        );
+      }
+      // Long multi-sentence closing vs thanks+request trap
+      const longClosing = await selector.select({
+        participants,
+        message:
+          '두 분 설명이 정말 명쾌했네요. 오늘 정리된 내용으로 바로 작업 들어가겠습니다. 수고 많으셨어요.',
+        history: turns,
+      });
+      expect(longClosing?.needsReply).toBe(0);
+      const trap = await selector.select({
+        participants,
+        message: '수고하셨어요. 이 안을 적용했을 때 기존 사용자한테 생길 위험도 짚어 주세요.',
+        history: turns,
+      });
+      expect(trap?.needsReply).not.toBe(0);
     } finally {
       await instance.close();
     }
