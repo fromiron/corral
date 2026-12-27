@@ -6287,6 +6287,8 @@
     "checksWaiting": "Checks waiting to start",
     "checksMissing": "Not checked: {commands} not found",
     "checksUnjudged": "{count, plural, one {# check} other {# checks}} not confirmed",
+    "checksAlreadyFailing": "Already failing before the work",
+    "checksNoBaseline": "Failed, earlier result unknown",
     "checksNone": "No checks recorded",
     "checksUnread": "Couldn’t read the checks",
     "filesChanged": "files changed since",

@@ -311,6 +311,27 @@ it.each([false, true])(
   },
 );
 
+it('says that a check already failed before the work, without calling it a failure of the work', async () => {
+  const failedCheck = { ...record(['false']), state: 'failed', exitCode: 1 } as const;
+  const read = async (runId: string, checks: ReturnType<typeof bundleCheck>[]) =>
+    show(
+      { runId },
+      {
+        verifications: async () => [failedCheck],
+        runResultBundle: async () => resultBundle({ checks }),
+      },
+    );
+  const ours = { verificationId: failedCheck.verificationId, commandId: 'readme' };
+  const before = await read('run_before', [
+    bundleCheck('readme', 'fail', { ...ours, advisory: 'already_failing' }),
+  ]);
+  expect(rows(before)[0]?.textContent).toContain('MeetingsHandoff.checksAlreadyFailing');
+  expect(rows(before)[0]?.textContent).not.toContain('Files.checkState.failed');
+  expect(before.querySelector('.text-destructive')).toBeNull();
+  const after = await read('run_after', [bundleCheck('readme', 'fail', ours)]);
+  expect(rows(after)[0]?.textContent).toContain('Files.checkState.failed');
+});
+
 it('says in one line that invalid repository content refused a check, and opens no review', async () => {
   const verify = vi.fn<(...args: unknown[]) => Promise<object>>().mockRejectedValueOnce(
     new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Invalid repository execution content.', {

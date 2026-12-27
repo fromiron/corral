@@ -55,7 +55,7 @@ vi.mock('../useCorralChat.ts', () => ({
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunResult.tsx', () => ({
-  useRunResult: () => null,
+  useRunResult: () => ({ bundle: null, failed: false, retry() {} }),
   countsChangedFiles: () => fixture.resultCountsFiles,
   RunResult: ({
     sessionId,

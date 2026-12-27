@@ -21,6 +21,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { useHandoffChecks } from './handoffChecks.ts';
 import { faceIn } from './meetingBots.ts';
+import type { CheckAdvisory } from './runResult.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
 
 const PHASE_ICON: Partial<Record<WorkPhase, AgentStatus>> = {
@@ -40,6 +41,10 @@ const STATE_ICON: Record<MeetingHandoffReceipt['state'], AgentStatus> = {
   cancelled: 'stopped',
   uncertain: 'waiting',
 };
+const ADVISORIES = [
+  ['baseline_unavailable', 'checksNoBaseline'],
+  ['already_failing', 'checksAlreadyFailing'],
+] as const;
 const NO_CHECKS_EXPECTED = new Set<WorkPhase>(['failed', 'cancelled']);
 const NAMES_SHOWN = 3;
 
@@ -137,13 +142,36 @@ export function useWorkWords() {
   const status = usePresenceWord();
   const result = ({ phase, status: run }: Pick<MeetingWorkResult, 'phase' | 'status'>) =>
     phase === 'working' ? status(run) : phases(phase);
-  const named = (text: string, names: readonly string[]) => {
-    const more = names.length - NAMES_SHOWN;
+  const named = (text: string, names: readonly string[], count = names.length) => {
+    const more = count - Math.min(names.length, NAMES_SHOWN);
     const shown = names.slice(0, NAMES_SHOWN).join(', ');
     return shown ? `${text}: ${shown}${more > 0 ? ` +${more}` : ''}` : text;
   };
+  const unjudged = (count: number, names: readonly string[]): OutcomeWord[] =>
+    count ? [{ key: 'unjudged', text: named(t('checksUnjudged', { count }), names, count) }] : [];
   return {
     result,
+    unjudged,
+    advised: (
+      checks: readonly { name?: string | undefined; advisory: CheckAdvisory }[],
+    ): OutcomeWord[] => {
+      const of = (kind: CheckAdvisory) => checks.filter(({ advisory }) => advisory === kind);
+      const names = (kind: CheckAdvisory) => of(kind).flatMap(({ name }) => name ?? []);
+      return [
+        ...ADVISORIES.flatMap(([kind, key]) =>
+          of(kind).length
+            ? [
+                {
+                  key: kind,
+                  text: named(t(key), names(kind), of(kind).length),
+                  alarm: kind !== 'already_failing',
+                },
+              ]
+            : [],
+        ),
+        ...unjudged(of('unavailable').length, names('unavailable')),
+      ];
+    },
     receipt: (receipt: MeetingHandoffReceipt) =>
       receipt.preparingCopy
         ? t('preparingCopy')
@@ -162,8 +190,6 @@ export function useWorkWords() {
             },
           ]
         : [],
-    unjudged: (count: number, names: readonly string[]): OutcomeWord[] =>
-      count ? [{ key: 'unjudged', text: named(t('checksUnjudged', { count }), names) }] : [],
     missing: (commands: readonly string[]): OutcomeWord[] =>
       commands.length
         ? [{ key: 'missing', text: t('checksMissing', { commands: commands.join(', ') }) }]
@@ -192,6 +218,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     receipt.state === 'uncertain' && why ? [] : [{ key: 'state', text: say.receipt(receipt) }];
   if (readable && phase) {
     const missing = checks?.missing ?? [];
+    const advised = checks?.advised ?? [];
     if (checks?.kind === 'evaluated') {
       words.push(
         ...say.checks(
@@ -199,6 +226,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
           checks.total - checks.passed,
           checks.rows.flatMap((row) => (row.verdict === 'pass' ? [] : [row.name])),
         ),
+        ...say.advised(advised),
       );
       if (checks.files !== 'same')
         words.push({
@@ -209,6 +237,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     } else if (checks?.kind === 'running') words.push({ key: 'checks', text: t('checksRunning') });
     else if (checks?.kind === 'waiting') words.push({ key: 'checks', text: t('checksWaiting') });
     else if (read.state === 'failed') words.push({ key: 'checks', text: t('checksUnread') });
+    else if (advised.length) words.push(...say.advised(advised));
     else if (checks?.kind === 'none' && !missing.length && !NO_CHECKS_EXPECTED.has(phase))
       words.push({ key: 'checks', text: t('checksNone') });
     words.push(...say.missing(missing), ...say.fixes(fixes));
@@ -217,16 +246,18 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     ended,
     words,
     why,
-    rows:
-      checks?.kind === 'evaluated'
-        ? checks.rows.map(
-            ({ verificationId, name, verdict }): CheckRow => ({
-              key: verificationId,
-              name,
-              verdict: verdict === 'pass' ? 'pass' : 'fail',
-            }),
-          )
-        : [],
+    rows: [
+      ...(checks?.kind === 'evaluated' ? checks.rows : []).map(
+        ({ verificationId, name, verdict }): CheckRow => ({
+          key: verificationId,
+          name,
+          verdict: verdict === 'pass' ? 'pass' : 'fail',
+        }),
+      ),
+      ...(checks?.advised ?? []).map(
+        ({ commandId, name, advisory }): CheckRow => ({ key: commandId, name, verdict: advisory }),
+      ),
+    ],
     icon: receiptIcon(receipt, why),
   };
 }
@@ -249,22 +280,34 @@ export function OutcomeWords({ words }: { words: readonly OutcomeWord[] }) {
 export interface CheckRow {
   key: string;
   name: string;
-  verdict: 'pass' | 'fail' | 'unverified';
+  verdict: 'pass' | 'fail' | CheckAdvisory;
 }
-const CHECK_ICON = { pass: 'done', fail: 'failed', unverified: 'queued' } as const;
+
+export function useCheckVerdict() {
+  const t = useTranslations('MeetingsHandoff');
+  const verdicts = useTranslations('WorkResult.verdict');
+  return (verdict: CheckRow['verdict']) => {
+    const advisory = ADVISORIES.find(([kind]) => kind === verdict);
+    return advisory ? t(advisory[1]) : verdicts(verdict === 'unavailable' ? 'unverified' : verdict);
+  };
+}
 
 export function CheckRows({ rows }: { rows: readonly CheckRow[] }) {
   const t = useTranslations('MeetingsHandoff');
-  const verdicts = useTranslations('WorkResult.verdict');
+  const word = useCheckVerdict();
   return rows.length ? (
     <section className="grid gap-1">
       <h3 className="text-caption text-muted-foreground">{t('checks')}</h3>
       <ul className="grid gap-1">
         {rows.map(({ key, name, verdict }) => (
           <li key={key} className="flex min-w-0 items-center gap-2">
-            <AgentStatusIcon status={CHECK_ICON[verdict]} />
+            <AgentStatusIcon
+              status={verdict === 'pass' ? 'done' : verdict === 'fail' ? 'failed' : 'queued'}
+            />
             <span className="min-w-0 wrap-anywhere">{name}</span>
-            <span className="shrink-0 text-caption text-muted-foreground">{verdicts(verdict)}</span>
+            <span className="min-w-24 flex-1 text-caption text-muted-foreground">
+              {word(verdict)}
+            </span>
           </li>
         ))}
       </ul>
