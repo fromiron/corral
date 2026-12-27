@@ -472,6 +472,41 @@ it('shortens long work results separately from the localized question', async ()
   });
 });
 
+it.each(['queued', 'uncertain', 'missing receipt'] as const)(
+  'does not bypass %s work when starting a saved handoff',
+  async (blocker) => {
+    const f = await setup();
+    const id = f.source.sessionId;
+    const target = f.target.sessionId;
+    if (blocker === 'queued') {
+      const queued = await f.repository.addSessionEntry(target, {
+        intent: 'queue',
+        state: 'queued',
+        text: 'Keep this first',
+      });
+      expect(queued.ok).toBe(true);
+    } else {
+      if (blocker === 'uncertain') f.start.mockRejectedValueOnce(new Error('lost response'));
+      const sibling = await f.service.send(id, {
+        ...f.request,
+        commandId: 'sibling',
+        action: blocker === 'uncertain' ? 'start' : 'draft',
+      });
+      expect(sibling.state).toBe(blocker === 'uncertain' ? 'uncertain' : 'drafted');
+      if (blocker === 'missing receipt') f.db.prepare('DELETE FROM meeting_handoffs').run();
+    }
+    const draft = await f.service.send(id, f.request);
+    expect(draft).toMatchObject({ state: 'drafted', reason: 'pending_requests' });
+    expect(
+      await f.service.startDraft(id, draft.commandId, {
+        commandId: 'launch',
+        targetHasDraft: false,
+      }),
+    ).toMatchObject({ state: 'drafted', reason: 'target_busy', runId: null });
+    expect(f.starts.size).toBe(0);
+  },
+);
+
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
   const f = await setup();
   const drafted = await f.service.send(f.source.sessionId, { ...f.request, action: 'draft' });

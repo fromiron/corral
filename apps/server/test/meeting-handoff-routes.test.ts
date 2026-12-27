@@ -462,15 +462,16 @@ async function gitMeeting(
   cleanups.push(() => {
     db.close();
   });
-  const waitFor = (state: MeetingHandoffReceipt['state']) =>
+  const waitFor = (state: MeetingHandoffReceipt['state'], commandId = request.commandId) =>
     vi.waitFor(async () => {
-      const { handoff } = await current.handoffs.receipt(id, request.commandId);
+      const { handoff } = await current.handoffs.receipt(id, commandId);
       expect(handoff?.state, handoff?.reason).toBe(state);
       return handoff!;
     }, WAIT);
   return {
     server,
     id,
+    decision: adopted.decision,
     repo,
     harnesses: new HarnessApi(options),
     options,
@@ -491,6 +492,124 @@ async function gitMeeting(
     interrupt,
   };
 }
+
+it.each([
+  { action: 'draft', failedSetup: false },
+  { action: 'start', failedSetup: false },
+  { action: 'draft', failedSetup: true },
+  { action: 'start', failedSetup: true },
+] as const)(
+  'prepares the original target for a newer $action when its first draft is superseded (failed setup $failedSetup)',
+  async ({ action, failedSetup }) => {
+    const f = await gitMeeting(
+      failedSetup
+        ? 'if test -f tried; then echo ready >> ready; else touch tried; exit 1; fi'
+        : 'echo ready >> ready',
+    );
+    const { handoff: first } = await f.handoffs.send(f.id, {
+      ...f.request,
+      action: failedSetup ? 'start' : 'draft',
+    });
+    if (failedSetup) expect((await f.waitFor('drafted')).reason).toBe('setup_failed');
+    const copy = f.target(first.targetSessionId);
+    const updated = await new MeetingsApi(f.options).adopt(f.id, {
+      commandId: 'replacement',
+      content: { ...f.decision.content, goal: 'Use the updated plan' },
+      supersedesVersionId: first.decisionVersionId,
+    });
+    if (!updated.ok) throw Error(updated.message);
+    const launch = { commandId: 'launch', targetHasDraft: false };
+    await expect(f.handoffs.start(f.id, first.commandId, launch)).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('current, adopted decision'),
+    });
+    const { handoff: second } = await f.handoffs.send(f.id, {
+      ...f.request,
+      commandId: 'second',
+      action,
+      decisionVersionId: updated.decision.versionId,
+      target: { kind: 'existing', sessionId: first.targetSessionId },
+    });
+    const current = action === 'draft' ? await f.restart() : f;
+    const started =
+      action === 'draft'
+        ? (await current.handoffs.start(f.id, second.commandId, launch)).handoff
+        : second;
+    expect(started).toMatchObject({ state: 'starting', preparingCopy: true });
+    const receipt = await f.waitFor('started', second.commandId);
+    await vi.waitFor(
+      () =>
+        expect(current.server.coordinator.getWorkRequest(receipt.requestId!)?.phase).toBe(
+          'completed',
+        ),
+      WAIT,
+    );
+    expect(f.replies).toEqual([{ ready: true, writable: true, revision: '' }]);
+    expect(readFileSync(join(copy, 'ready'), 'utf8')).toBe('ready\n');
+    expect((await f.waitFor('drafted')).runId).toBeNull();
+    expect((await current.repo.getSession(first.targetSessionId))?.entries).toMatchObject([
+      { entryId: first.entryId, state: 'undelivered', runId: null },
+      { entryId: second.entryId, state: 'started', runId: receipt.runId },
+    ]);
+  },
+  15000,
+);
+
+it('keeps a request queued while the handoff is checking the target', async () => {
+  const f = await gitMeeting(null, true, ['unit']);
+  const gate = new Gate();
+  afterCheckPreview(() => gate.wait());
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  try {
+    await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+    const queued = await f.repo.addSessionEntry(handoff.targetSessionId, {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Already queued',
+    });
+    expect(queued.ok).toBe(true);
+  } finally {
+    gate.open();
+  }
+  const receipt = await vi.waitFor(async () => {
+    const { handoff } = await f.handoffs.receipt(f.id, f.request.commandId);
+    expect(handoff?.state).not.toBe('starting');
+    return handoff;
+  }, WAIT);
+  expect(receipt).toMatchObject({ state: 'drafted', reason: 'target_busy' });
+  expect(f.replies).toEqual([]);
+}, 15000);
+
+it('starts just one of two saved handoffs racing to set up the same new conversation', async () => {
+  const f = await gitMeeting('echo ready >> ready');
+  const { handoff: first } = await f.handoffs.send(f.id, { ...f.request, action: 'draft' });
+  const copy = f.target(first.targetSessionId);
+  const { handoff: second } = await f.handoffs.send(f.id, {
+    ...f.request,
+    commandId: 'second',
+    target: { kind: 'existing', sessionId: first.targetSessionId },
+    action: 'draft',
+  });
+  const gate = f.pause(1);
+  const starts = await Promise.all(
+    [second, first].map(({ commandId }) =>
+      f.handoffs.start(f.id, commandId, { commandId: 'start_' + commandId, targetHasDraft: false }),
+    ),
+  );
+  expect(starts.map(({ handoff }) => handoff.state).sort()).toEqual(['drafted', 'starting']);
+  await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+  gate.open();
+  await vi.waitFor(
+    () => expect(f.server.coordinator.hasPendingWork(first.targetSessionId)).toBe(false),
+    WAIT,
+  );
+  expect(readFileSync(join(copy, 'ready'), 'utf8')).toBe('ready\n');
+  expect(f.replies).toEqual([{ ready: true, writable: true, revision: '' }]);
+  expect((await f.handoffs.list(f.id)).handoffs.map((h) => h.state).sort()).toEqual([
+    'drafted',
+    'started',
+  ]);
+}, 15000);
 
 it('starts a saved handoff in a ready new copy, requires trusted checks and fixes a failure once', async () => {
   const f = await gitMeeting('echo ready >> ready', true);
