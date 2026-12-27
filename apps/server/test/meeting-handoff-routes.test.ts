@@ -980,7 +980,11 @@ it('retries an unrecorded start after restart and reconciles the recorded start 
   });
   expect(retry.handoff.runId).toBe(restored.runId);
   expect(server.coordinator.listRuns()).toHaveLength(1);
-  await vi.waitFor(() => expect(f.replies).toHaveLength(1), WAIT);
+  await vi.waitFor(
+    () => expect(server.coordinator.getWorkRequest(restored.requestId!)?.phase).toBe('completed'),
+    WAIT,
+  );
+  expect(f.replies).toHaveLength(1);
   f.db.prepare('UPDATE meeting_handoffs SET payload_json=?').run(boundary);
   const again = await f.restart();
   expect((await f.waitFor('started')).runId).toBe(restored.runId);
