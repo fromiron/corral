@@ -14,6 +14,7 @@ describe('who is asked to speak in an ongoing meeting', () => {
     ['검증 없이 배포해도 될까요?', judge],
     ['구현은 언제 시작할까요?', judge],
     ['검증은 생략해도 된다고 생각해?', judge],
+    ['검증은 필요하냐?', judge],
     ['검증 혹시 생략할 수 있나요?', judge],
     ['검증과 구현을 생략해줘', judge],
     ['검증 답변은 어디에 저장되나요?', judge],

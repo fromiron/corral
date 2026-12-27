@@ -16,9 +16,9 @@ const POINTS_BACK =
 export const isBareProbe = (message: string) => PROBE_ONLY.test(message.normalize('NFC').trim());
 
 const THANKS =
-  '(?:(?:다들 |모두 |둘 다 |두 분 )?(?:감사합니다|고맙습니다|고마워요?|고맙네|(?:수고|고생)(?:들)? ?(?:하|많으)셨(?:습니다|어요|네요?)|(?:수고|고생)(?:들)? ?(?:했어(?:요)?|많았어(?:요)?|하셨어(?:요)?)|애쓰셨(?:습니다|어요))|(?:thanks|thank you)(?: everyone| all)?|ありがとう(?:ございます)?)';
+  '(?:(?:다들 |모두 |둘 다 |두 분 )?(?:감사합니다|감사해요|고맙습니다|고마워요?|고맙네|(?:수고|고생)(?:들)? ?(?:하|많으)셨(?:습니다|어요|네요?)|(?:수고|고생)(?:들)? ?(?:했어(?:요)?|많았어(?:요)?|하셨어(?:요)?)|애쓰셨(?:습니다|어요))|(?:thanks|thank you)(?: everyone| all)?|ありがとう(?:ございます|ございました)?)';
 const FINISH =
-  '(?:(?:오늘은 |오늘 회의는 |오늘 대화는 |회의는 |일단 |답은 )?(?:여기까지(?: 할게요?| 하죠| 하겠습니다|입니다|예요|에요)?|(?:이만|여기서|이쯤에서|여기서 이만) (?:마치겠습니다|마칠게요?|마치죠|마쳐요|마치자|마무리하죠|마무리하겠습니다|마무리할게요?|끝낼게요?|끝내죠|접자|갈게요?|나갈게요?)|(?:나 )?(?:이만|먼저) (?:갈게요?|나갈게요?|나가겠습니다|나간다)|(?:그만하자|마무리할게요?)|다음에 (?:또 )?(?:만나요|봐요|봅시다|다시 뵈어요|얘기하자))(?: (?:내일 봐요|내일 봅시다|다음에 (?:또 )?(?:만나요|봐요|봅시다|다시 뵈어요|얘기하자)))?)';
+  '(?:今日はここまで|(?:오늘은 |오늘 회의는 |오늘 대화는 |회의는 |일단 |답은 )?(?:여기까지(?: 할게요?| 하죠| 하겠습니다|입니다|예요|에요)?|회의(?:를)? (?:마칠게요?|끝낼게요?|마치겠습니다)|(?:이만|여기서|이쯤에서|여기서 이만) (?:마치겠습니다|마칠게요?|마치죠|마쳐요|마치자|마무리하죠|마무리하겠습니다|마무리할게요?|끝낼게요?|끝내죠|접자|갈게요?|나갈게요?)|(?:나 )?(?:이만|먼저) (?:갈게요?|나갈게요?|나가겠습니다|나간다)|(?:그만하자|마무리할게요?)|다음에 (?:또 )?(?:만나요|봐요|봅시다|다시 뵈어요|얘기하자))(?: (?:내일 봐요|내일 봅시다|다음에 (?:또 )?(?:만나요|봐요|봅시다|다시 뵈어요|얘기하자)))?)';
 const CLOSING = new RegExp(
   '^(?:(?:네|넵|예|응|그럼|오케이|좋아요|아주 좋아|확인했습니다|알겠습니다|알겠어요?|ok|okay|understood|got it|はい|了解です) )*' +
     `(?:${THANKS}(?: (?:${FINISH}|that's all|for now))?|${FINISH}(?: ${THANKS})?)$`,
@@ -31,7 +31,10 @@ const ENGLISH_ACK =
   /^(?:(?:thanks|thank you)(?: everyone| all)?|i have (?:all|everything) i need|that (?:answer(?:s|ed) my question|help(?:s|ed)|clear(?:s|ed) things up(?: for me)?)|got it|okay|understood)$/iu;
 
 export function isClosing(message: string): boolean {
-  const normalized = message.normalize('NFKC').replaceAll('’', "'");
+  const normalized = message
+    .normalize('NFKC')
+    .replaceAll('’', "'")
+    .replace(/(?:\^{2,}|[👍🙏👏😊🙂]\uFE0F?\p{Emoji_Modifier}?)(?=[\s.!~…。]*$)/u, '');
   if (normalized.includes('?')) return false;
   const text = normalized.replace(/[\s.,!~…。、]+/gu, ' ').trim();
   if (CLOSING.test(text)) return true;

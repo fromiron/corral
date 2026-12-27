@@ -5898,6 +5898,7 @@
       "title": "How the recipients were chosen",
       "ranking": "Fit for this message",
       "picked": "Answers",
+      "excluded": "“{phrase}” excluded {names} from this round.",
       "method": {
         "explicit": "You chose the recipients.",
         "mention": "They were called with an @mention.",
@@ -5913,6 +5914,7 @@
         "mention": "You called them with an @mention.",
         "participant_mention": "Another participant called them with an @mention.",
         "addressed": "The message addressed them by name.",
+        "everyone": "The message asked everyone eligible to reply.",
         "follow_up": "The short follow-up went to the person who just answered.",
         "closing": "The message closed the exchange without asking for a reply.",
         "top_score": "The meeting’s selector found them the best fit for this message.",
