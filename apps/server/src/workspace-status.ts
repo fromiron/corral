@@ -56,6 +56,9 @@ function finishedResults(db: Db, rows: WorkRow[]) {
         OR (json_extract(v.report_json,'$.owner.kind')='execution' AND json_extract(v.report_json,'$.owner.runId')=t.run_id)
         OR EXISTS (SELECT 1 FROM background_checks q WHERE q.session_id=t.session_id AND q.tree=t.end_tree
           AND q.verification_id=v.id AND NOT ${isBaseCheck('q')}))
+        AND NOT EXISTS (SELECT 1 FROM work_requests w, json_each(w.record_json,'$.checks') c
+          WHERE w.session_id=t.session_id AND json_extract(c.value,'$.verificationId')=v.id
+            AND json_extract(c.value,'$.advisory')='already_failing')
     ), checks AS (
       SELECT run_id, standing FROM reports WHERE n=1
       UNION ALL

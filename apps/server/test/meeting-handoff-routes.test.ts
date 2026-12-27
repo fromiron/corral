@@ -10,7 +10,12 @@ import {
   RestCorralRepository,
   WorkspacesApi,
 } from '@corral/client';
-import type { MeetingHandoffReceipt, MeetingHandoffRequest, MeetingView } from '@corral/contracts';
+import type {
+  MeetingHandoffReceipt,
+  MeetingHandoffRequest,
+  MeetingView,
+  WorkspaceStatus,
+} from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -438,6 +443,7 @@ async function gitMeeting(
     id,
     repo,
     harnesses: new HarnessApi(options),
+    options,
     waitFor,
     workspaces,
     handoffs,
@@ -556,7 +562,14 @@ it.each([
           }),
         );
       }, WAIT);
+      expect(work.checks?.some((check) => check.commandId === 'missing')).toBe(false);
     }
+    const status = await f.options.fetch(f.server.url + '/api/v1/assistant/status');
+    const row = ((await status.json()) as WorkspaceStatus).finished.rows.find(
+      (item) => item.sessionId === sid,
+    );
+    expect(row?.result).toBeDefined();
+    expect(row!.result!.checks).not.toBe('fail');
   },
   30000,
 );

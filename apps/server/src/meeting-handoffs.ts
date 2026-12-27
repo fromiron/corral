@@ -94,6 +94,7 @@ interface HandoffWorkspace {
     | 'setupDetail'
     | 'startSetup'
     | 'sessionFiles'
+    | 'commandMissing'
     | 'sessionLinked'
   >;
   harnesses: Pick<
@@ -103,8 +104,8 @@ interface HandoffWorkspace {
   coordinator: Pick<Coordinator, 'goals' | 'resolvePermissionMode'>;
 }
 
-function allowedChecks(
-  { harnesses, coordinator }: HandoffWorkspace,
+async function allowedChecks(
+  { files, harnesses, coordinator }: HandoffWorkspace,
   projectId: string,
   start: MeetingHandoffStart,
 ) {
@@ -131,7 +132,7 @@ function allowedChecks(
     ).snapshot;
   if (harness && !snapshot?.allowedTools.includes('run_check')) return [];
   const descriptor = snapshot?.tools.find((tool) => tool.name === 'run_check');
-  return config.checks.flatMap(({ id }) => {
+  const allowed = config.checks.filter(({ id }) => {
     const permission = toolPermission(
       snapshot?.permissionPolicies,
       { name: 'run_check', args: { commandId: id } },
@@ -140,18 +141,22 @@ function allowedChecks(
       descriptor,
       'owned_worktree',
     );
-    if (permission.action !== 'allow') return [];
+    if (permission.action !== 'allow') return false;
     try {
       harnesses.projectChecks(sessionId, [id]);
-      return [id];
+      return true;
     } catch (error) {
       if (error instanceof Error && error.name === 'SqliteError') throw error;
-      return [];
+      return false;
     }
   });
+  const missing = await Promise.all(
+    allowed.map(({ argv }) => files.commandMissing(sessionId, argv[0]!)),
+  );
+  return allowed.flatMap(({ id }, index) => (missing[index] ? [] : [id]));
 }
 
-function handoffExecution(
+async function handoffExecution(
   workspace: HandoffWorkspace | undefined,
   projectId: string,
   start: MeetingHandoffStart,
@@ -159,7 +164,7 @@ function handoffExecution(
   const { sessionId, execution } = start;
   if (!workspace || workspace.files.sessionFiles(sessionId).mode !== 'copy') return execution;
   try {
-    const checkIds = execution.checkIds ?? allowedChecks(workspace, projectId, start);
+    const checkIds = execution.checkIds ?? (await allowedChecks(workspace, projectId, start));
     if (!checkIds.length) return execution;
     const goal = workspace.coordinator.goals?.view(sessionId).goal;
     return {
@@ -524,7 +529,13 @@ export class MeetingHandoffService {
       delete latest.newTarget;
       return this.dispatch(latest);
     }
-    const execution = handoffExecution(workspace, target.projectId, stored.start);
+    const execution = await handoffExecution(workspace, target.projectId, stored.start);
+    const current = this.stored(sourceSessionId, commandId);
+    if (!current) throw new MeetingHandoffError('The handoff does not exist.', 404);
+    if (current.cancelRequested) return this.cancel(sourceSessionId, commandId);
+    if (current.receipt.state === 'cancelled') return this.view(current);
+    if (this.deps.activeRun(target.sessionId)) return this.dispatch(current);
+    stored = current;
     stored.receipt.execution = execution;
     if (!stored.start.execution.checkIds && execution.checkIds?.length) {
       stored.start.meetingHandoff.automaticChecks = true;

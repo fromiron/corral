@@ -7314,6 +7314,16 @@ export class WorkspaceService implements FileTools {
     return { mode: 'direct' };
   }
 
+  async commandMissing(sessionId: string, program: string) {
+    const row = this.availableWorktree(sessionId);
+    return row
+      ? executablePath(program, row.worktree_path).then(
+          () => false,
+          (error) => error instanceof ExecutableMissing,
+        )
+      : false;
+  }
+
   meetingReadsAllowed(sessionId: string) {
     return this.sessionFiles(sessionId).mode !== 'none';
   }
