@@ -8,7 +8,7 @@ import {
 } from '@corral/client';
 import { useFailureText } from '@corral/react';
 import { Button, cn, fontWeights } from '@corral/react/components';
-import { type ReactElement, useId, useState } from 'react';
+import { type ReactElement, useCallback, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { checkTurns, useCheckTurn } from './backgroundChecks.ts';
@@ -29,6 +29,7 @@ const unanswered = (failure: unknown) =>
 export function useSnapshotChecks(sessionId: string, visible: boolean) {
   const { workspaces, mode } = useServices();
   const [asked, setAsked] = useState(0);
+  const [retried, setRetried] = useState<number | null>(null);
   const key = JSON.stringify(['snapshot-checks', sessionId]);
   const turn = useCheckTurn(key);
   const read = useWorkspaceReading(
@@ -42,12 +43,19 @@ export function useSnapshotChecks(sessionId: string, visible: boolean) {
     },
     visible ? () => false : undefined,
   );
+  const retrying = retried === asked && read.state === 'loading';
   return {
-    known: read.value !== undefined || read.state === 'failed',
-    failed: read.state === 'failed',
+    known: read.value !== undefined,
+    failed: read.state === 'failed' || retrying,
+    retrying,
     target: read.value?.target ?? null,
     records: read.value?.records ?? [],
     refresh: () => setAsked((count) => count + 1),
+    retry: () => {
+      if (retrying) return;
+      setAsked(asked + 1);
+      setRetried(asked + 1);
+    },
   };
 }
 
@@ -78,10 +86,36 @@ const asResult = (record: SnapshotVerificationView): VerificationResultView => {
   };
 };
 
+function RetryRead({ busy, onRetry }: { busy: boolean; onRetry(): void }) {
+  const t = useTranslations('Files');
+  const keepFocus = useCallback((button: HTMLButtonElement | null) => {
+    const region = button?.closest<HTMLElement>('[data-checks]');
+    return () => {
+      if (!region || document.activeElement !== button) return;
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) region.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  return (
+    <Button
+      ref={keepFocus}
+      type="button"
+      variant="tertiary"
+      className={touchTarget}
+      aria-busy={busy || undefined}
+      onClick={onRetry}
+    >
+      {t('retry')}
+    </Button>
+  );
+}
+
 export function SnapshotChecks({
   sessionId,
   binding,
-  snapshots: { target, records, failed, refresh },
+  snapshots: { known, target, records, failed, retrying, refresh, retry },
+  retryable,
   tools,
   controls,
   explain,
@@ -89,6 +123,7 @@ export function SnapshotChecks({
   sessionId: string;
   binding: WorkspaceBindingView | null | undefined;
   snapshots: ReturnType<typeof useSnapshotChecks>;
+  retryable: boolean;
   tools: ReactElement | undefined;
   controls: ReactElement;
   explain(failure: unknown): string;
@@ -141,7 +176,13 @@ export function SnapshotChecks({
       refresh();
     }
   };
-  const unread = failed && (target || records.length > 0) ? t('snapshot.unread') : null;
+  const unread = !failed
+    ? null
+    : !known
+      ? t('snapshot.unknown')
+      : target || records.length > 0
+        ? t('snapshot.unread')
+        : null;
   const unconfirmed = waiting.length && !sending ? t('snapshot.unconfirmed') : null;
   return (
     <>
@@ -179,10 +220,18 @@ export function SnapshotChecks({
           {unconfirmed}
         </p>
       ) : null}
-      {error || unread ? (
+      {error ? (
         <p role="alert" className="m-0 text-caption text-destructive wrap-anywhere">
-          {error ?? unread}
+          {error}
         </p>
+      ) : null}
+      {unread ? (
+        <div className="flex min-w-0 flex-col items-start gap-2" data-testid="snapshot-unread">
+          <p role="alert" className="m-0 text-caption text-destructive wrap-anywhere">
+            {unread}
+          </p>
+          {retryable ? <RetryRead busy={retrying} onRetry={retry} /> : null}
+        </div>
       ) : null}
       {records.length ? (
         <ul aria-label={t('snapshot.records')} className="flex flex-col gap-1">

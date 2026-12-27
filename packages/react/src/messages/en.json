@@ -2073,7 +2073,8 @@
       "label": "Snapshot {tree} · {time}",
       "records": "Snapshot checks",
       "unconfirmed": "Could not confirm whether the check started. Verify again to ask about the same request; it will not start a second time.",
-      "unread": "The snapshot checks could not be read again, so they may be out of date."
+      "unread": "The snapshot checks could not be read again, so they may be out of date.",
+      "unknown": "Could not confirm how checks run in this conversation, so none can be started yet."
     }
   },
   "Review": {
@@ -2123,6 +2124,7 @@
     "finishRecord": "Finish saving the record",
     "recordUnfinished": "Delivered, but the record is unfinished. Finishing it does not send the request again.",
     "changeFailed": "Could not save this change. Try again.",
+    "recordFull": "Delivered, but this conversation is full, so the request is missing from its record. Continue in a new conversation.",
     "recordRefused": "Delivered, but the record could not be saved. {message}",
     "sendUnconfirmed": "The request or its record could not be confirmed. Check the same request before sending another.",
     "modelsUnavailable": "Model connection information is not available yet. Check model settings before sending.",

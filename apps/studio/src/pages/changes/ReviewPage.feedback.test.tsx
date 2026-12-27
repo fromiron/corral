@@ -2,16 +2,18 @@
 
 import { ApiError, type ReviewCommentView } from '@corral/client';
 import type { CreateRunRequest, RunCommand } from '@corral/contracts';
-import type { RunSummary, WorkSession } from '@corral/core';
+import { planSessionEntry, type RunSummary, type WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import korean from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
 import type { ReviewRequest } from './CommentsPanel.tsx';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
+import { pendingReviewSend } from './reviewSend.ts';
 
 const fixture = vi.hoisted(() => ({
   services: {},
@@ -274,6 +276,7 @@ async function mount(
         'ReviewBar.send',
         messages.ReviewBar.send,
         messages.Review.sendReview,
+        korean.Review.sendReview,
         messages.Review.retrySend,
       ].includes(node.textContent ?? ''),
     );
@@ -792,6 +795,63 @@ it.each(['recordFeedback', 'addSessionEntry'] as const)(
     expect(view.container.textContent).not.toContain('Review.recordUnfinished');
   },
 );
+
+const refusal = (view: { container: HTMLElement }) =>
+  view.container.querySelector('[role="alert"]')?.textContent;
+
+it.each(['en', 'ko'] as const)(
+  'ends a delivered steer whose conversation is full, with the reason in %s',
+  async (locale) => {
+    const copy = locale === 'en' ? messages : korean;
+    fixture.catalog = copy as typeof messages;
+    const view = await steering();
+    const entry = { intent: 'steer', text: 'Clarify.', state: 'sent' } as const;
+    const full = { ...view.session, entries: Array.from({ length: 1_000 }, () => ({})) };
+    view.addSessionEntry.mockResolvedValue(
+      planSessionEntry(full as never, view.session.sessionId, entry as never, {
+        now: date,
+        entryId: 'entry',
+      }) as never,
+    );
+    await view.clickSend();
+    expect(refusal(view)).toBe(copy.Review.recordFull);
+    expect(pendingReviewSend(view.session.sessionId)).toBeNull();
+    expect(view.container.textContent).not.toContain(copy.Review.recordUnfinished);
+    expect(view.container.textContent).not.toContain(copy.Review.finishRecord);
+    expect(document.activeElement).toBe(
+      view.container.querySelector('[data-testid="review-comments"]'),
+    );
+    await view.render([run('active', 'running')]);
+    expect(refusal(view)).toBe(copy.Review.recordFull);
+    await view.remount([run('active', 'running')]);
+    expect(view.container.textContent).not.toContain(copy.Review.finishRecord);
+    expect(view.sendCommand).toHaveBeenCalledTimes(1);
+    expect(view.addSessionEntry).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('retries only the record while storage is down, then ends it once the record is refused', async () => {
+  const view = await steering();
+  view.addSessionEntry.mockResolvedValueOnce({
+    ok: false,
+    error: 'storage_unavailable',
+    message: 'offline',
+  } as never);
+  await view.clickSend();
+  expect(view.container.textContent).toContain('Review.recordUnfinished');
+  expect(refusal(view)).toBeUndefined();
+  view.addSessionEntry.mockResolvedValueOnce({
+    ok: false,
+    error: 'not_found',
+    message: 'The session is gone.',
+  } as never);
+  await view.clickSend();
+  expect(refusal(view)).toBe('Review.recordRefused');
+  expect(pendingReviewSend(view.session.sessionId)).toBeNull();
+  expect(view.sendCommand).toHaveBeenCalledTimes(1);
+  expect(view.recordFeedback).toHaveBeenCalledTimes(1);
+  expect(view.addSessionEntry).toHaveBeenCalledTimes(2);
+});
 
 it('lets go of a request the server refused outright and keeps the drafts for another', async () => {
   const view = await steering();

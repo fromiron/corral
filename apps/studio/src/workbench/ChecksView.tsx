@@ -13,7 +13,7 @@ import {
 } from '@corral/react/components';
 import { Info, Settings } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { INSTALL, touchTarget } from './CheckPreparation.tsx';
@@ -197,6 +197,19 @@ export function Checks({
     if (previousChange.current !== changed) watcher.current?.refresh();
     previousChange.current = changed;
   }, [changed]);
+  const keepRetryFocus = useCallback((button: HTMLButtonElement | null) => {
+    const region = button?.closest<HTMLElement>('[data-checks]');
+    return () => {
+      if (!region || document.activeElement !== button) return;
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return;
+        const remaining = region.querySelector<HTMLElement>(
+          '[data-testid="snapshot-unread"] button',
+        );
+        (remaining ?? region).focus({ preventScroll: true });
+      });
+    };
+  }, []);
   const commands = binding?.verifyCommands ?? [];
   const readFailure = folderFailed
     ? t('folderReadFailed', { message: folderFailed })
@@ -329,7 +342,9 @@ export function Checks({
   return (
     <section
       {...(titled ? { 'aria-labelledby': 'checks-heading' } : { 'aria-label': tk('title') })}
-      className="flex flex-col gap-3"
+      data-checks=""
+      tabIndex={-1}
+      className="flex flex-col gap-3 outline-none"
     >
       {titled ? (
         <h3
@@ -351,10 +366,13 @@ export function Checks({
             {readFailure}
           </p>
           <Button
+            ref={keepRetryFocus}
             variant="tertiary"
+            className={touchTarget}
             onClick={() => {
               if (folderFailed) readWorkspaceAgain();
               watcher.current?.refresh();
+              if (snapshots.failed) snapshots.retry();
             }}
           >
             {t('retry')}
@@ -408,6 +426,7 @@ export function Checks({
         sessionId={sessionId}
         binding={binding}
         snapshots={snapshots}
+        retryable={!readFailure || Boolean(readFailureSaid)}
         tools={tools}
         controls={controls}
         explain={explain}

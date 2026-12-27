@@ -1025,3 +1025,146 @@ it('names a snapshot result by its tree and time and never calls it current', as
   await press('Files.cancelCheck');
   expect(cancelVerification).toHaveBeenCalledExactlyOnceWith('session', running.verificationId);
 });
+
+it.each([
+  { mode: 'worktree', target: null, shown: 'Files.runCheck:Readme', hidden: 'Files.snapshot.run' },
+  { mode: 'direct', target: direct, shown: 'Files.snapshot.run', hidden: 'Files.runCheck:Readme' },
+])(
+  'offers no check until the first snapshot read answers, then the $mode one after Retry',
+  async ({ target, shown, hidden }) => {
+    const down = () => Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+    const snapshotVerifications =
+      vi.fn<() => Promise<{ target: typeof target; records: SnapshotVerificationView[] }>>(down);
+    const container = await mount(
+      [record(['true'])],
+      [
+        { id: 'readme', name: 'Readme', argv: ['true'], timeoutMs: 1000 },
+        { id: 'unit', name: 'Unit', argv: ['true'], timeoutMs: 1000 },
+      ],
+      undefined,
+      undefined,
+      false,
+      { workspaces: { verifications: async () => [record(['true'])], snapshotVerifications } },
+      { bindingId: 'binding', checksRevision: 4 },
+    );
+    const labels = () =>
+      [...container.querySelectorAll('button')].map(
+        (button) => button.getAttribute('aria-label') ?? button.textContent ?? '',
+      );
+    const startable = () =>
+      labels().filter((label) => /^Files\.(runCheck|snapshot\.run)/.test(label));
+    const alert = () => container.querySelector('[role="alert"]')?.textContent;
+    const retry = async () => {
+      const button = [...container.querySelectorAll('button')].find(
+        (item) => item.textContent === 'Files.retry',
+      );
+      button?.focus();
+      await act(async () => button?.click());
+      await act(async () => {});
+      return button;
+    };
+    expect(alert()).toBe('Files.snapshot.unknown');
+    expect(startable()).toEqual([]);
+
+    const pressed = await retry();
+    expect(snapshotVerifications).toHaveBeenCalledTimes(2);
+    expect(alert()).toBe('Files.snapshot.unknown');
+    expect(document.activeElement).toBe(pressed);
+    expect(startable()).toEqual([]);
+
+    const answer = Promise.withResolvers<{ target: typeof target; records: [] }>();
+    snapshotVerifications.mockReturnValue(answer.promise);
+    await retry();
+    expect(pressed?.getAttribute('aria-busy')).toBe('true');
+    expect(alert()).toBe('Files.snapshot.unknown');
+    expect(startable()).toEqual([]);
+
+    await act(async () => answer.resolve({ target, records: [] }));
+    expect(alert()).toBeUndefined();
+    expect(labels()).not.toContain('Files.retry');
+    expect(startable().some((label) => label.startsWith(shown))).toBe(true);
+    expect(startable().some((label) => label.startsWith(hidden))).toBe(false);
+    expect(document.activeElement).toBe(container.querySelector('section'));
+  },
+);
+
+it('keeps what it knows about the folder when a later snapshot read fails, and reads it again', async () => {
+  let down = false;
+  const { container, named, press } = await mountDirect(
+    async () => ({ verificationId: 'verification' }),
+    () => {
+      if (down) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'down');
+      return [];
+    },
+  );
+  down = true;
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Files.snapshot.unread');
+  expect(named('Files.snapshot.run')).toBeDefined();
+  down = false;
+  await press('Files.retry');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([
+  { order: 'records first', first: 'records', snapshotAnswers: true },
+  { order: 'the snapshot first', first: 'snapshot', snapshotAnswers: true },
+  { order: 'both together', first: 'both', snapshotAnswers: true },
+  { order: 'only the records', first: 'records', snapshotAnswers: false },
+])('keeps the focus in Checks when both reads failed and recover: $order', async (example) => {
+  const { first, snapshotAnswers } = example;
+  const down = () => Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+  const verifications = vi.fn<() => Promise<VerificationResultView[]>>(down);
+  const snapshotVerifications = vi.fn<() => Promise<{ target: null; records: [] }>>(down);
+  const container = await mount(
+    [],
+    [{ id: 'readme', name: 'Readme', argv: ['true'], timeoutMs: 1000 }],
+    undefined,
+    undefined,
+    false,
+    { workspaces: { verifications, snapshotVerifications } },
+  );
+  const region = container.querySelector('section');
+  const retries = () =>
+    [...container.querySelectorAll('button')].filter((item) => item.textContent === 'Files.retry');
+  const alerts = () =>
+    [...container.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+  expect(alerts()).toEqual(['Files.checksReadFailed', 'Files.snapshot.unknown']);
+  expect(retries()).toHaveLength(1);
+
+  const records = Promise.withResolvers<VerificationResultView[]>();
+  const snapshot = Promise.withResolvers<{ target: null; records: [] }>();
+  verifications.mockReturnValue(records.promise);
+  snapshotVerifications.mockReturnValue(snapshot.promise);
+  const pressed = retries()[0];
+  pressed?.focus();
+  await act(async () => pressed?.click());
+  expect(document.activeElement).toBe(pressed);
+
+  const readRecords = () => records.resolve([]);
+  const readSnapshot = () => {
+    if (snapshotAnswers) snapshot.resolve({ target: null, records: [] });
+    else snapshot.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+  };
+  if (first === 'both') {
+    await act(async () => {
+      readRecords();
+      readSnapshot();
+    });
+  } else if (first === 'records') {
+    await act(async () => readRecords());
+    expect(alerts()).toEqual(['Files.snapshot.unknown']);
+    expect(pressed?.isConnected).toBe(false);
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]?.getAttribute('aria-busy')).toBe('true');
+    expect(document.activeElement).toBe(retries()[0]);
+    await act(async () => readSnapshot());
+  } else {
+    await act(async () => readSnapshot());
+    expect(alerts()).toEqual(['Files.checksReadFailed']);
+    expect(document.activeElement).toBe(pressed);
+    await act(async () => readRecords());
+  }
+  expect(alerts()).toEqual(snapshotAnswers ? [] : ['Files.snapshot.unknown']);
+  expect(document.activeElement).toBe(snapshotAnswers ? region : retries()[0]);
+});

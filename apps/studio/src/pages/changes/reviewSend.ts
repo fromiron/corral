@@ -25,6 +25,8 @@ const pending = new Map<string, ReviewSend>();
 
 export const pendingReviewSend = (sessionId: string) => pending.get(sessionId) ?? null;
 
+export const SESSION_FULL = 'This session is full; start a new one.';
+
 const EVALUATED = [400, 404, 409, 422];
 
 export function reviewSendRefused(failure: unknown, unconfirmed: boolean) {
@@ -106,7 +108,11 @@ export async function sendReview(
       commandId,
       ...(send.intent === 'next' ? { start: entryStart(send.request) } : {}),
     });
-    if (!recorded.ok) throw new Error(recorded.message);
+    if (!recorded.ok) {
+      if (sent && recorded.error === 'storage_unavailable') throw new Error(recorded.message);
+      drop();
+      return sent ? { ...outcome, unrecorded: recorded.message } : outcome;
+    }
   } catch (failure) {
     if (sent && !reviewSendRefused(failure, true)) throw failure;
     drop();

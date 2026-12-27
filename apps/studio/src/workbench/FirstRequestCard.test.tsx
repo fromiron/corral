@@ -18,6 +18,7 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { FirstRequest } from './FirstRequestCard.tsx';
 import { firstChoiceKey, firstDraftKey } from './firstRequest.ts';
 import { SettingsNavigationContext } from './navigation.ts';
+import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -44,6 +45,9 @@ const model = (id: string, levels: string[] = []) =>
     reasoningCapabilities: { levels, providerDefault: true },
   }) as unknown as ModelProfileView;
 const listed = [model('alpha', ['max']), model('beta', ['low', 'high'])];
+const storedDraft = JSON.stringify(
+  serializeComposerDraft({ text: 'Fix the login', attachments: [], references: [] }),
+);
 const beta: ModelChoice = { modelProfile: 'beta' };
 const alpha: ModelChoice = { modelProfile: 'alpha' };
 const settle = async () => {
@@ -122,7 +126,7 @@ async function open({
   };
   const services = fixture.services as never;
   if (picked) localStorage.setItem(firstChoiceKey(services, 'project'), JSON.stringify(picked));
-  localStorage.setItem(firstDraftKey(services, 'project'), JSON.stringify('Fix the login'));
+  localStorage.setItem(firstDraftKey(services, 'project'), storedDraft);
   const root = createRootRoute();
   const router = createRouter({
     routeTree: root.addChildren([
@@ -319,4 +323,57 @@ it('tells an unsupported effort from a missing model, and drops the error at a v
   expect(alert(f)).toBeUndefined();
   expect(f.send()?.disabled).toBe(false);
   expect(JSON.parse(f.kept() ?? 'null')).toMatchObject(alpha);
+});
+
+const high = {
+  modelProfile: 'beta',
+  reasoning: { mode: 'fixed', level: 'high' },
+} as ModelChoice;
+const leaveWhileCreating = async (to: 'session' | 'settings') => {
+  const f = await open({ standing: async () => ({ choice: alpha, revision: '1' }), picked: high });
+  const answer = await f.repository.createSession();
+  f.repository.createSession.mockClear();
+  const creating = Promise.withResolvers<typeof answer>();
+  f.repository.createSession.mockReturnValueOnce(creating.promise);
+  await f.sendByKey();
+  expect(f.repository.createSession).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await (to === 'session'
+      ? f.router.navigate({ to: '/sessions/$sessionId', params: { sessionId: 'session_other' } })
+      : f.router.navigate({ to: '/', search: { settings: 'models' } as never }));
+  });
+  const left = f.router.state.location.href;
+  return {
+    ...f,
+    created: async () => {
+      await act(async () => creating.resolve(answer));
+      await settle();
+      expect(f.router.state.location.href).toBe(left);
+    },
+    draft: () => localStorage.getItem(firstDraftKey(f.services, 'project')),
+  };
+};
+
+it.each(['session', 'settings'] as const)(
+  'saves the picked model to the new conversation after leaving for %s during creation',
+  async (to) => {
+    const f = await leaveWhileCreating(to);
+    await f.created();
+    expect(f.repository.updateSession).toHaveBeenCalledExactlyOnceWith('session_new', {
+      choice: high,
+      expectedRevision: 1,
+    });
+    expect(f.kept()).toBeNull();
+    expect(f.draft()).toBeNull();
+    expect(readComposerDraft('session_new').text).toBe('Fix the login');
+  },
+);
+
+it('keeps the draft and the picked model when saving it fails after leaving', async () => {
+  const f = await leaveWhileCreating('session');
+  f.repository.updateSession.mockResolvedValueOnce({ ok: false } as never);
+  await f.created();
+  expect(JSON.parse(f.kept() ?? 'null')).toEqual(high);
+  expect(f.draft()).toBe(storedDraft);
+  expect(readComposerDraft('session_new').text).toBe('');
 });

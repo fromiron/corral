@@ -43,7 +43,7 @@ import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { pendingWork } from '../../workbench/session/WorkResponse.tsx';
 import { useModelProfiles } from '../../workbench/useModels.ts';
-import { pendingReviewSend, type ReviewSend, sendReview } from './reviewSend.ts';
+import { pendingReviewSend, type ReviewSend, SESSION_FULL, sendReview } from './reviewSend.ts';
 
 const coarse = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -173,6 +173,7 @@ export function CommentsPanel({
     interruptible: boolean;
   } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setTarget(null);
@@ -298,6 +299,7 @@ export function CommentsPanel({
     if (!workspaces || busy || startBlocked || (!pending && !something)) return;
     setBusy(true);
     setNote(null);
+    setRefusal(null);
     try {
       const frozen = pending ?? (await freeze());
       if (!frozen) return;
@@ -307,10 +309,16 @@ export function CommentsPanel({
         frozen,
         setPending,
       );
-      setNote(unrecorded ? t('recordRefused', { message: unrecorded }) : sent ? t('sent') : detail);
+      if (unrecorded)
+        setRefusal(
+          unrecorded === SESSION_FULL
+            ? t('recordFull')
+            : t('recordRefused', { message: unrecorded }),
+        );
+      else setNote(sent ? t('sent') : detail);
       await onChange();
-      if (!sent || unrecorded) return;
-      await request?.onSent();
+      if (!sent) return;
+      if (!unrecorded) await request?.onSent();
       flushSync(() => setBusy(false));
       if (panelFocused()) focusRequest();
     } catch (failure) {
@@ -349,6 +357,7 @@ export function CommentsPanel({
     if (!workspaces || busy || !chosen.length) return;
     setBusy(true);
     setNote(null);
+    setRefusal(null);
     try {
       const text = await workspaces.feedbackText(
         session.sessionId,
@@ -522,7 +531,11 @@ export function CommentsPanel({
         : pending.unconfirmed
           ? t('sendUnconfirmed')
           : null);
-  const said = saying ? (
+  const said = refusal ? (
+    <p role="alert" className="m-0 text-caption text-destructive wrap-anywhere">
+      {refusal}
+    </p>
+  ) : saying ? (
     <p role="status" className="m-0 text-caption">
       {saying}
     </p>

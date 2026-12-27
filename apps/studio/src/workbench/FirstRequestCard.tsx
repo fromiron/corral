@@ -209,8 +209,8 @@ export function FirstRequest({
         if (current()) fail(t('hold'));
         return;
       }
-      if ((chosen || advisor) && current()) {
-        working('savingModel');
+      if (chosen || advisor) {
+        if (present.current) working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
           ...(chosen ? { choice: chosen } : {}),
           ...(advisor ? { advisor: { modelProfile: advisor } } : {}),
