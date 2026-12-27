@@ -150,6 +150,7 @@ import {
   queuedSessionCommandId,
   queueEntryRevision,
   queueSubmissionRevision,
+  REQUEST_EVENT_TYPES,
   RetiredArchiveFormat,
   redactCredentialsAndPaths,
   SessionAdvisor,
@@ -2420,11 +2421,7 @@ async function createCorralServer(
         return run;
       const projection = coordinator.findSnapshot(run.runId)?.projection;
       if (!projection) return run;
-      const events = Object.values(projection.executions).some(
-        (execution) => execution.status === 'waiting_approval',
-      )
-        ? store.readEvents(run.runId, 0)
-        : [];
+      const events = () => store.readEventsByType(run.runId, REQUEST_EVENT_TYPES);
       return pendingInteractions(events, projection).length
         ? { ...run, hasPendingInteractions: true }
         : run;
@@ -6083,7 +6080,7 @@ async function createCorralServer(
         .all(request.params.runId, request.params.artifactId),
   );
 
-  const sessionSearch = new SessionSearch(db);
+  const sessionSearch = new SessionSearch(db, store);
   app.post('/api/v1/sessions/search', async (request, reply) => {
     const body = parse(SessionSearchRequest, request, reply);
     if (!body) return reply;
@@ -6344,28 +6341,29 @@ async function createCorralServer(
     async (request, reply) => {
       const { runId, versionId } = request.params;
       const projection = coordinator.findSnapshot(runId)?.projection;
-      const known =
-        projection &&
-        (projection.artifacts[versionId] ||
-          coordinator
-            .getRunSnapshot(runId)
-            ?.input.images?.some((image) => image.imageId === versionId) ||
-          Object.values(projection.modelCalls).some(
-            (call) => call.responseRef === versionId || call.progressRef === versionId,
-          ) ||
-          Object.values(projection.toolCalls).some((call) => call.resultRef === versionId) ||
-          isAdviceQuestion(projection, versionId) ||
-          projection.planBodyRefs?.includes(versionId) ||
-          projection.currentCriteriaVersionId === versionId ||
-          Object.values(projection.patches).some(
-            (patch) =>
-              patch.kind === 'criteria' &&
-              (patch.before.criteriaVersionId === versionId ||
-                patch.after.criteriaVersionId === versionId),
-          ) ||
-          coordinator.getRunSnapshot(runId)?.criteriaVersionId === versionId ||
+      if (!projection) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+      const projected =
+        projection.artifacts[versionId] ||
+        Object.values(projection.modelCalls).some(
+          (call) => call.responseRef === versionId || call.progressRef === versionId,
+        ) ||
+        Object.values(projection.toolCalls).some((call) => call.resultRef === versionId) ||
+        isAdviceQuestion(projection, versionId) ||
+        projection.planBodyRefs?.includes(versionId) ||
+        projection.currentCriteriaVersionId === versionId ||
+        Object.values(projection.patches).some(
+          (patch) =>
+            patch.kind === 'criteria' &&
+            (patch.before.criteriaVersionId === versionId ||
+              patch.after.criteriaVersionId === versionId),
+        );
+      if (!projected) {
+        const snapshot = coordinator.getRunSnapshot(runId);
+        const known =
+          snapshot?.criteriaVersionId === versionId ||
+          snapshot?.input.images?.some((image) => image.imageId === versionId) ||
           store
-            .readEvents(runId, 0)
+            .readEventsByType(runId, [...REQUEST_EVENT_TYPES, 'extension.ui_notified'])
             .some(
               (event) =>
                 ((event.type === 'user_input.requested' ||
@@ -6375,11 +6373,10 @@ async function createCorralServer(
                 ((event.type === 'user_input.answered' || event.type === 'extension.ui_answered') &&
                   event.payload.answerRef === versionId) ||
                 (event.type === 'approval.requested' && event.payload.tool?.bodyRef === versionId),
-            ));
-      if (!known) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+            );
+        if (!known) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+      }
       reply.header('Cache-Control', 'private, no-store');
-      if (!canReadArtifactBody(projection ?? null, versionId, store.readEvents(runId, 0)))
-        return { text: null, bodyAvailable: false };
       const text = coordinator.getArtifactText(runId, versionId);
       return text === null ? { text: null, bodyAvailable: false } : { text };
     },

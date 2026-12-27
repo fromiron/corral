@@ -259,6 +259,55 @@ describe('SQLite session titles', () => {
 });
 
 describe('Coordinator over a SQLite file', () => {
+  it.each(['forced', 'unconfirmed'] as const)(
+    'records cancellation evidence for %s worker termination',
+    async (terminationMode) => {
+      const store = new SqliteRunStore(openDatabase(tempFile()));
+      const ready = new Gate();
+      const exit = new Gate();
+      const coordinator = new Coordinator({
+        store,
+        clock: new FakeClock(),
+        ids: new SequentialIdFactory(),
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async () => {
+            ready.open();
+            await exit.wait();
+            return { outcome: 'cancelled', terminationMode };
+          },
+        }),
+      });
+      const { runId } = coordinator.startRun(runRequest());
+      if (!runId) throw new Error('run failed to start');
+      await ready.wait();
+      const receipt = coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: 'stop',
+        runId,
+        type: 'cancel',
+        payload: { scope: { kind: 'run' }, reason: 'stop' },
+      });
+      expect(receipt.status).toBe('accepted');
+      exit.open();
+      const final = await waitForProjection(new InProcessTransport(coordinator), runId, settled);
+      const events = store.readEvents(runId, 0);
+      const stopped = events.find((e) => e.type === 'execution.settled');
+      expect(stopped?.payload.terminationMode).toBe(terminationMode);
+      const confirmation = events.find((e) => e.type === 'cancel.confirmed');
+      if (terminationMode === 'forced') {
+        expect(final.status).toBe('cancelled');
+        expect(confirmation?.payload).toMatchObject({
+          forced: true,
+          settlementRefs: [stopped?.eventId],
+        });
+      } else {
+        expect(final.status).toBe('failed');
+        expect(confirmation).toBeUndefined();
+      }
+    },
+  );
+
   it('a new process marks the run interrupted and calls no agent', async () => {
     const file = tempFile();
     const gate = new Gate();
@@ -275,12 +324,16 @@ describe('Coordinator over a SQLite file', () => {
     await waitForProjection(transportA, runId ?? '', (p) =>
       Object.values(p.effects).some((e) => e.kind === 'model_request'),
     );
+    const modelIntent =
+      "SELECT status, outcome FROM effect_intents WHERE run_id=? AND kind='model_request'";
+    expect(dbA.prepare(modelIntent).all(runId)).toEqual([{ status: 'admitted', outcome: null }]);
     // The process dies: its connection is gone; the late reply cannot record anything.
     dbA.close();
     gate.open();
     for (let i = 0; i < 100; i++) await Promise.resolve();
 
     let starts = 0;
+    const dbB = openDatabase(file);
     const second = new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory('b'),
@@ -290,12 +343,15 @@ describe('Coordinator over a SQLite file', () => {
           return new ScriptedAgentAdapter({ turns: 1 }).start(...args);
         },
       },
-      store: new SqliteRunStore(openDatabase(file)),
+      store: new SqliteRunStore(dbB),
       sessionId: 'backend_b',
     });
     const projection = second.getSnapshot(runId ?? '').projection;
     expect(projection.status).toBe('interrupted');
     expect(projection.interruptedBy).toBe('backend_b');
+    expect(dbB.prepare(modelIntent).all(runId)).toEqual([
+      { status: 'settled', outcome: 'unknown' },
+    ]);
     expect(starts).toBe(0);
     expect(first.admitting).toBe(false);
   });
@@ -314,6 +370,17 @@ describe('Coordinator over a SQLite file', () => {
     const { runId } = await transportA.startRun(runRequest());
     await waitForProjection(transportA, runId ?? '', settled);
     const { projection: done } = await transportA.getSnapshot(runId ?? '');
+    expect(
+      dbA
+        .prepare(
+          'SELECT effect_id AS id, kind, status, outcome FROM effect_intents WHERE run_id=? ORDER BY effect_id',
+        )
+        .all(runId),
+    ).toEqual(
+      Object.values(done.effects)
+        .map(({ effectId: id, kind, status, outcome }) => ({ id, kind, status, outcome }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+    );
     dbA.close();
 
     const reader = new Coordinator({

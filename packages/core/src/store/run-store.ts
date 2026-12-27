@@ -191,6 +191,7 @@ export interface RunStore {
 
   /** End body ownership. Later writes to discarded IDs are refused. */
   retainArtifactBodies(runId: string, retainedIds: readonly string[]): void;
+  retainArtifactBodiesBatch?(byRun: ReadonlyMap<string, readonly string[]>): void;
   retainedArtifactBodies(runId: string): readonly string[] | null;
   listTierBBodies(runId: string): { id: string; bytes: number }[];
   putConversationTurn(runId: string, turn: StoredConversationTurn): void;
@@ -202,7 +203,13 @@ export interface RunStore {
   getRun(runId: string): StoredRun | null;
   /** Newest first. */
   listRuns(scope?: RunListScope): RunSummary[];
+  hasRunResumedFrom?(runId: string): boolean;
   readEvents(runId: string, afterSeq: number, limit?: number): RunEvent[];
+  readEventsByType?(
+    runId: string,
+    types: readonly RunEvent['type'][],
+    afterSeq?: number,
+  ): RunEvent[];
   getCommand(scope: string, commandId: string): StoredCommand | null;
   getArtifactText(runId: string, artifactVersionId: string): string | null;
   getArtifactBinary?(runId: string, artifactVersionId: string): Uint8Array | null;

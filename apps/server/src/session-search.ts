@@ -9,8 +9,17 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection, type StoredConversationTurn } from '@corral/core';
-import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { type Db, publishedWorkSessions, SqliteRunStore } from '@corral/storage-sqlite';
 
+const transcriptEvents = [
+  'artifact.version_created',
+  'model.finished',
+  'user_input.requested',
+  'extension.ui_requested',
+  'user_input.answered',
+  'extension.ui_answered',
+  'directive.accepted',
+] as const satisfies readonly RunEvent['type'][];
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
 const sourceHash = (text: string) => createHash('sha256').update(text).digest('hex');
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -62,8 +71,10 @@ const asideRun = (table: string) => `COALESCE(json_extract(${table}.snapshot_jso
 /** Derived, local-only search data. Rebuilding never changes the source sessions or history. */
 export class SessionSearch {
   private readonly db: Db;
-  constructor(db: Db) {
+  private readonly store: SqliteRunStore;
+  constructor(db: Db, store = new SqliteRunStore(db)) {
     this.db = db;
+    this.store = store;
   }
 
   rebuild() {
@@ -221,11 +232,7 @@ export class SessionSearch {
         }
         if (run.cursor === run.last_seq) continue;
         const projection = JSON.parse(run.projection_json) as RunProjection;
-        const rows = this.db
-          .prepare('SELECT event_json FROM run_events WHERE run_id=? AND seq>? ORDER BY seq')
-          .all(run.id, run.cursor) as { event_json: string }[];
-        for (const row of rows) {
-          const event = JSON.parse(row.event_json) as RunEvent;
+        for (const event of this.store.readEventsByType(run.id, transcriptEvents, run.cursor)) {
           let ref: string | undefined,
             body: string | undefined,
             kind: SessionSearchHit['kind'] = 'interaction';
@@ -252,13 +259,7 @@ export class SessionSearch {
           } else continue;
           if (ref) {
             if (!canReadArtifactBody(projection, ref)) continue;
-            body = (
-              this.db
-                .prepare(
-                  'SELECT text_body FROM artifact_texts WHERE run_id=? AND artifact_version_id=?',
-                )
-                .get(run.id, ref) as { text_body: string } | undefined
-            )?.text_body;
+            body = this.store.getArtifactText(run.id, ref) ?? undefined;
           }
           if (body === undefined) throw new Error('private search source is incomplete');
           add.run(

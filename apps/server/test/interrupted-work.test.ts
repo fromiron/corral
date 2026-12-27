@@ -11,9 +11,16 @@ import {
   type AgentStartInput,
   canonicalJson,
 } from '@corral/contracts';
-import { buildRunRequest, openRunArchive } from '@corral/core';
+import { buildRunRequest, emptyProjection, openRunArchive } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
+import {
+  agentConfig,
+  FakeClock,
+  Gate,
+  runRequest,
+  runSnapshot,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
 import { createRunSession } from '../../../packages/react/src/run/session.ts';
@@ -240,6 +247,51 @@ async function refused(after: Host, sessionId: string, id: string, reason: strin
   expect(after.attempts).toHaveLength(0);
   return decision(after, id, { status: 'refused', reason });
 }
+
+it('checks newer plans per checkpoint and detects a successor of this exact run', async () => {
+  const { before, original, sourceId, point } = await source();
+  const updated = await original.host.invokeTool({
+    name: 'update_plan',
+    args: {
+      scope: 'execution',
+      criteriaVersionId: original.input.criteriaVersionId,
+      expectedRevision: 0,
+      items: [{ id: 'verify', title: 'Verify the answer', status: 'in_progress' }],
+    },
+  });
+  expect(updated.ok).toBe(true);
+  const { point: newer } = await checkpoint(original, 'After the plan update.');
+  const successor = (runId: string, from: string) => {
+    const { checkpointId, executionId, attemptNo, manifestHash, contextRef } = newer;
+    before.store.insertRun({
+      runId,
+      projection: emptyProjection(runId),
+      snapshot: runSnapshot({
+        requestId: runId,
+        resumedFrom: {
+          runId: from,
+          checkpointId,
+          executionId,
+          attemptNo,
+          manifestHash,
+          contextRef,
+        },
+      }),
+    });
+  };
+  const read = () => before.server.coordinator.runtimeCheckpoints(sourceId);
+  successor('other', `${sourceId}_other`);
+  const views = await read();
+  expect(views.map((view) => view.checkpointId)).toEqual([newer.checkpointId, point.checkpointId]);
+  expect(views[0]?.blockers).not.toContain('newer_instruction');
+  expect(views[1]?.blockers).toContain('newer_instruction');
+  for (const view of views) expect(view.blockers).not.toContain('already_resumed');
+  successor('successor', sourceId);
+  expect((await read()).map((view) => view.blockers)).toEqual([
+    expect.arrayContaining(['already_resumed']),
+    expect.arrayContaining(['already_resumed']),
+  ]);
+});
 
 it.each(['manual', 'automatic', 'older selection'])(
   'prevents loss of newer instructions during recovery (%s)',
