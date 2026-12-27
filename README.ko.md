@@ -97,6 +97,8 @@ Git 워크트리는 작업 사본을 분리합니다. 운영체제 수준의 샌
 
 데스크톱 앱에는 로컬 런타임이 들어 있습니다. 워크트리를 쓰려면 Git을, 풀 리퀘스트를 다루려면 GitHub CLI(`gh`)를 별도로 설치하세요. [Releases](https://github.com/fromiron/corral/releases)에서 버전별 제공 파일을 확인하고, 내려받은 파일을 공개된 `SHA256SUMS.txt`와 대조하세요.
 
+Corral에서 [리베이스로 다시 쓴 이력을 올리려면](docs/specs/workbench.md#리베이스-뒤-원격-이력-변경) Git 2.46 이상을 사용하세요. 이 버전부터 검토한 주소 한 곳으로만 전송할 수 있습니다.
+
 | 시스템 | 파일 | 비고 |
 | --- | --- | --- |
 | Windows x64 | `Corral-<version>-x64-setup.exe` | 현재 사용자에게 설치합니다 |
@@ -148,6 +150,8 @@ UI 컴포넌트를 개발할 때는 `pnpm storybook`을 실행하세요. 요청�
 ### 검증
 
 먼저 [테스트 환경](docs/guides/testing.md#준비)을 준비하세요. Storybook과 스모크 테스트에는 Chromium이 필요합니다. Linux의 격리 테스트에는 Bubblewrap도 필요합니다.
+
+리베이스로 다시 쓴 이력을 올리는 테스트에는 Git 2.46 이상이 필요합니다. 병합·리베이스 서명 테스트는 OpenSSH의 `ssh-keygen`을 사용합니다.
 
 ```sh
 pnpm contracts:check

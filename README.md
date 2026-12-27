@@ -97,6 +97,8 @@ Open **Trace → Request history** to inspect an earlier request. In **Events**,
 
 The desktop app includes a local runtime. Install Git separately for worktrees and GitHub CLI (`gh`) for pull requests. Choose a package from [Releases](https://github.com/fromiron/corral/releases). Check the release notes for availability and verify the file against the published `SHA256SUMS.txt`.
 
+To [push rewritten history after a rebase in Corral](docs/specs/workbench.md#리베이스-뒤-원격-이력-변경), use Git 2.46 or later so Corral can pin the push to the destination you reviewed.
+
 | System | Package | Notes |
 | --- | --- | --- |
 | Windows x64 | `Corral-<version>-x64-setup.exe` | Installs for the current user |
@@ -148,6 +150,8 @@ Run `pnpm storybook` to work on UI components. See `pnpm corral --help` for runn
 ### Checks
 
 Install [the test prerequisites](docs/guides/testing.md#준비) first. Storybook and the smoke tests use Chromium. Linux isolation tests also use Bubblewrap.
+
+The tests for pushing rewritten history after a rebase require Git 2.46 or later. The merge and rebase signing tests use OpenSSH’s `ssh-keygen`.
 
 ```sh
 pnpm contracts:check
