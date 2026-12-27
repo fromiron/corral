@@ -192,6 +192,10 @@ export function MeetingPage({
     let result = null;
     try {
       result = await work();
+      if (recoverMessage && !result.ok && result.error === 'storage_unavailable') {
+        setError('');
+        return null;
+      }
       if (!result.ok) setError(result.message);
       else setError('');
     } catch (failure) {

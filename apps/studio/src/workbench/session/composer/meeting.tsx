@@ -51,7 +51,7 @@ import { ComposerQueue } from '../ComposerQueue.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { MeetingPets, usePetRoom } from './MeetingPets.tsx';
-import { useMeetingRecovery } from './meetingRecovery.ts';
+import { type MeetingMessage, useMeetingRecovery } from './meetingRecovery.ts';
 import {
   type AnswerMethod,
   RecipientMenu,
@@ -227,7 +227,7 @@ export function MeetingSend({
       setText('');
       setPicked([]);
       setRecipients('auto');
-      setMethod((current) => (current === 'together' ? 'chat' : current));
+      setMethod('chat');
       setVerify(false);
       setAttachments([]);
       setImages([]);
@@ -258,11 +258,27 @@ export function MeetingSend({
   const preparing = attachmentLoading || filesLoading || imagesBusy;
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
+  const request = useMemo<MeetingMessage>(
+    () => ({
+      kind: 'message',
+      mode,
+      text: text.trim(),
+      ...(collaboration
+        ? { collaboration }
+        : method === 'apart'
+          ? { blind: true }
+          : recipients === 'auto'
+            ? {}
+            : { mentions: [...recipients] }),
+      ...(attachments.length ? { attachments } : {}),
+      ...(images.length ? { images } : {}),
+    }),
+    [mode, text, collaboration, method, recipients, attachments, images],
+  );
   const recovery = useMeetingRecovery({
     scope: recoveryScope,
-    mode,
     view,
-    draft,
+    request,
     draftRevision,
     checkReceipt,
   });
@@ -273,8 +289,7 @@ export function MeetingSend({
   const active = view.rounds.some((round) => round.active);
   const [sentRevision, setSentRevision] = useState<number | null>(null);
   const submit = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || inFlight.current || preparing || checking) return;
+    if (!request.text || inFlight.current || preparing || checking) return;
     if (notice?.phase === 'unknown' && !edited) return recovery.check();
     const message = recovery.begin();
     inFlight.current = true;
@@ -282,21 +297,7 @@ export function MeetingSend({
     setParticipantsChanged(false);
     onSent?.();
     try {
-      const result = await send({
-        kind: 'message',
-        commandId: message.commandId,
-        mode,
-        text: trimmed,
-        ...(collaboration
-          ? { collaboration }
-          : method === 'apart'
-            ? { blind: true }
-            : recipients === 'auto'
-              ? {}
-              : { mentions: [...recipients] }),
-        ...(attachments.length ? { attachments } : {}),
-        ...(images.length ? { images } : {}),
-      });
+      const result = await send({ ...request, commandId: message.commandId });
       if (result?.ok && active && draftRevision.current === message.revision)
         setSentRevision(message.revision);
       recovery.finish(message, result);

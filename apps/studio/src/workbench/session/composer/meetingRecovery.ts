@@ -1,14 +1,15 @@
-import { ContentHash, Identifier, type MeetingView } from '@corral/contracts';
+import {
+  ContentHash,
+  canonicalJson,
+  Identifier,
+  type MeetingRoundRequest,
+  type MeetingView,
+} from '@corral/contracts';
 import { type MeetingResult, sha256Hex } from '@corral/core';
 import { type RefObject, useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { newCommandId } from '../../../sessionActions.ts';
-import {
-  type ComposerDraft,
-  clearSentComposerDraft,
-  composerDraftStamp,
-  serializeComposerDraft,
-} from '../../sessionDraft.ts';
+import { clearSentComposerDraft, composerDraftStamp } from '../../sessionDraft.ts';
 
 const snapshot = z.strictObject({
   commandId: Identifier,
@@ -61,31 +62,31 @@ function received(view: MeetingView, commandId: string, mode: 'mock' | 'live') {
   );
 }
 
-const digest = (draft: ComposerDraft) => sha256Hex(serializeComposerDraft(draft) ?? '');
+export type MeetingMessage = Omit<Extract<MeetingRoundRequest, { kind: 'message' }>, 'commandId'>;
+const digest = (request: MeetingMessage) => sha256Hex(canonicalJson(request));
 
 export function useMeetingRecovery({
   scope,
-  mode,
   view,
-  draft,
+  request,
   draftRevision,
   checkReceipt,
 }: {
   scope: string | null;
-  mode: 'mock' | 'live';
   view: MeetingView;
-  draft: ComposerDraft;
+  request: MeetingMessage;
   draftRevision: RefObject<number>;
   checkReceipt(): Promise<MeetingView | null>;
 }) {
   const { sessionId } = view;
+  const { mode } = request;
   const key = scope && `corral:meeting-message:v1:${scope}`;
   const [pending, setPending] = useState<Pending | null>(() => {
     const message = read(key);
     return message && { ...message, phase: 'checking' };
   });
   const [confirmed, setConfirmed] = useState(false);
-  const edited = useMemo(() => !!pending && pending.digest !== digest(draft), [pending, draft]);
+  const edited = useMemo(() => !!pending && pending.digest !== digest(request), [pending, request]);
   const recorded = !!pending && received(view, pending.commandId, mode);
   const accept = useEffectEvent((message: Pending) => {
     const revision = draftRevision.current;
@@ -124,7 +125,7 @@ export function useMeetingRecovery({
     const revision = draftRevision.current;
     const message = {
       commandId: pending && !edited ? pending.commandId : newCommandId(),
-      digest: digest(draft),
+      digest: digest(request),
       stamp: composerDraftStamp(sessionId, revision),
     };
     const volatile = !remember(key, message);
