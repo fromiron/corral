@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -186,6 +187,32 @@ export function ConnectionMark({
 
 // ─── Connection row ──────────────────────────────────────────────────────────
 
+function revealConnectionEnd(
+  head: HTMLElement,
+  end: HTMLElement,
+  viewport: HTMLElement | null,
+  reduce: boolean,
+) {
+  const bounds = viewport?.getBoundingClientRect();
+  const edge = bounds?.bottom ?? window.innerHeight;
+  const visibleBottom = Math.min(edge, window.innerHeight);
+  const bottom = end.getBoundingClientRect().bottom;
+  if (bottom <= visibleBottom) return;
+
+  const height = bottom - head.getBoundingClientRect().top;
+  const room = visibleBottom - (bounds?.top ?? 0) - height;
+  const gap = room < 0 ? 12 : Math.min(12, Math.floor(room / 2));
+  const padding = viewport
+    ? Number.parseFloat(getComputedStyle(viewport).scrollPaddingBottom) || 0
+    : 0;
+  end.style.scrollMarginBottom = `${gap + (edge - visibleBottom) - padding}px`;
+  end.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+    behavior: reduce ? 'instant' : 'smooth',
+  });
+}
+
 interface RowProps {
   connection: Connection;
   index: number;
@@ -203,8 +230,40 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   useRegisterFluidHoverItem(hover.registerItem, index, headRef);
 
-  const compact = size.variant === 'compact';
   const ids = { name: `${id}-name`, line: `${id}-line`, fold: `${id}-fold` };
+  const reduce = useReducedMotion() ?? false;
+  const [opening, setOpening] = useState(false);
+  if (!open && opening) setOpening(false);
+  const trackEnd = useCallback(
+    (end: HTMLDivElement | null) => {
+      if (!end) return;
+      const fold = end.ownerDocument.getElementById(ids.fold);
+      if (!fold) return;
+      const viewport = end.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      const scroller = viewport ?? window;
+      const scrollTop = () => viewport?.scrollTop ?? window.scrollY;
+      const start = scrollTop();
+      const onScroll = () => {
+        if (scrollTop() !== start) cancel();
+      };
+      const cancel = () => {
+        scroller.removeEventListener('scroll', onScroll);
+        observer.disconnect();
+      };
+      const observer = new ResizeObserver(([entry]) => {
+        if (!entry || Math.round(entry.contentRect.height) < fold.scrollHeight) return;
+        cancel();
+        if (headRef.current && scrollTop() === start)
+          revealConnectionEnd(headRef.current, end, viewport, reduce);
+      });
+      scroller.addEventListener('scroll', onScroll);
+      observer.observe(fold);
+      return cancel;
+    },
+    [ids.fold, reduce],
+  );
+
+  const compact = size.variant === 'compact';
   const action = connection.action ?? null;
 
   // The action button goes away (or disables while connecting) once pressed; hand focus back
@@ -253,7 +312,11 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
           aria-expanded={open}
           aria-controls={ids.fold}
           aria-labelledby={`${ids.name} ${ids.line}`}
-          onClick={onToggleOpen}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setOpening(!open);
+            onToggleOpen();
+          }}
           className={cn('absolute inset-0 cursor-pointer', shape.bg, focusRingInset)}
         />
         <span className="pointer-events-none">
@@ -352,6 +415,7 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
           {opened ? connection.details : null}
         </div>
       </Collapse>
+      {opening && <div ref={trackEnd} />}
     </>
   );
 }
