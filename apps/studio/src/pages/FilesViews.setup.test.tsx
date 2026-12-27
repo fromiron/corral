@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import type { PaddockSetup } from '@corral/client';
+import type { PaddockSetup, VerifyCommand } from '@corral/client';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -14,6 +14,7 @@ import { WorkFolderSection } from './FilesViews.tsx';
 
 const fixture = vi.hoisted(() => ({
   setup: null as PaddockSetup | null,
+  checks: [] as VerifyCommand[],
   configure: vi.fn(async (..._args: unknown[]) => ({})),
   stopSetup: vi.fn(async (..._args: unknown[]) => ({})),
   startSetup: vi.fn(async (..._args: unknown[]) => ({})),
@@ -34,7 +35,7 @@ vi.mock('../services.tsx', () => {
       missing: false,
       isGit: true,
       status: { branch: 'main', head: 'abc', changed: 0 },
-      verifyCommands: [],
+      verifyCommands: fixture.checks,
       setupCommand: 'pnpm install',
       setupRevision: 4,
     }),
@@ -78,6 +79,7 @@ afterEach(async () => {
   unmount = null;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  fixture.checks = [];
 });
 
 async function render(node: React.ReactNode) {
@@ -156,6 +158,26 @@ it('reports the first five bad check lines, updates as they are fixed and keeps 
     verifyCommands: [
       expect.objectContaining({ id: 'check_1', argv: ['node', '-e', "console.log('a b')"] }),
       expect.objectContaining({ id: 'check_2', argv: ['runner', 'a b', "it's", '--color=off'] }),
+    ],
+  });
+});
+
+it('keeps saved arguments, identities and timeouts when a different check is inserted', async () => {
+  const original = {
+    id: 'check_1',
+    name: 'Notes',
+    argv: ['node', '-e', 'console.log("a b")', `"it's ready"`, 'C:\\path with spaces\\'],
+    timeoutMs: 45000,
+  };
+  fixture.checks = [original];
+  const { field, save, alert } = await checksEditor();
+  await edit(field, `Lint = lint\n${field.value}`);
+  await act(async () => save.click());
+  expect(alert()).toBeNull();
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    verifyCommands: [
+      expect.objectContaining({ name: 'Lint', id: expect.not.stringMatching(/^check_1$/) }),
+      original,
     ],
   });
 });
