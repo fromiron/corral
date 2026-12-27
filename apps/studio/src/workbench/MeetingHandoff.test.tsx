@@ -408,6 +408,22 @@ describe('what became of a handoff', () => {
     expect(f.said[0]).toEqual(['completed', 'checksPassed', 'filesChanged']);
   });
 
+  it('notices an edit after opening a completed handoff', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    cleanup.push(async () => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const f = await show([ended()]);
+    expect(f.container.textContent).not.toContain('filesChanged');
+    f.workspaces.verifications.mockResolvedValue([{ ...check(), stale: true }]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(f.container.textContent).toContain('filesChanged');
+  });
+
   it('does not call the files changed when there is no working copy to compare', async () => {
     for (const worktree of [null, { missing: true, removedAt: null }]) {
       const f = await show([ended()], evidence({ stale: true, worktree }));

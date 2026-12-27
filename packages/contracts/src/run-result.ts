@@ -123,6 +123,7 @@ export type CheckQueueReason =
   | 'run_live'
   | 'slots_held'
   | 'untrusted_content'
+  | 'command_not_found'
   | 'fingerprint_unavailable'
   | 'direct_mode'
   | 'copy_unavailable'
@@ -132,6 +133,7 @@ export interface CheckQueueEntry {
   name: string;
   state: 'waiting' | 'running' | 'skipped';
   reason: CheckQueueReason | null;
+  missingCommand?: string;
   attempts: number;
 }
 export interface RunUsage {

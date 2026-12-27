@@ -37,6 +37,7 @@ import { BrowserTabs } from './browser-tabs.ts';
 import { canvasProcess } from './canvas-process.ts';
 import { createCliPath } from './cli-path.ts';
 import { commandLineReply, desktopProfilePath } from './command-line.ts';
+import { desktopCommandPath } from './command-path.ts';
 import type { EditorId } from './editor-bridge.ts';
 import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
@@ -150,6 +151,8 @@ try {
 
 let window: BrowserWindow | null = null;
 let child: ChildProcess | null = null;
+let serverPath: string | undefined;
+let pathPending = false;
 let origin: string | null = null;
 let reopenWorkspace: (() => Promise<void>) | null = null;
 let status: 'starting' | 'ready' | 'failed' = 'starting';
@@ -450,6 +453,7 @@ async function startServer() {
     await window.loadURL(STARTUP);
     mkdirSync(saved.workspace, { recursive: true, mode: 0o700 });
     const env = { ...process.env };
+    if (serverPath !== undefined) env.PATH = serverPath;
     delete env.NODE_OPTIONS;
     delete env.NODE_PATH;
     delete env.ELECTRON_RUN_AS_NODE;
@@ -470,6 +474,7 @@ async function startServer() {
         join(app.getPath('userData'), 'worktrees'),
         app.isPackaged ? app.getVersion() : '',
         String(process.argv.includes('--allow-live-search')),
+        String(pathPending),
       ],
       {
         execPath: join(runtime, process.platform === 'win32' ? 'node.exe' : 'node'),
@@ -950,13 +955,30 @@ if (process.argv.includes('--corral-canvas-viewer')) {
     .catch(() => app.exit(1));
 } else if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  const loginShell =
+    process.env.SHELL || (app.isPackaged ? userInfo().shell : undefined) || undefined;
+  if (app.isPackaged && (process.platform === 'darwin' || process.platform === 'linux')) {
+    const path = desktopCommandPath({
+      platform: process.platform,
+      env: { ...process.env, SHELL: loginShell },
+      home: app.getPath('home'),
+      terminal: Boolean(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY),
+    });
+    serverPath = path.initial;
+    pathPending = true;
+    void path.ready.then((value) => {
+      serverPath = value;
+      pathPending = false;
+      if (child?.connected) child.send({ type: 'command-path', path: value }, () => {});
+    });
+  }
   const cliPath = app.isPackaged
     ? createCliPath({
         runtime,
         userData: app.getPath('userData'),
         home: app.getPath('home'),
         platform: process.platform,
-        env: { ...process.env, SHELL: process.env.SHELL || userInfo().shell || undefined },
+        env: { ...process.env, SHELL: loginShell },
       })
     : null;
   app.on('second-instance', () => {

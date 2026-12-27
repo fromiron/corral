@@ -203,12 +203,16 @@ function ReviewWorktreeHead({
 
 function ChecksView({
   session,
+  runId,
+  visible,
   onAttach,
   copy,
 }: {
   session: WorkSession;
   onAttach?: ((attachment: TextAttachment, capture: AttachmentCapture) => void) | undefined;
   copy: CopyState['state'];
+  runId?: string;
+  visible: boolean;
 }) {
   const { binding, failed } = useBinding(session.projectId);
   const [version, setVersion] = useState(0);
@@ -220,6 +224,8 @@ function ChecksView({
   return (
     <Checks
       sessionId={session.sessionId}
+      runId={runId}
+      visible={visible}
       projectId={session.projectId}
       binding={binding}
       folderFailed={failed}
@@ -233,6 +239,7 @@ function ChecksView({
 
 export function SessionChangesPanel({
   session,
+  checksRunId,
   reviewSearch,
   requestedView,
   onReviewChange,
@@ -245,6 +252,7 @@ export function SessionChangesPanel({
 }: {
   session: WorkSession;
   mergeBranch?: string | undefined;
+  checksRunId?: string;
   /** False while the host keeps the tab mounted behind another one. */
   visible?: boolean;
   /** Changes whenever a run of the session starts or ends, which may change the copy. */
@@ -546,7 +554,13 @@ export function SessionChangesPanel({
         className="min-h-0 flex-1 overflow-auto p-3"
       >
         {visited.has('checks') ? (
-          <ChecksView session={session} onAttach={onAttach} copy={copy.state} />
+          <ChecksView
+            session={session}
+            runId={checksRunId}
+            visible={visible && shown === 'checks'}
+            onAttach={onAttach}
+            copy={copy.state}
+          />
         ) : null}
       </div>
     </div>

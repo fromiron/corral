@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   checkLaunchFingerprint,
+  ExecutableMissing,
   launchFingerprint,
   treeLaunchFingerprint,
 } from '../src/files/launch-fingerprint.ts';
@@ -16,6 +17,7 @@ const temp = () => {
   return dir;
 };
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const command = { id: 'check', name: 'Check', argv: ['node', 'check.mjs'], timeoutMs: 1000 };
@@ -95,11 +97,31 @@ it('fingerprints a tree to the value its checked-out copy has, before any copy e
     later.fingerprint,
   );
 });
+it.skipIf(process.platform === 'win32')(
+  'does not reuse a launch when PATH picks a different installation of the same wrapper',
+  async () => {
+    const { root, tree } = committed({ 'check.mjs': '' });
+    const first = temp();
+    const other = temp();
+    for (const bin of [first, other])
+      writeFileSync(join(bin, 'runner'), '#!/bin/sh\nexec "$0.tool"\n', { mode: 0o700 });
+    const registered = { ...command, argv: ['runner'] };
+    const inherited = process.env.PATH;
+    vi.stubEnv('PATH', first + ':' + inherited);
+    const plan = await treeLaunchFingerprint(root, tree, 1, registered);
+    expect((await checkLaunchFingerprint(root, 1, registered)).fingerprint).toBe(plan.fingerprint);
+    vi.stubEnv('PATH', other + ':' + inherited);
+    expect((await checkLaunchFingerprint(root, 1, registered)).fingerprint).not.toBe(
+      plan.fingerprint,
+    );
+  },
+);
+
 it('refuses to fingerprint a tree whose launch input is a link or whose executable is not in it', async () => {
   const linked = committed({ 'real.json': '{}' }, ['package.json', 'real.json']);
   await expect(treeLaunchFingerprint(linked.root, linked.tree, 1, command)).rejects.toThrow();
   const plain = committed({ 'check.mjs': '' });
   await expect(
     treeLaunchFingerprint(plain.root, plain.tree, 1, { ...command, argv: ['./absent.sh'] }),
-  ).rejects.toThrow();
+  ).rejects.toThrow(ExecutableMissing);
 });

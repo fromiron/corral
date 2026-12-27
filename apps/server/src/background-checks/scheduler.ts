@@ -6,9 +6,10 @@ import type { Db } from '@corral/storage-sqlite';
 import type {
   BackgroundCheckEnd,
   BackgroundCheckEntry,
+  BackgroundCheckPlan,
   WorkspaceService,
 } from '../files/service.ts';
-import { directRunTree, isBaseCheck } from './queue-read.ts';
+import { directRunTree, isBaseCheck, queueReason } from './queue-read.ts';
 import type { ScanTarget } from './scan-trees.ts';
 
 const SETTLE_MS = 3000;
@@ -299,7 +300,12 @@ export class BackgroundChecks {
   private settle(
     id: string,
     state: 'done' | 'skipped' | 'running',
-    more: { reason?: CheckQueueReason; verificationId?: string; fingerprint?: string },
+    more: {
+      reason?: CheckQueueReason;
+      missingCommand?: string;
+      verificationId?: string;
+      fingerprint?: string;
+    },
   ) {
     this.db
       .prepare(
@@ -308,7 +314,7 @@ export class BackgroundChecks {
       )
       .run(
         state,
-        more.reason ?? null,
+        queueReason(more.reason ?? null, more.missingCommand),
         more.verificationId ?? null,
         more.fingerprint ?? null,
         this.clock.nowIso(),
@@ -357,9 +363,13 @@ export class BackgroundChecks {
     };
     const plan = await this.files
       .planBackgroundCheck(entry)
-      .catch(() => ({ skip: 'start_failed' as const }));
+      .catch((): BackgroundCheckPlan => ({ skip: 'start_failed' }));
     if (this.closed) return;
-    if ('skip' in plan) return this.settle(row.id, 'skipped', { reason: plan.skip });
+    if ('skip' in plan)
+      return this.settle(row.id, 'skipped', {
+        reason: plan.skip,
+        missingCommand: plan.missingCommand,
+      });
     if ('reuse' in plan) {
       this.settle(row.id, 'done', {
         verificationId: plan.reuse,
@@ -394,7 +404,7 @@ export class BackgroundChecks {
           )
           .run(
             end.skip ? 'skipped' : 'done',
-            end.skip,
+            queueReason(end.skip, end.missingCommand),
             end.skip ? null : verificationId,
             this.clock.nowIso(),
             rowId,

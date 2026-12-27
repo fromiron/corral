@@ -1,4 +1,4 @@
-import type { CheckQueueEntry } from '@corral/contracts';
+import type { CheckQueueEntry, CheckQueueReason } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 
 export const directRunTree = (runId: string) => 'direct:' + runId;
@@ -8,6 +8,14 @@ export const isBaseCheck = (queue: 'q' | 'background_checks') =>
 
 export const SHOWN_VERIFICATION = `json_extract(report_json,'$.owner.base') IS NOT 1 AND (coalesce(json_extract(report_json,'$.owner.kind'),'')!='background'
   OR id IN (SELECT verification_id FROM background_checks))`;
+
+const MISSING_PREFIX = 'command_not_found:';
+
+export function queueReason(reason: CheckQueueReason | null, missingCommand?: string) {
+  return reason === 'command_not_found' && missingCommand
+    ? MISSING_PREFIX + missingCommand
+    : reason;
+}
 
 export function readCheckQueue(
   db: Db,
@@ -29,5 +37,14 @@ export function readCheckQueue(
       FROM background_checks q JOIN work_sessions s ON s.id=q.session_id
       WHERE q.session_id=? AND NOT ${isBaseCheck('q')} AND q.state!='done' AND q.tree IN (?, ?) ORDER BY q.rowid`,
     )
-    .all(sessionId, endTree, runId === null ? null : directRunTree(runId));
+    .all(sessionId, endTree, runId === null ? null : directRunTree(runId))
+    .map((entry) =>
+      entry.reason?.startsWith(MISSING_PREFIX)
+        ? {
+            ...entry,
+            reason: 'command_not_found',
+            missingCommand: entry.reason.slice(MISSING_PREFIX.length),
+          }
+        : entry,
+    );
 }
