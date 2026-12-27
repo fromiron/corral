@@ -47,6 +47,7 @@ export const NOTHING: MeetingDecisionContent = {
 export interface HandoffBase {
   key: string;
   goal: string;
+  generatedGoal?: true;
   criteria: string[];
   rest: MeetingDecisionContent;
   minutesId?: string;
@@ -111,14 +112,14 @@ export interface GoalNames {
   agreed: string;
 }
 
-function goalNames(
-  view: MeetingView,
-  items: readonly { cardId?: string | undefined; field?: string }[],
-): GoalNames {
-  const { cards } = boardOf(view);
+function goalNames(view: MeetingView): GoalNames {
+  const board = boardOf(view);
+  const items = boardRulings(board);
   const under = (field: string) =>
-    items.flatMap(
-      (item) => cards.find((c) => item.field === field && c.cardId === item.cardId) ?? [],
+    items.flatMap((item) =>
+      item.disposition === 'adopted' && item.field === field
+        ? (board.cards.find((c) => c.cardId === item.cardId) ?? [])
+        : [],
     );
   return {
     chosen: shortList(WORK_FIELDS.flatMap(under).map(cardName)),
@@ -130,19 +131,12 @@ function goalNames(
   };
 }
 
-const goalNamesOf = (view: MeetingView, version: MeetingDecisionVersion) =>
-  goalNames(
-    view,
-    (version.itemMetadata ?? []).map(({ boardCardId, field }) => ({ cardId: boardCardId, field })),
-  );
-
 export function handoffBases(
   view: MeetingView,
   goalFrom: (names: GoalNames) => string,
 ): [HandoffBase, ...HandoffBase[]] {
   const active = activeDecision(view);
-  const goal = goalFrom(goalNames(view, boardRulings(boardOf(view))));
-  const written = active && active.content.goal !== goalFrom(goalNamesOf(view, active)).trim();
+  const suggestion = { goal: goalFrom(goalNames(view)), generatedGoal: true as const };
   const linked = new Set(
     (active?.itemMetadata ?? [])
       .filter((item) => item.boardCardId)
@@ -166,7 +160,7 @@ export function handoffBases(
     ? [
         {
           key: active.versionId,
-          goal: written ? active.content.goal : goal,
+          ...(active.generatedGoal ? suggestion : { goal: active.content.goal }),
           criteria: withRuled(
             view,
             active.content.acceptanceCriteria.filter(
@@ -189,7 +183,7 @@ export function handoffBases(
   ];
   return first
     ? [first, ...others]
-    : [{ key: 'title', goal, criteria: ruledCriteria(view), rest: NOTHING }];
+    : [{ key: 'title', ...suggestion, criteria: ruled, rest: NOTHING }];
 }
 
 export interface CriteriaEdit {
@@ -220,7 +214,7 @@ export type Adoption = Omit<MeetingAdoptDecisionRequest, 'commandId'>;
 export function handoffContent(
   view: MeetingView,
   base: HandoffBase,
-  goal: string,
+  goalEdit: string | null,
   criteria: readonly string[],
 ): Adoption {
   const board = boardOf(view);
@@ -228,7 +222,7 @@ export function handoffContent(
   const { content, itemMetadata } = meetingBoardDraft(
     {
       ...base.rest,
-      goal: goal.trim(),
+      goal: (goalEdit ?? base.goal).trim(),
       acceptanceCriteria: [...criteria],
       remainingDissent: undecidedLines(view),
     },
@@ -241,6 +235,7 @@ export function handoffContent(
   const active = activeDecision(view);
   return {
     content,
+    ...(goalEdit === null && base.generatedGoal ? { generatedGoal: true } : {}),
     ...(included.length ? { itemMetadata: included } : {}),
     ...(base.minutesId && base.candidateId
       ? { minutesId: base.minutesId, candidateId: base.candidateId }

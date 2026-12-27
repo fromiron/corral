@@ -364,6 +364,27 @@ describe('structured minutes and human decisions', () => {
     ).toMatchObject({ ok: false, error: 'invalid' });
   });
 
+  it('does not turn a saved goal into a generated one on replay without an adoption hash', async () => {
+    const f = await setup();
+    const session = await f.repository.getSession('meeting');
+    if (!session?.meeting) throw new Error('fixture meeting missing');
+    const request = { commandId: 'saved', content };
+    const saved = {
+      ...request,
+      versionId: 'v1',
+      supersedesVersionId: null,
+      createdAt: f.clock.nowIso(),
+    };
+    await f.repository.updateSession('meeting', {
+      expectedRevision: session.revision,
+      meeting: { ...session.meeting, decisions: [saved] },
+    });
+    expect(await f.service.adopt('meeting', { ...request, generatedGoal: true })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+  });
+
   it('edits create new immutable versions and withdrawal is an idempotent human record', async () => {
     const f = await setup();
     await f.record();

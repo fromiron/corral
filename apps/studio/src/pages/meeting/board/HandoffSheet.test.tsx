@@ -310,6 +310,7 @@ it('opens with the start in hand, and nothing left to fill in', async () => {
   await sheet.write('criteria', 'A lost draft opens');
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[0]?.[1].content.acceptanceCriteria).toEqual(['A lost draft opens']);
+  expect(sheet.adopt.mock.calls[0]?.[1].generatedGoal).toBe(true);
 });
 
 it('hands off what the panel shows: the choices, the agreements and what is still open', async () => {
@@ -331,6 +332,7 @@ it('hands off what the panel shows: the choices, the agreements and what is stil
     agreements: ['Safety (Never overwrite)'],
   });
   expect(adopted?.minutesId).toBeUndefined();
+  expect(adopted?.generatedGoal).toBeUndefined();
   const sent = sheet.api.send.mock.calls[0]?.[1];
   expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
   expect(sent).toMatchObject({
@@ -704,11 +706,57 @@ it.each([
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[1]?.[1]).toMatchObject({
     supersedesVersionId: 'v1',
+    generatedGoal: true,
     content: {
       goal: 'decidedGoal Device first',
       scope: ['Which copy wins?: Device first (Text of b)'],
     },
   });
+});
+
+it('refreshes a generated goal when a card is renamed or the language changes', async () => {
+  const sheet = await mount();
+  await sheet.press('start');
+  const decisions = [handedOff(sheet)];
+  const renamed = meeting({
+    decisions,
+    board: { ...board, cards: [card('a', { title: 'Remote first' }), ...board.cards.slice(1)] },
+  });
+  await sheet.show(renamed);
+  expect(sheet.field('goal').value).toBe('decidedGoal Remote first');
+  const [translated] = handoffBases(
+    meeting({ decisions }),
+    ({ chosen }) => `선택한 안은 ${chosen}`,
+  );
+  expect(translated.goal).toBe('선택한 안은 Server first');
+});
+
+it('updates a generated meeting title when the meeting is renamed', async () => {
+  const sheet = await mount(meeting({ board: undefined }));
+  await sheet.press('start');
+  const view = meeting({ board: undefined, decisions: [handedOff(sheet)] });
+  expect(handoffBases(view, () => 'Renamed meeting')[0].goal).toBe('Renamed meeting');
+});
+
+it('preserves a secretary goal even when it matches the previous suggestion', async () => {
+  const sheet = await mount(meeting({ minutes: [minutes('m', 'decidedGoal Server first')] }));
+  await sheet.press('start');
+  const decision = handedOff(sheet);
+  expect(decision.generatedGoal).toBeUndefined();
+  const later = deciding(ruled('a'), ruled('b', 'scope'));
+  await sheet.show({ ...later, decisions: [decision] } as MeetingView);
+  expect(sheet.field('goal').value).toBe('decidedGoal Server first');
+});
+
+it('keeps an edited goal even if the person restores the suggested wording', async () => {
+  const sheet = await mount();
+  await sheet.press('start');
+  await sheet.show(meeting({ decisions: [handedOff(sheet)] }));
+  await sheet.write('goal', 'My words');
+  await sheet.write('goal', 'decidedGoal Server first');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[1]?.[1]?.supersedesVersionId).toBe('v1');
+  expect(handedOff(sheet, 'v2').generatedGoal).toBeUndefined();
 });
 
 it('a goal the person wrote outlives a changed choice, before and after a handoff', async () => {

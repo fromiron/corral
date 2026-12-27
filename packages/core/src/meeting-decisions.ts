@@ -305,7 +305,7 @@ export class MeetingDecisionsService {
       const meeting = session.meeting;
       const previous = meeting.decisions?.find((item) => item.commandId === request.commandId);
       if (previous) {
-        if (previous.adoptionHash || request.itemMetadata)
+        if (previous.adoptionHash || request.itemMetadata || request.generatedGoal)
           return previous.adoptionHash === meetingCommandHash(request)
             ? { ok: true, decision: previous }
             : failure('conflict', 'This command already adopted a different decision.');

@@ -587,6 +587,7 @@ export const MeetingMinutes = z.strictObject({
 export type MeetingMinutes = z.infer<typeof MeetingMinutes>;
 
 export const MeetingDecisionVersion = z.strictObject({
+  generatedGoal: z.literal(true).optional(),
   itemMetadata: z.array(MeetingDecisionItemMeta).max(900).optional(),
   adoptionHash: z.string().optional(),
   versionId: Identifier,
@@ -608,6 +609,7 @@ export const MeetingDecisionWithdrawal = z.strictObject({
 export type MeetingDecisionWithdrawal = z.infer<typeof MeetingDecisionWithdrawal>;
 
 export const MeetingAdoptDecisionRequest = z.strictObject({
+  generatedGoal: MeetingDecisionVersion.shape.generatedGoal,
   itemMetadata: z.array(MeetingDecisionItemMeta).max(900).optional(),
   commandId: Identifier,
   minutesId: Identifier.optional(),
