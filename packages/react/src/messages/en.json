@@ -6238,6 +6238,7 @@
   "MeetingsHandoff": {
     "preparingCopy": "Preparing the worktree",
     "decidedGoal": "Carry out what was decided: {names}",
+    "agreedGoal": "Carry out what was agreed: {names}",
     "workResult": "Work result",
     "resultDetails": "Result details",
     "resultShortened": "The meeting received an excerpt.",

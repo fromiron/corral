@@ -46,6 +46,7 @@ import { semibold } from './DecisionCards.tsx';
 import { decidedLines, noting } from './DecisionPanel.tsx';
 import {
   activeDecision,
+  agreedNames,
   type CriteriaEdit,
   chosenNames,
   editedCriteria,
@@ -156,7 +157,15 @@ export function HandoffSheet({
   const permissionMode = pending ? pending.permissionMode : permissionEdit;
 
   const names = chosenNames(view);
-  const bases = handoffBases(view, names ? t('decidedGoal', { names }) : session.title);
+  const agreed = agreedNames(lanes);
+  const bases = handoffBases(
+    view,
+    names
+      ? t('decidedGoal', { names })
+      : agreed
+        ? t('agreedGoal', { names: agreed })
+        : session.title,
+  );
   const base = bases.find((item) => item.key === chosenBase) ?? bases[0];
   const { goal: goalEdit = null, criteria: criteriaEdit = null } = draftEdit;
   const edit = (change: DraftEdit) => setEdit((now) => ({ ...now, ...change }));

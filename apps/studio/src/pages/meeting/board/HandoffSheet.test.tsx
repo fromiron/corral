@@ -530,7 +530,7 @@ it('speaks of an unconfirmed handoff only once the reply was lost, not while it 
 
 it('freezes the visible board when starting even if another ruling arrives', async () => {
   const sheet = await mount(meeting({ board: { ...board, cardDispositions: [] } }));
-  expect(sheet.field('goal').value).toBe('Recovery');
+  expect(sheet.field('goal').value).toBe('agreedGoal Safety');
   await sheet.write('goal', 'My own words');
   await sheet.write('criteria', 'My criterion');
   sheet.latest.mockResolvedValue(meeting({ board: { ...board, ...criterion } }));

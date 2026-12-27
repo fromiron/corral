@@ -11,7 +11,7 @@ import {
   meetingCardLine,
   sameWords,
 } from '@corral/core';
-import { type DecisionField, meetingLanes } from './boardModel.ts';
+import { type DecisionField, type MeetingLanes, meetingLanes } from './boardModel.ts';
 
 const REST_FIELDS = [
   'scope',
@@ -91,21 +91,29 @@ function withRuled(view: MeetingView, lines: readonly string[]) {
   return [...unique.values()];
 }
 
-export function chosenNames(view: MeetingView) {
-  const board = boardOf(view);
-  const names = board.cardDispositions.flatMap((ruling) => {
-    if (
-      ruling.disposition !== 'adopted' ||
-      ruling.field === 'excludedScope' ||
-      ruling.field === 'rejectedAlternatives'
-    )
-      return [];
-    const card = board.cards.find((c) => c.cardId === ruling.cardId);
-    return card ? [card.title ?? card.text] : [];
-  });
+const shortList = (names: readonly string[]) => {
   const joined = names.join(', ').replace(/\s+/gu, ' ');
   return joined.length > 90 ? joined.slice(0, 89).replace(/[\uD800-\uDBFF]$/, '') + '…' : joined;
+};
+
+export function chosenNames(view: MeetingView) {
+  const board = boardOf(view);
+  return shortList(
+    board.cardDispositions.flatMap((ruling) => {
+      if (
+        ruling.disposition !== 'adopted' ||
+        ruling.field === 'excludedScope' ||
+        ruling.field === 'rejectedAlternatives'
+      )
+        return [];
+      const card = board.cards.find((c) => c.cardId === ruling.cardId);
+      return card ? [card.title ?? card.text] : [];
+    }),
+  );
 }
+
+export const agreedNames = (lanes: MeetingLanes) =>
+  shortList(lanes.agreed.map(({ card }) => card.title ?? card.text));
 
 export function handoffBases(view: MeetingView, title: string): [HandoffBase, ...HandoffBase[]] {
   const active = activeDecision(view);

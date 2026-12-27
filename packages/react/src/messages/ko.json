@@ -6238,6 +6238,7 @@
   "MeetingsHandoff": {
     "preparingCopy": "워크트리 준비 중",
     "decidedGoal": "결정한 대로 진행: {names}",
+    "agreedGoal": "합의한 대로 진행: {names}",
     "workResult": "작업 결과",
     "resultDetails": "결과 자세히",
     "resultShortened": "긴 결과의 앞뒤를 발췌해 회의에 전달했습니다.",
