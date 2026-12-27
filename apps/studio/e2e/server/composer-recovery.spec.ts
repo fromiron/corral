@@ -208,6 +208,57 @@ test('a delayed edit receipt restores one queued message to its own conversation
   expect(corral.errors).toEqual(['Failed to load resource: net::ERR_FAILED']);
 });
 
+test('a delayed queue move preserves the draft edited in another tab and restores once', async ({
+  page,
+  corral,
+}) => {
+  const { input, entries } = await open(page, corral);
+  await input.fill('Queued for review');
+  await input.press('Alt+Enter');
+  await expect(input).toHaveValue('');
+  await input.fill('Original draft');
+  const other = await page.context().newPage();
+  const dismissed = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  await page.route(`${saves}/*`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    dismissed.resolve();
+    await reply.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await other.goto(page.url());
+    const otherInput = requestBox(other);
+    await expect(otherInput).toHaveValue('Original draft');
+    await page
+      .getByRole('button', { name: 'Move queued request to draft: Queued for review' })
+      .click();
+    await dismissed.promise;
+    await otherInput.fill('Newer draft');
+    await expect(otherInput).toHaveValue('Newer draft');
+    reply.resolve();
+    const restore = page.getByRole('button', { name: 'Add to draft', exact: true });
+    await expect(restore).toBeVisible();
+    await expect(input).toHaveValue('Original draft');
+    await restore.click();
+    await expect(restore).toBeFocused();
+    await expect(input).toHaveValue('Original draft');
+    await expect(otherInput).toHaveValue('Newer draft');
+    await page.reload();
+    await expect(input).toHaveValue('Newer draft\n\nQueued for review');
+    await expect(restore).toHaveCount(0);
+    await page.reload();
+    await expect(input).toHaveValue('Newer draft\n\nQueued for review');
+    expect((await entries()).at(-1)?.dismissal).toMatchObject({ by: 'person', reason: 'edited' });
+    expect(corral.errors).toEqual([]);
+  } finally {
+    reply.resolve();
+    await other.close();
+  }
+});
+
 test('a queue change refused while away stays with its conversation', async ({ page, corral }) => {
   const { input } = await open(page, corral);
   await input.fill('Review later');
