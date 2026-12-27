@@ -1976,7 +1976,10 @@
       "truncated": "출력 일부를 생략했습니다.",
       "unavailable": "이 출력은 남아 있지 않습니다. 최근 검사의 출력만 Corral을 다시 시작할 때까지 보관합니다.",
       "unread": "검사 준비 출력을 읽지 못했습니다. {reason}",
-      "refused": "검사 전에 의존성을 설치하지 못했습니다. {manifest} 파일에 적힌 {version} 버전을 정확히 설치하고, Git이 {lockfile} 파일을 추적하는지 확인하세요.",
+      "refused": {
+        "runtime_unavailable": "검사 전에 의존성을 설치하지 못했습니다. {manifest} 파일에 적힌 {version} 버전을 정확히 설치하세요.",
+        "preparation_inputs_unsupported": "이 파일로는 검사 전에 의존성을 설치할 수 없습니다. Git이 {manifest} 파일과 {lockfile} 파일을 추적하는지, 두 파일이 {version} 버전 형식인지 확인하세요."
+      },
       "isolated": "Linux 격리 검사에서는 의존성을 먼저 설치할 수 없습니다. 프로젝트 설정에서 이 검사의 의존성 설치를 끄세요."
     },
     "checkCleanupUnknown": "프로세스 정리를 확인하지 못했습니다. 통과 근거로 사용할 수 없습니다.",
@@ -2046,7 +2049,30 @@
       "planned": "시작함",
       "failed": "실패"
     },
-    "folder": "폴더"
+    "folder": "폴더",
+    "suggestedChecks": "{manifest}에서 찾은 명령",
+    "addCheck": "{command} 추가",
+    "checkNotice": {
+      "duplicate": "이미 목록에 있는 명령입니다.",
+      "limit": "목록에 검사가 이미 {max}개 있습니다. 하나를 뺀 뒤 이 명령을 다시 추가하세요.",
+      "invalid": "검사로 적을 수 없는 명령이라 추가하지 않았습니다."
+    },
+    "checkConflict": {
+      "heading": "저장하지 않았습니다. 편집하는 동안 프로젝트의 검사나 연결한 폴더가 바뀌었습니다. 편집하던 내용은 그대로 있습니다.",
+      "current": "지금 저장된 검사입니다. 편집하던 내용을 저장하면 이 목록을 대신합니다.",
+      "none": "지금 저장된 검사가 없습니다.",
+      "keep": "편집하던 내용 유지",
+      "discard": "저장된 검사 사용"
+    },
+    "snapshot": {
+      "run": "현재 스냅숏 검사",
+      "runNamed": "현재 스냅숏 검사: {name}",
+      "note": "지금 폴더의 임시 사본에서 실행합니다. 이전 실행의 결과를 증명하지 않으며 보안 샌드박스도 아닙니다.",
+      "label": "스냅숏 {tree} · {time}",
+      "records": "스냅숏 검사 기록",
+      "unconfirmed": "검사가 시작됐는지 확인하지 못했습니다. 다시 누르면 같은 요청을 확인하며 두 번 실행하지 않습니다.",
+      "unread": "스냅숏 검사를 다시 읽지 못했습니다. 최신 상태가 아닐 수 있습니다."
+    }
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2284,7 +2310,8 @@
       "partial": "파일 {reverted, number}개를 되돌렸고 {kept, number}개는 그대로 두었습니다.",
       "failed": "반영을 되돌리지 못했습니다.",
       "uncertain": "파일 {count, number}개는 되돌렸는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
-    }
+    },
+    "setUpChecks": "검사 설정하기"
   },
   "Goal": {
     "name": "목표",
@@ -5290,7 +5317,8 @@
     "current": "현재 기준",
     "output": "출력",
     "draftFix": "수정 요청 작성",
-    "openProjectTools": "프로젝트 설정 열기"
+    "openProjectTools": "프로젝트 설정 열기",
+    "reviewSuggested": "추천 검사 {count, number}개 살펴보기"
   },
   "Materials": {
     "heading": "지침·메모리",
@@ -8822,5 +8850,29 @@
     "comments": "의견 {count, number}개",
     "back": "변경",
     "menuChecks": "검사 기록"
+  },
+  "AgentCommands": {
+    "heading": "에이전트가 실행한 명령",
+    "note": "프로젝트 검사가 아니며 Base와 비교하지 않았습니다.",
+    "exited": "종료 코드 {code}",
+    "exitUnknown": "종료 코드 미확인",
+    "signalled": "{signal} 신호로 중단",
+    "signalUnknown": "신호로 중단",
+    "timedOut": "시간 초과",
+    "cancelled": "취소됨",
+    "cwd": "위치 {cwd}",
+    "sameFiles": "종료 시점과 같은 파일",
+    "changedDuring": "실행 중 파일이 바뀜",
+    "changedAfter": "이후 파일이 편집됨",
+    "changedDuringUnknown": "실행 중 파일 변경 미확인",
+    "changedAfterUnknown": "종료 시점 파일과 비교하지 않음",
+    "filesUnknown": "파일 변경 미확인",
+    "earlier": "이전 실행 {count, number}회",
+    "failedEarlier": "앞서 실패함",
+    "olderOmitted": "이 명령의 더 오래된 실행은 표시하지 않았습니다.",
+    "moreOmitted": "더 오래된 명령은 표시하지 않았습니다.",
+    "register": "프로젝트 검사로 등록",
+    "registered": "프로젝트 검사로 등록됨",
+    "registrationFull": "프로젝트에 저장할 수 있는 검사 {max}개가 모두 찼습니다."
   }
 }

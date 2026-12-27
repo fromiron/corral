@@ -1976,7 +1976,10 @@
       "truncated": "Part of this output was left out.",
       "unavailable": "This output is not available. Corral keeps it only for recent checks, until it restarts.",
       "unread": "Could not read the preparation output. {reason}",
-      "refused": "This check could not install its dependencies first. Install the exact {version} release named in {manifest}, and check that Git tracks {lockfile}.",
+      "refused": {
+        "runtime_unavailable": "This check could not install its dependencies first. Install the exact {version} release named in {manifest}.",
+        "preparation_inputs_unsupported": "This check cannot install its dependencies first with these files. Check that Git tracks {manifest} and {lockfile}, and that they are written for {version}."
+      },
       "isolated": "Linux isolated checks cannot install dependencies first. Turn that off for this check in project settings."
     },
     "checkCleanupUnknown": "Process cleanup could not be confirmed. This result cannot establish a pass.",
@@ -2046,7 +2049,30 @@
       "planned": "Started",
       "failed": "Failed"
     },
-    "folder": "Folder"
+    "folder": "Folder",
+    "suggestedChecks": "Suggested from {manifest}",
+    "addCheck": "Add {command}",
+    "checkNotice": {
+      "duplicate": "This command is already in the list.",
+      "limit": "The list already has {max} checks. Remove one, then add this command again.",
+      "invalid": "This command cannot be written as a check, so it was not added."
+    },
+    "checkConflict": {
+      "heading": "Not saved. The project’s checks or folder changed after you started editing. Your draft is still here.",
+      "current": "Saved now. Saving your draft replaces this list.",
+      "none": "No checks are saved now.",
+      "keep": "Keep my draft",
+      "discard": "Use the saved checks"
+    },
+    "snapshot": {
+      "run": "Verify current snapshot",
+      "runNamed": "Verify current snapshot: {name}",
+      "note": "Runs on a temporary copy of the folder as it is now. It does not prove an earlier run and is not a security sandbox.",
+      "label": "Snapshot {tree} · {time}",
+      "records": "Snapshot checks",
+      "unconfirmed": "Could not confirm whether the check started. Verify again to ask about the same request; it will not start a second time.",
+      "unread": "The snapshot checks could not be read again, so they may be out of date."
+    }
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2284,7 +2310,8 @@
       "partial": "Reverted {reverted, plural, one {# file} other {# files}}; {kept, plural, one {# was} other {# were}} left as is.",
       "failed": "The apply could not be reverted.",
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
-    }
+    },
+    "setUpChecks": "Set up checks"
   },
   "Goal": {
     "name": "Goal",
@@ -5290,7 +5317,8 @@
     "current": "Current",
     "output": "Output",
     "draftFix": "Draft a fix request",
-    "openProjectTools": "Open project settings"
+    "openProjectTools": "Open project settings",
+    "reviewSuggested": "Review {count, plural, one {# suggested check} other {# suggested checks}}"
   },
   "Materials": {
     "heading": "Instructions & memory",
@@ -8822,5 +8850,29 @@
     "comments": "{count, plural, one {# comment} other {# comments}}",
     "back": "Changes",
     "menuChecks": "Check records"
+  },
+  "AgentCommands": {
+    "heading": "Commands the agent ran",
+    "note": "Not project checks. Not compared with the base.",
+    "exited": "Exit code {code}",
+    "exitUnknown": "Exit code unknown",
+    "signalled": "Stopped by {signal}",
+    "signalUnknown": "Stopped by a signal",
+    "timedOut": "Timed out",
+    "cancelled": "Cancelled",
+    "cwd": "in {cwd}",
+    "sameFiles": "Same files as the end",
+    "changedDuring": "Files changed while running",
+    "changedAfter": "Files edited afterwards",
+    "changedDuringUnknown": "Unknown whether files changed while running",
+    "changedAfterUnknown": "Not compared with the final files",
+    "filesUnknown": "File changes unknown",
+    "earlier": "{count, plural, one {# earlier run} other {# earlier runs}}",
+    "failedEarlier": "failed earlier",
+    "olderOmitted": "Older runs of this command are not listed.",
+    "moreOmitted": "Older commands are not listed.",
+    "register": "Register as project check",
+    "registered": "Registered as a project check",
+    "registrationFull": "The project already has {max} checks, the most it can keep."
   }
 }

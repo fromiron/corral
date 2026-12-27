@@ -1250,6 +1250,44 @@ it('opens and scrolls to an old criterion once per visit, even as the workspace 
   expect(brought.filter((text) => text.includes('Checkout'))).toEqual([...first, ...first]);
 });
 
+it('shows what the agent ran beside that run only, not beside the whole conversation', async () => {
+  const opening: ReviewOpening = {
+    sessionId: session.sessionId,
+    notice: 'changed',
+    runId: 'run_a',
+    from,
+    to,
+    checks: [],
+    checkQueue: [],
+    criteria: { versionId: null, candidateVersionId: null, latestVerdict: null, rows: [] },
+    observedCommands: [
+      {
+        operationId: 'operation_1',
+        outcome: 'exited',
+        exitCode: 0,
+        signal: null,
+        durationMs: 10,
+        endedAt: date,
+        changedDuring: false,
+        differsFromEnd: false,
+        display: 'pnpm run test',
+        cwd: '.',
+        kind: 'test',
+        earlier: [],
+        truncated: false,
+      },
+    ],
+  };
+  const shown = async (search: ReviewSearch, given: ReviewOpening) => {
+    const view = await mount({ search, opening: given, runs: [run('run_a', date)] });
+    return view.container.querySelectorAll('[data-evidence="commands"] [data-testid="run-command"]')
+      .length;
+  };
+  expect(await shown({ scope: 'run', runId: 'run_a' }, opening)).toBe(1);
+  expect(await shown({ scope: 'run', runId: 'run_a' }, { ...opening, to: 'c'.repeat(40) })).toBe(0);
+  expect(await shown({ scope: 'session' }, opening)).toBe(0);
+});
+
 it('clears the former file when View all changes has no files left', async () => {
   const view = await mount({
     search: { scope: 'run', runId: 'run_a', file: 'checkout.ts' },

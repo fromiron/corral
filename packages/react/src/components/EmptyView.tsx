@@ -37,7 +37,7 @@ export function EmptyView({
       ref={action.ref}
       variant="secondary"
       size="compact"
-      className={action.before ? undefined : 'mt-2'}
+      className={cn('pointer-coarse:min-h-11', !action.before && 'mt-2')}
       disabled={action.disabled}
       onClick={action.onClick}
       render={action.render}

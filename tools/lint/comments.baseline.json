@@ -485,7 +485,7 @@
     "apps/studio/src/workbench/Breadcrumbs.tsx": 11,
     "apps/studio/src/workbench/ChatView.tsx": 161,
     "apps/studio/src/workbench/CheckpointPanel.tsx": 4,
-    "apps/studio/src/workbench/ChecksView.tsx": 15,
+    "apps/studio/src/workbench/ChecksView.tsx": 11,
     "apps/studio/src/workbench/ComposerInput.tsx": 14,
     "apps/studio/src/workbench/CopyRemovalDialog.tsx": 7,
     "apps/studio/src/workbench/CriteriaField.tsx": 5,

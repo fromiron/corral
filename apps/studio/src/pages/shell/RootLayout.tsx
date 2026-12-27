@@ -56,6 +56,7 @@ import {
   SettingsNavigationContext,
   type SettingsSection,
   sessionIdInPath,
+  settingsCandidateOf,
   settingsClosedState,
   settingsItemOf,
   settingsOpenState,
@@ -274,10 +275,12 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
           });
       },
       item: overlay ? settingsItemOf(location.state) : undefined,
+      candidate: overlay ? settingsCandidateOf(location.state) : undefined,
       link: (
         section: SettingsSection | LibraryView,
         targetProject = entryProjectId,
         item?: string,
+        candidate?: string,
       ) => {
         if (isLibraryView(section))
           return libraryLink(
@@ -307,6 +310,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               owner: settingsOwner,
               oneShot: Boolean(location.search.newSession),
               item,
+              candidate,
             }),
         };
       },

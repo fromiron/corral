@@ -27,6 +27,7 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { FilePath } from '../../workbench/RunApply.tsx';
+import { RunCommands } from '../../workbench/RunCommands.tsx';
 import { RunResultChecks } from '../../workbench/RunResult.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
@@ -850,6 +851,11 @@ export function ReviewContent({
       {past && (past.checks.length || past.checkQueue.length) ? (
         <div data-evidence="checks" className="px-3 py-1.5 text-caption">
           <RunResultChecks checks={past.checks} queue={past.checkQueue} commandSaid={false} />
+        </div>
+      ) : null}
+      {past?.observedCommands?.length ? (
+        <div data-evidence="commands" className="px-3 py-1.5">
+          <RunCommands run={past} />
         </div>
       ) : null}
       {past ? (

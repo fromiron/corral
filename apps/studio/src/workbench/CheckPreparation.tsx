@@ -19,6 +19,9 @@ export const disclosure = cn(
   focusRing,
 );
 
+export const shownSeconds = (ms: number) =>
+  ms < 10_000 ? Math.round(ms / 100) / 10 : Math.round(ms / 1000);
+
 type Read =
   | { state: 'loading' }
   | { state: 'failed'; reason: string }
@@ -54,8 +57,7 @@ export function CheckPreparation({
     durationMs === undefined
       ? null
       : t('preparation.seconds', {
-          seconds:
-            durationMs < 10_000 ? Math.round(durationMs / 100) / 10 : Math.round(durationMs / 1000),
+          seconds: shownSeconds(durationMs),
         }),
   ]
     .filter(Boolean)

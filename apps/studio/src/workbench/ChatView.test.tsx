@@ -1016,6 +1016,88 @@ it('focus from a click does not stop following the end', async () => {
   expect(chat.top).toBe(chat.end());
 });
 
+it.each([
+  [
+    'a button',
+    <button key="fold" type="button" aria-expanded="false">
+      Result
+    </button>,
+    (control: HTMLElement, open: boolean) => control.setAttribute('aria-expanded', String(open)),
+  ],
+  [
+    'a summary',
+    <details key="fold">
+      <summary>Result</summary>
+      <p>record</p>
+    </details>,
+    () => {},
+  ],
+])(
+  'holds %s where it was pressed while its content opens, and follows again once closed at the end',
+  async (_name, content, react) => {
+    sessionStorage.clear();
+    const chat = await mountConversation({ items: [{ id: 'turn-0', content }] });
+    await chat.resize();
+    const control = chat.container.querySelector<HTMLElement>('summary, [aria-expanded]');
+    if (!control) throw new Error('missing control');
+    const pressed = chat.top;
+    const toggle = async (open: boolean, heights: number[]) => {
+      await act(async () => {
+        control.click();
+        react(control, open);
+      });
+      for (const height of heights) {
+        chat.metrics.height = height;
+        chat.top = Math.min(chat.top, chat.end());
+        await chat.resize();
+        expect(chat.top).toBe(pressed);
+      }
+    };
+    expect(pressed).toBe(600);
+    await toggle(true, [800, 900, 1100]);
+    await toggle(false, [1000, 800]);
+    chat.metrics.height = 950;
+    await chat.resize();
+    expect(chat.top).toBe(chat.end());
+
+    await toggle(true, []);
+    chat.metrics.height = 1250;
+    await chat.resize();
+    await act(async () => {
+      chat.top = chat.end();
+      chat.box.dispatchEvent(new Event('scroll'));
+    });
+    await toggle(false, []);
+    chat.metrics.height = 950;
+    chat.top = chat.end();
+    await chat.resize();
+    chat.metrics.height = 1050;
+    await chat.resize();
+    expect(chat.top).toBe(chat.end());
+  },
+);
+
+it('opening a menu in the conversation does not stop following the end', async () => {
+  sessionStorage.clear();
+  const chat = await mountConversation({
+    items: [
+      {
+        id: 'turn-0',
+        content: (
+          <button type="button" aria-haspopup="menu" aria-expanded="false">
+            More
+          </button>
+        ),
+      },
+    ],
+  });
+  await chat.resize();
+  await act(async () => chat.container.querySelector<HTMLElement>('[aria-haspopup]')?.click());
+  chat.metrics.height += 250;
+  await chat.resize();
+  expect(chat.top).toBe(chat.end());
+});
+
 it('a downward key does not stop following the end', async () => {
   sessionStorage.clear();
   const chat = await mountConversation({

@@ -6,6 +6,7 @@ import { useTranslations } from 'use-intl';
 import { desktop, onTopbarDoubleClick } from '../desktop.tsx';
 import { projectName } from '../projects.ts';
 import { holdPages } from './browser/overlap.ts';
+import { dropCheck } from './checkHandoff.ts';
 import { SETTINGS_GROUPS, type SettingsSection, useSettingsNavigation } from './navigation.ts';
 import { SettingsContent } from './SettingsContent.tsx';
 import { SettingsFind } from './SettingsFind.tsx';
@@ -88,6 +89,9 @@ function holdScreen(screen: HTMLElement | null) {
     document.removeEventListener('keydown', leaveWithoutFocus);
     release();
     returnFocus(opener);
+    queueMicrotask(() => {
+      if (!screen.isConnected) dropCheck();
+    });
   };
 }
 

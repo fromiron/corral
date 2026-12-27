@@ -20,6 +20,7 @@ import {
   FileDiff,
   LoaderCircle,
   PanelRight,
+  Settings,
 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
@@ -27,11 +28,14 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import type { CriterionTarget } from './briefAnchor.ts';
 import { CheckChanges } from './CheckChanges.tsx';
+import { touchTarget } from './CheckPreparation.tsx';
 import { useCheckVerdict } from './handoffOutcome.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
+import { useSettingsNavigation } from './navigation.ts';
 import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
+import { RunCommands } from './RunCommands.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
@@ -156,7 +160,8 @@ export function RunResult({
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
-  const { workspaces } = useServices();
+  const { workspaces, mode } = useServices();
+  const navigation = useSettingsNavigation();
   const [comparing, setComparing] = useState<number | 'review' | null>(null);
   const comparison = useRef(0);
   const [open, setOpen] = useState(false);
@@ -243,6 +248,9 @@ export function RunResult({
   const queue = bundle.checkQueue.filter(separate);
   const labelLists = !!outcome?.details && (checks.length > 0 || queue.length > 0);
   const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
+  const unconfigured = verdict
+    ? verdict.checks.kind === 'unconfigured'
+    : resultSummary(bundle).checks === 'none';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
     verdict.checks.kind === 'unconfigured' &&
@@ -358,6 +366,20 @@ export function RunResult({
                   {panelLabel('trace')}
                 </TextAction>
               ) : null}
+              {unconfigured && mode === 'server' && bundle.target ? (
+                <Link
+                  data-testid="run-result-set-up-checks"
+                  {...navigation.link('project', bundle.target.projectId, 'row:checks')}
+                  className={cn(
+                    'inline-flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground no-underline hover:text-foreground',
+                    touchTarget,
+                    focusRing,
+                  )}
+                >
+                  <Settings aria-hidden size={12} />
+                  {t('setUpChecks')}
+                </Link>
+              ) : null}
             </div>
             {quietInterruption && verdict ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -377,6 +399,7 @@ export function RunResult({
               queue={queue}
               commandSaid={Boolean(bundle.verdict) && !checksAbove}
             />
+            <RunCommands run={bundle} onTrace={onInspect} />
             <Criteria
               criteria={bundle.criteria}
               comparing={comparing}

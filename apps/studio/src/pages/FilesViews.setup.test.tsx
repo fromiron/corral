@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import type { PaddockSetup, VerifyCommand } from '@corral/client';
+import { ApiError, type PaddockSetup, type VerifyCommand } from '@corral/client';
+import type { ProjectCheckCandidates } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -17,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   bindingId: 'binding_1',
   setup: null as PaddockSetup | null,
   checks: [] as VerifyCommand[],
+  candidates: vi.fn<() => Promise<ProjectCheckCandidates>>(async () => Promise.reject(new Error())),
   configure: vi.fn(async (..._args: unknown[]) => ({})),
   stopSetup: vi.fn(async (..._args: unknown[]) => ({})),
   startSetup: vi.fn(async (..._args: unknown[]) => ({})),
@@ -43,6 +45,7 @@ vi.mock('../services.tsx', () => {
       setupRevision: 4,
     }),
     configure: fixture.configure,
+    checkCandidates: fixture.candidates,
     worktree: async () => ({
       sessionId: 'session_1',
       bindingId: 'binding_1',
@@ -388,4 +391,115 @@ it('freezes the check IDs, preparation and revision through an external binding 
     expectedBindingId: 'binding_1',
     verifyCommands: [original, expect.objectContaining({ name: 'Lint', argv: ['pnpm', 'lint'] })],
   });
+});
+
+const unit = { id: 'check_1', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 42000 };
+const types = { id: 'check_2', name: 'Types', argv: ['pnpm', 'typecheck'], timeoutMs: 9000 };
+const found = (more: Partial<ProjectCheckCandidates> = {}): ProjectCheckCandidates => ({
+  bindingId: 'binding_1',
+  checksRevision: 7,
+  packageManager: 'pnpm',
+  candidates: [
+    { name: 'test', argv: ['pnpm', 'run', 'test'] },
+    { name: 'a=b', argv: ['pnpm', 'run', 'a=b'] },
+    { name: 'lint', argv: ['pnpm', 'run', 'lint'] },
+  ],
+  ...more,
+});
+const suggestions = () =>
+  [...document.querySelectorAll('button')].filter((item) => item.textContent?.startsWith('Add '));
+
+it('adds a suggested command to the draft only, after what was already written', async () => {
+  fixture.candidates.mockResolvedValueOnce(found());
+  const { field, save } = await checksEditor();
+  const names = () => suggestions().map((item) => item.textContent);
+  expect(names().slice(0, 2)).toEqual(['Add pnpm run test', 'Add pnpm run lint']);
+  await edit(field, 'Unfinished');
+  await act(async () => suggestions()[0]?.click());
+  expect(field.value).toBe('Unfinished\ntest = pnpm run test');
+  expect(document.activeElement).toBe(field);
+  expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe('test = pnpm run test');
+  expect(names()).not.toContain('Add pnpm run test');
+  expect(names()).toContain('Add pnpm run lint');
+  expect(fixture.configure).not.toHaveBeenCalled();
+  await edit(field, 'test = pnpm run test');
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
+    verifyCommands: [
+      { id: 'check_1', name: 'test', argv: ['pnpm', 'run', 'test'], timeoutMs: 600000 },
+    ],
+  });
+});
+
+it('adds a command back without the installation it was given before it was removed', async () => {
+  fixture.candidates.mockResolvedValueOnce(found());
+  const { field } = await checksEditor();
+  await act(async () => suggestions()[0]?.click());
+  expect(await toggle('test')).toBe('true');
+  await edit(field, '');
+  await act(async () => suggestions()[0]?.click());
+  expect(field.value).toBe('test = pnpm run test');
+  expect(
+    [...document.querySelectorAll('[role="switch"]')].map((item) =>
+      item.getAttribute('aria-checked'),
+    ),
+  ).toEqual(['false']);
+});
+
+it.each([
+  ['the manifest is unavailable', found({ candidates: [], reason: 'manifest_unavailable' })],
+  ['the manager is ambiguous', found({ candidates: [], reason: 'manager_ambiguous' })],
+  ['another folder answered', found({ bindingId: 'binding_2' })],
+  ['the read failed', null],
+])('suggests nothing and reports nothing when %s', async (_why, answer) => {
+  if (answer) fixture.candidates.mockResolvedValueOnce(answer);
+  const { alert } = await checksEditor();
+  expect(suggestions().filter((item) => item.textContent?.includes('pnpm run'))).toEqual([]);
+  expect(alert()).toBeNull();
+});
+
+it('keeps the draft through a revision conflict and saves it only after a choice', async () => {
+  fixture.checks = [unit];
+  const { field, save, alert } = await checksEditor();
+  const draft = `${field.value}\nLint = pnpm lint`;
+  await edit(field, draft);
+  fixture.configure.mockImplementationOnce(async () => {
+    fixture.checks = [types];
+    fixture.checksRevision = 8;
+    throw new ApiError(409, 'REVISION_CONFLICT', 'changed');
+  });
+  await act(async () => save.click());
+  expect(field.value).toBe(draft);
+  expect(alert()?.textContent).toContain(messages.Files.checkConflict.heading);
+  expect(alert()?.querySelector('pre')?.textContent).toBe('Types = pnpm typecheck');
+  expect(save.disabled).toBe(true);
+  await act(async () => button(document.body, messages.Files.checkConflict.keep)?.click());
+  expect(alert()).toBeNull();
+  expect(field.value).toBe(draft);
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenLastCalledWith('project', {
+    expectedChecksRevision: 8,
+    expectedBindingId: 'binding_1',
+    verifyCommands: [
+      expect.objectContaining({ name: unit.name, argv: unit.argv }),
+      expect.objectContaining({ name: 'Lint' }),
+    ],
+  });
+});
+
+it('can drop the draft for the checks saved meanwhile', async () => {
+  fixture.checks = [unit];
+  const { field, save, alert } = await checksEditor();
+  await edit(field, 'Mine = node mine.cjs');
+  fixture.configure.mockImplementationOnce(async () => {
+    fixture.checks = [types];
+    throw new ApiError(409, 'REVISION_CONFLICT', 'changed');
+  });
+  await act(async () => save.click());
+  await act(async () => button(document.body, messages.Files.checkConflict.discard)?.click());
+  expect(alert()).toBeNull();
+  expect(field.value).toBe('Types = pnpm typecheck');
+  expect(save.disabled).toBe(true);
 });

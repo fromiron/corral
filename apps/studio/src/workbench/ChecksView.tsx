@@ -1,6 +1,6 @@
 import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
-import type { TextAttachment } from '@corral/contracts';
-import { createTextAttachment, verificationReason } from '@corral/core';
+import { CheckPreparationRefusalReason, type TextAttachment } from '@corral/contracts';
+import { createTextAttachment } from '@corral/core';
 import { useFailureText } from '@corral/react';
 
 import {
@@ -11,14 +11,16 @@ import {
   Tooltip,
   useUnconfirmedChecks,
 } from '@corral/react/components';
-import { Check, CircleDashed, Info, Settings, X } from '@corral/react/icons';
+import { Info, Settings } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { CheckPreparation, disclosure, INSTALL, touchTarget } from './CheckPreparation.tsx';
+import { INSTALL, touchTarget } from './CheckPreparation.tsx';
+import { CheckDetails, CheckOutcome, checkFailed } from './CheckRecord.tsx';
+import { useCheckCandidates } from './checkCandidates.ts';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
-import { commandLine } from './commandLine.ts';
+import { checkTime } from './checkTime.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
 import { useCheckVerdict } from './handoffOutcome.tsx';
 import { useSettingsNavigation } from './navigation.ts';
@@ -26,46 +28,13 @@ import { windowFocused } from './notifications.ts';
 import { watchRefresh } from './refresh.ts';
 import { checkCoverage } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
+import { SnapshotChecks, useSnapshotChecks } from './SnapshotChecks.tsx';
 import { CHECKS_CHANGED, readWorkspaceAgain, useChecksVersion } from './workspaceEvents.ts';
 
-const reasonOf = ({ report, timedOut, signal }: VerificationResultView) =>
-  report ? verificationReason(report) : timedOut ? 'timed_out' : signal ? 'signal' : undefined;
-const failed = (result: VerificationResultView) =>
-  !reasonOf(result) &&
-  (result.report ? result.report.verdict === 'fail' : result.state === 'failed');
-
 const refusedPreparation = (failure: unknown) =>
-  failure instanceof ApiError &&
-  failure.code === 'CAPABILITY_DENIED' &&
-  (failure.reason === 'runtime_unavailable' || failure.message.startsWith('Frozen installation'));
-
-const TONES = {
-  success: [Check, 'text-success'],
-  destructive: [X, 'text-destructive'],
-  warning: [CircleDashed, 'text-warning'],
-} as const;
-
-/** A check's outcome in its colour with a matching mark: only a real failure is destructive. */
-function Outcome({ tone, children }: { tone: keyof typeof TONES | null; children: ReactNode }) {
-  if (!tone) return <span>{children}</span>;
-  const [Mark, color] = TONES[tone];
-  return (
-    <span className={cn('inline-flex min-w-0 items-center gap-1 wrap-anywhere', color)}>
-      <Mark aria-hidden className="size-3.5 shrink-0" />
-      {children}
-    </span>
-  );
-}
-
-/** Date and time in the interface language (the app sets `<html lang>`). */
-function checkTime(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(globalThis.document?.documentElement.lang || undefined, {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(date);
-}
+  failure instanceof ApiError && failure.code === 'CAPABILITY_DENIED'
+    ? CheckPreparationRefusalReason.safeParse(failure.reason).data
+    : undefined;
 
 /**
  * The session's checks: the agreed commands to run, and each record with its command, result,
@@ -154,6 +123,16 @@ export function Checks({
       mounted.current = false;
     };
   }, []);
+  const snapshots = useSnapshotChecks(sessionId, visible);
+  const candidates = useCheckCandidates(projectId, visible ? binding : null);
+  const explain = (failure: unknown) => {
+    const refused = refusedPreparation(failure);
+    return refused === 'preparation_isolation_unsupported'
+      ? t('preparation.isolated')
+      : refused
+        ? t(`preparation.refused.${refused}`, INSTALL)
+        : failureText(failure);
+  };
   const isCurrent = () => mounted.current && currentSource.current === source;
   const checkAction = async (action: () => Promise<unknown>, commandId?: string) => {
     setError(null);
@@ -163,9 +142,7 @@ export function Checks({
     } catch (error) {
       if (isCurrent())
         setError({
-          message: refusedPreparation(error)
-            ? t('preparation.refused', INSTALL)
-            : failureText(error),
+          message: explain(error),
           commandId,
         });
     }
@@ -241,7 +218,7 @@ export function Checks({
             result.report.state !== 'running')),
     );
   const canAttach = (result: VerificationResultView) => settled(result) && Boolean(result.output);
-  const canDraftFix = (result: VerificationResultView) => settled(result) && failed(result);
+  const canDraftFix = (result: VerificationResultView) => settled(result) && checkFailed(result);
   const attach = async (result: VerificationResultView, as: 'output' | 'fix') => {
     if (!(as === 'fix' ? canDraftFix(result) : canAttach(result))) return;
     if (!workspaceId || !projectId || !onAttach || attaching) return;
@@ -287,9 +264,14 @@ export function Checks({
     }
   };
   // A check runs from its newest row once it has one; the bar above keeps the others.
+  const runnable = snapshots.known && !snapshots.target;
   const rowOf = new Map<string, string>();
   for (const r of results)
-    if (!rowOf.has(r.commandId) && commands.some((command) => command.id === r.commandId))
+    if (
+      runnable &&
+      !rowOf.has(r.commandId) &&
+      commands.some((command) => command.id === r.commandId)
+    )
       rowOf.set(r.commandId, r.verificationId);
   const runButton = (command: { id: string; name: string }, onRow: boolean) => (
     <Button
@@ -315,6 +297,35 @@ export function Checks({
     mode === 'server' && projectId ? (
       <Link {...navigation.link('project', projectId, 'row:checks')} />
     ) : undefined;
+  const controls = (
+    <span className="ml-auto flex items-center gap-0.5">
+      {mode !== 'browser' && commands.length ? (
+        <Tooltip content={t('isolatedChecksNote', INSTALL)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={touchTarget}
+            aria-label={t('isolatedChecksNote', INSTALL)}
+          >
+            <Info aria-hidden />
+          </Button>
+        </Tooltip>
+      ) : null}
+      {tools ? (
+        <Tooltip content={tk('openProjectTools')}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={touchTarget}
+            aria-label={tk('openProjectTools')}
+            render={tools}
+          >
+            <Settings aria-hidden />
+          </Button>
+        </Tooltip>
+      ) : null}
+    </span>
+  );
   return (
     <section
       {...(titled ? { 'aria-labelledby': 'checks-heading' } : { 'aria-label': tk('title') })}
@@ -365,64 +376,44 @@ export function Checks({
       })}
       {folderFailed || binding === undefined ? null : commands.length === 0 &&
         results.length === 0 &&
+        !snapshots.records.length &&
         !unstarted.length ? (
-        recordsRead && !recordsFailed ? (
+        recordsRead && !recordsFailed && snapshots.known ? (
           <EmptyView
             data-testid="checks-empty"
             title={t('noChecks')}
             text={mode === 'browser' ? t('checksServerOnly') : undefined}
-            action={tools ? { label: tk('openProjectTools'), render: tools } : undefined}
+            action={
+              tools
+                ? {
+                    label: candidates.length
+                      ? tk('reviewSuggested', { count: candidates.length })
+                      : tk('openProjectTools'),
+                    render: tools,
+                  }
+                : undefined
+            }
           />
         ) : null
-      ) : (
+      ) : snapshots.target && commands.length ? null : (
         <div className="flex flex-wrap items-center gap-1">
           {commands
-            .filter((command) => !rowOf.has(command.id))
+            .filter((command) => runnable && !rowOf.has(command.id))
             .map((command) => runButton(command, false))}
-          <span className="ml-auto flex items-center gap-0.5">
-            {mode !== 'browser' && commands.length ? (
-              <Tooltip content={t('isolatedChecksNote', INSTALL)}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={touchTarget}
-                  aria-label={t('isolatedChecksNote', INSTALL)}
-                >
-                  <Info aria-hidden />
-                </Button>
-              </Tooltip>
-            ) : null}
-            {tools ? (
-              <Tooltip content={tk('openProjectTools')}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={touchTarget}
-                  aria-label={tk('openProjectTools')}
-                  render={tools}
-                >
-                  <Settings aria-hidden />
-                </Button>
-              </Tooltip>
-            ) : null}
-          </span>
+          {controls}
         </div>
       )}
+      <SnapshotChecks
+        key={sessionId}
+        sessionId={sessionId}
+        binding={binding}
+        snapshots={snapshots}
+        tools={tools}
+        controls={controls}
+        explain={explain}
+      />
       <ul className="flex flex-col gap-1">
         {results.map((r) => {
-          const reason = reasonOf(r);
-          const preparation = r.report?.preparation;
-          const isolated =
-            reason === 'isolation_unconfirmed' &&
-            !preparation &&
-            !!commands.find((command) => command.id === r.commandId)?.preparation;
-          const next = isolated
-            ? t('preparation.isolated')
-            : unconfirmedChecks.next(
-                preparation?.state === 'failed' && (reason === 'timed_out' || reason === 'signal')
-                  ? 'setup_failed'
-                  : reason,
-              );
           return (
             <li
               key={r.verificationId}
@@ -436,52 +427,11 @@ export function Checks({
                 >
                   {r.name}
                 </span>
-                {/* The outcome carries the colour: why it has no verdict, a report's verdict, or the
-                  state of a record without one. */}
-                {reason || r.report?.state === 'error' ? (
-                  <Outcome tone="warning">
-                    {unconfirmedChecks.reason({
-                      name: r.name,
-                      reason: reason ?? 'error',
-                      missingCommand: missing.get(r.verificationId),
-                    })}
-                  </Outcome>
-                ) : advised.has(r.verificationId) ? (
-                  <Outcome tone={null}>{advised.get(r.verificationId)}</Outcome>
-                ) : r.report ? (
-                  <>
-                    {r.report.state === 'completed' ? null : (
-                      <span>{t(`checkReportState.${r.report.state}`)}</span>
-                    )}
-                    <Outcome
-                      tone={
-                        r.report.verdict === 'pass'
-                          ? 'success'
-                          : r.report.verdict === 'fail'
-                            ? 'destructive'
-                            : r.report.verdict === 'inconclusive'
-                              ? 'warning'
-                              : null
-                      }
-                    >
-                      {t(`checkVerdict.${r.report.verdict}`)}
-                    </Outcome>
-                  </>
-                ) : (
-                  <Outcome
-                    tone={
-                      r.state === 'passed'
-                        ? 'success'
-                        : r.state === 'failed'
-                          ? 'destructive'
-                          : r.state === 'error'
-                            ? 'warning'
-                            : null
-                    }
-                  >
-                    {t(`checkState.${r.state}`)}
-                  </Outcome>
-                )}
+                <CheckOutcome
+                  result={r}
+                  missingCommand={missing.get(r.verificationId)}
+                  advisory={advised.get(r.verificationId)}
+                />
                 {r.state === 'running' && r.report?.owner.kind === 'manual' ? (
                   <Button
                     variant="tertiary"
@@ -549,51 +499,14 @@ export function Checks({
                 ) : null}
                 {attached === r.verificationId ? <span role="status">{tc('attached')}</span> : null}
               </div>
-              <code className="break-all font-mono text-muted-foreground">
-                {commandLine(r.argv)}
-              </code>
-              {r.report || next ? (
-                <details className="text-muted-foreground open:[&>summary]:mb-1.5">
-                  <summary className={disclosure}>{t('checkEvidence')}</summary>
-                  {next ? <p className="text-foreground">{next}</p> : null}
-                  {(reason === 'start_failed' || isolated) && tools ? (
-                    <Button variant="tertiary" className={cn('my-1.5', touchTarget)} render={tools}>
-                      {tk('openProjectTools')}
-                    </Button>
-                  ) : null}
-                  {preparation ? (
-                    <CheckPreparation
-                      key={sessionId}
-                      sessionId={sessionId}
-                      verificationId={r.verificationId}
-                      preparation={preparation}
-                    />
-                  ) : null}
-                  {r.report ? (
-                    <p>
-                      {t('checkFingerprint', {
-                        revision: r.report.configRevision,
-                        hash: r.report.fingerprint.slice(0, 12),
-                        tree: r.tree.slice(0, 12),
-                      })}
-                    </p>
-                  ) : null}
-                  {!reason && r.report?.endedAt && !r.report.cleanupConfirmed ? (
-                    <p className="text-warning">{t('checkCleanupUnknown')}</p>
-                  ) : null}
-                  {!reason && r.report?.targetUnchanged === false ? (
-                    <p className="text-warning">{t('checkTargetChanged')}</p>
-                  ) : null}
-                </details>
-              ) : null}
-              {r.output ? (
-                <details className="open:[&>summary]:mb-1.5">
-                  <summary className={disclosure}>{tk('output')}</summary>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono">
-                    {r.output}
-                  </pre>
-                </details>
-              ) : null}
+              <CheckDetails
+                sessionId={sessionId}
+                result={r}
+                preparing={Boolean(
+                  commands.find((command) => command.id === r.commandId)?.preparation,
+                )}
+                tools={tools}
+              />
             </li>
           );
         })}

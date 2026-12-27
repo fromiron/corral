@@ -1,133 +1,108 @@
 import type { VerifyCommand } from '@corral/client';
-import { PROJECT_TOOL_LIMITS, WORKSPACE_CHECKS_MAX } from '@corral/contracts';
-import type { enMessages } from '@corral/react';
-import { Button, cn, Switch, Textarea } from '@corral/react/components';
+import { type CheckRegistrationCandidate, WORKSPACE_CHECKS_MAX } from '@corral/contracts';
+import { Button, cn, focusRing, Switch, Textarea } from '@corral/react/components';
 import { useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { INSTALL, touchTarget } from '../workbench/CheckPreparation.tsx';
+import {
+  appendCheck,
+  formatChecks,
+  type InvalidChecks,
+  keepSavedChecks,
+  parseChecks,
+  sameArguments,
+} from '../workbench/checkDraft.ts';
+import { takeCheck } from '../workbench/checkHandoff.ts';
+import { commandLine } from '../workbench/commandLine.ts';
+import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { SettingsGroup } from '../workbench/SettingsGroup.tsx';
-import { useSettingsRowTarget } from '../workbench/settingsRowTarget.ts';
+import { focusSettingsRow, useSettingsRowTarget } from '../workbench/settingsRowTarget.ts';
 
 const SHOWN_ERRORS = 5;
-type Problem = { reason: keyof typeof enMessages.Files.checkErrors.reason; max?: number };
-type InvalidChecks = {
-  lines: (Problem & { line: number })[];
-  over: number;
-  firstLine: number;
-};
-
-function parseCheck(line: string, ordinal: number): VerifyCommand | Problem {
-  const at = line.indexOf('=');
-  if (at < 0) return { reason: 'format' };
-  const name = line.slice(0, at).trim();
-  if (!name) return { reason: 'name' };
-  const { nameLength, argumentLength, parts } = PROJECT_TOOL_LIMITS;
-  if (name.length > nameLength) return { reason: 'nameLength', max: nameLength };
-  const argv: string[] = [];
-  for (const token of line.slice(at + 1).matchAll(/"((?:[^"]|"")*)"|'([^']*)'|(\S+)/g)) {
-    const [, double, single, bare] = token;
-    if (bare?.startsWith('"') || bare?.startsWith("'")) return { reason: 'quote' };
-    argv.push(double?.replaceAll('""', '"') ?? single ?? bare ?? '');
-  }
-  if (!argv.length) return { reason: 'command' };
-  if (argv.includes('')) return { reason: 'emptyArgument' };
-  if (argv.length > parts) return { reason: 'parts', max: parts };
-  if (argv.some((arg) => arg.length > argumentLength))
-    return { reason: 'argumentLength', max: argumentLength };
-  if (line.includes('\0')) return { reason: 'nul' };
-  return { id: `check_${ordinal}`, name, argv, timeoutMs: 10 * 60_000 };
-}
-
-function parseChecks(text: string): { commands: VerifyCommand[]; invalid: InvalidChecks | null } {
-  const commands: VerifyCommand[] = [];
-  const lines: InvalidChecks['lines'] = [];
-  let count = 0;
-  let firstExcess = 0;
-  for (const [index, line] of text.split('\n').entries()) {
-    if (!line.trim()) continue;
-    count++;
-    if (count === WORKSPACE_CHECKS_MAX + 1) firstExcess = index + 1;
-    const parsed = parseCheck(line, count);
-    if ('reason' in parsed) lines.push({ line: index + 1, ...parsed });
-    else commands.push(parsed);
-  }
-  const firstLine = lines[0]?.line ?? firstExcess;
-  return {
-    commands,
-    invalid: firstLine
-      ? { lines, firstLine, over: Math.max(0, count - WORKSPACE_CHECKS_MAX) }
-      : null,
-  };
-}
-
-function formatArgument(value: string) {
-  if (!/\s|^["']/.test(value)) return value;
-  if (value.includes('"') && !value.includes("'")) return `'${value}'`;
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
-const formatChecks = (checks: VerifyCommand[]) =>
-  checks.map((c) => `${c.name} = ${c.argv.map(formatArgument).join(' ')}`).join('\n');
-
-function keepSavedChecks(commands: VerifyCommand[], saved: VerifyCommand[]) {
-  const available = [...saved];
-  const retained = commands.map(({ name, argv }) => {
-    const index = available.findIndex(
-      (c) => c.name === name && JSON.stringify(c.argv) === JSON.stringify(argv),
-    );
-    return index < 0 ? null : available.splice(index, 1)[0];
-  });
-  for (const check of available) {
-    if (!check.preparation) continue;
-    const sameCommand = (candidate: VerifyCommand) =>
-      JSON.stringify(candidate.argv) === JSON.stringify(check.argv);
-    const matches = commands.filter(sameCommand);
-    if (matches.length === 1 && saved.filter(sameCommand).length === 1) {
-      const renamed = matches[0]!;
-      retained[commands.indexOf(renamed)] = { ...check, name: renamed.name };
-    }
-  }
-  const used = new Set(
-    [...retained, ...available.filter((check) => check.preparation)].map((c) => c?.id),
-  );
-  return commands.map((command, i) => {
-    const existing = retained[i];
-    if (existing) return existing;
-    let ordinal = i + 1;
-    while (used.has(command.id)) command.id = `check_${++ordinal}`;
-    used.add(command.id);
-    return command;
-  });
-}
+type Notice = Extract<ReturnType<typeof appendCheck>, { ok: false }>['reason'];
 
 export function ChecksEditor({
+  projectId,
+  bindingId,
   saved,
   draft,
   pending,
   preparable,
+  candidates,
+  conflict,
   onChange,
+  onKeep,
+  onDiscard,
   onSave,
 }: {
+  projectId: string;
+  bindingId: string;
   saved: VerifyCommand[];
   draft: string | null;
   pending: boolean;
   preparable: boolean;
+  candidates: readonly CheckRegistrationCandidate[];
+  conflict: VerifyCommand[] | null;
   onChange(value: string): void;
+  onKeep(): void;
+  onDiscard(): void;
   onSave(commands: VerifyCommand[]): void;
 }) {
   const t = useTranslations('Files');
   const field = useRef<HTMLTextAreaElement>(null);
   const errorId = useId();
   const hintId = useId();
+  const suggestedId = useId();
   const target = useSettingsRowTarget();
+  const { candidate: reference } = useSettingsNavigation();
   const [errors, setErrors] = useState<InvalidChecks | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [prepared, setPrepared] = useState<VerifyCommand[] | null>(null);
   const known = (draft !== null && prepared) || saved;
   const checks = draft === null ? saved : keepSavedChecks(parseChecks(draft).commands, known);
-  function edit(text: string) {
+  const text = draft ?? formatChecks(saved);
+  const suggested = saved.length
+    ? []
+    : candidates.filter((candidate) => appendCheck(text, candidate).ok);
+  function selectLine(index: number) {
+    const area = field.current;
+    if (!area) return;
+    const lines = area.value.split('\n');
+    const start = lines.slice(0, index).reduce((offset, line) => offset + line.length + 1, 0);
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(start, start + (lines[index]?.length ?? 0));
+    if (index === lines.length - 1) area.scrollTop = area.scrollHeight;
+  }
+  function edit(value: string) {
     if (draft === null) setPrepared(null);
-    onChange(text);
-    if (errors) setErrors(parseChecks(text).invalid);
+    onChange(value);
+    setNotice(null);
+    if (errors) setErrors(parseChecks(value).invalid);
+  }
+  function append(candidate: CheckRegistrationCandidate) {
+    const added = appendCheck(text, candidate);
+    if (added.ok) {
+      flushSync(() => {
+        edit(added.text);
+        setPrepared(
+          known.map((check) => {
+            if (!sameArguments(check, candidate)) return check;
+            const { preparation: _preparation, ...rest } = check;
+            return rest;
+          }),
+        );
+      });
+      return selectLine(added.line);
+    }
+    flushSync(() => setNotice(added.reason));
+    if (added.reason === 'duplicate') selectLine(added.line);
+    else field.current?.focus({ preventScroll: true });
+  }
+  function arrive(node: HTMLTextAreaElement | null) {
+    field.current = node;
+    const candidate = node && takeCheck(reference, projectId, bindingId);
+    if (candidate) queueMicrotask(() => append(candidate));
   }
   function togglePreparation(id: string) {
     const next = checks.map((check) => {
@@ -140,15 +115,19 @@ export function ChecksEditor({
   }
   function save() {
     if (draft === null) return;
+    setNotice(null);
     const { invalid } = parseChecks(draft);
     if (!invalid) return onSave(checks);
     setErrors(invalid);
-    const lines = draft.split('\n');
-    const start = lines
-      .slice(0, invalid.firstLine - 1)
-      .reduce((offset, line) => offset + line.length + 1, 0);
+    selectLine(invalid.firstLine - 1);
+  }
+  function settle(choose: () => void) {
+    flushSync(() => {
+      choose();
+      setErrors(null);
+      setNotice(null);
+    });
     field.current?.focus({ preventScroll: true });
-    field.current?.setSelectionRange(start, start + (lines[invalid.firstLine - 1]?.length ?? 0));
   }
   return (
     <SettingsGroup
@@ -156,16 +135,62 @@ export function ChecksEditor({
       title={t('checksHeading')}
       bare
       aside={
-        <Button variant="tertiary" type="button" disabled={draft === null} onClick={save}>
+        <Button
+          variant="tertiary"
+          type="button"
+          disabled={draft === null || conflict !== null}
+          onClick={save}
+        >
           {t('saveChecks')}
         </Button>
       }
     >
       <p className="text-caption text-muted-foreground">{t('checksHint')}</p>
+      {conflict ? (
+        <div
+          role="alert"
+          ref={focusSettingsRow}
+          data-testid="checks-conflict"
+          className={cn(
+            'flex min-w-0 flex-col gap-2 rounded-lg fill-group p-3 text-caption',
+            focusRing,
+          )}
+        >
+          <p className="m-0 text-warning">{t('checkConflict.heading')}</p>
+          {conflict.length ? (
+            <>
+              <p className="m-0 text-muted-foreground">{t('checkConflict.current')}</p>
+              <pre className="m-0 whitespace-pre-wrap font-mono text-foreground wrap-anywhere">
+                {formatChecks(conflict)}
+              </pre>
+            </>
+          ) : (
+            <p className="m-0 text-muted-foreground">{t('checkConflict.none')}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              type="button"
+              className={touchTarget}
+              onClick={() => settle(onKeep)}
+            >
+              {t('checkConflict.keep')}
+            </Button>
+            <Button
+              variant="tertiary"
+              type="button"
+              className={touchTarget}
+              onClick={() => settle(onDiscard)}
+            >
+              {t('checkConflict.discard')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <Textarea
-        ref={field}
+        ref={arrive}
         rows={3}
-        value={draft ?? formatChecks(saved)}
+        value={text}
         placeholder={t('checksPlaceholder')}
         onChange={(event) => edit(event.target.value)}
         spellCheck={false}
@@ -199,6 +224,39 @@ export function ChecksEditor({
           {errors.lines.length > SHOWN_ERRORS ? (
             <p>{t('checkErrors.more', { count: errors.lines.length - SHOWN_ERRORS })}</p>
           ) : null}
+        </div>
+      ) : null}
+      {notice ? (
+        <p role="status" className="m-0 text-caption text-warning wrap-anywhere">
+          {t(`checkNotice.${notice}`, { max: WORKSPACE_CHECKS_MAX })}
+        </p>
+      ) : null}
+      {suggested.length ? (
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <p id={suggestedId} className="m-0 text-caption text-muted-foreground">
+            {t('suggestedChecks', INSTALL)}
+          </p>
+          <ul
+            aria-labelledby={suggestedId}
+            className="m-0 flex min-w-0 list-none flex-wrap gap-2 p-0"
+          >
+            {suggested.map((candidate) => (
+              <li key={JSON.stringify(candidate)} className="min-w-0">
+                <Button
+                  type="button"
+                  variant="tertiary"
+                  disabled={pending}
+                  className={cn(
+                    'h-auto min-h-8 max-w-full whitespace-normal py-1 text-left wrap-anywhere',
+                    touchTarget,
+                  )}
+                  onClick={() => append(candidate)}
+                >
+                  {t('addCheck', { command: commandLine(candidate.argv) })}
+                </Button>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
       {preparable && checks.length ? (

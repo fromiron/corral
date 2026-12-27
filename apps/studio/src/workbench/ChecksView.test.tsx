@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
+import {
+  ApiError,
+  type SnapshotVerificationView,
+  type StartSnapshotVerification,
+  type VerificationResultView,
+  type WorkspaceBindingView,
+} from '@corral/client';
 import { VerificationReason, type VerificationReport } from '@corral/contracts';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -419,15 +425,16 @@ it('does not ask for a narrower check when the installation ran out of time', as
 });
 
 it.each([
-  ['The exact installed pnpm 12 runtime could not be verified.', 'runtime_unavailable'],
-  ['Frozen installation requires supported, tracked pnpm 12 inputs.', undefined],
-])('says what a refused installation needs: %s', async (message, reason) => {
+  ['runtime_unavailable', 'Files.preparation.refused.runtime_unavailable'],
+  ['preparation_inputs_unsupported', 'Files.preparation.refused.preparation_inputs_unsupported'],
+  ['preparation_isolation_unsupported', 'Files.preparation.isolated'],
+])('says what a refused installation needs by its reason: %s', async (reason, said) => {
   const command = { id: 'unit', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 1000 };
   const container = await mount(
     [],
     [{ ...command, preparation: 'pnpm_frozen' }],
     vi.fn(async () => {
-      throw new ApiError(403, 'CAPABILITY_DENIED', message, reason ? { reason } : {});
+      throw new ApiError(403, 'CAPABILITY_DENIED', 'any words', { reason });
     }),
   );
   await act(async () =>
@@ -435,9 +442,8 @@ it.each([
       .find((button) => button.textContent === 'Files.runCheck:Unit')
       ?.click(),
   );
-  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(
-    /^Files\.preparation\.refused/,
-  );
+  const alert = container.querySelector('[role="alert"]')?.textContent;
+  expect(alert?.startsWith(said)).toBe(true);
 });
 
 it('keeps exit 127 from a check that ran as a failure that can draft a fix', async () => {
@@ -858,4 +864,164 @@ it('a run row reads its check again when a check starts or ends, without a reloa
   expect(heard).toHaveBeenCalledTimes(1);
   expect(container.querySelector('output')?.textContent).toContain('RunResult.checks.pass');
   expect(container.querySelector('output')?.textContent).not.toContain('Sessions.notChecked');
+});
+
+it('offers the checks found in the manifest from the empty view, in project settings', async () => {
+  const candidates = [
+    { name: 'test', argv: ['pnpm', 'run', 'test'] },
+    { name: 'lint', argv: ['pnpm', 'run', 'lint'] },
+  ];
+  const checkCandidates = vi.fn(async () => ({ bindingId: 'binding', candidates }));
+  const container = await mount(
+    [],
+    [],
+    undefined,
+    undefined,
+    false,
+    { workspaces: { verifications: async () => [], checkCandidates } },
+    { bindingId: 'binding' },
+  );
+  const link = container.querySelector('[data-testid="checks-empty"] a');
+  expect(link?.textContent).toBe('Checks.reviewSuggested');
+  expect(link?.getAttribute('href')).toContain('/settings/project');
+  expect(checkCandidates).toHaveBeenCalledExactlyOnceWith('project_a');
+});
+
+const direct = { bindingId: 'binding', identity: 'e'.repeat(64), checksRevision: 4 };
+const snapshotRecord = (
+  operationId: string,
+  more: Partial<VerificationReport> = {},
+): SnapshotVerificationView => {
+  const { report, ...row } = reported({ state: 'completed', verdict: 'pass', ...more });
+  if (!report) throw new Error('missing report');
+  const capturedAt = '2026-12-28T01:02:00.000Z';
+  return {
+    verificationId: `snapshot_${operationId}`,
+    commandId: row.commandId,
+    name: row.name,
+    argv: row.argv,
+    tree: row.tree,
+    capturedAt,
+    output: row.output,
+    configChanged: false,
+    report: {
+      ...report,
+      owner: {
+        kind: 'direct_snapshot',
+        sessionId: 'session',
+        operationId,
+        bindingId: 'binding',
+        identity: direct.identity,
+        capturedAt,
+      },
+    },
+  };
+};
+async function mountDirect(
+  start: (id: string, request: StartSnapshotVerification) => Promise<{ verificationId: string }>,
+  records: () => SnapshotVerificationView[],
+) {
+  const cancelVerification = vi.fn(async () => {});
+  const container = await mount(
+    [],
+    [{ id: 'readme', name: 'Readme', argv: ['node', 'readme.cjs'], timeoutMs: 1000 }],
+    undefined,
+    undefined,
+    false,
+    {
+      workspaces: {
+        verifications: async () => [],
+        snapshotVerifications: async () => ({ target: direct, records: records() }),
+        startSnapshotVerification: start,
+        cancelVerification,
+      },
+    },
+    { bindingId: 'binding', checksRevision: 4 },
+  );
+  const named = (name: string) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === name);
+  const press = async (name: string) => {
+    await act(async () => named(name)?.click());
+    await act(async () => {});
+  };
+  return { container, named, press, cancelVerification };
+}
+
+it('starts one snapshot check however often the answer is lost', async () => {
+  const requests: StartSnapshotVerification[] = [];
+  const start = vi.fn(async (_id: string, request: StartSnapshotVerification) => {
+    requests.push(request);
+    if (requests.length === 1) throw new TypeError('lost');
+    if (requests.length === 2) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'lost');
+    return { verificationId: 'verification' };
+  });
+  let received: SnapshotVerificationView[] = [];
+  const { container, named, press } = await mountDirect(start, () => received);
+  const button = named('Files.snapshot.run');
+  expect(named('Files.runCheck:Readme')).toBeUndefined();
+  expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+    'Files.snapshot.note',
+  );
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Files.snapshot.unconfirmed');
+  await press('Files.snapshot.run');
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(requests[0]).toEqual({
+    operationId: expect.any(String),
+    commandId: 'readme',
+    expectedBindingId: 'binding',
+    expectedIdentity: direct.identity,
+    expectedChecksRevision: 4,
+  });
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]).toEqual(requests[0]);
+  start.mockImplementationOnce(async (_id, request) => {
+    requests.push(request);
+    received = [snapshotRecord(request.operationId)];
+    throw new TypeError('lost');
+  });
+  await press('Files.snapshot.run');
+  expect(requests[3]?.operationId).not.toBe(requests[0]?.operationId);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await press('Files.snapshot.run');
+  expect(requests[4]?.operationId).not.toBe(requests[3]?.operationId);
+});
+
+it('forgets a refused snapshot request instead of sending it again', async () => {
+  const requests: string[] = [];
+  const { container, press } = await mountDirect(
+    async (_id, { operationId }) => {
+      requests.push(operationId);
+      throw new ApiError(409, 'REVISION_CONFLICT', 'changed');
+    },
+    () => [],
+  );
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/^Errors\.changed/);
+  await press('Files.snapshot.run');
+  expect(requests[1]).not.toBe(requests[0]);
+});
+
+it('names a snapshot result by its tree and time and never calls it current', async () => {
+  const done = snapshotRecord('done');
+  const running = snapshotRecord('running', {
+    state: 'running',
+    verdict: 'not_evaluated',
+    endedAt: null,
+  });
+  const { container, press, named, cancelVerification } = await mountDirect(
+    async () => ({ verificationId: 'verification' }),
+    () => [running, { ...done, configChanged: true }],
+  );
+  const rows = [...container.querySelectorAll('[data-testid="snapshot-result"]')];
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row.querySelector('time')?.textContent).toBe('Files.snapshot.label');
+    expect(row.textContent).not.toContain('Checks.current');
+  }
+  expect(rows[1]?.textContent).toContain('Files.configChanged');
+  expect(named('Files.snapshot.run')?.disabled).toBe(true);
+  await press('Files.cancelCheck');
+  expect(cancelVerification).toHaveBeenCalledExactlyOnceWith('session', running.verificationId);
 });

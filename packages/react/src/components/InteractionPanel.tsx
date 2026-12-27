@@ -540,15 +540,26 @@ function ExtensionPrompt({
       </div>
       {readOnly ? null : (
         <RequestCardFoot>
-          <Button variant="tertiary" disabled={held} onClick={() => void answer(null)}>
+          <Button
+            variant="tertiary"
+            className="pointer-coarse:min-h-11"
+            disabled={held}
+            onClick={() => void answer(null)}
+          >
             {t('dismissPrompt')}
           </Button>
           {request?.kind === 'confirm' ? (
             <>
-              <Button variant="tertiary" disabled={held} onClick={() => void answer(false)}>
+              <Button
+                variant="tertiary"
+                className="pointer-coarse:min-h-11"
+                disabled={held}
+                onClick={() => void answer(false)}
+              >
                 {t('confirmNo')}
               </Button>
               <Button
+                className="pointer-coarse:min-h-11"
                 data-extension-action="primary"
                 disabled={held}
                 onClick={() => void answer(true)}
@@ -558,6 +569,7 @@ function ExtensionPrompt({
             </>
           ) : request ? (
             <Button
+              className="pointer-coarse:min-h-11"
               data-extension-action="primary"
               disabled={held || (request.kind === 'select' && !value)}
               onClick={() => void answer(value)}
@@ -1080,6 +1092,7 @@ function UserQuestionPrompt({
           <RequestCardFoot>
             {stepped && step > 0 ? (
               <Button
+                className="pointer-coarse:min-h-11"
                 type="button"
                 variant="tertiary"
                 disabled={busy || reading}
@@ -1089,11 +1102,12 @@ function UserQuestionPrompt({
               </Button>
             ) : null}
             {stepped && !reviewing ? (
-              <Button type="submit" disabled={reading}>
+              <Button type="submit" className="pointer-coarse:min-h-11" disabled={reading}>
                 {t('nextQuestion')}
               </Button>
             ) : (
               <Button
+                className="pointer-coarse:min-h-11"
                 type="button"
                 data-answer-submit=""
                 disabled={
