@@ -493,6 +493,23 @@ async function gitMeeting(
   };
 }
 
+it('returns the generated goal marker on adoption and when reopening the meeting', async () => {
+  const f = await gitMeeting(null);
+  const meetings = new MeetingsApi(f.options);
+  const request = {
+    commandId: 'generated',
+    supersedesVersionId: f.decision.versionId,
+    content: f.decision.content,
+  };
+  const generated = { ...request, generatedGoal: true as const };
+  const saved = await meetings.adopt(f.id, generated);
+  expect(saved).toMatchObject({ ok: true, decision: { generatedGoal: true } });
+  expect(await meetings.adopt(f.id, generated)).toEqual(saved);
+  expect(await meetings.adopt(f.id, request)).toMatchObject({ ok: false, error: 'conflict' });
+  const view = await meetings.view(f.id);
+  expect(view?.decisions?.map((decision) => decision.generatedGoal)).toEqual([undefined, true]);
+});
+
 it.each([
   { action: 'draft', failedSetup: false },
   { action: 'start', failedSetup: false },

@@ -22,6 +22,7 @@ describe('who is asked to speak in an ongoing meeting', () => {
     ['핀은 어디에 저장되나요?', judge],
     ['핀은 어떻게 보관하나요?', judge],
     ['검증 빼고 배포하면 어때?', judge],
+    ['Except Pin.', judge],
     ['Can we edit everything except Pin?', judge],
     ['Pin your message to the top.', judge],
     ['ピンはどこに保存されますか？', judge],
@@ -44,6 +45,8 @@ describe('who is asked to speak in an ongoing meeting', () => {
     ['みんながそう思う理由は？', judge],
     ['검증 없이 배포해도 될지 각자 의견 줘', everyone],
     ['다들 검증 없이 배포하면 어때요?', everyone],
+    ['다들 검증 빼고 배포하면 어때요?', everyone],
+    ['Everyone, please answer. Keep every file except Pin.', everyone],
     ['여러분, 이 설계 어때요?', everyone],
     ['다들 이 안에 동의해?', everyone],
     ['각자 생각은 어때?', everyone],
@@ -73,11 +76,15 @@ describe('who is asked to speak in an ongoing meeting', () => {
 
   it.each([
     ['검증 말고 나머지는 각자 의견 주세요', '검증', '검증 말고'],
+    ['검증 빼고 다들 어때요?', '검증', '검증 빼고'],
+    ['다들 의견 주세요. 검증은 빼고요.', '검증', '검증은 빼고요'],
     ['다들 이 안에 동의해, 검증 빼고?', '검증', '검증 빼고'],
     ['이 안에 각자 의견 줘, 검증 빼고.', '검증', '검증 빼고'],
     ['Everyone, answer the question except Pin.', '핀', 'except Pin'],
+    ['Everyone, please answer. Except Pin.', '핀', 'Except Pin'],
     ['Except Pin, can everyone share their thoughts?', '핀', 'Except Pin'],
     ['ピン以外のみんな、この案はどう思いますか？', '핀', 'ピン以外'],
+    ['みんな、答えてください。ピン以外。', '핀', 'ピン以外'],
     ['みんな、この案はどう思いますか、ピン以外。', '핀', 'ピン以外'],
   ])('applies the exclusion to the group request in %s', (text, excluded, phrase) => {
     expect(readMeetingAddress(text, roster)).toEqual({

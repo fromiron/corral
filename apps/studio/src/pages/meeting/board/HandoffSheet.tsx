@@ -239,9 +239,14 @@ export function HandoffSheet({
     }
   };
   const decisionFor = async () => {
-    const adoption = handoffContent(view, carried, goal, criteria);
+    const adoption = handoffContent(view, carried, goalEdit, criteria);
     const active = activeDecision(view);
-    if (active && sameContent(active.content, adoption.content)) return active.versionId;
+    if (
+      active &&
+      active.generatedGoal === adoption.generatedGoal &&
+      sameContent(active.content, adoption.content)
+    )
+      return active.versionId;
     const key = JSON.stringify(adoption);
     if (adopting.current?.key !== key) adopting.current = { key, commandId: newCommandId() };
     const result = await meetings.adopt(sessionId, {
