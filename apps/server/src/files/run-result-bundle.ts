@@ -89,6 +89,7 @@ export class ResultBundles {
       .prepare<[string, string], { report: string }>(`
       SELECT json_set(report_json,'$.output.text','') AS report FROM verifications
       WHERE id=? AND session_id=? AND report_json IS NOT NULL AND
+        json_extract(report_json,'$.owner.kind')='execution' AND
         json_extract(report_json,'$.tree')=tree AND
         json_extract(report_json,'$.commandId')=command_id`)
       .get(verificationId, sessionId);

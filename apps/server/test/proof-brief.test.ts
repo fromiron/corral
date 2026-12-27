@@ -2,11 +2,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
+import { openDatabase } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
 import { expect, it } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
 import { CaptureFailure, capturePair } from '../src/proof-brief/pair-capture.ts';
+import { proofReports } from '../src/proof-brief/reports.ts';
 import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
 import { proofSection, recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
 
@@ -52,6 +54,40 @@ function report(commandId: string, tree: string, verdict: 'pass' | 'fail' | 'inc
     }),
   };
 }
+it('excludes a direct snapshot with identical Head and fingerprint from both Proof Brief queries', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const saved = report('unit', head, 'pass').report;
+    const add = db.prepare(`INSERT INTO verifications
+      (id,session_id,command_id,command_json,tree,timed_out,output_tail,state,started_at,ended_at,report_json)
+      VALUES (?, 'session','unit','{"name":"Unit","argv":["true"]}',?,0,'','passed',?,?,?)`);
+    add.run(saved.verificationId, head, saved.startedAt, saved.endedAt, JSON.stringify(saved));
+    add.run(
+      'direct',
+      head,
+      saved.startedAt,
+      saved.endedAt,
+      JSON.stringify({
+        ...saved,
+        verificationId: 'direct',
+        owner: {
+          kind: 'direct_snapshot',
+          sessionId: 'session',
+          bindingId: 'binding',
+          identity: 'a'.repeat(64),
+          operationId: 'op',
+          capturedAt: saved.startedAt,
+        },
+      }),
+    );
+    for (const scope of ['brief', 'comparison'] as const)
+      expect(
+        proofReports(db, 'session', base, head, scope).map((entry) => entry.report.verificationId),
+      ).toEqual([saved.verificationId]);
+  } finally {
+    db.close();
+  }
+});
 it.each(['completed', 'error'] as const)(
   'keeps the latest %s inconclusive attempt and its source instead of reviving a Head failure',
   (state) => {

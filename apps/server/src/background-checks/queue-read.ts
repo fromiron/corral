@@ -13,7 +13,8 @@ export const directRunTree = (runId: string) => DIRECT_PREFIX + runId;
 export const isBaseCheck = (queue: 'q' | 'prior' | 'background_checks') =>
   `EXISTS (SELECT 1 FROM result_run_targets target WHERE target.run_id=${queue}.run_id AND target.end_tree<>${queue}.tree)`;
 
-export const SHOWN_VERIFICATION = `json_extract(report_json,'$.owner.base') IS NOT 1 AND (coalesce(json_extract(report_json,'$.owner.kind'),'')!='background'
+export const SHOWN_VERIFICATION = `json_extract(report_json,'$.owner.kind') IS NOT 'direct_snapshot'
+  AND json_extract(report_json,'$.owner.base') IS NOT 1 AND (coalesce(json_extract(report_json,'$.owner.kind'),'')!='background'
   OR id IN (SELECT verification_id FROM background_checks))`;
 
 export const endCheckReports = `
@@ -30,7 +31,8 @@ export const endCheckReports = `
       ) matches_queue
     FROM targets t JOIN verifications v ON v.session_id=t.session_id AND v.tree=t.end_tree
     LEFT JOIN check_queue q ON q.run_id=t.run_id AND q.command_id=v.command_id AND q.state='skipped'
-    WHERE json_extract(v.report_json,'$.owner.base') IS NOT 1 AND (
+    WHERE json_extract(v.report_json,'$.owner.kind') IS NOT 'direct_snapshot'
+      AND json_extract(v.report_json,'$.owner.base') IS NOT 1 AND (
       coalesce(json_extract(v.report_json,'$.owner.kind'),'manual')='manual'
       OR (json_extract(v.report_json,'$.owner.kind')='execution' AND json_extract(v.report_json,'$.owner.runId')=t.run_id)
       OR EXISTS (SELECT 1 FROM background_checks q WHERE q.session_id=t.session_id AND q.tree=t.end_tree
@@ -105,7 +107,8 @@ const checkName = `coalesce(
     WHERE p.project_id=s.project_id AND p.revision=q.config_revision
       AND json_extract(c.value,'$.id')=q.command_id LIMIT 1),
   (SELECT json_extract(v.command_json,'$.name') FROM verifications v
-    WHERE v.session_id=q.session_id AND v.command_id=q.command_id ORDER BY v.rowid DESC LIMIT 1),
+    WHERE v.session_id=q.session_id AND v.command_id=q.command_id
+      AND json_extract(v.report_json,'$.owner.kind') IS NOT 'direct_snapshot' ORDER BY v.rowid DESC LIMIT 1),
   q.command_id)`;
 
 export function queuedCheckNames(db: Db, runId: string) {
@@ -182,6 +185,7 @@ export function readRunChecks(db: Db, sessionId: string, runId: string, tree: st
       c.advisory, c.matches_queue matchesQueue
     FROM verifications v LEFT JOIN end_checks c ON c.id=v.id
     WHERE v.session_id=@sessionId AND v.report_json IS NOT NULL AND json_extract(v.report_json,'$.owner.base') IS NOT 1
+      AND json_extract(v.report_json,'$.owner.kind') IS NOT 'direct_snapshot'
       AND (c.id IS NOT NULL OR (json_extract(v.report_json,'$.owner.kind')='execution'
         AND json_extract(v.report_json,'$.owner.runId')=@runId))
     ORDER BY v.ended_at IS NULL, v.started_at, v.rowid`)

@@ -59,7 +59,7 @@ it('resource entries stay relative to immutable bundles', () => {
 
 import { RegisteredCheck, RegisteredMcpServer } from '../src/project-tools.ts';
 import { SharedItem } from '../src/repo-config.ts';
-import { CheckPlan } from '../src/verification.ts';
+import { CheckPlan, VerificationOwner } from '../src/verification.ts';
 
 it('MCP server IDs cannot contain the tool namespace separator', () => {
   const server = {
@@ -197,6 +197,36 @@ describe('model-visible tools', () => {
       expect(tools).not.toContain(tool);
     }
   });
+});
+
+it('binds a direct snapshot to a session and operation without accepting a Run or caller tree', async () => {
+  const owner = {
+    kind: 'direct_snapshot',
+    sessionId: 'session',
+    operationId: 'check_1',
+    bindingId: 'binding',
+    identity: 'a'.repeat(64),
+    capturedAt: '2026-01-01T00:00:00.000Z',
+  };
+  expect(VerificationOwner.parse(owner)).toEqual(owner);
+  for (const invalid of [{ runId: 'run' }, { identity: 'a' }, { capturedAt: 'yesterday' }])
+    expect(VerificationOwner.safeParse({ ...owner, ...invalid }).success).toBe(false);
+  const { StartSnapshotVerification } = await import('../src/verification.ts');
+  const body = {
+    operationId: owner.operationId,
+    commandId: 'unit',
+    expectedBindingId: owner.bindingId,
+    expectedIdentity: owner.identity,
+    expectedChecksRevision: 1,
+  };
+  expect(StartSnapshotVerification.parse(body)).toEqual(body);
+  for (const invalid of [
+    { operationId: undefined },
+    { expectedChecksRevision: -1 },
+    { tree: 'a'.repeat(40) },
+    { argv: ['true'] },
+  ])
+    expect(StartSnapshotVerification.safeParse({ ...body, ...invalid }).success).toBe(false);
 });
 
 it('limits frozen installation to local checks with a host-selected plan and deadline', () => {

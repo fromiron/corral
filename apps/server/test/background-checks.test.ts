@@ -963,6 +963,209 @@ it('ends a run with the status, end time and events of a run that has no automat
   expect(checked).toEqual(await facts(false));
 });
 
+it('admits one direct snapshot per operation, reconciles retries after restart and never captures on GET', async () => {
+  const s = await setup({}, false);
+  const checkDef = check('unit', '--version');
+  const binding = await s.register([checkDef]);
+  const url = s.server.url + '/api/v1/sessions/' + s.sessionId + '/snapshot-verifications';
+  expect((await fetch(url)).status).toBe(401);
+  const response = await s.read(url);
+  expect(response.status).toBe(200);
+  const { target, records } = await response.json();
+  expect(records).toEqual([]);
+  expect(target).toEqual({
+    bindingId: binding.bindingId,
+    checksRevision: binding.checksRevision,
+    identity: s.files.grantTargetIdentity(s.sessionId),
+  });
+  const intent = {
+    operationId: 'once',
+    commandId: 'unit',
+    ...checkVersion(target),
+    expectedIdentity: target.identity,
+  };
+  const submit = (change = {}) =>
+    s.ws.startSnapshotVerification(s.sessionId, { ...intent, ...change });
+  const [first, retry] = await Promise.all([submit(), submit()]);
+  expect(retry).toEqual(first);
+  const report = await s.files.waitVerification(first.verificationId);
+  expect(report).toMatchObject({
+    verdict: 'pass',
+    owner: { kind: 'direct_snapshot', operationId: 'once' },
+  });
+  expect(s.reports()).toHaveLength(1);
+  expect(s.queue()).toEqual([]);
+  expect(s.db.prepare('SELECT * FROM result_check_targets').all()).toEqual([]);
+  expect(s.db.prepare('SELECT * FROM registered_launch_records').all()).toEqual([]);
+  await s.register([{ ...checkDef, name: 'Renamed' }]);
+  await s.reopen();
+  expect(await submit()).toEqual(first);
+  for (const change of [
+    { commandId: 'other' },
+    { expectedChecksRevision: 0 },
+    { expectedBindingId: 'changed' },
+    { expectedIdentity: '0'.repeat(64) },
+  ])
+    await expect(submit(change)).rejects.toMatchObject({
+      status: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+  await expect(submit({ operationId: 'new' })).rejects.toMatchObject({
+    status: 409,
+    code: 'REVISION_CONFLICT',
+  });
+  const listing = await s.ws.snapshotVerifications(s.sessionId);
+  expect(listing.records).toMatchObject([
+    {
+      ...first,
+      commandId: 'unit',
+      name: 'Unit',
+      tree: report.tree,
+      report,
+      output: report.output.text,
+      configChanged: true,
+    },
+  ]);
+  expect(listing.records[0]).not.toHaveProperty('stale');
+  expect(s.reports()).toHaveLength(1);
+});
+
+it('cancels a direct snapshot only from its owning session and recovers interrupted records without relaunch', async () => {
+  const s = await setup({ 'unit.cjs': 'setInterval(()=>{},1000)' }, false);
+  const other = await s.session('default');
+  const binding = await s.register([check('unit', 'unit.cjs')]);
+  const intent = {
+    operationId: 'first',
+    commandId: 'unit',
+    ...checkVersion(binding),
+    expectedIdentity: s.files.grantTargetIdentity(s.sessionId)!,
+  };
+  const start = () => s.ws.startSnapshotVerification(s.sessionId, intent);
+  await expect(start()).rejects.toMatchObject({ status: 403, code: 'REPOSITORY_TRUST_REQUIRED' });
+  const scope = await s.files.reviewTarget(s.sessionId);
+  s.files.sharedConfig.trustScope(scope, s.files.sharedConfig.view(scope).diskHash!);
+  const { verificationId } = await start();
+  await vi.waitFor(
+    async () =>
+      expect((await s.ws.snapshotVerifications(s.sessionId)).records[0]?.report.state).toBe(
+        'running',
+      ),
+    WAIT,
+  );
+  expect((await s.ws.snapshotVerifications(other.sessionId)).records).toEqual([]);
+  await expect(s.ws.cancelVerification(other.sessionId, verificationId)).rejects.toMatchObject({
+    status: 404,
+  });
+  await s.ws.cancelVerification(s.sessionId, verificationId);
+  expect(await s.files.waitVerification(verificationId)).toMatchObject({
+    state: 'cancelled',
+    verdict: 'not_evaluated',
+    cleanupConfirmed: true,
+  });
+  await s.reopen(() => {
+    s.db
+      .prepare(
+        `UPDATE verifications SET state='running',ended_at=NULL,report_json=json_set(report_json,'$.state','running','$.endedAt',NULL) WHERE id=?`,
+      )
+      .run(verificationId);
+    s.db
+      .prepare(
+        "INSERT INTO workspace_access VALUES ('user','@snapshot/interrupted',?,?,1,1,'active',NULL)",
+      )
+      .run(s.sessionId, s.original);
+  });
+  expect(await start()).toEqual({ verificationId });
+  expect((await s.ws.snapshotVerifications(s.sessionId)).records).toMatchObject([
+    {
+      report: {
+        state: 'error',
+        verdict: 'inconclusive',
+        cleanupConfirmed: false,
+        reason: 'cleanup_unconfirmed',
+      },
+    },
+  ]);
+  expect(
+    s.db.prepare("SELECT 1 FROM workspace_access WHERE owner_id='@snapshot/interrupted'").get(),
+  ).toBeUndefined();
+  expect(await s.ws.verifications(s.sessionId)).toEqual([]);
+});
+
+it('uses the approved direct snapshot for frozen installation and rejects revoked approval after preparation', async () => {
+  const s = await setup(
+    { ...workspaceFiles, 'unit.cjs': "console.log(require('fixture-local'))" },
+    false,
+  );
+  const binding = await s.register([{ ...check('unit', 'unit.cjs'), preparation: 'pnpm_frozen' }]);
+  const scope = await s.files.reviewTarget(s.sessionId);
+  s.files.sharedConfig.trustScope(scope, s.files.sharedConfig.view(scope).diskHash!);
+  const start = (operationId: string) =>
+    s.ws.startSnapshotVerification(s.sessionId, {
+      operationId,
+      commandId: 'unit',
+      ...checkVersion(binding),
+      expectedIdentity: s.files.grantTargetIdentity(s.sessionId)!,
+    });
+  const first = await start('first');
+  expect(await s.files.waitVerification(first.verificationId)).toMatchObject({
+    verdict: 'pass',
+    preparation: { state: 'succeeded' },
+    output: { text: 'loaded\n' },
+    cleanupConfirmed: true,
+  });
+  expect(existsSync(join(s.original, 'node_modules'))).toBe(false);
+  const second = await start('second');
+  await vi.waitFor(
+    async () =>
+      expect(
+        (await s.ws.snapshotVerifications(s.sessionId)).records[0]?.report.preparation?.state,
+      ).toBe('running'),
+    { timeout: 10000, interval: 10 },
+  );
+  s.files.sharedConfig.revoke('default');
+  expect(await s.files.waitVerification(second.verificationId)).toMatchObject({
+    state: 'error',
+    verdict: 'inconclusive',
+    cleanupConfirmed: true,
+    output: { text: '' },
+  });
+});
+
+it('never reuses a direct snapshot before ranking worktree checks of the same tree and fingerprint', async () => {
+  const s = await setup();
+  await s.register([check('unit', '--version')]);
+  const { verificationId } = await s.ws.verify(s.sessionId, 'unit');
+  const manual = await s.files.waitVerification(verificationId);
+  expect(manual.verdict).toBe('pass');
+  s.db
+    .prepare(
+      `UPDATE verifications SET report_json=json_set(report_json,'$.owner',json(?)) WHERE id=?`,
+    )
+    .run(
+      JSON.stringify({
+        kind: 'direct_snapshot',
+        sessionId: s.sessionId,
+        operationId: 'once',
+        bindingId: 'binding',
+        identity: 'a'.repeat(64),
+        capturedAt: stamp,
+      }),
+      verificationId,
+    );
+  const run = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'done', tree: manual.tree }]),
+    LOW_PRIORITY,
+  );
+  const actual = s.queue()[0]!.verification_id!;
+  expect(actual).not.toBe(verificationId);
+  expect(await s.files.waitVerification(actual)).toMatchObject({
+    fingerprint: manual.fingerprint,
+    owner: { kind: 'background', runId: run },
+  });
+  expect((await s.bundle(run)).checks.map((c) => c.verificationId)).toEqual([actual]);
+});
+
 it('records a run in the linked folder as skipped for direct mode and starts no process', async () => {
   const s = await setup({ 'check.cjs': "console.log('checked')\n" }, false);
   await s.register([check('unit', 'check.cjs')]);

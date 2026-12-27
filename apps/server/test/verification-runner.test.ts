@@ -1,4 +1,4 @@
-import { execFileSync, type spawn } from 'node:child_process';
+import { ChildProcess, execFileSync, type spawn } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
@@ -84,6 +84,69 @@ function cancellation() {
 }
 
 describe('owned verification runner', { timeout: 25000 }, () => {
+  it('does not claim a direct snapshot pass when private repository cleanup fails', async () => {
+    const f = fixture("console.log('done')");
+    const runner = new VerificationRunner({ clock: f.clock, timers: systemTimers });
+    const report = await runner.run(
+      {
+        ...f.input,
+        owner: {
+          kind: 'direct_snapshot',
+          sessionId: f.input.sessionId,
+          operationId: 'once',
+          bindingId: 'binding',
+          identity: 'a'.repeat(64),
+          capturedAt: f.clock.nowIso(),
+        },
+        cleanupSnapshot: async () => {
+          throw new Error('busy');
+        },
+      },
+      cancellation().signal,
+    );
+    expect(report).toMatchObject({
+      exitCode: 0,
+      verdict: 'inconclusive',
+      state: 'error',
+      reason: 'cleanup_unconfirmed',
+      cleanupConfirmed: false,
+    });
+  });
+
+  it('keeps both direct snapshot directories if the process never confirms close', async () => {
+    const f = fixture('');
+    const child = new ChildProcess();
+    const runner = new VerificationRunner({
+      clock: f.clock,
+      timers: { after: (_ms, fn) => systemTimers.after(1, fn) },
+      spawn: () => child,
+    });
+    const report = await runner.run(
+      {
+        ...f.input,
+        owner: {
+          kind: 'direct_snapshot',
+          sessionId: f.input.sessionId,
+          operationId: 'once',
+          bindingId: 'binding',
+          identity: 'a'.repeat(64),
+          capturedAt: f.clock.nowIso(),
+        },
+        cleanupSnapshot: async () => {
+          rmSync(f.root, { force: true, recursive: true });
+        },
+      },
+      cancellation().signal,
+    );
+    expect(report).toMatchObject({
+      state: 'error',
+      verdict: 'inconclusive',
+      cleanupConfirmed: false,
+    });
+    expect(existsSync(f.root)).toBe(true);
+    expect(existsSync(join(f.input.copyRoot, f.input.verificationId))).toBe(true);
+  });
+
   it('keeps the source HEAD observed at verification time when the working copy later advances', async () => {
     const f = fixture('console.log("ok");');
     const git = (...args: string[]) =>

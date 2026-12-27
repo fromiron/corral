@@ -353,7 +353,8 @@ export class RunEndEvidence {
     return this.db
       .prepare<[string, string, string], { text: string }>(
         `SELECT json_extract(report_json,'$.output.text') text FROM verifications
-       WHERE id=? AND command_id=? AND json_extract(report_json,'$.owner.runId')=?`,
+       WHERE id=? AND command_id=? AND json_extract(report_json,'$.owner.kind')='execution'
+         AND json_extract(report_json,'$.owner.runId')=?`,
       )
       .get(check.verificationId, check.commandId, check.runId)?.text;
   }
@@ -371,7 +372,8 @@ export class RunEndEvidence {
     const reports = this.db
       .prepare<[string], { report: string; name: string }>(
         `SELECT json_extract(command_json,'$.name') name, json_set(report_json,'$.output.text','') report FROM verifications
-       WHERE json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`,
+       WHERE json_extract(report_json,'$.owner.kind')='execution'
+         AND json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`,
       )
       .all(runId);
     const latest = new Map<string, { report: VerificationReport; name: string }>();
@@ -568,7 +570,8 @@ export class RunEndEvidence {
         [string, string, string],
         { report: string }
       >(`SELECT json_set(report_json,'$.output.text','') report FROM verifications
-      WHERE session_id=? AND tree=? AND json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`)
+      WHERE session_id=? AND tree=? AND json_extract(report_json,'$.owner.kind')='execution'
+        AND json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`)
       .all(sessionId, end, runId);
     for (const record of reports) {
       const parsed = VerificationReport.safeParse(JSON.parse(record.report));

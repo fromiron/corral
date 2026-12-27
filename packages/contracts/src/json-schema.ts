@@ -96,8 +96,19 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { UsageSummary } from './usage-summary.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
+import { SnapshotVerifications, StartSnapshotVerification } from './verification.ts';
 
 const SOURCES = {
+  'snapshot-verifications.schema.json': [
+    SnapshotVerifications,
+    'urn:corral:snapshot-verifications:1',
+    'SnapshotVerifications',
+  ],
+  'start-snapshot-verification.schema.json': [
+    StartSnapshotVerification,
+    'urn:corral:start-snapshot-verification:1',
+    'StartSnapshotVerification',
+  ],
   'observed-run-command.schema.json': [
     ObservedRunCommand,
     'urn:corral:observed-run-command:1',

@@ -713,6 +713,34 @@ it('parses explicit new goal text into the same read, clear and typed set intent
   expect(parseGoalCommand('> /goal quoted')).toBeNull();
 });
 
+it('keeps direct snapshot listing and the exact launch intent on the session route', async () => {
+  const { WorkspacesApi } = await import('../src/index.ts');
+  const target = { bindingId: 'binding_a', identity: 'a'.repeat(64), checksRevision: 3 };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ target, records: [] }))
+    .mockResolvedValueOnce(Response.json({ csrfToken: 'csrf' }))
+    .mockResolvedValueOnce(Response.json({ verificationId: 'verify_a' }, { status: 202 }));
+  const client = new WorkspacesApi({ baseUrl: '', fetch: fetcher });
+  expect(await client.snapshotVerifications('s/id')).toEqual({ target, records: [] });
+  const url = '/api/v1/sessions/s%2Fid/snapshot-verifications';
+  expect(fetcher.mock.calls[0]?.[0]).toBe(url);
+  const body = {
+    operationId: 'request',
+    commandId: 'lint',
+    expectedBindingId: target.bindingId,
+    expectedIdentity: target.identity,
+    expectedChecksRevision: target.checksRevision,
+  };
+  expect(await client.startSnapshotVerification('s/id', body)).toEqual({
+    verificationId: 'verify_a',
+  });
+  expect(fetcher.mock.calls[2]).toMatchObject([
+    url,
+    { method: 'POST', body: JSON.stringify(body) },
+  ]);
+});
+
 it('discovers project checks before a session and keeps the original revision on a rejected save', async () => {
   const { WorkspacesApi } = await import('../src/index.ts');
   const snapshot = {

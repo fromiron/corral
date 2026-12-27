@@ -7,7 +7,7 @@ import {
   Identifier,
   RegisteredCheck,
   type Scheduler,
-  VerificationOwner,
+  type VerificationOwner,
   type VerificationReason,
   VerificationReport,
 } from '@corral/contracts';
@@ -47,7 +47,8 @@ export interface VerificationInput {
   onReservation?: (reserved: boolean) => void;
   onPreparationOutput?: (output: Pick<VerificationReport['output'], 'text' | 'truncated'>) => void;
   beforeDispatch?: () => Promise<void>;
-  verifyContent?: () => void;
+  verifyContent?: (directory: string) => void;
+  cleanupSnapshot?: () => Promise<void>;
   beforeLaunch?: (directory: string) => Promise<
     | string
     | {
@@ -58,6 +59,28 @@ export interface VerificationInput {
       }
     | undefined
   >;
+}
+
+export function queuedVerification(input: VerificationInput, startedAt: string) {
+  return VerificationReport.parse({
+    verificationId: input.verificationId,
+    owner: input.owner,
+    sessionId: input.sessionId,
+    commandId: input.command.id,
+    configRevision: input.configRevision,
+    fingerprint: input.fingerprint,
+    tree: input.tree,
+    state: 'queued',
+    verdict: 'not_evaluated',
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    cleanupConfirmed: false,
+    durationMs: 0,
+    startedAt,
+    endedAt: null,
+    output: { text: '', bytes: 0, hash: '0'.repeat(64), truncated: false },
+  });
 }
 
 export function disposableTreeCommit(
@@ -109,25 +132,7 @@ export class VerificationRunner {
     let home: string | undefined;
     const output = new CheckOutput([directory, input.sourceDirectory, input.copyRoot]);
     const startedAt = this.clock.nowIso();
-    let report = VerificationReport.parse({
-      verificationId: id,
-      owner: VerificationOwner.parse(input.owner),
-      sessionId: input.sessionId,
-      commandId: command.id,
-      configRevision: input.configRevision,
-      fingerprint: input.fingerprint,
-      tree: input.tree,
-      state: 'queued',
-      verdict: 'not_evaluated',
-      exitCode: null,
-      signal: null,
-      timedOut: false,
-      cleanupConfirmed: false,
-      durationMs: 0,
-      startedAt,
-      endedAt: null,
-      output: { text: '', bytes: 0, hash: '0'.repeat(64), truncated: false },
-    });
+    let report = queuedVerification(input, startedAt);
     update(report);
     let checkEnv: Record<string, string> = {};
     let sandboxPid: number | undefined;
@@ -369,7 +374,7 @@ export class VerificationRunner {
         command.preparation && installer ? await privateInstallation(home, installer) : undefined;
       await input.beforeDispatch?.();
       ensureActive();
-      input.verifyContent?.();
+      input.verifyContent?.(directory);
       ensureActive();
       input.authorizeDispatch?.();
       admitted = true;
@@ -450,7 +455,7 @@ export class VerificationRunner {
           current.comparisonFingerprint !== report.comparisonFingerprint
         )
           throw new Error('Preparation inputs changed.');
-        input.verifyContent?.();
+        input.verifyContent?.(directory);
         ensureActive();
         finishPreparation('succeeded');
         failure = 'start_failed';
@@ -525,13 +530,16 @@ export class VerificationRunner {
     } finally {
       if (processClosed && groupGone) {
         try {
-          try {
-            if (copied)
-              await git(input.sourceDirectory, ['worktree', 'remove', '--force', directory], {
-                env: checkEnv,
-              });
-          } finally {
-            if (home) await rm(home, { recursive: true, force: true });
+          if (input.cleanupSnapshot) await input.cleanupSnapshot();
+          else {
+            try {
+              if (copied)
+                await git(input.sourceDirectory, ['worktree', 'remove', '--force', directory], {
+                  env: checkEnv,
+                });
+            } finally {
+              if (home) await rm(home, { recursive: true, force: true });
+            }
           }
           report = { ...report, cleanupConfirmed: true };
         } catch {

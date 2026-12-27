@@ -20,6 +20,7 @@ export function proofReports(
           THEN report_json ELSE json_set(report_json,'$.output.text','') END report
       FROM verifications
       WHERE session_id=@sessionId AND (@full OR tree IN (@baseTree, @headTree))
+        AND json_extract(report_json,'$.owner.kind') IS NOT 'direct_snapshot'
         AND (json_extract(report_json,'$.owner.base') IS NOT 1 OR (tree=@baseTree AND tree<>@headTree))
         AND json_extract(report_json,'$.state') IN ('completed','error')
         AND json_extract(report_json,'$.endedAt') IS NOT NULL

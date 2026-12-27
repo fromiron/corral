@@ -95,6 +95,7 @@ import {
   SetRecoverySettings,
   SetRunNotificationMode,
   StartFrom,
+  StartSnapshotVerification,
   SubSessionRequest,
   TaskStart,
   TERMINAL_RUN_STATUSES,
@@ -4464,6 +4465,34 @@ async function createCorralServer(
           .header('cache-control', 'private, no-store')
           .header('x-content-type-options', 'nosniff')
           .send(bytes);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/snapshot-verifications',
+    async (request, reply) => {
+      const { sessionId } = request.params;
+      if (!(await sessionOr404(reply, sessionId))) return reply;
+      reply.header('Cache-Control', 'private, no-store');
+      try {
+        return files.snapshotVerifications(sessionId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/snapshot-verifications',
+    async (request, reply) => {
+      const body = parse(StartSnapshotVerification, request, reply);
+      if (!body) return reply;
+      const { sessionId } = request.params;
+      if (!(await sessionOr404(reply, sessionId))) return reply;
+      try {
+        const verificationId = await files.startSnapshotVerification(sessionId, body);
+        return reply.code(202).send({ verificationId });
       } catch (error) {
         return workspaceFail(reply, error);
       }

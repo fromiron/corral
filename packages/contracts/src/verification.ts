@@ -5,8 +5,18 @@ import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { LspQuery } from './lsp.ts';
 
+const DirectSnapshotOwner = z.strictObject({
+  kind: z.literal('direct_snapshot'),
+  sessionId: Identifier,
+  operationId: Identifier,
+  bindingId: Identifier,
+  identity: ContentHash,
+  capturedAt: z.iso.datetime(),
+});
+
 export const VerificationOwner = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('manual'), sessionId: Identifier }),
+  DirectSnapshotOwner,
   z.strictObject({
     kind: z.literal('execution'),
     runId: Identifier,
@@ -136,3 +146,37 @@ export const VerificationReport = z.strictObject({
 export type PreparationOutput =
   { available: true; text: string; truncated: boolean } | { available: false };
 export type VerificationReport = z.infer<typeof VerificationReport>;
+
+export const StartSnapshotVerification = z.strictObject({
+  operationId: Identifier,
+  commandId: Identifier,
+  expectedBindingId: Identifier,
+  expectedIdentity: ContentHash,
+  expectedChecksRevision: z.int().nonnegative(),
+});
+export type StartSnapshotVerification = z.infer<typeof StartSnapshotVerification>;
+
+export const SnapshotVerificationView = z.strictObject({
+  verificationId: Identifier,
+  commandId: Identifier,
+  name: CheckPlan.shape.name,
+  argv: CheckPlan.shape.argv,
+  tree: VerificationReport.shape.tree,
+  capturedAt: DirectSnapshotOwner.shape.capturedAt,
+  report: VerificationReport.extend({ owner: DirectSnapshotOwner }),
+  output: VerificationReport.shape.output.shape.text,
+  configChanged: z.boolean(),
+});
+export type SnapshotVerificationView = z.infer<typeof SnapshotVerificationView>;
+
+export const SnapshotVerifications = z.strictObject({
+  target: z
+    .strictObject({
+      bindingId: Identifier,
+      identity: ContentHash,
+      checksRevision: z.int().nonnegative(),
+    })
+    .nullable(),
+  records: z.array(SnapshotVerificationView),
+});
+export type SnapshotVerifications = z.infer<typeof SnapshotVerifications>;

@@ -134,6 +134,8 @@ import {
   type ScheduleDraft,
   type Scheduler,
   type SharedRegistrationPreview,
+  type SnapshotVerifications,
+  type StartSnapshotVerification,
   type TaskCandidates,
   TaskStart,
   TERMINAL_RUN_STATUSES,
@@ -248,6 +250,12 @@ import {
   readDirectRunSnapshot,
   type TargetValidation,
 } from './run-end-evidence.ts';
+import {
+  privateSnapshot,
+  requireOutsideFolder,
+  snapshotOperation,
+  snapshotRecords,
+} from './snapshot-verifications.ts';
 import { copySource, WorktreeSourceError } from './source-snapshot.ts';
 import { discardPreparingCopy } from './unpublished-draft.ts';
 import {
@@ -289,7 +297,7 @@ import {
   setCommitReflogAction,
   startGitWrite,
 } from './user-git-write.ts';
-import { VerificationRunner } from './verification.ts';
+import { queuedVerification, type VerificationInput, VerificationRunner } from './verification.ts';
 import { windowsPathSpelling } from './windows-path-spelling.ts';
 import { WorkbenchOperations } from './workbench-operations.ts';
 import { WorkspaceAccessStore } from './workspace-access.ts';
@@ -1189,6 +1197,8 @@ export class WorkspaceService implements FileTools {
            report_json = CASE WHEN report_json IS NULL THEN NULL ELSE json_set(
              CASE WHEN json_extract(report_json,'$.preparation.state')='running'
               THEN json_set(report_json,'$.preparation.state','failed','$.reason','setup_failed')
+              WHEN json_extract(report_json,'$.owner.kind')='direct_snapshot'
+              THEN json_set(report_json,'$.reason','cleanup_unconfirmed')
               ELSE report_json END,
              '$.state', 'error', '$.verdict', 'inconclusive', '$.cleanupConfirmed', json('false'), '$.endedAt', ?) END
          WHERE state = 'running'`,
@@ -7259,6 +7269,218 @@ export class WorkspaceService implements FileTools {
     };
   }
 
+  private snapshotTarget(sessionId: string) {
+    if (this.sessionFiles(sessionId).mode !== 'direct' || hasReviewOrigin(this.db, sessionId))
+      return null;
+    const binding = this.bindingOfSession(sessionId);
+    const identity = this.grantTargetIdentity(sessionId);
+    if (!binding || !identity) return null;
+    return { binding, identity };
+  }
+
+  snapshotVerifications(sessionId: string): SnapshotVerifications {
+    const row = this.db
+      .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
+      .get(sessionId);
+    if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such session.');
+    const config = this.projectTools.latest(row.project_id);
+    const direct = this.snapshotTarget(sessionId);
+    return {
+      target: direct
+        ? {
+            bindingId: direct.binding.id,
+            identity: direct.identity,
+            checksRevision: config?.revision ?? 0,
+          }
+        : null,
+      records: snapshotRecords(this.db, sessionId, config?.checks ?? []),
+    };
+  }
+
+  private snapshotSelection(sessionId: string, request: StartSnapshotVerification) {
+    if (this.disposing) throw new ToolRefusal('TARGET_TERMINAL', 'Workspace is shutting down.');
+    const target = this.snapshotTarget(sessionId);
+    if (!target)
+      throw new WorkspaceError(
+        'CAPABILITY_DENIED',
+        'Snapshot checks require a linked folder in direct mode.',
+      );
+    const { binding, identity } = target;
+    const config = this.projectTools.latest(binding.project_id);
+    if (
+      binding.id !== request.expectedBindingId ||
+      identity !== request.expectedIdentity ||
+      (config?.revision ?? 0) !== request.expectedChecksRevision
+    )
+      throw new WorkspaceError(
+        'REVISION_CONFLICT',
+        'The linked folder or registered checks changed.',
+      );
+    const command = config?.checks.find((check) => check.id === request.commandId);
+    if (!command) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such registered check.');
+    return { binding, command, identity };
+  }
+
+  async startSnapshotVerification(
+    sessionId: string,
+    request: StartSnapshotVerification,
+  ): Promise<string> {
+    const reconcile = () => snapshotOperation(this.db, sessionId, request);
+    const existing = reconcile();
+    if (existing) return existing;
+    const { binding, command, identity } = this.snapshotSelection(sessionId, request);
+    const root = binding.root_path;
+    const writer = this.workspaceAccess.writerAt(accessKey(root));
+    if (writer && !(writer.owner_kind === 'user' && writer.owner_id.startsWith('@snapshot/')))
+      throw new ToolRefusal(
+        'RUN_ALREADY_ACTIVE',
+        'The linked folder has a writer.',
+        this.workspaceAccess.holder(writer),
+      );
+    const revalidate = () => {
+      const current = this.snapshotSelection(sessionId, request);
+      if (canonicalJson(current.command) !== canonicalJson(command))
+        throw new WorkspaceError('REVISION_CONFLICT', 'The registered check changed.');
+    };
+    return this.lease(root, async () => {
+      const previous = reconcile();
+      if (previous) return previous;
+      revalidate();
+      const scope = await this.reviewTarget(sessionId);
+      if (scope.copyGeneration !== 0 || scope.bindingId !== binding.id)
+        throw new WorkspaceError('REVISION_CONFLICT', 'The direct folder changed.');
+      const reservation = { kind: 'user' as const, id: '@snapshot/' + randomUUID() };
+      this.workspaceAccess.acquire(reservation, sessionId, root, true, 1);
+      let pending: Awaited<ReturnType<typeof privateSnapshot>> | undefined;
+      try {
+        const snapshot = await privateSnapshot(root);
+        pending = snapshot;
+        revalidate();
+        const capture = await new DirectCheckpointStore(snapshot.sourceDirectory).capture(
+          root,
+          binding.is_git === 1,
+          boundedFile,
+          { excludedRoots: this.forbidden },
+        );
+        revalidate();
+        if (!capture.tree)
+          throw new ToolRefusal(
+            capture.unavailable === 'capture_limit' ? 'LIMIT_REACHED' : 'GIT_NOT_INSTALLED',
+            capture.unavailable === 'capture_limit'
+              ? 'The folder exceeds the snapshot capture limits.'
+              : 'Git is required to capture a snapshot.',
+          );
+        const { tree } = capture;
+        const capturedAt = this.clock.nowIso();
+        const revision = request.expectedChecksRevision;
+        const launch = await treeLaunchFingerprint(
+          snapshot.sourceDirectory,
+          tree,
+          revision,
+          command,
+        ).catch((error) => {
+          if (error instanceof ExecutableMissing)
+            throw new FeatureError(
+              404,
+              'CHECK_COMMAND_NOT_FOUND',
+              'Command not found: ' + error.command,
+            );
+          throw error;
+        });
+        const owner = { operationId: request.operationId };
+        const content = (directory?: string) =>
+          this.sharedConfig.execution(scope, 'check', command.id, command, command.argv, {
+            tree,
+            owner,
+            directSnapshot: true,
+            launchRoot: directory ?? snapshot.sourceDirectory,
+            sideTree: tree,
+            readTree: !directory,
+            preview: !!directory,
+          });
+        const admitted = this.db
+          .transaction((): VerificationInput | string => {
+            const duplicate = reconcile();
+            if (duplicate) return duplicate;
+            revalidate();
+            const evidence = content();
+            const id = this.newVerificationId();
+            const input: VerificationInput = {
+              ...snapshot,
+              sessionId,
+              verificationId: id,
+              command,
+              configRevision: revision,
+              tree,
+              fingerprint: launch.fingerprint,
+              owner: {
+                kind: 'direct_snapshot',
+                sessionId,
+                ...owner,
+                bindingId: binding.id,
+                identity,
+                capturedAt,
+              },
+              onPreparationOutput: this.retainPreparationOutput(id, sessionId),
+              onSpawn: evidence
+                ? (executable) => this.sharedConfig.decisions.started(id, executable)
+                : undefined,
+              beforeLaunch: async (directory) => {
+                const current = await checkLaunchFingerprint(directory, revision, command);
+                requireOutsideFolder(root, current.executable);
+                if (current.installer) requireOutsideFolder(root, current.installer);
+                if (current.fingerprint !== launch.fingerprint)
+                  throw new ToolRefusal(
+                    'REVISION_CONFLICT',
+                    'The snapshot launch fingerprint changed.',
+                  );
+                return current;
+              },
+              verifyContent: (directory) => {
+                revalidate();
+                const current = content(directory);
+                if (
+                  current?.reviewRef !== evidence?.reviewRef ||
+                  current?.digest !== evidence?.digest
+                )
+                  throw new ContentReviewRequired();
+              },
+            };
+            const report = queuedVerification(input, this.clock.nowIso());
+            this.db
+              .prepare(`INSERT INTO verifications (id, session_id, command_id, command_json, tree, timed_out, output_tail, state, started_at, report_json)
+            VALUES (?, ?, ?, ?, ?, 0, '', 'running', ?, ?)`)
+              .run(
+                id,
+                sessionId,
+                command.id,
+                JSON.stringify(command),
+                tree,
+                report.startedAt,
+                JSON.stringify(report),
+              );
+            if (evidence)
+              this.sharedConfig.decisions.record(scope, id, request.operationId, {
+                ...evidence,
+                tree,
+                commandId: command.id,
+                owner,
+              });
+            return input;
+          })
+          .immediate();
+        if (typeof admitted === 'string') return admitted;
+        pending = undefined;
+        return this.trackCheck(admitted);
+      } finally {
+        this.db
+          .prepare("DELETE FROM workspace_access WHERE owner_kind='user' AND owner_id=?")
+          .run(reservation.id);
+        await pending?.cleanupSnapshot();
+      }
+    });
+  }
+
   private verificationContent(id: string): { executionTrust?: RegisteredExecutionRecord } {
     const data = this.db
       .prepare('SELECT evidence_json FROM registered_launch_records WHERE record_id=?')
@@ -8413,6 +8635,78 @@ export class WorkspaceService implements FileTools {
           );
       })
       .immediate();
+    return this.trackCheck(
+      {
+        verificationId: id,
+        ...(isolation ? { isolation } : {}),
+        owner,
+        sessionId,
+        sourceDirectory,
+        copyRoot: join(this.worktreeRoot, 'checks'),
+        tree,
+        configRevision,
+        fingerprint,
+        command,
+        authorizeDispatch: authorizeDispatch
+          ? () => this.sharedConfig.decisions.admit(content.evidence, authorizeDispatch)
+          : undefined,
+        onPreparationOutput: this.retainPreparationOutput(id, sessionId),
+        verifyContent: () => {
+          const evidence = this.checkContent(
+            content.scope,
+            command,
+            tree,
+            content.owner,
+            content.scope.root,
+            false,
+            true,
+          );
+          if (
+            evidence?.reviewRef !== content.evidence?.reviewRef ||
+            evidence?.digest !== content.evidence?.digest
+          )
+            throw new ContentReviewRequired();
+          if (command.preparation) this.assertPreparedRegistration(content.scope, command);
+          revalidate?.();
+        },
+        onSpawn: content?.evidence
+          ? (executable) => this.sharedConfig.decisions.started(id, executable)
+          : undefined,
+        beforeLaunch: async (directory) => {
+          if (!this.binding(projectId)) throw new Error('the project folder is no longer linked');
+          const current = await checkLaunchFingerprint(
+            directory,
+            configRevision,
+            command,
+            isolation,
+          );
+          if (content) {
+            const actualTree = await this.snapshotTree(sourceDirectory, isolation);
+            const scope = await this.contentScope(sessionId, sourceDirectory, actualTree);
+            if (scope.key !== content.scope.key || (content.evidence && actualTree !== tree))
+              throw new ToolRefusal('REVISION_CONFLICT', 'The registered check target changed');
+            const evidence = this.checkContent(
+              scope,
+              command,
+              tree,
+              content.owner,
+              directory,
+              false,
+              true,
+            );
+            if (evidence?.reviewRef !== content.evidence?.reviewRef)
+              throw new ContentReviewRequired();
+          }
+          if (current.fingerprint !== fingerprint) throw new Error('launch fingerprint changed');
+          return current;
+        },
+      },
+      parentCancellation,
+    );
+  }
+
+  private trackCheck(input: VerificationInput, parentCancellation?: ToolCancellation) {
+    const { verificationId: id, sessionId } = input;
     const controller = new AbortController();
     const cancellation = {
       get aborted() {
@@ -8426,75 +8720,7 @@ export class WorkspaceService implements FileTools {
     const off = parentCancellation?.onCancel(() => controller.abort()) ?? (() => {});
     if (parentCancellation?.aborted) controller.abort();
     const completion = this.verificationRunner
-      .run(
-        {
-          verificationId: id,
-          ...(isolation ? { isolation } : {}),
-          owner,
-          sessionId,
-          sourceDirectory,
-          copyRoot: join(this.worktreeRoot, 'checks'),
-          tree,
-          configRevision,
-          fingerprint,
-          command,
-          authorizeDispatch: authorizeDispatch
-            ? () => this.sharedConfig.decisions.admit(content.evidence, authorizeDispatch)
-            : undefined,
-          onPreparationOutput: this.retainPreparationOutput(id, sessionId),
-          verifyContent: () => {
-            const evidence = this.checkContent(
-              content.scope,
-              command,
-              tree,
-              content.owner,
-              content.scope.root,
-              false,
-              true,
-            );
-            if (
-              evidence?.reviewRef !== content.evidence?.reviewRef ||
-              evidence?.digest !== content.evidence?.digest
-            )
-              throw new ContentReviewRequired();
-            if (command.preparation) this.assertPreparedRegistration(content.scope, command);
-            revalidate?.();
-          },
-          onSpawn: content?.evidence
-            ? (executable) => this.sharedConfig.decisions.started(id, executable)
-            : undefined,
-          beforeLaunch: async (directory) => {
-            if (!this.binding(projectId)) throw new Error('the project folder is no longer linked');
-            const current = await checkLaunchFingerprint(
-              directory,
-              configRevision,
-              command,
-              isolation,
-            );
-            if (content) {
-              const actualTree = await this.snapshotTree(sourceDirectory, isolation);
-              const scope = await this.contentScope(sessionId, sourceDirectory, actualTree);
-              if (scope.key !== content.scope.key || (content.evidence && actualTree !== tree))
-                throw new ToolRefusal('REVISION_CONFLICT', 'The registered check target changed');
-              const evidence = this.checkContent(
-                scope,
-                command,
-                tree,
-                content.owner,
-                directory,
-                false,
-                true,
-              );
-              if (evidence?.reviewRef !== content.evidence?.reviewRef)
-                throw new ContentReviewRequired();
-            }
-            if (current.fingerprint !== fingerprint) throw new Error('launch fingerprint changed');
-            return current;
-          },
-        },
-        cancellation,
-        this.writeVerification(id, sessionId),
-      )
+      .run(input, cancellation, this.writeVerification(id, sessionId))
       .finally(() => {
         off();
         this.checks.delete(id);
@@ -8687,7 +8913,8 @@ export class WorkspaceService implements FileTools {
     if (entry.baseFor) {
       const head = this.db
         .prepare<[string, string], { command_json: string }>(
-          'SELECT command_json FROM verifications WHERE id=? AND session_id=?',
+          `SELECT command_json FROM verifications WHERE id=? AND session_id=?
+            AND json_extract(report_json,'$.owner.kind') IS NOT 'direct_snapshot'`,
         )
         .get(entry.baseFor, entry.sessionId);
       if (!head || canonicalJson(JSON.parse(head.command_json)) !== canonicalJson(command))
@@ -8721,6 +8948,7 @@ export class WorkspaceService implements FileTools {
       .prepare<[string, string, string, string, number, string], { id: string }>(
         `WITH latest AS (
           SELECT id, command_id, report_json FROM verifications WHERE session_id=? AND command_id=? AND tree=?
+          AND json_extract(report_json,'$.owner.kind') IS NOT 'direct_snapshot'
           AND json_extract(report_json,'$.fingerprint')=? AND (json_extract(report_json,'$.owner.base') IS NOT 1 OR ?=1)
           AND json_extract(report_json,'$.state') IN ('completed','error')
           ORDER BY started_at DESC, rowid DESC LIMIT 1
@@ -8905,7 +9133,11 @@ export class WorkspaceService implements FileTools {
       .get(id, sessionId) as { report_json: string | null } | undefined;
     if (!row?.report_json)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'no such verification report');
-    if (VerificationReport.parse(JSON.parse(row.report_json)).owner.kind !== 'manual')
+    const { owner } = VerificationReport.parse(JSON.parse(row.report_json));
+    if (
+      (owner.kind !== 'manual' && owner.kind !== 'direct_snapshot') ||
+      owner.sessionId !== sessionId
+    )
       throw new WorkspaceError(
         'CAPABILITY_DENIED',
         'stop the owning execution to cancel this check',

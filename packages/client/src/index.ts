@@ -250,6 +250,8 @@ import {
   RunEvent,
   type RunReadiness,
   SessionPermissionSetting,
+  type SnapshotVerifications,
+  type StartSnapshotVerification,
   type StreamFrame,
   TerminalStreamMessage,
   type TextAttachment,
@@ -2782,6 +2784,12 @@ export interface FileListView {
   truncated: boolean;
 }
 
+export type {
+  SnapshotVerifications,
+  SnapshotVerificationView,
+  StartSnapshotVerification,
+} from '@corral/contracts';
+
 export interface VerificationResultView {
   executionTrust?: import('@corral/contracts').RegisteredExecutionRecord;
   verificationId: string;
@@ -4252,6 +4260,19 @@ export class WorkspacesApi {
   }
   verifications(sessionId: string): Promise<VerificationResultView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/verifications`);
+  }
+  snapshotVerifications(sessionId: string): Promise<SnapshotVerifications> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/snapshot-verifications`);
+  }
+  startSnapshotVerification(
+    sessionId: string,
+    body: StartSnapshotVerification,
+  ): Promise<{ verificationId: string }> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/snapshot-verifications`,
+      'POST',
+      body,
+    );
   }
   preparationOutput(sessionId: string, verificationId: string): Promise<PreparationOutput> {
     return this.send(

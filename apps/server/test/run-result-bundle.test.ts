@@ -2290,6 +2290,55 @@ it('judges the last private claim per execution against the selected Run’s own
   });
 });
 
+it('keeps a matching direct snapshot out of history, summaries, Run checks and claim replacement', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'changed.txt': 'local changes' });
+  const { changes } = await (await s.bundle(run)).json();
+  const owner = { kind: 'manual' as const, sessionId: s.sessionId };
+  seedCheck(s, 'earlier', changes.from, owner, stamp, { verdict: 'fail', exitCode: 1 });
+  seedCheck(s, 'snapshot', changes.to, owner);
+  s.db
+    .prepare(
+      `UPDATE verifications SET report_json=json_set(report_json,'$.owner',json(?),'$.targetUnchanged',json('true')) WHERE id='snapshot'`,
+    )
+    .run(
+      JSON.stringify({
+        kind: 'direct_snapshot',
+        sessionId: s.sessionId,
+        operationId: 'once',
+        bindingId: 'binding',
+        identity: 'a'.repeat(64),
+        capturedAt: stamp,
+      }),
+    );
+  seedClaimCall(s, run, 't_check', 1, {
+    claims: [
+      { kind: 'tests', text: 'unit test', cites: [{ ref: 'earlier' }, { ref: 'snapshot' }] },
+    ],
+  });
+  const summary = (await s.ws.sessionEvidence('default')).find(
+    (item) => item.sessionId === s.sessionId,
+  );
+  expect.soft(summary?.check?.verdict).toBe('fail');
+  expect((await s.ws.verifications(s.sessionId)).map((entry) => entry.verificationId)).toEqual([
+    'earlier',
+  ]);
+  const result = await (await s.bundle(run)).json();
+  expect(result).toMatchObject({
+    checks: [],
+    sessionReview: { check: { verificationId: 'earlier' } },
+    claims: [
+      {
+        status: 'unbacked',
+        cites: [
+          { evidenceId: 'earlier', outcome: 'earlier_snapshot' },
+          { evidenceId: null, outcome: 'not_found' },
+        ],
+      },
+    ],
+  });
+});
+
 it('moves a claim from pending to backed when its same-command background check reaches the final tree', async () => {
   const s = await setup();
   const run = await s.finishRun({ 'changed.txt': 'local changes' });
