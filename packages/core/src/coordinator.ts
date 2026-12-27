@@ -277,6 +277,7 @@ import {
 } from './store/run-store.ts';
 import {
   acceptsOwnedTool,
+  automaticCheckSelection,
   brokerFileTool,
   commandGrantFingerprint,
   grantPolicyIdentity,
@@ -2918,7 +2919,19 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'The selected skill is unavailable.' });
     const checkIds = [...new Set(options.checkIds ?? [])];
     let checks: RunSnapshot['checks'];
-    if (checkIds.length) {
+    if (handoff?.automaticChecks && checkIds.length) {
+      const { sessionId } = request;
+      if (
+        sessionId &&
+        this.files?.planCheck &&
+        this.files.runCheck &&
+        this.files.worktreeScope?.(sessionId)
+      )
+        checks = automaticCheckSelection(checkIds, harnesses.main, permissionMode, (id) =>
+          this.harnesses?.projectChecks?.(sessionId, [id]),
+        );
+      options.checkIds = checks?.checkIds ?? [];
+    } else if (checkIds.length) {
       try {
         if (!request.sessionId || !this.files?.planCheck || !this.files.runCheck)
           throw new Error('no check runner');
@@ -2973,10 +2986,15 @@ export class Coordinator {
     const previousRound = revisionOf?.work;
     if (revisionOf) {
       const source = revisionOf.source.snapshot;
+      let expectedChecks = source.checks;
+      if (source.meetingHandoff?.automaticChecks && expectedChecks) {
+        const kept = expectedChecks.checkIds.filter((id) => checks?.checkIds.includes(id));
+        expectedChecks = kept.length ? { ...expectedChecks, checkIds: kept } : undefined;
+      }
       if (
         hashOf(models) !== hashOf(source.models) ||
         boundHarnessHash(harnesses.main) !== boundHarnessHash(source.harnesses?.main) ||
-        hashOf(checks ?? null) !== hashOf(source.checks ?? null) ||
+        hashOf(checks ?? null) !== hashOf(expectedChecks ?? null) ||
         hashOf(externalMcpSelections) !== hashOf(source.externalMcpSelections ?? {}) ||
         hashOf(imageProfiles) !== hashOf(source.imageProfiles ?? {}) ||
         hashOf(main) !== hashOf(source.main)
@@ -3000,6 +3018,7 @@ export class Coordinator {
     const work: WorkRequest = previousRound
       ? {
           ...previousRound,
+          options,
           ...(priorInvestigations ? { priorInvestigations } : {}),
           round,
           revision: previousRound.revision + 1,
@@ -3030,6 +3049,21 @@ export class Coordinator {
                   .remainingContinuations
               : limit,
         };
+    if (handoff?.automaticChecks) {
+      const dropped = checkIds.filter((id) => !checks?.checkIds.includes(id));
+      if (dropped.length)
+        work.checks = [
+          ...(work.checks ?? []),
+          ...dropped.map(
+            (commandId): WorkCheck => ({
+              runId,
+              commandId,
+              verdict: 'unverified',
+              advisory: 'unavailable',
+            }),
+          ),
+        ];
+    }
     const writesFiles =
       (!meeting && externalAccess?.writer === true) ||
       checks !== undefined ||

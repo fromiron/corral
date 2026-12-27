@@ -2578,7 +2578,10 @@ async function createCorralServer(
   const admission: Pick<import('@corral/core').WorkStarterDeps, 'precheck'> = {
     precheck: (request, newSession) => {
       const checks = request.checkIds;
-      if (checks?.length) {
+      if (
+        checks?.length &&
+        !handoffStarts.get(request.commandId)?.meetingHandoff?.automaticChecks
+      ) {
         if (
           !request.sessionId ||
           (newSession?.mode ?? files.sessionFiles(request.sessionId).mode) !== 'copy'
@@ -2661,7 +2664,7 @@ async function createCorralServer(
           ? harnesses.previewSessionDefault()
           : harnesses.sessionDefault()
         : null,
-    preview: ({ sessionId, main, options }, newSession) => {
+    preview: ({ sessionId, main, options, commandId }, newSession) => {
       if (!sessionId) return null;
       if (main.externalAgentId) {
         if (!main.mcpTools?.length) return null;
@@ -2714,7 +2717,11 @@ async function createCorralServer(
           newSession ? undefined : sessionId,
         );
         if (result.snapshot) {
-          if (options.checkIds?.length && !result.snapshot.allowedTools.includes('run_check'))
+          if (
+            options.checkIds?.length &&
+            !handoffStarts.get(commandId)?.meetingHandoff?.automaticChecks &&
+            !result.snapshot.allowedTools.includes('run_check')
+          )
             return {
               field: 'harness',
               code: 'CAPABILITY_DENIED',

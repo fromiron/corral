@@ -17,6 +17,7 @@ import {
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
+  automaticCheckSelection,
   type Coordinator,
   decisionBrief,
   handoffSpeakers,
@@ -27,8 +28,6 @@ import {
   planSessionEntry,
   type SessionResult,
   selectMeetingCriteria,
-  toolDescriptorHash,
-  toolPermission,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -131,26 +130,14 @@ async function allowedChecks(
       undefined,
       sessionId,
     ).snapshot;
-  if (harness && !snapshot?.allowedTools.includes('run_check')) return [];
-  const descriptor = snapshot?.tools.find((tool) => tool.name === 'run_check');
-  const allowed = config.checks.filter(({ id }) => {
-    const permission = toolPermission(
-      snapshot?.permissionPolicies,
-      { name: 'run_check', args: { commandId: id } },
-      descriptor && toolDescriptorHash(descriptor),
-      mode,
-      descriptor,
-      'owned_worktree',
-    );
-    if (permission.action !== 'allow') return false;
-    try {
-      harnesses.projectChecks(sessionId, [id]);
-      return true;
-    } catch (error) {
-      if (error instanceof Error && error.name === 'SqliteError') throw error;
-      return false;
-    }
-  });
+  if (harness && !snapshot) return [];
+  const selection = automaticCheckSelection(
+    config.checks.map(({ id }) => id),
+    snapshot,
+    mode,
+    (id) => harnesses.projectChecks(sessionId, [id]),
+  );
+  const allowed = config.checks.filter(({ id }) => selection?.checkIds.includes(id));
   const missing = await Promise.all(
     allowed.map(({ argv }) => files.commandMissing(sessionId, argv[0]!)),
   );
@@ -1038,6 +1025,14 @@ export class MeetingHandoffService {
     const targetTitle = titleOf(stored.receipt.targetTitle, stored.receipt.targetSessionId);
     return {
       ...stored.receipt,
+      ...(stored.receipt.automaticChecks && result
+        ? {
+            execution: {
+              ...stored.receipt.execution,
+              checkIds: result.conditions.options.checkIds,
+            },
+          }
+        : {}),
       ...(stored.newTarget && stored.receipt.state === 'starting' ? { preparingCopy: true } : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
       ...(targetTitle ? { targetTitle } : {}),

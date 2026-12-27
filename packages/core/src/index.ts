@@ -119,6 +119,7 @@ export * from './run-verdict.ts';
 export * from './session-runs.ts';
 export * from './store/run-store.ts';
 export {
+  automaticCheckSelection,
   commandGrantFingerprint,
   grantPolicyIdentity,
   resolvePermissionMode,

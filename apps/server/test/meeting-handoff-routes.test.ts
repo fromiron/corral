@@ -695,6 +695,135 @@ it('stops the active repair after a restart through the original handoff', async
   });
 }, 20000);
 
+function afterCheckPreview(change: (id: string) => void | Promise<void>) {
+  const missing = WorkspaceService.prototype.commandMissing;
+  const preview = vi
+    .spyOn(WorkspaceService.prototype, 'commandMissing')
+    .mockImplementationOnce(async function (this: WorkspaceService, id, program) {
+      await change(id);
+      return missing.call(this, id, program);
+    });
+  cleanups.push(() => {
+    preview.mockRestore();
+  });
+}
+
+it.each(['admission', 'repair', 'recovery'])(
+  'drops only the check whose script lost trust at %s',
+  async (stage) => {
+    const f = await gitMeeting(null, true, ['lint', 'unit']);
+    const gate = stage === 'admission' ? null : f.pause(1);
+    const revoke = (id: string) => writeFileSync(join(f.target(id), 'lint.sh'), 'echo changed');
+    if (!gate) afterCheckPreview(revoke);
+    let current = { server: f.server, handoffs: f.handoffs };
+    const { handoff } = await f.handoffs.send(f.id, f.request);
+    f.target(handoff.targetSessionId);
+    if (gate) {
+      await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+      revoke(handoff.targetSessionId);
+      if (stage === 'recovery') current = await f.interrupt(gate);
+      else gate.open();
+    }
+    const { coordinator } = current.server;
+    const receipt = await vi.waitFor(async () => {
+      const { handoff } = await current.handoffs.receipt(f.id, f.request.commandId);
+      expect(handoff?.state).not.toBe('starting');
+      expect(coordinator.hasPendingWork(handoff!.targetSessionId)).toBe(false);
+      return handoff!;
+    }, WAIT);
+    expect(receipt).toMatchObject({
+      state: 'started',
+      execution: { checkIds: ['unit'] },
+      result: { phase: 'completed', repairCount: 1 },
+    });
+    const snapshot = coordinator.getRunSnapshot(receipt.result!.runId)!;
+    expect(snapshot.checks?.checkIds).toEqual(['unit']);
+    const work = coordinator.getWorkRequest(snapshot.requestId)!;
+    expect(work.options.checkIds).toEqual(['unit']);
+    expect(work.checks?.filter((c) => c.commandId === 'unit').map((c) => c.verdict)).toEqual([
+      'fail',
+      'pass',
+    ]);
+    expect(work.checks).toContainEqual(
+      expect.objectContaining({
+        commandId: 'lint',
+        runId: stage === 'repair' ? work.currentRunId : work.runIds[0],
+        verdict: 'unverified',
+        advisory: 'unavailable',
+      }),
+    );
+    expect(f.replies).toHaveLength(2);
+    expect(f.replies[1]?.revision).toContain('fix missing');
+  },
+  20000,
+);
+
+it.each(['permission mode', 'harness'])(
+  'admits a handoff without checks when the actual %s no longer allows any',
+  async (rule) => {
+    const f = await gitMeeting(null, true, ['unit']);
+    if (rule === 'harness') {
+      const base = {
+        name: 'Work',
+        policy: 'trusted-native' as const,
+        resources: [],
+        startupCommands: [],
+        allowedTools: ['write_file', 'read_file', 'list_files'],
+      };
+      const { profileId, revision } = await f.harnesses.save('work', 0, {
+        ...base,
+        allowedTools: [...base.allowedTools, 'run_check'],
+      });
+      f.request.execution.harness = { profileId, revision };
+      const project = await f.harnesses.save('narrow', 0, base);
+      const current = await f.harnesses.default('project', 'default');
+      afterCheckPreview(async () => {
+        await f.harnesses.setDefault(current, {
+          profileId: project.profileId,
+          revision: project.revision,
+        });
+      });
+    } else {
+      afterCheckPreview(() => {
+        f.db.prepare("UPDATE projects SET permission_mode='accept_edits' WHERE id='default'").run();
+      });
+    }
+    await f.handoffs.send(f.id, f.request);
+    const started = await f.waitFor('started');
+    const snapshot = f.server.coordinator.getRunSnapshot(started.runId!)!;
+    if (rule === 'permission mode') expect(snapshot.permissionMode).toBe('accept_edits');
+    else expect(snapshot.harnesses?.main?.allowedTools).not.toContain('run_check');
+    expect(snapshot.checks).toBeUndefined();
+    expect(started.execution.checkIds).toEqual([]);
+    await vi.waitFor(
+      () =>
+        expect(f.server.coordinator.getWorkRequest(started.requestId!)).toMatchObject({
+          phase: 'completed',
+          options: { checkIds: [] },
+          checks: [{ commandId: 'unit', verdict: 'unverified', advisory: 'unavailable' }],
+        }),
+      WAIT,
+    );
+  },
+  15000,
+);
+
+it('refuses the same untrusted script when the person explicitly required it', async () => {
+  const f = await gitMeeting(null, true, ['lint', 'unit']);
+  const existing = await f.repo.createSession({ projectId: 'default', title: 'Work' });
+  if (!existing.ok) throw Error(existing.message);
+  const id = existing.session.sessionId;
+  await f.workspaces.createWorktree(id);
+  writeFileSync(join(f.target(id), 'lint.sh'), 'echo changed');
+  const { handoff } = await f.handoffs.send(f.id, {
+    ...f.request,
+    target: { kind: 'existing', sessionId: id },
+    execution: { ...f.request.execution, checkIds: ['lint', 'unit'] },
+  });
+  expect(handoff).toMatchObject({ state: 'refused', reason: 'REPOSITORY_TRUST_REQUIRED' });
+  expect(f.replies).toEqual([]);
+});
+
 it('compares with the prepared start tree and treats inconclusive baselines as advisory', async () => {
   const f = await gitMeeting('touch ready', true, ['setup-lint', 'inconclusive']);
   const { handoff } = await f.handoffs.send(f.id, f.request);
