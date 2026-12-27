@@ -6210,6 +6210,7 @@
     }
   },
   "MeetingsDecisions": {
+    "agreements": "참가자 합의",
     "remainingDissent": "남은 이견",
     "candidate": "초안",
     "candidateOf": "초안 {number}/{count}",
@@ -6233,6 +6234,10 @@
     "excluded": "제외·기각한 대안"
   },
   "MeetingsHandoff": {
+    "decidedGoal": "결정한 대로 진행: {names}",
+    "workResult": "작업 결과",
+    "resultShortened": "긴 결과의 앞뒤를 발췌해 회의에 전달했습니다.",
+    "resultQuestion": "결정한 대로 작업이 됐나요?",
     "rejected": "기각한 대안 · 작업 지시에서 제외",
     "details": "인계 내용",
     "reload": "작업 인계 다시 불러오기",
@@ -6266,10 +6271,10 @@
     "resultLink": "결과 열기",
     "draftChanged": "대상 대화에 보내지 않은 입력이 생겼습니다. 입력을 정리한 뒤 미확인 시작을 다시 시도하세요. 기존 인계 명령은 보존됩니다.",
     "askAgain": "{name}에게 다시 묻기",
-    "askQuestion": "회의에서 처음 짚으신 아래 내용이 이 작업 결과로 풀렸는지 봐 주세요. 항목마다 풀림, 남음, 알 수 없음 가운데 하나로 답하고, 결과의 어느 부분을 보고 그렇게 판단했는지 알려 주세요.",
+    "askQuestion": "이 결과로 회의에서 짚으신 문제가 풀렸나요? 아직 남은 점도 알려 주세요.",
     "more": "더 보기",
     "criteria": "완료 기준",
-    "leftOut": "넘기지 않은 기준",
+    "leftOut": "계획에 원문 전체가 담기지 않은 기준",
     "checks": "검사",
     "checksPassed": "검사 {count, number}개 통과",
     "checksFailed": "검사 {count, number}개 중 {failed, number}개 실패",
@@ -6286,14 +6291,12 @@
       "target_busy": "대화가 닫혔거나 작업 중이어서 초안으로 남겼습니다.",
       "unconfirmed": "시작됐는지 아직 확인하지 못했습니다.",
       "cancelling": "취소하는 중입니다. 실행이 아직 확인해 주지 않았습니다.",
-      "cancelled": "취소했습니다.",
-      "criteria_limit": "완료 기준이 너무 많아 계획 하나에 담을 수 없습니다."
+      "cancelled": "취소했습니다."
     },
     "goal": "할 일",
     "askDraft": "{name}에게 초안 맡기기",
     "undecided": "정하지 않은 것",
     "criteriaPlaceholder": "한 줄에 하나씩",
-    "criteriaLimit": "완료 기준은 6개까지, 각각 200자까지입니다.",
     "rest": "초안의 나머지 {count}줄도 함께 넘깁니다",
     "restLeftOut": "초안의 나머지 {count}줄은 넘기지 않습니다",
     "leaveOutRest": "빼기",
@@ -6304,7 +6307,9 @@
   },
   "MeetingBoard": {
     "title": "결정",
+    "challengePrompt": "이 선택에 반론을 제시해 주세요.",
     "lanes": {
+      "agreed": "참가자 합의",
       "decide": "결정할 것",
       "verify": "확인할 것",
       "settled": "정한 것",

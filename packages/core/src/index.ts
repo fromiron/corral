@@ -64,6 +64,7 @@ export {
   boardRulings,
   currentMeetingBoard,
   meetingBoardDraft,
+  meetingCardLine,
   meetingDecisionBrief,
   meetingNoteLine,
   sameWords,

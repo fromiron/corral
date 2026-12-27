@@ -2,6 +2,7 @@ import type { MeetingDecisionContent } from '@corral/contracts';
 
 const fields = [
   ['scope', 'Scope'],
+  ['agreements', 'Participant agreements'],
   ['excludedScope', 'Excluded scope'],
   ['acceptanceCriteria', 'Acceptance criteria'],
   ['remainingDissent', 'Remaining dissent'],
@@ -16,7 +17,7 @@ export function decisionBrief(content: MeetingDecisionContent) {
   return [
     'Goal\n' + content.goal,
     ...fields.flatMap(([field, heading]) =>
-      content[field].length
+      content[field]?.length
         ? [[heading, ...content[field].map((value) => '- ' + value)].join('\n')]
         : [],
     ),
@@ -36,7 +37,11 @@ export function decisionSections(text: string): { goal: string; sections: BriefS
     const pair = fields[index];
     if (!pair || index <= previous || !lines.length) return null;
     previous = index;
-    if (remaining.length === fields.length && lines.length === 1 && lines[0] === '(none recorded)')
+    if (
+      remaining.length === fields.length - 1 &&
+      lines.length === 1 &&
+      lines[0] === '(none recorded)'
+    )
       continue;
     if (lines.some((line) => !line.startsWith('- ') || line.length === 2)) return null;
     sections.push({ field: pair[0], lines: lines.map((line) => line.slice(2)) });

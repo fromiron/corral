@@ -19,7 +19,11 @@ vi.mock('../../../services.tsx', () => ({ useServices: () => fixture.services })
 vi.mock('use-intl', async (original) => ({
   ...(await original<typeof import('use-intl')>()),
   useLocale: () => 'en',
-  useTranslations: () => Object.assign((key: string) => key, { has: () => true }),
+  useTranslations: () =>
+    Object.assign(
+      (key: string, values?: { names: string }) => (values?.names ? key + ' ' + values.names : key),
+      { has: () => true },
+    ),
   useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
 }));
 vi.mock('../../../workbench/useSessionAge.ts', () => ({ useSessionAge: () => () => 'now' }));
@@ -288,8 +292,9 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
 
 it('hands off what the panel shows: the choices, the agreements and what is still open', async () => {
   const sheet = await mount();
-  expect(sheet.field('goal').value).toBe('Recovery');
-  expect(sheet.lines('decided')).toEqual(['Copies: Server first', 'Never overwrite']);
+  expect(sheet.field('goal').value).toBe('decidedGoal Server first');
+  expect(sheet.lines('decided')).toEqual(['Copies: Server first']);
+  expect(sheet.lines('agreed')).toEqual(['Never overwrite']);
   expect(sheet.lines('undecided')).toEqual(['Clocks agree']);
   await sheet.write('goal', 'Bring lost text back');
   await sheet.write('criteria', 'A lost draft opens\n\nNothing is overwritten');
@@ -299,9 +304,10 @@ it('hands off what the panel shows: the choices, the agreements and what is stil
     goal: 'Bring lost text back',
     acceptanceCriteria: ['A lost draft opens', 'Nothing is overwritten'],
     remainingDissent: ['Clocks agree'],
-    rejectedAlternatives: ['Text of b'],
+    rejectedAlternatives: ['Which copy wins?: Device first (Text of b)'],
+    scope: ['Which copy wins?: Server first (Text of a)'],
+    agreements: ['Never overwrite'],
   });
-  expect(adopted?.content.scope).toEqual(expect.arrayContaining(['Text of a', 'Never overwrite']));
   expect(adopted?.minutesId).toBeUndefined();
   const sent = sheet.api.send.mock.calls[0]?.[1];
   expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
@@ -377,13 +383,13 @@ it('the same content is handed off again without a second version', async () => 
   expect(sheet.adopt.mock.calls[1]?.[1].supersedesVersionId).toBe('v7');
 });
 
-it('more criteria than an automatic run takes, or no goal, hold the start', async () => {
+it('sends every criterion in full and only blocks an empty goal', async () => {
   const sheet = await mount();
-  await sheet.write('criteria', Array.from({ length: 7 }, (_, n) => `Criterion ${n}`).join('\n'));
-  expect(sheet.button('start').disabled).toBe(true);
-  expect(sheet.alert()).toBe('criteriaLimit');
-  await sheet.write('criteria', 'x'.repeat(201));
-  expect(sheet.button('start').disabled).toBe(true);
+  const criteria = ['x'.repeat(201), ...Array.from({ length: 6 }, (_, n) => `Criterion ${n}`)];
+  await sheet.write('criteria', criteria.join('\n'));
+  expect(sheet.alert()).toBeNull();
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[0]?.[1].content.acceptanceCriteria).toEqual(criteria);
   await sheet.write('criteria', '');
   expect(sheet.button('start').disabled).toBe(false);
   await sheet.write('goal', '  ');
@@ -472,8 +478,9 @@ const criterion = {
   ],
 };
 
-it('hands off the board as it is now, with what was written here kept', async () => {
+it('freezes the visible board when starting even if another ruling arrives', async () => {
   const sheet = await mount(meeting({ board: { ...board, cardDispositions: [] } }));
+  expect(sheet.field('goal').value).toBe('Recovery');
   await sheet.write('goal', 'My own words');
   await sheet.write('criteria', 'My criterion');
   sheet.latest.mockResolvedValue(meeting({ board: { ...board, ...criterion } }));
@@ -481,11 +488,41 @@ it('hands off the board as it is now, with what was written here kept', async ()
   const content = sheet.adopt.mock.calls[0]?.[1].content;
   expect(content).toMatchObject({
     goal: 'My own words',
-    acceptanceCriteria: ['My criterion', 'Survives a restart'],
-    rejectedAlternatives: ['Text of b'],
-    remainingDissent: ['Clocks agree'],
+    acceptanceCriteria: ['My criterion'],
+    scope: [],
+    rejectedAlternatives: [],
+    remainingDissent: ['Which copy wins? (Server first / Device first)', 'Clocks agree'],
   });
-  expect(content?.scope).toContain('Text of a');
+  expect(sheet.api.send).toHaveBeenCalledOnce();
+});
+
+it('merges bare minutes with ruled options and honors removal of a named criterion', async () => {
+  const sheet = await mount(
+    meeting({
+      board: {
+        ...board,
+        cardDispositions: [
+          { ...board.cardDispositions[0], field: 'acceptanceCriteria' },
+          board.cardDispositions[1],
+        ],
+      },
+      minutes: [
+        minutes('m', 'Declared goal', ['TEXT OF A.'], {
+          scope: ['Text of a', 'Never overwrite'],
+          rejectedAlternatives: ['Text of b'],
+        }),
+      ],
+    }),
+  );
+  expect(sheet.field('criteria').value).toBe('Which copy wins?: Server first (Text of a)');
+  await sheet.write('criteria', 'Only this');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[0]?.[1].content).toMatchObject({
+    scope: [],
+    agreements: ['Never overwrite'],
+    acceptanceCriteria: ['Only this'],
+    rejectedAlternatives: ['Which copy wins?: Device first (Text of b)'],
+  });
 });
 
 it('shows a criterion settled elsewhere, and takes one away that was undone there', async () => {

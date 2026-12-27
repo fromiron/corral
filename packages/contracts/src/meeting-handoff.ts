@@ -3,12 +3,11 @@ import { WorkOptions } from './commands.ts';
 import { ErrorCode } from './errors.ts';
 import { PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
-import { MeetingAnswerReference } from './meeting.ts';
+import { DECISION_LINE_MAX, MeetingAnswerReference } from './meeting.ts';
 import { ModelChoice } from './model-choice.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
-import { RunStatus } from './states.ts';
-import { WorkPhase } from './work-request.ts';
+import { RunStatus, WorkPhase } from './states.ts';
 
 export const MeetingHandoffExecution = WorkOptions.pick({
   choice: true,
@@ -36,7 +35,12 @@ const Lineage = {
     .max(100)
     .optional(),
   leftOutCriteria: z
-    .array(z.strictObject({ itemId: Identifier.optional(), text: z.string().min(1).max(4000) }))
+    .array(
+      z.strictObject({
+        itemId: Identifier.optional(),
+        text: z.string().min(1).max(DECISION_LINE_MAX),
+      }),
+    )
     .max(100)
     .optional(),
 };
@@ -58,6 +62,7 @@ export type MeetingHandoffStartRequest = z.infer<typeof MeetingHandoffStartReque
 export const MeetingRediscussRequest = z.strictObject({
   commandId: Identifier,
   mode: z.enum(['mock', 'live']),
+  question: z.string().trim().min(1).max(1000).optional(),
   ask: z
     .strictObject({ participantId: Identifier, question: z.string().trim().min(1).max(1000) })
     .optional(),
@@ -92,7 +97,6 @@ export const MeetingHandoffReason = z.enum([
   'unconfirmed',
   'cancelling',
   'cancelled',
-  'criteria_limit',
 ]);
 export type MeetingHandoffReason = z.infer<typeof MeetingHandoffReason>;
 
@@ -110,7 +114,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   requestId: Identifier.optional(),
   permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
-  brief: z.string().min(1).max(20000),
+  brief: z.string().min(1),
   criteria: z.array(z.string()).max(100).optional(),
   state: z.enum(['drafted', 'starting', 'started', 'refused', 'cancelled', 'uncertain']),
   detail: z.string().nullable(),

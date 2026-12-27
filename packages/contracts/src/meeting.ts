@@ -4,6 +4,7 @@ import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ModelChoice } from './model-choice.ts';
 import { ReasoningPolicy } from './reasoning.ts';
+import { RunStatus, WorkPhase } from './states.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
 // persisted IDs for history, cancellation and replay; they are not a conversation limit.
@@ -232,7 +233,35 @@ export type MeetingAnswer = z.infer<typeof MeetingAnswer>;
 
 const Collaboration = z.enum(['synthesize', 'verify']);
 
+export const MeetingWorkResult = z.strictObject({
+  diagnostics: z.strictObject({
+    decisionVersionId: Identifier,
+    targetSessionId: Identifier,
+    runId: Identifier,
+    artifactVersionId: Identifier.nullable(),
+  }),
+  phase: WorkPhase,
+  status: RunStatus,
+  round: z.int().positive(),
+  text: z.string().max(16_000).nullable(),
+  shortened: z.boolean(),
+  points: z.array(z.string()),
+  checks: z.array(
+    z.strictObject({
+      name: z.string().optional(),
+      verdict: z.enum(['pass', 'fail', 'unverified', 'not run']),
+      reason: z.string().optional(),
+    }),
+  ),
+  review: z.string().optional(),
+  goal: z.string().optional(),
+  adoption: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type MeetingWorkResult = z.infer<typeof MeetingWorkResult>;
+
 const MeetingRoundFields = z.strictObject({
+  workResult: MeetingWorkResult.optional(),
   reportVersion: z.literal(2).optional(),
   completion: z
     .union([
@@ -337,10 +366,12 @@ export const MeetingAnswerReference = z.strictObject({
 });
 export type MeetingAnswerReference = z.infer<typeof MeetingAnswerReference>;
 
-const DecisionLines = z.array(z.string().trim().min(1).max(4000)).max(100);
+export const DECISION_LINE_MAX = 4000 + 120 + 4000 + 5;
+const DecisionLines = z.array(z.string().trim().min(1).max(DECISION_LINE_MAX)).max(100);
 export const MeetingDecisionContent = z.strictObject({
   goal: z.string().trim().min(1).max(4000),
   scope: DecisionLines,
+  agreements: DecisionLines.optional(),
   excludedScope: DecisionLines,
   acceptanceCriteria: DecisionLines,
   remainingDissent: DecisionLines,
@@ -352,10 +383,11 @@ export const MeetingDecisionContent = z.strictObject({
 export type MeetingDecisionContent = z.infer<typeof MeetingDecisionContent>;
 
 export const MeetingReadPath = ResourcePath;
-export const DecisionField = MeetingDecisionContent.omit({ goal: true }).keyof();
+export const DecisionField = MeetingDecisionContent.omit({ goal: true, agreements: true }).keyof();
+export const DecisionItemField = MeetingDecisionContent.omit({ goal: true }).keyof();
 export const MeetingDecisionItemMeta = z.strictObject({
   itemId: Identifier,
-  field: DecisionField,
+  field: DecisionItemField,
   index: z.int().min(0).max(99),
   sourceRefs: z.array(MeetingAnswerReference).max(200).optional(),
   boardCardId: Identifier.optional(),
@@ -427,6 +459,7 @@ export const MeetingBoardAction = z.discriminatedUnion('kind', [
   }),
   Challenge.omit({ roundId: true }).extend({
     kind: z.literal('challenge_card'),
+    prompt: z.string().trim().min(1).max(200).optional(),
     mode: z.enum(['mock', 'live']),
   }),
   z.strictObject({
@@ -545,7 +578,7 @@ export const MeetingMinutes = z.strictObject({
 export type MeetingMinutes = z.infer<typeof MeetingMinutes>;
 
 export const MeetingDecisionVersion = z.strictObject({
-  itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
+  itemMetadata: z.array(MeetingDecisionItemMeta).max(900).optional(),
   adoptionHash: z.string().optional(),
   versionId: Identifier,
   commandId: Identifier,
@@ -566,7 +599,7 @@ export const MeetingDecisionWithdrawal = z.strictObject({
 export type MeetingDecisionWithdrawal = z.infer<typeof MeetingDecisionWithdrawal>;
 
 export const MeetingAdoptDecisionRequest = z.strictObject({
-  itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
+  itemMetadata: z.array(MeetingDecisionItemMeta).max(900).optional(),
   commandId: Identifier,
   minutesId: Identifier.optional(),
   candidateId: Identifier.optional(),

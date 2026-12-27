@@ -10,6 +10,7 @@ import {
   MeetingHandoffStartRequest,
   MeetingRediscussRequest,
   type MeetingRoundRequest,
+  type MeetingWorkResult,
   type Receipt,
   TERMINAL_WORK_PHASES,
   type WorkRequest,
@@ -20,7 +21,7 @@ import {
   handoffSpeakers,
   type MeetingResult,
   meetingDecisionCriteria,
-  planCriteriaLimit,
+  meetingPlanCriteria,
   planSessionCreate,
   planSessionEntry,
   type SessionResult,
@@ -44,7 +45,10 @@ type ResultConditions = Pick<
   WorkRequest,
   'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
 >;
-function conditionSummary(runId: string, work: ResultConditions) {
+function resultConditions(
+  runId: string,
+  work: ResultConditions,
+): Pick<MeetingWorkResult, 'round' | 'checks' | 'review' | 'goal' | 'adoption' | 'reason'> {
   const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
   const names = new Set([
     ...(work.options.checkIds ?? []),
@@ -52,30 +56,25 @@ function conditionSummary(runId: string, work: ResultConditions) {
   ]);
   const review = work.reviews?.findLast((item) => item.target.runId === runId);
   const goal = work.judgements?.findLast((item) => item.runId === runId);
-  return [
-    'Rounds: ' + work.round,
-    ...[...names].map((id) => {
+  return {
+    round: work.round,
+    checks: [...names].map((id) => {
       const check = checks.findLast((c) => c.commandId === id);
-      return (
-        'Required check ' +
-        id +
-        ': ' +
-        (check?.verdict ?? 'not run') +
-        (check?.reason ? ' (' + check.reason + ')' : '')
-      );
+      return {
+        ...(check?.name ? { name: check.name } : {}),
+        verdict: check?.verdict ?? 'not run',
+        ...(check?.reason ? { reason: check.reason } : {}),
+      };
     }),
     ...(review || work.options.reviewer
-      ? [
-          'Independent review: ' +
-            (review?.submission?.verdict ?? review?.reason ?? review?.status ?? 'not run'),
-        ]
-      : []),
-    ...(goal ? ['Goal: ' + goal.verdict] : []),
+      ? { review: review?.submission?.verdict ?? review?.reason ?? review?.status ?? 'not run' }
+      : {}),
+    ...(goal ? { goal: goal.verdict } : {}),
     ...(work.approval || work.options.userApproval
-      ? ['Adoption: ' + (work.approval?.decision ?? 'not decided')]
-      : []),
-    ...(work.reason ? ['Reason: ' + work.reason] : []),
-  ].join('\n');
+      ? { adoption: work.approval?.decision ?? 'not decided' }
+      : {}),
+    ...(work.reason ? { reason: work.reason } : {}),
+  };
 }
 export interface MeetingHandoffDeps {
   registeredScenarioIds?(projectId: string): string[];
@@ -90,7 +89,11 @@ export interface MeetingHandoffDeps {
         conditions: ResultConditions;
       })
     | null;
-  discuss(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
+  discuss(
+    sessionId: string,
+    request: MeetingRoundRequest,
+    workResult: MeetingWorkResult,
+  ): Promise<MeetingResult>;
 }
 type Stored = {
   receipt: MeetingHandoffReceipt;
@@ -278,13 +281,6 @@ export class MeetingHandoffService {
 
   private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
     const { sourceSessionId, commandId, entryId } = stored.receipt;
-    const limit = planCriteriaLimit(stored.start.criteria);
-    if (limit) {
-      stored.receipt.state = 'refused';
-      explain(stored, limit.code, 'criteria_limit');
-      this.save(stored);
-      throw new MeetingHandoffError(limit.code, 400, limit);
-    }
     const source = this.repository.session(sourceSessionId);
     if (
       !source?.meeting ||
@@ -404,14 +400,13 @@ export class MeetingHandoffService {
         if (selection && !selection.ok)
           throw new MeetingHandoffError(selection.code, 400, selection);
         const selected = selection?.selectedCriteria ?? sourceCriteria;
-        const criteria = selected.map((c) => c.text);
-        if (!selection) {
-          const limit = planCriteriaLimit(criteria);
-          if (limit) throw new MeetingHandoffError(limit.code, 400, limit);
-        }
-        const brief = decisionBrief({ ...decision.content, acceptanceCriteria: criteria });
+        const { criteria, leftOutCriteria } = meetingPlanCriteria(selected);
+        const brief = decisionBrief({
+          ...decision.content,
+          acceptanceCriteria: selected.map((c) => c.text),
+        });
         const board = source.meeting.board;
-        const criteriaItemMap = selected.flatMap(({ itemId }, index) => {
+        const criteriaItemMap = selected.slice(0, criteria.length).flatMap(({ itemId }, index) => {
           const meta = decision.itemMetadata?.find((m) => m.itemId === itemId);
           if (!meta && !selection) return [];
           const cardId = meta?.boardCardId;
@@ -438,7 +433,9 @@ export class MeetingHandoffService {
         });
         const lineage = {
           ...(criteriaItemMap.length ? { criteriaItemMap } : {}),
-          ...(selection ? { leftOutCriteria: selection.leftOutCriteria } : {}),
+          ...(selection || leftOutCriteria.length
+            ? { leftOutCriteria: [...(selection?.leftOutCriteria ?? []), ...leftOutCriteria] }
+            : {}),
         };
         const meetingHandoff = {
           sourceSessionId,
@@ -447,8 +444,6 @@ export class MeetingHandoffService {
           decisionVersionId: request.decisionVersionId,
           ...lineage,
         };
-        if (brief.length > 20_000)
-          throw new MeetingHandoffError('The adopted decision is too long for a work request.');
         const active = this.deps.activeRun(target.sessionId);
         const pending = target.entries.some((entry) =>
           ['queued', 'undelivered'].includes(entry.state),
@@ -601,7 +596,7 @@ export class MeetingHandoffService {
   async rediscuss(
     sourceSessionId: string,
     commandId: string,
-    { ask, ...request }: MeetingRediscussRequest,
+    { ask, question, ...request }: MeetingRediscussRequest,
   ): Promise<MeetingResult> {
     const receipt = this.receipt(sourceSessionId, commandId);
     const result = receipt?.runId ? this.deps.runResult(receipt.runId) : null;
@@ -613,19 +608,36 @@ export class MeetingHandoffService {
       handoffSpeakers(receipt, meeting).find((item) => item.participantId === ask.participantId);
     if (ask && !speaker)
       throw new MeetingHandoffError('This participant raised nothing this handoff rests on.');
-    const lead =
-      ask && speaker
-        ? `${ask.question}\n\n${[...new Set([...speaker.raised, ...speaker.objected])].map((line) => `- ${line}`).join('\n')}\n\n`
-        : '';
-    const text = `${lead}Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\n${conditionSummary(result.runId, result.conditions)}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
-    if (text.length > 20_000)
-      throw new MeetingHandoffError('This result is too long for a meeting message.');
-    return this.deps.discuss(sourceSessionId, {
-      kind: 'message',
-      ...request,
-      text,
-      ...(ask ? { mentions: [ask.participantId] } : {}),
-    });
+    const shortened = (result.text?.length ?? 0) > 16_000;
+    const workResult: MeetingWorkResult = {
+      diagnostics: {
+        decisionVersionId: receipt.decisionVersionId,
+        targetSessionId: receipt.targetSessionId,
+        runId: result.runId,
+        artifactVersionId: result.artifactVersionId,
+      },
+      status: result.status,
+      phase: result.phase,
+      points: speaker ? [...new Set([...speaker.raised, ...speaker.objected])] : [],
+      ...resultConditions(result.runId, result.conditions),
+      shortened,
+      text:
+        shortened && result.text
+          ? result.text.slice(0, 7998).replace(/[\uD800-\uDBFF]$/, '') +
+            '\n…\n' +
+            result.text.slice(-7998).replace(/^[\uDC00-\uDFFF]/, '')
+          : result.text,
+    };
+    return this.deps.discuss(
+      sourceSessionId,
+      {
+        kind: 'message',
+        ...request,
+        text: ask?.question ?? question ?? 'Does this result meet what we agreed on?',
+        ...(ask ? { mentions: [ask.participantId] } : {}),
+      },
+      workResult,
+    );
   }
 
   private stored(sourceSessionId: string, commandId: string): Stored | null {

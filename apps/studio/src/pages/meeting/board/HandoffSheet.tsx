@@ -7,7 +7,7 @@ import {
   type ModelChoice,
   SECRETARY_ID,
 } from '@corral/contracts';
-import { planCriteriaLimit, type WorkSession } from '@corral/core';
+import type { WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
@@ -45,6 +45,7 @@ import { decidedLines, noting } from './DecisionPanel.tsx';
 import {
   activeDecision,
   type CriteriaEdit,
+  chosenNames,
   editedCriteria,
   type HandoffBase,
   handoffBases,
@@ -152,7 +153,8 @@ export function HandoffSheet({
   const advisor = pending ? (pending.execution.advisor ?? null) : advisorEdit;
   const permissionMode = pending ? pending.permissionMode : permissionEdit;
 
-  const bases = handoffBases(view, session.title);
+  const names = chosenNames(view);
+  const bases = handoffBases(view, names ? t('decidedGoal', { names }) : session.title);
   const base = bases.find((item) => item.key === chosenBase) ?? bases[0];
   const { goal: goalEdit = null, criteria: criteriaEdit = null } = draftEdit;
   const edit = (change: DraftEdit) => setEdit((now) => ({ ...now, ...change }));
@@ -165,7 +167,6 @@ export function HandoffSheet({
   const { goal: _goal, ...restLines } = base.rest;
   const restCount = linesIn(base.rest);
   const restKept = withoutRest !== base.key;
-  const overLimit = planCriteriaLimit(criteria);
   const decided = decidedLines(lanes);
   const undecided = undecidedLines(view);
   const choice = pending?.execution.choice ?? modelChoiceFor(savedChoice, profiles);
@@ -175,7 +176,7 @@ export function HandoffSheet({
     reasoningUnsupported(choice, profiles, mode) ||
     (advisor !== null && modelNotReady(advisor, profiles, mode));
   const locked = busy || pending !== null;
-  const blocked = locked || !goal.trim() || overLimit !== null || modelBlocked;
+  const blocked = locked || !goal.trim() || modelBlocked;
   const drafting = noting(view);
 
   const savePending = (request: MeetingHandoffRequest | null) => {
@@ -225,20 +226,13 @@ export function HandoffSheet({
     }
   };
   const decisionFor = async () => {
-    const now = (await meetings.view(sessionId)) ?? view;
-    const latest = handoffBases(now, session.title).find((item) => item.key === base.key) ?? base;
-    const lines = linesOf(criteriaOf(criteriaEdit, latest, now));
-    if (planCriteriaLimit(lines)) {
-      await onChange();
-      return null;
-    }
     const adoption = handoffContent(
-      now,
-      restKept ? latest : { ...latest, rest: { ...latest.rest, ...emptied(restLines) } },
-      goalEdit ?? latest.goal,
-      lines,
+      view,
+      restKept ? base : { ...base, rest: { ...base.rest, ...emptied(restLines) } },
+      goal,
+      criteria,
     );
-    const active = activeDecision(now);
+    const active = activeDecision(view);
     if (active && sameContent(active.content, adoption.content)) return active.versionId;
     const key = JSON.stringify(adoption);
     if (adopting.current?.key !== key) adopting.current = { key, commandId: newCommandId() };
@@ -385,6 +379,17 @@ export function HandoffSheet({
                 ))}
               </Lines>
             ) : null}
+            {!sent && lanes.agreed.length ? (
+              <Lines id="agreed" title={tb('lanes.agreed')}>
+                {lanes.agreed.map(({ id, card }) => (
+                  <Line
+                    key={id}
+                    icon={<Check className="size-4 text-success" />}
+                    text={card.text}
+                  />
+                ))}
+              </Lines>
+            ) : null}
             {!sent && undecided.length ? (
               <Lines id="undecided" title={t('undecided')}>
                 {undecided.map(({ id, text }) => (
@@ -406,16 +411,10 @@ export function HandoffSheet({
                 rows={Math.min(6, Math.max(3, criteria.length + 1))}
                 placeholder={t('criteriaPlaceholder')}
                 value={written}
-                aria-invalid={overLimit ? true : undefined}
                 onChange={(event) =>
                   edit({ criteria: { text: event.target.value, ruled: ruledCriteria(view) } })
                 }
               />
-              {overLimit ? (
-                <p role="alert" className="text-caption text-warning">
-                  {t('criteriaLimit')}
-                </p>
-              ) : null}
             </div>
             {sent ? (
               <details data-draft-rest className="min-w-0">
@@ -565,7 +564,7 @@ export function HandoffSheet({
 }
 
 const linesIn = ({ goal: _goal, ...lines }: MeetingDecisionContent) =>
-  Object.values(lines).reduce((sum, field) => sum + field.length, 0);
+  Object.values(lines).reduce((sum, field) => sum + (field?.length ?? 0), 0);
 
 const linesOf = (text: string) =>
   text
@@ -576,7 +575,7 @@ const linesOf = (text: string) =>
 const criteriaOf = (edit: CriteriaEdit | null, base: HandoffBase, view: MeetingView) =>
   edit ? editedCriteria(edit, view) : base.criteria.join('\n');
 
-const emptied = <T extends Record<string, readonly string[]>>(lines: T) =>
+const emptied = (lines: Omit<MeetingDecisionContent, 'goal'>) =>
   Object.fromEntries(Object.keys(lines).map((field) => [field, []]));
 
 function Lines({ id, title, children }: { id: string; title: string; children: ReactNode }) {

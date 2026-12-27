@@ -2934,7 +2934,8 @@ async function createCorralServer(
           null,
       };
     },
-    discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
+    discuss: (sessionId, request, workResult) =>
+      meetings.send(sessionId, request, { quotedText: true, workResult }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
   registerMeetingBotRoutes(app, bots);
