@@ -1231,7 +1231,7 @@ it('clears only a successfully sent draft and preserves edits made while sending
   await f.hide();
   await f.show();
   expect(f.container.querySelector('textarea')?.value).toBe('First request');
-  let finish: (value: { ok: boolean; outcome: string }) => void = () => {};
+  let finish: (value: MeetingResult) => void = () => {};
   f.meetings.send.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
@@ -2038,7 +2038,7 @@ it('Send waits for text; the recipients cannot change while a send is in flight'
   expect(f.button('send')?.hasAttribute('disabled')).toBe(true);
   await f.type('Ready');
   expect(f.button('send')?.hasAttribute('disabled')).toBe(false);
-  let finish!: (result: { ok: boolean; outcome: string }) => void;
+  let finish!: (result: MeetingResult) => void;
   f.meetings.send.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
