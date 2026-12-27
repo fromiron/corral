@@ -338,6 +338,7 @@ describe('what became of a handoff', () => {
   });
   const evidence = ({
     checks = [check()],
+    checkQueue = [] as object[],
     stale = false,
     worktree = { missing: false, removedAt: null } as object | null,
   } = {}) => {
@@ -350,7 +351,7 @@ describe('what became of a handoff', () => {
             : { kind: 'unconfigured' },
         },
         checks,
-        checkQueue: [],
+        checkQueue,
       })),
       verifications: vi.fn(async () => checks.map((item) => ({ ...item, stale }))),
       worktree: vi.fn(async () => worktree),
@@ -442,6 +443,28 @@ describe('what became of a handoff', () => {
       'checksFailed: e2e, lint, types +1',
     );
     expect((await show([ended()], evidence({ checks: [] }))).said[0]).toContain('checksNone');
+  });
+
+  it('names the command that a check could not find, instead of saying nothing was checked', async () => {
+    const checkQueue = [
+      {
+        commandId: 'unit',
+        name: 'Unit',
+        state: 'skipped',
+        reason: 'command_not_found',
+        missingCommand: 'pnpm',
+      },
+    ];
+    expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksMissing',
+    ]);
+    const other = check({ commandId: 'lint', name: 'lint' });
+    expect((await show([ended()], evidence({ checks: [other], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'checksMissing',
+    ]);
   });
 
   it('says that the work was fixed again on its own, only when it was', async () => {

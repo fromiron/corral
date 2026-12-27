@@ -415,6 +415,9 @@ it('over the conversation, Escape closes it; the three columns name what they ho
   });
   expect(wide.container.textContent).not.toContain('allDecided');
   expect(wide.lane('agreed')).toEqual(['agreed']);
+  expect(wide.container.querySelector('[data-decision-lane="decide"]')?.textContent).toContain(
+    'nothingToDecide',
+  );
   await wide.press(wide.container.querySelector('footer')!, 'handOff');
   expect(wide.on.handOff).toHaveBeenCalledOnce();
   expect(wide.container.querySelector('[data-decision-lane="verify"]')?.textContent).toContain(

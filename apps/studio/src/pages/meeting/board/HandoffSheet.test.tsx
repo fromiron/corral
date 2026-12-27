@@ -237,14 +237,19 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
   const press = (text: string) => act(async () => button(text).click());
   const field = (id: 'goal' | 'criteria') =>
     document.querySelector<HTMLTextAreaElement>(`#handoff-${id}`)!;
-  const write = (id: 'goal' | 'criteria', text: string) =>
-    act(async () => {
+  const editCriteria = () =>
+    act(async () => document.querySelector<HTMLElement>('[data-edit-criteria]')?.click());
+  const criteria = () => field('criteria')?.value ?? lines('criteria').join('\n');
+  const write = async (id: 'goal' | 'criteria', text: string) => {
+    if (id === 'criteria') await editCriteria();
+    await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
         field(id),
         text,
       );
       field(id).dispatchEvent(new Event('input', { bubbles: true }));
     });
+  };
   const details = () =>
     act(async () => {
       const node = document.querySelector<HTMLDetailsElement>('[data-handoff-details]')!;
@@ -281,6 +286,7 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
     button,
     press,
     field,
+    criteria,
     write,
     details,
     target,
@@ -289,6 +295,24 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
     alert,
   };
 }
+
+it('opens with the start in hand, and nothing left to fill in', async () => {
+  const sheet = await mount();
+  await vi.waitFor(() => expect(document.activeElement).toBe(sheet.button('start')));
+  expect(sheet.criteria()).toBe('');
+  expect(sheet.field('criteria')).toBeNull();
+  const held = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => sheet.button('start').dispatchEvent(held));
+  expect(held.defaultPrevented).toBe(true);
+  await sheet.write('criteria', 'A lost draft opens');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[0]?.[1].content.acceptanceCriteria).toEqual(['A lost draft opens']);
+});
 
 it('hands off what the panel shows: the choices, the agreements and what is still open', async () => {
   const sheet = await mount();
@@ -326,7 +350,7 @@ it('a draft that arrives fills only the fields the person left alone', async () 
   expect(sheet.onMinutes).toHaveBeenCalledOnce();
   await sheet.show(meeting({ minutes: [minutes('m', 'Drafted goal', ['Drafted criterion'])] }));
   expect(sheet.field('goal').value).toBe('My own words');
-  expect(sheet.field('criteria').value).toBe('Drafted criterion');
+  expect(sheet.criteria()).toBe('Drafted criterion');
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[0]?.[1]).toMatchObject({ minutesId: 'm', candidateId: 'c1' });
 });
@@ -345,10 +369,10 @@ it('keeps what the person wrote on each draft while they look at another', async
   await sheet.write('goal', 'My first');
   await sheet.candidate('Second goal');
   expect(sheet.field('goal').value).toBe('My second');
-  expect(sheet.field('criteria').value).toBe('');
+  expect(sheet.criteria()).toBe('');
   await sheet.candidate('First goal');
   expect(sheet.field('goal').value).toBe('My first');
-  expect(sheet.field('criteria').value).toBe('One');
+  expect(sheet.criteria()).toBe('One');
 });
 
 it('the rest of a draft goes along unless the person leaves it out', async () => {
@@ -460,10 +484,10 @@ it('a lost answer is checked first and repeated as the same command, also after 
   await sheet.press('start');
   const first = sheet.api.send.mock.calls[0]?.[1];
   expect(sheet.api.receipt).toHaveBeenCalledWith('meeting', first?.commandId);
-  expect(sheet.button('start').disabled).toBe(true);
+  expect(() => sheet.button('start')).toThrow();
   for (const done of cleanup.splice(0)) await done();
   const again = await mount();
-  expect(again.button('start').disabled).toBe(true);
+  expect(() => again.button('start')).toThrow();
   await again.press('retry');
   expect(again.api.receipt).toHaveBeenCalledTimes(1);
   expect(again.api.send.mock.calls[0]?.[1]).toEqual(first);
@@ -477,6 +501,19 @@ const criterion = {
     { cardId: 'late', itemId: 'il', disposition: 'adopted', field: 'acceptanceCriteria' },
   ],
 };
+
+it('speaks of an unconfirmed handoff only once the reply was lost, not while it is on its way', async () => {
+  const sheet = await mount();
+  const reply = Promise.withResolvers<never>();
+  sheet.api.send.mockReturnValueOnce(reply.promise);
+  sheet.api.receipt.mockRejectedValueOnce(new Error('offline'));
+  await sheet.press('start');
+  expect(sheet.button('start').disabled).toBe(true);
+  expect(document.body.textContent).not.toContain('pending');
+  await act(async () => reply.reject(new Error('connection lost')));
+  expect(sheet.button('retry').disabled).toBe(false);
+  expect(document.body.textContent).toContain('pending');
+});
 
 it('freezes the visible board when starting even if another ruling arrives', async () => {
   const sheet = await mount(meeting({ board: { ...board, cardDispositions: [] } }));
@@ -514,7 +551,7 @@ it('merges bare minutes with ruled options and honors removal of a named criteri
       ],
     }),
   );
-  expect(sheet.field('criteria').value).toBe('Which copy wins?: Server first (Text of a)');
+  expect(sheet.criteria()).toBe('Which copy wins?: Server first (Text of a)');
   await sheet.write('criteria', 'Only this');
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[0]?.[1].content).toMatchObject({
@@ -529,10 +566,10 @@ it('shows a criterion settled elsewhere, and takes one away that was undone ther
   const sheet = await mount();
   await sheet.write('criteria', 'My criterion');
   await sheet.show(meeting({ board: { ...board, ...criterion } }));
-  expect(sheet.field('criteria').value).toBe('My criterion\nSurvives a restart');
+  expect(sheet.criteria()).toBe('My criterion\nSurvives a restart');
   await sheet.write('criteria', 'My criterion\nSurvives a restart\nAnother');
   await sheet.show(meeting());
-  expect(sheet.field('criteria').value).toBe('My criterion\nAnother');
+  expect(sheet.criteria()).toBe('My criterion\nAnother');
 });
 
 it('a criterion undone after a handoff does not come back in the next, and words written there stay', async () => {
@@ -584,7 +621,9 @@ it('shows the handoff that is still being checked, not the defaults', async () =
   );
   expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   expect(again.field('goal').value).toBe('My own words');
-  expect(again.field('criteria').value).toBe('My criterion');
+  expect(again.criteria()).toBe('My criterion');
+  expect(document.querySelector('[data-edit-criteria]')).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(again.button('retry')));
 });
 
 it('a pending start does not overtake input written in the target since', async () => {

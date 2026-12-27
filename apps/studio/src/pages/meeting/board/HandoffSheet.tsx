@@ -11,17 +11,19 @@ import type { WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogPanel,
   DialogTitle,
+  focusRing,
   Select,
   Switch,
   Textarea,
 } from '@corral/react/components';
-import { Check, CircleHelp } from '@corral/react/icons';
+import { Check, CircleHelp, Pencil, Plus } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
@@ -135,12 +137,12 @@ export function HandoffSheet({
   const [advisorEdit, setAdvisor] = useState<{ modelProfile: string } | null>(null);
   const [advisorMenu, setAdvisorMenu] = useState(false);
   const [permissionEdit, setPermissionMode] = useState<MeetingHandoffRequest['permissionMode']>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'send' | 'retry' | null>(null);
   const [error, setError] = useState('');
   const [refused, setRefused] = useState<MeetingHandoffReceipt | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(() => pending !== null);
   const adopting = useRef<{ key: string; commandId: string } | null>(null);
-  const goalField = useRef<HTMLTextAreaElement>(null);
+  const mainButton = useRef<HTMLButtonElement>(null);
   const reason = useReason(refused);
   const why = refused ? (reason ?? t('state.refused')) : null;
 
@@ -175,7 +177,8 @@ export function HandoffSheet({
     modelNotReady(choice, profiles, mode) ||
     reasoningUnsupported(choice, profiles, mode) ||
     (advisor !== null && modelNotReady(advisor, profiles, mode));
-  const locked = busy || pending !== null;
+  const unsure = pending !== null && busy !== 'send';
+  const locked = busy !== null || pending !== null;
   const blocked = locked || !goal.trim() || modelBlocked;
   const drafting = noting(view);
 
@@ -212,9 +215,9 @@ export function HandoffSheet({
       setError(failureText(failure));
     }
   };
-  const attempt = async (work: () => Promise<void>) => {
+  const attempt = async (kind: 'send' | 'retry', work: () => Promise<void>) => {
     if (!api || busy) return;
-    setBusy(true);
+    setBusy(kind);
     setError('');
     setRefused(null);
     try {
@@ -222,7 +225,7 @@ export function HandoffSheet({
     } catch (failure) {
       setError(failureText(failure));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   const decisionFor = async () => {
@@ -245,7 +248,7 @@ export function HandoffSheet({
     return null;
   };
   const send = (action: MeetingHandoffRequest['action']) =>
-    attempt(async () => {
+    attempt('send', async () => {
       const decisionVersionId = await decisionFor();
       if (!decisionVersionId) return;
       const request: MeetingHandoffRequest = {
@@ -266,7 +269,7 @@ export function HandoffSheet({
       await deliver(request);
     });
   const retry = (request: MeetingHandoffRequest) =>
-    attempt(async () => {
+    attempt('retry', async () => {
       if (!api) return;
       const { handoff } = await api.receipt(sessionId, request.commandId);
       if (handoff && !['starting', 'uncertain'].includes(handoff.state)) return accept(handoff);
@@ -309,31 +312,30 @@ export function HandoffSheet({
     <Dialog open={open} onOpenChange={(next) => onOpen(next)}>
       <DialogContent
         size="lg"
-        initialFocus={goalField}
+        initialFocus={mainButton}
         data-handoff-sheet
         className="flex flex-col gap-0 overflow-hidden"
       >
         <DialogHeader>
           <DialogTitle>{tb('handOff')}</DialogTitle>
         </DialogHeader>
-        <DialogPanel className="flex flex-col gap-4 text-body">
-          {pending ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="status" className="min-w-0 flex-1 basis-60">
-                {t('pending')}
-              </p>
-              <Button variant="tertiary" disabled={busy} onClick={() => void retry(pending)}>
-                {t('retry')}
-              </Button>
-            </div>
+        <DialogPanel className="flex flex-col gap-5 text-body">
+          {unsure ? (
+            <p role="status" className="wrap-anywhere">
+              {t('pending')}
+            </p>
           ) : null}
-          <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4">
-            <div className="grid gap-1">
+          <fieldset disabled={locked} className="flex min-w-0 flex-col gap-5">
+            <div className="grid">
               <div className="flex min-h-7 items-center gap-2">
-                <label htmlFor="handoff-goal" className="flex-1 text-caption text-muted-foreground">
+                <label
+                  htmlFor="handoff-goal"
+                  className="flex-1 text-caption text-muted-foreground"
+                  style={semibold}
+                >
                   {t('goal')}
                 </label>
-                {bases.length > 1 ? (
+                {bases.length > 1 && !unsure ? (
                   <Select
                     variant="chip"
                     label={td('candidate')}
@@ -351,22 +353,26 @@ export function HandoffSheet({
                     }))}
                   />
                 ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="compact"
-                  data-ask-draft
-                  disabled={locked || minutesDisabled || drafting}
-                  loading={drafting}
-                  onClick={onMinutes}
-                >
-                  {t('askDraft', { name: nameOf(SECRETARY_ID) })}
-                </Button>
+                {unsure ? null : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    data-ask-draft
+                    disabled={locked || minutesDisabled || drafting}
+                    loading={drafting}
+                    onClick={onMinutes}
+                  >
+                    {t('askDraft', { name: nameOf(SECRETARY_ID) })}
+                  </Button>
+                )}
               </div>
               <Textarea
                 id="handoff-goal"
-                ref={goalField}
-                rows={2}
+                unstyled
+                className={cn(inPlace, 'text-subtitle')}
+                style={semibold}
+                rows={1}
                 maxLength={4000}
                 value={goal}
                 onChange={(event) => edit({ goal: event.target.value })}
@@ -382,11 +388,7 @@ export function HandoffSheet({
             {!sent && lanes.agreed.length ? (
               <Lines id="agreed" title={tb('lanes.agreed')}>
                 {lanes.agreed.map(({ id, card }) => (
-                  <Line
-                    key={id}
-                    icon={<Check className="size-4 text-success" />}
-                    text={card.text}
-                  />
+                  <Line key={id} icon={dot} text={card.text} />
                 ))}
               </Lines>
             ) : null}
@@ -402,20 +404,12 @@ export function HandoffSheet({
                 ))}
               </Lines>
             ) : null}
-            <div className="grid gap-1">
-              <label htmlFor="handoff-criteria" className="text-caption text-muted-foreground">
-                {t('criteria')}
-              </label>
-              <Textarea
-                id="handoff-criteria"
-                rows={Math.min(6, Math.max(3, criteria.length + 1))}
-                placeholder={t('criteriaPlaceholder')}
-                value={written}
-                onChange={(event) =>
-                  edit({ criteria: { text: event.target.value, ruled: ruledCriteria(view) } })
-                }
-              />
-            </div>
+            <Criteria
+              lines={criteria}
+              text={written}
+              locked={locked}
+              onChange={(text) => edit({ criteria: { text, ruled: ruledCriteria(view) } })}
+            />
             {sent ? (
               <details data-draft-rest className="min-w-0">
                 <summary className="text-caption text-muted-foreground">
@@ -534,8 +528,8 @@ export function HandoffSheet({
             </p>
           ) : null}
         </DialogPanel>
-        <DialogFooter className="mt-4 items-center">
-          <div className="me-auto min-w-0">
+        <DialogFooter className="mt-4 flex-wrap items-center">
+          <div className="me-auto min-w-0 whitespace-nowrap">
             <AutoModelMenu
               value={choice}
               profiles={menuProfiles}
@@ -550,12 +544,16 @@ export function HandoffSheet({
             {tb('cancel')}
           </Button>
           <Button
+            ref={mainButton}
             data-handoff-start
-            disabled={blocked}
-            loading={busy}
-            onClick={() => void send('start')}
+            onKeyDown={(event) => {
+              if (event.repeat) event.preventDefault();
+            }}
+            disabled={unsure ? busy !== null : blocked}
+            loading={busy !== null}
+            onClick={() => void (pending ? retry(pending) : send('start'))}
           >
-            {t('start')}
+            {t(unsure ? 'retry' : 'start')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -577,6 +575,98 @@ const criteriaOf = (edit: CriteriaEdit | null, base: HandoffBase, view: MeetingV
 
 const emptied = (lines: Omit<MeetingDecisionContent, 'goal'>) =>
   Object.fromEntries(Object.keys(lines).map((field) => [field, []]));
+
+const inPlace =
+  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-md transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
+
+const dot = (
+  <span className="mt-1.5 ms-1.5 me-1 block size-1.5 rounded-full bg-muted-foreground/60" />
+);
+
+function Criteria({
+  lines,
+  text,
+  locked,
+  onChange,
+}: {
+  lines: readonly string[];
+  text: string;
+  locked: boolean;
+  onChange(text: string): void;
+}) {
+  const t = useTranslations('MeetingsHandoff');
+  const [editing, setEditing] = useState(false);
+  if (editing && !locked)
+    return (
+      <div className="grid gap-1">
+        <label
+          htmlFor="handoff-criteria"
+          className="text-caption text-muted-foreground"
+          style={semibold}
+        >
+          {t('criteria')}
+        </label>
+        <Textarea
+          id="handoff-criteria"
+          ref={focusAtEnd}
+          unstyled
+          className={inPlace}
+          rows={2}
+          placeholder={t('criteriaPlaceholder')}
+          value={text}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
+    );
+  if (!lines.length)
+    return locked ? null : (
+      <Button
+        type="button"
+        variant="ghost"
+        size="compact"
+        leadingIcon={Plus}
+        data-edit-criteria
+        className="-ms-2 self-start"
+        onClick={() => setEditing(true)}
+      >
+        {t('criteria')}
+      </Button>
+    );
+  return (
+    <div className="relative -mx-1 -my-0.5 px-1 py-0.5">
+      {locked ? null : (
+        <button
+          type="button"
+          data-edit-criteria
+          aria-label={t('editCriteria')}
+          title={t('editCriteria')}
+          className={cn(
+            'absolute inset-0 flex cursor-text justify-end rounded-md px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground motion-reduce:transition-none',
+            focusRing,
+          )}
+          onClick={() => setEditing(true)}
+        >
+          <Pencil aria-hidden="true" className="size-3.5" />
+        </button>
+      )}
+      <div className="pointer-events-none relative">
+        <Lines id="criteria" title={t('criteria')}>
+          {lines
+            .map((text, at) => ({ text, key: `${at}:${text}` }))
+            .map(({ text, key }) => (
+              <Line key={key} icon={dot} text={text} />
+            ))}
+        </Lines>
+      </div>
+    </div>
+  );
+}
+
+function focusAtEnd(node: HTMLTextAreaElement | null) {
+  if (!node) return;
+  node.focus();
+  node.setSelectionRange(node.value.length, node.value.length);
+}
 
 function Lines({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (

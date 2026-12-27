@@ -338,6 +338,7 @@ export function RunResult({
             <Checks
               checks={bundle.checks.filter((row) => !outcome?.checkIds.includes(row.commandId))}
               queue={bundle.checkQueue.filter((row) => !outcome?.checkIds.includes(row.commandId))}
+              commandSaid={Boolean(bundle.verdict) && !checksAbove}
             />
             <Criteria criteria={bundle.criteria} onOpen={briefed ? onOpenBrief : undefined} />
             <Proposals bundle={bundle} />
@@ -624,9 +625,11 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
 function Checks({
   checks,
   queue,
+  commandSaid,
 }: {
   checks: readonly BundleCheck[];
   queue: RunResultBundle['checkQueue'];
+  commandSaid: boolean;
 }) {
   const t = useTranslations('RunResult');
   const tk = useTranslations('Checks');
@@ -667,11 +670,12 @@ function Checks({
       })}
       {queued.map((entry) => {
         const tone = entry.state === 'running' ? 'running' : 'waiting';
-        const reason = entry.missingCommand
-          ? errors('checkCommandNotFound', { command: entry.missingCommand })
-          : entry.reason
-            ? tq(`reason.${entry.reason}`)
-            : undefined;
+        const reason =
+          entry.missingCommand && !commandSaid
+            ? errors('checkCommandNotFound', { command: entry.missingCommand })
+            : entry.reason
+              ? tq(`reason.${entry.reason}`)
+              : undefined;
         return (
           <li
             key={`queue:${entry.commandId}`}

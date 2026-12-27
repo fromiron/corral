@@ -2717,6 +2717,57 @@ describe('the outline of a meeting', () => {
     await choose('dissent:d_board');
     expect(panel()?.hidden).toBe(false);
     expect(outcome()).toBeNull();
+    const lanes = [...(panel()?.querySelectorAll('[data-decision-lane]') ?? [])];
+    expect(lanes.map((lane) => lane.getAttribute('data-decision-lane')).slice(0, 2)).toEqual([
+      'decide',
+      'work',
+    ]);
+    await open();
+    expect(
+      listed()?.querySelector('[data-outline-item="handoff:session_1:handoff_1"]')?.textContent,
+    ).toContain('needs_revision');
+  });
+
+  it('puts the result of the work above the question about it, with its failed checks by name', async () => {
+    const { rounds } = releaseDay();
+    const workResult = {
+      diagnostics: {
+        decisionVersionId: 'v1',
+        targetSessionId: 'work',
+        runId: 'run_secret',
+        artifactVersionId: null,
+      },
+      phase: 'needs_revision',
+      status: 'succeeded',
+      round: 2,
+      text: 'One service stays.',
+      shortened: false,
+      points: [],
+      checks: [
+        { name: 'Unit', verdict: 'pass' },
+        { name: 'Checkout', verdict: 'fail' },
+        { name: 'Smoke', verdict: 'not run' },
+      ],
+    } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
+    const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
+    await mount(
+      releaseDay({ rounds: [asked] }),
+      {},
+      handoffs(async () => ({ handoffs: [receipt] })),
+    );
+    const card = document.querySelector('[data-meeting-work-result]')!;
+    await vi.waitFor(() => expect(card.querySelector('a')?.textContent).toBe('Release work'));
+    const words = [...card.querySelectorAll('[data-outcome]')].map((word) => word.textContent);
+    expect(words).toEqual([
+      'needs_revision',
+      'checksFailed: Checkout',
+      'checksUnjudged: Smoke',
+      'automaticFixes',
+    ]);
+    expect(card.textContent).toContain('One service stays.');
+    const bubble = card.nextElementSibling;
+    expect(bubble?.textContent).toContain('Does it fit?');
+    expect(bubble?.textContent).not.toContain('One service stays.');
   });
 
   it('keeps the other kinds when the handoffs cannot be read, and reads only them again', async () => {

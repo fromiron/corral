@@ -750,7 +750,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
   };
   const sheet = await openHandoff(page);
   const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
-  const start = sheet.getByRole('button', { name: 'Start', exact: true });
+  const start = sheet.getByRole('button', { name: 'Start work', exact: true });
   await goal.fill('Measure before releasing');
   await sheet.getByText('Options', { exact: true }).click();
   await sheet.getByRole('combobox', { name: 'Target conversation', exact: true }).click();
@@ -912,11 +912,10 @@ test.describe('default simulation', () => {
     const sheet = page.getByRole('dialog', { name: 'Hand off to work', exact: true });
     const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
     await expect(goal).toHaveValue('Try the meeting handoff in simulation');
-    await expect(goal).toBeFocused();
     await expect(goal).toBeInViewport({ ratio: 1 });
-    await expect(sheet.getByRole('button', { name: 'Start', exact: true })).toBeInViewport({
-      ratio: 1,
-    });
+    const start = sheet.getByRole('button', { name: 'Start work', exact: true });
+    await expect(start).toBeFocused();
+    await expect(start).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       320,
     );

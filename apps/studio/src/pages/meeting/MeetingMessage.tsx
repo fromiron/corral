@@ -1,7 +1,7 @@
 import {
   type MeetingConfig,
+  type MeetingHandoffReceipt,
   type MeetingView,
-  type MeetingWorkResult,
   SECRETARY_ID,
   type TextAttachment,
 } from '@corral/contracts';
@@ -13,6 +13,7 @@ import { useMeetingPeople } from '../../workbench/meetingPeople.ts';
 import { useQuoteHome } from '../../workbench/quoteHome.ts';
 import { SentQuotes } from '../../workbench/ReplySelection.tsx';
 import { isQuote, TextAttachmentList } from '../../workbench/TextAttachments.tsx';
+import { WorkResultCard } from './WorkResultCard.tsx';
 
 type RoundView = MeetingView['rounds'][number];
 
@@ -27,34 +28,17 @@ function MeetingQuotes({
   return <SentQuotes attachments={attachments} owner={roundId} onReveal={openHome} />;
 }
 
-function WorkResultCard({ result }: { result: MeetingWorkResult }) {
-  const t = useTranslations('MeetingsHandoff');
-  const phase = useTranslations('WorkResult');
-  return (
-    <section
-      data-meeting-work-result
-      className="min-w-0 max-w-full rounded-lg bg-muted p-3 text-caption"
-    >
-      <h3>
-        {t('workResult')} · {phase(result.phase)}
-      </h3>
-      {result.text ? (
-        <p className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{result.text}</p>
-      ) : null}
-      {result.shortened ? <p className="text-muted-foreground">{t('resultShortened')}</p> : null}
-    </section>
-  );
-}
-
 export function MeetingMessage({
   sessionId,
   round,
   config,
+  handoffs,
   queuedBehindTeam,
 }: {
   sessionId: string;
   round: RoundView;
   config: MeetingConfig;
+  handoffs: readonly MeetingHandoffReceipt[];
   queuedBehindTeam?: boolean;
 }) {
   const t = useTranslations('Meetings');
@@ -85,7 +69,7 @@ export function MeetingMessage({
     );
   return (
     <div className="chat-turn flex flex-col items-end gap-1">
-      {round.workResult ? <WorkResultCard result={round.workResult} /> : null}
+      {round.workResult ? <WorkResultCard result={round.workResult} handoffs={handoffs} /> : null}
       <ChatMessage
         from="user"
         layout={false}

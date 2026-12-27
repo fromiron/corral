@@ -27,6 +27,7 @@ import { useTranslations } from 'use-intl';
 import { DecisionDocument } from './DecisionDocument.tsx';
 import {
   AskAgainButton,
+  CheckRows,
   OutcomeWords,
   resultSpeakers,
   useHandoffOutcome,
@@ -71,7 +72,6 @@ export function HandoffRow({
   onAct: (action: HandoffAction, askedId?: string) => void;
 }) {
   const t = useTranslations('MeetingsHandoff');
-  const verdicts = useTranslations('WorkResult.verdict');
   const age = useSessionAge();
   const details = useId();
   const [open, setOpen] = useState(false);
@@ -278,22 +278,7 @@ export function HandoffRow({
               </ul>
             </section>
           ) : null}
-          {rows.length ? (
-            <section className="grid gap-1">
-              <h3 className="text-caption text-muted-foreground">{t('checks')}</h3>
-              <ul className="grid gap-1">
-                {rows.map((check) => (
-                  <li key={check.verificationId} className="flex min-w-0 items-center gap-2">
-                    <AgentStatusIcon status={check.verdict === 'pass' ? 'done' : 'failed'} />
-                    <span className="min-w-0 wrap-anywhere">{check.name}</span>
-                    <span className="text-caption text-muted-foreground">
-                      {verdicts(check.verdict === 'pass' ? 'pass' : 'fail')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
+          <CheckRows rows={rows} />
           <MeetingDiagnostics
             text={[
               `${t('decisionVersion')} · ${receipt.decisionVersionId}`,
