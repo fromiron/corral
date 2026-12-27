@@ -9,13 +9,12 @@ import {
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
 import { effectiveReviewDecisions } from './effective-review-decisions.ts';
-import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
+import { digest, observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
 import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
-// Review comments, decisions, applying to the linked folder and reverting. Comments and
-// decisions are fixed to two trees; applying writes the approved tree's immutable contents and
-// records each file's outcome; reverting undoes only what was applied and is unchanged since.
+// Comments and decisions refer to two trees. Applying the approved tree records each file's
+// outcome. Reverting undoes only what was applied and is unchanged since.
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const now = (clock: Clock) => clock.nowIso();
@@ -303,6 +302,7 @@ export class ReviewService {
   recordBatch(
     sessionId: string,
     input: {
+      commandId?: string;
       commentIds: string[];
       intent: 'steer' | 'next';
       runId: string | null;
@@ -312,34 +312,49 @@ export class ReviewService {
       detail: string | null;
     },
   ): string {
-    const id = `batch_${randomUUID().slice(0, 8)}`;
-    this.db.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO feedback_batches (id, session_id, intent, run_id, execution_id, text, state,
-             detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          sessionId,
-          input.intent,
-          input.runId,
-          input.executionId,
-          input.text,
-          input.sent ? 'sent' : 'refused',
-          input.detail,
-          now(this.clock),
-        );
-      if (input.sent) {
-        const mark = this.db.prepare(
-          `UPDATE review_comments SET state = 'submitted', batch_id = ?, updated_at = ?
-           WHERE id = ? AND session_id = ? AND state = 'draft'`,
-        );
-        for (const commentId of input.commentIds)
-          mark.run(id, now(this.clock), commentId, sessionId);
-      }
-    })();
-    return id;
+    // Refused and reopened drafts cannot reliably identify the original comment set.
+    const prefix = input.commandId && `batch_${digest(input.commandId).slice(0, 32)}_`;
+    const id = prefix
+      ? prefix + digest({ ...input, sessionId, commentIds: [...new Set(input.commentIds)].sort() })
+      : `batch_${randomUUID().slice(0, 8)}`;
+    return this.db
+      .transaction(() => {
+        if (prefix) {
+          const prior = this.db
+            .prepare<[string], { id: string }>('SELECT id FROM feedback_batches WHERE id GLOB ?')
+            .get(`${prefix}*`);
+          if (prior) {
+            if (prior.id !== id) throw new ResultRefusal('IDEMPOTENCY_CONFLICT');
+            return prior.id;
+          }
+        }
+        this.db
+          .prepare(
+            `INSERT INTO feedback_batches (id, session_id, intent, run_id, execution_id, text, state,
+               detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            id,
+            sessionId,
+            input.intent,
+            input.runId,
+            input.executionId,
+            input.text,
+            input.sent ? 'sent' : 'refused',
+            input.detail,
+            now(this.clock),
+          );
+        if (input.sent) {
+          const mark = this.db.prepare(
+            `UPDATE review_comments SET state = 'submitted', batch_id = ?, updated_at = ?
+             WHERE id = ? AND session_id = ? AND state = 'draft'`,
+          );
+          for (const commentId of input.commentIds)
+            mark.run(id, now(this.clock), commentId, sessionId);
+        }
+        return id;
+      })
+      .immediate();
   }
 
   // ── decisions ───────────────────────────────────────────────────────────────

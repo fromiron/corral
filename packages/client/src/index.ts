@@ -4341,6 +4341,7 @@ export class WorkspacesApi {
   recordFeedback(
     sessionId: string,
     batch: {
+      commandId?: string;
       commentIds: string[];
       intent: 'steer' | 'next';
       runId: string | null;

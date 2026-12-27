@@ -4684,6 +4684,7 @@ async function createCorralServer(
     guarded(async (request, reply) => {
       const body = parse(
         z.strictObject({
+          commandId: Identifier.optional(),
           commentIds: z.array(Identifier).min(1).max(100),
           intent: z.enum(['steer', 'next']),
           runId: Identifier.nullable(),
