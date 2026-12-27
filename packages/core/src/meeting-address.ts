@@ -40,7 +40,7 @@ const KO = {
   vocative: new RegExp(`^(?:이?[야아]${MARK.boundary}|\\s?(?:님|씨)${MARK.boundary})`, 'u'),
   topic: /^(?:이는|은|는|도)\s*/u,
   speaker: /^(?:(?:이|가|께서)\s*|\s+)/u,
-  conditional: /^\p{Script=Hangul}+면[\s,，、]/u,
+  conditional: /^(?!(?:대?답|답변|말|설명|얘기|이야기)(?:하|해))\p{Script=Hangul}+면[\s,，、]/u,
   answer:
     /^(?:(?:대?답|답변|말|설명|얘기|이야기)해|알려|대?답\s?좀)(?:\s*(?:줘요?|주세요|봐요?|주라))?(?!\p{L})/u,
   view: /^(?:어때요?|어떄|어떠세요|어떻게\s*(?:생각|보시|봐)\S*|(?:동의|찬성|반대|추천)해(?:요|줘)?)[?？!！.。~…]*$/u,
@@ -102,6 +102,7 @@ function asksView(text: string) {
   );
 }
 
+const POLITE_END = /^(?:(?:해\s*)?(?:주세요|줘요?)|please)?[.!。！]*$/iu;
 const directlyAsks = (after: string) => asksForReply(afterPause(after)) || asksView(after);
 
 function asksGroup(text: string, group = GROUP) {
@@ -179,7 +180,7 @@ export function readMeetingAddress(
 
   const ruledOut = new RegExp(
     [
-      `${MARK.letterBefore}(${chain})(?:\\s?(?:님|씨))?(?:\\s?(?:은|는|이|가|을|를|만|도))?\\s*(?:(?:말고|빼고|빼면|제외(?:하고)?)요?|없이|${KO.silence.source})`,
+      `${MARK.letterBefore}(${chain})(?:\\s?(?:님|씨))?(?:\\s?(?:은|는|이|가|을|를|만|도))?\\s*(?:(?:말고|빼고|빼면|제외(?:하고)?)요?|빼(?=\\s*(?:주세요|줘))|없이|${KO.silence.source})`,
       `\\b(?:except(?:\\s+for)?|other than|besides|but not)\\s+(${chain})${MARK.boundary}`,
       `${MARK.notLatinOrHangulBefore}(${chain})${MARK.honorific}?\\s*(?:以外|抜きで?|を除いて|を除き|を除く|は除いて|なしで|[はも]?${JA.silence.source})`,
     ].join('|'),
@@ -205,8 +206,7 @@ export function readMeetingAddress(
         const condition = /(?:없이|なしで)$/u.test(phrase) || (ko && KO.conditional.test(next));
         const group = asksGroup(next, OTHERS) || (!condition && callsEveryone(without));
         const correction =
-          /^[.!。！]*$/u.test(next) &&
-          ((everyone && index === 0) || ids.some((id) => asked.has(id)));
+          POLITE_END.test(next) && ((everyone && index === 0) || ids.some((id) => asked.has(id)));
         const explicit = KO.silence.test(phrase) || JA.silence.test(phrase) || correction;
         const reply = asksForReply(next) || asksGroup(next) || calledFirst(next).length > 0;
         if (!explicit && !group && !reply) return phrase;

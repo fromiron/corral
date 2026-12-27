@@ -3076,11 +3076,19 @@ export class Coordinator {
             : limit,
         };
     if (handoff?.automaticChecks) {
-      const dropped = checkIds.filter((id) => !checks?.checkIds.includes(id));
-      if (dropped.length)
+      const earlier = continuation
+        ? this.store.getWorkRequest(continuation.source.snapshot.requestId)?.checks
+        : undefined;
+      const dropped = new Set([
+        ...(earlier ?? []).flatMap((check) =>
+          check.advisory === 'unavailable' && !check.verificationId ? [check.commandId] : [],
+        ),
+        ...checkIds.filter((id) => !checks?.checkIds.includes(id)),
+      ]);
+      if (dropped.size)
         work.checks = [
           ...(work.checks ?? []),
-          ...dropped.map(
+          ...[...dropped].map(
             (commandId): WorkCheck => ({
               runId,
               commandId,

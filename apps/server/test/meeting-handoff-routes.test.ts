@@ -904,21 +904,21 @@ function afterCheckPreview(change: (id: string) => void | Promise<void>) {
   });
 }
 
-it.each(['admission', 'repair', 'recovery'])(
+it.each(['admission', 'admission before a restart', 'repair', 'recovery'])(
   'drops only the check whose script lost trust at %s',
   async (stage) => {
     const f = await gitMeeting(null, true, ['lint', 'unit']);
     const gate = stage === 'admission' ? null : f.pause(1);
     const revoke = (id: string) => writeFileSync(join(f.target(id), 'lint.sh'), 'echo changed');
-    if (!gate) afterCheckPreview(revoke);
+    if (stage.startsWith('admission')) afterCheckPreview(revoke);
     let current = { server: f.server, handoffs: f.handoffs };
     const { handoff } = await f.handoffs.send(f.id, f.request);
     f.target(handoff.targetSessionId);
     if (gate) {
       await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
       revoke(handoff.targetSessionId);
-      if (stage === 'recovery') current = await f.interrupt(gate);
-      else gate.open();
+      if (stage === 'repair') gate.open();
+      else current = await f.interrupt(gate);
     }
     const { coordinator } = current.server;
     const receipt = await vi.waitFor(async () => {
