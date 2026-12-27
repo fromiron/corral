@@ -215,6 +215,22 @@ it.each(['copy_changed', 'original_changed', 'scope_mismatch'])(
   },
 );
 
+it('offers a retry when the plan refresh fails after an original change', async () => {
+  const workspaces = server(wholeCopyPlan([planFile('own.ts')]));
+  const view = await mount(workspaces);
+  workspaces.applyWholeCopy.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason: 'original_changed' }),
+  );
+  const fresh = wholeCopyPlan([planFile('own.ts'), planFile('new.ts')], 'f');
+  workspaces.wholeCopyPlan.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(fresh);
+  await press(applyButton(view));
+  expect(view.textContent).toContain('RunResult.planFailed');
+  expect(applyButton(view)).toBeNull();
+  await press(named(view, 'Files.retry'));
+  expect(applyButton(view)?.textContent).toBe('RunResult.apply{"count":2}');
+  expect(workspaces.applyWholeCopy).toHaveBeenCalledOnce();
+});
+
 it('an apply that was not answered is looked up by its own operation before anything is sent again', async () => {
   const workspaces = server(wholeCopyPlan([planFile('own.ts')]));
   const view = await mount(workspaces);

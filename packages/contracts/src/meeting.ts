@@ -4,7 +4,7 @@ import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ModelChoice } from './model-choice.ts';
 import { ReasoningPolicy } from './reasoning.ts';
-import { RunStatus, WorkPhase } from './states.ts';
+import { CheckQueueReason, RunStatus, WorkPhase } from './states.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
 // persisted IDs for history, cancellation and replay; they are not a conversation limit.
@@ -262,6 +262,15 @@ export const MeetingWorkResult = z.strictObject({
       reason: z.string().optional(),
     }),
   ),
+  additionalChecks: z
+    .array(
+      z.strictObject({
+        name: z.string(),
+        reason: CheckQueueReason.nullable(),
+        missingCommand: z.string().optional(),
+      }),
+    )
+    .optional(),
   review: z.string().optional(),
   goal: z.string().optional(),
   adoption: z.string().optional(),

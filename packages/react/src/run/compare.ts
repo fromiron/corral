@@ -6,7 +6,12 @@ import type {
   VerificationReport,
 } from '@corral/contracts';
 import type { RunSnapshot } from '@corral/core';
-import { type RunProjection, usageTotals } from '@corral/core';
+import {
+  type RunProjection,
+  summarizeChecks,
+  type UnconfirmedCheck,
+  usageTotals,
+} from '@corral/core';
 import { estimateRunCost, type ModelPrices } from './cost.ts';
 
 export function comparisonSlots<T extends { projection: RunProjection }>(
@@ -83,6 +88,8 @@ export interface RunCheckLine {
   id: string;
   name: string;
   verdict: CheckVerdict;
+  unconfirmed?: UnconfirmedCheck;
+  advisory?: 'already_failing' | 'baseline_unavailable';
 }
 
 export function runCheckLines(
@@ -238,46 +245,50 @@ export function tokensLabel(
     : say.number(usage.outputTokens);
 }
 
-export type AttemptCheck =
+export type AttemptCheck = {
+  unconfirmed?: UnconfirmedCheck[];
+  advised?: { name: string; advisory: 'already_failing' | 'baseline_unavailable' }[];
+} & (
   | { kind: 'counts'; passed: number; failed: string[]; total: number }
   | { kind: 'waiting' }
   | { kind: 'not_checked' }
   | { kind: 'no_record' }
-  | { kind: 'skipped'; reason: CheckQueueReason | null };
+  | { kind: 'skipped'; reason: CheckQueueReason | null }
+);
 
 type CheckSource = {
   changes: Pick<RunResultBundle['changes'], 'kind'> & { reason?: string };
   checks: readonly Pick<
     RunResultBundle['checks'][number],
-    'commandId' | 'name' | 'state' | 'verdict' | 'matchesFinalTree'
+    'commandId' | 'name' | 'state' | 'verdict' | 'matchesFinalTree' | 'matchesQueue' | 'advisory'
   >[];
-  checkQueue: RunResultBundle['checkQueue'];
+  checkQueue: readonly RunResultBundle['checkQueue'][number][];
 };
 
 export function attemptChecks(bundle: CheckSource | null, live: boolean): AttemptCheck {
   if (!bundle) return { kind: live ? 'waiting' : 'no_record' };
-  const here = bundle.checks.filter((check) => check.matchesFinalTree);
-  if (
-    bundle.checkQueue.some((entry) => entry.state !== 'skipped') ||
-    here.some((check) => check.state === 'queued' || check.state === 'running')
-  )
-    return { kind: 'waiting' };
-  const ended = new Map<string, (typeof here)[number]>();
-  for (const check of here)
-    if (check.state === 'completed' && check.verdict !== 'not_evaluated')
-      ended.set(check.commandId, check);
-  if (ended.size) {
-    const verdicts = [...ended.values()];
+  const { passed, failed, advised, pending, unconfirmed } = summarizeChecks(
+    bundle.checks,
+    bundle.checkQueue,
+  );
+  const notes = {
+    ...(advised.length ? { advised } : {}),
+    ...(unconfirmed.length ? { unconfirmed } : {}),
+  };
+  if (pending.length) return { kind: 'waiting', ...notes };
+  const total = passed.length + failed.length;
+  if (total)
     return {
       kind: 'counts',
-      passed: verdicts.filter((check) => check.verdict === 'pass').length,
-      failed: verdicts.filter((check) => check.verdict === 'fail').map((check) => check.name),
-      total: verdicts.length,
+      passed: passed.length,
+      failed: failed.map((check) => check.name),
+      total,
+      ...notes,
     };
-  }
   const skipped = bundle.checkQueue.find((entry) => entry.state === 'skipped');
-  if (skipped) return { kind: 'skipped', reason: skipped.reason };
+  if (skipped) return { kind: 'skipped', reason: skipped.reason, ...notes };
   return {
+    ...notes,
     kind:
       bundle.changes.kind === 'unavailable' && bundle.changes.reason !== 'no_workspace'
         ? 'no_record'
@@ -360,20 +371,38 @@ export function checkLinesOf(
   bundle: Pick<RunResultBundle, 'changes' | 'checks' | 'checkQueue'>,
 ): RunCheckLine[] | null {
   if (bundle.changes.kind !== 'snapshot') return null;
-  const lines = runCheckLines(
-    registered,
-    bundle.checks.toReversed().map((check) => ({
-      commandId: check.commandId,
-      name: check.name,
-      tree: check.tree,
-      report: check,
-    })),
-    bundle.changes.to,
+  const { passed, failed, advised, pending, unconfirmed } = summarizeChecks(
+    bundle.checks,
+    bundle.checkQueue,
   );
-  const waiting = new Set(
-    bundle.checkQueue.flatMap((entry) => (entry.state === 'skipped' ? [] : [entry.commandId])),
+  const lines = new Map<string, RunCheckLine>(
+    registered.map(({ id, name }) => [id, { id, name, verdict: 'none' }]),
   );
-  return lines.map((line) =>
-    line.verdict === 'none' && waiting.has(line.id) ? { ...line, verdict: 'waiting' } : line,
-  );
+  for (const check of [...passed, ...failed, ...advised]) {
+    const id = check.commandId;
+    const name = check.name || lines.get(id)?.name || id;
+    const { advisory } = check;
+    lines.set(id, {
+      id,
+      name,
+      verdict: check.verdict === 'pass' ? 'pass' : 'fail',
+      ...(advisory && advisory !== 'unavailable' ? { advisory } : {}),
+    });
+  }
+  for (const id of pending) {
+    const name =
+      bundle.checkQueue.findLast((entry) => entry.commandId === id && entry.state !== 'skipped')
+        ?.name ||
+      bundle.checks.findLast(
+        (check) => check.commandId === id && check.matchesFinalTree && check.matchesQueue !== false,
+      )?.name ||
+      lines.get(id)?.name ||
+      id;
+    lines.set(id, { id, name, verdict: 'waiting' });
+  }
+  for (const check of unconfirmed) {
+    const id = check.commandId;
+    lines.set(id, { id, name: check.name, verdict: 'inconclusive', unconfirmed: check });
+  }
+  return [...lines.values()];
 }

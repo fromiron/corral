@@ -1430,6 +1430,7 @@
       "pass": "Passed",
       "fail": "Failed",
       "inconclusive": "Inconclusive",
+      "unconfirmed": "Not confirmed",
       "none": "Not checked"
     },
     "checkLink": "{check}: {verdict}, open checks",
@@ -1790,6 +1791,16 @@
     "queueCancelled": "Queued request cancelled. Your draft is still here.",
     "queueAlreadyStarted": "This request already started. If it’s still running, use Stop in the composer.",
     "queueChanged": "The queued request changed. Check its status in the conversation.",
+    "queueEditStorage": "Couldn’t save recovery details in this tab. The request is still in the queue.",
+    "queueHeldTextLimit": "The request left the queue and is held in this tab. A request holds up to {max, number} text attachments. Remove {over, number} from the draft and try again.",
+    "queueHeldImageLimit": "The request left the queue and is held in this tab. You can attach up to {max, number} images. Remove {over, number} from the draft and try again.",
+    "queueHeldDraftChanged": "The request left the queue and is held in this tab. The draft changed in another window. Copy your edits before reloading this tab.",
+    "queueHeldDraftBlocked": "Couldn’t add the request to the draft. Both drafts and the request held in this tab are unchanged. Copy your edits, then reload this tab.",
+    "queueHeldStorage": "The request left the queue and is held in this tab. Couldn’t save the draft. Check your browser storage and try again.",
+    "queueRestoreToDraft": "Add to draft",
+    "queueDraftChanged": "Not moved. The draft changed in another window. The input is unchanged.",
+    "queueTextLimit": "Not moved. A request holds up to {max, number} text attachments. Remove {over, number} from the draft, then try again.",
+    "queueImageLimit": "Not moved. A request holds up to {max, number} images. Remove {over, number} from the draft, then try again.",
     "queueChangeUnknown": "Could not confirm the queue change. Check the queue before trying again.",
     "modelNotReady": "{model} is not connected",
     "replyLabel": "Assistant reply"
@@ -1805,6 +1816,24 @@
     "checksHint": "Commands run without a shell in a conversation's worktree, only when you press Run. One per line: name = command and arguments.",
     "saveChecks": "Save checks",
     "checksPlaceholder": "Tests = pnpm test",
+    "checkErrors": {
+      "heading": "Not saved. Fix {count, plural, one {# line} other {# lines}}.",
+      "notSaved": "Not saved.",
+      "limit": "You can save up to {max, number} checks. Remove {over, plural, one {# check} other {# checks}}.",
+      "more": "{count, plural, one {# more line} other {# more lines}} to fix.",
+      "line": "Line {line}: {reason}",
+      "reason": {
+        "format": "write it as name = command",
+        "name": "the name is missing",
+        "nameLength": "the name can have up to {max} characters",
+        "command": "the command is missing",
+        "quote": "a quote is not closed",
+        "emptyArgument": "an argument can’t be empty",
+        "parts": "the command and arguments can have up to {max, number} parts",
+        "argumentLength": "each command or argument can have up to {max, number} characters",
+        "nul": "contains a character that can’t be used (NUL)"
+      }
+    },
     "setupHeading": "Setup command",
     "setupCache": "Reuse the package cache and install dependencies in each worktree. If setup fails, check the lockfile and cache permissions.",
     "addSetupCommand": "Add {command}",
@@ -2097,6 +2126,7 @@
     "ownerUnconfirmed": "Write unconfirmed",
     "checks": {
       "fail": "{count, plural, one {# check failed} other {# checks failed}}",
+      "unconfirmed": "{count, plural, one {# check} other {# checks}} not confirmed",
       "open": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
       "running": "Checking",
       "pass": "{count, plural, one {# check passed} other {# checks passed}}",
@@ -2158,6 +2188,7 @@
       "waiting": "Waiting"
     },
     "earlier": "Earlier content",
+    "earlierSettings": "Excluded from this count",
     "required": "{count, number} required",
     "advisory": "{count, number} advisory",
     "before": "{name}, before",
@@ -2173,6 +2204,8 @@
     "wholeWorktree": "This plan covers the entire current worktree.",
     "nothing": "Nothing to apply to the source folder.",
     "held": "Apply after the run ends.",
+    "planMismatch": "The displayed changes and the apply plan don’t match. Check again before applying.",
+    "latestChecks": "Latest checks",
     "planChanged": "Things changed meanwhile, so the plan was read again. Check it, then apply again.",
     "planFailed": "The apply plan could not be read.",
     "planGone": {
@@ -5807,6 +5840,15 @@
     "openRun": "Open run",
     "stopRound": "Stop answering",
     "message": "Meeting message",
+    "draftParticipantsChanged": "Participants changed, so saved recipients or answer mode couldn’t be restored. Check before sending.",
+    "receiptChecking": "Checking whether the message was received…",
+    "receiptUnknown": "We couldn’t confirm the message was received. Your draft is unchanged.",
+    "receiptMissing": "The message was not received. Your draft is unchanged.",
+    "receiptMissingEdited": "The previous message was not received. Your current draft will be sent as a new message.",
+    "receiptEdited": "We couldn’t confirm the previous message was received. Your current draft will be sent as a new message.",
+    "receiptConfirmed": "Message received.",
+    "checkReceipt": "Check receipt",
+    "sendAgain": "Send again",
     "placeholder": "Write a message",
     "send": "Send",
     "queued": "Waiting message",
@@ -6285,8 +6327,13 @@
     "automaticFixes": "{count, plural, one {# automatic fix} other {# automatic fixes}}",
     "checksRunning": "Checks running",
     "checksWaiting": "Checks waiting to start",
-    "checksMissing": "Not checked: {commands} not found",
+    "requiredChecksPassed": "{count, plural, one {# required check} other {# required checks}} passed",
+    "requiredChecksFailed": "{failed, number} of {count, plural, one {# required check} other {# required checks}} failed",
+    "checksUnconfirmed": "{count, plural, one {# check} other {# checks}} not confirmed — {detail}",
+    "additionalChecksUnconfirmed": "{count, plural, one {# additional check} other {# additional checks}} not confirmed — {detail}",
     "checksUnjudged": "{count, plural, one {# check} other {# checks}} not confirmed",
+    "requiredChecksUnjudged": "{count, plural, one {# required check} other {# required checks}} not confirmed",
+    "additionalCheck": "Additional check · {reason}",
     "checksAlreadyFailing": "Already failing before the work",
     "checksNoBaseline": "Failed, earlier result unknown",
     "checksNone": "No checks recorded",
@@ -8237,6 +8284,9 @@
     "skipped": "Not checked · {reason}",
     "passed": "{passed, number}/{total, number} passed",
     "failed": "{count, number} failed",
+    "unconfirmed": "{count, number} not confirmed",
+    "attemptsUnconfirmed": "{count, plural, one {# attempt has} other {# attempts have}} unconfirmed checks",
+    "commandMissing": "{command} not found",
     "reason": {
       "run_live": "waiting for another automatic check to finish",
       "slots_held": "waiting for a check slot",
@@ -8245,7 +8295,12 @@
       "fingerprint_unavailable": "environment could not be read",
       "direct_mode": "works in the source folder",
       "copy_unavailable": "no copy to check in",
-      "start_failed": "could not start"
+      "start_failed": "could not start",
+      "cancelled": "cancelled",
+      "error": "check error",
+      "inconclusive": "inconclusive",
+      "not_evaluated": "no verdict",
+      "unavailable": "result unavailable"
     }
   },
   "Claims": {
@@ -8257,6 +8312,27 @@
     "missing": "No report",
     "unavailable": "Report unreadable",
     "notOffered": "No report tool",
+    "citations": "{total, plural, =0 {No citations} one {{confirmed, number}/{total, number} citation confirmed} other {{confirmed, number}/{total, number} citations confirmed}}",
+    "viewUncited": "View claims · No citations",
+    "record": "Cited reference",
+    "file": "File",
+    "status": {
+      "backed": "Backed",
+      "unbacked": "Nothing backs it",
+      "contradicted": "Evidence contradicts it",
+      "not_checkable": "Can’t be checked"
+    },
+    "outcome": {
+      "pass_end": "Confirmed",
+      "fail_end": "Contradicts the claim",
+      "earlier_snapshot": "From an earlier version",
+      "no_verdict": "No verdict",
+      "pending": "Still in progress",
+      "no_end": "No record of the final version",
+      "not_found": "Not found",
+      "wrong_kind": "Not evidence for this claim",
+      "lines": "Cited lines not found"
+    },
     "kind": {
       "tests": "Tests",
       "build": "Build",
@@ -8266,6 +8342,12 @@
     }
   },
   "ReviewScope": {
+    "opening": {
+      "earlier": "These are all changes in this conversation, including files changed before this run.",
+      "changed": "These are this run’s changes. Worktree files have changed since.",
+      "replaced": "The worktree was recreated after this run, so its changes can’t be read. Showing the conversation’s current changes.",
+      "unknown": "We couldn’t confirm whether the files still match the end of this run. Showing the conversation’s current changes."
+    },
     "backToTrace": "Back to Trace",
     "backToComparison": "Back to comparison",
     "confirmedFiles": "Confirmed file changes",
@@ -8301,7 +8383,6 @@
   },
   "RunVerdict": {
     "earlierOnly": "{count, plural, one {# check on earlier files only} other {# checks on earlier files only}}",
-    "incomplete": "{count, plural, one {# check cancelled or interrupted} other {# checks cancelled or interrupted}}",
     "sinceCheck": "Changes since check",
     "openChecks": "Open checks",
     "compareCheck": "What changed after the check",
@@ -8622,6 +8703,10 @@
     "cancelExecutionNamed": "Cancel: {name}"
   },
   "ReviewEvidence": {
+    "criteriaAtRun": "Criteria from Run #{number}",
+    "criteriaAtThisRun": "Criteria from the selected run",
+    "criteriaUnavailable": "This run’s criteria can’t be read. Showing the current criteria.",
+    "criteriaUnavailableEmpty": "This run’s criteria can’t be read.",
     "heading": "Evidence",
     "reading": "Reading the evidence…",
     "readFailed": "Could not read the evidence: {message}",

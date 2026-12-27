@@ -1,4 +1,5 @@
 import type { RunIntegrationRevert, RunResultBundle } from '@corral/contracts';
+import { summarizeChecks } from '@corral/core';
 import {
   Button,
   Collapse,
@@ -9,6 +10,7 @@ import {
   fontWeights,
   MetaDot,
   TextAction,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import {
   Activity,
@@ -20,9 +22,10 @@ import {
   PanelRight,
 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { Fragment, type ReactNode, useId, useState } from 'react';
+import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import type { CriterionTarget } from './briefAnchor.ts';
 import { CheckChanges } from './CheckChanges.tsx';
 import { useCheckVerdict } from './handoffOutcome.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
@@ -32,7 +35,6 @@ import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
-  advisedChecks,
   type BundleCheck,
   type CheckTone,
   checkCoverage,
@@ -44,6 +46,7 @@ import {
   shownCriteria,
 } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
+import { type ReviewOpening, reviewFromAnswer } from './runReview.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
 import { useChecksVersion } from './workspaceEvents.ts';
 
@@ -139,19 +142,22 @@ export function RunResult({
   held: boolean;
   latest: boolean;
   runNumber?: RunNumber | undefined;
-  onOpenBrief: (criterion?: number | 'guide') => void;
+  onOpenBrief: (criterion?: CriterionTarget | 'guide') => void;
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
-  onOpenChanges: (review: ReviewSearch) => void;
+  onOpenChanges: (review: ReviewSearch, opening?: ReviewOpening) => void;
   onInspect?: () => void;
 }) {
   const t = useTranslations('RunResult');
   const verdictLabel = useTranslations('RunVerdict');
+  const workLabel = useTranslations('WorkResult');
   const identity = useTranslations('RunIdentity');
   const panelLabel = useTranslations('SessionPanel');
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
   const { workspaces } = useServices();
+  const [comparing, setComparing] = useState<number | 'review' | null>(null);
+  const comparison = useRef(0);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const id = useId();
@@ -203,8 +209,38 @@ export function RunResult({
     );
   }
   const { verdict } = bundle;
+  const review = async (button: HTMLElement, criterion?: CriterionTarget) => {
+    if (criterion && (bundle.source !== 'worktree' || !bundle.target))
+      return onOpenBrief(criterion);
+    if (bundle.source !== 'worktree') return onOpenChanges({ scope: 'run', runId });
+    const action = criterion?.criterion ?? 'review';
+    if (comparing === action) return;
+    button.focus({ preventScroll: true });
+    const request = ++comparison.current;
+    setComparing(action);
+    const [search, opening] = await reviewFromAnswer(
+      workspaces,
+      bundle,
+      criterion ? { criterion, latest } : undefined,
+    );
+    if (request !== comparison.current) return;
+    setComparing(null);
+    if (!button.isConnected || document.activeElement !== button) return;
+    if (criterion && !('runId' in opening) && !opening.criteriaUnavailable)
+      return onOpenBrief(criterion);
+    onOpenChanges(search, opening);
+  };
+  const missingReview =
+    bundle.source === 'worktree' &&
+    verdict?.nextAction === 'none' &&
+    bundle.changes.kind === 'unavailable' &&
+    (bundle.changes.reason === 'snapshot_missing' || bundle.changes.reason === 'copy_replaced');
   const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
+  const separate = (row: { commandId: string }) => !outcome?.checkIds.includes(row.commandId);
+  const checks = bundle.checks.filter(separate);
+  const queue = bundle.checkQueue.filter(separate);
+  const labelLists = !!outcome?.details && (checks.length > 0 || queue.length > 0);
   const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
@@ -235,7 +271,7 @@ export function RunResult({
     />
   ) : (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <Summary bundle={bundle} />
+      <Summary bundle={bundle} coverage={coverage} checksShown={checksAbove} />
     </span>
   );
   return (
@@ -269,29 +305,18 @@ export function RunResult({
             />
           ) : !checksAbove &&
             (coverage.fail ||
-              coverage.inconclusive ||
-              coverage.incomplete ||
+              coverage.unconfirmed.length ||
               coverage.advised.some(({ advisory }) => advisory !== 'already_failing')) ? (
             <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
               {verdictLabel('openChecks')}
             </Button>
           ) : null}
-          {bundle.verdict?.nextAction === 'review_changes' ? (
+          {verdict?.nextAction === 'review_changes' || missingReview ? (
             <Button
               variant="secondary"
               size="compact"
-              onClick={() =>
-                onOpenChanges(
-                  bundle.source === 'worktree'
-                    ? {
-                        scope: 'session',
-                        ...(bundle.changes.kind === 'snapshot' && bundle.changes.files[0]
-                          ? { file: bundle.changes.files[0].path }
-                          : {}),
-                      }
-                    : { scope: 'run', runId },
-                )
-              }
+              aria-busy={comparing === 'review' || undefined}
+              onClick={({ currentTarget }) => review(currentTarget)}
             >
               {verdictLabel('review')}
             </Button>
@@ -306,6 +331,9 @@ export function RunResult({
       <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
+            {labelLists ? (
+              <span className="text-muted-foreground">{workLabel('conditions')}</span>
+            ) : null}
             {outcome?.details}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
               {briefed ? (
@@ -337,17 +365,32 @@ export function RunResult({
             ) : null}
             {bundle.verdict ? (
               <div className="flex flex-wrap items-center gap-x-1.5 empty:hidden">
-                <Summary bundle={bundle} />
+                <Summary bundle={bundle} coverage={coverage} />
               </div>
             ) : null}
             <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
-            <Checks
-              checks={bundle.checks.filter((row) => !outcome?.checkIds.includes(row.commandId))}
-              queue={bundle.checkQueue.filter((row) => !outcome?.checkIds.includes(row.commandId))}
+            {labelLists ? <span className="text-muted-foreground">{t('latestChecks')}</span> : null}
+            <RunResultChecks
+              checks={checks}
+              queue={queue}
               commandSaid={Boolean(bundle.verdict) && !checksAbove}
             />
-            <Criteria criteria={bundle.criteria} onOpen={briefed ? onOpenBrief : undefined} />
+            <Criteria
+              criteria={bundle.criteria}
+              comparing={comparing}
+              onOpen={
+                briefed
+                  ? (criterion, button) =>
+                      review(button, {
+                        criterion,
+                        runId,
+                        versionId: bundle.criteria.versionId,
+                        number,
+                      })
+                  : undefined
+              }
+            />
             <Proposals bundle={bundle} />
             <ConversationReview bundle={bundle} onOpenPanel={onOpenPanel} />
             {bundle.source === 'worktree' ? (
@@ -393,12 +436,21 @@ export function RunResult({
   );
 }
 
-function Summary({ bundle }: { bundle: RunResultBundle }) {
+function Summary({
+  bundle,
+  coverage,
+  checksShown = false,
+}: {
+  bundle: RunResultBundle;
+  checksShown?: boolean;
+  coverage: ReturnType<typeof checkCoverage>;
+}) {
   const t = useTranslations('RunResult');
   const tw = useTranslations('Workbench');
   const ts = useTranslations('Sessions');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
+  const { detail } = useUnconfirmedChecks();
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
@@ -437,9 +489,25 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
       key: 'ownerUnconfirmed',
       node: <span className="text-warning">{t('ownerUnconfirmed')}</span>,
     });
-  if (summary.checks === 'none') {
-    if (!bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
-  } else if (summary.checks && !bundle.verdict)
+  if (!checksShown && !bundle.verdict && coverage.unconfirmed.length) {
+    const { fail, unconfirmed, pass } = coverage;
+    if (fail)
+      parts.push({
+        key: 'failed',
+        node: <span className="text-destructive">{t('checks.fail', { count: fail })}</span>,
+      });
+    parts.push({
+      key: 'unconfirmed',
+      node: (
+        <span className="text-warning">
+          {t('checks.unconfirmed', { count: unconfirmed.length })} — {detail(unconfirmed)}
+        </span>
+      ),
+    });
+    if (pass) parts.push({ key: 'passed', node: t('checks.pass', { count: pass }) });
+  } else if (summary.checks === 'none') {
+    if (!checksShown && !bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
+  } else if (!checksShown && summary.checks && !bundle.verdict)
     parts.push({
       key: 'checks',
       node: (
@@ -496,7 +564,14 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
   return parts.map((part, index) => (
     <Fragment key={part.key}>
       {index ? <MetaDot /> : null}
-      <span className="inline-flex items-center gap-1 whitespace-nowrap">{part.node}</span>
+      <span
+        className={cn(
+          'inline-flex items-center gap-1',
+          part.key === 'unconfirmed' ? 'min-w-0 wrap-anywhere' : 'whitespace-nowrap',
+        )}
+      >
+        {part.node}
+      </span>
     </Fragment>
   ));
 }
@@ -629,7 +704,7 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
   );
 }
 
-function Checks({
+export function RunResultChecks({
   checks,
   queue,
   commandSaid,
@@ -641,14 +716,19 @@ function Checks({
   const t = useTranslations('RunResult');
   const tk = useTranslations('Checks');
   const tq = useTranslations('CheckQueue');
-  const errors = useTranslations('Errors');
+  const compare = useTranslations('Compare');
   const word = useCheckVerdict();
-  const rows = latestChecks(checks);
-  const advised = new Map(
-    advisedChecks({ checks, checkQueue: queue }).map((check) => [check.commandId, check.advisory]),
+  const { reason } = useUnconfirmedChecks();
+  const { unconfirmed: open, advised: advisories } = summarizeChecks(checks, queue);
+  const unconfirmed = new Map(open.map((check) => [check.commandId, check]));
+  const advised = new Map(advisories.map((check) => [check.commandId, check.advisory]));
+  const queued = [...new Map(queue.map((entry) => [entry.commandId, entry])).values()].filter(
+    (entry) => entry.state !== 'skipped' || unconfirmed.has(entry.commandId),
   );
-  const judged = new Set(rows.filter((row) => row.matchesFinalTree).map((row) => row.commandId));
-  const queued = queue.filter((entry) => !judged.has(entry.commandId));
+  const queueIds = new Set(queued.map((entry) => entry.commandId));
+  const rows = latestChecks(checks).filter(
+    (row) => !row.matchesFinalTree || row.matchesQueue === false || !queueIds.has(row.commandId),
+  );
   if (!rows.length && !queued.length) return null;
   return (
     <ul
@@ -659,52 +739,52 @@ function Checks({
       {rows.map((check) => {
         const tone = checkTone(check);
         const advisory = advised.get(check.commandId);
+        const current = check.matchesFinalTree && check.matchesQueue !== false;
+        const why = tone === 'open' ? unconfirmed.get(check.commandId) : undefined;
         return (
           <li key={check.verificationId} className="inline-flex min-w-0 items-center gap-1">
-            <ToneMark
-              tone={
-                advisory ? 'waiting' : !check.matchesFinalTree && tone === 'pass' ? 'open' : tone
-              }
-            />
+            <ToneMark tone={advisory ? 'waiting' : !current && tone === 'pass' ? 'open' : tone} />
             <span className="min-w-0 break-words">{check.name}</span>
             <span
               className={cn(
                 advisory
                   ? 'text-muted-foreground'
                   : tone === 'pass'
-                    ? check.matchesFinalTree
+                    ? current
                       ? 'sr-only'
                       : 'text-muted-foreground'
                     : toneClass[tone],
               )}
             >
-              {advisory ? word(advisory) : t(`tone.${tone}`)}
+              {why ? reason(why) : advisory ? word(advisory) : t(`tone.${tone}`)}
             </span>
-            {check.matchesFinalTree ? null : (
-              <span className="text-muted-foreground">{t('earlier')}</span>
+            {current ? null : (
+              <span className="text-muted-foreground">
+                {t(check.matchesFinalTree ? 'earlierSettings' : 'earlier')}
+              </span>
             )}
           </li>
         );
       })}
       {queued.map((entry) => {
         const tone = entry.state === 'running' ? 'running' : 'waiting';
-        const reason =
-          entry.missingCommand && !commandSaid
-            ? errors('checkCommandNotFound', { command: entry.missingCommand })
-            : entry.reason
-              ? tq(`reason.${entry.reason}`)
-              : undefined;
+        const why = unconfirmed.get(entry.commandId);
+        const saidAbove = commandSaid && entry.commandId === open[0]?.commandId;
+        const because =
+          why && !saidAbove ? reason(why) : entry.reason ? tq(`reason.${entry.reason}`) : undefined;
         return (
           <li
             key={`queue:${entry.commandId}`}
-            title={entry.state === 'skipped' ? undefined : reason}
+            title={entry.state === 'skipped' ? undefined : (because ?? undefined)}
             className="inline-flex min-w-0 items-center gap-1"
           >
             <ToneMark tone={tone} />
             <span className="min-w-0 break-words">{entry.name}</span>
             <span className={toneClass[tone]}>
               {entry.state === 'skipped'
-                ? tq('skipped', { reason: reason ?? '' })
+                ? because
+                  ? tq('skipped', { reason: because })
+                  : compare('verdict.none')
                 : t(`tone.${tone}`)}
             </span>
           </li>
@@ -716,10 +796,12 @@ function Checks({
 
 function Criteria({
   criteria,
+  comparing,
   onOpen,
 }: {
   criteria: RunResultBundle['criteria'];
-  onOpen: ((criterion: number) => void) | undefined;
+  comparing: number | 'review' | null;
+  onOpen: ((criterion: number, button: HTMLElement) => void) | undefined;
 }) {
   const t = useTranslations('RunResult');
   const rows = shownCriteria(criteria.rows);
@@ -751,7 +833,8 @@ function Criteria({
               <button
                 type="button"
                 data-criterion={row.index}
-                onClick={() => onOpen(row.index)}
+                aria-busy={comparing === row.index || undefined}
+                onClick={({ currentTarget }) => onOpen(row.index, currentTarget)}
                 className={cn(recordRow, 'flex-wrap gap-y-0')}
               >
                 {said}

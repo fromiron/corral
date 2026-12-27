@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 import {
   closePanel,
   closeSettings,
+  expectWorktreeHint,
   lastRunSucceeded,
   newConversation,
   openChangesView,
@@ -209,6 +210,9 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
 
   // Review the change as Git sees it, then stage, commit and push.
   await openChangesView(page, 'Git');
+  const title = page.getByRole('heading', { level: 3, name: 'Worktree', exact: true });
+  await expect(title).toBeVisible();
+  await expectWorktreeHint(page, title);
   await page.locator('[data-git-side="unstaged"][data-path="app.js"]').click();
   // The changes keep their first file open behind the Git view, so the diff the click opened is
   // the Git view's.

@@ -7,6 +7,8 @@ import { registeredCommands } from '../../commandRegistry.ts';
 import { FRESH_TREE, treeState, updateTreeState } from '../../workbench/fileTreeState.ts';
 import { panelMemoryKey, serializePanelMemory } from '../../workbench/panel/memory.ts';
 import type { PanelTab, TabKey } from '../../workbench/panel/tabs.ts';
+import { planFile, resultBundle, wholeCopyPlan } from '../../workbench/runResult.fixture.ts';
+import { briefView, criteriaBlock } from '../changes/brief/brief.fixture.tsx';
 import {
   createShellWorld,
   type MountedShell,
@@ -2191,6 +2193,128 @@ async function checksThenReview() {
   await until(() => changesView() === 'review');
   expect(changesView()).toBe('review');
 }
+
+async function answerReview(replaced = false) {
+  const world = await createShellWorld({ folder: true, server: true });
+  const { sessionId, projectId } = world;
+  const first = await world.startRun();
+  await world.releaseReplies();
+  await world.runReaches(first, ['succeeded']);
+  let last = first;
+  if (!replaced) {
+    last = await world.startRun();
+    await world.releaseReplies();
+    await world.runReaches(last, ['succeeded']);
+  }
+  const from = 'a'.repeat(40);
+  const then = 'b'.repeat(40);
+  const now = 'c'.repeat(40);
+  const entry = (runId: string) => ({
+    index: 1,
+    text: runId === first ? 'Check checkout' : 'Check cart',
+    reviewFindings: [],
+    counterFindings: [],
+    linkedChecks: [],
+  });
+  const changes = (past: boolean) => ({
+    from,
+    to: past ? then : now,
+    unavailable: null,
+    files: [
+      {
+        path: past ? 'checkout.ts' : 'cart.ts',
+        status: 'added' as const,
+        additions: null,
+        deletions: null,
+        binary: true,
+        beforeBlob: null,
+        afterBlob: 'd'.repeat(40),
+        provenance: 'managed_agent' as const,
+      },
+    ],
+  });
+  const plan = wholeCopyPlan([planFile('cart.ts')]);
+  const workspaces = world.services.workspaces;
+  if (!workspaces) throw new Error('Missing workspace fixture');
+  const copy = await workspaces.worktree(sessionId);
+  const target = { ...plan.target, projectId, sessionId };
+  const current = { ...target, copyGeneration: replaced ? 2 : 1 };
+  Object.assign(workspaces, {
+    worktree: async () => ({ ...copy, copyGeneration: current.copyGeneration }),
+    runResultBundle: async (_id: string, runId: string) =>
+      resultBundle({
+        sessionId,
+        runId,
+        target,
+        changes: { kind: 'snapshot', ...changes(runId === first) },
+        criteria: {
+          versionId: runId,
+          candidateVersionId: null,
+          rows: [entry(runId)],
+          latestVerdict: null,
+        },
+        verdict: {
+          runStatus: 'succeeded',
+          retriedBeforeSuccess: false,
+          unresolvedToolFailures: 0,
+          changedFilesCount: 1,
+          checks: { kind: 'unconfigured' },
+          usageCompleteness: 'complete',
+          evidenceAuthority: 'host_verified',
+          nextAction: 'review_changes',
+        },
+      }),
+    proofBrief: async () =>
+      briefView({
+        sessionId,
+        baseTree: from,
+        headTree: now,
+        criteriaRef: { runId: last, versionId: last },
+        latestVerdict: null,
+        criteriaMatrix: criteriaBlock({ rows: [entry(last)] }),
+      }),
+    changes: async (_id: string, scope: { kind: string; runId?: string }) =>
+      changes(scope.kind === 'run' && scope.runId === first),
+    fileVersions: async () => ({ before: { kind: 'absent' }, after: { kind: 'binary' } }),
+    wholeCopyPlan: async (_id: string, runId?: string) => {
+      if (replaced && runId) throw new Error('Previous worktree');
+      return { ...plan, target: current, copyTree: now, scope: { kind: 'whole_copy', runId } };
+    },
+  });
+  const shell = await open(world, `/sessions/${sessionId}`);
+  const answer = () => main()?.querySelector<HTMLElement>('[data-testid="run-result"]');
+  await until(() => Boolean(answer()));
+  return { shell, first, answer };
+}
+
+it('opens the old files with their criterion and restores current evidence on View all changes', async () => {
+  const { shell, first, answer } = await answerReview();
+  await press(answer()?.querySelector<HTMLElement>('[data-testid="run-result-line"]'));
+  await press(answer()?.querySelector<HTMLElement>('[data-criterion="1"]'));
+  const selected = () => side()?.querySelector('[data-evidence="criteria"] [aria-current="true"]');
+  await until(() => Boolean(selected()));
+  expect(selected()?.textContent).toContain('Check checkout');
+  expect(search(shell)).toMatchObject({ scope: 'run', runId: first });
+  expect(side()?.querySelector('[data-review-file="checkout.ts"]')).not.toBeNull();
+  expect(side()?.querySelector('[data-review-file="cart.ts"]')).toBeNull();
+  await press(buttons(messages.ReviewBar.openWhole, side())[0]);
+  await until(() => Boolean(side()?.querySelector('[data-review-file="cart.ts"]')));
+  expect(search(shell).scope).toBe('session');
+  expect(selected()).toBeNull();
+  expect(side()?.textContent).not.toContain('Check checkout');
+});
+
+it('keeps the replacement warning and a current apply plan after Checks and Back', async () => {
+  const { answer } = await answerReview(true);
+  await press(buttons(messages.RunVerdict.review, answer() ?? null)[0]);
+  const apply = () => side()?.querySelector<HTMLButtonElement>('[data-testid="apply-original"]');
+  await until(() => Boolean(apply()));
+  expect(side()?.textContent).toContain(messages.ReviewScope.opening.replaced);
+  expect(apply()?.disabled).toBe(false);
+  await checksThenReview();
+  expect(side()?.textContent).toContain(messages.ReviewScope.opening.replaced);
+  expect(apply()?.disabled).toBe(false);
+});
 
 it('폴더가 연결되고 변경 · 파일 탭이 열려 있다 → 변경 탭에서 검사를 보고 검토로 돌아온 뒤 파일 탭을 골랐다가 변경 탭을 다시 고른다 → 변경 탭은 검토를 보이고 주소도 검토다', async () => {
   const world = await createShellWorld({ folder: true });

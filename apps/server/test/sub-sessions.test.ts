@@ -248,7 +248,11 @@ it('starts two different model runs with one exact prompt, independent copies an
     expect(readFileSync(join(s.copy(sessionId), 'ready.txt'), 'utf8')).toBe('ready\n');
   }
   expect((await (await s.post(path, input)).json()).sides).toEqual(sides);
-  expect((await s.post(path, { ...input, prompt: 'Different request' })).status).toBe(409);
+  const changed = await s.post(path, { ...input, prompt: 'Different request' });
+  expect(changed.status).toBe(409);
+  expect(await changed.json()).toEqual({
+    error: { code: 'REVISION_CONFLICT', message: 'the comparison command changed' },
+  });
 });
 
 type Served = Pick<Awaited<ReturnType<typeof setup>>, 'call' | 'server'>;
@@ -425,6 +429,12 @@ it('keeps a side that could not start, with its reason, when the attempt group i
     for (const [i, side] of sides.entries())
       if (side.runId) expect(retried[i]?.runId).toBe(side.runId);
     expect(retried.every((side) => side.runId)).toBe(true);
+    expect(s.server.coordinator.listRuns()).toHaveLength(3);
+    const repository = new RestCorralRepository({ baseUrl: s.server.url, fetch: s.call });
+    for (const [index, side] of sides.entries()) {
+      const session = await repository.getSession(side.sessionId);
+      expect(session?.entries.map((entry) => entry.runId)).toEqual([retried[index]?.runId]);
+    }
     const [group] = await attemptGroups(s, s.parent);
     expect(group.members.map((member: { status: string }) => member.status)).toEqual([
       'started',

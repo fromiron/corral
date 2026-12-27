@@ -311,6 +311,29 @@ it.each([false, true])(
   },
 );
 
+it('says why an automatic check never started', async () => {
+  const container = await show(
+    { runId: 'run_1' },
+    {
+      verifications: async () => [],
+      runResultBundle: async () =>
+        resultBundle({
+          checkQueue: [
+            {
+              commandId: 'unit',
+              name: 'Unit',
+              state: 'skipped',
+              reason: 'start_failed',
+              attempts: 3,
+            },
+          ],
+        }),
+    },
+  );
+  expect(container.textContent).toContain('Unit · CheckQueue.reason.start_failed');
+  expect(emptyState(container)).toBeNull();
+});
+
 it('says that a check already failed before the work, without calling it a failure of the work', async () => {
   const failedCheck = { ...record(['false']), state: 'failed', exitCode: 1 } as const;
   const read = async (runId: string, checks: ReturnType<typeof bundleCheck>[]) =>

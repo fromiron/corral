@@ -6,6 +6,7 @@ import type {
   WebContentsConsoleMessageEventParams,
 } from 'electron';
 import {
+  appendPreviewConsole,
   observationScript,
   observationUrl,
   type SelectedPreviewElement,
@@ -14,7 +15,7 @@ import {
 import {
   type DesktopPreviewTarget,
   previewRequestAllowed,
-  validatePreviewTarget,
+  samePreviewTarget,
 } from './preview-policy.ts';
 
 export interface PreviewCapture {
@@ -36,7 +37,6 @@ export interface PreviewCaptureSurface {
   target: DesktopPreviewTarget;
   /** Bumped on every navigation start; a capture across one is refused. */
   revision: number;
-  captureEpoch: number;
   cancel?: () => void;
 }
 
@@ -65,34 +65,30 @@ export async function capturePreviewSelection(input: {
   /** Whether the surface is still the one shown for this lease. */
   alive: () => boolean;
   resolveTarget: () => Promise<unknown>;
-  /** Ends this capture the way an explicit cancel does. */
-  cancel: () => void;
   /** Shows and focuses what holds the page. */
   reveal: () => void;
 }): Promise<PreviewCapture> {
   const { sessionId, leaseId, surface, options } = input;
-  const epoch = surface.captureEpoch,
-    revision = surface.revision;
-  const contents = surface.contents,
-    url = contents.getURL();
+  surface.cancel?.();
+  const { contents, revision } = surface;
+  if (contents.isDestroyed() || contents.isLoadingMainFrame())
+    throw new Error('Preview page changed');
+  const url = contents.getURL();
   const current = () => {
     if (
       !input.alive() ||
       contents.isDestroyed() ||
-      surface.captureEpoch !== epoch ||
+      contents.isLoadingMainFrame() ||
       surface.revision !== revision ||
       contents.getURL() !== url
     )
       throw new Error('Preview capture was cancelled or the page changed');
     if (!previewRequestAllowed(surface.target, url)) throw new Error('Preview page changed');
   };
-  const validate = async () => {
-    const target = validatePreviewTarget(await input.resolveTarget());
+  const validate = (target: unknown) => {
     current();
-    if (JSON.stringify(target) !== JSON.stringify(surface.target))
-      throw new Error('Preview lease changed');
+    if (!samePreviewTarget(surface.target, target)) throw new Error('Preview lease changed');
   };
-  await validate();
   return new Promise<PreviewCapture>((resolve, reject) => {
     let settled = false,
       selecting = false;
@@ -114,15 +110,11 @@ export async function capturePreviewSelection(input: {
     const onKey = (event: Event, key: Input) => {
       if (key.key === 'Escape') {
         event.preventDefault();
-        input.cancel();
+        cancel();
       }
     };
     const log = (event: Event<WebContentsConsoleMessageEventParams>) => {
-      if (options.console && messages.length < 20 && typeof event.message === 'string')
-        messages.push({
-          level: String(event.level).slice(0, 20),
-          message: safeObservationText(event.message, surface.target).slice(0, 1000),
-        });
+      appendPreviewConsole(messages, surface.target, event.level, event.message);
     };
     const choose = (event: Event, params: ContextMenuParams) => {
       if (selecting || settled) return;
@@ -191,8 +183,9 @@ export async function capturePreviewSelection(input: {
             throw new PreviewCaptureFailure('The selected screenshot exceeds the image limit');
           screenshot = { mime: 'image/png', data: bytes.toString('base64'), ...size };
         }
-        await validate();
+        const target = await input.resolveTarget();
         if (settled) return;
+        validate(target);
         finish(undefined, {
           sessionId,
           leaseId,
@@ -214,16 +207,20 @@ export async function capturePreviewSelection(input: {
         ),
       );
     };
-    const deadline = setTimeout(() => {
-      input.cancel();
-    }, 30000);
+    const deadline = setTimeout(cancel, 30000);
     surface.cancel = cancel;
-    contents.on('context-menu', choose);
     contents.on('before-input-event', onKey);
-    contents.on('console-message', log);
     contents.once('destroyed', cancel);
     contents.once('render-process-gone', cancel);
-    input.reveal();
-    contents.focus();
+    const start = async () => {
+      const target = await input.resolveTarget();
+      if (settled) return;
+      validate(target);
+      contents.on('context-menu', choose);
+      if (options.console) contents.on('console-message', log);
+      input.reveal();
+      contents.focus();
+    };
+    void start().catch((error) => finish(error));
   });
 }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import type { PaddockSetup } from '@corral/client';
+import assert from 'node:assert/strict';
+import type { PaddockSetup, VerifyCommand } from '@corral/client';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -13,6 +14,7 @@ import { WorkFolderSection } from './FilesViews.tsx';
 
 const fixture = vi.hoisted(() => ({
   setup: null as PaddockSetup | null,
+  checks: [] as VerifyCommand[],
   configure: vi.fn(async (..._args: unknown[]) => ({})),
   stopSetup: vi.fn(async (..._args: unknown[]) => ({})),
   startSetup: vi.fn(async (..._args: unknown[]) => ({})),
@@ -33,7 +35,7 @@ vi.mock('../services.tsx', () => {
       missing: false,
       isGit: true,
       status: { branch: 'main', head: 'abc', changed: 0 },
-      verifyCommands: [],
+      verifyCommands: fixture.checks,
       setupCommand: 'pnpm install',
       setupRevision: 4,
     }),
@@ -77,6 +79,7 @@ afterEach(async () => {
   unmount = null;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  fixture.checks = [];
 });
 
 async function render(node: React.ReactNode) {
@@ -100,6 +103,102 @@ async function render(node: React.ReactNode) {
 const button = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((item) => item.textContent === name);
 
+async function edit(field: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    setter?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function checksEditor() {
+  const container = await render(<WorkFolderSection projectId="project" />);
+  const field = container.querySelector<HTMLTextAreaElement>(
+    `textarea[aria-label="${messages.Files.checksHeading}"]`,
+  );
+  const save = button(container, messages.Files.saveChecks);
+  assert(field && save);
+  const alert = () => container.querySelector('[role="alert"]');
+  return { field, save, alert };
+}
+
+it('reports the first five bad check lines, updates as they are fixed and keeps quoted arguments', async () => {
+  const { field, save, alert } = await checksEditor();
+  const valid = `Notes = node -e "console.log('a b')"\n\nLint = runner 'a b' it's --color=off`;
+  await edit(
+    field,
+    [valid, 'Bad', '= node', 'Empty =', `${'x'.repeat(81)} = a`, 'Q = "a', 'A = a ""'].join('\n'),
+  );
+  expect(alert()).toBeNull();
+  await act(async () => save.click());
+  expect(field.getAttribute('aria-invalid')).toBe('true');
+  expect(alert()?.textContent).toContain('Not saved. Fix 6 lines.');
+  expect(Array.from(alert()?.querySelectorAll('li') ?? [], (item) => item.textContent)).toEqual([
+    'Line 4: write it as name = command',
+    'Line 5: the name is missing',
+    'Line 6: the command is missing',
+    'Line 7: the name can have up to 80 characters',
+    'Line 8: a quote is not closed',
+  ]);
+  expect(alert()?.textContent).toContain('1 more line to fix.');
+  await edit(field, `A = a ""\nB = ${'b '.repeat(31)}\nC = ${'c'.repeat(501)}\nD = d\0`);
+  expect(alert()?.textContent).toContain('Line 1: an argument can’t be empty');
+  expect(alert()?.textContent).toContain(
+    'Line 2: the command and arguments can have up to 30 parts',
+  );
+  expect(alert()?.textContent).toContain(
+    'Line 3: each command or argument can have up to 500 characters',
+  );
+  expect(alert()?.textContent).toContain('Line 4: contains a character that can’t be used (NUL)');
+  expect(fixture.configure).not.toHaveBeenCalled();
+  await edit(field, valid);
+  expect(alert()).toBeNull();
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    verifyCommands: [
+      expect.objectContaining({ id: 'check_1', argv: ['node', '-e', "console.log('a b')"] }),
+      expect.objectContaining({ id: 'check_2', argv: ['runner', 'a b', "it's", '--color=off'] }),
+    ],
+  });
+});
+
+it('keeps saved arguments, identities and timeouts when a different check is inserted', async () => {
+  const original = {
+    id: 'check_1',
+    name: 'Notes',
+    argv: ['node', '-e', 'console.log("a b")', `"it's ready"`, 'C:\\path with spaces\\'],
+    timeoutMs: 45000,
+  };
+  fixture.checks = [original];
+  const { field, save, alert } = await checksEditor();
+  await edit(field, `Lint = lint\n${field.value}`);
+  await act(async () => save.click());
+  expect(alert()).toBeNull();
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    verifyCommands: [
+      expect.objectContaining({ name: 'Lint', id: expect.not.stringMatching(/^check_1$/) }),
+      original,
+    ],
+  });
+});
+
+it('counts nonblank checks for the list limit and selects the first excess line', async () => {
+  const { field, save, alert } = await checksEditor();
+  const checks = 'Unit = node\n'.repeat(10);
+  await edit(field, `${checks}  \nExtra = lint`);
+  await act(async () => save.click());
+  expect(alert()?.textContent).toContain('You can save up to 10 checks. Remove 1 check.');
+  expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe('Extra = lint');
+  await edit(field, `${checks}  \nExtra = lint\nBad`);
+  expect(alert()?.textContent).toContain('Not saved. Fix 1 line.');
+  expect(alert()?.textContent).toContain('You can save up to 10 checks. Remove 2 checks.');
+  expect(alert()?.textContent).toContain('Line 13: write it as name = command');
+  expect(fixture.configure).not.toHaveBeenCalled();
+  await edit(field, '   \n\t');
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenCalledWith('project', { verifyCommands: [] });
+});
+
 it('saves the setup command with the revision it was read at', async () => {
   const container = await render(<WorkFolderSection projectId="project" />);
   const field = container.querySelector<HTMLTextAreaElement>(
@@ -108,11 +207,8 @@ it('saves the setup command with the revision it was read at', async () => {
   expect(field?.value).toBe('pnpm install');
   expect(field?.placeholder).toContain('$CORRAL_SOURCE_DIR');
   expect(button(container, messages.Files.saveSetup)?.disabled).toBe(true);
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    setter?.call(field, 'pnpm install --frozen-lockfile');
-    field?.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  assert(field);
+  await edit(field, 'pnpm install --frozen-lockfile');
   await act(async () => button(container, messages.Files.saveSetup)?.click());
   expect(fixture.configure).toHaveBeenCalledWith('project', {
     setupCommand: 'pnpm install --frozen-lockfile',

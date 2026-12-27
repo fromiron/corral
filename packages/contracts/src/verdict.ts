@@ -6,9 +6,14 @@ const count = z.int().nonnegative();
 
 export const ChecksRollup = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unconfigured') }),
-  z.strictObject({ kind: z.literal('not_run') }),
+  z.strictObject({ kind: z.literal('not_run'), unconfirmed: count.optional() }),
   z
-    .strictObject({ kind: z.literal('running'), completed: count, total: z.int().positive() })
+    .strictObject({
+      kind: z.literal('running'),
+      unconfirmed: count.optional(),
+      completed: count,
+      total: z.int().positive(),
+    })
     .refine((checks) => checks.completed <= checks.total, 'completed exceeds total'),
   z
     .strictObject({
@@ -16,6 +21,7 @@ export const ChecksRollup = z.discriminatedUnion('kind', [
       passed: count,
       evaluatedTotal: z.int().positive(),
       unconfiguredSiblings: count,
+      unconfirmed: count.optional(),
     })
     .refine((checks) => checks.passed <= checks.evaluatedTotal, 'passed exceeds evaluatedTotal'),
 ]);

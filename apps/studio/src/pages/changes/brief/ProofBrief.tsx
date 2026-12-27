@@ -17,7 +17,7 @@ import { History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { lazy, type ReactElement, type ReactNode, Suspense, useContext, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { type BriefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
+import type { BriefAnchor } from '../../../workbench/briefAnchor.ts';
 import {
   CriterionHarnessActions,
   useHarnessActionsShown,
@@ -30,7 +30,7 @@ import { noCriteria } from './BriefEvidence.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import { type GuideActions, prComparisonDrift, ReviewGuideSection } from './ReviewGuideSection.tsx';
-import { useProofBrief } from './useProofBrief.tsx';
+import { useBriefSelection, useProofBrief } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -103,6 +103,7 @@ export function ProofBrief({
   application,
   fileLink,
   anchor,
+  criteriaUnavailable,
   staleSaidBelow = false,
 }: {
   staleSaidBelow?: boolean;
@@ -112,6 +113,7 @@ export function ProofBrief({
   application?: 'applyReady' | 'applied' | null | undefined;
   fileLink?: ((path: string) => ReactElement) | undefined;
   anchor?: BriefAnchor | null | undefined;
+  criteriaUnavailable?: boolean;
   reports?: ReadonlyMap<string, VerificationResultView>;
   scenarios?: readonly VisualScenarioConfig[];
   imageUrl: (captureId: string) => string;
@@ -125,6 +127,7 @@ export function ProofBrief({
   const { openFile } = useContext(AnswerHostContext);
   const t = useTranslations('ProofBrief');
   const tc = useTranslations('Criteria');
+  const te = useTranslations('ReviewEvidence');
   const tv = useTranslations('Artifact.verdict');
   const verdict = useTranslations('RunVerdict');
   const results = useTranslations('RunResult');
@@ -154,6 +157,7 @@ export function ProofBrief({
       ? sha
       : shortTree(sha);
   const criteriaEmpty = noCriteria(brief);
+  const visibleCriteria = shownCriteria(brief.criteriaMatrix.rows);
   const checksEmpty =
     !brief.checksCompare.rows.length &&
     brief.checksCompare.provenance.kind === 'unavailable' &&
@@ -264,9 +268,14 @@ export function ProofBrief({
           {visualEmpty ? setupAction : null}
         </div>
       ) : null}
+      {criteriaUnavailable ? (
+        <p role="status" className="m-0 text-caption text-warning">
+          {te(visibleCriteria.length ? 'criteriaUnavailable' : 'criteriaUnavailableEmpty')}
+        </p>
+      ) : null}
       {!criteriaEmpty && (
         <CriteriaMatrix
-          block={{ ...brief.criteriaMatrix, rows: shownCriteria(brief.criteriaMatrix.rows) }}
+          block={{ ...brief.criteriaMatrix, rows: visibleCriteria }}
           sessionId={brief.sessionId}
           source={brief.criteriaSource}
           {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
@@ -347,7 +356,12 @@ export function ProofBriefPanel({
   const reading = useProofBrief({ session, shown, copyChanged, desk, readOnly, prRefresh });
   const { read, again, brief, loaded } = reading;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
-  const anchor = useBriefAnchor(session.sessionId);
+  const selection = useBriefSelection(
+    session.sessionId,
+    brief,
+    shown && desk && !!reading.current,
+    'current',
+  );
   if (!brief)
     return read.state === 'failed' &&
       read.error instanceof ApiError &&
@@ -400,7 +414,8 @@ export function ProofBriefPanel({
               />
             ))
           }
-          anchor={shown && desk && reading.current ? anchor : null}
+          anchor={selection.anchor}
+          criteriaUnavailable={selection.unavailable}
           imageUrl={reading.imageUrl}
           onCapture={reading.onCapture}
           onForget={reading.onForget}

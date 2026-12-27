@@ -80,7 +80,10 @@ type Round = MeetingView['rounds'][number];
 type Answer = Round['answers'][number];
 
 type PanelChoice = 'beside' | 'wide' | 'closed';
-type Act = (work: () => Promise<MeetingResult>) => Promise<MeetingResult | null>;
+type Act = (
+  work: () => Promise<MeetingResult>,
+  recoverMessage?: boolean,
+) => Promise<MeetingResult | null>;
 
 const nextFrame = (work: () => void) => requestAnimationFrame(work);
 const STAGE_WIDE = 992;
@@ -118,39 +121,50 @@ export function MeetingPage({
   const [loadError, setLoadError] = useState('');
   const refreshId = useRef(0);
   const sessionId = session.sessionId;
+  const readMeeting = useCallback(
+    async (checkingReceipt: boolean) => {
+      const requestId = ++refreshId.current;
+      try {
+        const next = await meetings.view(sessionId);
+        if (requestId !== refreshId.current || (!next && checkingReceipt)) return null;
+        setView(next);
+        if (unnamed && next?.rounds.some((round) => round.message)) {
+          projectsChanged();
+          void router.invalidate();
+        }
+        if (next && onDisplayedAnswers) {
+          onDisplayedAnswers(
+            next.rounds.flatMap<CompletionRef>((round) =>
+              round.completion
+                ? [round.completion.runId ?? { roundId: round.basedOnRoundId! }]
+                : (round.collaboration &&
+                      (round.kind !== 'synthesis' ||
+                        round.completion === null ||
+                        round.stoppedAt)) ||
+                    sealed(round)
+                  ? []
+                  : round.answers.flatMap((answer) =>
+                      answer.runId && (answer.status === 'answered' || answer.status === 'failed')
+                        ? [answer.runId]
+                        : [],
+                    ),
+            ),
+          );
+        }
+        setLoadError(next ? '' : t('loadFailed'));
+        return next;
+      } catch (failure) {
+        if (requestId === refreshId.current && !checkingReceipt)
+          setLoadError(failure instanceof Error ? failure.message : t('loadFailed'));
+        return null;
+      }
+    },
+    [meetings, sessionId, t, onDisplayedAnswers, unnamed, router],
+  );
   const refresh = useCallback(async () => {
-    const requestId = ++refreshId.current;
-    try {
-      const next = await meetings.view(sessionId);
-      if (requestId !== refreshId.current) return;
-      setView(next);
-      if (unnamed && next?.rounds.some((round) => round.message)) {
-        projectsChanged();
-        void router.invalidate();
-      }
-      if (next && onDisplayedAnswers) {
-        onDisplayedAnswers(
-          next.rounds.flatMap<CompletionRef>((round) =>
-            round.completion
-              ? [round.completion.runId ?? { roundId: round.basedOnRoundId! }]
-              : (round.collaboration &&
-                    (round.kind !== 'synthesis' || round.completion === null || round.stoppedAt)) ||
-                  sealed(round)
-                ? []
-                : round.answers.flatMap((answer) =>
-                    answer.runId && (answer.status === 'answered' || answer.status === 'failed')
-                      ? [answer.runId]
-                      : [],
-                  ),
-          ),
-        );
-      }
-      setLoadError(next ? '' : t('loadFailed'));
-    } catch (failure) {
-      if (requestId !== refreshId.current) return;
-      setLoadError(failure instanceof Error ? failure.message : t('loadFailed'));
-    }
-  }, [meetings, sessionId, t, onDisplayedAnswers, unnamed, router]);
+    await readMeeting(false);
+  }, [readMeeting]);
+  const checkReceipt = useCallback(() => readMeeting(true), [readMeeting]);
   useEffect(() => {
     const watch = watchRefresh(refresh, null);
     return () => {
@@ -174,18 +188,25 @@ export function MeetingPage({
       window.clearTimeout(timer);
     };
   }, [busy, refresh]);
-  const act: Act = async (work) => {
+  const act: Act = async (work, recoverMessage) => {
+    let result = null;
     try {
-      const result = await work();
+      result = await work();
+      if (recoverMessage && !result.ok && result.error === 'storage_unavailable') {
+        setError('');
+        return null;
+      }
       if (!result.ok) setError(result.message);
       else setError('');
-      return result;
     } catch (failure) {
+      if (recoverMessage) {
+        setError('');
+        return null;
+      }
       setError(failure instanceof Error ? failure.message : String(failure));
-      return null;
-    } finally {
-      await refresh();
     }
+    await refresh();
+    return result;
   };
   if (view?.sessionId === sessionId)
     return (
@@ -195,6 +216,7 @@ export function MeetingPage({
         view={view}
         error={error || loadError}
         refresh={refresh}
+        checkReceipt={checkReceipt}
         act={act}
       />
     );
@@ -215,12 +237,14 @@ function MeetingRoom({
   view,
   error,
   refresh,
+  checkReceipt,
   act,
 }: {
   session: WorkSession;
   view: MeetingView;
   error: string;
   refresh(): Promise<void>;
+  checkReceipt(): Promise<MeetingView | null>;
   act: Act;
 }) {
   const services = useServices();
@@ -365,6 +389,10 @@ function MeetingRoom({
     if (arrived) showAnswer(arrived.source, arrived.text);
   };
   const mode = sessionRunMode(services.mode, services.live);
+  const recoveryScope =
+    services.mode === 'server'
+      ? JSON.stringify([services.mode, services.workspaceId, session.projectId, sessionId, mode])
+      : null;
   const active = activeMeetingRound(view);
   const activeIndex = active?.collaboration ? view.rounds.indexOf(active) : -1;
   const readButton = (round: Round) => {
@@ -803,6 +831,7 @@ function MeetingRoom({
             }}
             composer={
               <Composer
+                key={recoveryScope}
                 meeting={{
                   projectId: session.projectId,
                   reference,
@@ -817,7 +846,10 @@ function MeetingRoom({
                   onSent: () => setSent((count) => count + 1),
                   requestMinutes: askSecretary,
                   minutesDisabled,
-                  send: (request) => act(() => meetings.send(sessionId, request)),
+                  recoveryScope,
+                  checkReceipt,
+                  send: (request) =>
+                    act(() => meetings.send(sessionId, request), recoveryScope !== null),
                   sendQueued: () => act(() => meetings.sendQueued(sessionId)),
                   dropQueued: () => act(() => meetings.dropQueued(sessionId)),
                   editQueued: (message) => act(() => meetings.editQueued(sessionId, message)),

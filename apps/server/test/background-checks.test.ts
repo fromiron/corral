@@ -8,9 +8,11 @@ import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contra
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readCheckQueue } from '../src/background-checks/queue-read.ts';
 import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
+import { readWorkspaceStatus } from '../src/workspace-status.ts';
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 });
 
@@ -321,6 +323,95 @@ it('records a missing command separately from an unreadable fingerprint without 
   expect(s.reports()).toEqual([]);
 });
 
+it('keeps a reused skip tied to its revision after another run checks the same tree', async () => {
+  const s = await setup({ 'lint.cjs': 'process.exit(0)' });
+  const before = await s.finishRun();
+  await s.bundle(before);
+  await s.register([{ ...check('unit', ''), argv: ['corral-missing-unit'] }]);
+  const first = await s.finishRun();
+  await vi.waitFor(() => expect(s.queue()).toMatchObject([{ state: 'skipped' }]), WAIT);
+  const reused = await s.finishRun();
+  expect.soft((await s.bundle(before)).checkQueue).toEqual([]);
+  const skipped = {
+    checkQueue: [
+      { name: 'Unit', reason: 'command_not_found', missingCommand: 'corral-missing-unit' },
+    ],
+    verdict: { checks: { kind: 'not_run', unconfirmed: 1 } },
+  };
+  expect(await s.bundle(reused)).toMatchObject(skipped);
+  await s.register([{ ...check('unit', 'lint.cjs'), name: 'Lint' }]);
+  const later = await s.finishRun();
+  await vi.waitFor(async () => {
+    expect((await s.bundle(later)).verdict?.checks).toMatchObject({ kind: 'evaluated', passed: 1 });
+  }, LOW_PRIORITY);
+  await s.reopen();
+  for (const runId of [first, reused]) {
+    expect(await s.bundle(runId)).toMatchObject({
+      ...skipped,
+      checks: [{ name: 'Lint', matchesQueue: false }],
+    });
+  }
+});
+
+it('keeps older workspace queues on one known revision without borrowing later checks', async () => {
+  const s = await setup();
+  const missing = (id: string) => ({ ...check(id, ''), argv: [`corral-missing-${id}`] });
+  await s.register([missing('unit'), missing('lint')]);
+  const first = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'skipped' }, { state: 'skipped' }]),
+    WAIT,
+  );
+  const reused = await s.finishRun();
+  await s.bundle(reused);
+  await s.register([missing('unit')]);
+  const later = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue().at(-1)).toMatchObject({ run_id: later, state: 'skipped' }),
+    WAIT,
+  );
+  const tree = s.queue()[0]?.tree;
+  assert(tree);
+  s.db.exec(
+    'CREATE TEMP VIEW run_check_revisions AS SELECT * FROM main.run_check_revisions WHERE 0',
+  );
+  const commands = (runId: string) =>
+    readCheckQueue(s.db, s.sessionId, runId, tree).map((item) => item.commandId);
+  expect(commands(first)).toEqual(['unit', 'lint']);
+  expect(commands(reused)).toEqual(['unit', 'lint']);
+  expect(commands(later)).toEqual(['unit']);
+});
+
+it('does not inherit a skipped check after the list is cleared on the same tree', async () => {
+  const s = await setup({ 'manual.cjs': 'process.exit(0)' }, true, {
+    available: false,
+    close: async () => {},
+    query: async () => {
+      throw new Error('structural scans unavailable');
+    },
+  });
+  await s.register([
+    { ...check('unit', ''), argv: ['corral-missing-unit'] },
+    check('manual', 'manual.cjs'),
+  ]);
+  const { verificationId } = await s.ws.verify(s.sessionId, 'manual');
+  await s.files.waitVerification(verificationId);
+  const first = await s.finishRun();
+  await vi.waitFor(async () => {
+    expect((await s.bundle(first)).checkQueue).toMatchObject([
+      { state: 'skipped', commandId: 'unit' },
+    ]);
+  }, LOW_PRIORITY);
+  await s.register([]);
+  const later = await s.finishRun();
+  const result = await s.bundle(later);
+  expect(result.changes).toMatchObject({ kind: 'snapshot', to: s.queue()[0]?.tree });
+  expect(result.checks).toContainEqual(
+    expect.objectContaining({ verificationId, matchesFinalTree: true }),
+  );
+  expect(result.checkQueue).toEqual([]);
+});
+
 it('pairs fixed structural checks without a registered command, survives reopen and never reuses the wrong head', async () => {
   const seen: string[][] = [];
   const s = await setup(
@@ -524,6 +615,28 @@ const heldCheck = (root: string) =>
       JSON.stringify(join(root, 'release')) +
       ')) process.exit(0); }, 25);',
   ].join('\n');
+
+it('shows a pending replacement instead of a previous failure in assistant status', async () => {
+  const s = await setup((root) => ({ 'fail.cjs': 'process.exit(1)', 'hold.cjs': heldCheck(root) }));
+  await s.register([check('unit', 'fail.cjs')]);
+  const first = await s.finishRun();
+  await vi.waitFor(async () => {
+    expect((await s.bundle(first)).verdict?.checks).toMatchObject({ kind: 'evaluated', passed: 0 });
+  }, LOW_PRIORITY);
+  await s.register([check('unit', 'hold.cjs')]);
+  const later = await s.finishRun();
+  try {
+    await vi.waitFor(() => expect(existsSync(join(s.root, 'held'))).toBe(true), LOW_PRIORITY);
+    expect((await s.bundle(later)).verdict?.checks).toMatchObject({
+      kind: 'running',
+      completed: 0,
+    });
+    const row = readWorkspaceStatus(s.db, stamp).finished.rows.find((item) => item.runId === later);
+    expect(row?.result?.checks).toBe('waiting');
+  } finally {
+    writeFileSync(join(s.root, 'release'), '');
+  }
+});
 
 it('keeps a running check alive when another project starts a Run with its own command and check', async () => {
   const s = await setup((root) => ({
@@ -784,6 +897,8 @@ it('records a run in the linked folder as skipped for direct mode and starts no 
       ]),
     WAIT,
   );
+  const item = readWorkspaceStatus(s.db, stamp).finished.rows.find((row) => row.runId === run);
+  expect(item?.result?.checks).toBe('partial');
   expect(s.reports()).toEqual([]);
 });
 

@@ -3,7 +3,14 @@ import type { TextAttachment } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
 import { useFailureText } from '@corral/react';
 
-import { Button, cn, EmptyView, fontWeights, Tooltip } from '@corral/react/components';
+import {
+  Button,
+  cn,
+  EmptyView,
+  fontWeights,
+  Tooltip,
+  useUnconfirmedChecks,
+} from '@corral/react/components';
 import { Check, Info, Settings, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +23,7 @@ import { useCheckVerdict } from './handoffOutcome.tsx';
 import { useSettingsNavigation } from './navigation.ts';
 import { windowFocused } from './notifications.ts';
 import { watchRefresh } from './refresh.ts';
-import { missingCheckCommands } from './runResult.ts';
+import { checkCoverage } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
 import { CHECKS_CHANGED, readWorkspaceAgain, useChecksVersion } from './workspaceEvents.ts';
 
@@ -98,7 +105,12 @@ export function Checks({
     runId ?? '',
     useChecksVersion(),
   );
-  const missing = bundle ? missingCheckCommands(bundle) : [];
+  const unconfirmedChecks = useUnconfirmedChecks();
+  const unstarted = bundle
+    ? checkCoverage(bundle).unconfirmed.filter(({ commandId }) =>
+        bundle.checkQueue.some((entry) => entry.commandId === commandId),
+      )
+    : [];
   const word = useCheckVerdict();
   const advised = new Map(
     bundle?.checks.flatMap(({ matchesFinalTree, verificationId, advisory }) =>
@@ -321,18 +333,21 @@ export function Checks({
           </Button>
         </div>
       ) : null}
-      {missing.map(({ id, name, command }) => {
-        const reason = errors('checkCommandNotFound', { command });
-        if (error?.commandId === id && error.message === reason) return null;
+      {unstarted.map((check) => {
+        const { commandId, name, missingCommand } = check;
+        const reason = missingCommand
+          ? errors('checkCommandNotFound', { command: missingCommand })
+          : unconfirmedChecks.reason(check);
+        if (error?.commandId === commandId && error.message === reason) return null;
         return (
-          <p key={id} className="m-0 break-words text-caption text-muted-foreground">
-            {name} · {reason}
+          <p key={commandId} className="m-0 break-words text-caption text-muted-foreground">
+            {[name, reason].filter(Boolean).join(' · ')}
           </p>
         );
       })}
       {folderFailed || binding === undefined ? null : commands.length === 0 &&
         results.length === 0 &&
-        !missing.length ? (
+        !unstarted.length ? (
         recordsRead && !recordsFailed ? (
           <EmptyView
             data-testid="checks-empty"

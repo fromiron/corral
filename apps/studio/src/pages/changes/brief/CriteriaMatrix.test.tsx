@@ -200,6 +200,18 @@ it('lets the host draw the end of each criterion row', async () => {
   expect(table(container).querySelector('[data-meeting]')).toBeNull();
 });
 
+it('can still read and highlight a saved criterion without a review or check', async () => {
+  const { container } = await render(
+    <CriteriaMatrix
+      sessionId="session"
+      block={criteriaBlock({ rows: [row()], provenance: unavailable('not_run') })}
+      anchor={{ criterion: 1, at: 1 }}
+    />,
+  );
+  expect(textOf(container.querySelector('[aria-current="true"]'))).toContain(row().text);
+  expect(textOf(container)).not.toContain('Passed');
+});
+
 it('replaces the matrix with the reason and next step when no review was recorded', async () => {
   const { container } = await render(
     <CriteriaMatrix

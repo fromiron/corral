@@ -291,6 +291,7 @@ export { TextAction } from './TextAction.tsx';
 export { Timeline } from './Timeline.tsx';
 export { RunNumberContext, RunPermission, useToolBasis, useToolName } from './ToolBasis.tsx';
 export { TrustMark, type TrustState } from './TrustMark.tsx';
+export { type UnconfirmedCheckDescription, useUnconfirmedChecks } from './UnconfirmedChecks.tsx';
 export { UsageInspector } from './UsageInspector.tsx';
 export {
   Accordion,

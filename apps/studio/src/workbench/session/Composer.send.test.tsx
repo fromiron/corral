@@ -929,6 +929,16 @@ function sendWhy(container: HTMLElement) {
 const lastEntry = (repository: { addSessionEntry: ReturnType<typeof vi.fn> }) =>
   repository.addSessionEntry.mock.calls.at(-1)?.[1] as Record<string, unknown> | undefined;
 
+async function reloadComposer(session = baseSession) {
+  const unmount = disposals.pop();
+  if (!unmount) throw new Error('Missing composer');
+  await unmount();
+  const tab = Object.entries(sessionStorage);
+  forgetSubmissions(session, 'host');
+  for (const [key, value] of tab) sessionStorage.setItem(key, value);
+  return mount({ session });
+}
+
 describe('a queued request taken back to edit', () => {
   it('during a run, goes again as a next request with the mode the conversation remembers, never as a join', async () => {
     const f = await mount({
@@ -2304,6 +2314,19 @@ const IMAGE: ImageAttachment = {
   width: 10,
   height: 10,
 };
+const threeImages = [1, 2, 3].map((i) => ({
+  ...IMAGE,
+  imageId: `img_${i}`,
+  name: `${i}.png`,
+  sha256: String(i).repeat(64),
+}));
+const moveToDraft = (container: HTMLElement) => {
+  const button = container.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Move queued request to draft"]',
+  );
+  if (!button) throw new Error('Missing move to draft action');
+  return button;
+};
 const NOTE = createTextAttachment('notes.txt', 'text/plain', 'Keep it short.');
 const HELD = messages.Composer.heldForNew.split('{items}')[0] ?? '';
 const FILE_REF: RunReference = { kind: 'file', path: 'src/a.ts', lines: { start: 2, end: 4 } };
@@ -2324,6 +2347,107 @@ const withReferences = () =>
   });
 
 describe('what a next request carries', () => {
+  it('retries the original steering command on reload when the draft has not changed', async () => {
+    withReferences();
+    const f = await mount();
+    f.sendCommand.mockRejectedValueOnce(new Error('offline'));
+    await f.press();
+    const original = f.sendCommand.mock.calls[0]?.[0];
+    expect(original).toBeDefined();
+    const back = await reloadComposer();
+    await back.press();
+    expect(back.getReceipt).toHaveBeenCalledWith(running.runId, original?.commandId);
+    expect(back.sendCommand).toHaveBeenCalledWith(original);
+    const draft = readComposerDraft('session');
+    expect(draft.text).toBe('');
+    expect(draft.attachments ?? []).toEqual([]);
+    expect(draft.references.map((item) => item.reference)).toEqual([FILE_REF]);
+    expect(draft.images).toEqual([IMAGE]);
+  });
+
+  it('reconciles only the original steering files after adding another attachment and reloading', async () => {
+    withReferences();
+    const f = await mount();
+    f.sendCommand.mockRejectedValueOnce(new Error('offline'));
+    await f.press();
+    const commandId = f.sendCommand.mock.calls[0]?.[0].commandId;
+    expect(commandId).toBeDefined();
+    const extra = createTextAttachment('later.txt', 'text/plain', 'Later');
+    await act(async () => {
+      appendComposerAttachment(
+        beginAttachmentCapture({ hostId: 'host', projectId: 'project', sessionId: 'session' }),
+        extra,
+      );
+    });
+    await f.type('My follow-up');
+    const back = await reloadComposer();
+    back.getReceipt.mockResolvedValueOnce({ commandId, runId: running.runId, status: 'accepted' });
+    await back.press();
+    expect(back.getReceipt).toHaveBeenCalledWith(running.runId, commandId);
+    expect(back.sendCommand).not.toHaveBeenCalled();
+    expect(readComposerDraft('session')).toMatchObject({
+      text: 'My follow-up',
+      attachments: [extra],
+      references: [{ reference: FILE_REF }],
+      images: [IMAGE],
+    });
+  });
+
+  it('keeps the unsent range and removes delivered files when typing ahead of a steering receipt', async () => {
+    withReferences();
+    const f = await mount();
+    const receipt = Promise.withResolvers<void>();
+    const send = f.sendCommand.getMockImplementation();
+    if (!send) throw new Error('Missing send handler');
+    f.sendCommand.mockImplementationOnce(async (command) => {
+      await receipt.promise;
+      return send(command);
+    });
+    await f.press();
+    expect(steerPayload(f.sendCommand)).toMatchObject({ attachments: [NOTE] });
+    await f.type('Use this later');
+    await act(async () => receipt.resolve());
+    expect(readComposerDraft('session')).toMatchObject({
+      text: 'Use this later',
+      references: [{ reference: FILE_REF, inline: false }],
+      images: [IMAGE],
+    });
+    expect(readComposerDraft('session').attachments ?? []).toEqual([]);
+    await f.press({ altKey: true });
+    expect(lastEntry(f.repository)).toMatchObject({
+      intent: 'queue',
+      text: 'Use this later',
+      references: [FILE_REF],
+      images: [IMAGE],
+    });
+    expect(lastEntry(f.repository)).not.toHaveProperty('attachments');
+  });
+
+  it('keeps an identical file removed and reattached before a steering receipt', async () => {
+    withReferences();
+    const f = await mount();
+    f.sendCommand.mockRejectedValueOnce(new Error('offline'));
+    await f.press();
+    const commandId = f.sendCommand.mock.calls[0]?.[0].commandId;
+    await act(async () =>
+      f.container
+        .querySelector<HTMLButtonElement>('button[aria-label="Remove notes.txt"]')
+        ?.click(),
+    );
+    expect(readComposerDraft('session').attachments ?? []).toEqual([]);
+    await act(async () => {
+      appendComposerAttachment(
+        beginAttachmentCapture({ hostId: 'host', projectId: 'project', sessionId: 'session' }),
+        { ...NOTE },
+      );
+    });
+    const back = await reloadComposer();
+    back.getReceipt.mockResolvedValueOnce({ commandId, runId: running.runId, status: 'accepted' });
+    await back.press();
+    expect(back.getReceipt).toHaveBeenCalledWith(running.runId, commandId);
+    expect(readComposerDraft('session').attachments).toEqual([NOTE]);
+  });
+
   it('records its images and references with the request and clears them from the box', async () => {
     withReferences();
     const f = await mount({ executions: { exec_writer: 'succeeded' } });
@@ -2382,7 +2506,7 @@ describe('what a next request carries', () => {
     });
   });
 
-  it('a join leaves the images in the box, says so, and sends only the text attachment', async () => {
+  it('a join leaves images and references for the next request and sends only the text attachment', async () => {
     withReferences();
     const f = await mount();
     expect(f.container.textContent).toContain(
@@ -2394,11 +2518,25 @@ describe('what a next request carries', () => {
     await f.press();
     expect(steerPayload(f.sendCommand)).toMatchObject({ attachments: [NOTE] });
     expect(steerPayload(f.sendCommand)).not.toHaveProperty('images');
+    expect(steerPayload(f.sendCommand)).not.toHaveProperty('references');
     const recorded = lastEntry(f.repository);
     expect(recorded).toMatchObject({ intent: 'steer' });
     expect(recorded).not.toHaveProperty('images');
     expect(recorded).not.toHaveProperty('references');
-    expect(readComposerDraft('session').images).toEqual([IMAGE]);
+    const draft = readComposerDraft('session');
+    expect(draft.images).toEqual([IMAGE]);
+    expect(draft.attachments ?? []).toEqual([]);
+    expect(draft.text).toBe('');
+    expect(draft.references.map((item) => item.reference)).toEqual([FILE_REF]);
+    await f.type('Now use the file');
+    await f.press({ altKey: true });
+    expect(lastEntry(f.repository)).toMatchObject({
+      intent: 'queue',
+      text: 'Now use the file',
+      references: [FILE_REF],
+      images: [IMAGE],
+    });
+    expect(readComposerDraft('session').references).toEqual([]);
   });
 
   it('a join with collected page notes sends the notes as text and leaves their screenshots in the box as plain images (browser-annotate.md 모아 두기)', async () => {
@@ -2518,6 +2656,23 @@ describe('adding images while a run goes', () => {
     await act(async () => {});
   };
   afterEach(() => vi.restoreAllMocks());
+  it('waits for an in-flight upload before moving queued images into the draft', async () => {
+    const api = uploads();
+    const upload = Promise.withResolvers<ImageAttachment>();
+    api.uploadImage.mockReturnValueOnce(upload.promise);
+    const f = await mount({ workspaces: api, queued: [{ ...saved, images: threeImages }] });
+    const edit = moveToDraft(f.container);
+    await attach(f);
+    try {
+      expect(edit.disabled).toBe(true);
+    } finally {
+      await act(async () => upload.resolve(IMAGE));
+    }
+    expect(edit.disabled).toBe(false);
+    await act(async () => edit.click());
+    expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+    expect(readComposerDraft('session').images).toEqual([IMAGE]);
+  });
   // The "+" menu's image item, which opens the picker.
   const imageItemEnabled = async (f: { container: HTMLElement }) => {
     const trigger = f.container.querySelector<HTMLButtonElement>(
@@ -2813,6 +2968,61 @@ describe('a request taken back into the box', () => {
       attachments: [DRAFT_NOTE],
     });
 
+  const files = (prefix: string) =>
+    [1, 2, 3].map((n) => createTextAttachment(`${prefix}${n}.txt`, 'text/plain', `${prefix}${n}`));
+
+  it('checks the combined text attachment limit before moving, and lets the person fix the draft', async () => {
+    const kept = files('draft');
+    const incoming = files('queue');
+    writeComposerDraft('session', { text: 'Half typed', references: [], attachments: kept });
+    const f = await mount({ queued: [{ ...saved, attachments: incoming }] });
+    const edit = moveToDraft(f.container);
+    await act(async () => {
+      edit.focus();
+      edit.click();
+    });
+    expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(edit);
+    expect(edit.disabled).toBe(false);
+    expect(
+      [...f.container.querySelectorAll('[role="alert"]')].map((node) => node.textContent),
+    ).toContain(
+      'Not moved. A request holds up to 5 text attachments. Remove 1 from the draft, then try again.',
+    );
+    expect(readComposerDraft('session')).toMatchObject({ text: 'Half typed', attachments: kept });
+    await act(async () =>
+      f.container
+        .querySelector<HTMLButtonElement>('button[aria-label="Remove draft3.txt"]')
+        ?.click(),
+    );
+    expect(f.container.textContent).not.toContain('Not moved.');
+    await act(async () => edit.click());
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(readComposerDraft('session')).toMatchObject({
+      text: `Half typed\n\n${saved.text}`,
+      attachments: [...kept.slice(0, 2), ...incoming],
+    });
+  });
+
+  it('counts a shared attachment once before moving a queued request at the limit', async () => {
+    const kept = files('draft');
+    const incoming = [...kept.slice(1, 2), ...files('queue').slice(0, 2)];
+    writeComposerDraft('session', { text: '', references: [], attachments: kept });
+    const f = await mount({ queued: [{ ...saved, attachments: incoming }] });
+    await act(async () => moveToDraft(f.container).click());
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(readComposerDraft('session').attachments).toEqual([...kept, ...incoming.slice(1)]);
+  });
+
+  it('keeps both requests intact if taking the queued images would exceed the image limit', async () => {
+    writeComposerDraft('session', { text: 'Keep this', references: [], images: threeImages });
+    const f = await mount({ queued: [{ ...saved, images: [IMAGE] }] });
+    await act(async () => moveToDraft(f.container).click());
+    expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+    expect(f.container.textContent).toContain('up to 3 images. Remove 1 from the draft');
+    expect(readComposerDraft('session')).toMatchObject({ text: 'Keep this', images: threeImages });
+  });
+
   it('waits for an edit receipt and merges the saved message once with what was typed meanwhile', async () => {
     halfDraft();
     const f = await mount({ queued: [saved] });
@@ -2832,6 +3042,196 @@ describe('a request taken back into the box', () => {
     expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
     expect(f.box().value).toBe(`Keep the later edit\n\n${saved.text}`);
     expect(readComposerDraft('session')).toMatchObject({ queue: true, attachments: [DRAFT_NOTE] });
+  });
+
+  it('does not dismiss a queued request against a draft replaced in another window', async () => {
+    halfDraft();
+    const f = await mount({ queued: [{ ...saved, attachments: files('queue') }] });
+    localStorage.setItem('corral:session-draft-revision:session', 'newer');
+    localStorage.setItem(
+      'corral:session-draft:session',
+      JSON.stringify({
+        v: 2,
+        text: 'Other draft',
+        references: [],
+        attachments: files('other'),
+      }),
+    );
+    await act(async () => moveToDraft(f.container).click());
+    expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+    expect(f.container.textContent).toContain(messages.Sessions.queueDraftChanged);
+    expect(f.box().value).toBe('Half typed');
+    expect(readComposerDraft('session')).toMatchObject({
+      text: 'Other draft',
+      attachments: files('other'),
+    });
+  });
+
+  it('recovers a dismissed edit after another tab fills the draft during the move', async () => {
+    const queued = { ...saved, commandId: 'cmd_edit', attachments: files('queue') };
+    const other = { text: 'Other draft', references: [], attachments: files('other') };
+    const dismissed: SessionEntry = {
+      ...queued,
+      state: 'dismissed',
+      dismissal: { by: 'person', reason: 'edited' },
+    };
+    const session = { ...baseSession, entries: [dismissed] };
+    halfDraft();
+    const f = await mount({ queued: [queued] });
+    const receipt = Promise.withResolvers<SessionResult>();
+    f.repository.updateSessionEntry.mockReturnValueOnce(receipt.promise);
+    await act(async () => moveToDraft(f.container).click());
+    localStorage.setItem('corral:session-draft-revision:session', 'other');
+    localStorage.setItem('corral:session-draft:session', JSON.stringify({ v: 2, ...other }));
+    await act(async () => receipt.resolve({ ok: true, session }));
+    expect(readComposerDraft('session')).toEqual(other);
+    expect(f.container.textContent).toContain(messages.Sessions.queueHeldDraftChanged);
+    const retry = buttonSaying(f.container, messages.Sessions.queueRestoreToDraft);
+    if (!retry) throw new Error('Missing restore action');
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
+    expect(document.activeElement).toBe(retry);
+    expect(f.box().value).toBe('Half typed');
+    expect(readComposerDraft('session')).toEqual(other);
+    const back = await reloadComposer(session);
+    expect(readComposerDraft('session')).toEqual(other);
+    expect(back.container.textContent).toContain('Remove 1 from the draft');
+    await act(async () =>
+      back.container
+        .querySelector<HTMLButtonElement>('button[aria-label="Remove other3.txt"]')
+        ?.click(),
+    );
+    await act(async () =>
+      buttonSaying(back.container, messages.Sessions.queueRestoreToDraft)?.click(),
+    );
+    expect(document.activeElement).toBe(back.box());
+    expect(back.repository.updateSessionEntry).not.toHaveBeenCalled();
+    expect(readComposerDraft('session')).toMatchObject({
+      text: `Other draft\n\n${queued.text}`,
+      attachments: [...other.attachments.slice(0, 2), ...queued.attachments],
+    });
+    const again = await reloadComposer(session);
+    expect(again.box().value).toBe(`Other draft\n\n${queued.text}`);
+    expect(buttonSaying(again.container, messages.Sessions.queueRestoreToDraft)).toBeUndefined();
+  });
+
+  it('merges the latest draft on explicit restore when this tab is still empty', async () => {
+    const f = await mount({ queued: [{ ...saved, attachments: [DRAFT_NOTE] }] });
+    const receipt = Promise.withResolvers<SessionResult>();
+    f.repository.updateSessionEntry.mockReturnValueOnce(receipt.promise);
+    await act(async () => moveToDraft(f.container).click());
+    const other = {
+      text: 'See @src/a.ts:L2-L4',
+      references: [
+        {
+          kind: 'file',
+          id: 'file:a',
+          label: 'src/a.ts',
+          lines: FILE_REF.lines,
+          reference: FILE_REF,
+        },
+      ],
+      images: [IMAGE],
+      attachments: [NOTE],
+      editingMode: 'hashline',
+    };
+    localStorage.setItem('corral:session-draft-revision:session', 'other');
+    localStorage.setItem('corral:session-draft:session', JSON.stringify({ v: 2, ...other }));
+    await act(async () => receipt.resolve({ ok: true, session: baseSession }));
+    expect(f.box().value).toBe('');
+    expect(readComposerDraft('session')).toEqual(other);
+    const retry = buttonSaying(f.container, messages.Sessions.queueRestoreToDraft);
+    if (!retry) throw new Error('Missing restore action');
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
+    expect(document.activeElement).toBe(f.box());
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(readComposerDraft('session')).toEqual({
+      ...other,
+      text: `${other.text}\n\n${saved.text}`,
+      attachments: [NOTE, DRAFT_NOTE],
+      queue: true,
+    });
+    expect(buttonSaying(f.container, messages.Sessions.queueRestoreToDraft)).toBeUndefined();
+  });
+
+  it('protects the other tab’s draft while clearing local input to restore a held request', async () => {
+    const f = await mount({ queued: [saved] });
+    await f.type('Local text');
+    const receipt = Promise.withResolvers<SessionResult>();
+    f.repository.updateSessionEntry.mockReturnValueOnce(receipt.promise);
+    await act(async () => moveToDraft(f.container).click());
+    localStorage.setItem('corral:session-draft-revision:session', 'newer');
+    localStorage.setItem('corral:session-draft:session', 'Keep this too');
+    await act(async () => receipt.resolve({ ok: true, session: baseSession }));
+    expect(f.container.textContent).toContain(messages.Sessions.queueHeldDraftChanged);
+    await f.type('');
+    expect(readComposerDraft('session').text).toBe('Keep this too');
+    await act(async () =>
+      buttonSaying(f.container, messages.Sessions.queueRestoreToDraft)?.click(),
+    );
+    expect(f.box().value).toBe(`Keep this too\n\n${saved.text}`);
+    expect(readComposerDraft('session').text).toBe(f.box().value);
+  });
+
+  it('keeps a confirmed edit available when storing the merged draft fails', async () => {
+    halfDraft();
+    const f = await mount({ queued: [{ ...saved, attachments: [NOTE] }] });
+    const write = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (this === localStorage && key === 'corral:session-draft:session')
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      write.call(this, key, value);
+    });
+    try {
+      await act(async () => moveToDraft(f.container).click());
+      expect(f.box().value).toBe('Half typed');
+      expect(readComposerDraft('session').attachments).toEqual([DRAFT_NOTE]);
+      expect(f.container.textContent).toContain(messages.Sessions.queueHeldStorage);
+    } finally {
+      full.mockRestore();
+    }
+    await act(async () =>
+      buttonSaying(f.container, messages.Sessions.queueRestoreToDraft)?.click(),
+    );
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+    expect(readComposerDraft('session')).toMatchObject({
+      text: `Half typed\n\n${saved.text}`,
+      attachments: [DRAFT_NOTE, NOTE],
+    });
+  });
+
+  it('leaves the request queued when this tab cannot save recovery details', async () => {
+    halfDraft();
+    const f = await mount({ queued: [saved] });
+    const write = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (this === sessionStorage) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      write.call(this, key, value);
+    });
+    try {
+      await act(async () => moveToDraft(f.container).click());
+      expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+      expect(f.container.textContent).toContain(messages.Sessions.queueEditStorage);
+      expect(readComposerDraft('session')).toMatchObject({
+        text: 'Half typed',
+        attachments: [DRAFT_NOTE],
+      });
+    } finally {
+      full.mockRestore();
+    }
   });
 
   it('leaves the draft alone when the saved message has already started in another tab', async () => {
@@ -2890,6 +3290,30 @@ describe('a request taken back into the box', () => {
     expect(f.repository.getSession).toHaveBeenCalledWith('session');
     expect(f.box().value).toBe(saved.text);
     expect(readComposerDraft('session').queue).toBe(true);
+    expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
+  });
+
+  it('recovers only a matching edit when a later session refresh confirms a lost response', async () => {
+    const queued = { ...saved, commandId: 'cmd_late', attachments: [NOTE] };
+    const f = await mount({ queued: [queued] });
+    f.repository.updateSessionEntry.mockRejectedValueOnce(new Error('offline'));
+    f.repository.getSession.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => moveToDraft(f.container).click());
+    expect(f.container.textContent).toContain(messages.Sessions.queueChangeUnknown);
+    const dismissed: SessionEntry = {
+      ...queued,
+      state: 'dismissed',
+      dismissal: { by: 'person', reason: 'edited' },
+    };
+    await f.render(running, {
+      ...baseSession,
+      entries: [{ ...dismissed, commandId: 'cmd_other' }],
+    });
+    expect(f.box().value).toBe('');
+    await f.render(running, { ...baseSession, entries: [dismissed] });
+    expect(f.box().value).toBe(saved.text);
+    expect(readComposerDraft('session').attachments).toEqual([NOTE]);
+    expect(f.container.textContent).not.toContain(messages.Sessions.queueChangeUnknown);
     expect(f.repository.updateSessionEntry).toHaveBeenCalledOnce();
   });
 
@@ -2965,6 +3389,44 @@ describe('a request taken back into the box', () => {
     await arrow(f, 'ArrowUp');
     expect(f.box().value).toBe('');
     expect(readComposerDraft('session').attachments).toEqual([DRAFT_NOTE]);
+  });
+
+  it('keeps a reference-only draft through history and combines it with a queued reference without a token', async () => {
+    writeComposerDraft('session', {
+      text: '',
+      references: [
+        { id: 'run:run_live', kind: 'run', label: 'Run #1', reference: RUN_REF, inline: false },
+      ],
+    });
+    const f = await mount({
+      session: { ...baseSession, entries: [sent] },
+      queued: [{ ...saved, references: [FILE_REF] }],
+    });
+    await arrow(f, 'ArrowUp');
+    expect(f.box().value).toBe('');
+    await act(async () => moveToDraft(f.container).click());
+    expect(f.box().value).toBe(saved.text);
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({
+      intent: 'queue',
+      references: [RUN_REF, FILE_REF],
+    });
+  });
+
+  it('keeps a held result when removing a later result token from a queued draft', async () => {
+    const held = { kind: 'result' as const, runId: 'run_one', artifactVersionId: 'av_1' };
+    const inline = { ...held, artifactVersionId: 'av_2' };
+    const f = await mount({
+      queued: [{ ...saved, text: 'Read @result:2', references: [held, inline] }],
+    });
+    await act(async () => moveToDraft(f.container).click());
+    expect(readComposerDraft('session').references.map((item) => item.reference)).toEqual([
+      held,
+      inline,
+    ]);
+    await f.type('Read');
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', references: [held] });
   });
 
   it('a file attached to a recalled request leaves the recall, so the next arrow keeps it', async () => {

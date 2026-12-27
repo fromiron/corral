@@ -27,19 +27,26 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { FilePath } from '../../workbench/RunApply.tsx';
+import { RunResultChecks } from '../../workbench/RunResult.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
 import { isAbsent } from '../../workbench/runResult.ts';
+import type { ReviewOpening } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
-import { BriefEvidence, checkStanding } from './brief/BriefEvidence.tsx';
+import {
+  BriefEvidence,
+  CriteriaEvidence,
+  CriteriaUnavailable,
+  checkStanding,
+} from './brief/BriefEvidence.tsx';
 import { useStaleEvidence } from './brief/ProofBrief.tsx';
 import { prComparisonDrift } from './brief/ReviewGuideSection.tsx';
-import { useProofBrief } from './brief/useProofBrief.tsx';
+import { recordedCriteria, useProofBrief } from './brief/useProofBrief.tsx';
 import { CommentsPanel, SentComments } from './CommentsPanel.tsx';
 import { type ComparisonJump, ComparisonSearch } from './ComparisonSearch.tsx';
 import { DecisionPanel } from './DecisionPanel.tsx';
@@ -104,6 +111,7 @@ function scopeFromSearch(search: ReviewSearch, git: GitRange): ReviewScope | nul
 export function ReviewContent({
   session,
   search,
+  opening,
   onSearch,
   onPrepareCopy,
   onSessionChange,
@@ -112,14 +120,17 @@ export function ReviewContent({
   copyChanged,
   onAttach,
   evidence = false,
+  briefRequested = false,
   prRefresh,
   onOpenView,
 }: {
   evidence?: boolean;
+  briefRequested?: boolean;
   prRefresh?: Parameters<typeof useProofBrief>[0]['prRefresh'];
   onOpenView?: ((view: 'git' | 'checks') => void) | undefined;
   session: WorkSession;
   search: ReviewSearch;
+  opening?: ReviewOpening | undefined;
   onSearch: (patch: Partial<ReviewSearch>) => void;
   onPrepareCopy?: () => void;
   onSessionChange?: () => void | Promise<void>;
@@ -191,6 +202,7 @@ export function ReviewContent({
   const readFor = `${session.sessionId}\n${scopeKey}`;
   const [loadedChanges, setChanges] = useState<{
     readFor: string;
+    version: number;
     changes: ChangeSetView;
     nextOffset?: number | null;
   } | null>(null);
@@ -220,13 +232,17 @@ export function ReviewContent({
     window.addEventListener(WORKSPACE_CHANGED, changed);
     return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
   }, []);
-  const [seen, setSeen] = useState({ shown, copyChanged });
-  if (seen.shown !== shown || seen.copyChanged !== copyChanged) {
-    if ((shown && !seen.shown) || seen.copyChanged !== copyChanged) {
+  const [seen, setSeen] = useState({ shown, copyChanged, opening, visit: 0 });
+  if (seen.shown !== shown || seen.copyChanged !== copyChanged || seen.opening !== opening) {
+    if (
+      (shown && !seen.shown) ||
+      seen.copyChanged !== copyChanged ||
+      (opening !== undefined && seen.opening !== opening)
+    ) {
       setVersion((value) => value + 1);
       setRunTick((tick) => tick + 1);
     }
-    setSeen({ shown, copyChanged });
+    setSeen({ shown, copyChanged, opening, visit: seen.visit + Number(seen.opening !== opening) });
   }
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const folderPending = binding === undefined && folderFailed === null;
@@ -326,6 +342,7 @@ export function ReviewContent({
             const earlierPaths = new Set(earlier.map((file) => file.path));
             return {
               readFor: key,
+              version,
               nextOffset: result.nextOffset,
               changes: {
                 from: result.from,
@@ -343,11 +360,12 @@ export function ReviewContent({
         if (!live) return;
         setError(null);
         setNoCopy(false);
-        setChanges((shown) =>
-          shown?.readFor === key && sameChanges(shown.changes, result)
-            ? shown
-            : { readFor: key, changes: result },
-        );
+        setChanges((shown) => ({
+          readFor: key,
+          version,
+          changes:
+            shown?.readFor === key && sameChanges(shown.changes, result) ? shown.changes : result,
+        }));
       } catch (failure) {
         if (!live) return;
         const nothingKept = !git && !hasCopy && (isAbsent(failure) || mode === 'browser');
@@ -415,12 +433,19 @@ export function ReviewContent({
     [own, comments, changes?.from, changes?.to],
   );
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
+  const sessionOpening =
+    opening?.sessionId === session.sessionId && scope?.kind === 'session' && !('runId' in opening)
+      ? opening
+      : null;
+  const cannotCompare =
+    sessionOpening?.notice === 'unknown' || sessionOpening?.notice === 'replaced';
+  const criteriaUnavailable = sessionOpening?.criteriaUnavailable;
   const selected =
-    (basis || scope?.kind === 'session') &&
-    listed.length &&
-    search.file &&
+    ((basis && listed.length) || scope?.kind === 'session') &&
     !listed.some((file) => file.path === search.file)
-      ? (first?.path ?? null)
+      ? cannotCompare
+        ? null
+        : (first?.path ?? null)
       : (search.file ?? first?.path ?? null);
   const [hunkSaid, setHunkSaid] = useState<{
     path: string;
@@ -630,6 +655,25 @@ export function ReviewContent({
     return null;
   const noFiles = Boolean(changes) && (Boolean(changes?.unavailable) || !changes?.files.length);
   const pinned = Boolean(changes?.from && changes.to);
+  const comparable = pinned && !changes?.unavailable && !error && !noCopy;
+  const past =
+    comparable &&
+    opening?.sessionId === session.sessionId &&
+    'runId' in opening &&
+    scope?.kind === 'run' &&
+    scope.runId === opening.runId &&
+    changes?.from === opening.from &&
+    changes.to === opening.to
+      ? opening
+      : null;
+  const pastNumber = past && (past.criterion?.number ?? runNumber(past.runId));
+  const message = past?.notice ?? sessionOpening?.notice;
+  const notice =
+    comparable && message
+      ? tc(`opening.${message}`)
+      : cannotCompare && noCopy && rangeSlot !== undefined
+        ? t('noCopyTitle')
+        : null;
   const idleFor = (file: (typeof listed)[number] | undefined) => {
     const hash = file && !pinned ? (file.afterBlob ?? file.beforeBlob) : null;
     return !changes
@@ -803,6 +847,24 @@ export function ReviewContent({
   const waiting = sent.filter((c) => c.state === 'submitted').length;
   const records = (
     <>
+      {past && (past.checks.length || past.checkQueue.length) ? (
+        <div data-evidence="checks" className="px-3 py-1.5 text-caption">
+          <RunResultChecks checks={past.checks} queue={past.checkQueue} commandSaid={false} />
+        </div>
+      ) : null}
+      {past ? (
+        <CriteriaEvidence
+          brief={{ sessionId: session.sessionId, ...recordedCriteria(past.criteria) }}
+          selection={{
+            anchor: shown && past.criterion ? { ...past.criterion, at: seen.visit } : null,
+            opened: past.criterion ? seen.visit : undefined,
+            historical: pastNumber
+              ? te('criteriaAtRun', { number: pastNumber })
+              : te('criteriaAtThisRun'),
+            unavailable: false,
+          }}
+        />
+      ) : null}
       {sent.length ? (
         <EvidenceRow
           name="comments"
@@ -884,6 +946,18 @@ export function ReviewContent({
               {tools}
             </header>
           ) : null}
+          {notice ? (
+            <p
+              role="status"
+              className={cn(
+                'm-0 shrink-0 px-3 py-1.5 text-caption wrap-anywhere',
+                cannotCompare ? 'text-warning' : 'text-muted-foreground',
+              )}
+            >
+              {notice}
+            </p>
+          ) : null}
+          {criteriaUnavailable && (!evidence || noCopy || error) ? <CriteriaUnavailable /> : null}
           {runsLost ? (
             <p role="alert" className="m-0 p-3 text-body text-destructive">
               {ts('connectionLost')}
@@ -967,6 +1041,7 @@ export function ReviewContent({
                 )}
               >
                 <FileList
+                  key={cannotCompare ? seen.visit : 'comparison'}
                   changes={changes}
                   groups={groups}
                   runLabel={(runId) =>
@@ -1047,7 +1122,8 @@ export function ReviewContent({
                     <BriefEvidence
                       sessionId={session.sessionId}
                       reading={reading}
-                      shown={shown}
+                      shown={shown && briefRequested}
+                      criteriaUnavailable={criteriaUnavailable}
                       onOpenChecks={onOpenView ? () => onOpenView('checks') : undefined}
                     >
                       {records}
@@ -1075,12 +1151,17 @@ export function ReviewContent({
                   comments={comments}
                   changes={changes}
                   changed={version}
+                  comparisonReady={loadedChanges?.version === version && !error && !noCopy}
                   decidable={scope?.kind === 'session' && pinned}
                   judged={scope?.kind === 'session' && pinned && listed.length > 0}
                   linked={Boolean(binding)}
                   folderFailed={folderFailed}
                   active={active}
-                  runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
+                  runId={
+                    cannotCompare
+                      ? undefined
+                      : numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId
+                  }
                   runNumber={(runId) => runNumber(runId) || undefined}
                   staleEvidence={staleEvidence}
                   composing={composing}

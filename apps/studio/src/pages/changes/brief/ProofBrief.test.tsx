@@ -5,6 +5,7 @@ import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { anchorBrief } from '../../../workbench/briefAnchor.ts';
+import { resultBundle } from '../../../workbench/runResult.fixture.ts';
 import { UnavailableNotice } from './BriefBlock.tsx';
 import {
   agentSummary,
@@ -669,6 +670,51 @@ it('advertises the current application plan and only an unreverted receipt for i
   expect(changeLine()).not.toContain('Applied to original');
 });
 
+it('keeps the linked PR verdict and criteria current after reading an older answer', async () => {
+  const row = (text: string) => ({
+    index: 1,
+    text,
+    reviewFindings: [],
+    counterFindings: [],
+    linkedChecks: [],
+  });
+  const old = { runId: 'run_2', versionId: 'old', criterion: 1, number: 2 };
+  services({
+    proofBrief: async () =>
+      briefView({
+        criteriaRef: { runId: 'run_3', versionId: 'current' },
+        criteriaMatrix: criteriaBlock({ rows: [row('Current wording')], latestVerdict: 'revise' }),
+      }),
+    runResultBundle: async () =>
+      resultBundle({
+        criteria: {
+          versionId: old.versionId,
+          candidateVersionId: null,
+          rows: [row('Old wording')],
+          latestVerdict: 'pass',
+        },
+      }),
+  });
+  anchorBrief(session.sessionId, old);
+  try {
+    const { container } = await render(
+      <ProofBriefPanel
+        session={session}
+        fileLink={(path) => <button type="button">{path}</button>}
+      />,
+    );
+    expect(textOf(container.querySelector('[data-testid="brief-verdict"]'))).toBe(
+      'Latest review: Revise',
+    );
+    expect(textOf(container.querySelector('[data-testid="brief-criteria"]'))).toContain(
+      'Current wording',
+    );
+    expect(container.querySelector('[aria-current="true"]')).toBeNull();
+  } finally {
+    await act(async () => anchorBrief(session.sessionId, undefined));
+  }
+});
+
 it('opens at the criterion a result row named, and at the top again when opened without one', async () => {
   const brought: (string | null)[] = [];
   const scrollIntoView = Element.prototype.scrollIntoView;
@@ -683,19 +729,21 @@ it('opens at the criterion a result row named, and at the top again when opened 
       counterFindings: [],
       linkedChecks: [],
     });
+    const criteriaRef = { runId: 'run_1', versionId: 'version_1' };
+    const target = (criterion: number) => ({ ...criteriaRef, number: 1, criterion });
     services({
       proofBrief: vi.fn(async () =>
-        briefView({ criteriaMatrix: criteriaBlock({ rows: [rowOf(1), rowOf(2)] }) }),
+        briefView({ criteriaRef, criteriaMatrix: criteriaBlock({ rows: [rowOf(1), rowOf(2)] }) }),
       ),
     });
-    await act(async () => anchorBrief('session', 2));
+    await act(async () => anchorBrief('session', target(2)));
     const { container, rerender } = await render(<ProofBriefPanel session={session} shown />);
     expect(new Set(brought)).toEqual(new Set(['2']));
     const before = brought.length;
-    await act(async () => anchorBrief('another_session', 1));
+    await act(async () => anchorBrief('another_session', target(1)));
     expect(brought).toHaveLength(before);
     await rerender(<ProofBriefPanel session={session} shown={false} />);
-    await act(async () => anchorBrief('session', 1));
+    await act(async () => anchorBrief('session', target(1)));
     expect(brought).toHaveLength(before);
     await rerender(<ProofBriefPanel session={session} shown />);
     for (let i = 0; i < 3; i++) await act(async () => {});

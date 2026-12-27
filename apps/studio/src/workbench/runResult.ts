@@ -10,6 +10,7 @@ import type {
   WholeCopyPlanFile,
   WorkCheck,
 } from '@corral/contracts';
+import { summarizeChecks } from '@corral/core';
 
 export type BundleCheck = RunResultBundle['checks'][number];
 export type CheckTone = 'pass' | 'fail' | 'open' | 'running' | 'waiting';
@@ -25,29 +26,14 @@ export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>
   !checks.some((check) => check.matchesFinalTree && checkTone(check) === 'running') &&
   !checkQueue.some((entry) => entry.state === 'running');
 
-type CheckRecords = Pick<RunResultBundle, 'checkQueue'> & { checks: readonly BundleCheck[] };
-
-export function missingCheckCommands(bundle: CheckRecords) {
-  const checked = new Set(
-    bundle.checks
-      .filter((item) => item.matchesFinalTree && item.advisory !== 'unavailable')
-      .map((item) => item.commandId),
-  );
-  return bundle.checkQueue.flatMap((entry) =>
-    entry.state === 'skipped' &&
-    entry.reason === 'command_not_found' &&
-    entry.missingCommand &&
-    !checked.has(entry.commandId)
-      ? [{ id: entry.commandId, name: entry.name, command: entry.missingCommand }]
-      : [],
-  );
-}
-
 export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
   const latest = new Map<string, BundleCheck>();
   for (const check of checks) {
     const before = latest.get(check.commandId);
-    if (!before || check.matchesFinalTree || !before.matchesFinalTree)
+    if (
+      !before?.matchesFinalTree ||
+      (check.matchesFinalTree && (before.matchesQueue === false || check.matchesQueue !== false))
+    )
       latest.set(check.commandId, check);
   }
   return [...latest.values()];
@@ -60,71 +46,34 @@ export interface AdvisedCheck {
   advisory: CheckAdvisory;
 }
 
-export function advisedChecks(bundle: CheckRecords): AdvisedCheck[] {
-  const advised = new Map<string, AdvisedCheck>();
-  for (const { commandId, name, advisory } of bundle.checkQueue) {
-    if (advisory) advised.set(commandId, { commandId, name, advisory });
-  }
-  for (const { commandId, name, advisory, matchesFinalTree } of bundle.checks) {
-    if (!matchesFinalTree) continue;
-    if (advisory) advised.set(commandId, { commandId, name, advisory });
-    else advised.delete(commandId);
-  }
-  for (const { id } of missingCheckCommands(bundle)) advised.delete(id);
-  return [...advised.values()];
-}
-
 export function checkCoverage(
   bundle: Pick<RunResultBundle, 'checks' | 'checkQueue' | 'changes' | 'source'>,
 ) {
+  const summary = summarizeChecks(bundle.checks, bundle.checkQueue);
+  const { passed, failed, unconfirmed } = summary;
   const earlier = new Map<string, BundleCheck>();
-  const ended = new Map<string, BundleCheck>();
-  const interrupted = new Set<string>();
-  const staged = new Set(
-    bundle.checkQueue.filter((item) => item.state !== 'skipped').map((item) => item.commandId),
-  );
-  for (const check of bundle.checks) {
-    const id = check.commandId;
-    if (!check.matchesFinalTree) {
+  if (
+    (bundle.source === 'worktree' || bundle.source === 'pr_review') &&
+    bundle.changes.kind === 'snapshot'
+  ) {
+    for (const check of bundle.checks) {
       if (
-        (bundle.source === 'worktree' || bundle.source === 'pr_review') &&
-        bundle.changes.kind === 'snapshot' &&
+        !check.matchesFinalTree &&
         check.tree !== bundle.changes.to &&
         check.match === 'run' &&
         check.state === 'completed'
       )
-        earlier.set(id, check);
-      continue;
+        earlier.set(check.commandId, check);
     }
-    if (check.state === 'cancelled' || check.state === 'error') {
-      interrupted.add(id);
-    } else if (check.state === 'running' || check.state === 'queued') {
-      staged.add(id);
-    } else if (check.state === 'completed') {
-      ended.set(id, check);
-      interrupted.delete(id);
-    }
+    for (const { commandId } of [...passed, ...failed, ...summary.advised])
+      earlier.delete(commandId);
   }
-  const advised = advisedChecks(bundle);
-  for (const { commandId } of advised) {
-    ended.delete(commandId);
-    interrupted.delete(commandId);
-    earlier.delete(commandId);
-  }
-  for (const id of ended.keys()) earlier.delete(id);
-  for (const id of staged) interrupted.delete(id);
-  const checked = [...ended.values()].filter(
-    (check) => !interrupted.has(check.commandId) && !staged.has(check.commandId),
-  );
   return {
-    advised: advised.filter(({ commandId }) => !staged.has(commandId)),
+    advised: summary.advised,
     earlier: [...earlier.values()],
-    incomplete: interrupted.size,
-    pass: checked.filter((check) => check.verdict === 'pass').length,
-    fail: checked.filter((check) => check.verdict === 'fail').length,
-    inconclusive: checked.filter(
-      (check) => check.verdict === 'not_evaluated' || check.verdict === 'inconclusive',
-    ).length,
+    unconfirmed,
+    pass: passed.length,
+    fail: failed.length,
   };
 }
 
@@ -175,24 +124,31 @@ export interface ResultSummary {
 }
 
 function checkSummary(bundle: RunResultBundle): ResultSummary['checks'] {
-  const advised = new Set(advisedChecks(bundle).map(({ commandId }) => commandId));
-  const ended = latestChecks(bundle.checks).filter(
-    (check) => check.matchesFinalTree && !advised.has(check.commandId),
+  const { passed, failed, pending, unconfirmed, advised } = summarizeChecks(
+    bundle.checks,
+    bundle.checkQueue,
   );
-  const queued = (tone: CheckTone) =>
-    bundle.checkQueue.filter((entry) => entry.state === tone).length;
-  if (!ended.length && !queued('running') && !queued('waiting'))
-    return bundle.source &&
-      bundle.source !== 'none' &&
-      !bundle.sessionReview?.check &&
-      !advised.size
-      ? 'none'
-      : null;
-  for (const tone of ['fail', 'open', 'running', 'waiting', 'pass'] as const) {
-    const count = ended.filter((check) => checkTone(check) === tone).length + queued(tone);
-    if (count) return { tone, count };
+  if (failed.length) return { tone: 'fail', count: failed.length };
+  if (unconfirmed.length) return { tone: 'open', count: unconfirmed.length };
+  if (pending.length) {
+    const running = new Set([
+      ...bundle.checks
+        .filter(
+          (row) => row.matchesFinalTree && row.matchesQueue !== false && row.state === 'running',
+        )
+        .map((row) => row.commandId),
+      ...bundle.checkQueue.filter((row) => row.state === 'running').map((row) => row.commandId),
+    ]);
+    const count = pending.filter((id) => running.has(id)).length;
+    return count ? { tone: 'running', count } : { tone: 'waiting', count: pending.length };
   }
-  return null;
+  if (passed.length) return { tone: 'pass', count: passed.length };
+  return bundle.source &&
+    bundle.source !== 'none' &&
+    !bundle.sessionReview?.check &&
+    !advised.length
+    ? 'none'
+    : null;
 }
 
 export function resultSummary(bundle: RunResultBundle): ResultSummary {

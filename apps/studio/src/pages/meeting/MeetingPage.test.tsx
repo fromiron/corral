@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { MeetingRoundRequest, MeetingView } from '@corral/contracts';
-import { createTextAttachment, type WorkSession } from '@corral/core';
+import { createTextAttachment, type MeetingResult, type WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -221,6 +221,7 @@ afterEach(async () => {
   chatRows.placed = [];
   router.invalidate.mockClear();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 async function mount(
@@ -264,10 +265,12 @@ async function mount(
   });
   const meetings = {
     view: vi.fn(async () => current),
-    send: vi.fn(async (_sessionId: string, _request: MeetingRoundRequest) => ({
-      ok: true,
-      outcome: 'started',
-    })),
+    send: vi.fn(
+      async (_sessionId: string, _request: MeetingRoundRequest): Promise<MeetingResult> => ({
+        ok: true,
+        outcome: 'started',
+      }),
+    ),
     stop: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
     sendQueued: vi.fn(async () => ({ ok: true, outcome: 'started' })),
     dropQueued: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
@@ -632,6 +635,123 @@ it('Enter while composing with an IME does not send, and a lost answer keeps its
     (call) => call[1] as { commandId: string },
   );
   expect(second?.commandId).toBe(first?.commandId);
+});
+
+it('clears the tab storage warning when non-receipt is confirmed', async () => {
+  const f = await mount(
+    view(),
+    { projectId: 'project_1' },
+    {
+      extra: { mode: 'server', workspaceId: 'workspace_1' },
+    },
+  );
+  await f.type('Retry after checking');
+  const write = Storage.prototype.setItem;
+  const unavailable = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (this === sessionStorage) throw new Error('unavailable');
+    write.call(this, key, value);
+  });
+  try {
+    f.meetings.send.mockRejectedValueOnce(new Error('lost'));
+    await f.press({});
+    expect(f.container.textContent).toContain('receiptMissing');
+    expect(f.container.textContent).not.toContain('recoveryUnavailable');
+  } finally {
+    unavailable.mockRestore();
+  }
+});
+
+it('reconciles an ambiguous meeting storage failure after reload without resending', async () => {
+  const server = { extra: { mode: 'server', workspaceId: 'workspace_1' } };
+  const project = { projectId: 'project_1' };
+  const f = await mount(view(), project, server);
+  await f.type('Check this proposal');
+  f.meetings.send.mockResolvedValueOnce({
+    ok: false,
+    error: 'storage_unavailable',
+    message: 'The reply start could not be confirmed.',
+  });
+  f.meetings.view.mockRejectedValue(new Error('offline'));
+  await f.press({});
+  expect(f.meetings.send).toHaveBeenCalledTimes(1);
+  const request = must(f.meetings.send.mock.calls[0]?.[1], 'original message');
+  await f.hide();
+  const recorded = view({
+    rounds: [
+      {
+        ...firstRound(),
+        commandId: request.commandId,
+        mode: 'mock',
+        message: 'Check this proposal',
+      },
+    ],
+  });
+  const back = await mount(recorded, project, server);
+  expect(back.box.value).toBe('');
+  expect(back.container.textContent).toContain('receiptConfirmed');
+  expect(back.meetings.send).not.toHaveBeenCalled();
+});
+
+it('keeps the retry ID for the same effective message after whitespace edits', async () => {
+  const f = await mount(
+    view(),
+    { projectId: 'project_1' },
+    {
+      extra: { mode: 'server', workspaceId: 'workspace_1' },
+    },
+  );
+  await f.type('Check this proposal');
+  f.meetings.send.mockRejectedValueOnce(new Error('offline'));
+  await f.press({});
+  await f.type(' Check this proposal ');
+  await f.press({});
+  expect(f.meetings.send).toHaveBeenCalledTimes(2);
+  expect(f.meetings.send.mock.calls[1]).toEqual(f.meetings.send.mock.calls[0]);
+});
+
+it('matches a lost message only in its original scope and keeps a retyped draft', async () => {
+  const server = { mode: 'server', workspaceId: 'workspace_1' };
+  const project = { projectId: 'project_1' };
+  const first = await mount(view(), project, { extra: server });
+  await first.type('Check this proposal');
+  first.meetings.send.mockRejectedValueOnce(new Error('connection lost'));
+  await first.press({});
+  expect(first.button('sendAgain')).toBeDefined();
+  const request = must(first.meetings.send.mock.calls[0]?.[1], 'original message');
+  await first.type('Different text');
+  expect(first.container.textContent).toContain('receiptMissingEdited');
+  expect(first.button('checkReceipt')).toBeFalsy();
+  await first.type('Check this proposal');
+  expect(first.button('sendAgain')).toBeDefined();
+  await first.hide();
+  const recorded = view({
+    rounds: [
+      {
+        ...firstRound(),
+        commandId: request.commandId,
+        mode: 'mock',
+        message: 'Check this proposal',
+      },
+    ],
+  });
+  for (const other of [
+    { current: view({ sessionId: 'session_2' }), project, extra: server },
+    { current: recorded, project: { projectId: 'project_2' }, extra: server },
+    { current: recorded, project, extra: { ...server, workspaceId: 'workspace_2' } },
+    { current: recorded, project, extra: { ...server, live: true } },
+  ]) {
+    const elsewhere = await mount(other.current, other.project, { extra: other.extra });
+    expect(elsewhere.container.textContent).not.toMatch(/receiptConfirmed|receiptMissing/);
+    await elsewhere.hide();
+  }
+  const back = await mount(recorded, project, { extra: server });
+  expect(back.container.textContent).toContain('receiptConfirmed');
+  expect(back.box.value).toBe('Check this proposal');
+  expect(back.meetings.send).not.toHaveBeenCalled();
 });
 
 it('a running round can be stopped and a waiting message is shown, sendable only when idle', async () => {
@@ -1111,7 +1231,7 @@ it('clears only a successfully sent draft and preserves edits made while sending
   await f.hide();
   await f.show();
   expect(f.container.querySelector('textarea')?.value).toBe('First request');
-  let finish: (value: { ok: boolean; outcome: string }) => void = () => {};
+  let finish: (value: MeetingResult) => void = () => {};
   f.meetings.send.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
@@ -1864,15 +1984,40 @@ it('a kept draft forgets recipients the meeting no longer has', async () => {
   writeComposerDraft('session_1', kept('Still for Builder', ['gone', 'p2']));
   const f = await mount(view());
   expect(f.chosen()).toBe('p2');
+  expect(f.container.textContent).toContain('draftParticipantsChanged');
   await act(async () => f.button('send')?.click());
   expect(f.meetings.send.mock.calls.at(-1)?.[1]).toMatchObject({ mentions: ['p2'] });
+  expect(f.container.textContent).not.toContain('draftParticipantsChanged');
   await f.hide();
   writeComposerDraft('session_2', kept('For no one left', ['gone']));
   const other = await mount(view({ sessionId: 'session_2' }));
   expect(other.box.value).toBe('For no one left');
   expect(other.chosen()).toBe('auto');
+  expect(other.container.textContent).toContain('draftParticipantsChanged');
   await act(async () => other.button('send')?.click());
   expect(other.meetings.send.mock.calls.at(-1)?.[1]).not.toHaveProperty('mentions');
+});
+
+it('asks for a new choice if a single participant cannot answer together', async () => {
+  writeComposerDraft('session_1', {
+    text: 'Review both options',
+    references: [],
+    meetingMethod: 'together',
+    meetingVerify: true,
+  });
+  const f = await mount(
+    view({ config: { ...config, participants: config.participants.slice(0, 1) } }),
+  );
+  expect(f.box.value).toBe('Review both options');
+  expect(f.chosen()).toBe('p1');
+  expect(f.button('verifyAnswer')).toBeUndefined();
+  expect(f.container.textContent).toContain('draftParticipantsChanged');
+  await f.chooseRecipient('secretary');
+  expect(f.container.textContent).not.toContain('draftParticipantsChanged');
+  await f.press({});
+  const message = f.meetings.send.mock.calls[0]?.[1];
+  expect(message).toMatchObject({ mentions: ['secretary'] });
+  expect(message).not.toHaveProperty('collaboration');
 });
 
 it('the box holds 20,000 characters and opens no list', async () => {
@@ -1893,7 +2038,7 @@ it('Send waits for text; the recipients cannot change while a send is in flight'
   expect(f.button('send')?.hasAttribute('disabled')).toBe(true);
   await f.type('Ready');
   expect(f.button('send')?.hasAttribute('disabled')).toBe(false);
-  let finish!: (result: { ok: boolean; outcome: string }) => void;
+  let finish!: (result: MeetingResult) => void;
   f.meetings.send.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -2495,6 +2640,13 @@ it('a blind round goes to every participant, whoever was chosen before', async (
   const request = f.meetings.send.mock.calls[0]?.[1];
   expect(request).toMatchObject({ kind: 'message', blind: true });
   expect(request).not.toHaveProperty('mentions');
+  await f.hide();
+  const back = await mount(view());
+  await back.type('Normal follow-up');
+  await back.press({});
+  const next = must(back.meetings.send.mock.calls[0]?.[1], 'follow-up');
+  expect(next).not.toHaveProperty('blind');
+  expect(next).not.toHaveProperty('mentions');
 });
 
 it('while a blind round runs, the bar counts the answers and the live region speaks only its start', async () => {
@@ -2778,6 +2930,7 @@ describe('the outline of a meeting', () => {
         { name: 'Lint', verdict: 'fail', reason: 'already_failing' },
         { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
       ],
+      additionalChecks: [{ name: 'Browser', reason: 'start_failed' }],
     } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
     const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
     await mount(
@@ -2790,10 +2943,11 @@ describe('the outline of a meeting', () => {
     const words = [...card.querySelectorAll('[data-outcome]')].map((word) => word.textContent);
     expect(words).toEqual([
       'needs_revision',
-      'checksFailed: Checkout',
+      'requiredChecksFailed: Checkout',
       'checksNoBaseline: Types',
       'checksAlreadyFailing: Lint',
-      'checksUnjudged: Smoke',
+      'requiredChecksUnjudged: Smoke',
+      'additionalChecksUnconfirmed',
       'automaticFixes',
     ]);
     expect(card.textContent).toContain('One service stays.');

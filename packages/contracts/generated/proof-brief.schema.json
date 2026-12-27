@@ -40,6 +40,24 @@
         "additionalProperties": false
       }
     },
+    "criteriaRef": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "versionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        }
+      },
+      "required": [
+        "runId",
+        "versionId"
+      ],
+      "additionalProperties": false
+    },
     "criteriaSource": {
       "type": "object",
       "properties": {

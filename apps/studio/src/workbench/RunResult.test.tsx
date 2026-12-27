@@ -6,6 +6,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { CriterionTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
@@ -60,7 +61,7 @@ function Ended({
   outcome,
 }: {
   outcome: WorkOutcome | null;
-  onOpenBrief: (criterion?: number | 'guide') => void;
+  onOpenBrief: (criterion?: CriterionTarget | 'guide') => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
   onOpenChanges: (review: ReviewSearch) => void;
   onInspect: () => void;
@@ -72,6 +73,7 @@ function Ended({
     <div data-counts-files={String(countsChangedFiles(result))}>
       <RunResult
         outcome={outcome}
+        checksAbove={!!outcome}
         result={result}
         sessionId="session"
         runId="run_2"
@@ -144,6 +146,157 @@ const evaluated: NonNullable<RunResultBundle['verdict']> = {
   evidenceAuthority: 'host_verified',
   nextAction: 'review_changes',
 };
+function reviewButton(view: HTMLElement) {
+  const button = [...view.querySelectorAll('button')].find(
+    (item) => item.textContent === 'RunVerdict.review',
+  );
+  if (!button) throw new Error('Missing review button');
+  return button;
+}
+
+function reviewWorkspace() {
+  const target = wholeCopyPlan([]).target;
+  const bundle = resultBundle({
+    target,
+    verdict: evaluated,
+    checks: [bundleCheck('lint', 'pass')],
+  });
+  return {
+    ...server(async () => bundle),
+    worktree: vi.fn(async () => ({ ...target, missing: false })),
+    changes: vi.fn(async () => ({
+      from: 'a'.repeat(40),
+      to: 'b'.repeat(40),
+      unavailable: null as string | null,
+    })),
+  };
+}
+
+it('compares the files on press, forgets a later edit once restored and names earlier changes separately', async () => {
+  const api = reviewWorkspace();
+  const { container, onOpenChanges } = await mount(api);
+  expect(api.changes).not.toHaveBeenCalled();
+  expect(api.worktree).not.toHaveBeenCalled();
+  const button = reviewButton(container);
+  const file = 'src/notes/summary.md';
+  api.changes.mockResolvedValueOnce({
+    from: 'a'.repeat(40),
+    to: 'c'.repeat(40),
+    unavailable: null,
+  });
+  await act(async () => button.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'run', runId: 'run_2', file },
+    expect.objectContaining({ notice: 'changed', checks: [bundleCheck('lint', 'pass')] }),
+  );
+  await act(async () => button.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session', file },
+    expect.objectContaining({ notice: null }),
+  );
+  api.changes.mockResolvedValueOnce({
+    from: 'd'.repeat(40),
+    to: 'b'.repeat(40),
+    unavailable: null,
+  });
+  await act(async () => button.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session', file },
+    expect.objectContaining({ notice: 'earlier' }),
+  );
+  expect(api.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it.each(['replaced', 'missing', 'lookup', 'unknownTree', 'differentTarget'] as const)(
+  'opens the current conversation without the old file when comparison is unavailable (%s)',
+  async (cause) => {
+    const api = reviewWorkspace();
+    const { container, onOpenChanges } = await mount(api);
+    if (cause === 'replaced')
+      api.worktree.mockResolvedValueOnce({
+        ...wholeCopyPlan([]).target,
+        copyGeneration: 2,
+        missing: false,
+      });
+    if (cause === 'missing')
+      api.runResultBundle.mockResolvedValueOnce(
+        resultBundle({
+          target: wholeCopyPlan([]).target,
+          changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+        }),
+      );
+    if (cause === 'lookup') api.changes.mockRejectedValueOnce(new Error('offline'));
+    if (cause === 'unknownTree')
+      api.changes.mockResolvedValueOnce({ from: '', to: '', unavailable: 'snapshot_missing' });
+    if (cause === 'differentTarget')
+      api.runResultBundle.mockResolvedValueOnce(
+        resultBundle({ target: { ...wholeCopyPlan([]).target, bindingId: 'another' } }),
+      );
+    await act(async () => reviewButton(container).click());
+    expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith(
+      { scope: 'session' },
+      expect.objectContaining({ notice: cause === 'replaced' ? 'replaced' : 'unknown' }),
+    );
+  },
+);
+
+it('still offers the current changes after an answer reloads without its end record', async () => {
+  const api = reviewWorkspace();
+  api.runResultBundle.mockResolvedValue(
+    resultBundle({
+      target: wholeCopyPlan([]).target,
+      verdict: { ...evaluated, nextAction: 'none', changedFilesCount: null },
+      changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+    }),
+  );
+  const { container, onOpenChanges } = await mount(api);
+  await act(async () => reviewButton(container).click());
+  expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith(
+    { scope: 'session' },
+    expect.objectContaining({ notice: 'unknown' }),
+  );
+});
+
+it('keeps the same review control busy, ignores repeats and never opens a late result over another action', async () => {
+  const api = reviewWorkspace();
+  const { container, onOpenChanges } = await mount(api);
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.changes>>>();
+  api.changes.mockReturnValueOnce(pending.promise);
+  const button = reviewButton(container);
+  button.focus();
+  await act(async () => button.click());
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  expect(reviewButton(container)).toBe(button);
+  expect(document.activeElement).toBe(button);
+  await act(async () => button.click());
+  expect(api.changes).toHaveBeenCalledTimes(1);
+  await open(container);
+  const file = fileRows(container)[1];
+  if (!file) throw new Error('Missing second file');
+  file.focus();
+  await act(async () => file.click());
+  await act(async () =>
+    pending.resolve({ from: 'a'.repeat(40), to: 'b'.repeat(40), unavailable: null }),
+  );
+  expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith({
+    scope: 'run',
+    runId: 'run_2',
+    file: 'src/app.ts',
+  });
+  expect(button.getAttribute('aria-busy')).not.toBe('true');
+});
+
+it.each(['direct', 'pr_review'] as const)(
+  'keeps %s review on this run without comparing the worktree',
+  async (source) => {
+    const api = reviewWorkspace();
+    api.runResultBundle.mockResolvedValue(resultBundle({ source, verdict: evaluated }));
+    const { container, onOpenChanges } = await mount(api);
+    await act(async () => reviewButton(container).click());
+    expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith({ scope: 'run', runId: 'run_2' });
+    expect(api.changes).not.toHaveBeenCalled();
+  },
+);
 it.each(['no_workspace', 'no_command', 'unchanged'] as const)(
   'skips the duplicate success footer on a plain answer with %s',
   async (reason) => {
@@ -224,6 +377,22 @@ it('separates older-only checks from checks on the end tree and leaves the compa
   expect(container.textContent).toContain('RunVerdict.sinceCheck');
   expect(workspaces.changesSinceCheck).not.toHaveBeenCalled();
 });
+it('retains the earlier comparison when the final check of the same command cannot start', async () => {
+  const workspaces = {
+    ...server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run', unconfirmed: 1 } },
+        checks: [earlier],
+        checkQueue: [skipped('payment', 'untrusted_content')],
+      }),
+    ),
+    changesSinceCheck: vi.fn(),
+  };
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toContain('RunVerdict.earlierOnly{"count":1}');
+  expect(line(container)?.textContent).toContain('RunResult.checks.unconfirmed{"count":1}');
+  expect(container.textContent).toContain('RunVerdict.sinceCheck');
+});
 it('a later check of the same command on the end tree replaces the earlier-only warning', async () => {
   const { container } = await mount(
     server(async () =>
@@ -246,7 +415,9 @@ it('keeps a cancelled recheck visible even though the last completed check passe
       }),
     ),
   );
-  expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
+  expect(line(container)?.textContent).toContain(
+    'RunResult.checks.unconfirmed{"count":1} — payment: CheckQueue.reason.cancelled',
+  );
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
 it('names a missing command once, on the result line, and says which check was skipped', async () => {
@@ -268,13 +439,108 @@ it('names a missing command once, on the result line, and says which check was s
     ),
   );
   expect(line(container)?.textContent).toContain(
-    'MeetingsHandoff.checksMissing{"commands":"node"}',
+    'RunResult.checks.unconfirmed{"count":1} — Unit: CheckQueue.commandMissing{"command":"node"}',
   );
   await open(container);
   expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
     'CheckQueue.reason.command_not_found',
   );
   expect(container.textContent?.match(/node/g)).toHaveLength(1);
+});
+
+const skipped = (
+  name: string,
+  reason: RunResultBundle['checkQueue'][number]['reason'],
+): RunResultBundle['checkQueue'][number] => ({
+  commandId: `command_${name}`,
+  name,
+  state: 'skipped',
+  reason,
+  attempts: 1,
+});
+
+it('preserves incomplete checks alongside passes and failures in a result without a verdict', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [bundleCheck('lint', 'pass'), bundleCheck('build', 'fail')],
+        checkQueue: [skipped('unit', null)],
+      }),
+    ),
+  );
+  const summary = line(container)?.textContent;
+  expect.soft(summary).toContain('RunResult.checks.fail{"count":1}');
+  expect.soft(summary).toContain('RunResult.checks.unconfirmed{"count":1} — unit');
+  expect.soft(summary).toContain('RunResult.checks.pass{"count":1}');
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
+    'unitCompare.verdict.none',
+  );
+});
+
+it('says beside a pass that another check never started, and why', async () => {
+  const { container, onOpenPanel } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: evaluated,
+        checks: [bundleCheck('lint', 'pass')],
+        checkQueue: [skipped('unit', 'start_failed'), skipped('types', 'untrusted_content')],
+      }),
+    ),
+  );
+  const said = line(container);
+  expect(said?.textContent).toContain('RunResult.checks.pass{"count":1}');
+  expect(said?.textContent).not.toContain('RunVerdict.passed');
+  expect(said?.querySelector('.text-warning')?.textContent).toBe(
+    ' · RunResult.checks.unconfirmed{"count":2} — unit: CheckQueue.reason.start_failed +1',
+  );
+  const show = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'RunVerdict.openChecks',
+  );
+  await act(async () => show?.click());
+  expect(onOpenPanel).toHaveBeenCalledWith('checks');
+  await open(container);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-checks"] li')].map(
+      (check) => check.textContent,
+    ),
+  ).toEqual([
+    'lintRunResult.tone.pass',
+    'unitCheckQueue.skipped{"reason":"CheckQueue.reason.start_failed"}',
+    'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',
+  ]);
+});
+
+it('drops what was not confirmed once the same check passes on the same files', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: evaluated,
+        checks: [bundleCheck('unit', 'pass')],
+        checkQueue: [skipped('unit', 'start_failed')],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunVerdict.passed');
+  expect(line(container)?.textContent).not.toContain('unconfirmed');
+});
+
+it('keeps a check unconfirmed when only its earlier settings passed', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checks: [bundleCheck('unit', 'pass', { matchesQueue: false })],
+        checkQueue: [skipped('unit', 'start_failed')],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunResult.checks.unconfirmed{"count":1}');
+  expect(line(container)?.textContent).not.toContain('checks.pass');
+  await open(container);
+  const listed = container.querySelector('[data-testid="run-result-checks"]')?.textContent;
+  expect(listed).toContain('unitRunResult.tone.passRunResult.earlierSettings');
+  expect(listed).toContain('unitCheckQueue.skipped');
 });
 
 it('names a check that failed before the work without counting it as a failure', async () => {
@@ -363,6 +629,87 @@ it.each([
   },
 );
 
+it.each(['cancelled', 'failed', 'waiting'] as const)(
+  'keeps the completed condition separate from a %s recheck',
+  async (state) => {
+    const original = bundleCheck('Unit', 'pass');
+    const work = {
+      runIds: ['run_2'],
+      checks: [{ ...original, runId: 'run_2' }],
+    } as unknown as WorkRequest;
+    const run = {
+      runId: 'run_2',
+      status: 'succeeded',
+      work: { phase: 'completed' },
+    } as unknown as RunSummary;
+    const followUp =
+      state === 'cancelled'
+        ? bundleCheck('Unit', 'not_evaluated', { state, verificationId: 'again' })
+        : bundleCheck('Unit', 'fail', { verificationId: 'again' });
+    const bundle = resultBundle({
+      checks: [original, followUp],
+      checkQueue: state === 'waiting' ? [{ ...skipped('Unit', 'run_live'), state }] : [],
+      verdict: evaluated,
+    });
+    let outcome: WorkOutcome | null = null;
+    function Read() {
+      outcome = useWorkOutcome({
+        run,
+        current: { work, failed: false, retry() {} },
+        bundle,
+        onRun() {},
+        onChecks() {},
+        onRevise: undefined,
+      });
+      return null;
+    }
+    renderToStaticMarkup(<Read />);
+    const { container } = await mount(
+      server(async () => bundle),
+      vi.fn(),
+      { outcome },
+    );
+    const words = line(container)?.textContent;
+    expect(words).toContain('WorkResult.completed');
+    expect(words).not.toContain('checkPassed');
+    expect(words).toContain(
+      {
+        cancelled: 'CheckQueue.reason.cancelled',
+        failed: 'ReviewEvidence.checkFailed{"name":"Unit"}',
+        waiting: 'RunVerdict.queued{"completed":0,"total":1}',
+      }[state],
+    );
+    await open(container);
+    expect(container.querySelector('[aria-label="WorkResult.conditions"]')?.textContent).toContain(
+      'WorkResult.verdict.pass',
+    );
+    const list = container.querySelector('[data-testid="run-result-checks"]');
+    expect(list?.querySelectorAll('li')).toHaveLength(1);
+    expect(list?.textContent).toContain(
+      {
+        cancelled: 'CheckQueue.reason.cancelled',
+        failed: 'RunResult.tone.fail',
+        waiting: 'RunResult.tone.waiting',
+      }[state],
+    );
+  },
+);
+
+it('shows the waiting check instead of the previous failure in the expanded result', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [bundleCheck('Extra', 'fail')],
+        checkQueue: [{ ...skipped('Extra', 'run_live'), state: 'waiting' }],
+      }),
+    ),
+  );
+  await open(container);
+  const list = container.querySelector('[data-testid="run-result-checks"]');
+  expect(list?.textContent).toContain('ExtraRunResult.tone.waiting');
+  expect(list?.textContent).not.toContain('RunResult.tone.fail');
+});
+
 it('says that checks wait for their turn until one of them runs', async () => {
   const queued = (state: 'waiting' | 'running') => ({
     commandId: `command_${state}`,
@@ -434,7 +781,12 @@ it('links a meeting criterion to its dissent with the exact handoff wording, pre
   await act(async () =>
     criteria?.querySelector<HTMLButtonElement>('[data-criterion="1"]')?.click(),
   );
-  expect(onOpenBrief).toHaveBeenCalledWith(1);
+  expect(onOpenBrief).toHaveBeenCalledWith({
+    criterion: 1,
+    runId: 'run_2',
+    versionId: 'edited',
+    number: 2,
+  });
 });
 const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
@@ -577,7 +929,12 @@ it('says a finished run’s result in one line and reads no plan until the perso
       .querySelector<HTMLElement>('[data-testid="run-result-criteria"] button[data-criterion="1"]')
       ?.click(),
   );
-  expect(onOpenBrief).toHaveBeenLastCalledWith(1);
+  expect(onOpenBrief).toHaveBeenLastCalledWith({
+    criterion: 1,
+    runId: 'run_2',
+    versionId: null,
+    number: 2,
+  });
 });
 
 it('says on the result line that the run wrote beside an owner or write whose end is unconfirmed', async () => {
@@ -1011,7 +1368,7 @@ it('lists the automatic checks still waiting or left out beside the ones with a 
   const { container } = await mount(
     server(async () =>
       resultBundle({
-        checks: [bundleCheck('lint', 'pass')],
+        checks: [bundleCheck('lint', 'pass'), bundleCheck('build', 'pass')],
         checkQueue: [
           { commandId: 'command_lint', name: 'lint', state: 'waiting', reason: null, attempts: 1 },
           {
@@ -1039,7 +1396,8 @@ it('lists the automatic checks still waiting or left out beside the ones with a 
       (check) => check.textContent,
     ),
   ).toEqual([
-    'lintRunResult.tone.pass',
+    'buildRunResult.tone.pass',
+    'lintRunResult.tone.waiting',
     'unitRunResult.tone.waiting',
     'e2eRunResult.tone.running',
     'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',

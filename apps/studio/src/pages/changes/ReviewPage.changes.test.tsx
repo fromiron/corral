@@ -13,6 +13,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AttachmentCapture } from '../../workbench/context/bridge.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { parseCommentBody } from '../../workbench/reviewComments.ts';
+import {
+  bundleCheck,
+  planFile,
+  resultBundle,
+  wholeCopyPlan,
+} from '../../workbench/runResult.fixture.ts';
+import type { ReviewOpening } from '../../workbench/runReview.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -190,6 +197,7 @@ function setValue(field: HTMLTextAreaElement | HTMLInputElement, value: string) 
 
 async function mount({
   search: initial = {},
+  opening = undefined as ReviewOpening | undefined,
   files = ['README.md'],
   provenance = {} as Record<string, string>,
   duringCommand = [] as string[],
@@ -352,16 +360,20 @@ async function mount({
     },
   };
   const searches: Partial<ReviewSearch>[] = [];
-  type Host = { shown: boolean; copyChanged?: string };
+  type Host = { shown: boolean; copyChanged?: string; opening?: ReviewOpening };
   let setHost: (host: Host) => void = () => {};
   function Embedded() {
     const [search, setSearch] = useState<ReviewSearch>(initial);
     const [host, setHostState] = useState<Host>({ shown: true });
-    setHost = setHostState;
+    setHost = (next) => {
+      if (next.opening) setSearch(initial);
+      setHostState(next);
+    };
     return (
       <ReviewContent
         session={session}
         search={search}
+        opening={host.opening ?? opening}
         onSearch={(patch) => {
           searches.push(patch);
           setSearch((previous) => ({ ...previous, ...patch }));
@@ -1156,6 +1168,306 @@ it('an existing review address keeps its run and file, and names the run by numb
   expect(view.fileButton('a.ts')?.getAttribute('aria-current')).toBeNull();
 });
 
+it.each(['checkout.ts', 'cart.ts'])(
+  'keeps the past check with its run and selects the current %s on View all changes',
+  async (path) => {
+    const view = await mount({
+      search: { scope: 'run', runId: 'run_a', file: 'checkout.ts' },
+      opening: {
+        sessionId: session.sessionId,
+        notice: 'changed',
+        runId: 'run_a',
+        from,
+        to,
+        checks: [bundleCheck('checkout check', 'pass', { tree: to })],
+        checkQueue: [],
+        criteria: resultBundle().criteria,
+      },
+      files: ['checkout.ts'],
+      runs: [run('run_a', date)],
+    });
+    const status = () => view.container.querySelector('[role="status"]');
+    expect(status()?.textContent).toBe('ReviewScope.opening.changed');
+    expect(
+      view.container.querySelector('[data-testid="run-result-checks"]')?.textContent,
+    ).toContain('checkout check');
+    expect(view.container.querySelector('[data-testid="apply-original"]')).toBeNull();
+    view.copy.files = path === 'checkout.ts' ? ['cart.ts', path] : [path];
+    view.copy.to = 'c'.repeat(40);
+    await view.click('ReviewBar.openWhole');
+    expect(view.scope()?.value).toBe('session');
+    expect(view.fileButton(path)?.getAttribute('aria-current')).toBe('true');
+    expect(view.container.textContent).not.toContain('ReviewScope.opening.changed');
+    expect(view.container.textContent).not.toContain('checkout check');
+  },
+);
+
+it('opens and scrolls to an old criterion once per visit, even as the workspace refreshes', async () => {
+  const scroll = Element.prototype.scrollIntoView;
+  const brought: string[] = [];
+  Element.prototype.scrollIntoView = function () {
+    if (this.getAttribute('aria-current') === 'true') brought.push(this.textContent ?? '');
+  };
+  cleanups.push(async () => {
+    Element.prototype.scrollIntoView = scroll;
+  });
+  const opening: ReviewOpening = {
+    sessionId: session.sessionId,
+    notice: 'changed',
+    runId: 'run_a',
+    from,
+    to,
+    checks: [],
+    checkQueue: [],
+    criterion: { runId: 'run_a', versionId: 'old', number: 1, criterion: 1 },
+    criteria: {
+      versionId: 'old',
+      candidateVersionId: null,
+      latestVerdict: null,
+      rows: [
+        { index: 1, text: 'Checkout', reviewFindings: [], counterFindings: [], linkedChecks: [] },
+      ],
+    },
+  };
+  const view = await mount({
+    search: { scope: 'run', runId: 'run_a' },
+    opening,
+    runs: [run('run_a', date)],
+  });
+  const head = () =>
+    view.container.querySelector<HTMLButtonElement>(
+      '[data-evidence="criteria"] button[aria-expanded]',
+    );
+  const first = brought.filter((text) => text.includes('Checkout'));
+  expect(first.length).toBeGreaterThan(0);
+  await act(async () => head()?.click());
+  expect(head()?.getAttribute('aria-expanded')).toBe('false');
+  await view.host({ shown: true, copyChanged: 'after save' });
+  expect(head()?.getAttribute('aria-expanded')).toBe('false');
+  expect(brought.filter((text) => text.includes('Checkout'))).toEqual(first);
+  await view.host({ shown: true, copyChanged: 'after save', opening: { ...opening } });
+  expect(head()?.getAttribute('aria-expanded')).toBe('true');
+  expect(brought.filter((text) => text.includes('Checkout'))).toEqual([...first, ...first]);
+});
+
+it('clears the former file when View all changes has no files left', async () => {
+  const view = await mount({
+    search: { scope: 'run', runId: 'run_a', file: 'checkout.ts' },
+    files: ['checkout.ts'],
+    runs: [run('run_a', date)],
+  });
+  view.copy.files = [];
+  view.copy.to = from;
+  await view.click('ReviewBar.openWhole');
+  expect(view.container.querySelector('[data-testid="no-changes"]')?.textContent).toContain(
+    'Files.nothingChanged',
+  );
+  expect(view.container.querySelector('[data-testid="file-diff"]')).toBeNull();
+});
+
+it('explains a missing worktree when an answer opened the embedded review', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    opening: { sessionId: session.sessionId, notice: 'unknown', criteriaUnavailable: true },
+    noCopy: true,
+    embedded: true,
+    runs: [run('run_a', date)],
+  });
+  expect(view.container.querySelector('[role="status"]')?.textContent).toContain(
+    'Files.noCopyTitle',
+  );
+  expect(view.container.textContent).toContain('ReviewEvidence.criteriaUnavailableEmpty');
+});
+
+it('only names a missing worktree once in standalone review', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    opening: { sessionId: session.sessionId, notice: 'unknown' },
+    noCopy: true,
+  });
+  expect(view.container.textContent?.match(/Files\.noCopyTitle/g)).toHaveLength(1);
+});
+
+it('leaves an unrelated replacement file closed until a person chooses it', async () => {
+  reviewWidth(473);
+  const view = await mount({
+    search: { scope: 'session' },
+    opening: { sessionId: session.sessionId, notice: 'replaced' },
+    files: ['cart.ts'],
+  });
+  const row = view.fileButton('cart.ts');
+  expect(row?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => row?.click());
+  expect(row?.getAttribute('aria-expanded')).toBe('true');
+  expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
+  await view.host({
+    shown: true,
+    opening: { sessionId: session.sessionId, notice: 'replaced' },
+  });
+  expect(view.fileButton('cart.ts')?.getAttribute('aria-expanded')).toBe('false');
+});
+
+it.each(['replaced', 'unknown'] as const)(
+  'uses a fresh current plan when the answer cannot be compared (%s)',
+  async (notice) => {
+    fixture.folder = { binding: { isGit: true }, failed: null };
+    cleanups.push(async () => {
+      fixture.folder = { binding: null };
+    });
+    const plan = vi.fn(async (_sessionId: string, runId?: string) => {
+      if (runId)
+        throw new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason: 'copy_changed' });
+      return {
+        ...wholeCopyPlan([planFile('cart.ts')]),
+        copyTree: to,
+        scope: { kind: 'whole_copy' },
+      };
+    });
+    const view = await mount({
+      search: { scope: 'session' },
+      opening: { sessionId: session.sessionId, notice },
+      files: ['cart.ts'],
+      runs: [run('run_a', date)],
+      gitBrowse: {
+        runResultBundle: async () =>
+          resultBundle({ changes: { kind: 'unavailable', reason: 'snapshot_missing' } }),
+        wholeCopyPlan: plan,
+      },
+    });
+    expect(
+      view.container.querySelector<HTMLButtonElement>('[data-testid="apply-original"]')?.disabled,
+    ).toBe(false);
+    expect(plan).not.toHaveBeenCalledWith(session.sessionId, 'run_a');
+    expect(view.fileButton('cart.ts')?.getAttribute('aria-current')).toBeNull();
+    expect(view.container.querySelector('[data-testid="diff"]')).toBeNull();
+  },
+);
+
+it('reads the new plan when reopening the same review after an external edit', async () => {
+  fixture.folder = { binding: { isGit: true }, failed: null };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
+  const opening = { sessionId: session.sessionId, notice: 'replaced' } as const;
+  const plan = vi.fn().mockResolvedValueOnce({
+    ...wholeCopyPlan([planFile('cart.ts')]),
+    copyTree: to,
+    scope: { kind: 'whole_copy' },
+  });
+  const view = await mount({
+    search: { scope: 'session' },
+    opening,
+    files: ['cart.ts'],
+    gitBrowse: { wholeCopyPlan: plan },
+  });
+  view.copy.to = 'c'.repeat(40);
+  view.copy.files.push('other.ts');
+  plan.mockResolvedValueOnce({
+    ...wholeCopyPlan([planFile('cart.ts'), planFile('other.ts')], 'c'),
+    copyTree: view.copy.to,
+    scope: { kind: 'whole_copy' },
+  });
+  await view.host({ shown: true, opening: { ...opening } });
+  expect(view.fileButton('other.ts')).toBeDefined();
+  expect(view.container.querySelector('[data-testid="apply-original"]')?.textContent).toBe(
+    'ReviewBar.apply:{"count":2}',
+  );
+});
+
+it.each(['stay', 'move'] as const)(
+  'rechecks conflicting reads before any apply and respects focus while waiting (%s)',
+  async (focus) => {
+    fixture.folder = { binding: { isGit: true }, failed: null };
+    cleanups.push(async () => {
+      fixture.folder = { binding: null };
+    });
+    const fresh = 'c'.repeat(40);
+    const plan = vi.fn(async () => ({ ...wholeCopyPlan([planFile('cart.ts')]), copyTree: fresh }));
+    const view = await mount({
+      search: { scope: 'session' },
+      files: ['cart.ts'],
+      gitBrowse: { wholeCopyPlan: plan },
+    });
+    const apply = () =>
+      view.container.querySelector<HTMLButtonElement>('[data-testid="apply-original"]');
+    expect(apply()?.disabled).toBe(true);
+    expect(view.container.textContent).toContain('RunResult.planMismatch');
+    expect(view.container.textContent).not.toContain('RunResult.planChanged');
+    const check = view.button('RunResult.checkAgain');
+    const held = Promise.withResolvers<unknown>();
+    view.changes.changes.mockReturnValueOnce(held.promise);
+    check?.focus();
+    await view.click('RunResult.checkAgain');
+    expect(view.button('RunResult.checkAgain')?.disabled).toBe(true);
+    expect(view.container.textContent).not.toContain('RunResult.planMismatch');
+    expect(apply()?.disabled).toBe(true);
+    if (focus === 'move') view.scope()?.focus();
+    await act(async () =>
+      held.resolve({ from, to: fresh, files: [file('cart.ts')], unavailable: null }),
+    );
+    expect(view.button('RunResult.checkAgain')).toBeUndefined();
+    expect(apply()?.disabled).toBe(false);
+    expect(document.activeElement).toBe(focus === 'stay' ? apply() : view.scope());
+  },
+);
+
+it('holds a refreshed apply plan until the visible comparison catches up after a refusal', async () => {
+  fixture.folder = { binding: { isGit: true }, failed: null };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
+  const fresh = 'c'.repeat(40);
+  const row = planFile('cart.ts');
+  const plan = vi
+    .fn()
+    .mockResolvedValueOnce({ ...wholeCopyPlan([row]), copyTree: to })
+    .mockResolvedValue({ ...wholeCopyPlan([row], 'c'), copyTree: fresh });
+  const apply = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason: 'copy_changed' }),
+    );
+  const view = await mount({
+    search: { scope: 'session' },
+    files: ['cart.ts'],
+    runs: [run('run_2', date)],
+    gitBrowse: {
+      wholeCopyPlan: plan,
+      applyWholeCopy: apply,
+      runResultBundle: async () => resultBundle(),
+    },
+  });
+  const button = () =>
+    view.container.querySelector<HTMLButtonElement>('[data-testid="apply-original"]');
+  const held = Promise.withResolvers<unknown>();
+  view.changes.changes.mockReturnValueOnce(held.promise);
+  await act(async () => button()?.click());
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(view.container.textContent).toContain('RunResult.planChanged');
+  expect(view.button('RunResult.checkAgain')).toBeUndefined();
+  expect(button()?.disabled).toBe(true);
+  await act(async () => button()?.click());
+  expect(apply).toHaveBeenCalledTimes(1);
+  await act(async () => held.resolve({ from, to, files: [file('cart.ts')], unavailable: null }));
+  expect(view.container.textContent).toContain('RunResult.planMismatch');
+  expect(view.container.textContent).not.toContain('RunResult.planChanged');
+  expect(button()?.disabled).toBe(true);
+  view.copy.to = fresh;
+  await view.click('RunResult.checkAgain');
+  expect(apply).toHaveBeenCalledTimes(1);
+  const workspace = fixture.services.workspaces as { fileVersions: ReturnType<typeof vi.fn> };
+  expect(workspace.fileVersions).toHaveBeenLastCalledWith(
+    session.sessionId,
+    from,
+    fresh,
+    'cart.ts',
+  );
+  expect(button()?.disabled).toBe(false);
+  await act(async () => button()?.click());
+  expect(apply.mock.calls.map(([, command]) => command.copyTree)).toEqual([to, fresh]);
+  expect(apply.mock.calls[0]?.[1].operationId).not.toBe(apply.mock.calls[1]?.[1].operationId);
+});
+
 it('offers no run as a range while the whole conversation is compared', async () => {
   const view = await mount({
     search: { scope: 'session' },
@@ -1303,6 +1615,20 @@ it('groups the whole conversation by run, newest first, with what changed outsid
   expect(view.container.querySelector('[data-testid="review-summary"] h3')?.textContent).toBe(
     'Files.files:{"count":3}',
   );
+});
+
+it('keeps the file open in a narrow review when View all changes groups the same path by run', async () => {
+  reviewWidth(473);
+  const view = await mount({
+    ...twoRuns,
+    search: { scope: 'run', runId: 'run_a', file: 'b.ts' },
+  });
+  const expanded = () =>
+    rowsOf(view.container, 'b.ts').map((row) => row.getAttribute('aria-expanded'));
+  expect(expanded()).toEqual(['true']);
+  await view.click('ReviewBar.openWhole');
+  expect(expanded()).toEqual(['true', 'false']);
+  expect(view.container.querySelectorAll('nav [data-testid="diff"]')).toHaveLength(1);
 });
 
 it('opens on the first row as shown, and a file in two groups is one file whichever row is picked', async () => {

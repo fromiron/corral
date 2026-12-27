@@ -3,6 +3,7 @@ import type { ProofBriefView } from '@corral/contracts';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { anchorBrief } from '../../../workbench/briefAnchor.ts';
+import { resultBundle } from '../../../workbench/runResult.fixture.ts';
 import { BriefEvidence } from './BriefEvidence.tsx';
 import {
   BASE,
@@ -22,7 +23,10 @@ import {
 import type { ProofBriefReading } from './useProofBrief.tsx';
 
 vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
-vi.mock('../../../services.tsx', () => ({ useServices: () => ({}) }));
+const runResultBundle = vi.hoisted(() => vi.fn());
+vi.mock('../../../services.tsx', () => ({
+  useServices: () => ({ workspaces: { runResultBundle } }),
+}));
 
 type Check = ProofBriefView['checksCompare']['rows'][number];
 const check = (name: string, verdict: Check['head']['verdict'], old = false): Check => ({
@@ -161,15 +165,121 @@ it('leaves out the criterion Corral filled in until something is recorded agains
   expect(container.textContent).not.toContain(filled.text);
 });
 
+const first = (text: string) => ({
+  index: 1,
+  text,
+  reviewFindings: [],
+  counterFindings: [],
+  linkedChecks: [],
+});
+const old = { criterion: 1, runId: 'run_2', versionId: 'earlier', number: 2 };
+const latest = { criterion: 1, runId: 'run_3', versionId: 'current', number: 3 };
+const recent = () =>
+  briefView({
+    criteriaRef: { runId: latest.runId, versionId: latest.versionId },
+    criteriaMatrix: criteriaBlock({ rows: [first('Current wording')], latestVerdict: 'revise' }),
+  });
+const earlier = () =>
+  resultBundle({
+    criteria: {
+      versionId: old.versionId,
+      candidateVersionId: null,
+      rows: [first('Old wording')],
+      latestVerdict: 'pass',
+    },
+  });
+
+it('reads an older criterion and verdict by run and version even when the same index has been reassigned', async () => {
+  runResultBundle.mockResolvedValueOnce(earlier());
+  anchorBrief('session', old);
+  const { container } = await mount(recent());
+  expect(textOf(head(container, 'criteria'))).toContain('Criteria from Run #2');
+  expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Old wording');
+  expect(textOf(row(container, 'criteria'))).toContain('Latest review: Pass');
+  expect(textOf(row(container, 'criteria'))).not.toContain('Current wording');
+  await act(async () => anchorBrief('session', latest));
+  expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Current wording');
+  expect(textOf(head(container, 'criteria'))).not.toContain('Criteria from Run #');
+  expect(textOf(row(container, 'criteria'))).toContain('Latest review: Revise');
+});
+
+it('labels older criteria even if the conversation has not supplied a run number', async () => {
+  runResultBundle.mockResolvedValueOnce(earlier());
+  anchorBrief('session', { ...old, number: undefined });
+  const { container } = await mount(recent());
+  expect(textOf(head(container, 'criteria'))).toContain('Criteria from the selected run');
+  expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Old wording');
+});
+
+it.each(['wrong run', 'wrong version', 'unreadable'] as const)(
+  'keeps the current brief and highlights nothing for a historical criterion with %s',
+  async (cause) => {
+    const record = earlier();
+    if (cause === 'wrong run') record.runId = 'run_other';
+    if (cause === 'wrong version') record.criteria.versionId = 'later';
+    if (cause === 'unreadable') runResultBundle.mockRejectedValueOnce(new Error('offline'));
+    else runResultBundle.mockResolvedValueOnce(record);
+    anchorBrief('session', old);
+    const { container } = await mount(recent());
+    expect(container.querySelector('[aria-current="true"]')).toBeNull();
+    expect(textOf(container.querySelector('[role="status"]'))).toContain(
+      'This run’s criteria can’t be read. Showing the current criteria.',
+    );
+    expect(textOf(row(container, 'criteria'))).toContain('Current wording');
+  },
+);
+
+it('does not promise to show current criteria when neither version is available', async () => {
+  runResultBundle.mockRejectedValueOnce(new Error('offline'));
+  anchorBrief('session', old);
+  const { container } = await mount(
+    briefView({
+      criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
+    }),
+  );
+  expect(row(container, 'criteria')).toBeNull();
+  expect(textOf(row(container, 'criteria-unavailable'))).toBe('This run’s criteria can’t be read.');
+});
+
+it('explains a missing answer criterion even when there is no current brief', async () => {
+  const { container } = await render(
+    <BriefEvidence
+      sessionId="session"
+      shown
+      criteriaUnavailable
+      reading={
+        {
+          read: { state: 'failed', error: { code: 'TARGET_NOT_FOUND' } },
+          brief: null,
+          current: null,
+        } as unknown as ProofBriefReading
+      }
+    />,
+  );
+  expect(textOf(row(container, 'criteria-unavailable'))).toBe('This run’s criteria can’t be read.');
+});
+
+it('never lets a late criteria read replace a newer selection', async () => {
+  const pending = Promise.withResolvers<ReturnType<typeof earlier>>();
+  runResultBundle.mockReturnValueOnce(pending.promise);
+  anchorBrief('session', old);
+  const { container } = await mount(recent());
+  expect(container.querySelector('[aria-current="true"]')).toBeNull();
+  await act(async () => anchorBrief('session', latest));
+  await act(async () => pending.resolve(earlier()));
+  expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Current wording');
+  expect(textOf(container)).not.toContain('Old wording');
+});
+
 it('opens the criteria when a link asks for one, again after they were closed', async () => {
-  const { container } = await mount(briefView());
+  const { container } = await mount(recent());
   const open = () => head(container, 'criteria')?.getAttribute('aria-expanded');
   expect(open()).toBe('false');
-  await act(async () => anchorBrief('session', 0));
+  await act(async () => anchorBrief('session', latest));
   expect(open()).toBe('true');
   await click(head(container, 'criteria'));
   expect(open()).toBe('false');
-  await act(async () => anchorBrief('session', 0));
+  await act(async () => anchorBrief('session', latest));
   expect(open()).toBe('true');
 });
 

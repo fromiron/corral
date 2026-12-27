@@ -37,6 +37,13 @@ export type RunNumber = (runId: string) => number | undefined;
 
 type ActionRef = (node: HTMLElement | null) => void;
 
+interface ReviewedCopy {
+  tree: string | null;
+  revision: number;
+  ready: boolean;
+  refresh(): void;
+}
+
 const GONE = new Set(['copy_changed', 'snapshot_unavailable']);
 
 export interface ApplyRow {
@@ -84,6 +91,7 @@ export function RunApply({
   integrations,
   held,
   runNumber,
+  review,
   unread = false,
   listed,
   className,
@@ -99,6 +107,7 @@ export function RunApply({
   integrations: readonly ApplyRow[];
   held: boolean;
   runNumber?: RunNumber | undefined;
+  review?: ReviewedCopy;
   unread?: boolean;
   listed?: readonly string[] | undefined;
   className?: string;
@@ -112,7 +121,9 @@ export function RunApply({
   const say = useFailureText();
   const { workspaces } = useServices();
   const [again, setAgain] = useState(0);
-  const plan = useWholeCopyPlan(sessionId, runId, again);
+  const plan = useWholeCopyPlan(sessionId, runId, review?.revision ?? again);
+  const refresh = review?.refresh ?? (() => setAgain((value) => value + 1));
+  const [recheck, setRecheck] = useState<'focus' | 'keep' | null>(null);
   const [sent, setSent] = useState<readonly string[]>([]);
   const [spent, setSpent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -153,7 +164,7 @@ export function RunApply({
         setUnconfirmed(null);
         if (refusal === 'changed') {
           setChanged(true);
-          setAgain((value) => value + 1);
+          refresh();
         } else setFailure(cause);
       }
     } finally {
@@ -167,12 +178,28 @@ export function RunApply({
     setBusy(false);
     if (state === 'absent') await send(command);
   };
-  const value = 'value' in plan ? plan.value : undefined;
+  const value = plan.state === 'failed' ? undefined : plan.value;
+  const refreshing = plan.state === 'loading' || review?.ready === false;
+  const mismatch = Boolean(
+    review?.ready && plan.state === 'ready' && plan.value.copyTree !== review.tree,
+  );
+  const showRecheck = mismatch || (refreshing && recheck !== null);
+  const finishRecheck = (node: HTMLElement | null) => {
+    if (!node || !recheck || refreshing) return;
+    setRecheck(null);
+    if (
+      recheck === 'focus' &&
+      document.activeElement === document.body &&
+      plan.state === 'ready' &&
+      !mismatch
+    )
+      actionSlot?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
+  };
   const settling = plan.state !== 'ready' && value?.planDigest === spent;
   const applying = integrations.some((integration) => integration.state === 'applying');
-  const gone = plan.state === 'failed' && !value ? plan.error?.reason : undefined;
+  const gone = plan.state === 'failed' ? plan.error?.reason : undefined;
   const refused =
-    runId === undefined && plan.state === 'failed' && !value && (plan.error?.status ?? 500) < 500;
+    runId === undefined && plan.state === 'failed' && (plan.error?.status ?? 500) < 500;
   const view = value && !(unconfirmed || applying || settling) ? planView(value) : null;
   const planned = new Set(view?.conflicts.map((file) => file.path));
   const settled =
@@ -193,6 +220,7 @@ export function RunApply({
   );
   return (
     <section
+      ref={recheck ? finishRecheck : undefined}
       aria-label={tr('integrateHeading')}
       data-testid="run-apply"
       className={cn('flex min-w-0 flex-col gap-2 empty:hidden', className)}
@@ -216,10 +244,27 @@ export function RunApply({
           </Button>
         </div>
       ) : null}
-      {changed ? (
-        <p role="status" data-testid="apply-plan-changed" className="m-0 text-warning">
-          {t('planChanged')}
-        </p>
+      {changed || showRecheck ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {changed || mismatch ? (
+            <p role="status" data-testid="apply-plan-changed" className="m-0 text-warning">
+              {t(mismatch ? 'planMismatch' : 'planChanged')}
+            </p>
+          ) : null}
+          {showRecheck ? (
+            <Button
+              variant="tertiary"
+              size="compact"
+              disabled={refreshing}
+              onClick={({ currentTarget }) => {
+                setRecheck(currentTarget === document.activeElement ? 'focus' : 'keep');
+                refresh();
+              }}
+            >
+              {t('checkAgain')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {failure ? (
         <p role="alert" className="m-0 text-destructive">
@@ -236,7 +281,7 @@ export function RunApply({
           actionSlot={actionSlot}
           actionRef={actionRef}
           quiet={quiet}
-          disabled={busy || plan.state !== 'ready'}
+          disabled={busy || mismatch || refreshing}
           held={held}
           runNumber={runNumber}
           listed={listed}
@@ -253,7 +298,7 @@ export function RunApply({
           <p role="alert" className="m-0 text-destructive">
             {t('planFailed')}
           </p>
-          <Button variant="tertiary" onClick={() => setAgain((count) => count + 1)}>
+          <Button variant="tertiary" onClick={refresh}>
             {tf('retry')}
           </Button>
         </div>
@@ -269,6 +314,7 @@ export function WorktreeApply({
   runNumber,
   ...tone
 }: {
+  review?: ReviewedCopy;
   quiet?: boolean;
   silent?: boolean;
   actionSlot?: HTMLElement | null | undefined;
@@ -306,6 +352,7 @@ export function LatestRunApply({
   runNumber,
   ...tone
 }: {
+  review?: ReviewedCopy;
   quiet?: boolean;
   silent?: boolean;
   actionSlot?: HTMLElement | null | undefined;

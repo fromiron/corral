@@ -39,6 +39,7 @@ import { type RunInstruction, RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
+import type { ReviewOpening } from '../runReview.ts';
 import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus, FailedStarts } from './EntryStatus.tsx';
@@ -81,7 +82,7 @@ export const EntryCard = memo(function EntryCard({
   runs: RunSummary[];
   artifactMetadataVersion: string;
   resultRef?: RefObject<ResultActions | null> | undefined;
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
+  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => void;
   /** An instruction's directive in its run's record: undefined while unread, null if absent. */
   record?: SteerRecord | null | undefined;
   /** The request an instruction was carried over to, in whatever state the session has it. */
@@ -422,7 +423,7 @@ export const RunCard = memo(function RunCard({
   resultRef?: RefObject<ResultActions | null> | undefined;
   nested?: boolean;
   runs?: readonly RunSummary[];
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
+  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: (continuable: boolean) => ReactNode;
   readWithin?: readonly RunInstruction[] | undefined;
@@ -522,7 +523,10 @@ export const RunCard = memo(function RunCard({
             onPanel('changes', { brief: true });
           }}
           onOpenPanel={(panel) => onPanel(panel)}
-          onOpenChanges={(review) => onPanel('changes', { review: true, ...review })}
+          onOpenChanges={(review, opening) => {
+            anchorBrief(sessionId, undefined);
+            onPanel('changes', { review: true, ...review }, opening);
+          }}
           onInspect={() => onPanel('run', { run: run.runId, trace: true })}
         />
       ) : null}

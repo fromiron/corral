@@ -375,6 +375,27 @@ test('an API key typed under Models runs live, is never shown, and can be remove
   expect(corral.errors).toEqual([]);
 });
 
+test('opening a connection from the keyboard keeps the focused row and its actions in view with reduced motion', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await corral.open('/settings/models');
+  await signInOpenAI(page);
+  await page.reload();
+  const openai = connection(page, 'OpenAI');
+  await expect(openai).toContainText('Subscription · 2 models');
+  await openai.getByRole('button', { expanded: false }).press('Enter');
+  await expect(
+    openai.getByRole('button', { name: 'Disconnect OpenAI', exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  const toggle = openai.getByRole('button', { expanded: true });
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  expect(corral.errors).toEqual([]);
+});
+
 test.describe('a keyless OpenAI-compatible endpoint', () => {
   test.use({ compatibleEndpoint: true });
 

@@ -12,7 +12,7 @@ import {
 import { type RunStore, runChecks, runVerdict } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
-import { endCheckReports, readCheckQueue } from '../background-checks/queue-read.ts';
+import { readRunChecks } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
@@ -193,53 +193,14 @@ export class ResultBundles {
               reason: source === 'none' || !source ? 'no_workspace' : 'snapshot_missing',
             };
     await this.waitForCheckQueue(runId);
-    const checkQueue = readCheckQueue(this.db, sessionId, runId, interval?.to ?? null);
-    const records = this.db
-      .prepare<
-        { sessionId: string; runId: string; tree: string | null },
-        {
-          name: string;
-          report: string;
-          advisory: RunResultBundle['checks'][number]['advisory'] | null;
-          latest: number | null;
-        }
-      >(`WITH targets AS (SELECT @runId run_id, @sessionId session_id, @tree end_tree), ${endCheckReports}
-      SELECT json_extract(v.command_json,'$.name') name, json_set(v.report_json,'$.output.text','') report,
-        c.advisory, c.latest
-      FROM verifications v LEFT JOIN end_checks c ON c.id=v.id
-      WHERE v.session_id=@sessionId AND v.report_json IS NOT NULL AND json_extract(v.report_json,'$.owner.base') IS NOT 1
-        AND (c.id IS NOT NULL OR (json_extract(v.report_json,'$.owner.kind')='execution'
-          AND json_extract(v.report_json,'$.owner.runId')=@runId))
-      ORDER BY v.ended_at NULLS LAST, v.rowid`)
-      .all({ sessionId, runId, tree: interval?.to ?? null });
     const { projection, snapshot } = run;
     const work = this.store.getWorkRequest(snapshot.requestId);
-    const reports: { name: string; report: VerificationReport }[] = [];
-    const checks: RunResultBundle['checks'] = [];
-    const currentChecks: RunResultBundle['checks'] = [];
-    for (const { name, report, advisory, latest } of records) {
-      const r = VerificationReport.safeParse(JSON.parse(report)).data;
-      if (!r) continue;
-      reports.push({ name, report: r });
-      const check: RunResultBundle['checks'][number] = {
-        name,
-        ...(advisory ? { advisory } : {}),
-        verificationId: r.verificationId,
-        commandId: r.commandId,
-        configRevision: r.configRevision,
-        fingerprint: r.fingerprint,
-        tree: r.tree,
-        state: r.state,
-        verdict: r.verdict,
-        match: r.owner.kind === 'execution' && r.owner.runId === runId ? 'run' : 'end_tree',
-        matchesFinalTree: r.tree === interval?.to,
-        qualifiesForRunEnd: Boolean(
-          qualifiedEndCheck(this.db, row, projection, interval?.to ?? null, r),
-        ),
-      };
-      checks.push(check);
-      if (latest && !advisory) currentChecks.push(check);
-    }
+    const tree = interval?.to ?? null;
+    const { checks: reports, checkQueue } = readRunChecks(this.db, sessionId, runId, tree);
+    const checks = reports.map(({ report, ...check }) => ({
+      ...check,
+      qualifiesForRunEnd: Boolean(qualifiedEndCheck(this.db, row, projection, tree, report)),
+    }));
     const configured =
       Boolean(snapshot.checks?.checkIds.length) ||
       Object.values(snapshot.harnesses ?? {}).some(
@@ -385,7 +346,7 @@ export class ResultBundles {
       runId,
       status: projection.status as RunResultBundle['status'],
       verdict: runVerdict(projection, {
-        checks: runChecks(currentChecks, checkQueue, configured || checks.length > 0),
+        checks: runChecks(checks, checkQueue, configured || checks.length > 0),
         changedFilesCount:
           changes.kind === 'snapshot'
             ? new Set([
@@ -414,6 +375,7 @@ export class ResultBundles {
         versionId: criteria.version ?? null,
         candidateVersionId,
         rows: matrix.rows,
+        provenance: matrix.provenance,
         latestVerdict: matrix.latestVerdict,
         ...(earlierReviews ? { earlierReviews } : {}),
         ...(criteria.review ? { review: criteria.review } : {}),

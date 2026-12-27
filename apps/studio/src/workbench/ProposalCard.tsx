@@ -427,8 +427,11 @@ function EndedWork({ proposal, target }: { proposal: Of<'work'>; target: Convers
   const bundle = useRunResultBundle(target.sessionId, target.runId ?? '', status).value;
   const opening = openingOf(target.said);
   const files = bundle?.changes.kind === 'snapshot' ? bundle.changes.files : [];
-  const checks = bundle ? checkCoverage(bundle) : { pass: 0, fail: 0, advised: [] };
-  const advised = useWorkWords().advised(checks.advised);
+  const checks = bundle
+    ? checkCoverage(bundle)
+    : { pass: 0, fail: 0, advised: [], unconfirmed: [] };
+  const say = useWorkWords();
+  const advised = [...say.advised(checks.advised), ...say.unconfirmed(checks.unconfirmed)];
   return (
     <div data-work-state={status} className={cn(CARD, 'gap-4 p-5')}>
       <Heading title={target.title} projectId={proposal.projectId} />

@@ -219,6 +219,7 @@ test.describe('long settings pages', () => {
     const groups = page.locator('.settings-content').getByRole('heading', { level: 2 });
     await expect(groups).toHaveText([
       'Where each model is used',
+      'Meeting judge',
       /^Connections/,
       'Profiles',
       'Image generation',

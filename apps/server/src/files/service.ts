@@ -8505,15 +8505,13 @@ export class WorkspaceService implements FileTools {
             headTree: copy.pinnedHeadTree ?? sealed.tree,
           }
         : null;
-    return config?.checks.length || structural
-      ? {
-          sessionId: row.session_id,
-          tree: sealed.tree,
-          revision: config?.revision ?? 0,
-          commandIds: config?.checks.map((check) => check.id) ?? [],
-          ...(structural ? { structural } : {}),
-        }
-      : null;
+    return {
+      sessionId: row.session_id,
+      tree: sealed.tree,
+      revision: config?.revision ?? 0,
+      commandIds: config?.checks.map((check) => check.id) ?? [],
+      ...(structural ? { structural } : {}),
+    };
   }
 
   async scanStructural(target: ScanTarget, signal: AbortSignal) {

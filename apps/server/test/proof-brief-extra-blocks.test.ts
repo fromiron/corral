@@ -248,11 +248,15 @@ it('authenticates the contents of a model claim against the host report', async 
     fence('corral-visual', [
       { ...record, provenance: { ...record.provenance, tree: base } },
       { ...record, metrics: [{ name: 'Count', base: null, head: 400, unit: '' }] },
+      { ...record, metrics: [{ name: 'Count', base: null, head: 4, unit: '%' }] },
+      { ...record, provenance: { ...record.provenance, sourceId: 'missing-report' } },
     ]),
   );
   const blocks = (await view()).extraBlocks;
   expect(blocks[1]).toEqual(record);
   expect(blocks[2]?.provenance).toEqual(summary);
+  expect(blocks[3]?.provenance).toEqual(summary);
+  expect(blocks[4]?.provenance).toEqual(summary);
 });
 
 it('excludes changed targets, incomplete output, ambiguous values and private metric labels', async () => {

@@ -1,4 +1,5 @@
 import {
+  type CheckQueueEntry,
   type ChecksRollup,
   type ModelAttempt,
   type RunResultBundle,
@@ -8,35 +9,102 @@ import {
 import type { RunProjection } from './projection.ts';
 import { usageTotals } from './usage.ts';
 
-export function runChecks(
-  records: RunResultBundle['checks'],
-  queue: RunResultBundle['checkQueue'],
-  configured: boolean,
-): ChecksRollup {
-  const ended = new Map<string, boolean>();
-  const pending = new Set<string>();
-  for (const check of records) {
-    if (!check.matchesFinalTree) continue;
-    if (check.state === 'running' || check.state === 'queued') pending.add(check.commandId);
-    if (check.state === 'completed' && check.verdict !== 'not_evaluated') {
-      ended.set(check.commandId, check.verdict === 'pass');
+type CheckRecord = Pick<
+  RunResultBundle['checks'][number],
+  'commandId' | 'name' | 'state' | 'verdict' | 'matchesFinalTree' | 'matchesQueue' | 'advisory'
+>;
+
+export interface UnconfirmedCheck {
+  commandId: string;
+  name: string;
+  reason:
+    | CheckQueueEntry['reason']
+    | 'cancelled'
+    | 'error'
+    | 'inconclusive'
+    | 'not_evaluated'
+    | 'unavailable';
+  missingCommand?: string;
+}
+
+export function summarizeChecks<T extends CheckRecord>(
+  records: readonly T[],
+  queue: readonly CheckQueueEntry[],
+) {
+  const latest = new Map<string, T>();
+  for (const record of records) {
+    if (record.matchesFinalTree && record.matchesQueue !== false)
+      latest.set(record.commandId, record);
+  }
+  const queued = new Map(queue.map((item) => [item.commandId, item]));
+  const passed: T[] = [];
+  const failed: T[] = [];
+  const advised: (T & { advisory: 'already_failing' | 'baseline_unavailable' })[] = [];
+  const pending: string[] = [];
+  const unconfirmed: UnconfirmedCheck[] = [];
+  for (const commandId of new Set([...latest.keys(), ...queued.keys()])) {
+    const check = latest.get(commandId);
+    const item = queued.get(commandId);
+    if (
+      (item && item.state !== 'skipped') ||
+      check?.state === 'queued' ||
+      check?.state === 'running'
+    ) {
+      pending.push(commandId);
+    } else if (
+      check?.advisory === 'already_failing' ||
+      check?.advisory === 'baseline_unavailable'
+    ) {
+      advised.push({ ...check, advisory: check.advisory });
+    } else if (
+      check?.state === 'completed' &&
+      check.advisory !== 'unavailable' &&
+      (check.verdict === 'pass' || check.verdict === 'fail')
+    ) {
+      (check.verdict === 'pass' ? passed : failed).push(check);
+    } else if (item) {
+      unconfirmed.push({
+        commandId,
+        name: item.name,
+        reason: item.reason,
+        ...(item.missingCommand ? { missingCommand: item.missingCommand } : {}),
+      });
+    } else if (check) {
+      const reason =
+        check.advisory === 'unavailable'
+          ? 'unavailable'
+          : check.state === 'completed'
+            ? check.verdict === 'inconclusive'
+              ? 'inconclusive'
+              : 'not_evaluated'
+            : check.state;
+      unconfirmed.push({ commandId, name: check.name, reason });
     }
   }
-  for (const item of queue) {
-    if (item.state !== 'skipped') pending.add(item.commandId);
-  }
-  if (pending.size) {
-    for (const id of pending) ended.delete(id);
-    return { kind: 'running', completed: ended.size, total: ended.size + pending.size };
-  }
-  if (ended.size)
+  return { passed, failed, advised, pending, unconfirmed };
+}
+
+export function runChecks(
+  records: readonly CheckRecord[],
+  queue: readonly CheckQueueEntry[],
+  configured: boolean,
+): ChecksRollup {
+  const { passed, failed, pending, unconfirmed } = summarizeChecks(records, queue);
+  const completed = passed.length + failed.length;
+  const extra = unconfirmed.length ? { unconfirmed: unconfirmed.length } : {};
+  if (pending.length)
+    return { kind: 'running', completed, total: completed + pending.length, ...extra };
+  if (completed)
     return {
       kind: 'evaluated',
-      passed: [...ended.values()].filter(Boolean).length,
-      evaluatedTotal: ended.size,
+      passed: passed.length,
+      evaluatedTotal: completed,
       unconfiguredSiblings: 0,
+      ...extra,
     };
-  return { kind: configured || records.length || queue.length ? 'not_run' : 'unconfigured' };
+  return configured || records.length || queue.length
+    ? { kind: 'not_run', ...extra }
+    : { kind: 'unconfigured' };
 }
 
 type Attempt = {

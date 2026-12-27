@@ -70,6 +70,8 @@ pnpm corral eval examples/eval/suite.json --demo --out report.json
 
 ## 로컬 하네스 평가
 
+검증 스킬을 평가할 때 [사례 다섯 건](../../tools/evaluation/verification-cases.json)을 평가 요청의 `fixtures`에 넣을 수 있다. 필요한 호출과 불필요한 호출은 calibration에서, 일부 검사 누락·이전 버전의 통과·근거 없는 완료 보고는 holdout에서 확인한다. [고정 응답 테스트](../../apps/server/test/skill-quality.test.ts)는 스킬 전달 여부와 답변의 정확성을 따로 집계하는지 확인한다. 실제 모델이 스킬을 적절히 선택하고 따르는지는 별도로 평가한다.
+
 저장소 루트에서 실행한다. 두 실험 모두 유료 모델을 호출하지 않는다. 모델의 실제 품질을 판단할 때는 [비교 조건](#비교-조건-고정하기)을 고정한다.
 
 ### 다섯 비교군 SDK fixture

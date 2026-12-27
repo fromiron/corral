@@ -633,7 +633,9 @@ export class MeetingsApi implements MeetingsClient {
     } | null;
     return {
       ok: false,
-      error: MEETING_ERRORS[error?.error?.code ?? ''] ?? 'invalid',
+      error:
+        MEETING_ERRORS[error?.error?.code ?? ''] ??
+        (response.status >= 500 || response.status === 408 ? 'storage_unavailable' : 'invalid'),
       message: error?.error?.message ?? `HTTP ${response.status}`,
     };
   }

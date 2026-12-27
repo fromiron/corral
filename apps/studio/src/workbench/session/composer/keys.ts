@@ -12,7 +12,7 @@ export function useComposerKeys({
 }: {
   draft: Pick<
     ComposerDraftState,
-    'text' | 'attachments' | 'images' | 'resetAttachments' | 'restore'
+    'text' | 'references' | 'attachments' | 'images' | 'resetAttachments' | 'restore'
   >;
   entries: SessionEntry[];
   write: (value: string) => void;
@@ -40,7 +40,7 @@ export function useComposerKeys({
         images.map((image) => image.imageId),
         (shown?.images ?? []).map((image) => image.imageId),
       );
-    const empty = text === '' && !attachments.length && !images.length;
+    const empty = text === '' && !draft.references.length && !attachments.length && !images.length;
     if (
       (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
       !event.shiftKey &&

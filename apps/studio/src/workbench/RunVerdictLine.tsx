@@ -1,10 +1,10 @@
 import type { ObservationLevel, RunResultBundle, RunVerdictSummary } from '@corral/contracts';
 import { attemptChecks } from '@corral/react';
-import { usePresenceWord } from '@corral/react/components';
+import { usePresenceWord, useUnconfirmedChecks } from '@corral/react/components';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { useWorkWords } from './handoffOutcome.tsx';
-import { checkCoverage, checksWaiting, missingCheckCommands, resultSummary } from './runResult.ts';
+import { checkCoverage, checksWaiting, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
   verdict,
@@ -30,6 +30,7 @@ export function RunVerdictLine({
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
   const say = useWorkWords();
+  const unconfirmedChecks = useUnconfirmedChecks();
   const parts: ReactNode[] = [];
   if (!compact && !stateShown) {
     parts.push(
@@ -67,16 +68,17 @@ export function RunVerdictLine({
   }
   const checks = verdict.checks;
   if (bundle && !checksShown) {
-    const { advised, earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);
-    if (attemptChecks(bundle, false).kind === 'no_record') {
+    const { advised, earlier, unconfirmed, pass, fail } = checkCoverage(bundle);
+    if (attemptChecks(bundle, false).kind === 'no_record' && !unconfirmed.length) {
       if (!compact) parts.push(t('noCheckRecord'));
     } else {
-      const missing = [...new Set(missingCheckCommands(bundle).map((entry) => entry.command))];
       if (fail) notes.push(results('checks.fail', { count: fail }));
-      if (inconclusive) notes.push(results('checks.open', { count: inconclusive }));
-      if (incomplete) notes.push(t('incomplete', { count: incomplete }));
+      if (unconfirmed.length)
+        notes.push(
+          `${results('checks.unconfirmed', { count: unconfirmed.length })} — ${unconfirmedChecks.detail(unconfirmed)}`,
+        );
       if (earlier.length) notes.push(t('earlierOnly', { count: earlier.length }));
-      const aside = [...say.advised(advised), ...say.missing(missing)];
+      const aside = say.advised(advised);
       if (checks.kind === 'running')
         parts.push(
           t(checksWaiting(bundle) ? 'queued' : 'running', {
@@ -92,8 +94,7 @@ export function RunVerdictLine({
             ? t('passed')
             : t('evaluated', { passed: checks.passed, total: checks.evaluatedTotal }),
         );
-      else if (!compact && !missing.length)
-        parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
+      else if (!compact) parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
       const quiet = aside.flatMap(({ alarm, text }) => (alarm ? [] : [text]));
       notes.push(...aside.flatMap(({ alarm, text }) => (alarm ? [text] : [])));
       (notes.length ? after : parts).push(...quiet);

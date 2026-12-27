@@ -11,6 +11,7 @@ import type {
   MeetingCriteriaSource,
   VisualCapturePair,
 } from './proof-brief.ts';
+import type { CheckQueueReason } from './states.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
 import type { ReviewSubmission, WorkCheck } from './work-request.ts';
@@ -119,15 +120,6 @@ export interface DirectPartialWrite {
 }
 export type DirectSnapshotReason =
   'no_command' | 'git_unavailable' | 'capture_limit' | 'not_confirmed';
-export type CheckQueueReason =
-  | 'run_live'
-  | 'slots_held'
-  | 'untrusted_content'
-  | 'command_not_found'
-  | 'fingerprint_unavailable'
-  | 'direct_mode'
-  | 'copy_unavailable'
-  | 'start_failed';
 export interface CheckQueueEntry {
   commandId: string;
   name: string;
@@ -218,10 +210,12 @@ export interface RunResultBundle {
     match: 'run' | 'end_tree';
     advisory?: WorkCheck['advisory'];
     matchesFinalTree: boolean;
+    matchesQueue?: false;
     qualifiesForRunEnd: boolean;
   })[];
   criteria: Pick<CriteriaMatrixBlock, 'rows' | 'latestVerdict'> & {
     source?: MeetingCriteriaSource | undefined;
+    provenance?: CriteriaMatrixBlock['provenance'];
     versionId: string | null;
     candidateVersionId: string | null;
     review?: ReviewSubmission;

@@ -46,6 +46,10 @@ export function openDatabase(path: string): Db {
     initialize(db, true);
     db.pragma('journal_mode = WAL');
     db.exec(`
+      CREATE TABLE IF NOT EXISTS run_check_revisions (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        config_revision INTEGER NOT NULL
+      ) STRICT;
       CREATE INDEX IF NOT EXISTS runs_waiting_by_session ON runs(session_id)
         WHERE status IN ('awaiting_user','paused');
       CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(session_id,created_at)

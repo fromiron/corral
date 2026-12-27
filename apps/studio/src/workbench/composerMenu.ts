@@ -307,9 +307,8 @@ export interface MentionNames {
  * request keeps the references, not the chips, so each is bound again to its own token: a file
  * or folder by its path, a run by its name. A result, and a reference whose
  * own token an earlier one already holds, takes the `@result:n` tokens in ascending numbers, in
- * the order the references were saved: the numbers are given in the order the chips were
- * picked and never reused, so they follow that order. A token no reference owns stays text, and
- * a reference whose token is not in the text is not restored; it would not be sent either.
+ * the order the references were saved. Steering leaves the earlier chips without inline
+ * tokens, so only the last numbered references own the remaining tokens.
  */
 export function restoredMentions(
   text: string,
@@ -353,10 +352,12 @@ export function restoredMentions(
     .sort((a, b) => a - b)
     .map((number) => `@result:${number}`)
     .filter((token) => !used.has(token));
-  references.forEach((reference, n) => {
-    if (items[n] || (reference.kind !== 'result' && !taken.has(n))) return;
+  const numbered = references.flatMap((reference, n) =>
+    !items[n] && (reference.kind === 'result' || taken.has(n)) ? [{ n, reference }] : [],
+  );
+  for (const { n, reference } of numbered.slice(Math.max(0, numbered.length - numbers.length))) {
     const token = numbers.shift();
-    if (!token) return;
+    if (!token) break;
     const item = own(reference);
     items[n] = item
       ? { ...item, token }
@@ -367,7 +368,7 @@ export function restoredMentions(
           reference,
           token,
         };
-  });
+  }
   return items.filter((item): item is MentionItem => item !== null);
 }
 

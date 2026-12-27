@@ -8,6 +8,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { expect, it } from 'vitest';
+import { createRunFollowups } from '../src/run-followups.ts';
 import {
   conversationRun,
   createSessionQueue,
@@ -173,6 +174,47 @@ it('the same end reported twice starts the first entry once', async () => {
   await Promise.all([h.queue.onRunEnded('run_a'), h.queue.onRunEnded('run_a')]);
   expect(h.starts).toHaveLength(1);
   expect(h.states()).toEqual(['started', 'queued']);
+});
+
+it('a late end cannot start the next entry before its own run end is reported', async () => {
+  const h = harness();
+  const titles: string[] = [];
+  let pass: Promise<void> | undefined;
+  const followups = createRunFollowups({
+    evidence: { ended() {} },
+    backgroundChecks: { runStarted() {}, runEnded() {} },
+    goalEnded() {},
+    queueEnded: (id) => {
+      pass = h.queue.onRunEnded(id);
+      return pass;
+    },
+    findRunSummary: (id) => {
+      const item = h.runs.find((run) => run.runId === id);
+      return item && { sessionId: item.sessionId ?? null, status: item.status };
+    },
+    refreshWatch: async () => {
+      throw new Error('Watch unavailable');
+    },
+    nameAfterAnswer: async (_sessionId, id) => {
+      titles.push(id);
+    },
+  });
+  followups.onRunStarted('run_b');
+  followups.onRunEnded('run_b');
+  followups.onRunEnded('run_b');
+  await pass;
+  expect(h.states()).toEqual(['started', 'queued']);
+  const next = h.runs.find((item) => item.runId === h.session.entries[0]?.runId);
+  if (!next) throw new Error('The first queued entry did not start');
+  followups.onRunStarted(next.runId);
+  next.status = 'cancelled';
+  followups.onRunEnded('run_b');
+  await pass;
+  expect(h.states()).toEqual(['started', 'queued']);
+  followups.onRunEnded(next.runId);
+  await pass;
+  expect(h.states()).toEqual(['started', 'started']);
+  expect(titles).toEqual(['run_b']);
 });
 
 it('an end or a new entry reported while a pass is starting does not start again', async () => {

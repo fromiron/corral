@@ -163,3 +163,17 @@ export function safeObservationText(value: string, target: DesktopPreviewTarget)
   }
   return result;
 }
+
+export function appendPreviewConsole(
+  messages: { level: string; message: string }[],
+  target: DesktopPreviewTarget,
+  level: unknown,
+  message: unknown,
+) {
+  if (typeof message !== 'string') return;
+  messages.push({
+    level: String(level).slice(0, 20),
+    message: safeObservationText(message, target).slice(0, 1000),
+  });
+  if (messages.length > 20) messages.shift();
+}

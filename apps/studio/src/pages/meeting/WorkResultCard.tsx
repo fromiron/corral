@@ -12,6 +12,7 @@ import { Link } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
+  type CheckRow,
   CheckRows,
   OutcomeWords,
   phaseIcon,
@@ -55,12 +56,14 @@ export function WorkResultCard({
   );
   const failed = judged.filter(({ verdict }) => verdict === 'fail');
   const unjudged = checks.filter((check) => !judged.includes(check) && !advisoryOf(check));
+  const additional = result.additionalChecks ?? [];
   const why = `reasons.${reason}`;
   const words = [
     { key: 'state', text: say.result(result) },
-    ...say.checks(judged.length, failed.length, namesOf(failed)),
+    ...say.checks(judged.length, failed.length, namesOf(failed), additional.length > 0),
     ...say.advised(advised),
-    ...say.unjudged(unjudged.length, namesOf(unjudged)),
+    ...say.unjudged(unjudged.length, namesOf(unjudged), additional.length > 0),
+    ...say.unconfirmed(additional, true),
     ...say.fixes(result.round - 1),
   ];
   return (
@@ -118,13 +121,22 @@ export function WorkResultCard({
             <p className="text-caption text-muted-foreground">{t('resultShortened')}</p>
           ) : null}
           <CheckRows
-            rows={checks.flatMap((check) => {
-              const { name, verdict } = check;
-              if (!name) return [];
-              const judgement =
-                verdict === 'pass' ? verdict : verdict === 'fail' ? verdict : 'unavailable';
-              return [{ key: name, name, verdict: advisoryOf(check) ?? judgement }];
-            })}
+            rows={[
+              ...checks.flatMap<CheckRow>((check) => {
+                const { name, verdict } = check;
+                if (!name) return [];
+                const judgement =
+                  verdict === 'pass' ? verdict : verdict === 'fail' ? verdict : 'unavailable';
+                return [{ key: name, name, verdict: advisoryOf(check) ?? judgement }];
+              }),
+              ...additional.map((entry, index) => ({
+                key: 'extra-' + index,
+                name: entry.name,
+                verdict: 'unavailable' as const,
+                unconfirmed: entry,
+                additional: true,
+              })),
+            ]}
           />
           <MeetingDiagnostics
             text={Object.entries({ ...diagnostics, ...(reason ? { reason } : {}) })
