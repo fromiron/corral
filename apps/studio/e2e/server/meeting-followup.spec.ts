@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { simulatedReply } from '@corral/testkit';
+import { Gate, simulatedReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { decisionPanel, takeNotes } from '../meetings.ts';
+import { chooseRecipients, decisionPanel, recipients, takeNotes } from '../meetings.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 const messages = (locale: string) =>
@@ -52,6 +52,176 @@ async function finish(page: Page, id: string, index: number) {
     )
     .toBe(true);
 }
+
+test.describe('meeting message recovery', () => {
+  test.use({ agentReply: { reply: simulatedReply } });
+  const lost = 'Failed to load resource: net::ERR_FAILED';
+
+  async function open(page: Page, corral: Harness) {
+    const id = await createMeeting(page, corral);
+    const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    const verify = page.getByRole('button', { name: 'Verify evidence', exact: true });
+    const path = `/api/v1/sessions/${id}/meeting`;
+    const attempts: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === `${path}/rounds`)
+        attempts.push(request.postDataJSON().commandId);
+    });
+    await expect(box).toBeVisible();
+    return { id, box, send, verify, attempts, view: `**${path}`, rounds: `**${path}/rounds` };
+  }
+
+  for (const method of ['Answer apart', 'Answer together']) {
+    test(`restores ${method} and submits the displayed choices`, async ({ page, corral }) => {
+      const { id, box, verify, rounds } = await open(page, corral);
+      const together = method === 'Answer together';
+      if (together) await chooseRecipients(page, 'Beta');
+      await chooseRecipients(page, method);
+      if (together) await verify.click();
+      await box.fill('Review the options');
+      await page.reload();
+      await expect(box).toHaveValue('Review the options');
+      await expect(recipients(page, method)).toBeVisible();
+      if (together) {
+        await expect(verify).toHaveAttribute('aria-pressed', 'true');
+        await chooseRecipients(page, method);
+        await expect(recipients(page, 'Beta')).toBeVisible();
+        await chooseRecipients(page, method);
+        await expect(verify).toHaveAttribute('aria-pressed', 'true');
+      }
+      await page.route(rounds, (route) => route.abort('failed'));
+      const attempted = page.waitForRequest(rounds);
+      await box.press('Enter');
+      const request = (await attempted).postDataJSON();
+      expect(request).toMatchObject(together ? { collaboration: 'verify' } : { blind: true });
+      expect(request).not.toHaveProperty('mentions');
+      await expect(page.getByRole('button', { name: 'Send again', exact: true })).toBeEnabled();
+      expect((await state(page, id)).rounds).toHaveLength(0);
+      expect(corral.errors).toEqual([lost]);
+    });
+  }
+
+  test('a lost reply is matched to the recorded round after reload without another send', async ({
+    page,
+    corral,
+  }) => {
+    const { id, box, attempts, view, rounds } = await open(page, corral);
+    await page.route(
+      rounds,
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await route.abort('failed');
+      },
+      { times: 1 },
+    );
+    await page.route(view, (route) => route.abort('failed'));
+    await box.fill('Record one question');
+    await box.press('Enter');
+    await expect(page.getByRole('button', { name: 'Check receipt', exact: true })).toBeVisible();
+    await page.unroute(view);
+    await page.reload();
+    await expect(
+      page.getByTestId('chat-timeline').getByText('Record one question', { exact: true }),
+    ).toBeVisible();
+    await expect(box).toHaveValue('');
+    await expect(page.getByRole('status').filter({ hasText: 'Message received.' })).toHaveCount(1);
+    expect(attempts).toHaveLength(1);
+    expect((await state(page, id)).rounds).toMatchObject([{ commandId: attempts[0] }]);
+    expect(corral.errors).toEqual([lost, lost]);
+  });
+
+  test('only a manual retry of a missing message reuses its command after reload', async ({
+    page,
+    corral,
+  }) => {
+    const { id, box, send, attempts, rounds } = await open(page, corral);
+    await page.route(rounds, (route) => route.abort('failed'), { times: 1 });
+    await box.fill('Retry the same request');
+    await box.press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+    await page.reload();
+    await expect(box).toHaveValue('Retry the same request');
+    await expect(page.getByRole('button', { name: 'Send again', exact: true })).toBeEnabled();
+    await expect(send).toBeEnabled();
+    expect(attempts).toHaveLength(1);
+    expect((await state(page, id)).rounds).toHaveLength(0);
+    await send.click();
+    await expect(box).toHaveValue('');
+    await expect(page.getByRole('status').filter({ hasText: 'Message received.' })).toHaveCount(1);
+    expect(attempts).toEqual([attempts[0], attempts[0]]);
+    expect((await state(page, id)).rounds).toMatchObject([{ commandId: attempts[0] }]);
+    expect(corral.errors).toEqual([lost]);
+  });
+
+  test('an unknown receipt only checks again until the person sends a changed message', async ({
+    page,
+    corral,
+  }) => {
+    const { id, box, send, attempts, view, rounds } = await open(page, corral);
+    await page.route(rounds, (route) => route.abort('failed'), { times: 1 });
+    await box.fill('Review this change');
+    await box.press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+    let reads = 0;
+    await page.route(view, (route) => (++reads === 1 ? route.continue() : route.abort('failed')));
+    await page.reload();
+    const check = page.getByRole('button', { name: 'Check receipt', exact: true });
+    await expect(check).toBeVisible();
+    await expect(box).toHaveValue('Review this change');
+    expect(attempts).toHaveLength(1);
+    const before = reads;
+    await box.press('Enter');
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await expect(check).toBeEnabled();
+    expect(attempts).toHaveLength(1);
+    await chooseRecipients(page, 'Beta');
+    await expect(page.getByRole('alert')).toContainText('as a new message');
+    await page.unroute(view);
+    await send.click();
+    await expect(check).toHaveCount(0);
+    await expect(box).toHaveValue('');
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).not.toBe(attempts[0]);
+    expect((await state(page, id)).rounds).toMatchObject([
+      { commandId: attempts[1], participantIds: ['p2'] },
+    ]);
+    expect(corral.errors).toEqual([lost, lost, lost]);
+  });
+
+  test('a late reply keeps the next draft and its answer settings', async ({ page, corral }) => {
+    const { box, verify, send, rounds } = await open(page, corral);
+    const reply = new Gate();
+    await page.route(
+      rounds,
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        await reply.wait();
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    await chooseRecipients(page, 'Answer together');
+    await verify.click();
+    await box.fill('First question');
+    try {
+      await box.press('Enter');
+      await expect.poll(() => reply.waiting).toBe(1);
+      await box.fill('Another question');
+    } finally {
+      reply.open();
+    }
+    await expect(send).toBeEnabled();
+    await expect(box).toHaveValue('Another question');
+    await expect(verify).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await expect(box).toHaveValue('Another question');
+    await expect(verify).toHaveAttribute('aria-pressed', 'true');
+    expect(corral.errors).toEqual([]);
+  });
+});
 
 for (const locale of ['en', 'ko']) {
   test.describe(`meeting follow-up ${locale}`, () => {

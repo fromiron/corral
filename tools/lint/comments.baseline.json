@@ -662,7 +662,7 @@
     "apps/studio/src/workbench/session/composer/dialogs.tsx": 5,
     "apps/studio/src/workbench/session/composer/focus.ts": 10,
     "apps/studio/src/workbench/session/composer/keys.ts": 4,
-    "apps/studio/src/workbench/session/composer/meeting.tsx": 19,
+    "apps/studio/src/workbench/session/composer/meeting.tsx": 18,
     "apps/studio/src/workbench/session/composer/noteCollect.ts": 14,
     "apps/studio/src/workbench/session/composer/noteSend.ts": 30,
     "apps/studio/src/workbench/session/composer/queue.ts": 18,

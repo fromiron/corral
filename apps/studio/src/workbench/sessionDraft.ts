@@ -47,6 +47,8 @@ export function requestTools(value: unknown): ToolSettings | undefined {
 export interface ComposerDraft extends ToolSettings {
   skill?: ComposerSkill;
   meetingMentions?: string[];
+  meetingMethod?: 'apart' | 'together';
+  meetingVerify?: true;
   images?: ImageAttachment[];
   taskScope?: 'review_only';
   verificationScope?: 'release';
@@ -137,6 +139,10 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
             ),
           }
         : {}),
+      ...(value.meetingMethod === 'apart' || value.meetingMethod === 'together'
+        ? { meetingMethod: value.meetingMethod }
+        : {}),
+      ...(value.meetingVerify === true ? { meetingVerify: true } : {}),
       text: typeof value.text === 'string' ? value.text : '',
       ...(value.taskScope === 'review_only' ? { taskScope: 'review_only' as const } : {}),
       ...(value.verificationScope === 'release' ? { verificationScope: 'release' as const } : {}),
@@ -162,6 +168,8 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
   if (
     !draft.text &&
     !draft.meetingMentions?.length &&
+    !draft.meetingMethod &&
+    !draft.meetingVerify &&
     !draft.references.length &&
     !draft.attachments?.length &&
     !draft.images?.length &&
