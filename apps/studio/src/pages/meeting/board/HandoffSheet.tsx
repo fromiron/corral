@@ -31,7 +31,7 @@ import { newCommandId } from '../../../sessionActions.ts';
 import { AutoModelMenu } from '../../../workbench/AutoModelMenu.tsx';
 import { firstLine } from '../../../workbench/conversationOutline.ts';
 import { DecisionDocument } from '../../../workbench/DecisionDocument.tsx';
-import { useReason } from '../../../workbench/HandoffRow.tsx';
+import { useReason } from '../../../workbench/handoffOutcome.tsx';
 import { hasUnsentInput, refreshHandoffs } from '../../../workbench/meetingHandoffs.ts';
 import { useMeetingPeople } from '../../../workbench/meetingPeople.ts';
 import {

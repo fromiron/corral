@@ -1,4 +1,5 @@
 import {
+  MeetingHandoffReason,
   type MeetingHandoffReceipt,
   type MeetingParticipant,
   type MeetingView,
@@ -6,7 +7,8 @@ import {
   TERMINAL_WORK_PHASES,
   type WorkPhase,
 } from '@corral/contracts';
-import { handoffSpeakers } from '@corral/core';
+import { activeMeetingDecision, handoffSpeakers } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   AgentAvatar,
   type AgentStatus,
@@ -40,6 +42,75 @@ const STATE_ICON: Record<MeetingHandoffReceipt['state'], AgentStatus> = {
 };
 const NO_CHECKS_EXPECTED = new Set<WorkPhase>(['failed', 'cancelled']);
 const NAMES_SHOWN = 3;
+
+export type HandoffAction = 'cancel' | 'rediscuss' | 'start';
+
+export interface HandoffMove {
+  label: 'start' | 'retry' | 'cancel';
+  action: HandoffAction;
+}
+
+const cancelling = ({ state, reason }: MeetingHandoffReceipt) =>
+  state === 'uncertain' && reason === 'cancelling';
+
+export function handoffMoves(
+  receipt: MeetingHandoffReceipt,
+  ended: boolean,
+  meeting: MeetingView | undefined,
+): HandoffMove[] {
+  const { state } = receipt;
+  if (receipt.sourceDeleted || receipt.targetDeleted) return [];
+  if (cancelling(receipt)) return [{ label: 'retry', action: 'cancel' }];
+  const moves: HandoffMove[] = [];
+  if (
+    (state === 'drafted' || state === 'uncertain') &&
+    (!meeting || activeMeetingDecision(meeting, receipt.decisionVersionId))
+  )
+    moves.push({ label: state === 'drafted' ? 'start' : 'retry', action: 'start' });
+  if (state === 'starting' || state === 'uncertain' || (state === 'started' && !ended))
+    moves.push({ label: 'cancel', action: 'cancel' });
+  return moves;
+}
+
+export function HandoffMoves({
+  moves,
+  busy,
+  onAct,
+}: {
+  moves: readonly HandoffMove[];
+  busy: boolean;
+  onAct: (action: HandoffAction) => void;
+}) {
+  const t = useTranslations('MeetingsHandoff');
+  return moves.map(({ label, action }) => (
+    <Button
+      key={label}
+      variant={label === 'cancel' ? 'ghost' : 'tertiary'}
+      size="compact"
+      disabled={busy}
+      onClick={() => onAct(action)}
+    >
+      {t(label)}
+    </Button>
+  ));
+}
+
+export function useReason(receipt: MeetingHandoffReceipt | null) {
+  const t = useTranslations('MeetingsHandoff');
+  const failure = useFailureText();
+  if (!receipt) return null;
+  const { reason, detail, state } = receipt;
+  if (state === 'cancelled') return null;
+  const known = MeetingHandoffReason.safeParse(reason);
+  if (known.success) return t(`reason.${known.data}`);
+  return reason ? failure({ code: reason }, detail ?? undefined) : detail;
+}
+
+function receiptIcon(receipt: MeetingHandoffReceipt, why: string | null): AgentStatus {
+  if (receipt.result) return phaseIcon(receipt.result.phase);
+  if (cancelling(receipt)) return 'running';
+  return receipt.state === 'drafted' && why ? 'waiting' : STATE_ICON[receipt.state];
+}
 
 export interface OutcomeWord {
   key: string;
@@ -116,7 +187,9 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
   );
   const fixes = useAutomaticFixCount(receipt, readable);
   const checks = read.value ?? null;
-  const words: OutcomeWord[] = [{ key: 'state', text: say.receipt(receipt) }];
+  const why = useReason(receipt);
+  const words: OutcomeWord[] =
+    receipt.state === 'uncertain' && why ? [] : [{ key: 'state', text: say.receipt(receipt) }];
   if (readable && phase) {
     const missing = checks?.missing ?? [];
     if (checks?.kind === 'evaluated') {
@@ -143,6 +216,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
   return {
     ended,
     words,
+    why,
     rows:
       checks?.kind === 'evaluated'
         ? checks.rows.map(
@@ -153,7 +227,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
             }),
           )
         : [],
-    icon: result ? phaseIcon(result.phase) : STATE_ICON[receipt.state],
+    icon: receiptIcon(receipt, why),
   };
 }
 

@@ -2728,6 +2728,34 @@ describe('the outline of a meeting', () => {
     ).toContain('needs_revision');
   });
 
+  it('shows the worktree being prepared in the talk, and can cancel it there', async () => {
+    const list = vi.fn(async () => ({
+      handoffs: [{ ...receipt, state: 'starting', preparingCopy: true }],
+    }));
+    const cancel = vi.fn(async (..._args: unknown[]) => ({}));
+    await mount(disputed(), {}, { extra: { meetingHandoffs: { list, cancel } } });
+    const outcome = () => document.querySelector('[data-handed-outcome="handoff_1"]');
+    await vi.waitFor(() => expect(outcome()?.textContent).toContain('preparingCopy'));
+    await act(async () => outcome()?.querySelector('button')?.click());
+    expect(cancel).toHaveBeenCalledWith('session_1', 'handoff_1');
+  });
+
+  it('says in the talk why prepared work did not start, but adds nothing to a plain draft', async () => {
+    const drafted = { ...receipt, state: 'drafted' };
+    const list = vi.fn(async () => ({
+      handoffs: [
+        { ...drafted, reason: 'worktree_failed' },
+        { ...drafted, commandId: 'handoff_2', action: 'draft' },
+      ],
+    }));
+    await mount(disputed(), {}, handoffs(list));
+    const outcome = (id: string) => document.querySelector(`[data-handed-outcome="${id}"]`);
+    await vi.waitFor(() =>
+      expect(outcome('handoff_1')?.textContent).toContain('reason.worktree_failed'),
+    );
+    expect(outcome('handoff_2')).toBeNull();
+  });
+
   it('puts the result of the work above the question about it, with its failed checks by name', async () => {
     const { rounds } = releaseDay();
     const workResult = {

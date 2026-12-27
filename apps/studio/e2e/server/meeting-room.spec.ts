@@ -825,16 +825,16 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await openHandoff(page);
   await start.click();
   await expect(sheet).toBeHidden();
-  await expect(lane(page, 'work')).toContainText('Preparing the working copy');
+  await expect(lane(page, 'work')).toContainText('Preparing the worktree');
   const preparing = (await handoffs()).find((receipt) => receipt.preparingCopy);
   if (!preparing) throw new Error('Missing the accepted handoff.');
   const copy = join(`${corral.workspace}-worktrees`, bindingId, preparing.targetSessionId);
   await expect.poll(() => existsSync(join(copy, 'waiting'))).toBe(true);
   const pending = lane(page, 'work').locator(`[data-handoff="${preparing.commandId}"]`);
-  await expect(pending.getByRole('button', { name: 'Cancel handoff run' })).toBeEnabled();
+  await expect(pending.getByRole('button', { name: 'Cancel handoff' })).toBeEnabled();
   await pending.getByTitle('Open target conversation').click();
   await expect(page.getByRole('region', { name: 'Work handoffs', exact: true })).toContainText(
-    'Preparing the working copy',
+    'Preparing the worktree',
   );
   await expect(page.getByTestId('decision-brief')).toContainText('Measure before releasing');
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);

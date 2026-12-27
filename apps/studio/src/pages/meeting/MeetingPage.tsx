@@ -658,8 +658,7 @@ function MeetingRoom({
                 : {
                     view,
                     busy: handoffs.busy,
-                    onAsk: (participantId) =>
-                      void handoffs.act(receipt, 'rediscuss', participantId),
+                    onAct: (action, askedId) => void handoffs.act(receipt, action, askedId),
                   }
             }
           />

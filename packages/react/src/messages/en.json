@@ -6236,7 +6236,7 @@
     "excluded": "Excluded and rejected"
   },
   "MeetingsHandoff": {
-    "preparingCopy": "Preparing the working copy",
+    "preparingCopy": "Preparing the worktree",
     "decidedGoal": "Carry out what was decided: {names}",
     "workResult": "Work result",
     "resultDetails": "Result details",
@@ -6262,7 +6262,7 @@
     "history": "Work handoffs",
     "decisionVersion": "Source decision version",
     "rediscuss": "Discuss this result",
-    "cancel": "Cancel handoff run",
+    "cancel": "Cancel handoff",
     "state": {
       "drafted": "Draft saved",
       "starting": "Starting",
@@ -6271,7 +6271,6 @@
       "cancelled": "Cancelled",
       "uncertain": "Outcome not confirmed"
     },
-    "startDraft": "Start saved handoff",
     "resultLink": "Open result",
     "draftChanged": "The target now has unsent input. Resolve that input before retrying this unconfirmed start; the original handoff command is preserved.",
     "askAgain": "Ask {name} again",
@@ -6292,14 +6291,14 @@
     "filesChanged": "files changed since",
     "filesUnknown": "current files unknown",
     "reason": {
-      "draft_open": "The conversation has unsent text, so this waits there as a draft.",
-      "active_run": "The conversation was working, so this waits there as a draft.",
-      "pending_requests": "The conversation has requests waiting, so this waits there as a draft.",
-      "worktree_failed": "Couldn’t create the working copy. The handoff is saved as a draft.",
-      "setup_failed": "Working copy setup didn’t finish. The handoff is saved as a draft.",
-      "target_busy": "The conversation is closed or busy, so this waits there as a draft.",
+      "draft_open": "Not started: the conversation has unsent text.",
+      "active_run": "Not started: the conversation was working.",
+      "pending_requests": "Not started: the conversation has requests waiting.",
+      "worktree_failed": "The worktree could not be created.",
+      "setup_failed": "Setting up the worktree did not finish.",
+      "target_busy": "Not started: the conversation is closed or busy.",
       "unconfirmed": "Whether it started is not known yet.",
-      "cancelling": "Cancelling. The run has not confirmed it yet.",
+      "cancelling": "Cancelling.",
       "cancelled": "Cancelled."
     },
     "goal": "What to do",

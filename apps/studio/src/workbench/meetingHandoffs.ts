@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
-import type { HandoffAction } from './HandoffRow.tsx';
+import type { HandoffAction } from './handoffOutcome.tsx';
 import { sessionRunMode } from './modelChoice.ts';
 import { watchRefresh } from './refresh.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';

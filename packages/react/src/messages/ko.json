@@ -6236,7 +6236,7 @@
     "excluded": "제외·기각한 대안"
   },
   "MeetingsHandoff": {
-    "preparingCopy": "작업 사본 준비 중",
+    "preparingCopy": "워크트리 준비 중",
     "decidedGoal": "결정한 대로 진행: {names}",
     "workResult": "작업 결과",
     "resultDetails": "결과 자세히",
@@ -6262,7 +6262,7 @@
     "history": "작업 인계 기록",
     "decisionVersion": "출처 결정 버전",
     "rediscuss": "이 결과로 다시 논의",
-    "cancel": "인계 실행 취소",
+    "cancel": "인계 취소",
     "state": {
       "drafted": "초안 저장됨",
       "starting": "시작 중",
@@ -6271,7 +6271,6 @@
       "cancelled": "취소됨",
       "uncertain": "결과 미확인"
     },
-    "startDraft": "저장된 인계 시작",
     "resultLink": "결과 열기",
     "draftChanged": "대상 대화에 보내지 않은 입력이 생겼습니다. 입력을 정리한 뒤 미확인 시작을 다시 시도하세요. 기존 인계 명령은 보존됩니다.",
     "askAgain": "{name}에게 다시 묻기",
@@ -6292,14 +6291,14 @@
     "filesChanged": "그 뒤 파일이 바뀜",
     "filesUnknown": "지금 파일은 확인할 수 없음",
     "reason": {
-      "draft_open": "대화에 쓰던 글이 있어 초안으로 남겼습니다.",
-      "active_run": "대화가 작업 중이어서 초안으로 남겼습니다.",
-      "pending_requests": "대화에 기다리는 요청이 있어 초안으로 남겼습니다.",
-      "worktree_failed": "작업 사본을 만들지 못해 인계를 초안으로 저장했습니다.",
-      "setup_failed": "작업 사본 준비가 끝나지 않아 인계를 초안으로 저장했습니다.",
-      "target_busy": "대화가 닫혔거나 작업 중이어서 초안으로 남겼습니다.",
+      "draft_open": "대화에 쓰던 글이 있어 시작하지 않았습니다.",
+      "active_run": "대화가 작업 중이어서 시작하지 않았습니다.",
+      "pending_requests": "대화에 기다리는 요청이 있어 시작하지 않았습니다.",
+      "worktree_failed": "워크트리를 만들지 못했습니다.",
+      "setup_failed": "워크트리 준비를 끝내지 못했습니다.",
+      "target_busy": "대화가 닫혔거나 작업 중이어서 시작하지 않았습니다.",
       "unconfirmed": "시작됐는지 아직 확인하지 못했습니다.",
-      "cancelling": "취소하는 중입니다. 실행이 아직 확인해 주지 않았습니다.",
+      "cancelling": "취소하는 중입니다.",
       "cancelled": "취소했습니다."
     },
     "goal": "할 일",

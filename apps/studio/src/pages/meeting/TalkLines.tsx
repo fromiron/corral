@@ -6,6 +6,9 @@ import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import {
   AskAgainButton,
+  type HandoffAction,
+  HandoffMoves,
+  handoffMoves,
   OutcomeWords,
   resultSpeakers,
   useHandoffOutcome,
@@ -120,23 +123,23 @@ export function DecidedLines({ entries }: { entries: readonly BoardEntry[] }) {
   );
 }
 
-const handedWord = ({ action, state }: MeetingHandoffReceipt) =>
-  state === 'refused'
-    ? 'notStarted'
-    : action === 'draft' && state === 'drafted'
-      ? 'draftSaved'
-      : 'handed';
+const HANDED_WORD: Partial<Record<MeetingHandoffReceipt['state'], 'draftSaved' | 'notStarted'>> = {
+  drafted: 'draftSaved',
+  refused: 'notStarted',
+};
 
 interface HandedResult {
   receipt: MeetingHandoffReceipt;
   view: MeetingView;
   busy: boolean;
-  onAsk: (participantId?: string) => void;
+  onAct: (action: HandoffAction, askedId?: string) => void;
 }
 
-function HandedOutcome({ receipt, view, busy, onAsk }: HandedResult) {
-  const { ended, words, icon } = useHandoffOutcome(receipt, true);
+function HandedOutcome({ receipt, view, busy, onAct }: HandedResult) {
+  const { ended, words, why, icon } = useHandoffOutcome(receipt, true);
   const [first] = ended ? resultSpeakers(receipt, view) : [];
+  const live = HANDED_WORD[receipt.state] ? [] : words;
+  if (!live.length && !why) return null;
   return (
     <div
       data-handed-outcome={receipt.commandId}
@@ -147,10 +150,19 @@ function HandedOutcome({ receipt, view, busy, onAsk }: HandedResult) {
       </span>
       <div className="flex min-w-0 flex-wrap items-start gap-x-3">
         <p role="status" className="m-0 flex min-w-0 flex-wrap gap-x-1.5 py-1.5">
-          <OutcomeWords words={words} />
+          <OutcomeWords words={live} />
+          {why ? <span className="min-w-0 wrap-anywhere">{why}</span> : null}
         </p>
+        {receipt.result ? null : (
+          <HandoffMoves moves={handoffMoves(receipt, ended, view)} busy={busy} onAct={onAct} />
+        )}
         {ended && !receipt.targetDeleted ? (
-          <AskAgainButton speaker={first} meeting={view} busy={busy} onAsk={onAsk} />
+          <AskAgainButton
+            speaker={first}
+            meeting={view}
+            busy={busy}
+            onAsk={(participantId) => onAct('rediscuss', participantId)}
+          />
         ) : null}
       </div>
     </div>
@@ -174,7 +186,7 @@ export function HandedLine({
       <p className={cn(line, 'm-0')}>
         <CornerDownRight aria-hidden="true" className="mt-px size-3.5 shrink-0" />
         <span className="min-w-0">
-          {talk(handedWord(receipt))}{' '}
+          {talk(HANDED_WORD[receipt.state] ?? 'handed')}{' '}
           {receipt.targetDeleted ? (
             <span style={semibold}>{title}</span>
           ) : (
@@ -189,7 +201,7 @@ export function HandedLine({
           )}
         </span>
       </p>
-      {result && receipt.result ? <HandedOutcome receipt={receipt} {...result} /> : null}
+      {result ? <HandedOutcome receipt={receipt} {...result} /> : null}
     </div>
   );
 }
