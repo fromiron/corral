@@ -109,12 +109,26 @@ function englishAddressee(message: string) {
     return last === excluded ? 'other' : 'last';
   }
   if (
+    /\b(?:from|could|can|will|would) (?:the (?:person|one|participant) who|whoever) (?:did not|didn['’]t) (?:just (?:speak|answer|respond|reply)|(?:speak|answer|respond|reply) last)\b/iu.test(
+      message,
+    ) ||
     /\bhear from (?:the )?(?:listener|(?:one|person) who (?:was listening|stayed quiet|hasn['’]t spoken))\b/iu.test(
       message,
     )
   )
     return 'other';
   return null;
+}
+
+function inferredTurn(
+  same: number,
+  other: number,
+  limits: { continueMargin: number; otherMargin: number },
+  end = 0,
+) {
+  if (other - Math.max(0, same, end) > limits.otherMargin) return 'other';
+  if (same - Math.max(0, other, end) <= limits.continueMargin) return 'topic';
+  return same < limits.continueMargin + 2.5 ? 'likelyLast' : 'last';
 }
 
 function englishTurn(message: string, query: Float32Array) {
@@ -126,9 +140,7 @@ function englishTurn(message: string, query: Float32Array) {
     number,
   ];
   if (end - Math.max(0, same, other) > english.intent.closingMargin) return 'close';
-  if (same - Math.max(0, other, end) > english.intent.continueMargin) return 'last';
-  if (other - Math.max(0, same, end) > english.intent.otherMargin) return 'other';
-  return 'topic';
+  return inferredTurn(same, other, english.intent, end);
 }
 
 const LAST_ANCHOR =
@@ -153,7 +165,7 @@ const OTHER_NON_ADDR = new RegExp(
 const OTHER_VIEW_REQ =
   /(?:(?:반대편|다른\s*편|상대(?:\s*방|\s*쪽|\s*편)?|나머지\s*한\s*(?:분|사람|명))\s*(?:의\s*)?(?:생각|의견|입장|시각|관점)(?:을|를|은|는|이)?\s*(?:들|들어|물어|궁금|얘기|말해|어때|어떠|뭐)|상대(?:\s*방|\s*쪽|\s*편)?\s*입장에서\s*(?:반박|반대|답|얘기|말해|설명))/u;
 const OTHER_ADDR = new RegExp(
-  `${OTHER_BASE}(?:이|가|은|는|께서|께|에게|한테|도|만|쪽에서|쪽이)?(?:\\s|,|\\.|!|\\?|$)`,
+  `${OTHER_BASE}(?:이|가|은|는|께서|께|에게|한테|도|만|에서(?:는|도)|쪽에서|쪽이)?(?:\\s|,|\\.|!|\\?|$)`,
   'u',
 );
 const LAST_ADDR = new RegExp(
@@ -253,33 +265,21 @@ function rankParticipants(
       participantId,
       score: participantId === lastSpeaker ? -1 : score,
     }));
-  const addr = turn ? null : parseKoreanAddressee(message);
-  if (addr?.firstRef && firstSpeaker) return selectOnly(firstSpeaker);
-  const reference = turn ?? addr?.turn;
-  if (reference === 'other') return excludeLast();
-  if (reference === 'last') return selectOnly(lastSpeaker);
-  if (!addr) return base;
-  const ordered = [...base].sort((a, b) => b.score - a.score);
-  const top = ordered[0];
-  const gap = ordered.length >= 2 ? top!.score - ordered[1]!.score : 0;
-  const scoreRow = (row: Float64Array) =>
-    row[0]! + dot(query, row, 1) + dot(addr.vec, row, 1 + embeddingSize);
-  const same = scoreRow(intent[0]!);
-  const other = scoreRow(intent[1]!);
-  const continueMargin = same - Math.max(0, other);
-  const otherMargin = other - Math.max(0, same);
-  if (
-    continueMargin > participant.intent.continueMargin &&
-    !(
-      top &&
-      top.participantId !== lastSpeaker &&
-      gap > 0.03 &&
-      continueMargin < participant.intent.continueMargin + 2.5
-    )
-  ) {
-    return selectOnly(lastSpeaker);
+  if (!turn) {
+    const addr = parseKoreanAddressee(message);
+    if (addr.firstRef && firstSpeaker) return selectOnly(firstSpeaker);
+    const scoreRow = (row: Float64Array) =>
+      row[0]! + dot(query, row, 1) + dot(addr.vec, row, 1 + embeddingSize);
+    turn =
+      addr.turn ?? inferredTurn(scoreRow(intent[0]!), scoreRow(intent[1]!), participant.intent);
   }
-  if (otherMargin > participant.intent.otherMargin) return excludeLast();
+  if (turn === 'other') return excludeLast();
+  if (turn === 'last') return selectOnly(lastSpeaker);
+  if (turn === 'likelyLast') {
+    const [top, next] = base.toSorted((a, b) => b.score - a.score);
+    if (!top || !next || top.participantId === lastSpeaker || top.score - next.score <= 0.03)
+      return selectOnly(lastSpeaker);
+  }
   return base;
 }
 

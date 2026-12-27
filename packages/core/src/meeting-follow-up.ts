@@ -26,9 +26,9 @@ const CLOSING = new RegExp(
 );
 
 const ENGLISH_FINISH =
-  /^(?:that(?:'s| is) (?:it|all)(?: for (?:me|today|now))?|let's (?:call it a day|wrap up|stop here)|have a (?:good|great|nice) (?:day|evening|weekend)|see you (?:tomorrow|later|next time))$/iu;
+  /^(?:(?:i have )?no (?:more|further) questions(?: (?:thanks|thank you))?|that(?:'s| is) (?:it|all)(?: for (?:me|today|now))?|let's (?:call it a day|wrap up|stop here)|have a (?:good|great|nice) (?:day|evening|weekend)|see you (?:tomorrow|later|next time))$/iu;
 const ENGLISH_ACK =
-  /^(?:(?:thanks|thank you)(?: everyone| all)?|i have (?:all|everything) i need|that answer(?:s|ed) my question|got it|okay|understood)$/iu;
+  /^(?:(?:thanks|thank you)(?: everyone| all)?|i have (?:all|everything) i need|that (?:answer(?:s|ed) my question|help(?:s|ed)|clear(?:s|ed) things up(?: for me)?)|got it|okay|understood)$/iu;
 
 export function isClosing(message: string): boolean {
   const normalized = message.normalize('NFKC').replaceAll('’', "'");
