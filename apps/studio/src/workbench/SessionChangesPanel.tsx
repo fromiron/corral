@@ -556,7 +556,7 @@ export function SessionChangesPanel({
       <div
         data-view="checks"
         hidden={shown !== 'checks'}
-        className="min-h-0 flex-1 overflow-auto p-3"
+        className="min-h-0 flex-1 scroll-py-2 overflow-auto p-3"
       >
         {visited.has('checks') ? (
           <ChecksView

@@ -403,7 +403,10 @@ export function useWorkOutcome({
     if (!evidence && reason === 'repeated_failure' && failedNames)
       return `${failedNames} · ${t(`reasons.${reason}`)}`;
     const unconfirmed = unambiguousCheckReason(reason);
-    if (unconfirmed && evidence?.unconfirmed.some((check) => check.reason === unconfirmed))
+    if (
+      (unconfirmed || reason === 'target_changed') &&
+      evidence?.unconfirmed.some((check) => check.reason === reason)
+    )
       return null;
     if (unconfirmed && !t.has(`reasons.${reason}`)) {
       const check = latest.find((item) => item.reason === reason);
@@ -487,7 +490,12 @@ export function useWorkOutcome({
             className="-mx-1.5 my-0 flex min-w-0 list-none flex-col p-0"
           >
             {checks.map((check) => {
-              const why = unambiguousCheckReason(check.reason);
+              const why =
+                unambiguousCheckReason(check.reason) ??
+                bundle?.checks.find(
+                  (row) =>
+                    row.verificationId === check.verificationId && row.reason === check.reason,
+                )?.reason;
               return (
                 <li
                   key={JSON.stringify([

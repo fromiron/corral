@@ -2933,6 +2933,7 @@ describe('the outline of a meeting', () => {
         { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
         { name: 'Perf', verdict: 'unverified', reason: 'timed_out' },
         { name: 'Docs', verdict: 'unverified', reason: 'target_changed' },
+        { name: 'Links', verdict: 'unverified', reason: 'checked_earlier_tree' },
       ],
       reason: 'timed_out',
       additionalChecks: [{ name: 'Browser', reason: 'start_failed' }],
@@ -2951,7 +2952,7 @@ describe('the outline of a meeting', () => {
       'requiredChecksFailed: Checkout',
       'checksNoBaseline: Types',
       'checksAlreadyFailing: Lint',
-      'requiredChecksUnjudged: Smoke, Perf, Docs',
+      'requiredChecksUnjudged: Smoke, Perf, Docs +1',
       'additionalChecksUnconfirmed',
       'automaticFixes',
     ]);
@@ -2959,6 +2960,7 @@ describe('the outline of a meeting', () => {
     const listed = [...card.querySelectorAll('li')].map((item) => item.textContent);
     expect(listed).toContain('Perfreason.timed_out');
     expect(listed).toContain('Docsunverified');
+    expect(listed).toContain('Linksreason.checked_earlier_tree');
     expect(card.textContent).not.toContain('reasons.timed_out');
     const bubble = card.nextElementSibling;
     expect(bubble?.textContent).toContain('Does it fit?');

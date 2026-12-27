@@ -551,7 +551,14 @@ it('says why a request could not verify its check, once', async () => {
       runIds: ['run_2'],
       reason,
       checks: [
-        { runId: 'run_2', commandId: 'command_unit', name: 'unit', verdict: 'unverified', reason },
+        {
+          runId: 'run_2',
+          commandId: 'command_unit',
+          verificationId: 'verification_unit',
+          name: 'unit',
+          verdict: 'unverified',
+          reason,
+        },
       ],
     } as unknown as WorkRequest;
     const run = {
@@ -598,6 +605,15 @@ it('says why a request could not verify its check, once', async () => {
   const moved = outcomeOf('target_changed', false);
   expect(moved.note).toContain('WorkResult.reasons.target_changed');
   expect(moved.details).not.toContain('CheckQueue.reason.target_changed');
+  const changed = outcomeOf('target_changed', true);
+  expect(changed.details).toContain('CheckQueue.reason.target_changed');
+  expect(changed.note).not.toContain('WorkResult.reasons.target_changed');
+  const earlier = outcomeOf('checked_earlier_tree', false);
+  expect(earlier.note).toContain('WorkResult.reasons.checked_earlier_tree');
+  expect(earlier.details).toContain('CheckQueue.reason.checked_earlier_tree');
+  expect(outcomeOf('setup_changed_tree', false).details).toContain(
+    'CheckQueue.reason.setup_changed_tree',
+  );
 });
 
 it('drops what was not confirmed once the same check passes on the same files', async () => {
@@ -1389,6 +1405,24 @@ it('says a manual check was cancelled in the same quiet words as its listed reco
   const record = container.querySelector('[data-testid="run-result-checks"] li');
   expect(record?.textContent).toBe('e2eCheckQueue.reason.cancelled');
   expect(record?.querySelector('.text-warning')).toBeNull();
+});
+
+it('says a check was cancelled when only the conversation still knows it', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        sessionReview: review({
+          check: { verificationId: 'v', name: 'e2e', tree: 'a'.repeat(40), state: 'cancelled' },
+        }),
+      }),
+    ),
+  );
+  const said = 'RunResult.conversation.check{"name":"e2e"}';
+  expect(line(container)?.textContent).toContain(`${said} — CheckQueue.reason.cancelled`);
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-conversation"]')?.textContent).toBe(
+    `${said}CheckQueue.reason.cancelled`,
+  );
 });
 
 it('lets a long manual check name wrap so its reason stays in view', async () => {

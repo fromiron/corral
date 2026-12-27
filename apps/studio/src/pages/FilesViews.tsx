@@ -229,6 +229,8 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
           <ChecksEditor
             saved={binding.verifyCommands}
             draft={checks}
+            pending={pending}
+            preparable={mode === 'server'}
             onChange={setChecks}
             onSave={(verifyCommands) =>
               void act(async () => {

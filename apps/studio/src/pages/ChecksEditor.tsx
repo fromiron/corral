@@ -1,10 +1,12 @@
 import type { VerifyCommand } from '@corral/client';
 import { PROJECT_TOOL_LIMITS, WORKSPACE_CHECKS_MAX } from '@corral/contracts';
 import type { enMessages } from '@corral/react';
-import { Button, Textarea } from '@corral/react/components';
+import { Button, cn, Switch, Textarea } from '@corral/react/components';
 import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { INSTALL, touchTarget } from '../workbench/CheckPreparation.tsx';
 import { SettingsGroup } from '../workbench/SettingsGroup.tsx';
+import { useSettingsRowTarget } from '../workbench/settingsRowTarget.ts';
 
 const SHOWN_ERRORS = 5;
 type Problem = { reason: keyof typeof enMessages.Files.checkErrors.reason; max?: number };
@@ -36,7 +38,7 @@ function parseCheck(line: string, ordinal: number): VerifyCommand | Problem {
   return { id: `check_${ordinal}`, name, argv, timeoutMs: 10 * 60_000 };
 }
 
-function parseChecks(text: string): VerifyCommand[] | InvalidChecks {
+function parseChecks(text: string): { commands: VerifyCommand[]; invalid: InvalidChecks | null } {
   const commands: VerifyCommand[] = [];
   const lines: InvalidChecks['lines'] = [];
   let count = 0;
@@ -50,9 +52,12 @@ function parseChecks(text: string): VerifyCommand[] | InvalidChecks {
     else commands.push(parsed);
   }
   const firstLine = lines[0]?.line ?? firstExcess;
-  return firstLine
-    ? { lines, firstLine, over: Math.max(0, count - WORKSPACE_CHECKS_MAX) }
-    : commands;
+  return {
+    commands,
+    invalid: firstLine
+      ? { lines, firstLine, over: Math.max(0, count - WORKSPACE_CHECKS_MAX) }
+      : null,
+  };
 }
 
 function formatArgument(value: string) {
@@ -98,39 +103,56 @@ function keepSavedChecks(commands: VerifyCommand[], saved: VerifyCommand[]) {
 export function ChecksEditor({
   saved,
   draft,
+  pending,
+  preparable,
   onChange,
   onSave,
 }: {
   saved: VerifyCommand[];
   draft: string | null;
+  pending: boolean;
+  preparable: boolean;
   onChange(value: string): void;
   onSave(commands: VerifyCommand[]): void;
 }) {
   const t = useTranslations('Files');
   const field = useRef<HTMLTextAreaElement>(null);
   const errorId = useId();
+  const hintId = useId();
+  const target = useSettingsRowTarget();
   const [errors, setErrors] = useState<InvalidChecks | null>(null);
+  const [prepared, setPrepared] = useState<VerifyCommand[] | null>(null);
+  const known = (draft !== null && prepared) || saved;
+  const checks = draft === null ? saved : keepSavedChecks(parseChecks(draft).commands, known);
   function edit(text: string) {
+    if (draft === null) setPrepared(null);
     onChange(text);
-    if (errors) {
-      const parsed = parseChecks(text);
-      setErrors(Array.isArray(parsed) ? null : parsed);
-    }
+    if (errors) setErrors(parseChecks(text).invalid);
+  }
+  function togglePreparation(id: string) {
+    const next = checks.map((check) => {
+      if (check.id !== id) return check;
+      const { preparation, ...rest } = check;
+      return preparation ? rest : { ...rest, preparation: 'pnpm_frozen' as const };
+    });
+    setPrepared([...next, ...known.filter((old) => !next.some((check) => check.id === old.id))]);
+    if (draft === null) onChange(formatChecks(saved));
   }
   function save() {
     if (draft === null) return;
-    const parsed = parseChecks(draft);
-    if (Array.isArray(parsed)) return onSave(keepSavedChecks(parsed, saved));
-    setErrors(parsed);
+    const { invalid } = parseChecks(draft);
+    if (!invalid) return onSave(checks);
+    setErrors(invalid);
     const lines = draft.split('\n');
     const start = lines
-      .slice(0, parsed.firstLine - 1)
+      .slice(0, invalid.firstLine - 1)
       .reduce((offset, line) => offset + line.length + 1, 0);
     field.current?.focus({ preventScroll: true });
-    field.current?.setSelectionRange(start, start + (lines[parsed.firstLine - 1]?.length ?? 0));
+    field.current?.setSelectionRange(start, start + (lines[invalid.firstLine - 1]?.length ?? 0));
   }
   return (
     <SettingsGroup
+      {...target('checks')}
       title={t('checksHeading')}
       bare
       aside={
@@ -178,6 +200,24 @@ export function ChecksEditor({
             <p>{t('checkErrors.more', { count: errors.lines.length - SHOWN_ERRORS })}</p>
           ) : null}
         </div>
+      ) : null}
+      {preparable && checks.length ? (
+        <fieldset aria-describedby={hintId} className="m-0 min-w-0 border-0 p-0">
+          <legend className="p-0 text-body text-foreground">{t('preparation.heading')}</legend>
+          <p id={hintId} className="mt-1 mb-2 text-caption text-muted-foreground wrap-anywhere">
+            {t('preparation.hint', INSTALL)}
+          </p>
+          {checks.map((check) => (
+            <Switch
+              key={check.id}
+              label={check.name}
+              checked={check.preparation === 'pnpm_frozen'}
+              disabled={pending}
+              onToggle={() => togglePreparation(check.id)}
+              className={cn('w-fit max-w-full px-0 wrap-anywhere', touchTarget)}
+            />
+          ))}
+        </fieldset>
       ) : null}
     </SettingsGroup>
   );

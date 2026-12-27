@@ -24,6 +24,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/GitSequence.tsx',
     'apps/studio/src/workbench/CheckpointPanel.tsx',
     'apps/studio/src/workbench/ChecksView.tsx',
+    'apps/studio/src/workbench/CheckPreparation.tsx',
     'apps/studio/src/workbench/HunkActions.tsx',
     'apps/studio/src/workbench/HunkNavigator.tsx',
     'apps/studio/src/workbench/ReviewCommentForm.tsx',

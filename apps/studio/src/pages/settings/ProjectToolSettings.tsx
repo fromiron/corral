@@ -127,7 +127,7 @@ export function ProjectToolSettings({
         kind === 'check' && !list.length ? null : (
           <SettingsGroup
             key={kind}
-            {...target(kind === 'check' ? 'checks' : 'lsp')}
+            {...(kind === 'lsp' ? target('lsp') : {})}
             title={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
             count={list.length || undefined}
             bare

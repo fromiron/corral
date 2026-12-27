@@ -4,7 +4,7 @@ import { useTranslations } from 'use-intl';
 
 export type UnconfirmedCheckDescription = {
   name: string;
-  reason: UnconfirmedCheck['reason'];
+  reason: UnconfirmedCheck['reason'] | 'checked_earlier_tree';
   missingCommand?: string | undefined;
 };
 

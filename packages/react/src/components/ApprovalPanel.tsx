@@ -478,6 +478,7 @@ export function ApprovalPanel({
     <>
       <Button
         variant="tertiary"
+        className="pointer-coarse:min-h-11"
         disabled={busy}
         data-approval-action="decline"
         onClick={() => void decide(approval.approvalId, 'reject')}
@@ -498,6 +499,7 @@ export function ApprovalPanel({
       approval.tool.allowScopes?.some((scope) => scope === 'conversation') ? (
         <Button
           variant={offersOnce(approval) ? 'secondary' : 'primary'}
+          className="pointer-coarse:min-h-11"
           data-approval-action="conversation"
           disabled={busy || !toolPlans[approval.tool.bodyRef]}
           title={t(approval.tool.grantFingerprint ? 'toolConversationCommand' : 'toolConversation')}
@@ -508,6 +510,7 @@ export function ApprovalPanel({
       ) : null}
       {offersOnce(approval) ? (
         <Button
+          className="pointer-coarse:min-h-11"
           data-approval-action="primary"
           disabled={
             busy ||
@@ -720,6 +723,9 @@ export function ApprovalPanel({
                             {checkPlans[approval.tool.bodyRef]?.query?.path}
                           </p>
                         ) : null}
+                        <CheckPreparationStep
+                          preparation={checkPlans[approval.tool.bodyRef]?.preparation}
+                        />
                         <code className="whitespace-pre-wrap break-all">
                           {checkPlans[approval.tool.bodyRef]?.argv.join(' ')}
                         </code>
@@ -728,7 +734,9 @@ export function ApprovalPanel({
                         </p>
                         <Accordion>
                           <AccordionItem value="identity">
-                            <AccordionTrigger>{t('checkIdentity')}</AccordionTrigger>
+                            <AccordionTrigger className="pointer-coarse:min-h-11">
+                              {t('checkIdentity')}
+                            </AccordionTrigger>
                             <AccordionContent>
                               <p className="break-all">
                                 {t('checkScope', {
@@ -739,6 +747,16 @@ export function ApprovalPanel({
                                   tree: approval.tool.targetTree?.slice(0, 12) ?? '—',
                                 })}
                               </p>
+                              {checkPlans[approval.tool.bodyRef]?.preparation ? (
+                                <p className="break-all">
+                                  {t('checkPreparationInputs', {
+                                    digest:
+                                      checkPlans[
+                                        approval.tool.bodyRef
+                                      ]?.preparation?.inputDigest.slice(0, 12) ?? '',
+                                  })}
+                                </p>
+                              ) : null}
                             </AccordionContent>
                           </AccordionItem>
                         </Accordion>
@@ -1060,4 +1078,17 @@ function permissionSummary(
     };
   }
   return null;
+}
+
+function CheckPreparationStep({ preparation }: { preparation: CheckPlan['preparation'] }) {
+  const t = useTranslations('Approvals');
+  return preparation ? (
+    <div data-testid="check-preparation" className="flex min-w-0 flex-col gap-1 pb-1">
+      <p>{t('checkPreparation', { minutes: preparation.timeoutMs / 60_000 })}</p>
+      <code className="whitespace-pre-wrap wrap-anywhere">
+        pnpm install --frozen-lockfile --ignore-scripts
+      </code>
+      <p className="text-muted-foreground">{t('checkPreparationNote')}</p>
+    </div>
+  ) : null;
 }

@@ -322,6 +322,7 @@ export interface CheckRow {
 }
 
 export function unambiguousCheckReason(reason: string | undefined) {
+  if (reason === 'checked_earlier_tree') return reason;
   const known = VerificationReason.safeParse(reason).data;
   return known === 'target_changed' ? undefined : known;
 }

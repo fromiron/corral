@@ -1,4 +1,4 @@
-import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
+import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { createTextAttachment, verificationReason } from '@corral/core';
 import { useFailureText } from '@corral/react';
@@ -7,7 +7,6 @@ import {
   Button,
   cn,
   EmptyView,
-  focusRing,
   fontWeights,
   Tooltip,
   useUnconfirmedChecks,
@@ -17,6 +16,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { CheckPreparation, disclosure, INSTALL, touchTarget } from './CheckPreparation.tsx';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
 import { commandLine } from './commandLine.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
@@ -34,10 +34,10 @@ const failed = (result: VerificationResultView) =>
   !reasonOf(result) &&
   (result.report ? result.report.verdict === 'fail' : result.state === 'failed');
 
-const disclosure = cn(
-  'min-h-6 cursor-pointer rounded-sm text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11',
-  focusRing,
-);
+const refusedPreparation = (failure: unknown) =>
+  failure instanceof ApiError &&
+  failure.code === 'CAPABILITY_DENIED' &&
+  (failure.reason === 'runtime_unavailable' || failure.message.startsWith('Frozen installation'));
 
 const TONES = {
   success: [Check, 'text-success'],
@@ -161,7 +161,13 @@ export function Checks({
       await action();
       if (isCurrent()) watcher.current?.refresh();
     } catch (error) {
-      if (isCurrent()) setError({ message: failureText(error), commandId });
+      if (isCurrent())
+        setError({
+          message: refusedPreparation(error)
+            ? t('preparation.refused', INSTALL)
+            : failureText(error),
+          commandId,
+        });
     }
   };
   const runCheck = (commandId: string) => {
@@ -292,9 +298,12 @@ export function Checks({
       type="button"
       disabled={running}
       {...(onRow
-        ? { 'aria-label': t('runCheck', { name: command.name }) }
+        ? { 'aria-label': t('runCheck', { name: command.name }), className: touchTarget }
         : {
-            className: 'h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left wrap-anywhere',
+            className: cn(
+              'h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left wrap-anywhere',
+              touchTarget,
+            ),
           })}
       onClick={() => runCheck(command.id)}
     >
@@ -372,8 +381,13 @@ export function Checks({
             .map((command) => runButton(command, false))}
           <span className="ml-auto flex items-center gap-0.5">
             {mode !== 'browser' && commands.length ? (
-              <Tooltip content={t('isolatedChecksNote')}>
-                <Button variant="ghost" size="icon" aria-label={t('isolatedChecksNote')}>
+              <Tooltip content={t('isolatedChecksNote', INSTALL)}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={touchTarget}
+                  aria-label={t('isolatedChecksNote', INSTALL)}
+                >
                   <Info aria-hidden />
                 </Button>
               </Tooltip>
@@ -383,6 +397,7 @@ export function Checks({
                 <Button
                   variant="ghost"
                   size="icon"
+                  className={touchTarget}
                   aria-label={tk('openProjectTools')}
                   render={tools}
                 >
@@ -396,7 +411,18 @@ export function Checks({
       <ul className="flex flex-col gap-1">
         {results.map((r) => {
           const reason = reasonOf(r);
-          const next = unconfirmedChecks.next(reason);
+          const preparation = r.report?.preparation;
+          const isolated =
+            reason === 'isolation_unconfirmed' &&
+            !preparation &&
+            !!commands.find((command) => command.id === r.commandId)?.preparation;
+          const next = isolated
+            ? t('preparation.isolated')
+            : unconfirmedChecks.next(
+                preparation?.state === 'failed' && (reason === 'timed_out' || reason === 'signal')
+                  ? 'setup_failed'
+                  : reason,
+              );
           return (
             <li
               key={r.verificationId}
@@ -459,6 +485,7 @@ export function Checks({
                 {r.state === 'running' && r.report?.owner.kind === 'manual' ? (
                   <Button
                     variant="tertiary"
+                    className={touchTarget}
                     onClick={() =>
                       workspaces &&
                       void checkAction(() =>
@@ -501,6 +528,7 @@ export function Checks({
                         {canDraftFix(r) ? (
                           <Button
                             variant="secondary"
+                            className={touchTarget}
                             disabled={attaching}
                             onClick={() => void attach(r, 'fix')}
                           >
@@ -509,6 +537,7 @@ export function Checks({
                         ) : null}
                         <Button
                           variant="tertiary"
+                          className={touchTarget}
                           disabled={attaching || !canAttach(r)}
                           onClick={() => void attach(r, 'output')}
                         >
@@ -527,10 +556,18 @@ export function Checks({
                 <details className="text-muted-foreground open:[&>summary]:mb-1.5">
                   <summary className={disclosure}>{t('checkEvidence')}</summary>
                   {next ? <p className="text-foreground">{next}</p> : null}
-                  {reason === 'start_failed' && tools ? (
-                    <Button variant="tertiary" className="my-1" render={tools}>
+                  {(reason === 'start_failed' || isolated) && tools ? (
+                    <Button variant="tertiary" className={cn('my-1.5', touchTarget)} render={tools}>
                       {tk('openProjectTools')}
                     </Button>
+                  ) : null}
+                  {preparation ? (
+                    <CheckPreparation
+                      key={sessionId}
+                      sessionId={sessionId}
+                      verificationId={r.verificationId}
+                      preparation={preparation}
+                    />
                   ) : null}
                   {r.report ? (
                     <p>

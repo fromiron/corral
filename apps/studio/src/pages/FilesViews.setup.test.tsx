@@ -300,3 +300,48 @@ it('keeps opt-in with the same command after a rename and reorder and never give
     ],
   });
 });
+
+const toggle = async (name: string) => {
+  const control = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find(
+      (item) =>
+        document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent === name,
+    );
+  assert(control());
+  await act(async () => control()?.click());
+  return control()?.getAttribute('aria-checked');
+};
+
+it('turns dependency installation on and off for one check, and omits it when off', async () => {
+  const unit = { id: 'check_1', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 42000 };
+  const types = { id: 'check_2', name: 'Types', argv: ['tsc'], timeoutMs: 9000 };
+  fixture.checks = [unit, { ...types, preparation: 'pnpm_frozen' }];
+  const { field, save } = await checksEditor();
+  expect(field.closest('[data-settings-row]')?.getAttribute('data-settings-row')).toBe('checks');
+  const about = document.querySelector('fieldset[aria-describedby]');
+  const hint = document.getElementById(about?.getAttribute('aria-describedby') ?? '')?.textContent;
+  for (const fact of ['--frozen-lockfile', '--ignore-scripts', 'network', 'linux-bwrap'])
+    expect(hint).toContain(fact);
+  expect(save.disabled).toBe(true);
+  expect(await toggle('Unit')).toBe('true');
+  expect(await toggle('Types')).toBe('false');
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    verifyCommands: [{ ...unit, preparation: 'pnpm_frozen' }, types],
+  });
+});
+
+it('carries an unsaved opt-in through a rename and a reorder, never to another command', async () => {
+  const unit = { id: 'check_1', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 42000 };
+  fixture.checks = [unit];
+  const { field, save } = await checksEditor();
+  await toggle('Unit');
+  await edit(field, 'Unit = pnpm lint\nTests = pnpm test');
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenLastCalledWith('project', {
+    verifyCommands: [
+      { id: 'check_2', name: 'Unit', argv: ['pnpm', 'lint'], timeoutMs: 600000 },
+      { ...unit, name: 'Tests', preparation: 'pnpm_frozen' },
+    ],
+  });
+});

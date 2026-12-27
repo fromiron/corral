@@ -301,6 +301,12 @@ it('wraps a long check name on its record and on the button that runs it', async
     expect.arrayContaining(['max-w-full', 'whitespace-normal', 'wrap-anywhere']),
   );
   expect(run?.classList).not.toContain('whitespace-nowrap');
+  const note = [...container.querySelectorAll('button')].find((button) =>
+    button.getAttribute('aria-label')?.startsWith('Files.isolatedChecksNote'),
+  );
+  expect([...(note?.classList ?? [])]).toEqual(
+    expect.arrayContaining(['pointer-coarse:min-h-11', 'pointer-coarse:min-w-11']),
+  );
 });
 
 it('gives both disclosures of a record a full target, apart from what they open', async () => {
@@ -316,6 +322,122 @@ it('gives both disclosures of a record a full target, apart from what they open'
     );
     expect(summary.parentElement?.className).toContain('open:[&>summary]:mb-1.5');
   }
+});
+
+const prepared = (
+  preparation: Partial<NonNullable<VerificationReport['preparation']>>,
+  more: Partial<VerificationReport> = {},
+) =>
+  reported({
+    reason: 'setup_failed',
+    preparation: { method: 'pnpm_frozen', inputDigest: 'e'.repeat(64), ...preparation },
+    ...more,
+  });
+async function withPreparation(
+  result: VerificationResultView,
+  preparationOutput: () => Promise<unknown>,
+) {
+  const container = await show({}, { verifications: async () => [result], preparationOutput });
+  const section = container.querySelector<HTMLElement>('[data-testid="check-preparation"]');
+  if (!section) throw new Error('Missing preparation');
+  const details = section.querySelector('details');
+  const open = async (value = true) => {
+    await act(async () => {
+      const toggled = new Promise((resolve) => details?.addEventListener('toggle', resolve));
+      if (details) details.open = value;
+      await toggled;
+    });
+  };
+  return { container, section, details, open };
+}
+
+it('reads the preparation output only when it is opened, and reads it once', async () => {
+  let answer: (output: unknown) => void = () => {};
+  const read = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+  const { container, section, open } = await withPreparation(
+    { ...prepared({ state: 'failed', durationMs: 4200 }), output: 'log' },
+    read,
+  );
+  const line = section.querySelector('p');
+  expect(line?.textContent).toBe(
+    'Files.preparation.title · Files.preparation.state.failed · Files.preparation.seconds',
+  );
+  expect(line?.classList).toContain('text-warning');
+  const output = [...container.querySelectorAll('summary')].find(
+    (summary) => summary.textContent === 'Checks.output',
+  );
+  expect(output && section.compareDocumentPosition(output)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(read).not.toHaveBeenCalled();
+  await open();
+  expect(read).toHaveBeenCalledExactlyOnceWith('session', 'verification_1');
+  expect(section.querySelector('[role="status"]')?.textContent).toBe('Files.preparation.loading');
+  await act(async () => answer({ available: true, text: 'ERR_PNPM', truncated: true }));
+  expect(section.querySelector('pre')?.textContent).toBe('ERR_PNPM');
+  expect(section.textContent).toContain('Files.preparation.truncated');
+  await open(false);
+  await open();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it('says a preparation output is not kept without an alarm, and offers a failed read again', async () => {
+  const read = vi
+    .fn<() => Promise<unknown>>()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ available: false });
+  const { section, open } = await withPreparation(prepared({ state: 'failed' }), read);
+  await open();
+  expect(section.querySelector('[role="alert"]')?.textContent).toBe('Files.preparation.unread');
+  await act(async () => section.querySelector('button')?.click());
+  expect(section.querySelector('[role="alert"]')).toBeNull();
+  expect(section.textContent).toContain('Files.preparation.unavailable');
+  expect(section.querySelector('pre')).toBeNull();
+});
+
+it.each([undefined, 'running'] as const)(
+  'offers no preparation output for a record that has none yet: %s',
+  async (state) => {
+    const { section, details } = await withPreparation(
+      prepared(state ? { state } : {}),
+      vi.fn(async () => ({ available: false })),
+    );
+    expect(section.textContent).toBe(
+      ['Files.preparation.title', ...(state ? ['Files.preparation.state.running'] : [])].join(
+        ' · ',
+      ),
+    );
+    expect(details).toBeNull();
+  },
+);
+
+it('does not ask for a narrower check when the installation ran out of time', async () => {
+  const { container } = await withPreparation(
+    prepared({ state: 'failed' }, { reason: 'timed_out', timedOut: true }),
+    vi.fn(),
+  );
+  expect(container.textContent).toContain('CheckQueue.next.setup_failed');
+  expect(container.textContent).not.toContain('CheckQueue.next.timed_out');
+});
+
+it.each([
+  ['The exact installed pnpm 12 runtime could not be verified.', 'runtime_unavailable'],
+  ['Frozen installation requires supported, tracked pnpm 12 inputs.', undefined],
+])('says what a refused installation needs: %s', async (message, reason) => {
+  const command = { id: 'unit', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 1000 };
+  const container = await mount(
+    [],
+    [{ ...command, preparation: 'pnpm_frozen' }],
+    vi.fn(async () => {
+      throw new ApiError(403, 'CAPABILITY_DENIED', message, reason ? { reason } : {});
+    }),
+  );
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Files.runCheck:Unit')
+      ?.click(),
+  );
+  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(
+    /^Files\.preparation\.refused/,
+  );
 });
 
 it('keeps exit 127 from a check that ran as a failure that can draft a fix', async () => {

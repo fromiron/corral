@@ -104,7 +104,7 @@ const UNFINISHED_APPLY = new Set(['partial', 'conflict', 'failed']);
 export function reviewNeeds(review: RunResultBundle['sessionReview']): ReviewNeeds {
   return {
     check:
-      review?.check && (review.check.state === 'failed' || review.check.state === 'error')
+      review?.check && ['failed', 'error', 'cancelled'].includes(review.check.state)
         ? review.check
         : null,
     integration:

@@ -76,9 +76,41 @@ it('shows the exact check command, revision and fingerprint before one-time appr
   const decide = setup(JSON.stringify(plan));
   expect(await screen.findByText('node check.mjs')).toBeVisible();
   expect(screen.getByText(/Type check/)).toBeVisible();
+  for (const name of [
+    'Check identity and fingerprint',
+    'Decline this check',
+    'Run this check once',
+  ])
+    expect(screen.getByRole('button', { name })).toHaveClass('pointer-coarse:min-h-11');
   fireEvent.click(screen.getByRole('button', { name: 'Run this check once' }));
   await vi.waitFor(() => expect(decide).toHaveBeenCalledWith('approval_check', 'approve'));
 });
+it.each([true, false])(
+  'shows the dependency installation a check starts with only when it has one: %s',
+  async (prepared) => {
+    setup(
+      JSON.stringify(
+        prepared
+          ? {
+              ...plan,
+              preparation: {
+                method: 'pnpm_frozen',
+                inputDigest: 'd'.repeat(64),
+                timeoutMs: 300000,
+              },
+            }
+          : plan,
+      ),
+    );
+    const command = await screen.findByText('node check.mjs');
+    const step = screen.queryByTestId('check-preparation');
+    if (!prepared) return expect(step).toBeNull();
+    expect(step).toHaveTextContent('Installs dependencies first · up to 5 min');
+    expect(step).toHaveTextContent('pnpm install --frozen-lockfile --ignore-scripts');
+    expect(step).toHaveTextContent('Install scripts do not run. May use the network.');
+    expect(step?.compareDocumentPosition(command)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  },
+);
 it.each([null, JSON.stringify({ ...plan, fingerprint: 'c'.repeat(64) })])(
   'missing or mismatched approval details cannot be approved blindly',
   async (text) => {
