@@ -132,6 +132,41 @@ test.describe('meeting message recovery', () => {
     expect(corral.errors).toEqual([lost, lost]);
   });
 
+  test('a 503 after recording an answer reconciles the original command on reload', async ({
+    page,
+    corral,
+  }) => {
+    const { id, box, attempts, view, rounds } = await open(page, corral);
+    await page.route(
+      rounds,
+      async (route) => {
+        const accepted = await route.fetch();
+        expect(accepted.status()).toBe(200);
+        await route.fulfill({
+          status: 503,
+          json: {
+            error: {
+              code: 'STORAGE_UNAVAILABLE',
+              message: 'The reply start could not be confirmed.',
+            },
+          },
+        });
+      },
+      { times: 1 },
+    );
+    await page.route(view, (route) => route.abort('failed'));
+    await box.fill('Check this proposal');
+    await box.press('Enter');
+    await expect(page.getByRole('button', { name: 'Check receipt', exact: true })).toBeVisible();
+    await page.unroute(view);
+    await page.reload();
+    await expect(box).toHaveValue('');
+    await expect(page.getByRole('status').filter({ hasText: 'Message received.' })).toHaveCount(1);
+    expect(attempts).toHaveLength(1);
+    expect((await state(page, id)).rounds).toMatchObject([{ commandId: attempts[0] }]);
+    expect(corral.errors).toEqual([expect.stringContaining('503'), lost]);
+  });
+
   test('only a manual retry of a missing message reuses its command after reload', async ({
     page,
     corral,
@@ -147,6 +182,7 @@ test.describe('meeting message recovery', () => {
     await expect(send).toBeEnabled();
     expect(attempts).toHaveLength(1);
     expect((await state(page, id)).rounds).toHaveLength(0);
+    await box.fill('  Retry the same request  ');
     await send.click();
     await expect(box).toHaveValue('');
     await expect(page.getByRole('status').filter({ hasText: 'Message received.' })).toHaveCount(1);
