@@ -8,7 +8,7 @@ Choose **Settings → About → Add to PATH**. Open a new terminal and run `corr
 
 ## Build and package
 
-Build on the target OS and architecture. Use the exact [Node version](../../.node-version) with its LICENSE beside the executable or one directory above it, the [pinned pnpm](../../package.json), and Rust 1.96 or later with Cargo. The [code helper](../../packages/code-intelligence/helper/Cargo.toml) needs this toolchain for the grep crates. Run these commands from the repository root.
+Build on the target OS and architecture. Use the exact [Node version](../../.node-version) with its LICENSE beside the executable or one directory above it, the [pinned pnpm](../../package.json), and Rust 1.96 or later with Cargo. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
