@@ -3,6 +3,7 @@ import { type SetStateAction, useState } from 'react';
 import { createStore, useStore } from 'zustand';
 import { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import type { StudioServices } from '../../../services.tsx';
+import type { QueueLimitError } from './queue.ts';
 import { submissionRecovery } from './recovery.ts';
 import type { ComposerSend, PendingStart, Refusal } from './send.ts';
 
@@ -14,7 +15,7 @@ interface SubmissionState {
   edited: SessionEntry | null;
   refusal: Refusal | null;
   notice: string | null;
-  error: string | null;
+  error: string | QueueLimitError | null;
   noticeRunId: string | null;
 }
 
@@ -63,7 +64,7 @@ function createSubmission(sessionId: string, recovery: ReturnType<typeof submiss
       return true;
     },
     setStarting: (starting: SubmissionState['starting']) => state.setState({ starting }),
-    setError: (error: string | null) => state.setState({ error }),
+    setError: (error: SubmissionState['error']) => state.setState({ error }),
     clearFeedback: () => state.setState({ error: null, notice: null, noticeRunId: null }),
     setNotice: (notice: string | null, noticeRunId: string | null = null) =>
       state.setState({ notice, noticeRunId }),

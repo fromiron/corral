@@ -1790,6 +1790,9 @@
     "queueCancelled": "대기 요청을 취소했습니다. 초안은 그대로 남아 있습니다.",
     "queueAlreadyStarted": "이미 시작된 요청입니다. 아직 실행 중이면 입력창의 중지 버튼을 누르세요.",
     "queueChanged": "대기 요청이 변경됐습니다. 대화에서 처리 상태를 확인하세요.",
+    "queueDraftChanged": "옮기지 않았습니다. 다른 창에서 초안이 바뀌었습니다. 입력창은 그대로입니다.",
+    "queueTextLimit": "옮기지 않았습니다. 텍스트 첨부는 한 요청에 {max, number}개까지입니다. 초안에서 {over, number}개를 빼면 옮길 수 있습니다.",
+    "queueImageLimit": "옮기지 않았습니다. 이미지는 한 요청에 {max, number}개까지입니다. 초안에서 {over, number}개를 빼면 옮길 수 있습니다.",
     "queueChangeUnknown": "변경 여부를 확인하지 못했습니다. 다시 시도하기 전에 대기열을 확인하세요.",
     "modelNotReady": "{model}에 연결되지 않았습니다",
     "replyLabel": "어시스턴트 답변"

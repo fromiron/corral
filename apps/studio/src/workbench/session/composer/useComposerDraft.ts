@@ -97,7 +97,21 @@ export function useComposerDraft({
     },
   };
   const restoreChips = (value: string, references: RunReference[], kept: MentionItem[] = []) => {
-    const items = restoredMentions(value, references, names);
+    const inline = restoredMentions(value, references, names);
+    const items = references
+      .filter((ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment')
+      .map((ref): MentionItem => {
+        const key = JSON.stringify(ref);
+        const matched = inline.find((item) => JSON.stringify(item.reference) === key);
+        if (matched) return matched;
+        const label =
+          ref.kind === 'file' || ref.kind === 'folder'
+            ? ref.path
+            : ref.kind === 'run'
+              ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
+              : shared('Desktop.result');
+        return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
+      });
     const held = new Set(kept.flatMap((item) => [item.id, JSON.stringify(item.reference)]));
     setPicked([
       ...kept,
@@ -255,20 +269,21 @@ export function useComposerDraft({
           sessionId: string;
           revision: number;
           preserveAttachments?: boolean;
-          preserveImages?: boolean;
+          preserveForNext?: boolean;
+          references: MentionItem[];
         }>
       ).detail;
       if (detail.sessionId !== session.sessionId || detail.revision !== draftRevision.current)
         return;
       nextWrite.current = { onChanged: null };
-      setPicked([]);
+      setPicked(detail.references);
       if (!detail.preserveAttachments) {
         attachmentsRef.current = [];
         setAttachmentsState([]);
         pinTokensRef.current = {};
         setPinTokensState({});
       }
-      if (!detail.preserveImages) {
+      if (!detail.preserveForNext) {
         setImages([]);
         setTools(undefined);
       }
@@ -373,24 +388,7 @@ export function useComposerDraft({
     setText(seed.text);
     setAttachments(seed.references.filter((ref) => ref.kind === 'text_attachment'));
     setImages(seed.references.filter((ref) => ref.kind === 'image_attachment'));
-    const references = seed.references.filter(
-      (ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment',
-    );
-    const inline = restoredMentions(seed.text, references, names);
-    setPicked(
-      references.map((ref) => {
-        const key = JSON.stringify(ref);
-        const matched = inline.find((item) => JSON.stringify(item.reference) === key);
-        if (matched) return matched;
-        const label =
-          ref.kind === 'file' || ref.kind === 'folder'
-            ? ref.path
-            : ref.kind === 'run'
-              ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
-              : shared('Desktop.result');
-        return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
-      }),
-    );
+    restoreChips(seed.text, seed.references);
   };
   const bringBack = (request: TakenBackRequest) => {
     resetAttachments();
@@ -398,7 +396,7 @@ export function useComposerDraft({
     setText(merged.text);
     setAttachments(merged.attachments);
     setImages(merged.images);
-    restoreChips(request.text, request.references ?? [], merged.fresh ? [] : picked);
+    restoreChips(request.text, request.references ?? [], composerDraft.references);
   };
   const applyRestored = (restored: {
     text: string;

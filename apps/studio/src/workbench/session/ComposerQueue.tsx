@@ -29,6 +29,7 @@ export interface SessionQueue {
     description?: string | undefined;
   };
   busy: boolean;
+  editBusy?: boolean;
   onStart: ((entry: SessionEntry) => void) | undefined;
   onEdit: (entry: SessionEntry) => void;
   onRemove: (entry: SessionEntry) => void;
@@ -53,7 +54,7 @@ interface Row {
     run: () => void;
   } | null;
   busy?: boolean | undefined;
-  edit: { kind: 'moveToDraft' | 'inPlace'; run: () => void };
+  edit: { kind: 'moveToDraft' | 'inPlace'; run: () => void; busy?: boolean };
   remove: () => void;
 }
 
@@ -110,7 +111,7 @@ export function ComposerQueue({
             detail: detail(entry),
             send,
             busy: queue.busy || promotion?.busy,
-            edit: { kind: 'moveToDraft', run: () => queue.onEdit(entry) },
+            edit: { kind: 'moveToDraft', run: () => queue.onEdit(entry), busy: queue.editBusy },
             remove: () => queue.onRemove(entry),
           };
         });
@@ -258,7 +259,7 @@ function QueueActions({ row }: { row: Row }) {
             variant="ghost"
             size="icon"
             aria-label={t(move ? 'moveQueuedMessage' : 'editQueuedMessage', { text })}
-            disabled={busy}
+            disabled={busy || edit.busy}
             onClick={edit.run}
           >
             {move ? <ArrowDown /> : <Pencil />}

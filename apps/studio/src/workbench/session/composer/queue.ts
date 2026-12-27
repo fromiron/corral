@@ -1,4 +1,5 @@
 import type { ModelChoice } from '@corral/contracts';
+import { IMAGE_MAX_COUNT, TEXT_ATTACHMENT_MAX_COUNT } from '@corral/contracts';
 import type { RunSummary, SessionEntry } from '@corral/core';
 import { entryStartReferences, queuedSessionCommandId } from '@corral/core';
 import { useEffect, useRef } from 'react';
@@ -6,7 +7,12 @@ import { useTranslations } from 'use-intl';
 import type { StudioServices } from '../../../services.tsx';
 import { requestCommandSeed } from '../../modelChoice.ts';
 import { RESEND_REQUEST } from '../../RefusalHelp.tsx';
-import { requestTools, type ToolSettings } from '../../sessionDraft.ts';
+import {
+  isComposerDraftChangedElsewhere,
+  mergeTakenBack,
+  requestTools,
+  type ToolSettings,
+} from '../../sessionDraft.ts';
 import {
   clearPending,
   commandFor,
@@ -31,6 +37,9 @@ export const entryCommandKey = (
 ) =>
   `${resend ? 'resend' : 'queue'}\u0000${entry.entryId}\u0000${requestCommandSeed(entry.text, entryStartReferences(entry), !resend && entry.start ? entry.start.choice : choice, !resend && entry.start ? requestTools(entry.start) : tools)}\u0000${entry.permissionMode ?? ''}`;
 
+type EditDraft = Parameters<typeof mergeTakenBack>[0];
+export type QueueLimitError = Pick<EditDraft, 'attachments' | 'images'> & { message: string };
+
 export interface QueueDeps extends StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'transport' | 'repository'>;
   messages: { failed: (message: string) => string; settingUp: string };
@@ -38,7 +47,7 @@ export interface QueueDeps extends StartDeps {
   active: boolean;
   settingsSaving: Ref<boolean>;
   setBusy: (busy: boolean) => void;
-  setError: (message: string | null) => void;
+  setError: (message: string | QueueLimitError | null) => void;
   invalidate: () => Promise<void>;
   onChange: () => void;
 }
@@ -226,6 +235,7 @@ export async function resendQueued(deps: ResendDeps, entryId: string) {
  */
 export function useQueuedRequests({
   deps,
+  draft,
   runs,
   pending,
   resolvePendingMessage,
@@ -234,6 +244,7 @@ export function useQueuedRequests({
   deps: QueueDeps & {
     services: Pick<StudioServices, 'mode' | 'live' | 'repository' | 'transport'>;
   };
+  draft: EditDraft;
   runs: RunSummary[];
   pending: Ref<{ key: string } | null>;
   resolvePendingMessage: string;
@@ -266,6 +277,22 @@ export function useQueuedRequests({
   const dismiss = async (entry: SessionEntry, reason: 'edited' | 'removed') => {
     const { sending } = deps.commands;
     if (deps.busy || sending.current || entry.state !== 'queued') return;
+    if (reason === 'edited') {
+      if (isComposerDraftChangedElsewhere(session.sessionId))
+        return deps.setError(t('queueDraftChanged'));
+      const merged = mergeTakenBack(draft, entry);
+      const textOver = merged.attachments.length - TEXT_ATTACHMENT_MAX_COUNT;
+      const imagesOver = merged.images.length - IMAGE_MAX_COUNT;
+      if (textOver > 0 || imagesOver > 0)
+        return deps.setError({
+          attachments: draft.attachments,
+          images: draft.images,
+          message:
+            textOver > 0
+              ? t('queueTextLimit', { max: TEXT_ATTACHMENT_MAX_COUNT, over: textOver })
+              : t('queueImageLimit', { max: IMAGE_MAX_COUNT, over: imagesOver }),
+        });
+    }
     sending.current = true;
     deps.setBusy(true);
     deps.setError(null);

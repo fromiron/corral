@@ -390,7 +390,7 @@ export function clearSentComposerDraft(
   sessionId: string,
   revision: number,
   preserveAttachments = false,
-  preserveImages = preserveAttachments,
+  preserveForNext = preserveAttachments,
 ) {
   consumed.set(sessionId, Math.max(consumed.get(sessionId) ?? -1, revision));
   const current = revisions.get(sessionId);
@@ -405,19 +405,23 @@ export function clearSentComposerDraft(
     // Without storage the mounted Composer still owns its in-memory draft revision.
   }
   const previous = parseComposerDraft(current.value);
+  const references = preserveForNext
+    ? previous.references.map((item) => ({ ...item, inline: false as const }))
+    : [];
   writeComposerDraft(
     sessionId,
     {
-      ...empty(),
+      text: '',
+      references,
       ...(preserveAttachments ? { attachments: previous.attachments } : {}),
       ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
-      ...(preserveImages ? { images: previous.images, ...requestTools(previous) } : {}),
+      ...(preserveForNext ? { images: previous.images, ...requestTools(previous) } : {}),
     },
     { onChanged: null },
   );
   window.dispatchEvent(
     new CustomEvent(COMPOSER_DRAFT_SENT, {
-      detail: { sessionId, revision, preserveAttachments, preserveImages },
+      detail: { sessionId, revision, preserveAttachments, preserveForNext, references },
     }),
   );
 }

@@ -1790,6 +1790,9 @@
     "queueCancelled": "Queued request cancelled. Your draft is still here.",
     "queueAlreadyStarted": "This request already started. If it’s still running, use Stop in the composer.",
     "queueChanged": "The queued request changed. Check its status in the conversation.",
+    "queueDraftChanged": "Not moved. The draft changed in another window. The input is unchanged.",
+    "queueTextLimit": "Not moved. A request holds up to {max, number} text attachments. Remove {over, number} from the draft, then try again.",
+    "queueImageLimit": "Not moved. A request holds up to {max, number} images. Remove {over, number} from the draft, then try again.",
     "queueChangeUnknown": "Could not confirm the queue change. Check the queue before trying again.",
     "modelNotReady": "{model} is not connected",
     "replyLabel": "Assistant reply"

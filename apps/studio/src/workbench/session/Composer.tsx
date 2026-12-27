@@ -588,9 +588,9 @@ function SessionComposer({
           if (failure?.network && pending.current) pending.current.retry = submission;
           setRefusal(failure?.network && volatile ? { ...failure, volatile } : failure);
         },
-        clearDraft: (sent, keepAttachments, keepImages) => {
+        clearDraft: (sent, keepAttachments, keepForNext) => {
           if (settings.ownActive && draft.revision() === sent) setSentRevision(sent);
-          clearSentComposerDraft(session.sessionId, sent, keepAttachments, keepImages);
+          clearSentComposerDraft(session.sessionId, sent, keepAttachments, keepForNext);
         },
       },
       input,
@@ -949,6 +949,7 @@ function SessionComposer({
       }
     : null;
   const queue = useQueuedRequests({
+    draft,
     deps: {
       ...startDeps,
       setBusy: setSending,
@@ -1491,6 +1492,7 @@ function SessionComposer({
               onAutoStartChange: (value) => void updateAutoStart(value),
               running: Boolean(active || holder),
               busy,
+              editBusy: draft.attachmentsBusy || draft.imagesBusy || pinning > 0 || stashing,
               promotion: {
                 ...promotion,
                 description: offeredTarget ? tc('activeMessage') : undefined,
@@ -1861,7 +1863,13 @@ function SessionComposer({
       <ComposerStatus
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}
-        error={error}
+        error={
+          typeof error === 'string' || !error
+            ? error
+            : error.attachments === attachments && error.images === images
+              ? error.message
+              : null
+        }
         notice={notice}
         onViewRun={noticeRunId && onViewRun ? () => onViewRun(noticeRunId) : undefined}
       />
