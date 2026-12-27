@@ -63,6 +63,7 @@ import {
   OpenedSession,
   OpenPullRequest,
   PermissionMode,
+  PROJECT_TOOL_LIMITS,
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
   type ProofAuthProfile,
@@ -103,6 +104,7 @@ import {
   TrustSharedConfig,
   UsageQuery,
   WholeCopyApply,
+  WORKSPACE_CHECKS_MAX,
   WorkCommand,
   type WorkReview,
   type WorkspaceStatusRequest,
@@ -3824,15 +3826,18 @@ async function createCorralServer(
           .array(
             z.strictObject({
               id: Identifier,
-              name: z.string().min(1).max(80),
-              argv: z.array(z.string().min(1).max(500)).min(1).max(30),
+              name: z.string().min(1).max(PROJECT_TOOL_LIMITS.nameLength),
+              argv: z
+                .array(z.string().min(1).max(PROJECT_TOOL_LIMITS.argumentLength))
+                .min(1)
+                .max(PROJECT_TOOL_LIMITS.parts),
               timeoutMs: z
                 .int()
                 .min(1000)
                 .max(30 * 60_000),
             }),
           )
-          .max(10)
+          .max(WORKSPACE_CHECKS_MAX)
           .optional(),
         setupCommand: z
           .string()

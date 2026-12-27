@@ -1805,6 +1805,24 @@
     "checksHint": "셸 없이, 대화의 워크트리에서, 실행을 누를 때만 돕니다. 한 줄에 하나: 이름 = 명령과 인자.",
     "saveChecks": "검사 저장",
     "checksPlaceholder": "테스트 = npm t",
+    "checkErrors": {
+      "heading": "저장하지 않았습니다. {count, number}줄을 고치세요.",
+      "notSaved": "저장하지 않았습니다.",
+      "limit": "검사는 {max, number}개까지 저장할 수 있습니다. {over, number}개를 빼세요.",
+      "more": "고칠 줄이 {count, number}개 더 있습니다.",
+      "line": "{line}번째 줄: {reason}",
+      "reason": {
+        "format": "‘이름 = 명령’ 형식으로 쓰세요",
+        "name": "이름이 없습니다",
+        "nameLength": "이름은 {max}자까지입니다",
+        "command": "명령이 없습니다",
+        "quote": "따옴표가 닫히지 않았습니다",
+        "emptyArgument": "빈 인자는 쓸 수 없습니다",
+        "parts": "명령과 인자는 합쳐서 {max, number}개까지입니다",
+        "argumentLength": "명령이나 인자 하나는 {max, number}자까지입니다",
+        "nul": "쓸 수 없는 문자(NUL)가 있습니다"
+      }
+    },
     "setupHeading": "준비 명령",
     "setupCache": "패키지 캐시는 재사용하고 의존성은 각 워크트리에 설치합니다. 준비에 실패하면 잠금 파일과 캐시 권한을 확인하세요.",
     "addSetupCommand": "{command} 추가",

@@ -31,6 +31,65 @@ function gitRepo() {
   return dir;
 }
 
+test('malformed checks keep the draft and saved commands until the list is explicitly cleared', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/projects/default?settings=project&settingsProject=default');
+    await page.getByLabel('Path on this computer').fill(original);
+    await page.getByRole('button', { name: 'Link folder' }).click();
+    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const save = page.getByRole('button', { name: 'Save checks' });
+    const path = '/api/v1/projects/default/workspace';
+    const writes: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && request.url().endsWith(path))
+        writes.push(request.postDataJSON().verifyCommands);
+    });
+    const saved = () =>
+      page.evaluate(async (url) => (await (await fetch(url)).json()).binding.verifyCommands, path);
+    const unit = 'Unit = node --help';
+    await checks.fill(unit);
+    await save.click();
+    await expect(checks).toBeEnabled();
+    const initial = await saved();
+    expect(initial).toMatchObject([{ name: 'Unit', argv: ['node', '--help'] }]);
+    const mixed = `${unit}\n\nLint node --version`;
+    await checks.fill(mixed);
+    await save.click();
+    await expect(checks).toBeFocused();
+    await expect(checks).toHaveAccessibleDescription(/Line 3: write it as name = command/);
+    await expect(checks).toHaveValue(mixed);
+    expect(
+      await checks.evaluate((field: HTMLTextAreaElement) =>
+        field.value.slice(field.selectionStart, field.selectionEnd),
+      ),
+    ).toBe('Lint node --version');
+    expect(await saved()).toEqual(initial);
+
+    await checks.fill('Unit node --help');
+    await expect(checks).toHaveAccessibleDescription(/Line 1: write it as name = command/);
+    await save.click();
+    await expect(checks).toHaveValue('Unit node --help');
+    expect(await saved()).toEqual(initial);
+    expect(writes).toEqual([initial]);
+
+    await checks.fill('');
+    await expect(checks).not.toHaveAttribute('aria-invalid', 'true');
+    await save.click();
+    await expect(checks).toBeEnabled();
+    expect(writes).toEqual([initial, []]);
+    await page.reload();
+    await expect(checks).toHaveValue('');
+    expect(await saved()).toEqual([]);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
 test('a session works in its own copy, and its changes are reviewed and checked', async ({
   page,
   corral,

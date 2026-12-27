@@ -1,4 +1,4 @@
-import type { VerifyCommand, WorkspaceBindingView, WorktreeView } from '@corral/client';
+import type { WorkspaceBindingView, WorktreeView } from '@corral/client';
 
 import {
   Button,
@@ -34,35 +34,12 @@ import {
   readWorkspaceAgain,
   WORKSPACE_CHANGED,
 } from '../workbench/workspaceEvents.ts';
+import { ChecksEditor } from './ChecksEditor.tsx';
 
 // Work folders and working copies in Studio, on the local server or the demo's
 // in-memory example folder.
 
 export { WORKSPACE_CHANGED };
-
-/** "Name = command args" per line; quotes keep spaces inside one argument. */
-export function parseChecks(text: string): VerifyCommand[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .flatMap((line, index) => {
-      const at = line.indexOf('=');
-      if (at <= 0) return [];
-      const name = line.slice(0, at).trim();
-      const argv = [...line.slice(at + 1).matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
-        (m) => m[1] ?? m[2] ?? m[3] ?? '',
-      );
-      return name && argv.length > 0
-        ? [{ id: `check_${index + 1}`, name: name.slice(0, 80), argv, timeoutMs: 10 * 60_000 }]
-        : [];
-    });
-}
-
-const formatChecks = (checks: VerifyCommand[]) =>
-  checks
-    .map((c) => `${c.name} = ${c.argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`)
-    .join('\n');
 
 /**
  * The project's linked folder: undefined while it is read, null when there is none. An answer
@@ -249,39 +226,18 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               </Button>
             </div>
           </SettingsGroup>
-          <SettingsGroup
-            title={t('checksHeading')}
-            bare
-            aside={
-              <Button
-                variant="tertiary"
-                type="button"
-                disabled={checks === null}
-                onClick={() =>
-                  void act(async () => {
-                    await workspaces.configure(projectId, {
-                      verifyCommands: parseChecks(checks ?? ''),
-                    });
-                    readSharedConfigAgain();
-                    setChecks((current) => (current === checks ? null : current));
-                  })
-                }
-              >
-                {t('saveChecks')}
-              </Button>
+          <ChecksEditor
+            saved={binding.verifyCommands}
+            draft={checks}
+            onChange={setChecks}
+            onSave={(verifyCommands) =>
+              void act(async () => {
+                await workspaces.configure(projectId, { verifyCommands });
+                readSharedConfigAgain();
+                setChecks((current) => (current === checks ? null : current));
+              })
             }
-          >
-            <p className="text-caption text-muted-foreground">{t('checksHint')}</p>
-            <Textarea
-              rows={3}
-              value={checks ?? formatChecks(binding.verifyCommands)}
-              placeholder={t('checksPlaceholder')}
-              onChange={(e) => setChecks(e.target.value)}
-              spellCheck={false}
-              aria-label={t('checksHeading')}
-              className="font-mono"
-            />
-          </SettingsGroup>
+          />
           {mode === 'server' ? (
             <SettingsGroup
               title={t('setupHeading')}

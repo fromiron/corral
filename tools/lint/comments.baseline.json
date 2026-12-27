@@ -432,7 +432,7 @@
     "apps/studio/src/diff.worker.ts": 2,
     "apps/studio/src/locale.tsx": 5,
     "apps/studio/src/main.tsx": 5,
-    "apps/studio/src/pages/FilesViews.tsx": 17,
+    "apps/studio/src/pages/FilesViews.tsx": 16,
     "apps/studio/src/pages/GettingStarted.tsx": 4,
     "apps/studio/src/pages/Workbench.tsx": 7,
     "apps/studio/src/pages/changes/CommentsPanel.tsx": 4,

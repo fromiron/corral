@@ -7,19 +7,22 @@ import { VisualScenarioConfig } from './proof-brief.ts';
 
 import { SecretEnvName } from './secret-requests.ts';
 
+export const PROJECT_TOOL_LIMITS = { nameLength: 80, argumentLength: 500, parts: 30 } as const;
+export const WORKSPACE_CHECKS_MAX = 10;
+
 const Launch = {
   id: Identifier,
-  name: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(PROJECT_TOOL_LIMITS.nameLength),
   argv: z
     .array(
       z
         .string()
         .min(1)
-        .max(500)
+        .max(PROJECT_TOOL_LIMITS.argumentLength)
         .refine((value) => !value.includes('\0'), 'NUL in argument'),
     )
     .min(1)
-    .max(30),
+    .max(PROJECT_TOOL_LIMITS.parts),
   timeoutMs: z
     .int()
     .min(1000)

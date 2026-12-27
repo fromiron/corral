@@ -1805,6 +1805,24 @@
     "checksHint": "Commands run without a shell in a conversation's worktree, only when you press Run. One per line: name = command and arguments.",
     "saveChecks": "Save checks",
     "checksPlaceholder": "Tests = pnpm test",
+    "checkErrors": {
+      "heading": "Not saved. Fix {count, plural, one {# line} other {# lines}}.",
+      "notSaved": "Not saved.",
+      "limit": "You can save up to {max, number} checks. Remove {over, plural, one {# check} other {# checks}}.",
+      "more": "{count, plural, one {# more line} other {# more lines}} to fix.",
+      "line": "Line {line}: {reason}",
+      "reason": {
+        "format": "write it as name = command",
+        "name": "the name is missing",
+        "nameLength": "the name can have up to {max} characters",
+        "command": "the command is missing",
+        "quote": "a quote is not closed",
+        "emptyArgument": "an argument can’t be empty",
+        "parts": "the command and arguments can have up to {max, number} parts",
+        "argumentLength": "each command or argument can have up to {max, number} characters",
+        "nul": "contains a character that can’t be used (NUL)"
+      }
+    },
     "setupHeading": "Setup command",
     "setupCache": "Reuse the package cache and install dependencies in each worktree. If setup fails, check the lockfile and cache permissions.",
     "addSetupCommand": "Add {command}",
