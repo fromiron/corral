@@ -40,6 +40,26 @@ export const entryCommandKey = (
 type EditDraft = Parameters<typeof mergeTakenBack>[0];
 export type QueueLimitError = Pick<EditDraft, 'attachments' | 'images'> & { message: string };
 
+export function queueEditLimit(
+  merged: EditDraft,
+  t: ReturnType<typeof useTranslations<'Sessions'>>,
+  held = false,
+) {
+  const textOver = merged.attachments.length - TEXT_ATTACHMENT_MAX_COUNT;
+  const imagesOver = merged.images.length - IMAGE_MAX_COUNT;
+  if (textOver > 0)
+    return t(held ? 'queueHeldTextLimit' : 'queueTextLimit', {
+      max: TEXT_ATTACHMENT_MAX_COUNT,
+      over: textOver,
+    });
+  if (imagesOver > 0)
+    return t(held ? 'queueHeldImageLimit' : 'queueImageLimit', {
+      max: IMAGE_MAX_COUNT,
+      over: imagesOver,
+    });
+  return null;
+}
+
 export interface QueueDeps extends StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'transport' | 'repository'>;
   messages: { failed: (message: string) => string; settingUp: string };
@@ -239,6 +259,7 @@ export function useQueuedRequests({
   runs,
   pending,
   resolvePendingMessage,
+  rememberEdit,
   onEdit,
 }: {
   deps: QueueDeps & {
@@ -248,6 +269,7 @@ export function useQueuedRequests({
   runs: RunSummary[];
   pending: Ref<{ key: string } | null>;
   resolvePendingMessage: string;
+  rememberEdit: (entry: SessionEntry | null) => boolean;
   /** Takes a queued request back into the box. */
   onEdit: (entry: SessionEntry) => void;
 }) {
@@ -280,18 +302,14 @@ export function useQueuedRequests({
     if (reason === 'edited') {
       if (isComposerDraftChangedElsewhere(session.sessionId))
         return deps.setError(t('queueDraftChanged'));
-      const merged = mergeTakenBack(draft, entry);
-      const textOver = merged.attachments.length - TEXT_ATTACHMENT_MAX_COUNT;
-      const imagesOver = merged.images.length - IMAGE_MAX_COUNT;
-      if (textOver > 0 || imagesOver > 0)
+      const message = queueEditLimit(mergeTakenBack(draft, entry), t);
+      if (message)
         return deps.setError({
           attachments: draft.attachments,
           images: draft.images,
-          message:
-            textOver > 0
-              ? t('queueTextLimit', { max: TEXT_ATTACHMENT_MAX_COUNT, over: textOver })
-              : t('queueImageLimit', { max: IMAGE_MAX_COUNT, over: imagesOver }),
+          message,
         });
+      if (!rememberEdit(entry)) return deps.setError(t('queueEditStorage'));
     }
     sending.current = true;
     deps.setBusy(true);
@@ -317,8 +335,10 @@ export function useQueuedRequests({
           saved.dismissal?.by === 'person' &&
           saved.dismissal.reason === reason;
       }
-      if (!confirmed) deps.setError(t(uncertain ? 'queueChangeUnknown' : 'queueChanged'));
-      else if (reason === 'edited') onEdit(entry);
+      if (!confirmed) {
+        if (reason === 'edited' && !uncertain) rememberEdit(null);
+        deps.setError(t(uncertain ? 'queueChangeUnknown' : 'queueChanged'));
+      } else if (reason === 'edited') onEdit(entry);
       await deps.invalidate().catch(() => {
         if (confirmed) deps.setError(t('refreshFailed'));
       });

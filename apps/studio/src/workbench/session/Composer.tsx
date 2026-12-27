@@ -276,6 +276,9 @@ function SessionComposer({
     acceptedRunId,
     setAcceptedRun,
     edited,
+    recoveredEdit,
+    editError,
+    rememberEdit,
     stageEdit,
     consumeEdit,
     starting,
@@ -427,6 +430,8 @@ function SessionComposer({
     session,
     runs,
     restored,
+    pendingCommandId: pending.current?.commandId,
+    protectDraft: submitting || !!edited,
     branchDraft,
     busy,
     input,
@@ -446,10 +451,11 @@ function SessionComposer({
   }
   const { text, attachments, setAttachments, takeBack } = draft;
   useEffect(() => {
-    if (edited && consumeEdit(edited)) takeBack(edited);
+    if (recoveredEdit) return stageEdit(recoveredEdit);
+    if (edited && (editError || !consumeEdit(edited, takeBack))) return;
     if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
     if (edited || session.entries.length === 0) input.current?.focus();
-  }, [edited, consumeEdit, takeBack, session.entries.length]);
+  }, [edited, recoveredEdit, stageEdit, editError, consumeEdit, takeBack, session.entries.length]);
   const { images, picked, setPicked, missing } = draft;
   const unlistedRunId =
     acceptedRunId && !runs.some((run) => run.runId === acceptedRunId) ? acceptedRunId : null;
@@ -568,6 +574,7 @@ function SessionComposer({
       (input.revision !== composerDraftRevision(session.sessionId) ||
         isComposerDraftChangedElsewhere(session.sessionId));
     let volatile = checking && !!refusal?.volatile;
+    let steerCommandId = input.intent === 'steer' ? pending.current?.commandId : undefined;
     setLowered(false);
     const outcome = await sendRequest(
       {
@@ -577,6 +584,11 @@ function SessionComposer({
         commands: {
           ...commands,
           remember: (command, withdrawal) => {
+            if (input.intent === 'steer') {
+              steerCommandId = command.commandId;
+              input.revision = draft.bindSteering(command.commandId, input.revision);
+              submission.stamp = composerDraftStamp(session.sessionId, input.revision);
+            }
             volatile =
               remember(command, withdrawal ? { ...submission, withdrawal } : submission) === false;
           },
@@ -590,7 +602,15 @@ function SessionComposer({
         },
         clearDraft: (sent, keepAttachments, keepForNext) => {
           if (settings.ownActive && draft.revision() === sent) setSentRevision(sent);
-          clearSentComposerDraft(session.sessionId, sent, keepAttachments, keepForNext);
+          clearSentComposerDraft(
+            session.sessionId,
+            sent,
+            keepAttachments,
+            keepForNext,
+            steerCommandId
+              ? { commandId: steerCommandId, attachments: input.attachments }
+              : undefined,
+          );
         },
       },
       input,
@@ -960,6 +980,7 @@ function SessionComposer({
     runs,
     pending,
     resolvePendingMessage: t('resolvePendingBeforeRetry'),
+    rememberEdit,
     onEdit: stageEdit,
   });
   const keys = useComposerKeys({ draft, entries: session.entries, write });
@@ -1492,7 +1513,8 @@ function SessionComposer({
               onAutoStartChange: (value) => void updateAutoStart(value),
               running: Boolean(active || holder),
               busy,
-              editBusy: draft.attachmentsBusy || draft.imagesBusy || pinning > 0 || stashing,
+              editBusy:
+                !!edited || draft.attachmentsBusy || draft.imagesBusy || pinning > 0 || stashing,
               promotion: {
                 ...promotion,
                 description: offeredTarget ? tc('activeMessage') : undefined,
@@ -1555,6 +1577,19 @@ function SessionComposer({
       }}
       notices={
         <>
+          {edited && editError ? (
+            <ComposerSurface.Notice role="alert" status="warning" contrast="high" title={editError}>
+              <Button
+                variant="tertiary"
+                disabled={attachBusy || pinning > 0 || stashing}
+                onClick={() => {
+                  if (consumeEdit(edited, (entry) => takeBack(entry, true))) input.current?.focus();
+                }}
+              >
+                {t('queueRestoreToDraft')}
+              </Button>
+            </ComposerSurface.Notice>
+          ) : null}
           {permission.saving ? (
             <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
               <span role="status">
