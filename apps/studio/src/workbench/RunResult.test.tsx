@@ -73,6 +73,7 @@ function Ended({
     <div data-counts-files={String(countsChangedFiles(result))}>
       <RunResult
         outcome={outcome}
+        checksAbove={!!outcome}
         result={result}
         sessionId="session"
         runId="run_2"
@@ -627,6 +628,87 @@ it.each([
     );
   },
 );
+
+it.each(['cancelled', 'failed', 'waiting'] as const)(
+  'keeps the completed condition separate from a %s recheck',
+  async (state) => {
+    const original = bundleCheck('Unit', 'pass');
+    const work = {
+      runIds: ['run_2'],
+      checks: [{ ...original, runId: 'run_2' }],
+    } as unknown as WorkRequest;
+    const run = {
+      runId: 'run_2',
+      status: 'succeeded',
+      work: { phase: 'completed' },
+    } as unknown as RunSummary;
+    const followUp =
+      state === 'cancelled'
+        ? bundleCheck('Unit', 'not_evaluated', { state, verificationId: 'again' })
+        : bundleCheck('Unit', 'fail', { verificationId: 'again' });
+    const bundle = resultBundle({
+      checks: [original, followUp],
+      checkQueue: state === 'waiting' ? [{ ...skipped('Unit', 'run_live'), state }] : [],
+      verdict: evaluated,
+    });
+    let outcome: WorkOutcome | null = null;
+    function Read() {
+      outcome = useWorkOutcome({
+        run,
+        current: { work, failed: false, retry() {} },
+        bundle,
+        onRun() {},
+        onChecks() {},
+        onRevise: undefined,
+      });
+      return null;
+    }
+    renderToStaticMarkup(<Read />);
+    const { container } = await mount(
+      server(async () => bundle),
+      vi.fn(),
+      { outcome },
+    );
+    const words = line(container)?.textContent;
+    expect(words).toContain('WorkResult.completed');
+    expect(words).not.toContain('checkPassed');
+    expect(words).toContain(
+      {
+        cancelled: 'CheckQueue.reason.cancelled',
+        failed: 'ReviewEvidence.checkFailed{"name":"Unit"}',
+        waiting: 'RunVerdict.queued{"completed":0,"total":1}',
+      }[state],
+    );
+    await open(container);
+    expect(container.querySelector('[aria-label="WorkResult.conditions"]')?.textContent).toContain(
+      'WorkResult.verdict.pass',
+    );
+    const list = container.querySelector('[data-testid="run-result-checks"]');
+    expect(list?.querySelectorAll('li')).toHaveLength(1);
+    expect(list?.textContent).toContain(
+      {
+        cancelled: 'CheckQueue.reason.cancelled',
+        failed: 'RunResult.tone.fail',
+        waiting: 'RunResult.tone.waiting',
+      }[state],
+    );
+  },
+);
+
+it('shows the waiting check instead of the previous failure in the expanded result', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [bundleCheck('Extra', 'fail')],
+        checkQueue: [{ ...skipped('Extra', 'run_live'), state: 'waiting' }],
+      }),
+    ),
+  );
+  await open(container);
+  const list = container.querySelector('[data-testid="run-result-checks"]');
+  expect(list?.textContent).toContain('ExtraRunResult.tone.waiting');
+  expect(list?.textContent).not.toContain('RunResult.tone.fail');
+});
 
 it('says that checks wait for their turn until one of them runs', async () => {
   const queued = (state: 'waiting' | 'running') => ({

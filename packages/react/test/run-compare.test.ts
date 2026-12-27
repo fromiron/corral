@@ -188,7 +188,7 @@ it('keeps the same skipped, advised and rechecked commands in the side-by-side e
     advisory: undefined,
     verdict: 'pass' as const,
   };
-  expect(checkLinesOf([], { ...data, checks: [pass] })).toEqual([
+  expect(checkLinesOf([{ id: 'test', name: 'New name' }], { ...data, checks: [pass] })).toEqual([
     { id: 'test', name: 'Unit', verdict: 'pass' },
   ]);
 });

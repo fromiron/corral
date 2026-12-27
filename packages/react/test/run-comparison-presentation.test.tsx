@@ -235,3 +235,36 @@ it('says why a check of one run has no verdict, and keeps its way to the checks'
   expect(lint).toHaveTextContent(/Already failing before the work$/);
   expect(lintTwo).toHaveTextContent(/Failed$/);
 });
+
+it('separates checks with reused IDs and links each verdict to its own run', () => {
+  const { container } = render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <RunComparison
+        checkAs={(run, verdict, label, id) => (
+          <a href={`#${run.projection.runId}/${id}`} aria-label={label}>
+            {verdict}
+          </a>
+        )}
+        runs={['Unit', 'Lint'].map((name) => ({
+          projection: projectionWith({ runId: name, status: 'succeeded' }),
+          name,
+          output: name,
+          evidence: {
+            changes: [],
+            checks: [{ id: 'check_1', name, verdict: name === 'Unit' ? 'fail' : 'pass' }],
+          },
+        }))}
+      />
+    </IntlProvider>,
+  );
+  const labels = container.querySelectorAll('[data-part="check-name"]');
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toHaveTextContent('Unit');
+  expect(labels[1]).toHaveTextContent('Lint');
+  const cells = container.querySelectorAll('[data-part="check"]');
+  expect(cells[0]?.querySelector('a')).toHaveAttribute('href', '#Unit/check_1');
+  expect(cells[1]).toHaveTextContent('Not checked');
+  expect(cells[1]?.querySelector('a')).toBeNull();
+  expect(cells[2]).toHaveTextContent('Not checked');
+  expect(cells[3]?.querySelector('a')).toHaveAttribute('href', '#Lint/check_1');
+});
