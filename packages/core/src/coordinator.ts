@@ -2471,7 +2471,7 @@ export class Coordinator {
     }
     const original =
       recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
-    const sourcePolicy = original?.snapshot;
+    const sourcePolicy = continuation && !recovery ? undefined : original?.snapshot;
     const permission = sourcePolicy
       ? ({
           mode: sourcePolicy.permissionMode ?? 'legacy',
@@ -5988,6 +5988,9 @@ export class Coordinator {
             ...this.repeatInputs(source, checkpoint?.state, checkpoint?.manifest.criteriaVersionId),
             limits: source.projection.limits ?? source.snapshot.limits,
             mode: source.snapshot.mode,
+            ...(source.snapshot.permissionModeSource === 'request'
+              ? { permissionMode: source.snapshot.permissionMode }
+              : {}),
             ...(source.sessionId ? { sessionId: source.sessionId } : {}),
           },
           {
