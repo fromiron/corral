@@ -78,7 +78,7 @@ const JA = {
 
 const REQUEST = new RegExp(`(?:${KO.request}|${JA.request})${CLOSING}`, 'u');
 const GROUP = new RegExp(`^(?:${KO.everyone}|${JA.everyone}|${EN.everyone})`, 'iu');
-const AFTER_TOPIC = new RegExp(`(?<=[\\s,，、])(?=${KO.everyone})`, 'gu');
+const AFTER_TOPIC = new RegExp(`(?<=[\\s,，、])${KO.everyone}`, 'gu');
 const OTHERS = new RegExp(`^(?:${KO.others}|${JA.others}|${EN.others})`, 'iu');
 const THINK = new RegExp(`^what (?:does|do) ${EN.everyone}\\s+think\\b`, 'iu');
 const CAN_EVERYONE = new RegExp(`^(?:can|could|will|would) ${EN.everyone}\\s+`, 'iu');
@@ -101,17 +101,28 @@ function asksView(text: string) {
   );
 }
 
-const asksGroup = (text: string, group = GROUP) => {
+const directlyAsks = (after: string) => asksForReply(afterPause(after)) || asksView(after);
+
+function asksGroup(text: string, group = GROUP) {
   const subject = group.exec(text);
   if (!subject) return false;
   const after = text.slice(subject[0].length);
-  return asksForReply(afterPause(after)) || asksView(after);
-};
+  if (directlyAsks(after)) return true;
+  const request = afterPause(after);
+  if (group === OTHERS && asksGroup(request)) return true;
+  if (after.startsWith('の')) return false;
+  for (const { index } of request.matchAll(/(?<=[\sはを])/gu)) {
+    const predicate = request.slice(index);
+    if (KO.view.test(predicate) || JA.answer.test(predicate)) return true;
+  }
+  return false;
+}
 
 function callsEveryone(text: string) {
   if (THINK.test(text) || asksGroup(text) || asksGroup(text, CAN_EVERYONE)) return true;
   // A request can follow its topic, as in “배포해도 될지 각자 의견 줘”.
-  for (const { index } of text.matchAll(AFTER_TOPIC)) if (asksGroup(text.slice(index))) return true;
+  for (const match of text.matchAll(AFTER_TOPIC))
+    if (directlyAsks(text.slice(match.index + match[0].length))) return true;
   return false;
 }
 
@@ -184,19 +195,22 @@ export function readMeetingAddress(
     const remaining = afterPause(
       sentence.replace(ruledOut, (phrase, ko, en, ja, index) => {
         const ids = idsIn(ko ?? en ?? ja);
-        const next = afterPause(sentence.slice(index + phrase.length));
-        const others = asksGroup(next, OTHERS);
+        const tail = sentence.slice(index + phrase.length);
+        const next = afterPause(tail);
+        const without = afterPause(sentence.slice(0, index) + tail).replace(
+          /[\s,，、]+(?=[.!?。？！]*$)/u,
+          '',
+        );
+        const group =
+          asksGroup(next, OTHERS) || (!/(?:없이|なしで)$/u.test(phrase) && callsEveryone(without));
         const correction = /^[.!。！]*$/u.test(next) && ids.some((id) => asked.has(id));
         const explicit = KO.silence.test(phrase) || JA.silence.test(phrase) || correction;
-        const betweenSubjectAndVerb =
-          en && !THINK.test(sentence) && THINK.test(sentence.slice(0, index) + next);
-        const reply =
-          others || asksForReply(next) || asksGroup(next) || calledFirst(next).length > 0;
-        if (!explicit && !betweenSubjectAndVerb && !reply) return phrase;
+        const reply = asksForReply(next) || asksGroup(next) || calledFirst(next).length > 0;
+        if (!explicit && !group && !reply) return phrase;
         const participantIds = ids.filter((id) => !excluded.has(id));
         if (participantIds.length) exclusions.push({ participantIds, phrase });
         for (const id of participantIds) excluded.add(id);
-        if (others) everyone = true;
+        if (group) everyone = true;
         return ' ';
       }),
     );
