@@ -24,6 +24,7 @@ import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { CheckChanges } from './CheckChanges.tsx';
+import { useCheckVerdict } from './handoffOutcome.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
@@ -31,6 +32,7 @@ import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
+  advisedChecks,
   type BundleCheck,
   type CheckTone,
   checkCoverage,
@@ -98,14 +100,15 @@ function OutcomeWords({ outcome, children }: { outcome: WorkOutcome; children?: 
       <span className="inline-flex size-4 shrink-0 items-center justify-center">
         {outcome.icon}
       </span>
-      {outcome.heading}
-      <span className="min-w-0 wrap-anywhere empty:hidden">
+      <span className="min-w-0 wrap-anywhere">
+        {outcome.heading}
         {outcome.note ? (
           <>
+            {' '}
             <MetaDot /> {outcome.note}
           </>
         ) : null}
-        {outcome.note && children ? ' ' : null}
+        {children ? ' ' : null}
         {children}
       </span>
     </>
@@ -264,7 +267,11 @@ export function RunResult({
               checks={coverage.earlier}
               onChecks={() => onOpenPanel('checks')}
             />
-          ) : !checksAbove && (coverage.fail || coverage.inconclusive || coverage.incomplete) ? (
+          ) : !checksAbove &&
+            (coverage.fail ||
+              coverage.inconclusive ||
+              coverage.incomplete ||
+              coverage.advised.some(({ advisory }) => advisory !== 'already_failing')) ? (
             <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
               {verdictLabel('openChecks')}
             </Button>
@@ -635,7 +642,11 @@ function Checks({
   const tk = useTranslations('Checks');
   const tq = useTranslations('CheckQueue');
   const errors = useTranslations('Errors');
+  const word = useCheckVerdict();
   const rows = latestChecks(checks);
+  const advised = new Map(
+    advisedChecks({ checks, checkQueue: queue }).map((check) => [check.commandId, check.advisory]),
+  );
   const judged = new Set(rows.filter((row) => row.matchesFinalTree).map((row) => row.commandId));
   const queued = queue.filter((entry) => !judged.has(entry.commandId));
   if (!rows.length && !queued.length) return null;
@@ -647,20 +658,27 @@ function Checks({
     >
       {rows.map((check) => {
         const tone = checkTone(check);
+        const advisory = advised.get(check.commandId);
         return (
           <li key={check.verificationId} className="inline-flex min-w-0 items-center gap-1">
-            <ToneMark tone={!check.matchesFinalTree && tone === 'pass' ? 'open' : tone} />
+            <ToneMark
+              tone={
+                advisory ? 'waiting' : !check.matchesFinalTree && tone === 'pass' ? 'open' : tone
+              }
+            />
             <span className="min-w-0 break-words">{check.name}</span>
             <span
               className={cn(
-                tone === 'pass'
-                  ? check.matchesFinalTree
-                    ? 'sr-only'
-                    : 'text-muted-foreground'
-                  : toneClass[tone],
+                advisory
+                  ? 'text-muted-foreground'
+                  : tone === 'pass'
+                    ? check.matchesFinalTree
+                      ? 'sr-only'
+                      : 'text-muted-foreground'
+                    : toneClass[tone],
               )}
             >
-              {t(`tone.${tone}`)}
+              {advisory ? word(advisory) : t(`tone.${tone}`)}
             </span>
             {check.matchesFinalTree ? null : (
               <span className="text-muted-foreground">{t('earlier')}</span>

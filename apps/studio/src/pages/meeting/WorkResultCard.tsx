@@ -21,6 +21,10 @@ import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
 import { semibold } from './board/DecisionCards.tsx';
 
 type Check = MeetingWorkResult['checks'][number];
+const advisoryOf = ({ verdict, reason }: Check) =>
+  verdict === 'fail' && (reason === 'already_failing' || reason === 'baseline_unavailable')
+    ? reason
+    : null;
 const namesOf = (checks: readonly Check[]) => checks.flatMap(({ name }) => name ?? []);
 
 export function WorkResultCard({
@@ -42,13 +46,20 @@ export function WorkResultCard({
       item.targetSessionId === targetSessionId && item.decisionVersionId === decisionVersionId,
   );
   const title = receipt?.targetTitle ?? t('workResult');
-  const judged = checks.filter(({ verdict }) => verdict === 'pass' || verdict === 'fail');
+  const advised = checks.flatMap((check) => {
+    const advisory = advisoryOf(check);
+    return advisory ? [{ name: check.name, advisory }] : [];
+  });
+  const judged = checks.filter(
+    (check) => check.verdict === 'pass' || (check.verdict === 'fail' && !advisoryOf(check)),
+  );
   const failed = judged.filter(({ verdict }) => verdict === 'fail');
-  const unjudged = checks.filter((check) => !judged.includes(check));
+  const unjudged = checks.filter((check) => !judged.includes(check) && !advisoryOf(check));
   const why = `reasons.${reason}`;
   const words = [
     { key: 'state', text: say.result(result) },
     ...say.checks(judged.length, failed.length, namesOf(failed)),
+    ...say.advised(advised),
     ...say.unjudged(unjudged.length, namesOf(unjudged)),
     ...say.fixes(result.round - 1),
   ];
@@ -107,11 +118,13 @@ export function WorkResultCard({
             <p className="text-caption text-muted-foreground">{t('resultShortened')}</p>
           ) : null}
           <CheckRows
-            rows={checks.flatMap(({ name, verdict }) =>
-              name
-                ? [{ key: name, name, verdict: verdict === 'not run' ? 'unverified' : verdict }]
-                : [],
-            )}
+            rows={checks.flatMap((check) => {
+              const { name, verdict } = check;
+              if (!name) return [];
+              const judgement =
+                verdict === 'pass' ? verdict : verdict === 'fail' ? verdict : 'unavailable';
+              return [{ key: name, name, verdict: advisoryOf(check) ?? judgement }];
+            })}
           />
           <MeetingDiagnostics
             text={Object.entries({ ...diagnostics, ...(reason ? { reason } : {}) })

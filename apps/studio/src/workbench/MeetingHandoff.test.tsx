@@ -374,11 +374,12 @@ describe('what became of a handoff', () => {
     worktree = { missing: false, removedAt: null } as object | null,
   } = {}) => {
     const passed = checks.filter((item) => item.verdict === 'pass').length;
+    const evaluatedTotal = checks.filter((item) => item.verdict !== 'not_evaluated').length;
     return {
       runResultBundle: vi.fn(async () => ({
         verdict: {
-          checks: checks.length
-            ? { kind: 'evaluated', passed, evaluatedTotal: checks.length, unconfiguredSiblings: 0 }
+          checks: evaluatedTotal
+            ? { kind: 'evaluated', passed, evaluatedTotal, unconfiguredSiblings: 0 }
             : { kind: 'unconfigured' },
         },
         checks,
@@ -494,6 +495,66 @@ describe('what became of a handoff', () => {
     expect((await show([ended()], evidence({ checks: [other], checkQueue }))).said[0]).toEqual([
       'completed',
       'checksPassed',
+      'checksMissing',
+    ]);
+  });
+
+  it('keeps a check that failed before the work apart from what the work failed', async () => {
+    const failed = (name: string, advisory?: string) =>
+      check({ commandId: name, name, verificationId: name, verdict: 'fail', advisory });
+    const before = failed('lint', 'already_failing');
+    const f = await show([ended()], evidence({ checks: [check(), before] }));
+    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'checksAlreadyFailing: lint']);
+    expect(f.container.querySelector('[data-outcome].text-warning')).toBeNull();
+    await act(async () => f.named('details').click());
+    const listed = [...f.container.querySelectorAll('li li')].map((row) => row.textContent);
+    expect(listed).toEqual(['unitpass', 'lintchecksAlreadyFailing']);
+
+    expect(
+      (
+        await show(
+          [ended()],
+          evidence({ checks: [failed('unit'), before, check({ commandId: 'e2e' })] }),
+        )
+      ).said[0],
+    ).toEqual(['completed', 'checksFailed: unit', 'checksAlreadyFailing: lint']);
+    expect((await show([ended()], evidence({ checks: [before] }))).said[0]).toEqual([
+      'completed',
+      'checksAlreadyFailing: lint',
+    ]);
+  });
+
+  it('says when it is not known whether a check failed before, or when it could not run', async () => {
+    const unknown = check({
+      commandId: 'types',
+      name: 'types',
+      verdict: 'fail',
+      advisory: 'baseline_unavailable',
+    });
+    const stopped = check({
+      commandId: 'smoke',
+      name: 'smoke',
+      state: 'error',
+      verdict: 'not_evaluated',
+      advisory: 'unavailable',
+    });
+    const words = async (checkQueue: object[] = []) =>
+      (await show([ended()], evidence({ checks: [unknown, stopped], checkQueue }))).said[0];
+    expect(await words()).toEqual([
+      'completed',
+      'checksNoBaseline: types',
+      'checksUnjudged: smoke',
+    ]);
+    const missing = {
+      commandId: 'smoke',
+      name: 'smoke',
+      state: 'skipped',
+      reason: 'command_not_found',
+      missingCommand: 'pnpm',
+    };
+    expect(await words([missing])).toEqual([
+      'completed',
+      'checksNoBaseline: types',
       'checksMissing',
     ]);
   });

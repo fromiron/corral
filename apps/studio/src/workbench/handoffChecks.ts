@@ -3,17 +3,23 @@ import type { RunResultBundle } from '@corral/contracts';
 import { useRef } from 'react';
 import { useServices } from '../services.tsx';
 import { windowFocused } from './notifications.ts';
-import { checksWaiting, missingCheckCommands } from './runResult.ts';
+import {
+  type AdvisedCheck,
+  advisedChecks,
+  checksWaiting,
+  missingCheckCommands,
+} from './runResult.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
 
 type BundleCheck = RunResultBundle['checks'][number];
 
 export type HandoffChecks =
-  | { kind: 'waiting' | 'running'; missing?: undefined }
-  | { kind: 'none'; missing: string[] }
+  | { kind: 'waiting' | 'running'; missing?: undefined; advised?: undefined }
+  | { kind: 'none'; missing: string[]; advised: AdvisedCheck[] }
   | {
       kind: 'evaluated';
       missing: string[];
+      advised: AdvisedCheck[];
       passed: number;
       total: number;
       files: 'same' | 'changed' | 'unknown';
@@ -46,19 +52,23 @@ export async function readHandoffChecks(
   if (!bundle || !rollup) return null;
   if (rollup.kind === 'running') return { kind: checksWaiting(bundle) ? 'waiting' : 'running' };
   const missing = [...new Set(missingCheckCommands(bundle).map(({ command }) => command))];
-  if (rollup.kind !== 'evaluated') return { kind: 'none', missing };
+  const advised = advisedChecks(bundle);
+  if (rollup.kind !== 'evaluated') return { kind: 'none', missing, advised };
   const [now, worktree] = await Promise.all([
     workspaces.verifications(sessionId).catch(() => []),
     workspaces.worktree(sessionId).catch(() => null),
   ]);
   const checks = bundle.checks.filter(isEvaluated);
+  const latest = new Map(checks.map((check) => [check.commandId, check]));
+  const excused = advised.filter(({ commandId }) => latest.delete(commandId)).length;
   return {
     kind: 'evaluated',
     missing,
+    advised,
     passed: rollup.passed,
-    total: rollup.evaluatedTotal,
+    total: rollup.evaluatedTotal - excused,
     files: filesSince(checks, now, worktree),
-    rows: [...new Map(checks.map((check) => [check.commandId, check])).values()],
+    rows: [...latest.values()],
   };
 }
 

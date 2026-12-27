@@ -3,6 +3,7 @@ import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { useWorkWords } from './handoffOutcome.tsx';
 import { checkCoverage, checksWaiting, missingCheckCommands, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
@@ -28,7 +29,7 @@ export function RunVerdictLine({
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
-  const handoffs = useTranslations('MeetingsHandoff');
+  const say = useWorkWords();
   const parts: ReactNode[] = [];
   if (!compact && !stateShown) {
     parts.push(
@@ -39,6 +40,7 @@ export function RunVerdictLine({
   }
   const results = useTranslations('RunResult');
   const notes: string[] = [];
+  const after: string[] = [];
   if (verdict.unresolvedToolFailures)
     parts.push(t('unresolved', { count: verdict.unresolvedToolFailures }));
   if (verdict.retriedBeforeSuccess) parts.push(t('recovered'));
@@ -65,7 +67,7 @@ export function RunVerdictLine({
   }
   const checks = verdict.checks;
   if (bundle && !checksShown) {
-    const { earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);
+    const { advised, earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);
     if (attemptChecks(bundle, false).kind === 'no_record') {
       if (!compact) parts.push(t('noCheckRecord'));
     } else {
@@ -74,6 +76,7 @@ export function RunVerdictLine({
       if (inconclusive) notes.push(results('checks.open', { count: inconclusive }));
       if (incomplete) notes.push(t('incomplete', { count: incomplete }));
       if (earlier.length) notes.push(t('earlierOnly', { count: earlier.length }));
+      const aside = [...say.advised(advised), ...say.missing(missing)];
       if (checks.kind === 'running')
         parts.push(
           t(checksWaiting(bundle) ? 'queued' : 'running', {
@@ -81,7 +84,7 @@ export function RunVerdictLine({
             total: checks.total,
           }),
         );
-      else if (notes.length) {
+      else if (notes.length || advised.length) {
         if (pass) parts.push(results('checks.pass', { count: pass }));
       } else if (checks.kind === 'evaluated')
         parts.push(
@@ -91,7 +94,9 @@ export function RunVerdictLine({
         );
       else if (!compact && !missing.length)
         parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
-      if (missing.length) parts.push(handoffs('checksMissing', { commands: missing.join(', ') }));
+      const quiet = aside.flatMap(({ alarm, text }) => (alarm ? [] : [text]));
+      notes.push(...aside.flatMap(({ alarm, text }) => (alarm ? [text] : [])));
+      (notes.length ? after : parts).push(...quiet);
     }
   }
   if (verdict.usageCompleteness === 'aggregating') parts.push(t('aggregating'));
@@ -117,6 +122,7 @@ export function RunVerdictLine({
           {notes.join(' · ')}
         </span>
       ) : null}
+      {after.map((text) => ` · ${text}`).join('')}
     </span>
   );
 }

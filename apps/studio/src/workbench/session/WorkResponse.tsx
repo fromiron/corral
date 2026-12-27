@@ -1,4 +1,5 @@
 import {
+  type RunResultBundle,
   TERMINAL_RUN_STATUSES,
   TERMINAL_WORK_PHASES,
   type WorkCommand,
@@ -26,7 +27,9 @@ import { Pause, Play, Square } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { type OutcomeWord, useCheckVerdict, useWorkWords } from '../handoffOutcome.tsx';
 import { useReading } from '../reading.ts';
+import { missingCheckCommands } from '../runResult.ts';
 
 export type ResultActions = {
   revise: (
@@ -242,6 +245,22 @@ export interface WorkOutcome {
   details: ReactNode;
 }
 
+function noteWith(aside: readonly OutcomeWord[], note: ReactNode) {
+  if (!aside.length) return note;
+  return (
+    <>
+      {note}
+      {note ? ' · ' : null}
+      {aside.map(({ key, text, alarm }, index) => (
+        <span key={key} className={cn(alarm && 'text-warning')}>
+          {index ? ' · ' : null}
+          {text}
+        </span>
+      ))}
+    </>
+  );
+}
+
 const VERDICT_STATUS: Record<string, AgentStatus> = {
   pass: 'done',
   fail: 'failed',
@@ -254,12 +273,14 @@ const VERDICT_STATUS: Record<string, AgentStatus> = {
 export function useWorkOutcome({
   run,
   current: { work, failed, retry },
+  bundle,
   onRun,
   onChecks,
   onRevise,
 }: {
   run: RunSummary;
   current: ReturnType<typeof useCurrentWork>;
+  bundle?: RunResultBundle | null | undefined;
   onRun: (id: string) => void;
   onChecks: () => void;
   onRevise: ResultActions['revise'] | undefined;
@@ -267,6 +288,8 @@ export function useWorkOutcome({
   const t = useTranslations('WorkResult');
   const counts = useTranslations('RunResult');
   const said = useTranslations('ReviewEvidence');
+  const say = useWorkWords();
+  const word = useCheckVerdict();
   const label = useAgentName(null);
   const response = useContext(WorkResponseContext);
   const phase = run.work?.phase;
@@ -282,13 +305,27 @@ export function useWorkOutcome({
   const attention = ended && phase !== 'completed';
   const several = !!work && work.runIds.length > 1;
   const latest = checks.filter((check) => check.runId === run.runId);
-  const failedChecks = latest.filter((check) => check.verdict === 'fail');
-  const [only] = latest;
+  const failedChecks = latest.filter((check) => check.verdict === 'fail' && !check.advisory);
+  const failedNames =
+    failedChecks.length &&
+    `${failedChecks.map((check) => check.name ?? check.commandId).join(', ')} ${t('verdict.fail')}`;
+  const missing = bundle ? missingCheckCommands(bundle) : [];
+  const unfound = missing.filter(({ id }) => latest.some((check) => check.commandId === id));
+  const aside = [
+    ...say.advised(
+      latest.flatMap(({ advisory, commandId, name = commandId }) =>
+        advisory && !unfound.some(({ id }) => id === commandId) ? [{ advisory, name }] : [],
+      ),
+    ),
+    ...say.missing([...new Set(unfound.map(({ command }) => command))]),
+  ];
+  const own = latest.filter((check) => !check.advisory);
+  const [only] = own;
   const passed =
-    phase === 'completed' && only && latest.every((check) => check.verdict === 'pass')
-      ? latest.length === 1
+    phase === 'completed' && only && own.every((check) => check.verdict === 'pass')
+      ? own.length === 1
         ? said('checkPassed', { name: only.name ?? only.commandId })
-        : counts('checks.pass', { count: latest.length })
+        : counts('checks.pass', { count: own.length })
       : null;
   const revisable = work && failure && onRevise;
   const paused = !!run.work?.paused;
@@ -326,10 +363,13 @@ export function useWorkOutcome({
         )}
       </span>
     ),
-    note:
+    note: noteWith(
+      aside,
       attention && reason ? (
-        reason === 'checks_failed' && failedChecks.length ? (
-          `${failedChecks.map((check) => check.name ?? check.commandId).join(', ')} ${t('verdict.fail')}`
+        reason === 'checks_failed' && failedNames ? (
+          failedNames
+        ) : reason === 'repeated_failure' && failedNames ? (
+          `${failedNames} · ${t(`reasons.${reason}`)}`
         ) : t.has(`reasons.${reason}`) ? (
           t(`reasons.${reason}`)
         ) : (
@@ -338,6 +378,7 @@ export function useWorkOutcome({
       ) : (
         passed
       ),
+    ),
     actions: (
       <>
         {failed ? (
@@ -384,11 +425,17 @@ export function useWorkOutcome({
                   title={check.tree?.slice(0, 8)}
                   onClick={() => onRun(check.runId)}
                 >
-                  <AgentStatusIcon status={VERDICT_STATUS[check.verdict] ?? 'waiting'} />
+                  <AgentStatusIcon
+                    status={
+                      check.advisory ? 'queued' : (VERDICT_STATUS[check.verdict] ?? 'waiting')
+                    }
+                  />
                   <span className="min-w-0 text-foreground wrap-anywhere">
                     {check.name ?? check.commandId}
                   </span>
-                  <span className="shrink-0">{t(`verdict.${check.verdict}`)}</span>
+                  <span className={check.advisory ? 'min-w-0' : 'shrink-0'}>
+                    {check.advisory ? word(check.advisory) : t(`verdict.${check.verdict}`)}
+                  </span>
                   {several ? (
                     <span className="ml-auto shrink-0">
                       {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}

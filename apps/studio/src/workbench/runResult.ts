@@ -8,6 +8,7 @@ import type {
   WholeCopyApply,
   WholeCopyPlan,
   WholeCopyPlanFile,
+  WorkCheck,
 } from '@corral/contracts';
 
 export type BundleCheck = RunResultBundle['checks'][number];
@@ -24,9 +25,13 @@ export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>
   !checks.some((check) => check.matchesFinalTree && checkTone(check) === 'running') &&
   !checkQueue.some((entry) => entry.state === 'running');
 
-export function missingCheckCommands(bundle: RunResultBundle) {
+type CheckRecords = Pick<RunResultBundle, 'checkQueue'> & { checks: readonly BundleCheck[] };
+
+export function missingCheckCommands(bundle: CheckRecords) {
   const checked = new Set(
-    bundle.checks.filter((item) => item.matchesFinalTree).map((item) => item.commandId),
+    bundle.checks
+      .filter((item) => item.matchesFinalTree && item.advisory !== 'unavailable')
+      .map((item) => item.commandId),
   );
   return bundle.checkQueue.flatMap((entry) =>
     entry.state === 'skipped' &&
@@ -46,6 +51,32 @@ export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
       latest.set(check.commandId, check);
   }
   return [...latest.values()];
+}
+
+export type CheckAdvisory = NonNullable<WorkCheck['advisory']>;
+export interface AdvisedCheck {
+  commandId: string;
+  name: string;
+  advisory: CheckAdvisory;
+}
+
+export function advisedChecks(bundle: CheckRecords): AdvisedCheck[] {
+  const missing = new Set(missingCheckCommands(bundle).map(({ id }) => id));
+  const here = bundle.checks.filter((check) => check.matchesFinalTree);
+  const failedBefore = new Map(
+    here.flatMap(({ commandId, advisory }) =>
+      advisory && advisory !== 'unavailable' ? [[commandId, advisory] as const] : [],
+    ),
+  );
+  return latestChecks(here).flatMap((check) => {
+    const { commandId, name } = check;
+    const tone = checkTone(check);
+    const advisory =
+      tone === 'pass' || tone === 'running' || missing.has(commandId)
+        ? undefined
+        : (check.advisory ?? (tone === 'fail' ? failedBefore.get(commandId) : undefined));
+    return advisory ? [{ commandId, name, advisory }] : [];
+  });
 }
 
 export function checkCoverage(
@@ -79,12 +110,19 @@ export function checkCoverage(
       interrupted.delete(id);
     }
   }
+  const advised = advisedChecks(bundle);
+  for (const { commandId } of advised) {
+    ended.delete(commandId);
+    interrupted.delete(commandId);
+    earlier.delete(commandId);
+  }
   for (const id of ended.keys()) earlier.delete(id);
   for (const id of staged) interrupted.delete(id);
   const checked = [...ended.values()].filter(
     (check) => !interrupted.has(check.commandId) && !staged.has(check.commandId),
   );
   return {
+    advised: advised.filter(({ commandId }) => !staged.has(commandId)),
     earlier: [...earlier.values()],
     incomplete: interrupted.size,
     pass: checked.filter((check) => check.verdict === 'pass').length,
@@ -142,11 +180,17 @@ export interface ResultSummary {
 }
 
 function checkSummary(bundle: RunResultBundle): ResultSummary['checks'] {
-  const ended = latestChecks(bundle.checks).filter((check) => check.matchesFinalTree);
+  const advised = new Set(advisedChecks(bundle).map(({ commandId }) => commandId));
+  const ended = latestChecks(bundle.checks).filter(
+    (check) => check.matchesFinalTree && !advised.has(check.commandId),
+  );
   const queued = (tone: CheckTone) =>
     bundle.checkQueue.filter((entry) => entry.state === tone).length;
   if (!ended.length && !queued('running') && !queued('waiting'))
-    return bundle.source && bundle.source !== 'none' && !bundle.sessionReview?.check
+    return bundle.source &&
+      bundle.source !== 'none' &&
+      !bundle.sessionReview?.check &&
+      !advised.size
       ? 'none'
       : null;
   for (const tone of ['fail', 'open', 'running', 'waiting', 'pass'] as const) {

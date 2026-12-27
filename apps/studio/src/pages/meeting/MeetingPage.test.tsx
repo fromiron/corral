@@ -2775,6 +2775,8 @@ describe('the outline of a meeting', () => {
         { name: 'Unit', verdict: 'pass' },
         { name: 'Checkout', verdict: 'fail' },
         { name: 'Smoke', verdict: 'not run' },
+        { name: 'Lint', verdict: 'fail', reason: 'already_failing' },
+        { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
       ],
     } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
     const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
@@ -2789,6 +2791,8 @@ describe('the outline of a meeting', () => {
     expect(words).toEqual([
       'needs_revision',
       'checksFailed: Checkout',
+      'checksNoBaseline: Types',
+      'checksAlreadyFailing: Lint',
       'checksUnjudged: Smoke',
       'automaticFixes',
     ]);
