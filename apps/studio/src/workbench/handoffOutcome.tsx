@@ -5,6 +5,7 @@ import {
   type MeetingView,
   type MeetingWorkResult,
   TERMINAL_WORK_PHASES,
+  VerificationReason,
   type WorkPhase,
 } from '@corral/contracts';
 import { activeMeetingDecision, handoffSpeakers } from '@corral/core';
@@ -318,6 +319,11 @@ export interface CheckRow {
   verdict: 'pass' | 'fail' | CheckAdvisory;
   unconfirmed?: UnconfirmedCheckDescription;
   additional?: boolean;
+}
+
+export function unambiguousCheckReason(reason: string | undefined) {
+  const known = VerificationReason.safeParse(reason).data;
+  return known === 'target_changed' ? undefined : known;
 }
 
 export function useCheckVerdict() {

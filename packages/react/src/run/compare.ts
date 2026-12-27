@@ -98,27 +98,36 @@ export function runCheckLines(
     commandId: string;
     name: string;
     tree: string;
-    report?: Pick<VerificationReport, 'state' | 'verdict'> | null;
+    report?: Pick<VerificationReport, 'state' | 'verdict' | 'reason'> | null;
   }[],
   endTree: string,
 ): RunCheckLine[] {
   const here = recordsNewestFirst.filter(
     (record) =>
       record.tree === endTree &&
-      record.report?.state === 'completed' &&
-      record.report.verdict !== 'not_evaluated',
+      (record.report?.state === 'error' ||
+        (record.report?.state === 'completed' && record.report.verdict !== 'not_evaluated')),
   );
   const names = new Map(registered.map((check) => [check.id, check.name]));
   for (const record of here)
     if (!names.has(record.commandId)) names.set(record.commandId, record.name);
-  return [...names].map(([id, name]) => ({
-    id,
-    name,
-    verdict:
-      (here.find((record) => record.commandId === id)?.report?.verdict as
-        | Exclude<CheckVerdict, 'none'>
-        | undefined) ?? 'none',
-  }));
+  return [...names].map(([id, name]) => {
+    const report = here.find((record) => record.commandId === id)?.report;
+    if (!report) return { id, name, verdict: 'none' };
+    const { state, verdict, reason } = report;
+    if (!reason && state === 'completed' && (verdict === 'pass' || verdict === 'fail'))
+      return { id, name, verdict };
+    return {
+      id,
+      name,
+      verdict: 'inconclusive',
+      unconfirmed: {
+        commandId: id,
+        name,
+        reason: reason ?? (state === 'error' ? 'error' : 'inconclusive'),
+      },
+    };
+  });
 }
 
 function settings(snapshot: RunSnapshot) {
@@ -260,7 +269,14 @@ type CheckSource = {
   changes: Pick<RunResultBundle['changes'], 'kind'> & { reason?: string };
   checks: readonly Pick<
     RunResultBundle['checks'][number],
-    'commandId' | 'name' | 'state' | 'verdict' | 'matchesFinalTree' | 'matchesQueue' | 'advisory'
+    | 'commandId'
+    | 'name'
+    | 'state'
+    | 'verdict'
+    | 'reason'
+    | 'matchesFinalTree'
+    | 'matchesQueue'
+    | 'advisory'
   >[];
   checkQueue: readonly RunResultBundle['checkQueue'][number][];
 };

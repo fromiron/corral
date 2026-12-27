@@ -6,8 +6,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 
-const translate = vi.hoisted(
-  () => (key: string, values?: { variant?: string }) => `${key}${values?.variant ?? ''}`,
+const translate = vi.hoisted(() =>
+  Object.assign((key: string, values?: { variant?: string }) => `${key}${values?.variant ?? ''}`, {
+    has: () => true,
+  }),
 );
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
@@ -2929,7 +2931,10 @@ describe('the outline of a meeting', () => {
         { name: 'Smoke', verdict: 'not run' },
         { name: 'Lint', verdict: 'fail', reason: 'already_failing' },
         { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
+        { name: 'Perf', verdict: 'unverified', reason: 'timed_out' },
+        { name: 'Docs', verdict: 'unverified', reason: 'target_changed' },
       ],
+      reason: 'timed_out',
       additionalChecks: [{ name: 'Browser', reason: 'start_failed' }],
     } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
     const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
@@ -2946,11 +2951,15 @@ describe('the outline of a meeting', () => {
       'requiredChecksFailed: Checkout',
       'checksNoBaseline: Types',
       'checksAlreadyFailing: Lint',
-      'requiredChecksUnjudged: Smoke',
+      'requiredChecksUnjudged: Smoke, Perf, Docs',
       'additionalChecksUnconfirmed',
       'automaticFixes',
     ]);
     expect(card.textContent).toContain('One service stays.');
+    const listed = [...card.querySelectorAll('li')].map((item) => item.textContent);
+    expect(listed).toContain('Perfreason.timed_out');
+    expect(listed).toContain('Docsunverified');
+    expect(card.textContent).not.toContain('reasons.timed_out');
     const bubble = card.nextElementSibling;
     expect(bubble?.textContent).toContain('Does it fit?');
     expect(bubble?.textContent).not.toContain('One service stays.');

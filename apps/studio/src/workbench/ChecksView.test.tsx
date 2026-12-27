@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
+import { VerificationReason, type VerificationReport } from '@corral/contracts';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -194,41 +195,157 @@ it('colours the verdict, not the run state: a completed check that failed reads 
   expect(pass?.querySelector('svg')).not.toBeNull();
 });
 
-it('names the run state beside the verdict only when the run did not complete', async () => {
-  const container = await mount([
+const reported = (
+  more: Partial<VerificationReport>,
+  view: Partial<VerificationResultView> = {},
+): VerificationResultView => ({
+  ...record(['node', 'check.mjs']),
+  state: 'error',
+  report: {
+    verificationId: 'verification_1',
+    owner: { kind: 'manual', sessionId: 'session' },
+    sessionId: 'session',
+    commandId: 'readme',
+    configRevision: 1,
+    fingerprint: 'f'.repeat(64),
+    tree: 'a'.repeat(40),
+    state: 'error',
+    verdict: 'inconclusive',
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    cleanupConfirmed: true,
+    targetUnchanged: true,
+    durationMs: 12,
+    startedAt: '2026-11-10T01:02:00.000Z',
+    endedAt: '2026-11-10T01:02:01.000Z',
+    output: { text: '', bytes: 0, hash: 'c'.repeat(64), truncated: false },
+    ...more,
+  },
+  ...view,
+});
+const attachable = async (result: VerificationResultView, more: Record<string, unknown> = {}) => {
+  const container = await show(
+    { onAttach: vi.fn(), runId: 'run_1' },
     {
-      ...record(['node', '-e', '0']),
-      state: 'failed',
-      report: {
-        verificationId: 'verification_1',
-        owner: { kind: 'manual', sessionId: 'session' },
-        sessionId: 'session',
-        commandId: 'readme',
-        configRevision: 1,
-        fingerprint: 'f'.repeat(64),
-        tree: 'a'.repeat(40),
-        state: 'error',
-        verdict: 'not_evaluated',
-        exitCode: null,
-        signal: null,
-        timedOut: false,
-        cleanupConfirmed: true,
-        targetUnchanged: true,
-        durationMs: 12,
-        startedAt: '2026-11-10T01:02:00.000Z',
-        endedAt: '2026-11-10T01:02:01.000Z',
-        output: { text: '', bytes: 0, hash: 'c'.repeat(64), truncated: false },
-      },
-    } as VerificationResultView,
-  ]);
-  const row = container.querySelector('[data-testid="check-result"]');
-  const error = [...(row?.querySelectorAll('span') ?? [])].find(
-    (span) => span.textContent === 'Files.checkReportState.error',
+      verifications: async () => [result],
+      runResultBundle: async () => resultBundle(more),
+    },
   );
-  expect(error?.className).toContain('text-destructive');
-  expect(row?.textContent).toContain('Files.checkVerdict.not_evaluated');
-  expect(row?.textContent).toContain('Files.checkEvidence');
-  expect(row?.textContent).not.toContain('checkRetention');
+  const [row] = rows(container);
+  if (!row) throw new Error('Missing check row');
+  return { container, row };
+};
+
+it('says a check without a recorded reason had an error, not that it failed', async () => {
+  const { row } = await attachable(reported({ verdict: 'not_evaluated' }));
+  expect(row.querySelector('.text-warning')?.textContent).toBe('CheckQueue.reason.error');
+  expect(row.querySelector('.text-destructive')).toBeNull();
+  expect(row.textContent).not.toContain('Files.checkVerdict');
+  expect(row.textContent).not.toContain('Checks.draftFix');
+});
+
+it('names a cancelled check beside its missing verdict', async () => {
+  const { row } = await attachable(reported({ state: 'cancelled', verdict: 'not_evaluated' }));
+  expect(row.textContent).toContain('Files.checkReportState.cancelled');
+  expect(row.textContent).toContain('Files.checkVerdict.not_evaluated');
+  expect(row.textContent).not.toContain('Checks.draftFix');
+});
+
+it.each(VerificationReason.options)(
+  'says %s once in place of a verdict, with its next step first and no fix request',
+  async (reason) => {
+    const { row } = await attachable(
+      reported(
+        {
+          reason,
+          state: reason === 'target_changed' ? 'completed' : 'error',
+          timedOut: reason === 'timed_out',
+          targetUnchanged: reason !== 'target_changed',
+          cleanupConfirmed: reason !== 'cleanup_unconfirmed',
+        },
+        { timedOut: reason === 'timed_out' },
+      ),
+    );
+    expect([...row.querySelectorAll('.text-warning')].map((item) => item.textContent)).toEqual([
+      `CheckQueue.reason.${reason}`,
+    ]);
+    expect(row.querySelector('.text-destructive')).toBeNull();
+    for (const repeated of ['Files.checkVerdict', 'Files.checkReportState'])
+      expect(row.textContent).not.toContain(repeated);
+    expect(row.textContent).not.toContain('Checks.draftFix');
+    const details = row.querySelector('details');
+    expect(details?.children[1]?.textContent).toBe(`CheckQueue.next.${reason}`);
+    expect(details?.querySelector('a')?.getAttribute('href') ?? null).toBe(
+      reason === 'start_failed' ? '/settings/project?projectId=project_a' : null,
+    );
+  },
+);
+
+it('wraps a long check name on its record and on the button that runs it', async () => {
+  const name = 'ProductionIntegrationDependencyCompatibilityVerificationAndReconciliationCheck';
+  const command = { id: 'other', name, argv: ['true'] };
+  const container = await mount([{ ...reported({}), name }], [
+    command,
+  ] as WorkspaceBindingView['verifyCommands']);
+  const shown = [...container.querySelectorAll('[data-testid="check-result"] span')].find(
+    (part) => part.textContent === name,
+  );
+  expect([...(shown?.classList ?? [])]).toEqual(
+    expect.arrayContaining(['min-w-0', 'wrap-anywhere']),
+  );
+  const run = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === `Files.runCheck:${name}`,
+  );
+  expect([...(run?.classList ?? [])]).toEqual(
+    expect.arrayContaining(['max-w-full', 'whitespace-normal', 'wrap-anywhere']),
+  );
+  expect(run?.classList).not.toContain('whitespace-nowrap');
+});
+
+it('gives both disclosures of a record a full target, apart from what they open', async () => {
+  const { row } = await attachable({ ...reported({ reason: 'timed_out' }), output: 'log' });
+  const summaries = [...(row?.querySelectorAll('summary') ?? [])];
+  expect(summaries.map((summary) => summary.textContent)).toEqual([
+    'Files.checkEvidence',
+    'Checks.output',
+  ]);
+  for (const summary of summaries) {
+    expect([...summary.classList]).toEqual(
+      expect.arrayContaining(['min-h-6', 'pointer-coarse:min-h-11', 'pointer-coarse:min-w-11']),
+    );
+    expect(summary.parentElement?.className).toContain('open:[&>summary]:mb-1.5');
+  }
+});
+
+it('keeps exit 127 from a check that ran as a failure that can draft a fix', async () => {
+  const { row } = await attachable(
+    reported(
+      { state: 'completed', verdict: 'fail', exitCode: 127 },
+      { state: 'failed', exitCode: 127, output: 'module not found' },
+    ),
+  );
+  expect(row.querySelector('.text-destructive')?.textContent).toBe('Files.checkVerdict.fail');
+  expect(row.querySelector('.text-warning')).toBeNull();
+  expect(row.textContent).toContain('Checks.draftFix');
+});
+
+it('says on the record itself which command was missing, without a second line above', async () => {
+  const { container, row } = await attachable(reported({ reason: 'start_failed' }), {
+    checkQueue: [
+      {
+        verificationId: 'verification_1',
+        commandId: 'readme',
+        name: 'README has a title',
+        state: 'skipped',
+        reason: 'command_not_found',
+        missingCommand: 'node',
+        attempts: 1,
+      },
+    ],
+  });
+  expect(row.querySelector('.text-warning')?.textContent).toBe('CheckQueue.commandMissing:node');
+  expect(container.textContent).not.toContain('Errors.checkCommandNotFound');
 });
 
 it('runs a check from its own row once it has one, and from the bar above until then', async () => {

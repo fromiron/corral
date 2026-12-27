@@ -1813,7 +1813,7 @@
     "notGit": "Git 저장소가 아닙니다. 대화가 이 폴더를 읽고 명령을 실행합니다. 워크트리에는 Git이 필요합니다.",
     "gitStatus": "{branch} · {head} · 커밋하지 않은 변경 {changed, plural, other {#개}}",
     "checksHeading": "검사",
-    "checksHint": "셸 없이, 대화의 워크트리에서, 실행을 누를 때만 돕니다. 한 줄에 하나: 이름 = 명령과 인자.",
+    "checksHint": "명령은 셸 없이 워크트리의 임시 사본에서 실행합니다. 실행을 누를 때 돌고, 워크트리 실행이 끝난 뒤 자동으로 돌기도 합니다. 한 줄에 하나: 이름 = 명령과 인자.",
     "saveChecks": "검사 저장",
     "checksPlaceholder": "테스트 = npm t",
     "checkErrors": {
@@ -1913,7 +1913,6 @@
     },
     "checkMeta": "종료 코드 {code} · {ms} ms",
     "stale": "이전 버전 기준",
-    "timedOut": "시간 초과",
     "noChecks": "이 프로젝트에 등록한 검사가 없습니다",
     "chooseFile": "파일을 고르면 변경 내용이 보입니다",
     "operations": "파일 쓰기 기록",
@@ -5435,7 +5434,14 @@
         "only_on_head": "Head에만",
         "not_run": "실행 안 됨"
       },
-      "output": "{name} 출력",
+      "conditions": {
+        "configuration_changed": "검사 조건이 다름"
+      },
+      "output": {
+        "base": "Base 출력",
+        "head": "Head 출력"
+      },
+      "outputUnread": "이 검사의 출력을 여기에서 찾을 수 없습니다.",
       "noOutput": "기록된 출력이 없습니다."
     },
     "visual": {
@@ -8300,7 +8306,28 @@
       "error": "검사 중 오류",
       "inconclusive": "판정 불가",
       "not_evaluated": "판정 없음",
-      "unavailable": "결과를 확인하지 못함"
+      "unavailable": "결과를 확인하지 못함",
+      "runtime_unavailable": "필요한 도구 버전이 없음",
+      "setup_failed": "검사 준비를 끝내지 못함",
+      "setup_changed_tree": "준비 중 프로젝트 파일이 바뀜",
+      "timed_out": "제한 시간 초과",
+      "signal": "끝나기 전에 중단됨",
+      "target_changed": "검사가 프로젝트 파일을 바꿈",
+      "target_unconfirmed": "파일 상태를 확인하지 못함",
+      "isolation_unconfirmed": "격리 상태를 확인하지 못함",
+      "cleanup_unconfirmed": "프로세스 종료를 확인하지 못함"
+    },
+    "next": {
+      "runtime_unavailable": "프로젝트가 요구하는 버전을 설치한 뒤 다시 실행하세요.",
+      "setup_failed": "프로젝트 의존성이 제대로 설치되는지 확인한 뒤 다시 실행하세요.",
+      "setup_changed_tree": "바뀐 파일을 커밋하거나 Git에서 제외한 뒤 다시 실행하세요.",
+      "start_failed": "프로젝트 설정에서 명령을 확인하세요.",
+      "timed_out": "검사 범위를 줄인 뒤 다시 실행하세요.",
+      "signal": "다시 실행하세요. 반복되면 출력에서 비정상 종료 원인을 확인하세요.",
+      "target_changed": "파일을 바꾸지 않고 확인만 하는 명령을 사용하세요.",
+      "target_unconfirmed": "검사를 다시 실행하세요.",
+      "isolation_unconfirmed": "검사를 다시 실행하세요.",
+      "cleanup_unconfirmed": "다시 실행하세요. 반복되면 검사가 남기는 프로세스를 확인하세요."
     }
   },
   "Claims": {

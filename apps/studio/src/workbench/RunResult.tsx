@@ -42,6 +42,7 @@ import {
   hasResult,
   type IntegrationState,
   latestChecks,
+  manualCheckResult,
   resultSummary,
   shownCriteria,
 } from './runResult.ts';
@@ -450,7 +451,7 @@ function Summary({
   const ts = useTranslations('Sessions');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
-  const { detail } = useUnconfirmedChecks();
+  const { detail, reason } = useUnconfirmedChecks();
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
@@ -541,13 +542,21 @@ function Summary({
   if (summary.proposals)
     parts.push({ key: 'proposals', node: t('proposals', { count: summary.proposals }) });
   const { check, integration, pullRequest } = summary.review;
-  if (check)
+  const manual = manualCheckResult(bundle);
+  if (check && manual)
     parts.push({
       key: 'manual',
       node: (
         <>
-          <ToneMark tone="fail" />
-          <span className="text-destructive">{t('manualFailed', { name: check.name })}</span>
+          <ToneMark tone={manual.tone} />
+          {check.state === 'failed' ? (
+            <span className="text-destructive">{t('manualFailed', { name: check.name })}</span>
+          ) : (
+            <span className={toneClass[manual.tone]}>
+              {t('conversation.check', { name: check.name })} —{' '}
+              {reason({ name: check.name, reason: manual.reason }) ?? t('tone.open')}
+            </span>
+          )}
         </>
       ),
     });
@@ -566,8 +575,11 @@ function Summary({
       {index ? <MetaDot /> : null}
       <span
         className={cn(
-          'inline-flex items-center gap-1',
-          part.key === 'unconfirmed' ? 'min-w-0 wrap-anywhere' : 'whitespace-nowrap',
+          'inline-flex gap-1',
+          part.key === 'manual' ? 'items-start [&>svg]:mt-0.5' : 'items-center',
+          part.key === 'manual' || part.key === 'unconfirmed'
+            ? 'min-w-0 wrap-anywhere'
+            : 'whitespace-nowrap',
         )}
       >
         {part.node}
@@ -737,10 +749,18 @@ export function RunResultChecks({
       className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0"
     >
       {rows.map((check) => {
-        const tone = checkTone(check);
+        const cancelled = check.state === 'cancelled';
+        const tone = cancelled ? 'waiting' : checkTone(check);
         const advisory = advised.get(check.commandId);
         const current = check.matchesFinalTree && check.matchesQueue !== false;
-        const why = tone === 'open' ? unconfirmed.get(check.commandId) : undefined;
+        const why =
+          cancelled && !advisory
+            ? { name: check.name, reason: 'cancelled' as const }
+            : tone === 'open'
+              ? current
+                ? unconfirmed.get(check.commandId)
+                : check.reason && { name: check.name, reason: check.reason }
+              : undefined;
         return (
           <li key={check.verificationId} className="inline-flex min-w-0 items-center gap-1">
             <ToneMark tone={advisory ? 'waiting' : !current && tone === 'pass' ? 'open' : tone} />
@@ -771,7 +791,11 @@ export function RunResultChecks({
         const why = unconfirmed.get(entry.commandId);
         const saidAbove = commandSaid && entry.commandId === open[0]?.commandId;
         const because =
-          why && !saidAbove ? reason(why) : entry.reason ? tq(`reason.${entry.reason}`) : undefined;
+          why && !(saidAbove && why.missingCommand)
+            ? reason(why)
+            : entry.reason
+              ? tq(`reason.${entry.reason}`)
+              : undefined;
         return (
           <li
             key={`queue:${entry.commandId}`}
@@ -891,8 +915,6 @@ function Proposals({ bundle }: { bundle: RunResultBundle }) {
   );
 }
 
-const CHECK_TONE = { running: 'running', passed: 'pass', failed: 'fail', error: 'open' } as const;
-
 function ConversationReview({
   bundle,
   onOpenPanel,
@@ -901,6 +923,7 @@ function ConversationReview({
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
 }) {
   const t = useTranslations('RunResult');
+  const { reason } = useUnconfirmedChecks();
   const review = bundle.sessionReview;
   const listed = latestChecks(bundle.checks).some(
     (row) => row.verificationId === review?.check?.verificationId,
@@ -908,21 +931,23 @@ function ConversationReview({
   const check = listed ? null : (review?.check ?? null);
   const { integration = null, pullRequest = null } = review ?? {};
   if (!check && !integration && !pullRequest) return null;
-  const tone = check ? CHECK_TONE[check.state] : null;
+  const manual = manualCheckResult(bundle);
   return (
     <ul
       aria-label={t('group.conversation')}
       data-testid="run-result-conversation"
       className="m-0 flex list-none flex-col p-0"
     >
-      {check && tone ? (
+      {check && manual ? (
         <li className="min-w-0">
           <button type="button" className={recordRow} onClick={() => onOpenPanel('checks')}>
-            <ToneMark tone={tone} />
+            <ToneMark tone={manual.tone} />
             <span className="min-w-0 break-words">
               {t('conversation.check', { name: check.name })}
             </span>
-            <span className={toneClass[tone]}>{t(`tone.${tone}`)}</span>
+            <span className={toneClass[manual.tone]}>
+              {reason({ name: check.name, reason: manual.reason }) ?? t(`tone.${manual.tone}`)}
+            </span>
           </button>
         </li>
       ) : null}

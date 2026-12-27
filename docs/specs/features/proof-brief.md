@@ -95,7 +95,9 @@ Git 커밋은 이력의 위치를, tree는 비교한 파일 내용을 식별한�
 | Head가 판정 불가이거나 Head 기록이 있고 Base가 판정 불가 | `comparison_unavailable`. 해당 쪽에 `inconclusive`와 보고서 출처, 확인한 사유를 남긴다. |
 | Head 판정만 있고 Base에 대상 보고서가 없음 | `only_on_head` |
 | 두 판정의 검사 조건이 다름 | `comparison_unavailable`과 `comparisonReason: configuration_changed`. 각 판정은 그대로 남긴다. |
-| 같은 조건에서 양쪽 모두 판정함 | 통과에서 실패로 바뀌면 `newly_failing`, 반대는 `fixed`, 같으면 `unchanged`다. 새 실패와 해결을 먼저 보여 준다. |
+| 같은 조건에서 양쪽 모두 판정함 | 통과에서 실패로 바뀌면 `newly_failing`, 반대는 `fixed`, 같으면 `unchanged`다. |
+
+[검사 비교 화면](../../../apps/studio/src/pages/changes/brief/ChecksCompare.tsx)은 새 실패, 비교할 수 없는 검사, 해결 순으로 먼저 보여 준다. 비교할 수 없어도 Head에서 확인한 실패는 그대로 표시하고 새 실패나 기존 실패라고 부르지 않는다. 비교할 수 없는 검사가 하나라도 있으면 접힌 검사 요약을 통과로 표시하지 않는다. 펼친 출력은 Head와 Base를 따로 표시한다. 검사 기록 목록에 없는 쪽은 출력을 찾을 수 없다고 알리고 반대쪽 출력으로 대신하지 않는다.
 
 명령 인자·제한 시간·격리 조건·준비 방식이 같아야 한다. 양쪽에 [비교 지문](../harness-contract.md)이 있으면 그 값도 대조한다. 준비 입력의 해시가 다르다는 이유만으로 비교를 막지 않는다. 이전 보고서에 선택 필드가 없으면 저장한 명령과 확인 가능한 실행 조건을 사용한다. 자동 보완도 비교 가능한 통과와 실패가 있어야 시작하며 [인계 기준](meeting-decisions.md#결정-버전과-인계)은 최초 요청의 보관된 시작 tree다.
 
@@ -116,6 +118,8 @@ Git 커밋은 이력의 위치를, tree는 비교한 파일 내용을 식별한�
 인계에서 자동 선택한 검사를 실행할 수 없어 제외하면 작업 요청에 남긴 사유를 결과 묶음의 `checkQueue`에 `advisory: 'unavailable'`로 표시한다. 보완 후에도 인계 요약과 상세 기록, 재논의에 검사 이름을 남긴다. 종료 tree에서 다시 검사해 판정이 나오면 작업 목록과 인계 요약은 그 판정을 따른다.
 
 [검사 화면](../../../apps/studio/src/workbench/ChecksView.tsx)과 [인계 요약](../../../apps/studio/src/workbench/handoffChecks.ts)은 창이 보이고 포커스가 있을 때 완료한 검사와 현재 사본을 주기적으로 다시 대조한다. 창으로 돌아오거나 연결이 복구돼도 다시 읽는다. 파일이 바뀌면 이전 버전의 결과임을 표시하고 원래 판정은 유지한다.
+
+판정하지 못한 검사는 [공통 문구](../../../packages/react/src/components/UnconfirmedChecks.tsx)로 사유를 한 번 표시하고 확인된 실패와 구분한다. 검사 화면은 실행 근거를 펼치면 다음 조치를 먼저 보여 주고 `start_failed`이면 프로젝트 설정으로 연결한다. 수정 요청은 검사가 끝까지 실행돼 `fail`로 판정된 경우에만 작성할 수 있다. 작업 요청의 `target_changed`는 검사 뒤 tree가 달라진 경우도 포함하므로 검사가 파일을 바꿨다고 단정하지 않는다.
 
 **검사 뒤 변경**은 이전 내용을 검사한 기록을 사람이 고르면 그 검사 tree와 같은 실행의 끝 tree를 비교한다. `GET /sessions/:sessionId/runs/:runId/checks/:verificationId/changes`는 완료 기록의 소유자, 사본과 보존한 두 지점을 확인한다. 수동 검사나 다른 사본의 기록, 진행 중인 검사, 임의의 tree를 받지 않는다. 경로를 고르면 그 목록에서 실제로 바뀐 파일의 전후만 돌려준다. 명령 출력과 사용자 요청은 포함하지 않는다.
 

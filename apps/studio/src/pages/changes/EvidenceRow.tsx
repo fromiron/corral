@@ -57,7 +57,12 @@ export function EvidenceRow({
             {icon}
           </span>
           <span className="max-w-[60%] shrink-0 truncate text-body text-foreground">{title}</span>
-          <span className={cn('min-w-0 flex-1 truncate text-right text-caption', TONES[tone])}>
+          <span
+            className={cn(
+              'min-w-0 flex-1 text-balance text-right text-caption wrap-anywhere',
+              TONES[tone],
+            )}
+          >
             {result}
           </span>
           <DisclosureChevron open={open} size={12} className="shrink-0 text-muted-foreground" />

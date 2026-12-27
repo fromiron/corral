@@ -16,6 +16,7 @@ import {
   CheckRows,
   OutcomeWords,
   phaseIcon,
+  unambiguousCheckReason,
   useWorkWords,
 } from '../../workbench/handoffOutcome.tsx';
 import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
@@ -58,6 +59,8 @@ export function WorkResultCard({
   const unjudged = checks.filter((check) => !judged.includes(check) && !advisoryOf(check));
   const additional = result.additionalChecks ?? [];
   const why = `reasons.${reason}`;
+  const listed = unambiguousCheckReason(reason);
+  const reasonListed = !!listed && checks.some((check) => check.name && check.reason === reason);
   const words = [
     { key: 'state', text: say.result(result) },
     ...say.checks(judged.length, failed.length, namesOf(failed), additional.length > 0),
@@ -115,7 +118,7 @@ export function WorkResultCard({
       </div>
       <Collapse open={open} id={details}>
         <div className="grid gap-3 ps-9 pe-3 pb-3 wrap-anywhere">
-          {reason && phases.has(why) ? <p>{phases(why)}</p> : null}
+          {reason && !reasonListed && phases.has(why) ? <p>{phases(why)}</p> : null}
           {text ? <SafeMarkdown text={text} /> : null}
           {result.shortened ? (
             <p className="text-caption text-muted-foreground">{t('resultShortened')}</p>
@@ -127,7 +130,16 @@ export function WorkResultCard({
                 if (!name) return [];
                 const judgement =
                   verdict === 'pass' ? verdict : verdict === 'fail' ? verdict : 'unavailable';
-                return [{ key: name, name, verdict: advisoryOf(check) ?? judgement }];
+                const unjudged =
+                  judgement === 'unavailable' ? unambiguousCheckReason(check.reason) : undefined;
+                return [
+                  {
+                    key: name,
+                    name,
+                    verdict: advisoryOf(check) ?? judgement,
+                    ...(unjudged ? { unconfirmed: { name, reason: unjudged } } : {}),
+                  },
+                ];
               }),
               ...additional.map((entry, index) => ({
                 key: 'extra-' + index,

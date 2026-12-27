@@ -6,6 +6,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import type { CriterionTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
@@ -27,8 +28,12 @@ vi.mock('@tanstack/react-router', () => ({
   }) => <a href={`${to}?${new URLSearchParams(search).toString()}`}>{children}</a>,
 }));
 vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
-    values ? `${namespace}.${key}${JSON.stringify(values)}` : `${namespace}.${key}`,
+  useTranslations: (namespace: string) =>
+    Object.assign(
+      (key: string, values?: Record<string, unknown>) =>
+        values ? `${namespace}.${key}${JSON.stringify(values)}` : `${namespace}.${key}`,
+      { has: (key: string) => key.replace('reasons.', '') in messages.WorkResult.reasons },
+    ),
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -509,6 +514,90 @@ it('says beside a pass that another check never started, and why', async () => {
     'unitCheckQueue.skipped{"reason":"CheckQueue.reason.start_failed"}',
     'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',
   ]);
+});
+
+it('says why a recorded check has no verdict on the line and in the list, never as a failure', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checks: [
+          bundleCheck('unit', 'inconclusive', { state: 'error', reason: 'runtime_unavailable' }),
+          bundleCheck('perf', 'inconclusive', {
+            state: 'error',
+            reason: 'timed_out',
+            tree: 'c'.repeat(40),
+            matchesFinalTree: false,
+          }),
+        ],
+      }),
+    ),
+  );
+  expect(line(container)?.querySelector('.text-warning')?.textContent).toContain(
+    'unit: CheckQueue.reason.runtime_unavailable',
+  );
+  await open(container);
+  const list = container.querySelector('[data-testid="run-result-checks"]');
+  expect([...(list?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+    'unitCheckQueue.reason.runtime_unavailable',
+    'perfCheckQueue.reason.timed_outRunResult.earlier',
+  ]);
+  expect(list?.querySelector('.text-destructive')).toBeNull();
+});
+
+it('says why a request could not verify its check, once', async () => {
+  const outcomeOf = (reason: string, bundled: boolean) => {
+    const work = {
+      runIds: ['run_2'],
+      reason,
+      checks: [
+        { runId: 'run_2', commandId: 'command_unit', name: 'unit', verdict: 'unverified', reason },
+      ],
+    } as unknown as WorkRequest;
+    const run = {
+      runId: 'run_2',
+      status: 'succeeded',
+      work: { phase: 'unverified' },
+    } as unknown as RunSummary;
+    let outcome: WorkOutcome | null = null;
+    function Read() {
+      outcome = useWorkOutcome({
+        run,
+        current: { work, failed: false, retry() {} },
+        ...(bundled
+          ? {
+              bundle: resultBundle({
+                checks: [
+                  bundleCheck('unit', 'inconclusive', {
+                    state: 'error',
+                    reason: reason as 'setup_failed',
+                  }),
+                ],
+              }),
+            }
+          : {}),
+        onRun() {},
+        onChecks() {},
+        onRevise: undefined,
+      });
+      return null;
+    }
+    renderToStaticMarkup(<Read />);
+    const { note, details } = outcome as unknown as WorkOutcome;
+    return {
+      note: renderToStaticMarkup(<>{note}</>),
+      details: renderToStaticMarkup(<>{details}</>),
+    };
+  };
+  const setup = outcomeOf('setup_failed', false);
+  expect(setup.note).toContain('unit: CheckQueue.reason.setup_failed');
+  expect(setup.details).toContain('CheckQueue.reason.setup_failed');
+  expect(outcomeOf('timed_out', false).note).toContain('WorkResult.reasons.timed_out');
+  expect(outcomeOf('timed_out', true).note).toContain('unit: CheckQueue.reason.timed_out');
+  expect(outcomeOf('timed_out', true).note).not.toContain('WorkResult.reasons.timed_out');
+  const moved = outcomeOf('target_changed', false);
+  expect(moved.note).toContain('WorkResult.reasons.target_changed');
+  expect(moved.details).not.toContain('CheckQueue.reason.target_changed');
 });
 
 it('drops what was not confirmed once the same check passes on the same files', async () => {
@@ -1240,6 +1329,92 @@ it('carries what left Needs you: proposals waiting and the conversation’s revi
   await act(async () => records[0]?.click());
   await act(async () => records[2]?.click());
   expect(onOpenPanel.mock.calls).toEqual([['checks'], ['changes']]);
+});
+
+it.each([
+  ['timed_out', 'CheckQueue.reason.timed_out'],
+  [undefined, 'RunResult.tone.open'],
+] as const)('does not call a manual check without a verdict failed: %s', async (reason, said) => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        sessionReview: review({
+          check: {
+            verificationId: 'v',
+            name: 'e2e',
+            tree: 'a'.repeat(40),
+            state: 'error',
+            ...(reason ? { reason } : {}),
+          },
+        }),
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain(said);
+  expect(line(container)?.textContent).not.toContain('manualFailed');
+  expect(line(container)?.querySelector('.text-destructive')).toBeNull();
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-conversation"]')?.textContent).toBe(
+    `RunResult.conversation.check{"name":"e2e"}${said}`,
+  );
+});
+
+it('says a manual check was cancelled in the same quiet words as its listed record', async () => {
+  const manual = bundleCheck('e2e', 'not_evaluated', { state: 'cancelled', match: 'end_tree' });
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [manual],
+        sessionReview: review({
+          check: {
+            verificationId: manual.verificationId,
+            name: 'e2e',
+            tree: manual.tree,
+            state: 'error',
+          },
+        }),
+      }),
+    ),
+  );
+  const said = [...(line(container)?.querySelectorAll('span') ?? [])].find((part) =>
+    part.textContent?.startsWith('RunResult.conversation.check'),
+  );
+  expect(said?.textContent).toBe(
+    'RunResult.conversation.check{"name":"e2e"} — CheckQueue.reason.cancelled',
+  );
+  expect(said?.querySelector('.text-warning')).toBeNull();
+  expect(said?.querySelector('.text-muted-foreground')).not.toBeNull();
+  expect(line(container)?.textContent).not.toContain('RunResult.tone.open');
+  await open(container);
+  const record = container.querySelector('[data-testid="run-result-checks"] li');
+  expect(record?.textContent).toBe('e2eCheckQueue.reason.cancelled');
+  expect(record?.querySelector('.text-warning')).toBeNull();
+});
+
+it('lets a long manual check name wrap so its reason stays in view', async () => {
+  const name = 'ProductionIntegrationDependencyCompatibilityVerificationAndReconciliationCheck';
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        sessionReview: review({
+          check: {
+            verificationId: 'v',
+            name,
+            tree: 'a'.repeat(40),
+            state: 'error',
+            reason: 'timed_out',
+          },
+        }),
+      }),
+    ),
+  );
+  const part = [...(line(container)?.querySelectorAll('span') ?? [])]
+    .find((span) => span.textContent?.startsWith('RunResult.conversation.check'))
+    ?.closest('.inline-flex.gap-1');
+  expect(part?.textContent).toContain(name);
+  expect(part?.textContent).toContain('CheckQueue.reason.timed_out');
+  expect(part?.classList).toContain('wrap-anywhere');
+  expect(part?.classList).not.toContain('whitespace-nowrap');
 });
 
 it('names a manual check once when it ran on the run’s final tree and the checks already list it', async () => {
