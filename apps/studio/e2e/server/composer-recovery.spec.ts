@@ -241,8 +241,11 @@ test('a delayed queue move preserves the draft edited in another tab and restore
     reply.resolve();
     const restore = page.getByRole('button', { name: 'Add to draft', exact: true });
     await expect(restore).toBeVisible();
+    const notice = page.getByRole('alert').filter({ has: restore });
+    await expect(notice).toContainText('The draft changed in another window');
     await expect(input).toHaveValue('Original draft');
     await restore.click();
+    await expect(notice).toContainText('Both drafts and the request held in this tab are unchanged');
     await expect(restore).toBeFocused();
     await expect(input).toHaveValue('Original draft');
     await expect(otherInput).toHaveValue('Newer draft');
