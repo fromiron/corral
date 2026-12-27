@@ -627,6 +627,7 @@ function Checks({
   const t = useTranslations('RunResult');
   const tk = useTranslations('Checks');
   const tq = useTranslations('CheckQueue');
+  const errors = useTranslations('Errors');
   const rows = latestChecks(checks);
   const judged = new Set(rows.filter((row) => row.matchesFinalTree).map((row) => row.commandId));
   const queued = queue.filter((entry) => !judged.has(entry.commandId));
@@ -662,7 +663,11 @@ function Checks({
       })}
       {queued.map((entry) => {
         const tone = entry.state === 'running' ? 'running' : 'waiting';
-        const reason = entry.reason ? tq(`reason.${entry.reason}`) : undefined;
+        const reason = entry.missingCommand
+          ? errors('checkCommandNotFound', { command: entry.missingCommand })
+          : entry.reason
+            ? tq(`reason.${entry.reason}`)
+            : undefined;
         return (
           <li
             key={`queue:${entry.commandId}`}

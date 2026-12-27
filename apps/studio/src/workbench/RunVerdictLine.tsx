@@ -3,7 +3,7 @@ import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import { checkCoverage, checksWaiting, resultSummary } from './runResult.ts';
+import { checkCoverage, checksWaiting, missingCheckCommands, resultSummary } from './runResult.ts';
 
 export function RunVerdictLine({
   verdict,
@@ -28,6 +28,7 @@ export function RunVerdictLine({
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
+  const errors = useTranslations('Errors');
   const parts: ReactNode[] = [];
   if (!compact && !stateShown) {
     parts.push(
@@ -61,6 +62,8 @@ export function RunVerdictLine({
     if (attemptChecks(bundle, false).kind === 'no_record') {
       if (!compact) parts.push(t('noCheckRecord'));
     } else {
+      for (const command of new Set(missingCheckCommands(bundle).map((entry) => entry.command)))
+        notes.push(errors('checkCommandNotFound', { command }));
       if (fail) notes.push(results('checks.fail', { count: fail }));
       if (inconclusive) notes.push(results('checks.open', { count: inconclusive }));
       if (incomplete) notes.push(t('incomplete', { count: incomplete }));

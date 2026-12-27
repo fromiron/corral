@@ -24,6 +24,20 @@ export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>
   !checks.some((check) => check.matchesFinalTree && checkTone(check) === 'running') &&
   !checkQueue.some((entry) => entry.state === 'running');
 
+export function missingCheckCommands(bundle: RunResultBundle) {
+  const checked = new Set(
+    bundle.checks.filter((item) => item.matchesFinalTree).map((item) => item.commandId),
+  );
+  return bundle.checkQueue.flatMap((entry) =>
+    entry.state === 'skipped' &&
+    entry.reason === 'command_not_found' &&
+    entry.missingCommand &&
+    !checked.has(entry.commandId)
+      ? [{ id: entry.commandId, name: entry.name, command: entry.missingCommand }]
+      : [],
+  );
+}
+
 export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
   const latest = new Map<string, BundleCheck>();
   for (const check of checks) {

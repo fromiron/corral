@@ -271,31 +271,45 @@ it('names the missing executable when a person runs a check', async () => {
   expect(alerts(container)).toEqual(['Errors.checkCommandNotFound:node']);
 });
 
-it('shows a skipped automatic check without a failed result or fix action', async () => {
-  const container = await show(
-    { runId: 'run_1' },
-    {
-      verifications: async () => [],
-      runResultBundle: async () =>
-        resultBundle({
-          checkQueue: [
-            {
-              commandId: 'unit',
-              name: 'Unit',
-              state: 'skipped',
-              reason: 'command_not_found',
-              missingCommand: 'node',
-              attempts: 0,
-            },
-          ],
-        }),
-    },
-  );
-  expect(container.textContent).toContain('Errors.checkCommandNotFound:node');
-  expect(container.textContent).not.toContain('Checks.draftFix');
-  expect(emptyState(container)).toBeNull();
-  expect(rows(container)).toHaveLength(0);
-});
+it.each([false, true])(
+  'shows a skipped automatic check without a failed result or fix action (registered=%s)',
+  async (registered) => {
+    const verify = vi
+      .fn<() => Promise<object>>()
+      .mockRejectedValue(new ApiError(404, 'CHECK_COMMAND_NOT_FOUND', 'Command not found: node'));
+    const container = await show(
+      {
+        runId: 'run_1',
+        binding: registered ? ({ verifyCommands: readmeCheck } as WorkspaceBindingView) : null,
+      },
+      {
+        verify,
+        verifications: async () => [],
+        runResultBundle: async () =>
+          resultBundle({
+            checkQueue: [
+              {
+                commandId: 'readme',
+                name: 'README has a title',
+                state: 'skipped',
+                reason: 'command_not_found',
+                missingCommand: 'node',
+                attempts: 0,
+              },
+            ],
+          }),
+      },
+    );
+    expect(container.textContent).toContain('Errors.checkCommandNotFound:node');
+    expect(container.textContent).not.toContain('Checks.draftFix');
+    expect(emptyState(container)).toBeNull();
+    expect(rows(container)).toHaveLength(0);
+    if (!registered) return;
+    await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+    expect(alerts(container)).toEqual(['Errors.checkCommandNotFound:node']);
+    expect(container.textContent?.match(/Errors\.checkCommandNotFound:node/g)).toHaveLength(1);
+  },
+);
 
 it('says in one line that invalid repository content refused a check, and opens no review', async () => {
   const verify = vi.fn<(...args: unknown[]) => Promise<object>>().mockRejectedValueOnce(
@@ -437,7 +451,9 @@ it('updates a pass after an external edit while open and coalesces background re
 
 it('keeps the rows and goes on reading a running check when a later read fails', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   cleanups.push(async () => {
+    focus.mockRestore();
     vi.useRealTimers();
   });
   const verifications = reads()
