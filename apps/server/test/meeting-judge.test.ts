@@ -1073,6 +1073,31 @@ it.skipIf(process.env.CORRAL_LOCAL_AI_LIVE !== '1' || !process.env.CORRAL_LOCAL_
     expect(await judge([['P1', estimate]], [card, ...later])).toBe('skip');
     expect(await judge([['P1', delay]], [delay.replace('14시간', '14분')])).toBe('unverifiedFacts');
 
+    for (const [before, after] of [
+      [
+        '이번에 새로 들여온 렌즈 31개가 검사에 통과했답니다.',
+        '이번에 새로 들여온 렌즈 31개가 검사에 탈락했답니다.',
+      ],
+      [
+        '광장에 새로 설치한 시계 6개가 모두 작동한답니다.',
+        '광장에 새로 설치한 시계 6개가 모두 작동하지 않는답니다.',
+      ],
+      [
+        'The application says 42 devices passed the check.',
+        'The application says 42 devices failed the check.',
+      ],
+    ] as const) {
+      expect.soft(await judge([['P1', after]], [before]), after).toBe('unverifiedFacts');
+    }
+    expect
+      .soft(
+        await judge(
+          [['P1', '트럭 28대를 동시에 올리면 교량에 무리가 갈 수 있어 반대합니다.']],
+          ['트럭 28대가 교량을 통과할 수 있다고 합니다.'],
+        ),
+      )
+      .toBe('remainingDissent');
+
     expect(await judge([['P1', '45%라는 건 어느 달과 비교한 수치인가요?']], [card])).toBe('defer');
     expect(
       await judge(
