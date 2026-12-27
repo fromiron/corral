@@ -59,6 +59,11 @@
             "kind": {
               "type": "string",
               "const": "not_run"
+            },
+            "unconfirmed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -72,6 +77,11 @@
             "kind": {
               "type": "string",
               "const": "running"
+            },
+            "unconfirmed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "completed": {
               "type": "integer",
@@ -109,6 +119,11 @@
               "maximum": 9007199254740991
             },
             "unconfiguredSiblings": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "unconfirmed": {
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991

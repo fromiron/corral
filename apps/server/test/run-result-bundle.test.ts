@@ -691,6 +691,48 @@ it('keeps a dropped check with its request across repairs and lets a final-tree 
   expect(unrelated.checkQueue[0]!.advisory).toBeUndefined();
 });
 
+it('keeps a skipped test separate from a recheck of different settings or executable', async () => {
+  const s = await setup();
+  await registerChecks(s, { unit: 'process.exit(0)' });
+  const runId = await s.finishRun({ 'unit.cjs': 'process.exit(1)' });
+  const result = async () => {
+    const bundle = await s.ws.runResultBundle?.(s.sessionId, runId);
+    if (!bundle) throw new Error('Missing result bundle');
+    return bundle;
+  };
+  const read = async () => {
+    const bundle = await result();
+    const status = (await (await s.call(s.api + '/assistant/status')).json()) as WorkspaceStatus;
+    return {
+      summary: bundle.verdict?.checks,
+      list: status.finished.rows.find((row) => row.runId === runId)?.result?.checks,
+      checks: bundle.checks,
+    };
+  };
+  await vi.waitFor(
+    async () => expect((await result()).checkQueue).toMatchObject([{ state: 'skipped' }]),
+    { timeout: 5000 },
+  );
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  if (!tree) throw new Error('Missing final tree');
+  const manual = { kind: 'manual', sessionId: s.sessionId } as const;
+  s.db
+    .prepare("UPDATE background_checks SET fingerprint=?, reason='start_failed' WHERE run_id=?")
+    .run(hash('unit'), runId);
+  const partial = { summary: { kind: 'not_run', unconfirmed: 1 }, list: 'partial' };
+  seedCheck(s, 'other_revision', tree, manual, stamp, { configRevision: 2 });
+  expect.soft(await read()).toMatchObject(partial);
+  seedCheck(s, 'other_executable', tree, manual, stamp, { fingerprint: hash('changed') });
+  expect.soft(await read()).toMatchObject(partial);
+  seedCheck(s, 'matching', tree, manual);
+  const after = await read();
+  expect(after).toMatchObject({
+    summary: { kind: 'evaluated', passed: 1, evaluatedTotal: 1 },
+    list: 'pass',
+  });
+  expect(after.checks.map((c) => c.qualifiesForRunEnd)).toEqual([false, false, false]);
+});
+
 it('keeps a pre-existing failure on an identical manual recheck until a pass', async () => {
   const { read, again } = await advisedRun('already_failing');
   const advised = {

@@ -12,7 +12,7 @@ import {
 import { type RunStore, runChecks, runVerdict } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
-import { endCheckReports, readCheckQueue } from '../background-checks/queue-read.ts';
+import { endCheckQueue, endCheckReports, readCheckQueue } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
@@ -201,11 +201,11 @@ export class ResultBundles {
           name: string;
           report: string;
           advisory: RunResultBundle['checks'][number]['advisory'] | null;
-          latest: number | null;
+          matchesQueue: number | null;
         }
-      >(`WITH targets AS (SELECT @runId run_id, @sessionId session_id, @tree end_tree), ${endCheckReports}
+      >(`WITH targets AS (SELECT @runId run_id, @sessionId session_id, @tree end_tree), ${endCheckQueue}, ${endCheckReports}
       SELECT json_extract(v.command_json,'$.name') name, json_set(v.report_json,'$.output.text','') report,
-        c.advisory, c.latest
+        c.advisory, c.matches_queue matchesQueue
       FROM verifications v LEFT JOIN end_checks c ON c.id=v.id
       WHERE v.session_id=@sessionId AND v.report_json IS NOT NULL AND json_extract(v.report_json,'$.owner.base') IS NOT 1
         AND (c.id IS NOT NULL OR (json_extract(v.report_json,'$.owner.kind')='execution'
@@ -216,8 +216,7 @@ export class ResultBundles {
     const work = this.store.getWorkRequest(snapshot.requestId);
     const reports: { name: string; report: VerificationReport }[] = [];
     const checks: RunResultBundle['checks'] = [];
-    const currentChecks: RunResultBundle['checks'] = [];
-    for (const { name, report, advisory, latest } of records) {
+    for (const { name, report, advisory, matchesQueue } of records) {
       const r = VerificationReport.safeParse(JSON.parse(report)).data;
       if (!r) continue;
       reports.push({ name, report: r });
@@ -233,12 +232,12 @@ export class ResultBundles {
         verdict: r.verdict,
         match: r.owner.kind === 'execution' && r.owner.runId === runId ? 'run' : 'end_tree',
         matchesFinalTree: r.tree === interval?.to,
+        ...(matchesQueue === 0 ? { matchesQueue: false as const } : {}),
         qualifiesForRunEnd: Boolean(
           qualifiedEndCheck(this.db, row, projection, interval?.to ?? null, r),
         ),
       };
       checks.push(check);
-      if (latest && !advisory) currentChecks.push(check);
     }
     const configured =
       Boolean(snapshot.checks?.checkIds.length) ||
@@ -385,7 +384,7 @@ export class ResultBundles {
       runId,
       status: projection.status as RunResultBundle['status'],
       verdict: runVerdict(projection, {
-        checks: runChecks(currentChecks, checkQueue, configured || checks.length > 0),
+        checks: runChecks(checks, checkQueue, configured || checks.length > 0),
         changedFilesCount:
           changes.kind === 'snapshot'
             ? new Set([

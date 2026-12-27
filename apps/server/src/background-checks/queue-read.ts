@@ -10,18 +10,27 @@ export const SHOWN_VERIFICATION = `json_extract(report_json,'$.owner.base') IS N
   OR id IN (SELECT verification_id FROM background_checks))`;
 
 export const endCheckReports = `
-  ranked_checks AS (
+  scoped_checks AS (
     SELECT t.run_id, v.command_id, v.id, v.state,
       CASE WHEN v.state='failed' AND json_extract(v.report_json,'$.state')='completed'
         AND json_extract(v.report_json,'$.verdict')='fail'
         THEN json_extract(v.report_json,'$.configRevision','$.fingerprint') END failed_launch,
-      row_number() OVER (PARTITION BY t.run_id, v.command_id ORDER BY v.ended_at DESC NULLS FIRST, v.rowid DESC) n
+      v.ended_at, v.rowid seq,
+      q.config_revision IS NULL OR (
+        q.config_revision IS json_extract(v.report_json,'$.configRevision')
+        AND (q.fingerprint IS NULL OR q.fingerprint IS json_extract(v.report_json,'$.fingerprint'))
+        AND (v.ended_at IS NULL OR v.ended_at>=q.updated_at)
+      ) matches_queue
     FROM targets t JOIN verifications v ON v.session_id=t.session_id AND v.tree=t.end_tree
+    LEFT JOIN check_queue q ON q.run_id=t.run_id AND q.command_id=v.command_id AND q.state='skipped'
     WHERE json_extract(v.report_json,'$.owner.base') IS NOT 1 AND (
       coalesce(json_extract(v.report_json,'$.owner.kind'),'manual')='manual'
       OR (json_extract(v.report_json,'$.owner.kind')='execution' AND json_extract(v.report_json,'$.owner.runId')=t.run_id)
       OR EXISTS (SELECT 1 FROM background_checks q WHERE q.session_id=t.session_id AND q.tree=t.end_tree
         AND q.verification_id=v.id AND q.state='done' AND NOT ${isBaseCheck('q')}))
+  ), ranked_checks AS (
+    SELECT *, row_number() OVER (PARTITION BY run_id, command_id, matches_queue ORDER BY ended_at DESC NULLS FIRST, seq DESC) n
+    FROM scoped_checks
   ), advised_checks AS (
     SELECT original.*, json_extract(c.value,'$.advisory') advisory
     FROM targets t JOIN runs r ON r.id=t.run_id
@@ -33,11 +42,11 @@ export const endCheckReports = `
       AND (json_extract(c.value,'$.advisory')='unavailable' OR
         (json_extract(c.value,'$.verdict')='fail' AND original.failed_launch=json_extract(c.value,'$.configRevision','$.fingerprint')))
   ), end_checks AS (
-    SELECT c.run_id, c.id, c.state, c.n=1 latest, CASE WHEN c.id=a.id OR (
+    SELECT c.run_id, c.command_id, c.id, c.state, c.matches_queue, c.n=1 AND c.matches_queue latest, CASE WHEN c.id=a.id OR (
       a.advisory<>'unavailable' AND c.n<a.n AND c.failed_launch=a.failed_launch AND NOT EXISTS (
         SELECT 1 FROM ranked_checks intervening
         WHERE intervening.run_id=c.run_id AND intervening.command_id=c.command_id
-          AND intervening.n BETWEEN c.n+1 AND a.n-1 AND intervening.failed_launch IS NOT a.failed_launch
+          AND intervening.matches_queue=c.matches_queue AND intervening.n BETWEEN c.n+1 AND a.n-1 AND intervening.failed_launch IS NOT a.failed_launch
       )) THEN a.advisory END advisory
     FROM ranked_checks c LEFT JOIN advised_checks a ON a.run_id=c.run_id AND a.command_id=c.command_id
   )`;
@@ -60,15 +69,16 @@ export const endCheckQueue = `
       AND json_extract(c.value,'$.verdict')='unverified' AND json_extract(c.value,'$.advisory')='unavailable'
       AND json_extract(c.value,'$.verificationId') IS NULL
   ), queued AS (
-    SELECT t.run_id, q.session_id, q.command_id, q.config_revision, q.state, q.reason, q.attempts, q.rowid seq
+    SELECT t.run_id, q.session_id, q.command_id, q.config_revision, q.fingerprint, q.updated_at, q.state, q.reason, q.attempts, q.rowid seq,
+      row_number() OVER (PARTITION BY t.run_id,q.command_id ORDER BY q.run_id=t.run_id DESC,q.rowid DESC) n
     FROM targets t JOIN background_checks q ON q.session_id=t.session_id AND q.tree=t.end_tree
     WHERE NOT ${isBaseCheck('q')}
   ), check_queue AS (
     SELECT q.*, q.state='skipped' AND d.command_id IS NOT NULL dropped
     FROM queued q LEFT JOIN dropped_checks d ON d.run_id=q.run_id AND d.command_id=q.command_id
-    WHERE q.state<>'done'
+    WHERE q.n=1 AND q.state<>'done'
     UNION ALL
-    SELECT d.run_id, d.session_id, d.command_id, NULL, 'skipped', 'start_failed', 0, NULL, 1
+    SELECT d.run_id, d.session_id, d.command_id, NULL, NULL, NULL, 'skipped', 'start_failed', 0, NULL, 1, 1
     FROM dropped_checks d WHERE NOT EXISTS (
       SELECT 1 FROM queued q WHERE q.run_id=d.run_id AND q.command_id=d.command_id
     )
@@ -93,6 +103,35 @@ export function queuedCheckNames(db: Db, runId: string) {
   return new Map(rows.map(({ commandId, name }) => [commandId, name]));
 }
 
+function queueEntry({ dropped, ...entry }: CheckQueueEntry & { dropped: number }): CheckQueueEntry {
+  return {
+    ...entry,
+    ...(dropped ? { advisory: 'unavailable' as const } : {}),
+    ...(entry.reason?.startsWith(MISSING_PREFIX)
+      ? {
+          reason: 'command_not_found' as const,
+          missingCommand: entry.reason.slice(MISSING_PREFIX.length),
+        }
+      : {}),
+  };
+}
+
+export function skippedRunChecks(db: Db, runId: string) {
+  return db
+    .prepare<[string], CheckQueueEntry & { dropped: number }>(
+      `WITH targets AS (SELECT run_id,session_id,end_tree FROM result_run_targets WHERE run_id=?),
+      ${endCheckQueue}, ${endCheckReports}
+     SELECT q.command_id commandId, ${checkName} name, q.state, q.reason, q.attempts, q.dropped
+     FROM check_queue q JOIN work_sessions s ON s.id=q.session_id
+     WHERE q.state='skipped' AND NOT EXISTS (
+        SELECT 1 FROM end_checks c WHERE c.run_id=q.run_id AND c.command_id=q.command_id
+          AND c.latest AND c.state IN ('passed','failed') AND c.advisory IS NOT 'unavailable'
+     ) ORDER BY q.seq`,
+    )
+    .all(runId)
+    .map(queueEntry);
+}
+
 export function readCheckQueue(
   db: Db,
   sessionId: string,
@@ -106,14 +145,5 @@ export function readCheckQueue(
        FROM check_queue q JOIN work_sessions s ON s.id=q.session_id ORDER BY q.seq`,
     )
     .all(sessionId, runId, endTree ?? (runId === null ? null : directRunTree(runId)))
-    .map(({ dropped, ...entry }) => ({
-      ...entry,
-      ...(dropped ? { advisory: 'unavailable' as const } : {}),
-      ...(entry.reason?.startsWith(MISSING_PREFIX)
-        ? {
-            reason: 'command_not_found' as const,
-            missingCommand: entry.reason.slice(MISSING_PREFIX.length),
-          }
-        : {}),
-    }));
+    .map(queueEntry);
 }

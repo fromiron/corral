@@ -733,6 +733,27 @@ it.each([
         );
       }, WAIT);
       expect(work.checks?.some((check) => check.commandId === 'missing')).toBe(false);
+      await f.handoffs.rediscuss(f.id, started.commandId, {
+        commandId: 'discuss_checks',
+        mode: 'mock',
+      });
+      const meeting = await new MeetingsApi(f.options).view(f.id);
+      expect(meeting?.rounds.at(-1)?.workResult).toMatchObject({
+        diagnostics: { runId: work.currentRunId },
+        phase: 'completed',
+        checks: expect.arrayContaining([
+          expect.objectContaining({ name: 'unit', verdict: 'pass' }),
+          expect.objectContaining({ name: 'lint', verdict: 'fail', reason: 'already_failing' }),
+        ]),
+        additionalChecks: [
+          {
+            name: 'missing',
+            reason: 'command_not_found',
+            missingCommand: 'corral-missing-handoff-check',
+          },
+        ],
+      });
+      expect(current().runIds).toEqual(work.runIds);
     }
     const status = await f.options.fetch(f.server.url + '/api/v1/assistant/status');
     const row = ((await status.json()) as WorkspaceStatus).finished.rows.find(

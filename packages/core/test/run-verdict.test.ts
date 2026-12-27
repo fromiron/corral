@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { emptyProjection } from '../src/projection.ts';
-import { runVerdict } from '../src/run-verdict.ts';
+import { runChecks, runVerdict } from '../src/run-verdict.ts';
 
 const attempt = (requestId: string, retryIndex: number, status: 'completed' | 'failed') => ({
   intent: { requestId, retryIndex, owner: { id: 'exec' } },
@@ -52,4 +52,46 @@ it('does not clear a failed tool when another tool finishes or the run succeeds'
     evidenceAuthority: 'simulated',
     nextAction: 'inspect_failure',
   });
+});
+
+it('counts a partial check set once per command, separately from waiting and baseline failures', () => {
+  const lint = {
+    commandId: 'lint',
+    name: 'Lint',
+    state: 'completed',
+    verdict: 'pass',
+    matchesFinalTree: true,
+  } as const;
+  const unit = {
+    commandId: 'unit',
+    name: 'Unit',
+    state: 'skipped',
+    reason: 'start_failed',
+    attempts: 1,
+  } as const;
+  const checks = [
+    lint,
+    { ...lint, commandId: 'old', verdict: 'fail', advisory: 'already_failing' },
+  ] as const;
+  const queue = [unit, unit];
+  expect(runChecks(checks, queue, true)).toEqual({
+    kind: 'evaluated',
+    passed: 1,
+    evaluatedTotal: 1,
+    unconfiguredSiblings: 0,
+    unconfirmed: 1,
+  });
+  expect(
+    runChecks(
+      checks,
+      [...queue, { ...unit, commandId: 'e2e', state: 'waiting', reason: 'slots_held' }],
+      true,
+    ),
+  ).toEqual({ kind: 'running', completed: 1, total: 2, unconfirmed: 1 });
+  expect(runChecks([{ ...lint, verdict: 'inconclusive' }], queue, true)).toEqual({
+    kind: 'not_run',
+    unconfirmed: 2,
+  });
+  expect(runChecks([], [unit], false)).toEqual({ kind: 'not_run', unconfirmed: 1 });
+  expect(runChecks([], [], false)).toEqual({ kind: 'unconfigured' });
 });
