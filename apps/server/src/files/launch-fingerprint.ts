@@ -101,11 +101,6 @@ export async function executablePath(
   throw new Error('registered executable is unavailable');
 }
 
-async function executableIdentity(program: string, path: string) {
-  const content = await fileHash(path);
-  return /[\\/]/.test(program) || isAbsolute(program) ? content : hash({ path, content });
-}
-
 /** Private launch identity: public records receive only the resulting hash. */
 export async function launchFingerprint(
   directory: string,
@@ -141,7 +136,7 @@ export async function launchFingerprint(
     fingerprint: hash({
       revision,
       command,
-      executable: await executableIdentity(program, executable),
+      executable: await fileHash(executable),
       files,
       ...(external.length ? { external } : {}),
       nodeVersion: process.version,
@@ -219,7 +214,7 @@ export async function treeLaunchFingerprint(
     throw new Error('registered executable is unavailable');
   const executable = inTree(program)
     ? inside?.hash
-    : await executableIdentity(program, await executablePath(program, sourceDirectory));
+    : await fileHash(await executablePath(program, sourceDirectory));
   const files: Record<string, string | null> = {};
   for (const name of inputs) {
     const entry = isAbsolute(name) ? null : found.get(name);
