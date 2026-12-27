@@ -2,6 +2,7 @@ import type { FileChangeView, VerificationResultView } from '@corral/client';
 import {
   type ProofBriefView,
   type ReviewGuideView,
+  type RunResultBundle,
   TERMINAL_RUN_STATUSES,
   type VisualScenarioConfig,
 } from '@corral/contracts';
@@ -18,20 +19,36 @@ import { shownCriteria } from '../../../workbench/runResult.ts';
 import { readWorkspaceAgain, useWorkspaceVersion } from '../../../workbench/workspaceEvents.ts';
 import type { GuideActions } from './ReviewGuideSection.tsx';
 
+export function recordedCriteria(saved: RunResultBundle['criteria']) {
+  return {
+    latestVerdict: saved.latestVerdict,
+    criteriaSource: saved.source,
+    criteriaMatrix: {
+      kind: 'criteria_matrix' as const,
+      rows: saved.rows,
+      unlinkedChecks: [],
+      latestVerdict: saved.latestVerdict,
+      provenance: saved.provenance ?? { kind: 'unavailable' as const, reason: 'not_run' as const },
+    },
+  };
+}
+
 export function useBriefSelection(
   sessionId: string,
   brief: ProofBriefView | null,
   active: boolean,
+  scope: 'answer' | 'current' = 'answer',
 ) {
   const t = useTranslations('ReviewEvidence');
   const { workspaces } = useServices();
   const held = useBriefAnchor(sessionId);
-  const anchor = active ? held : null;
-  const requested = anchor?.criterion !== undefined ? anchor : null;
   const current =
-    requested &&
-    brief?.criteriaRef?.runId === requested.runId &&
-    brief.criteriaRef.versionId === requested.versionId;
+    held?.criterion !== undefined &&
+    brief?.criteriaRef?.runId === held.runId &&
+    brief.criteriaRef.versionId === held.versionId;
+  const anchor =
+    active && (scope === 'answer' || current || held?.criterion === undefined) ? held : null;
+  const requested = anchor?.criterion !== undefined ? anchor : null;
   const past = requested?.versionId && !current ? requested : null;
   const read = useReading(JSON.stringify([sessionId, past?.at]), '', async () => {
     if (!past) return null;
@@ -56,18 +73,7 @@ export function useBriefSelection(
       ? {
           ...brief,
           criteriaRef: { runId: past.runId, versionId: saved.versionId },
-          latestVerdict: saved.latestVerdict,
-          criteriaSource: saved.source,
-          criteriaMatrix: {
-            kind: 'criteria_matrix' as const,
-            rows: saved.rows,
-            unlinkedChecks: [],
-            latestVerdict: saved.latestVerdict,
-            provenance: saved.provenance ?? {
-              kind: 'unavailable' as const,
-              reason: 'not_run' as const,
-            },
-          },
+          ...recordedCriteria(saved),
         }
       : null;
   return {

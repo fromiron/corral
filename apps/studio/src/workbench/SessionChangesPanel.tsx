@@ -502,6 +502,7 @@ export function SessionChangesPanel({
             session={session}
             search={search}
             opening={opening}
+            briefRequested={briefed}
             onSearch={(patch) => onReviewChange({ ...search, ...patch })}
             rangeSlot={rangeSlot}
             onPrepareCopy={() => choose('git')}

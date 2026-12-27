@@ -22,7 +22,7 @@ import {
   PanelRight,
 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { Fragment, type ReactNode, useId, useState } from 'react';
+import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import type { CriterionTarget } from './briefAnchor.ts';
@@ -150,14 +150,14 @@ export function RunResult({
   const t = useTranslations('RunResult');
   const verdictLabel = useTranslations('RunVerdict');
   const workLabel = useTranslations('WorkResult');
-  const checkLabel = useTranslations('Checks');
   const identity = useTranslations('RunIdentity');
   const panelLabel = useTranslations('SessionPanel');
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
   const { workspaces } = useServices();
-  const [comparing, setComparing] = useState(false);
+  const [comparing, setComparing] = useState<number | 'review' | null>(null);
+  const comparison = useRef(0);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const id = useId();
@@ -209,6 +209,27 @@ export function RunResult({
     );
   }
   const { verdict } = bundle;
+  const review = async (button: HTMLElement, criterion?: CriterionTarget) => {
+    if (criterion && (bundle.source !== 'worktree' || !bundle.target))
+      return onOpenBrief(criterion);
+    if (bundle.source !== 'worktree') return onOpenChanges({ scope: 'run', runId });
+    const action = criterion?.criterion ?? 'review';
+    if (comparing === action) return;
+    button.focus({ preventScroll: true });
+    const request = ++comparison.current;
+    setComparing(action);
+    const [search, opening] = await reviewFromAnswer(
+      workspaces,
+      bundle,
+      criterion ? { criterion, latest } : undefined,
+    );
+    if (request !== comparison.current) return;
+    setComparing(null);
+    if (!button.isConnected || document.activeElement !== button) return;
+    if (criterion && !('runId' in opening) && !opening.criteriaUnavailable)
+      return onOpenBrief(criterion);
+    onOpenChanges(search, opening);
+  };
   const missingReview =
     bundle.source === 'worktree' &&
     verdict?.nextAction === 'none' &&
@@ -294,17 +315,8 @@ export function RunResult({
             <Button
               variant="secondary"
               size="compact"
-              aria-busy={comparing || undefined}
-              onClick={async ({ currentTarget }) => {
-                if (comparing) return;
-                if (bundle.source !== 'worktree') return onOpenChanges({ scope: 'run', runId });
-                currentTarget.focus({ preventScroll: true });
-                setComparing(true);
-                const destination = await reviewFromAnswer(workspaces, bundle);
-                setComparing(false);
-                if (currentTarget.isConnected && document.activeElement === currentTarget)
-                  onOpenChanges(...destination);
-              }}
+              aria-busy={comparing === 'review' || undefined}
+              onClick={({ currentTarget }) => review(currentTarget)}
             >
               {verdictLabel('review')}
             </Button>
@@ -358,9 +370,7 @@ export function RunResult({
             ) : null}
             <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
-            {labelLists ? (
-              <span className="text-muted-foreground">{checkLabel('title')}</span>
-            ) : null}
+            {labelLists ? <span className="text-muted-foreground">{t('latestChecks')}</span> : null}
             <RunResultChecks
               checks={checks}
               queue={queue}
@@ -368,10 +378,11 @@ export function RunResult({
             />
             <Criteria
               criteria={bundle.criteria}
+              comparing={comparing}
               onOpen={
                 briefed
-                  ? (criterion) =>
-                      onOpenBrief({
+                  ? (criterion, button) =>
+                      review(button, {
                         criterion,
                         runId,
                         versionId: bundle.criteria.versionId,
@@ -785,10 +796,12 @@ export function RunResultChecks({
 
 function Criteria({
   criteria,
+  comparing,
   onOpen,
 }: {
   criteria: RunResultBundle['criteria'];
-  onOpen: ((criterion: number) => void) | undefined;
+  comparing: number | 'review' | null;
+  onOpen: ((criterion: number, button: HTMLElement) => void) | undefined;
 }) {
   const t = useTranslations('RunResult');
   const rows = shownCriteria(criteria.rows);
@@ -820,7 +833,8 @@ function Criteria({
               <button
                 type="button"
                 data-criterion={row.index}
-                onClick={() => onOpen(row.index)}
+                aria-busy={comparing === row.index || undefined}
+                onClick={({ currentTarget }) => onOpen(row.index, currentTarget)}
                 className={cn(recordRow, 'flex-wrap gap-y-0')}
               >
                 {said}

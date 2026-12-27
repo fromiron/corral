@@ -20,6 +20,7 @@ export interface ReviewBarProps {
   comments: ReviewCommentView[];
   changes: ChangeSetView;
   changed: number;
+  comparisonReady: boolean;
   decidable: boolean;
   judged: boolean;
   linked: boolean;
@@ -48,6 +49,7 @@ export function ReviewBar({
   runId,
   runNumber,
   changed,
+  comparisonReady,
   staleEvidence,
   composing,
   comments,
@@ -111,6 +113,7 @@ export function ReviewBar({
     sessionId,
     held: active,
     changed,
+    review: { tree: changes.to, revision: changed, ready: comparisonReady, refresh: onConflict },
     runNumber,
     quiet: pressing || composing,
     silent: !judged,

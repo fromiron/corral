@@ -1160,7 +1160,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             visible={onScreen && selectedKind === 'changes' && !auxiliary}
             checksRunId={checksRunId}
             copyChanged={runStates(runs)}
-            opening={search.review ? reviewOpening : undefined}
+            opening={reviewOpening}
             reviewSearch={
               search.review && selectedKind === 'changes'
                 ? {
@@ -1182,8 +1182,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             }
             mergeBranch={search.merge}
             onReviewChange={(review) => {
-              if (review?.scope !== search.scope || review?.runId !== search.runId)
-                setReviewOpening(undefined);
               frame.writeTab({
                 panel: 'changes',
                 review: review ? true : undefined,

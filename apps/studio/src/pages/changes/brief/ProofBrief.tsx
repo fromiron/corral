@@ -103,7 +103,6 @@ export function ProofBrief({
   application,
   fileLink,
   anchor,
-  historical,
   criteriaUnavailable,
   staleSaidBelow = false,
 }: {
@@ -114,7 +113,6 @@ export function ProofBrief({
   application?: 'applyReady' | 'applied' | null | undefined;
   fileLink?: ((path: string) => ReactElement) | undefined;
   anchor?: BriefAnchor | null | undefined;
-  historical?: string | undefined;
   criteriaUnavailable?: boolean;
   reports?: ReadonlyMap<string, VerificationResultView>;
   scenarios?: readonly VisualScenarioConfig[];
@@ -277,12 +275,11 @@ export function ProofBrief({
       ) : null}
       {!criteriaEmpty && (
         <CriteriaMatrix
-          title={historical}
           block={{ ...brief.criteriaMatrix, rows: visibleCriteria }}
           sessionId={brief.sessionId}
           source={brief.criteriaSource}
           {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
-          criterionActions={historical ? undefined : criterionActions}
+          criterionActions={criterionActions}
           anchor={anchor ?? null}
         />
       )}
@@ -359,7 +356,12 @@ export function ProofBriefPanel({
   const reading = useProofBrief({ session, shown, copyChanged, desk, readOnly, prRefresh });
   const { read, again, brief, loaded } = reading;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
-  const selection = useBriefSelection(session.sessionId, brief, shown && desk && !!reading.current);
+  const selection = useBriefSelection(
+    session.sessionId,
+    brief,
+    shown && desk && !!reading.current,
+    'current',
+  );
   if (!brief)
     return read.state === 'failed' &&
       read.error instanceof ApiError &&
@@ -396,7 +398,7 @@ export function ProofBriefPanel({
           </div>
         ) : null}
         <ProofBrief
-          brief={selection.brief ?? brief}
+          brief={brief}
           staleSaidBelow={!readOnly && !unchanged}
           {...(loaded ? { reports: loaded.reports, scenarios: loaded.scenarios } : {})}
           files={loaded?.files}
@@ -413,7 +415,6 @@ export function ProofBriefPanel({
             ))
           }
           anchor={selection.anchor}
-          historical={selection.historical}
           criteriaUnavailable={selection.unavailable}
           imageUrl={reading.imageUrl}
           onCapture={reading.onCapture}
