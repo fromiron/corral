@@ -1795,6 +1795,7 @@
     "queueHeldTextLimit": "The request left the queue and is held in this tab. A request holds up to {max, number} text attachments. Remove {over, number} from the draft and try again.",
     "queueHeldImageLimit": "The request left the queue and is held in this tab. You can attach up to {max, number} images. Remove {over, number} from the draft and try again.",
     "queueHeldDraftChanged": "The request left the queue and is held in this tab. The draft changed in another window. Copy your edits before reloading this tab.",
+    "queueHeldDraftBlocked": "Couldn’t add the request to the draft. Both drafts and the request held in this tab are unchanged. Copy your edits, then reload this tab.",
     "queueHeldStorage": "The request left the queue and is held in this tab. Couldn’t save the draft. Check your browser storage and try again.",
     "queueRestoreToDraft": "Add to draft",
     "queueDraftChanged": "Not moved. The draft changed in another window. The input is unchanged.",

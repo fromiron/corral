@@ -485,8 +485,11 @@ export function useComposerDraft({
         ...(merged.images.length ? { images: merged.images } : {}),
       };
       const saved = storeComposerDraft(session.sessionId, next, latest?.stamp);
-      if (saved !== 'stored')
-        return sessions(saved === 'changed' ? 'queueHeldDraftChanged' : 'queueHeldStorage');
+      if (saved === 'unavailable') return sessions('queueHeldStorage');
+      if (saved === 'changed')
+        return sessions(
+          mode === 'restore' && !latest ? 'queueHeldDraftBlocked' : 'queueHeldDraftChanged',
+        );
       nextWrite.current = { onChanged: null };
       if (latest) {
         setSkill(base.skill);
