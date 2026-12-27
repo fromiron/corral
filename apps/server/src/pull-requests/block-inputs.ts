@@ -22,10 +22,10 @@ import {
   type RunStatus,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { type RunSnapshot, shareableVisuals } from '@corral/core';
+import { type RunSnapshot, shareableVisuals, summarizeChecks } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupFor } from '../attempt-groups/read.ts';
-import { readCheckQueue } from '../background-checks/queue-read.ts';
+import { readCheckQueue, readRunChecks } from '../background-checks/queue-read.ts';
 import { observedPair, type RecordedChecks } from './evidence.ts';
 
 export const FILES_KEPT = 2000;
@@ -176,17 +176,22 @@ function attemptLabel(index: number): string {
   return index < 26 ? suffix : String.fromCharCode(64 + Math.floor(index / 26)) + suffix;
 }
 
-function checkCounts(testing: Fact<PrTesting> | null): PrAttemptRow['checks'] {
-  if (testing?.state !== 'ready') return null;
-  const checks = testing.value.checks;
-  const count = (...verdicts: PrTesting['checks'][number]['verdict'][]) =>
-    checks.filter((check) => verdicts.includes(check.verdict)).length;
+function checkCounts({
+  checks,
+  checkQueue,
+}: {
+  checks: Parameters<typeof summarizeChecks>[0];
+  checkQueue: CheckQueueEntry[];
+}): PrAttemptRow['checks'] {
+  const { passed, failed, pending, advised, unconfirmed } = summarizeChecks(checks, checkQueue);
+  const inconclusive = unconfirmed.filter((check) => check.reason === 'inconclusive').length;
   return {
-    passed: count('passed'),
-    failed: count('failed'),
-    inconclusive: count('inconclusive'),
-    running: count('running', 'queued'),
-    notRun: count('skipped', 'not_run'),
+    passed: passed.length,
+    failed: failed.length,
+    inconclusive:
+      inconclusive + advised.filter((check) => check.advisory === 'baseline_unavailable').length,
+    running: pending.length,
+    notRun: unconfirmed.length - inconclusive,
   };
 }
 
@@ -435,8 +440,13 @@ export class PrBlockInputs {
     try {
       const testing = this.testing(sessionId, tree);
       const attempt = input.attempt;
-      const checks =
-        attempt.state === 'ready' && attempt.value.endTree === tree ? checkCounts(testing) : null;
+      const runId =
+        attempt.state === 'ready' && attempt.value.endTree === tree
+          ? attempt.value.this.runId
+          : null;
+      const checks = runId
+        ? checkCounts(readRunChecks(this.deps.db, sessionId, runId, tree))
+        : null;
       return {
         ...input,
         testing,
@@ -502,17 +512,6 @@ export class PrBlockInputs {
         ? await this.deps.bundle(member.sessionId, member.runId).catch(() => null)
         : null);
     const changes = bundle?.changes.kind === 'snapshot' ? bundle.changes : null;
-    const testing =
-      changes && bundle
-        ? testingFact(
-            {
-              registered: [],
-              runsNewestFirst: [...bundle.checks].reverse(),
-            },
-            changes.to,
-            bundle.checkQueue,
-          )
-        : null;
     const proposed = row ? undefined : member.externalAgent;
     const model =
       row?.driver.kind === 'acp'
@@ -527,7 +526,7 @@ export class PrBlockInputs {
         row?.driver ?? (proposed ? { kind: 'acp', preset: proposed.preset } : { kind: 'corral' }),
       runId: member.runId,
       status,
-      checks: checkCounts(testing),
+      checks: changes && bundle ? checkCounts(bundle) : null,
       files: changes?.files.length ?? null,
       claims:
         bundle?.claimReport === 'present'

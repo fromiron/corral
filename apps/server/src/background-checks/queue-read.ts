@@ -1,9 +1,15 @@
-import type { CheckQueueEntry, CheckQueueReason } from '@corral/contracts';
+import {
+  type CheckQueueEntry,
+  type CheckQueueReason,
+  type RunResultBundle,
+  VerificationReport,
+} from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 
-export const directRunTree = (runId: string) => 'direct:' + runId;
+const DIRECT_PREFIX = 'direct:';
+export const directRunTree = (runId: string) => DIRECT_PREFIX + runId;
 
-export const isBaseCheck = (queue: 'q' | 'background_checks') =>
+export const isBaseCheck = (queue: 'q' | 'prior' | 'background_checks') =>
   `EXISTS (SELECT 1 FROM result_run_targets target WHERE target.run_id=${queue}.run_id AND target.end_tree<>${queue}.tree)`;
 
 export const SHOWN_VERIFICATION = `json_extract(report_json,'$.owner.base') IS NOT 1 AND (coalesce(json_extract(report_json,'$.owner.kind'),'')!='background'
@@ -29,8 +35,9 @@ export const endCheckReports = `
       OR EXISTS (SELECT 1 FROM background_checks q WHERE q.session_id=t.session_id AND q.tree=t.end_tree
         AND q.verification_id=v.id AND q.state='done' AND NOT ${isBaseCheck('q')}))
   ), ranked_checks AS (
-    SELECT *, row_number() OVER (PARTITION BY run_id, command_id, matches_queue ORDER BY ended_at DESC NULLS FIRST, seq DESC) n
+    SELECT *, row_number() OVER history n, matches_queue AND sum(matches_queue) OVER history=1 latest
     FROM scoped_checks
+    WINDOW history AS (PARTITION BY run_id, command_id ORDER BY ended_at DESC NULLS FIRST, seq DESC)
   ), advised_checks AS (
     SELECT original.*, json_extract(c.value,'$.advisory') advisory
     FROM targets t JOIN runs r ON r.id=t.run_id
@@ -42,11 +49,11 @@ export const endCheckReports = `
       AND (json_extract(c.value,'$.advisory')='unavailable' OR
         (json_extract(c.value,'$.verdict')='fail' AND original.failed_launch=json_extract(c.value,'$.configRevision','$.fingerprint')))
   ), end_checks AS (
-    SELECT c.run_id, c.command_id, c.id, c.state, c.matches_queue, c.n=1 AND c.matches_queue latest, CASE WHEN c.id=a.id OR (
+    SELECT c.run_id, c.command_id, c.id, c.state, c.matches_queue, c.latest, CASE WHEN c.id=a.id OR (
       a.advisory<>'unavailable' AND c.n<a.n AND c.failed_launch=a.failed_launch AND NOT EXISTS (
         SELECT 1 FROM ranked_checks intervening
         WHERE intervening.run_id=c.run_id AND intervening.command_id=c.command_id
-          AND intervening.matches_queue=c.matches_queue AND intervening.n BETWEEN c.n+1 AND a.n-1 AND intervening.failed_launch IS NOT a.failed_launch
+          AND intervening.n BETWEEN c.n+1 AND a.n-1 AND intervening.failed_launch IS NOT a.failed_launch
       )) THEN a.advisory END advisory
     FROM ranked_checks c LEFT JOIN advised_checks a ON a.run_id=c.run_id AND a.command_id=c.command_id
   )`;
@@ -71,8 +78,15 @@ export const endCheckQueue = `
   ), queued AS (
     SELECT t.run_id, q.session_id, q.command_id, q.config_revision, q.fingerprint, q.updated_at, q.state, q.reason, q.attempts, q.rowid seq,
       row_number() OVER (PARTITION BY t.run_id,q.command_id ORDER BY q.run_id=t.run_id DESC,q.rowid DESC) n
-    FROM targets t JOIN background_checks q ON q.session_id=t.session_id AND q.tree=t.end_tree
-    WHERE NOT ${isBaseCheck('q')}
+    FROM targets t JOIN background_checks q ON q.session_id=t.session_id
+      AND q.tree=coalesce(t.end_tree,'${DIRECT_PREFIX}' || t.run_id)
+    LEFT JOIN run_check_revisions selected ON selected.run_id=t.run_id
+    WHERE NOT ${isBaseCheck('q')} AND (t.run_id IS NULL OR q.config_revision=coalesce(selected.config_revision, (
+      SELECT prior.config_revision FROM background_checks prior JOIN runs owner ON owner.id=prior.run_id
+      WHERE prior.session_id=t.session_id AND prior.tree=q.tree AND NOT ${isBaseCheck('prior')}
+        AND owner.rowid<=(SELECT rowid FROM runs WHERE id=t.run_id)
+      ORDER BY owner.rowid DESC, prior.rowid DESC LIMIT 1
+    )))
   ), check_queue AS (
     SELECT q.*, q.state='skipped' AND d.command_id IS NOT NULL dropped
     FROM queued q LEFT JOIN dropped_checks d ON d.run_id=q.run_id AND d.command_id=q.command_id
@@ -95,9 +109,9 @@ const checkName = `coalesce(
 export function queuedCheckNames(db: Db, runId: string) {
   const rows = db
     .prepare<[string], { commandId: string; name: string }>(
-      `SELECT q.command_id commandId, ${checkName} name
-       FROM result_run_targets t JOIN background_checks q ON q.session_id=t.session_id AND q.tree=t.end_tree
-       JOIN work_sessions s ON s.id=q.session_id WHERE t.run_id=? AND NOT ${isBaseCheck('q')}`,
+      `WITH targets AS (SELECT run_id,session_id,end_tree FROM result_run_targets WHERE run_id=?), ${endCheckQueue}
+       SELECT q.command_id commandId, ${checkName} name
+       FROM queued q JOIN work_sessions s ON s.id=q.session_id WHERE q.n=1`,
     )
     .all(runId);
   return new Map(rows.map(({ commandId, name }) => [commandId, name]));
@@ -125,7 +139,7 @@ export function skippedRunChecks(db: Db, runId: string) {
      FROM check_queue q JOIN work_sessions s ON s.id=q.session_id
      WHERE q.state='skipped' AND NOT EXISTS (
         SELECT 1 FROM end_checks c WHERE c.run_id=q.run_id AND c.command_id=q.command_id
-          AND c.latest AND c.state IN ('passed','failed') AND c.advisory IS NOT 'unavailable'
+          AND c.latest AND c.state IN ('running','passed','failed') AND c.advisory IS NOT 'unavailable'
      ) ORDER BY q.seq`,
     )
     .all(runId)
@@ -144,6 +158,51 @@ export function readCheckQueue(
        SELECT q.command_id commandId, ${checkName} name, q.state, q.reason, q.attempts, q.dropped
        FROM check_queue q JOIN work_sessions s ON s.id=q.session_id ORDER BY q.seq`,
     )
-    .all(sessionId, runId, endTree ?? (runId === null ? null : directRunTree(runId)))
+    .all(sessionId, runId, endTree)
     .map(queueEntry);
+}
+
+export function readRunChecks(db: Db, sessionId: string, runId: string, tree: string | null) {
+  const checkQueue = readCheckQueue(db, sessionId, runId, tree);
+  const records = db
+    .prepare<
+      { sessionId: string; runId: string; tree: string | null },
+      {
+        name: string;
+        report: string;
+        advisory: RunResultBundle['checks'][number]['advisory'] | null;
+        matchesQueue: number | null;
+      }
+    >(`WITH targets AS (SELECT @runId run_id, @sessionId session_id, @tree end_tree), ${endCheckQueue}, ${endCheckReports}
+    SELECT json_extract(v.command_json,'$.name') name, json_set(v.report_json,'$.output.text','') report,
+      c.advisory, c.matches_queue matchesQueue
+    FROM verifications v LEFT JOIN end_checks c ON c.id=v.id
+    WHERE v.session_id=@sessionId AND v.report_json IS NOT NULL AND json_extract(v.report_json,'$.owner.base') IS NOT 1
+      AND (c.id IS NOT NULL OR (json_extract(v.report_json,'$.owner.kind')='execution'
+        AND json_extract(v.report_json,'$.owner.runId')=@runId))
+    ORDER BY v.ended_at NULLS LAST, v.rowid`)
+    .all({ sessionId, runId, tree });
+  const checks: (Omit<RunResultBundle['checks'][number], 'qualifiesForRunEnd'> & {
+    report: VerificationReport;
+  })[] = [];
+  for (const { name, report, advisory, matchesQueue } of records) {
+    const r = VerificationReport.safeParse(JSON.parse(report)).data;
+    if (!r) continue;
+    checks.push({
+      name,
+      report: r,
+      ...(advisory ? { advisory } : {}),
+      verificationId: r.verificationId,
+      commandId: r.commandId,
+      configRevision: r.configRevision,
+      fingerprint: r.fingerprint,
+      tree: r.tree,
+      state: r.state,
+      verdict: r.verdict,
+      match: r.owner.kind === 'execution' && r.owner.runId === runId ? 'run' : 'end_tree',
+      matchesFinalTree: r.tree === tree,
+      ...(matchesQueue === 0 ? { matchesQueue: false as const } : {}),
+    });
+  }
+  return { checks, checkQueue };
 }

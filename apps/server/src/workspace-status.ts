@@ -51,7 +51,9 @@ function finishedResults(db: Db, rows: WorkRow[]) {
           WHEN state='failed' THEN 'fail'
           WHEN state='passed' THEN 'pass'
           ELSE 'partial' END standing
-      FROM end_checks WHERE latest
+      FROM end_checks c WHERE c.latest AND NOT EXISTS (
+        SELECT 1 FROM check_queue q WHERE q.run_id=c.run_id AND q.command_id=c.command_id AND q.state<>'skipped'
+      )
       UNION ALL
       SELECT q.run_id, CASE WHEN q.state='skipped' THEN 'partial' ELSE 'waiting' END
       FROM check_queue q WHERE q.state<>'skipped' OR NOT EXISTS (

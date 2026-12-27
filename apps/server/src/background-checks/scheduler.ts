@@ -278,6 +278,12 @@ export class BackgroundChecks {
               PARSER_VERSION,
             );
         }
+        const selected = this.db
+          .prepare(
+            'INSERT OR IGNORE INTO run_check_revisions (run_id, config_revision) VALUES (?, ?)',
+          )
+          .run(runId, checks.revision);
+        if (!selected.changes) return;
         for (const commandId of checks.commandIds) {
           insert.run(
             this.newId(),
