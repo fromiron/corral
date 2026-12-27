@@ -208,7 +208,7 @@ export function SettingsScreen({
           ) : desktop ? (
             <div className="app-topbar border-b-0" />
           ) : null}
-          <div className="min-h-0 min-w-0 flex-1">
+          <div className="isolate min-h-0 min-w-0 flex-1">
             <SettingsContent
               key={`${here}:${section === 'general' ? generalVisit : ''}`}
               section={section}
