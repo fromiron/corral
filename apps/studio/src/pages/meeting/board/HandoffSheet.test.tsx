@@ -105,7 +105,7 @@ const board = {
   cards: [
     card('a', { title: 'Server first' }),
     card('b', { title: 'Device first' }),
-    card('agreed', { kind: 'agreement', text: 'Never overwrite' }),
+    card('agreed', { kind: 'agreement', title: 'Safety', text: 'Never overwrite' }),
     card('unsure', { kind: 'unverified', text: 'Clocks agree' }),
   ],
   alternativeGroups: [
@@ -294,7 +294,7 @@ it('hands off what the panel shows: the choices, the agreements and what is stil
   const sheet = await mount();
   expect(sheet.field('goal').value).toBe('decidedGoal Server first');
   expect(sheet.lines('decided')).toEqual(['Copies: Server first']);
-  expect(sheet.lines('agreed')).toEqual(['Never overwrite']);
+  expect(sheet.lines('agreed')).toEqual(['Safety (Never overwrite)']);
   expect(sheet.lines('undecided')).toEqual(['Clocks agree']);
   await sheet.write('goal', 'Bring lost text back');
   await sheet.write('criteria', 'A lost draft opens\n\nNothing is overwritten');
@@ -306,7 +306,7 @@ it('hands off what the panel shows: the choices, the agreements and what is stil
     remainingDissent: ['Clocks agree'],
     rejectedAlternatives: ['Which copy wins?: Device first (Text of b)'],
     scope: ['Which copy wins?: Server first (Text of a)'],
-    agreements: ['Never overwrite'],
+    agreements: ['Safety (Never overwrite)'],
   });
   expect(adopted?.minutesId).toBeUndefined();
   const sent = sheet.api.send.mock.calls[0]?.[1];
@@ -519,7 +519,7 @@ it('merges bare minutes with ruled options and honors removal of a named criteri
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[0]?.[1].content).toMatchObject({
     scope: [],
-    agreements: ['Never overwrite'],
+    agreements: ['Safety (Never overwrite)'],
     acceptanceCriteria: ['Only this'],
     rejectedAlternatives: ['Which copy wins?: Device first (Text of b)'],
   });

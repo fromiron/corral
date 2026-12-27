@@ -7,7 +7,7 @@ import {
   type ModelChoice,
   SECRETARY_ID,
 } from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import { meetingCardLine, type WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
@@ -385,7 +385,7 @@ export function HandoffSheet({
                   <Line
                     key={id}
                     icon={<Check className="size-4 text-success" />}
-                    text={card.text}
+                    text={view.board ? meetingCardLine(view.board, card) : card.text}
                   />
                 ))}
               </Lines>

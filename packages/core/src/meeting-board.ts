@@ -141,6 +141,7 @@ function withNotes(board: MeetingBoardState, added: Notes) {
       return card.cardId;
     }
     const gained = {
+      ...(!same.title && card.title ? { title: card.title } : {}),
       ...(card.importance === 'core' && same.importance !== 'core' ? core('core') : {}),
       ...(card.contests && !same.contests && card.contests !== same.cardId
         ? { contests: card.contests }
