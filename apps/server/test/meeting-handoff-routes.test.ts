@@ -685,6 +685,7 @@ it('keeps an existing target in its own mode and honors permission and explicit 
     await vi.waitFor(() => {
       const { status } = f.server.coordinator.getSnapshot(handoff.runId!).projection;
       expect(status, commandId).toBe('succeeded');
+      expect(f.server.coordinator.hasPendingWork(sessionId), commandId).toBe(false);
     }, WAIT);
     return handoff.execution;
   };
