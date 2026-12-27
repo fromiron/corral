@@ -5,6 +5,7 @@ import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { anchorBrief } from '../../../workbench/briefAnchor.ts';
+import { resultBundle } from '../../../workbench/runResult.fixture.ts';
 import { UnavailableNotice } from './BriefBlock.tsx';
 import {
   agentSummary,
@@ -667,6 +668,51 @@ it('advertises the current application plan and only an unreverted receipt for i
   reverted = true;
   await rerender(<ProofBriefPanel session={session} copyChanged="reverted" />);
   expect(changeLine()).not.toContain('Applied to original');
+});
+
+it('keeps the linked PR verdict and criteria current after reading an older answer', async () => {
+  const row = (text: string) => ({
+    index: 1,
+    text,
+    reviewFindings: [],
+    counterFindings: [],
+    linkedChecks: [],
+  });
+  const old = { runId: 'run_2', versionId: 'old', criterion: 1, number: 2 };
+  services({
+    proofBrief: async () =>
+      briefView({
+        criteriaRef: { runId: 'run_3', versionId: 'current' },
+        criteriaMatrix: criteriaBlock({ rows: [row('Current wording')], latestVerdict: 'revise' }),
+      }),
+    runResultBundle: async () =>
+      resultBundle({
+        criteria: {
+          versionId: old.versionId,
+          candidateVersionId: null,
+          rows: [row('Old wording')],
+          latestVerdict: 'pass',
+        },
+      }),
+  });
+  anchorBrief(session.sessionId, old);
+  try {
+    const { container } = await render(
+      <ProofBriefPanel
+        session={session}
+        fileLink={(path) => <button type="button">{path}</button>}
+      />,
+    );
+    expect(textOf(container.querySelector('[data-testid="brief-verdict"]'))).toBe(
+      'Latest review: Revise',
+    );
+    expect(textOf(container.querySelector('[data-testid="brief-criteria"]'))).toContain(
+      'Current wording',
+    );
+    expect(container.querySelector('[aria-current="true"]')).toBeNull();
+  } finally {
+    await act(async () => anchorBrief(session.sessionId, undefined));
+  }
 });
 
 it('opens at the criterion a result row named, and at the top again when opened without one', async () => {

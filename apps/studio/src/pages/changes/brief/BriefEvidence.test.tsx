@@ -241,6 +241,24 @@ it('does not promise to show current criteria when neither version is available'
   expect(textOf(row(container, 'criteria-unavailable'))).toBe('This run’s criteria can’t be read.');
 });
 
+it('explains a missing answer criterion even when there is no current brief', async () => {
+  const { container } = await render(
+    <BriefEvidence
+      sessionId="session"
+      shown
+      criteriaUnavailable
+      reading={
+        {
+          read: { state: 'failed', error: { code: 'TARGET_NOT_FOUND' } },
+          brief: null,
+          current: null,
+        } as unknown as ProofBriefReading
+      }
+    />,
+  );
+  expect(textOf(row(container, 'criteria-unavailable'))).toBe('This run’s criteria can’t be read.');
+});
+
 it('never lets a late criteria read replace a newer selection', async () => {
   const pending = Promise.withResolvers<ReturnType<typeof earlier>>();
   runResultBundle.mockReturnValueOnce(pending.promise);

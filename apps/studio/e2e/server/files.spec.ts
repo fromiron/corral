@@ -398,6 +398,15 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
     await closePanel(page);
     await first.getByTestId('run-result-line').click();
     await first.getByRole('button', { name: /Include a heading/ }).click();
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get('scope') === 'run' && searchParams.get('runId') === firstId,
+    );
+    await expect(list.locator('[data-review-file="notes/main.md"]')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(list.locator('[data-review-file="cart.ts"]')).toHaveCount(0);
     const evidence = page.getByTestId('review-evidence');
     await expect(evidence.getByRole('button', { name: /Criteria from Run #1/ })).toHaveAttribute(
       'aria-expanded',
