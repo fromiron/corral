@@ -153,8 +153,9 @@ it.each(['completed', 'error'] as const)(
     });
     const text = proofSection(brief, { base: 'main', baseTree: base, headTree: head });
     expect(text).toContain('Comparison unavailable');
-    expect(text).toContain(reason.replaceAll('_', ' '));
-    expect(text).toContain('retry');
+    const explanation =
+      state === 'error' ? 'the check timed out' : 'files changed during the check';
+    expect(text).toContain(`inconclusive (${explanation}, \`retry\`)`);
     expect(text).not.toContain('Newly failing');
   },
 );

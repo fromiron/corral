@@ -229,11 +229,26 @@ describe('renderPrBlock', () => {
         change: 'comparison_unavailable',
         comparisonReason: 'configuration_changed',
       },
+      {
+        label: 'Build',
+        base: 'inconclusive',
+        head: 'inconclusive',
+        change: 'comparison_unavailable',
+        baseReason: 'setup_changed_tree',
+        headReason: 'cleanup_unconfirmed',
+      },
     ];
     const block = renderPrBlock(input, DEFAULT_PR_BODY_SETTINGS, options())!;
-    expect(block).toContain('inconclusive (timed out');
-    expect(block).toContain('retry');
-    expect(block).toContain('Comparison unavailable (configuration changed)');
+    expect(block).toContain('- `Unit`: inconclusive (the check timed out, `retry`)');
+    expect(block).toContain(
+      '| `Unit` | pass | inconclusive (the check timed out, `retry`) | Comparison unavailable |',
+    );
+    expect(block).toContain(
+      '| `Lint` | pass | fail | Comparison unavailable (check conditions differ) |',
+    );
+    expect(block).toContain(
+      '| `Build` | inconclusive (dependency installation changed the temporary copy) | inconclusive (cleanup could not be confirmed) | Comparison unavailable |',
+    );
     expect(block).not.toContain('Newly failing');
     expect(block).not.toContain('Unchanged');
   });

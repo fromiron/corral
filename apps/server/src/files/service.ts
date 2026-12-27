@@ -1322,7 +1322,8 @@ export class WorkspaceService implements FileTools {
 
   async checkCandidates(projectId: string): Promise<ProjectCheckCandidates> {
     const binding = this.binding(projectId);
-    if (!binding) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
+    if (!binding)
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'This project has no linked folder.');
     const checksRevision = this.projectTools.latest(projectId)?.revision ?? 0;
     const manifest = await readPackageManifest(binding.root_path, 'checks').catch(() => null);
     const result = await discoverChecks(
@@ -1355,9 +1356,9 @@ export class WorkspaceService implements FileTools {
       )
         throw new WorkspaceError(
           'REVISION_CONFLICT',
-          'the linked folder or project checks changed since they were read',
+          'The linked folder or registered checks changed while you were editing.',
         );
-      if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
+      if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'This project has no linked folder.');
       this.db
         .prepare('UPDATE workspace_bindings SET verify_json = ?, updated_at = ? WHERE id = ?')
         .run(
@@ -7282,7 +7283,7 @@ export class WorkspaceService implements FileTools {
     const row = this.db
       .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
       .get(sessionId);
-    if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such session.');
+    if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'This conversation no longer exists.');
     const config = this.projectTools.latest(row.project_id);
     const direct = this.snapshotTarget(sessionId);
     return {
@@ -7317,7 +7318,8 @@ export class WorkspaceService implements FileTools {
         'The linked folder or registered checks changed.',
       );
     const command = config?.checks.find((check) => check.id === request.commandId);
-    if (!command) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such registered check.');
+    if (!command)
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'This check is no longer registered.');
     return { binding, command, identity };
   }
 
@@ -7334,7 +7336,7 @@ export class WorkspaceService implements FileTools {
     if (writer && !(writer.owner_kind === 'user' && writer.owner_id.startsWith('@snapshot/')))
       throw new ToolRefusal(
         'RUN_ALREADY_ACTIVE',
-        'The linked folder has a writer.',
+        'Another operation is writing to the linked folder.',
         this.workspaceAccess.holder(writer),
       );
     const revalidate = () => {
@@ -7348,7 +7350,7 @@ export class WorkspaceService implements FileTools {
       revalidate();
       const scope = await this.reviewTarget(sessionId);
       if (scope.copyGeneration !== 0 || scope.bindingId !== binding.id)
-        throw new WorkspaceError('REVISION_CONFLICT', 'The direct folder changed.');
+        throw new WorkspaceError('REVISION_CONFLICT', 'The linked source folder changed.');
       const reservation = { kind: 'user' as const, id: '@snapshot/' + randomUUID() };
       this.workspaceAccess.acquire(reservation, sessionId, root, true, 1);
       let pending: Awaited<ReturnType<typeof privateSnapshot>> | undefined;
@@ -7432,7 +7434,7 @@ export class WorkspaceService implements FileTools {
                 if (current.fingerprint !== launch.fingerprint)
                   throw new ToolRefusal(
                     'REVISION_CONFLICT',
-                    'The snapshot launch fingerprint changed.',
+                    'The snapshot check configuration changed before launch.',
                   );
                 return current;
               },
@@ -8534,7 +8536,8 @@ export class WorkspaceService implements FileTools {
         `SELECT 1 FROM verifications WHERE json_extract(report_json, '$.owner.runId') = ? AND json_extract(report_json, '$.owner.executionId') = ? AND json_extract(report_json, '$.owner.attemptNo') = ? AND json_extract(report_json, '$.owner.effectId') = ?`,
       )
       .get(input.runId, input.executionId, input.attemptNo, input.effectId);
-    if (duplicate) throw new ToolRefusal('CAPABILITY_DENIED', 'this check effect already ran');
+    if (duplicate)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'This check request has already been executed.');
     const id = this.startCheck(
       sessionId,
       config.projectId,
@@ -8684,7 +8687,7 @@ export class WorkspaceService implements FileTools {
             const actualTree = await this.snapshotTree(sourceDirectory, isolation);
             const scope = await this.contentScope(sessionId, sourceDirectory, actualTree);
             if (scope.key !== content.scope.key || (content.evidence && actualTree !== tree))
-              throw new ToolRefusal('REVISION_CONFLICT', 'The registered check target changed');
+              throw new ToolRefusal('REVISION_CONFLICT', 'The registered check target changed.');
             const evidence = this.checkContent(
               scope,
               command,
@@ -8757,7 +8760,7 @@ export class WorkspaceService implements FileTools {
     if (
       !this.db.prepare('SELECT 1 FROM verifications WHERE id=? AND session_id=?').get(id, sessionId)
     )
-      throw new WorkspaceError('TARGET_NOT_FOUND', 'no such verification report');
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'This check report is unavailable.');
     return this.preparationDiagnostics.read(sessionId, id);
   }
 

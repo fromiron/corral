@@ -26,7 +26,7 @@ pnpm release:gate
 ### 출시 전 확인
 
 - [PR 게이트](../../.github/workflows/pr.yml)의 결과와 같은 후보의 출시 증거를 각각 확인한다. PR의 기본 브라우저 검사는 Chromium 스모크 두 건이다.
-- Linux에서 격리 동작을 검증할 때는 `CORRAL_SANDBOX_PROBE=1 pnpm test:release`를 실행한다. 기본 실행에서는 [격리 검사](../../tools/release/sandbox.test.ts)를 건너뛴다. [프로브](../../tools/sandbox/probe.ts)는 Bubblewrap이 호스트 파일·네트워크 접근을 차단하고 취소한 프로세스의 자손을 정리하는지 확인한다. 실제 워커와 검사 실행, 캔버스 격리는 각 기능의 테스트에서 확인한다.
+- Linux에서 격리 동작을 검증할 때는 `CORRAL_SANDBOX_PROBE=1 pnpm test:release`를 실행한다. 기본 실행에서는 [격리 검사](../../tools/release/sandbox.test.ts)를 건너뛴다. [프로브](../../tools/sandbox/probe.ts)는 Bubblewrap이 호스트 파일·네트워크 접근을 차단하고 작업을 취소했을 때 하위 프로세스까지 정리하는지 확인한다. 실제 워커와 검사 실행, 캔버스 격리는 각 기능의 테스트에서 확인한다.
 - 저장소 형식이 바뀌면 [데이터 보존 기준](../specs/desktop-contract.md#sqlite-데이터-보존)에 따라 신규 DB와 지원하는 이전 DB의 업그레이드 결과, 실패 시 원상 복구와 업데이트 전 백업의 복원 결과를 확인한다.
 
 ## 현재 후보와 실제 모델 결과

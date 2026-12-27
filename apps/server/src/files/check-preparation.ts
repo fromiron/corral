@@ -46,14 +46,14 @@ export class PreparationRefusal extends ToolRefusal {
 export class PreparationRuntimeUnavailable extends PreparationRefusal {
   readonly command = 'pnpm';
   constructor() {
-    super('runtime_unavailable', 'The exact installed pnpm 12 runtime could not be verified.');
+    super('runtime_unavailable', 'Couldn’t verify the required pnpm 12 executable and version.');
   }
 }
 
 function unsupported(): never {
   throw new PreparationRefusal(
     'preparation_inputs_unsupported',
-    'Frozen installation requires supported, tracked pnpm 12 inputs.',
+    'Check the pnpm 12 project configuration and the tracked lockfile before installing dependencies.',
   );
 }
 

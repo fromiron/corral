@@ -44,9 +44,9 @@ The workspace file `.corral-state/config.json` can also define profiles. An expl
 | Only a Codex CLI sign-in for these providers | The same two profiles on `openai-codex` |
 | Neither, including an environment key alone | No default profiles. You can use a connected model directly. |
 
-For [CLI requests](../../packages/cli/README.md#select-a-model), `corral exec` and `corral run` use the choice saved in the specified conversation, then the workspace default for new conversations. If neither is set, they use the configured `model-a` profile or, when that profile is absent, the only ready model. If several models qualify, copy one of the printed `--model-profile` options. The flag accepts both named profile IDs and connected model IDs.
+Unless you supply `--model-profile`, `corral exec` and `corral run` first use the model saved in the specified conversation, then the workspace default for new conversations. If neither is set, they use the configured `model-a` profile or, when that profile is absent, the only ready model. If several models qualify, copy one of the printed `--model-profile` options. The flag accepts both named profile IDs and connected model IDs.
 
-Use `--model-profile` or `--effort` to override the model or reasoning level for one request. If a choice becomes unavailable, reconnect or choose a supported option. Corral never switches models or lowers the reasoning level automatically.
+Use [`--model-profile` or `--effort`](../../packages/cli/README.md#select-a-model) to override the model or reasoning level for one request. If a choice becomes unavailable, reconnect or choose a supported option. Corral never switches models or lowers the reasoning level automatically.
 
 ## OpenAI-compatible endpoints (Ollama, LM Studio, OpenRouter)
 

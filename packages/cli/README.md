@@ -36,11 +36,13 @@ For live requests, `run` and `exec` use the first applicable choice in this orde
 
 If several models are ready and no choice applies, the CLI lists the exact `--model-profile` options before starting work. If none are ready, [connect a provider](../../docs/guides/models.md) in **Settings → Models → Connections**.
 
-Saved choices keep their reasoning and external agent settings. Use `--effort <level>` to override the reasoning level for one request. Neither flag changes saved settings. For a saved ACP model, the level must match a reasoning value the agent reported for that model. If the CLI cannot confirm support for the selected model or level, it stops before starting a run.
+When the CLI uses a saved choice, it keeps the saved reasoning and external agent settings. Passing `--model-profile` selects a model independently of that choice.
+
+Use `--effort <level>` to override the reasoning level for one request. For a saved ACP model, the level must match a reasoning value the agent reported for that model. If the CLI cannot confirm support, it stops before starting a run. Neither flag changes your saved settings.
 
 ### Conversation goals
 
-Set a goal with `corral exec --text "/goal <criteria>"`. This uses the same model selection rules and succeeds only if the goal is met and any required follow-up work completes. Read it with `corral exec --session <id> --goal` or `corral exec --session <id> --text "/goal"`. Clear it with `corral exec --session <id> --text "/goal clear"`. Reading and clearing work without a model connection. Goal commands return JSON.
+Set a goal with `corral exec --text "/goal <criteria>"`. This uses the same model selection rules and succeeds only if the goal is met and any required follow-up work completes. Read it with `corral exec --session <id> --goal` or `corral exec --session <id> --text "/goal"`. Clear it with `corral exec --session <id> --text "/goal clear"`. You can read or clear a goal without a model connection. Goal commands return JSON.
 
 ## Waiting for input
 

@@ -36,7 +36,7 @@ function connectedChoice(profiles: ModelProfileView[], selected: ModelChoice | n
   if (profile) {
     if (!ready(profile))
       throw new CliError(
-        `Model profile ${profile.profileId} is unavailable. Check its connection in Settings → Models.`,
+        `Model ${profile.profileId} is unavailable. Check its connection in Settings → Models → Connections.`,
       );
     return selected ?? { modelProfile: profile.profileId };
   }
@@ -48,7 +48,7 @@ function connectedChoice(profiles: ModelProfileView[], selected: ModelChoice | n
   if (candidates.length > 1) {
     const flags = candidates.map(({ profileId }) => `--model-profile ${profileId}`);
     throw new CliError(
-      `Multiple models are ready. Add one of these options to your command.\n${flags.join('\n')}`,
+      `Several models are available. Choose one of the following --model-profile options.\n${flags.join('\n')}`,
     );
   }
   return { modelProfile: first.profileId };

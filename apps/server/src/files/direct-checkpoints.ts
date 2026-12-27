@@ -179,7 +179,10 @@ export class DirectCheckpointStore {
               verification &&
               (error instanceof ToolRefusal || ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error?.code))
             )
-              throw new ToolRefusal('REVISION_CONFLICT', 'A file changed during snapshot capture.');
+              throw new ToolRefusal(
+                'REVISION_CONFLICT',
+                'Files changed while Corral was capturing the snapshot. Try again.',
+              );
             throw error;
           });
           if (!body.bytes || body.size !== size)
@@ -203,7 +206,10 @@ export class DirectCheckpointStore {
       }
     }
     if (verification && JSON.stringify(await inspect()) !== JSON.stringify(regular))
-      throw new ToolRefusal('REVISION_CONFLICT', 'Files changed during snapshot capture');
+      throw new ToolRefusal(
+        'REVISION_CONFLICT',
+        'Files changed while Corral was capturing the snapshot. Try again.',
+      );
     return {
       tree: await this.withIndex(async (index) => {
         await git(this.directory, ['update-index', '-z', '--index-info'], {

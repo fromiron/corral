@@ -67,7 +67,7 @@ export function snapshotOperation(db: Db, sessionId: string, request: StartSnaps
   )
     throw new ToolRefusal(
       'IDEMPOTENCY_CONFLICT',
-      'This operation already has a different launch intent.',
+      'This operation ID was already used for a different check request.',
     );
   return null;
 }

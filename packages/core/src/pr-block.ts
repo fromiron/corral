@@ -18,6 +18,7 @@ import {
   type PrProofBrief,
   type PrTesting,
   ResourcePath,
+  type VerificationReason,
 } from '@corral/contracts';
 import { sha256Hex } from './definition-hash.ts';
 import { redactCredentialsAndPaths } from './redact.ts';
@@ -107,9 +108,24 @@ const TESTING_WORDS: Record<PrTesting['checks'][number]['verdict'], string> = {
   not_run: 'not run',
 };
 
-function checkText(verdict: string, reason?: string, verificationId?: string) {
+type ComparisonReason = NonNullable<PrProofBrief['checks'][number]['comparisonReason']>;
+const CHECK_REASONS: Record<VerificationReason | ComparisonReason, string> = {
+  runtime_unavailable: 'the required runtime was unavailable',
+  setup_failed: 'dependency installation failed',
+  setup_changed_tree: 'dependency installation changed the temporary copy',
+  start_failed: 'the check could not start',
+  timed_out: 'the check timed out',
+  signal: 'a signal stopped the check',
+  target_changed: 'files changed during the check',
+  target_unconfirmed: 'the temporary copy could not be verified',
+  isolation_unconfirmed: 'process isolation could not be confirmed',
+  cleanup_unconfirmed: 'cleanup could not be confirmed',
+  configuration_changed: 'check conditions differ',
+};
+
+function checkText(verdict: string, reason?: VerificationReason, verificationId?: string) {
   if (verdict !== 'inconclusive') return verdict;
-  const details = [reason && words(reason), verificationId && label(verificationId)].filter(
+  const details = [reason && CHECK_REASONS[reason], verificationId && label(verificationId)].filter(
     Boolean,
   );
   return details.length ? `${verdict} (${details.join(', ')})` : verdict;
@@ -154,7 +170,7 @@ export function prProofCheckCells(row: PrProofBrief['checks'][number]) {
     row.change === 'comparison_unavailable' ||
     row.head === 'inconclusive' ||
     (row.base === 'inconclusive' && row.head !== 'not_run');
-  const reason = row.comparisonReason ? ` (${words(row.comparisonReason)})` : '';
+  const reason = row.comparisonReason ? ` (${CHECK_REASONS[row.comparisonReason]})` : '';
   return {
     base: checkText(PROOF_SIDE[row.base], row.baseReason, row.baseVerificationId),
     head: checkText(PROOF_SIDE[row.head], row.headReason, row.headVerificationId),

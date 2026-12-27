@@ -156,7 +156,9 @@ it('does not replace an unavailable model-a with the only ready connection', asy
   const { cli, endpoint } = await fixture(['beta'], { profiles: ['model-a'] });
   const result = await cli('run', ...brief);
   expect(result.code).toBe(1);
-  expect(result.output).toContain('model-a');
+  expect(result.output).toContain(
+    'Model model-a is unavailable. Check its connection in Settings → Models → Connections.',
+  );
   expect(endpoint.models).toEqual([]);
 });
 
@@ -186,6 +188,9 @@ it('lists specific choices before starting work and accepts an explicit connecti
   const server = await attach();
   const result = await cli('exec', ...brief);
   expect(result.code).toBe(1);
+  expect(result.output).toContain(
+    'Several models are available. Choose one of the following --model-profile options.',
+  );
   expect(result.output).toContain('--model-profile local:alpha');
   expect(result.output).toContain('--model-profile local:beta');
   expect(server.coordinator.listRuns()).toEqual([]);
