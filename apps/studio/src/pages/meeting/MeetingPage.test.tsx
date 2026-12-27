@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { MeetingRoundRequest, MeetingView } from '@corral/contracts';
-import { createTextAttachment, type WorkSession } from '@corral/core';
+import { createTextAttachment, type MeetingResult, type WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -265,10 +265,12 @@ async function mount(
   });
   const meetings = {
     view: vi.fn(async () => current),
-    send: vi.fn(async (_sessionId: string, _request: MeetingRoundRequest) => ({
-      ok: true,
-      outcome: 'started',
-    })),
+    send: vi.fn(
+      async (_sessionId: string, _request: MeetingRoundRequest): Promise<MeetingResult> => ({
+        ok: true,
+        outcome: 'started',
+      }),
+    ),
     stop: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
     sendQueued: vi.fn(async () => ({ ok: true, outcome: 'started' })),
     dropQueued: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
@@ -661,6 +663,54 @@ it('clears the tab storage warning when non-receipt is confirmed', async () => {
   } finally {
     unavailable.mockRestore();
   }
+});
+
+it('reconciles an ambiguous meeting storage failure after reload without resending', async () => {
+  const server = { extra: { mode: 'server', workspaceId: 'workspace_1' } };
+  const project = { projectId: 'project_1' };
+  const f = await mount(view(), project, server);
+  await f.type('Check this proposal');
+  f.meetings.send.mockResolvedValueOnce({
+    ok: false,
+    error: 'storage_unavailable',
+    message: 'The reply start could not be confirmed.',
+  });
+  f.meetings.view.mockRejectedValue(new Error('offline'));
+  await f.press({});
+  expect(f.meetings.send).toHaveBeenCalledTimes(1);
+  const request = must(f.meetings.send.mock.calls[0]?.[1], 'original message');
+  await f.hide();
+  const recorded = view({
+    rounds: [
+      {
+        ...firstRound(),
+        commandId: request.commandId,
+        mode: 'mock',
+        message: 'Check this proposal',
+      },
+    ],
+  });
+  const back = await mount(recorded, project, server);
+  expect(back.box.value).toBe('');
+  expect(back.container.textContent).toContain('receiptConfirmed');
+  expect(back.meetings.send).not.toHaveBeenCalled();
+});
+
+it('keeps the retry ID for the same effective message after whitespace edits', async () => {
+  const f = await mount(
+    view(),
+    { projectId: 'project_1' },
+    {
+      extra: { mode: 'server', workspaceId: 'workspace_1' },
+    },
+  );
+  await f.type('Check this proposal');
+  f.meetings.send.mockRejectedValueOnce(new Error('offline'));
+  await f.press({});
+  await f.type(' Check this proposal ');
+  await f.press({});
+  expect(f.meetings.send).toHaveBeenCalledTimes(2);
+  expect(f.meetings.send.mock.calls[1]).toEqual(f.meetings.send.mock.calls[0]);
 });
 
 it('matches a lost message only in its original scope and keeps a retyped draft', async () => {
@@ -2590,6 +2640,13 @@ it('a blind round goes to every participant, whoever was chosen before', async (
   const request = f.meetings.send.mock.calls[0]?.[1];
   expect(request).toMatchObject({ kind: 'message', blind: true });
   expect(request).not.toHaveProperty('mentions');
+  await f.hide();
+  const back = await mount(view());
+  await back.type('Normal follow-up');
+  await back.press({});
+  const next = must(back.meetings.send.mock.calls[0]?.[1], 'follow-up');
+  expect(next).not.toHaveProperty('blind');
+  expect(next).not.toHaveProperty('mentions');
 });
 
 it('while a blind round runs, the bar counts the answers and the live region speaks only its start', async () => {

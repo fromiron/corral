@@ -641,6 +641,21 @@ describe('HTTP boundaries and replay', () => {
 });
 
 describe('a meeting command', () => {
+  it('keeps a gateway failure distinct from a rejected meeting request', async () => {
+    const meetings = new MeetingsApi({
+      baseUrl: 'http://localhost',
+      fetch: async (input) =>
+        String(input).endsWith('/session')
+          ? Response.json({ ok: true, csrfToken: 'csrf-test' })
+          : new Response('Bad Gateway', { status: 502 }),
+    });
+    const request = { kind: 'message', commandId: 'message_1', mode: 'mock', text: 'Go' } as const;
+    await expect(meetings.send('session 1', request)).resolves.toMatchObject({
+      ok: false,
+      error: 'storage_unavailable',
+    });
+  });
+
   it('posts the request it was given, and a refusal says why', async () => {
     const requests: { path: string; method: string; body: unknown }[] = [];
     let refuse = false;
