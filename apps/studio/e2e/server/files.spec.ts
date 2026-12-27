@@ -361,7 +361,7 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
     const saved = readFileSync(notes);
     const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
     await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
-    await write('review_second');
+    const secondId = await write('review_second');
     expect(readFileSync(notes)).not.toEqual(saved);
     await page.goto(url + path);
     const first = page.getByTestId('chat-timeline').getByTestId('run-result').first();
@@ -417,12 +417,29 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
     );
     await expect(evidence).not.toContainText('Include a summary');
     await closePanel(page);
+    const planUrl = `${url}/api/v1${path}/integration-plan?runId=${secondId}`;
+    const stale = await page.request.get(planUrl);
+    expect(stale.ok()).toBe(true);
+    await page.route(planUrl, (route) => route.fulfill({ response: stale }));
     rmSync(other);
     writeFileSync(notes, saved);
     await review.click();
     await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'session');
-    await expect(page.getByTestId('review-actions').getByTestId('apply-original')).toBeVisible();
+    const apply = page.getByTestId('review-actions').getByTestId('apply-original');
+    await expect(apply).toBeVisible();
     await expect(evidence.getByRole('button', { name: /Criteria from Run #1/ })).toHaveCount(0);
+    const decision = page.getByTestId('review-decision');
+    await expect(decision.getByTestId('apply-plan-changed')).toContainText(
+      'The displayed changes and the apply plan don’t match',
+    );
+    await expect(apply).toBeDisabled();
+    await page.unroute(planUrl);
+    await decision.getByRole('button', { name: 'Check again', exact: true }).press('Enter');
+    await expect(decision.getByTestId('apply-plan-changed')).toHaveCount(0);
+    await expect(apply).toBeEnabled();
+    await expect(apply).toBeFocused();
+    expect(existsSync(join(original, 'notes/main.md'))).toBe(false);
+    expect(existsSync(join(original, 'cart.ts'))).toBe(false);
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });
