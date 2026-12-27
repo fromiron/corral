@@ -1,7 +1,56 @@
-import { emptyProjection } from '@corral/core';
-import { runSnapshot } from '@corral/testkit';
+import { Coordinator, emptyProjection } from '@corral/core';
+import { FakeClock, runSnapshot, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { openDatabase, SqliteRunStore } from '../src/index.ts';
+
+it('invalidates only recovered event copies and preserves conversation search across restart', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const store = new SqliteRunStore(db);
+    const add = db.prepare(
+      'INSERT INTO session_search_v1(id,run_id,kind,normalized) VALUES (?,?,?,?)',
+    );
+    const mark = db.prepare("INSERT INTO session_search_state_v1 VALUES (?,'1')");
+    for (const runId of ['run_1', 'run_10', 'run_100']) {
+      if (runId !== 'run_100') {
+        const projection = emptyProjection(runId);
+        projection.status = 'succeeded';
+        projection.planBodyRefs = [`plan_${runId}`];
+        store.insertRun({ runId, projection, snapshot: runSnapshot({ requestId: runId }) });
+        store.putArtifactText(runId, `plan_${runId}`, runId);
+        store.putArtifactText(runId, 'discard', 'no longer needed');
+        store.retainArtifactBodies(runId, [`plan_${runId}`, 'discard']);
+      }
+      add.run(`event:${runId}:1`, runId, 'artifact', 'private body');
+      add.run(`conversation:${runId}`, runId, 'response', 'ordinary conversation');
+      mark.run(`run:${runId}`);
+      mark.run(`conversation:${runId}`);
+    }
+    const coordinator = new Coordinator({
+      store,
+      ids: new SequentialIdFactory(),
+      clock: new FakeClock(),
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+    });
+    expect(coordinator.admitting).toBe(true);
+    for (const runId of ['run_1', 'run_10']) {
+      expect(store.getArtifactText(runId, `plan_${runId}`)).toBe(runId);
+      expect(store.getArtifactText(runId, 'discard')).toBeNull();
+      expect(store.retainedArtifactBodies(runId)).toEqual([`plan_${runId}`]);
+    }
+    const conversations = ['conversation:run_1', 'conversation:run_10', 'conversation:run_100'];
+    expect(db.prepare('SELECT id FROM session_search_v1 ORDER BY id').pluck().all()).toEqual([
+      ...conversations,
+      'event:run_100:1',
+    ]);
+    expect(db.prepare('SELECT id FROM session_search_state_v1 ORDER BY id').pluck().all()).toEqual([
+      ...conversations,
+      'run:run_100',
+    ]);
+  } finally {
+    db.close();
+  }
+});
 
 it('releases text and media atomically without resurrection', () => {
   const db = openDatabase(':memory:');
