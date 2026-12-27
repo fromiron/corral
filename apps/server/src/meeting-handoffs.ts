@@ -10,24 +10,30 @@ import {
   MeetingHandoffStartRequest,
   MeetingRediscussRequest,
   type MeetingRoundRequest,
+  type MeetingWorkResult,
   type Receipt,
   TERMINAL_WORK_PHASES,
   type WorkRequest,
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
+  type Coordinator,
   decisionBrief,
   handoffSpeakers,
   type MeetingResult,
   meetingDecisionCriteria,
-  planCriteriaLimit,
+  meetingPlanCriteria,
   planSessionCreate,
   planSessionEntry,
   type SessionResult,
   selectMeetingCriteria,
+  toolDescriptorHash,
+  toolPermission,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { PreparedScheduleCopy, WorkspaceService } from './files/service.ts';
+import type { HarnessService } from './harness/service.ts';
 
 export interface MeetingHandoffStart {
   meetingHandoff: MeetingHandoffOrigin;
@@ -44,7 +50,10 @@ type ResultConditions = Pick<
   WorkRequest,
   'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
 >;
-function conditionSummary(runId: string, work: ResultConditions) {
+function resultConditions(
+  runId: string,
+  work: ResultConditions,
+): Pick<MeetingWorkResult, 'round' | 'checks' | 'review' | 'goal' | 'adoption' | 'reason'> {
   const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
   const names = new Set([
     ...(work.options.checkIds ?? []),
@@ -52,32 +61,127 @@ function conditionSummary(runId: string, work: ResultConditions) {
   ]);
   const review = work.reviews?.findLast((item) => item.target.runId === runId);
   const goal = work.judgements?.findLast((item) => item.runId === runId);
-  return [
-    'Rounds: ' + work.round,
-    ...[...names].map((id) => {
+  return {
+    round: work.round,
+    checks: [...names].map((id) => {
       const check = checks.findLast((c) => c.commandId === id);
-      return (
-        'Required check ' +
-        id +
-        ': ' +
-        (check?.verdict ?? 'not run') +
-        (check?.reason ? ' (' + check.reason + ')' : '')
-      );
+      return {
+        ...(check?.name ? { name: check.name } : {}),
+        verdict: check?.verdict ?? 'not run',
+        ...(check?.reason || check?.advisory ? { reason: check.reason ?? check.advisory } : {}),
+      };
     }),
     ...(review || work.options.reviewer
-      ? [
-          'Independent review: ' +
-            (review?.submission?.verdict ?? review?.reason ?? review?.status ?? 'not run'),
-        ]
-      : []),
-    ...(goal ? ['Goal: ' + goal.verdict] : []),
+      ? { review: review?.submission?.verdict ?? review?.reason ?? review?.status ?? 'not run' }
+      : {}),
+    ...(goal ? { goal: goal.verdict } : {}),
     ...(work.approval || work.options.userApproval
-      ? ['Adoption: ' + (work.approval?.decision ?? 'not decided')]
-      : []),
-    ...(work.reason ? ['Reason: ' + work.reason] : []),
-  ].join('\n');
+      ? { adoption: work.approval?.decision ?? 'not decided' }
+      : {}),
+    ...(work.reason ? { reason: work.reason } : {}),
+  };
 }
+interface HandoffWorkspace {
+  files: Pick<
+    WorkspaceService,
+    | 'view'
+    | 'worktreeView'
+    | 'createWorktree'
+    | 'discardUnregisteredCopy'
+    | 'setupNewCopy'
+    | 'requireSetup'
+    | 'stopSetup'
+    | 'setupDetail'
+    | 'startSetup'
+    | 'sessionFiles'
+    | 'commandMissing'
+    | 'sessionLinked'
+  >;
+  harnesses: Pick<
+    HarnessService,
+    'checkConfig' | 'projectChecks' | 'previewSessionDefault' | 'preview'
+  >;
+  coordinator: Pick<Coordinator, 'goals' | 'resolvePermissionMode'>;
+}
+
+async function allowedChecks(
+  { files, harnesses, coordinator }: HandoffWorkspace,
+  projectId: string,
+  start: MeetingHandoffStart,
+) {
+  const { sessionId, execution } = start;
+  const mode = coordinator.resolvePermissionMode(sessionId, start.permissionMode).mode;
+  const config = harnesses.checkConfig(projectId, sessionId);
+  if (!config?.checks.length) return [];
+  const harness =
+    execution.harness ??
+    (start.mode === 'live' && !execution.choice.externalAgent
+      ? harnesses.previewSessionDefault()
+      : null);
+  const snapshot =
+    harness &&
+    harnesses.preview(
+      {
+        purpose: 'main',
+        harness,
+        ...(!execution.harness ? { target: { kind: 'conversation_lead' as const } } : {}),
+      },
+      projectId,
+      undefined,
+      sessionId,
+    ).snapshot;
+  if (harness && !snapshot?.allowedTools.includes('run_check')) return [];
+  const descriptor = snapshot?.tools.find((tool) => tool.name === 'run_check');
+  const allowed = config.checks.filter(({ id }) => {
+    const permission = toolPermission(
+      snapshot?.permissionPolicies,
+      { name: 'run_check', args: { commandId: id } },
+      descriptor && toolDescriptorHash(descriptor),
+      mode,
+      descriptor,
+      'owned_worktree',
+    );
+    if (permission.action !== 'allow') return false;
+    try {
+      harnesses.projectChecks(sessionId, [id]);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SqliteError') throw error;
+      return false;
+    }
+  });
+  const missing = await Promise.all(
+    allowed.map(({ argv }) => files.commandMissing(sessionId, argv[0]!)),
+  );
+  return allowed.flatMap(({ id }, index) => (missing[index] ? [] : [id]));
+}
+
+async function handoffExecution(
+  workspace: HandoffWorkspace | undefined,
+  projectId: string,
+  start: MeetingHandoffStart,
+) {
+  const { sessionId, execution } = start;
+  if (!workspace || workspace.files.sessionFiles(sessionId).mode !== 'copy') return execution;
+  try {
+    const checkIds = execution.checkIds ?? (await allowedChecks(workspace, projectId, start));
+    if (!checkIds.length) return execution;
+    const goal = workspace.coordinator.goals?.view(sessionId).goal;
+    return {
+      ...execution,
+      checkIds,
+      maxContinuations:
+        execution.maxContinuations ??
+        (goal && goal.phase !== 'stopped' ? goal.maxContinuations : 1),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'SqliteError') throw error;
+    return execution;
+  }
+}
+
 export interface MeetingHandoffDeps {
+  workspace?: HandoffWorkspace;
   registeredScenarioIds?(projectId: string): string[];
   clock: Clock;
   start(input: MeetingHandoffStart): Promise<StartResult>;
@@ -90,12 +194,19 @@ export interface MeetingHandoffDeps {
         conditions: ResultConditions;
       })
     | null;
-  discuss(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
+  discuss(
+    sessionId: string,
+    request: MeetingRoundRequest,
+    workResult: MeetingWorkResult,
+  ): Promise<MeetingResult>;
 }
 type Stored = {
   receipt: MeetingHandoffReceipt;
   start: MeetingHandoffStart;
   hash: string;
+  newTarget?: boolean;
+  creating?: PreparedScheduleCopy;
+  setupId?: string;
   launch?: MeetingHandoffStartRequest;
   cancelRequested?: boolean;
 };
@@ -181,7 +292,12 @@ function sessionOrThrow(result: SessionResult) {
 }
 
 export class MeetingHandoffService {
-  private readonly pending = new Map<string, Promise<MeetingHandoffReceipt>>();
+  private readonly preparing = new Map<string, AbortController>();
+  private readonly pending = new Map<
+    string,
+    { work: Promise<MeetingHandoffReceipt>; background: boolean }
+  >();
+  private closed = false;
   private readonly db: Db;
   private readonly repository: SqliteCorralRepository;
   private readonly deps: MeetingHandoffDeps;
@@ -191,106 +307,163 @@ export class MeetingHandoffService {
     this.deps = deps;
   }
 
-  send(sourceSessionId: string, input: MeetingHandoffRequest): Promise<MeetingHandoffReceipt> {
+  async resume() {
+    const rows = this.db
+      .prepare<[], string>(
+        `SELECT payload_json FROM meeting_handoffs
+         WHERE json_extract(payload_json,'$.receipt.state')='starting'
+           OR (json_extract(payload_json,'$.receipt.state')='uncertain'
+               AND json_extract(payload_json,'$.receipt.reason')='unconfirmed')
+           OR (json_extract(payload_json,'$.cancelRequested')=1
+               AND json_extract(payload_json,'$.receipt.state')<>'cancelled')`,
+      )
+      .pluck()
+      .all();
+    for (const row of rows) {
+      const stored = this.reconcile(readHandoff(row));
+      if (this.pending.has(stored.start.commandId)) continue;
+      const { state, sourceSessionId, commandId } = stored.receipt;
+      if (stored.cancelRequested) {
+        if (state !== 'cancelled')
+          await this.cancel(sourceSessionId, commandId).catch((error) => {
+            if (!(error instanceof MeetingHandoffError)) throw error;
+          });
+      } else if (state === 'starting' || state === 'uncertain') this.begin(stored, true);
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    for (const controller of this.preparing.values()) controller.abort();
+    await Promise.allSettled([...this.pending.values()].map(({ work }) => work));
+  }
+
+  async send(
+    sourceSessionId: string,
+    input: MeetingHandoffRequest,
+  ): Promise<MeetingHandoffReceipt> {
     const parsed = MeetingHandoffRequest.safeParse(input);
-    if (!parsed.success) return Promise.reject(new MeetingHandoffError('Invalid handoff fields.'));
+    if (!parsed.success) throw new MeetingHandoffError('Invalid handoff fields.');
     const request = parsed.data;
-    const key = `${sourceSessionId}:${request.commandId}`;
     const hash = createHash('sha256')
       .update(canonicalJson({ sourceSessionId, request }))
       .digest('hex');
-    const ongoing = this.pending.get(key);
-    if (ongoing)
-      return ongoing.then((receipt) => {
-        if (hash !== this.stored(sourceSessionId, request.commandId)?.hash)
-          throw new MeetingHandoffError('This handoff command already has different content.', 409);
-        return receipt;
-      });
-    const work = this.sendOnce(sourceSessionId, request, hash);
-    this.pending.set(key, work);
-    const clear = () => {
-      if (this.pending.get(key) === work) this.pending.delete(key);
-    };
-    void work.then(clear, clear);
-    return work;
-  }
-
-  private async sendOnce(sourceSessionId: string, request: MeetingHandoffRequest, hash: string) {
     let stored = this.stored(sourceSessionId, request.commandId);
     if (stored && hash !== stored.hash)
       throw new MeetingHandoffError('This handoff command already has different content.', 409);
-    if (!stored) stored = await this.prepare(sourceSessionId, request, hash);
+    if (!stored) stored = this.prepare(sourceSessionId, request, hash);
     stored = this.reconcile(stored);
+    const pending = this.pending.get(stored.start.commandId);
+    if (pending) return pending.background ? this.view(stored) : pending.work;
     if (stored.cancelRequested && stored.receipt.state !== 'cancelled')
       return this.cancel(sourceSessionId, request.commandId);
-    if (!['starting', 'uncertain'].includes(stored.receipt.state)) return this.view(stored);
-    return this.dispatch(stored);
+    if (
+      !stored.launch &&
+      stored.receipt.reason === 'worktree_failed' &&
+      request.action === 'start'
+    ) {
+      stored.receipt.state = 'starting';
+      explain(stored, null);
+      this.save(stored);
+      this.updateEntry(stored);
+    }
+    if (stored.receipt.reason === 'unconfirmed') this.requireCurrentDecision(stored);
+    else if (stored.receipt.state !== 'starting') return this.view(stored);
+    return this.begin(stored);
   }
 
-  startDraft(
+  async startDraft(
     sourceSessionId: string,
     commandId: string,
     input: MeetingHandoffStartRequest,
   ): Promise<MeetingHandoffReceipt> {
     const parsed = MeetingHandoffStartRequest.safeParse(input);
-    if (!parsed.success)
-      return Promise.reject(new MeetingHandoffError('Invalid draft start request.'));
-    const key = `${sourceSessionId}:${commandId}`;
-    const ongoing = this.pending.get(key);
-    if (ongoing)
-      return ongoing.then(() => this.startDraft(sourceSessionId, commandId, parsed.data));
+    if (!parsed.success) throw new MeetingHandoffError('Invalid draft start request.');
     let stored = this.stored(sourceSessionId, commandId);
-    if (!stored) return Promise.reject(new MeetingHandoffError('The handoff does not exist.', 404));
+    if (!stored) throw new MeetingHandoffError('The handoff does not exist.', 404);
     stored = this.reconcile(stored);
     if (stored.cancelRequested && stored.receipt.state !== 'cancelled')
       return this.cancel(sourceSessionId, commandId);
-    if (
-      stored.launch &&
-      stored.launch.commandId === parsed.data.commandId &&
-      stored.launch.targetHasDraft !== parsed.data.targetHasDraft
-    )
-      return Promise.reject(
-        new MeetingHandoffError('This draft start command has different content.', 409),
-      );
-    if (!['drafted', 'starting', 'uncertain'].includes(stored.receipt.state))
-      return Promise.resolve(this.view(stored));
-    if (parsed.data.targetHasDraft) return Promise.resolve(this.view(stored));
-    const source = this.repository.session(sourceSessionId);
-    if (
-      !source?.meeting ||
-      !activeMeetingDecision(source.meeting, stored.receipt.decisionVersionId)
-    )
-      return Promise.reject(
-        new MeetingHandoffError('Only a current, adopted decision version can be started.'),
-      );
+    if (stored.launch?.commandId === parsed.data.commandId) {
+      if (stored.launch.targetHasDraft !== parsed.data.targetHasDraft)
+        throw new MeetingHandoffError('This draft start command has different content.', 409);
+      if (stored.receipt.reason === 'setup_failed') return this.view(stored);
+    }
+    const pending = this.pending.get(stored.start.commandId);
+    if (pending) return pending.background ? this.view(stored) : pending.work;
+    if (parsed.data.targetHasDraft) {
+      if (stored.receipt.state === 'drafted' && !stored.receipt.reason) {
+        explain(stored, HELD.draft_open, 'draft_open');
+        this.save(stored);
+        this.updateEntry(stored);
+      }
+      return this.view(stored);
+    }
+    if (stored.receipt.state === 'starting' || stored.receipt.reason === 'unconfirmed') {
+      this.requireCurrentDecision(stored);
+      return this.begin(stored);
+    }
+    if (stored.receipt.state !== 'drafted') return this.view(stored);
+    this.requireCurrentDecision(stored);
     stored.launch = parsed.data;
     stored.receipt.state = 'starting';
     explain(stored, null);
     this.save(stored);
-    const work = this.dispatch(stored);
-    this.pending.set(key, work);
-    const clear = () => {
-      if (this.pending.get(key) === work) this.pending.delete(key);
-    };
-    void work.then(clear, clear);
-    return work;
+    this.updateEntry(stored);
+    return this.begin(stored);
   }
 
-  private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
-    const { sourceSessionId, commandId, entryId } = stored.receipt;
-    const limit = planCriteriaLimit(stored.start.criteria);
-    if (limit) {
-      stored.receipt.state = 'refused';
-      explain(stored, limit.code, 'criteria_limit');
+  private begin(stored: Stored, resume = false) {
+    if (stored.receipt.state === 'uncertain') {
+      stored.receipt.state = 'starting';
+      explain(stored, null);
       this.save(stored);
-      throw new MeetingHandoffError(limit.code, 400, limit);
     }
-    const source = this.repository.session(sourceSessionId);
+    const key = stored.start.commandId;
+    const background =
+      resume ||
+      Boolean(stored.newTarget && this.deps.workspace?.files.sessionLinked(stored.start.sessionId));
+    const work = this.dispatch(stored);
+    this.pending.set(key, { work, background });
+    const clear = () => this.pending.delete(key);
+    void work.then(clear, (error: unknown) => {
+      clear();
+      if (!background || this.closed) return;
+      const { sourceSessionId, commandId } = stored.receipt;
+      const latest = this.stored(sourceSessionId, commandId);
+      if (!latest || latest.receipt.state !== 'starting') return;
+      if (error instanceof MeetingHandoffError) {
+        latest.receipt.state = 'drafted';
+        explain(latest, error.message);
+        this.save(latest);
+        this.updateEntry(latest);
+      } else this.unconfirmed(latest);
+    });
+    return background ? this.view(stored) : work;
+  }
+
+  private unconfirmed(stored: Stored) {
+    stored.receipt.state = 'uncertain';
+    explain(
+      stored,
+      'The start response is unknown. Check this receipt before retrying the same command.',
+      'unconfirmed',
+    );
+    this.save(stored);
+  }
+
+  private requireCurrentDecision(stored: Stored) {
+    const source = this.repository.session(stored.receipt.sourceSessionId);
     if (
       !source?.meeting ||
       !activeMeetingDecision(source.meeting, stored.receipt.decisionVersionId)
     )
       throw new MeetingHandoffError('Only a current, adopted decision version can be started.');
+  }
+
+  private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
+    const { sourceSessionId, commandId, entryId } = stored.receipt;
+    this.requireCurrentDecision(stored);
     // Recheck after recovery or asynchronous configuration lookup; never enter an active target.
     const target = this.repository.session(stored.receipt.targetSessionId);
     if (
@@ -314,23 +487,76 @@ export class MeetingHandoffService {
       this.save(stored);
       return this.view(stored);
     }
+    const workspace = this.deps.workspace;
+    if (workspace && stored.newTarget) {
+      const controller = new AbortController();
+      this.preparing.set(stored.start.commandId, controller);
+      let failed: 'worktree_failed' | 'setup_failed' | null = null;
+      try {
+        await this.prepareCopy(workspace.files, target.projectId, stored, controller.signal);
+      } catch {
+        failed = workspace.files.worktreeView(target.sessionId)
+          ? 'setup_failed'
+          : 'worktree_failed';
+        if (failed === 'worktree_failed' && stored.creating) {
+          const removed = await workspace.files
+            .discardUnregisteredCopy(stored.creating)
+            .catch(() => false);
+          if (removed !== false) delete stored.creating;
+        }
+      } finally {
+        this.preparing.delete(stored.start.commandId);
+      }
+      const latest = this.stored(sourceSessionId, commandId);
+      if (!latest) throw new MeetingHandoffError('The handoff does not exist.', 404);
+      if (latest.cancelRequested) return this.cancel(sourceSessionId, commandId);
+      if (this.closed) return this.view(latest);
+      if (failed !== 'worktree_failed' || !stored.creating) delete latest.creating;
+      delete latest.setupId;
+      if (failed) {
+        latest.receipt.state = 'drafted';
+        explain(
+          latest,
+          failed === 'worktree_failed'
+            ? 'Could not create the working copy.'
+            : 'Working copy setup did not finish.',
+          failed,
+        );
+        this.save(latest);
+        this.updateEntry(latest);
+        return this.view(latest);
+      }
+      delete latest.newTarget;
+      return this.dispatch(latest);
+    }
+    const execution = await handoffExecution(workspace, target.projectId, stored.start);
+    const current = this.stored(sourceSessionId, commandId);
+    if (!current) throw new MeetingHandoffError('The handoff does not exist.', 404);
+    if (current.cancelRequested) return this.cancel(sourceSessionId, commandId);
+    if (current.receipt.state === 'cancelled') return this.view(current);
+    if (this.deps.activeRun(target.sessionId)) return this.dispatch(current);
+    stored = current;
+    stored.receipt.execution = execution;
+    if (!stored.start.execution.checkIds && execution.checkIds?.length) {
+      stored.start.meetingHandoff.automaticChecks = true;
+      stored.receipt.automaticChecks = true;
+    } else {
+      delete stored.start.meetingHandoff.automaticChecks;
+      delete stored.receipt.automaticChecks;
+    }
+    delete stored.newTarget;
+    this.save(stored);
     let result: StartResult | null;
     try {
-      result = this.deps.previous(stored.start.commandId) ?? (await this.deps.start(stored.start));
+      result =
+        this.deps.previous(stored.start.commandId) ??
+        (await this.deps.start({ ...stored.start, execution }));
     } catch {
       result = this.deps.previous(stored.start.commandId);
     }
     stored = this.stored(sourceSessionId, commandId) ?? stored;
     if (result) this.settle(stored, result);
-    else if (!stored.cancelRequested) {
-      stored.receipt.state = 'uncertain';
-      explain(
-        stored,
-        'The start response is unknown. Check this receipt before retrying the same command.',
-        'unconfirmed',
-      );
-      this.save(stored);
-    }
+    else if (!stored.cancelRequested) this.unconfirmed(stored);
     if (stored.cancelRequested) {
       try {
         return await this.cancel(sourceSessionId, commandId);
@@ -341,11 +567,71 @@ export class MeetingHandoffService {
     return this.view(stored);
   }
 
-  private async prepare(
-    sourceSessionId: string,
-    request: MeetingHandoffRequest,
-    hash: string,
-  ): Promise<Stored> {
+  private async prepareCopy(
+    files: HandoffWorkspace['files'],
+    projectId: string,
+    stored: Stored,
+    signal: AbortSignal,
+  ) {
+    const { sessionId } = stored.start;
+    let copy = files.worktreeView(sessionId);
+    if (!copy) {
+      if (stored.creating && (await files.discardUnregisteredCopy(stored.creating)) === false)
+        throw new Error('The unfinished working copy changed.');
+      const binding = await files.view(projectId);
+      signal.throwIfAborted();
+      if (!binding?.isGit || binding.missing || !binding.status?.head) return;
+      try {
+        copy = await files.createWorktree(sessionId, projectId, undefined, {
+          beforeAdd: (pending) => {
+            signal.throwIfAborted();
+            stored.creating = pending;
+            this.save(stored);
+          },
+        });
+      } catch (error) {
+        copy = files.worktreeView(sessionId);
+        if (!copy) throw error;
+      }
+    }
+    signal.throwIfAborted();
+    if (copy.removedAt || copy.missing) throw new Error('Working copy unavailable.');
+    let setup: typeof copy.setup = null;
+    if (!copy.setup) setup = await files.setupNewCopy(sessionId);
+    else if (
+      copy.setup.reason === 'interrupted' ||
+      (copy.setup.state === 'cancelled' && stored.setupId === copy.setup.operationId) ||
+      (stored.launch && ['failed', 'cancelled'].includes(copy.setup.state))
+    ) {
+      const { target } = files.setupDetail(sessionId, copy.setup.operationId);
+      setup = await files.startSetup(sessionId, {
+        operationId:
+          'setup_' +
+          createHash('sha256')
+            .update(
+              canonicalJson([
+                sessionId,
+                stored.launch?.commandId ?? stored.start.commandId,
+                copy.setup.operationId,
+              ]),
+            )
+            .digest('hex')
+            .slice(0, 40),
+        target,
+      });
+    }
+    if (setup?.state === 'running') {
+      const latest = this.stored(stored.receipt.sourceSessionId, stored.receipt.commandId);
+      if (latest) {
+        latest.setupId = setup.operationId;
+        this.save(latest);
+      }
+    }
+    signal.throwIfAborted();
+    await files.requireSetup(sessionId, signal);
+  }
+
+  private prepare(sourceSessionId: string, request: MeetingHandoffRequest, hash: string): Stored {
     return this.db
       .transaction(() => {
         const existing = this.stored(sourceSessionId, request.commandId);
@@ -404,14 +690,13 @@ export class MeetingHandoffService {
         if (selection && !selection.ok)
           throw new MeetingHandoffError(selection.code, 400, selection);
         const selected = selection?.selectedCriteria ?? sourceCriteria;
-        const criteria = selected.map((c) => c.text);
-        if (!selection) {
-          const limit = planCriteriaLimit(criteria);
-          if (limit) throw new MeetingHandoffError(limit.code, 400, limit);
-        }
-        const brief = decisionBrief({ ...decision.content, acceptanceCriteria: criteria });
+        const { criteria, leftOutCriteria } = meetingPlanCriteria(selected);
+        const brief = decisionBrief({
+          ...decision.content,
+          acceptanceCriteria: selected.map((c) => c.text),
+        });
         const board = source.meeting.board;
-        const criteriaItemMap = selected.flatMap(({ itemId }, index) => {
+        const criteriaItemMap = selected.slice(0, criteria.length).flatMap(({ itemId }, index) => {
           const meta = decision.itemMetadata?.find((m) => m.itemId === itemId);
           if (!meta && !selection) return [];
           const cardId = meta?.boardCardId;
@@ -438,7 +723,9 @@ export class MeetingHandoffService {
         });
         const lineage = {
           ...(criteriaItemMap.length ? { criteriaItemMap } : {}),
-          ...(selection ? { leftOutCriteria: selection.leftOutCriteria } : {}),
+          ...(selection || leftOutCriteria.length
+            ? { leftOutCriteria: [...(selection?.leftOutCriteria ?? []), ...leftOutCriteria] }
+            : {}),
         };
         const meetingHandoff = {
           sourceSessionId,
@@ -447,8 +734,6 @@ export class MeetingHandoffService {
           decisionVersionId: request.decisionVersionId,
           ...lineage,
         };
-        if (brief.length > 20_000)
-          throw new MeetingHandoffError('The adopted decision is too long for a work request.');
         const active = this.deps.activeRun(target.sessionId);
         const pending = target.entries.some((entry) =>
           ['queued', 'undelivered'].includes(entry.state),
@@ -504,6 +789,7 @@ export class MeetingHandoffService {
           ...(held ? { reason: held } : {}),
         };
         const stored: Stored = {
+          ...(request.target.kind === 'new' ? { newTarget: true } : {}),
           receipt,
           hash,
           start: {
@@ -565,7 +851,31 @@ export class MeetingHandoffService {
       'cancelling',
     );
     this.save(stored);
+    const preparing = this.preparing.get(stored.start.commandId);
+    if (preparing) {
+      preparing.abort();
+      return this.view(stored);
+    }
     try {
+      const files = this.deps.workspace?.files;
+      if (stored.newTarget && files && state !== 'drafted') {
+        const id = stored.start.sessionId;
+        if (stored.creating && !files.worktreeView(id))
+          await files.discardUnregisteredCopy(stored.creating);
+        const setup = files.worktreeView(id)?.setup;
+        if (
+          setup &&
+          (stored.setupId === setup.operationId || (!stored.setupId && stored.creating)) &&
+          ['running', 'uncertain'].includes(setup.state)
+        ) {
+          const stopped = await files.stopSetup(
+            id,
+            setup.operationId,
+            files.setupDetail(id, setup.operationId).target,
+          );
+          if (['running', 'uncertain'].includes(stopped.state)) return this.view(stored);
+        }
+      }
       if (state !== 'drafted')
         await this.deps.cancelStart(stored.start.commandId, stored.start.sessionId);
     } catch {
@@ -601,7 +911,7 @@ export class MeetingHandoffService {
   async rediscuss(
     sourceSessionId: string,
     commandId: string,
-    { ask, ...request }: MeetingRediscussRequest,
+    { ask, question, ...request }: MeetingRediscussRequest,
   ): Promise<MeetingResult> {
     const receipt = this.receipt(sourceSessionId, commandId);
     const result = receipt?.runId ? this.deps.runResult(receipt.runId) : null;
@@ -613,19 +923,36 @@ export class MeetingHandoffService {
       handoffSpeakers(receipt, meeting).find((item) => item.participantId === ask.participantId);
     if (ask && !speaker)
       throw new MeetingHandoffError('This participant raised nothing this handoff rests on.');
-    const lead =
-      ask && speaker
-        ? `${ask.question}\n\n${[...new Set([...speaker.raised, ...speaker.objected])].map((line) => `- ${line}`).join('\n')}\n\n`
-        : '';
-    const text = `${lead}Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\n${conditionSummary(result.runId, result.conditions)}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
-    if (text.length > 20_000)
-      throw new MeetingHandoffError('This result is too long for a meeting message.');
-    return this.deps.discuss(sourceSessionId, {
-      kind: 'message',
-      ...request,
-      text,
-      ...(ask ? { mentions: [ask.participantId] } : {}),
-    });
+    const shortened = (result.text?.length ?? 0) > 16_000;
+    const workResult: MeetingWorkResult = {
+      diagnostics: {
+        decisionVersionId: receipt.decisionVersionId,
+        targetSessionId: receipt.targetSessionId,
+        runId: result.runId,
+        artifactVersionId: result.artifactVersionId,
+      },
+      status: result.status,
+      phase: result.phase,
+      points: speaker ? [...new Set([...speaker.raised, ...speaker.objected])] : [],
+      ...resultConditions(result.runId, result.conditions),
+      shortened,
+      text:
+        shortened && result.text
+          ? result.text.slice(0, 7998).replace(/[\uD800-\uDBFF]$/, '') +
+            '\n…\n' +
+            result.text.slice(-7998).replace(/^[\uDC00-\uDFFF]/, '')
+          : result.text,
+    };
+    return this.deps.discuss(
+      sourceSessionId,
+      {
+        kind: 'message',
+        ...request,
+        text: ask?.question ?? question ?? 'Does this result meet what we agreed on?',
+        ...(ask ? { mentions: [ask.participantId] } : {}),
+      },
+      workResult,
+    );
   }
 
   private stored(sourceSessionId: string, commandId: string): Stored | null {
@@ -710,6 +1037,7 @@ export class MeetingHandoffService {
     const targetTitle = titleOf(stored.receipt.targetTitle, stored.receipt.targetSessionId);
     return {
       ...stored.receipt,
+      ...(stored.newTarget && stored.receipt.state === 'starting' ? { preparingCopy: true } : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
       ...(targetTitle ? { targetTitle } : {}),
       criteria: stored.start.criteria,
@@ -726,6 +1054,8 @@ export class MeetingHandoffService {
 }
 
 export function registerMeetingHandoffRoutes(app: FastifyInstance, service: MeetingHandoffService) {
+  app.addHook('onReady', async () => service.resume());
+  app.addHook('preClose', () => service.close());
   const fail = (error: unknown, reply: FastifyReply) => {
     if (error instanceof MeetingHandoffError)
       return reply

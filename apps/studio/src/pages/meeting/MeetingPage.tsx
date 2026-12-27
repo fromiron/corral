@@ -32,6 +32,7 @@ import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
 import type { FileReference } from '../../workbench/FilePanel.tsx';
+import { useWorkWords } from '../../workbench/handoffOutcome.tsx';
 import type { HandoffFocus } from '../../workbench/MeetingHandoff.tsx';
 import { MeetingParticipants } from '../../workbench/MeetingParticipants.tsx';
 import {
@@ -227,7 +228,7 @@ function MeetingRoom({
   const t = useTranslations('Meetings');
   const common = useTranslations('Common');
   const tb = useTranslations('MeetingBoard');
-  const th = useTranslations('MeetingsHandoff');
+  const workWords = useWorkWords();
   const { nameOf, faceOf } = useMeetingPeople(view.config);
   const { sessionId } = session;
   const lanes = meetingLanes(view);
@@ -569,6 +570,7 @@ function MeetingRoom({
                     sessionId={sessionId}
                     round={round}
                     config={view.config}
+                    handoffs={handoffs.receipts}
                     queuedBehindTeam={
                       activeIndex >= 0 &&
                       index > activeIndex &&
@@ -647,7 +649,20 @@ function MeetingRoom({
         order:
           (roundEnds[view.rounds.findLastIndex((round) => round.createdAt <= receipt.createdAt)] ??
             0) + 0.35,
-        content: <HandedLine receipt={receipt} />,
+        content: (
+          <HandedLine
+            receipt={receipt}
+            result={
+              shown
+                ? null
+                : {
+                    view,
+                    busy: handoffs.busy,
+                    onAct: (action, askedId) => void handoffs.act(receipt, action, askedId),
+                  }
+            }
+          />
+        ),
       })),
     ...limitLines(view).map(({ id, order, budget, chain, collaboration }) => ({
       id,
@@ -707,7 +722,7 @@ function MeetingRoom({
     lanes,
     rows: items.map((item) => item.id),
     handoffs: handoffs.receipts,
-    words: { none: tb('none'), state: (state) => th(`state.${state}`) },
+    words: { none: tb('none'), state: workWords.receipt },
   });
   const goToPanel = (id: string) => {
     const item = outline.find((entry) => entry.id === id);
@@ -795,7 +810,7 @@ function MeetingRoom({
                   onReferenceUsed: () => setReference(null),
                   view,
                   mode,
-                  error: error || (shown ? '' : command.error),
+                  error: error || (shown ? '' : command.error || handoffs.error),
                   onReadStage: readStage,
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))

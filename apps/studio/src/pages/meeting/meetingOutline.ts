@@ -34,7 +34,7 @@ export function meetingOutline({
   lanes: MeetingLanes;
   rows: readonly string[];
   handoffs: readonly MeetingHandoffReceipt[];
-  words: { none: string; state(state: MeetingHandoffReceipt['state']): string };
+  words: { none: string; state(receipt: MeetingHandoffReceipt): string };
 }): MeetingOutlineItem[] {
   const at = new Map(rows.map((row, index) => [row, index]));
   const roundOf = new Map(view.rounds.map((round) => [round.roundId, round]));
@@ -112,7 +112,7 @@ export function meetingOutline({
       id: `handoff:${receipt.sourceSessionId}:${receipt.commandId}`,
       kind: 'handoff',
       text: firstLine(goals.get(receipt.decisionVersionId) ?? receipt.targetTitle ?? receipt.brief),
-      note: words.state(receipt.state),
+      note: words.state(receipt),
       ...(at.has(`handoff:${receipt.commandId}`)
         ? { row: `handoff:${receipt.commandId}` }
         : { row: null, handoff: receipt.commandId }),

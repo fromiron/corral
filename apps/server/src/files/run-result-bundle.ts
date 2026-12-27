@@ -209,8 +209,18 @@ export class ResultBundles {
         const v = VerificationReport.safeParse(JSON.parse(r.report));
         return v.success ? [{ name: r.name, report: v.data }] : [];
       });
+    const { projection, snapshot } = run;
+    const work = this.store.getWorkRequest(snapshot.requestId);
+    const advisory = new Map(
+      work?.checks?.flatMap((check) =>
+        check.runId === runId && check.verificationId && check.advisory
+          ? [[check.verificationId, check.advisory] as const]
+          : [],
+      ),
+    );
     const checks = reports.map(({ name, report: r }) => ({
       name,
+      ...(advisory.has(r.verificationId) ? { advisory: advisory.get(r.verificationId) } : {}),
       verificationId: r.verificationId,
       commandId: r.commandId,
       configRevision: r.configRevision,
@@ -227,7 +237,6 @@ export class ResultBundles {
         qualifiedEndCheck(this.db, row, run.projection, interval?.to ?? null, r),
       ),
     }));
-    const { projection, snapshot } = run;
     const configured =
       Boolean(snapshot.checks?.checkIds.length) ||
       Object.values(snapshot.harnesses ?? {}).some(
@@ -251,7 +260,6 @@ export class ResultBundles {
       .map(({ record }) => ModelAttempt.parse(JSON.parse(record)));
     const candidates = new Set(projection.output?.artifactVersionIds ?? []);
     const candidateVersionId = candidates.size === 1 ? ([...candidates][0] ?? null) : null;
-    const work = this.store.getWorkRequest(snapshot.requestId);
     const earlier = new Set(work?.runIds.slice(0, projection.round - 1));
     const earlierReviews = work?.reviews?.filter(
       (r) => r.status === 'submitted' && earlier.has(r.target.runId),

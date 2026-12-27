@@ -16,22 +16,18 @@ const conflict = (field: string, reason: string) => ({
 const distinct = (items: readonly string[]) => new Set(items).size === items.length;
 export const MEETING_CRITERIA_MAX = 6;
 export const MEETING_CRITERION_MAX = 200;
-export function planCriteriaLimit(lines: readonly string[]) {
-  const maxCount = MEETING_CRITERIA_MAX,
-    maxLength = MEETING_CRITERION_MAX;
-  const offendingIndices = lines.flatMap((text, i) =>
-    i >= maxCount || text.length > maxLength ? [i] : [],
-  );
-  return offendingIndices.length
-    ? {
-        ok: false as const,
-        code: 'CRITERIA_LIMIT_EXCEEDED' as const,
-        total: lines.length,
-        maxCount,
-        maxLength,
-        offendingIndices,
-      }
-    : null;
+export function meetingPlanCriteria(items: readonly PlanCriterion[]) {
+  const criteria = items
+    .slice(0, MEETING_CRITERIA_MAX)
+    .map(({ text }) =>
+      text.length > MEETING_CRITERION_MAX
+        ? text.slice(0, MEETING_CRITERION_MAX - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
+        : text,
+    );
+  return {
+    criteria,
+    leftOutCriteria: items.filter(({ text }, i) => text !== criteria[i]),
+  };
 }
 export function selectMeetingCriteria(input: MeetingCriteriaInput) {
   const parsed = Input.safeParse(input);
@@ -57,9 +53,8 @@ export function selectMeetingCriteria(input: MeetingCriteriaInput) {
   )
     return conflict('editedCriteria', 'invalid_selection');
   const selected = ids.map((id) => edited.get(id) ?? source.get(id)!);
-  const limit = planCriteriaLimit(selected.map((c) => c.text));
-  if (limit) return limit;
-  if (!selected.length) return conflict('selectedCriterionIds', 'at_least_one_required');
+  if (!selected.length && (criteria.length || options.selectedCriterionIds))
+    return conflict('selectedCriterionIds', 'at_least_one_required');
   return {
     ok: true as const,
     selectedCriteria: selected,

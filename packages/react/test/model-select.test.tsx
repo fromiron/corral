@@ -55,6 +55,30 @@ describe('model field', () => {
     expect(trigger()).not.toHaveAttribute('aria-description');
   });
 
+  it('says in place that a provider is reached with a key from the environment', async () => {
+    const connected = (provider: string, environmentCredential: boolean) => ({
+      profileId: `${provider}:one`,
+      source: 'connection' as const,
+      provider,
+      providerName: provider.toUpperCase(),
+      modelId: `${provider}-one`,
+      modelName: `${provider} one`,
+      label: provider,
+      available: true,
+      environmentCredential,
+    });
+    const labels = { profiles: 'Profiles', unavailable: 'Off', environment: 'Environment key' };
+    const options = profileChoices([connected('cloud', true), connected('saved', false)], labels);
+    const view = render(<Field value="cloud:one" options={options} />);
+    expect(trigger()).toHaveTextContent('Environment key');
+    expect(trigger()?.getAttribute('aria-label')).toContain('Environment key');
+    view.rerender(<Field value="saved:one" open options={options} />);
+    expect(trigger()).not.toHaveTextContent('Environment key');
+    // Once, in the heading of that provider's models.
+    await screen.findByRole('option', { name: /cloud one/i });
+    expect(screen.getAllByText('Environment key')).toHaveLength(1);
+  });
+
   it('marks a model confirmed to take images, with a name and no words on the row', async () => {
     const options = profileChoices(
       [
@@ -92,7 +116,11 @@ describe('model field', () => {
           imageInput: null,
         },
       ],
-      { profiles: 'Profiles', unavailable: 'Not connected' },
+      {
+        profiles: 'Profiles',
+        unavailable: 'Not connected',
+        environment: 'Environment credential',
+      },
     );
     render(<Field open options={options} />);
     const list = await screen.findByRole('listbox');

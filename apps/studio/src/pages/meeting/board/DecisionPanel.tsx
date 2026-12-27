@@ -107,7 +107,9 @@ export function DecisionPanel({
     if (focus.card && inRecord(lanes, focus.card)) setRecordOpen(true);
   }
   const send = async (action: MeetingBoardAction, landing?: { id: string; selector: string }) => {
-    const done = await command.send(action);
+    const done = await command.send(
+      action.kind === 'challenge_card' ? { ...action, prompt: t('challengePrompt') } : action,
+    );
     if (done && landing)
       requestAnimationFrame(() => {
         const held = document.activeElement;
@@ -179,7 +181,7 @@ export function DecisionPanel({
         <OpenCard key={entry.id} entry={entry} tools={tools} />
       ),
     ),
-    wide ? t(lanes.decided ? 'allDecided' : 'empty') : undefined,
+    wide ? t(lanes.empty ? 'empty' : 'nothingToDecide') : undefined,
   );
   const verify = section(
     'verify',
@@ -189,14 +191,14 @@ export function DecisionPanel({
   );
   const settled = section(
     'settled',
-    lanes.settled.length + lanes.agreed.length,
-    <>
-      {lanes.settled.map((entry) => (
-        <SettledCard key={entry.id} entry={entry} tools={tools} />
-      ))}
-      {lanes.agreed.length ? <AgreedList entries={lanes.agreed} tools={tools} /> : null}
-    </>,
+    lanes.settled.length,
+    lanes.settled.map((entry) => <SettledCard key={entry.id} entry={entry} tools={tools} />),
     wide ? t('nothingDecided') : undefined,
+  );
+  const agreed = section(
+    'agreed',
+    lanes.agreed.length,
+    <AgreedList entries={lanes.agreed} tools={tools} />,
   );
   const record = (
     <MeetingRecord
@@ -309,20 +311,22 @@ export function DecisionPanel({
           >
             <div className={cn(list, lane)}>{decide}</div>
             <div className={cn(list, lane)}>
-              {verify}
               {work}
+              {verify}
             </div>
             <div className={cn(list, lane)}>
               {settled}
+              {agreed}
               {record}
             </div>
           </div>
         ) : (
           <div key="beside" className={cn(list, 'flex-1 px-3 pt-1 pb-4', arrives)}>
             {decide}
-            {verify}
             {work}
+            {verify}
             {settled}
+            {agreed}
             {lanes.empty && !handoffs.receipts.length ? (
               <p data-panel-empty className="px-1.5 text-muted-foreground">
                 {t('empty')}
@@ -332,7 +336,7 @@ export function DecisionPanel({
           </div>
         )}
       </SizeScope>
-      {onHandOff && lanes.decided + lanes.open > 0 ? (
+      {onHandOff && lanes.decided + lanes.agreed.length + lanes.open > 0 ? (
         <footer className="flex shrink-0 items-center gap-2.5 border-t border-border/60 px-3 py-2.5">
           <p className="min-w-0 flex-1 tabular-nums">
             {lanes.open ? (
@@ -342,9 +346,9 @@ export function DecisionPanel({
                   {t('openCount', { count: lanes.open })}
                 </span>
               </>
-            ) : (
+            ) : lanes.decided ? (
               <span style={semibold}>{t('allDecided')}</span>
-            )}
+            ) : null}
           </p>
           <Button data-hand-off variant={lanes.open ? 'tertiary' : 'primary'} onClick={onHandOff}>
             {t('handOff')}
@@ -358,7 +362,7 @@ export function DecisionPanel({
 const lineOf = (point: PointEntry) => `${point.topic}: ${conclusionOf(point) ?? '—'}`;
 
 export const decidedLines = (lanes: MeetingLanes) =>
-  [...lanes.settled, ...lanes.agreed].flatMap((entry) =>
+  lanes.settled.flatMap((entry) =>
     entry.kind === 'point'
       ? entry.chosen.length
         ? [{ id: entry.id, text: lineOf(entry) }]

@@ -1,6 +1,6 @@
 import type { CommandError } from './errors.ts';
 import type { ComparisonExternalAgent } from './session-continuity.ts';
-import type { WorkPhase } from './work-request.ts';
+import type { WorkPhase } from './states.ts';
 
 export type AttemptGroupOrigin =
   'multi_model' | 'rerun' | 'fork' | 'goal_round' | 'request_round' | 'restart_continuation';

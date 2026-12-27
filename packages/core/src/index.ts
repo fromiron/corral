@@ -64,6 +64,7 @@ export {
   boardRulings,
   currentMeetingBoard,
   meetingBoardDraft,
+  meetingCardLine,
   meetingDecisionBrief,
   meetingNoteLine,
   sameWords,
@@ -122,6 +123,7 @@ export {
   grantPolicyIdentity,
   resolvePermissionMode,
   toolDescriptorHash,
+  toolPermission,
   toolPermissionPlan,
   validToolPermissionPlan,
 } from './tool-policy.ts';

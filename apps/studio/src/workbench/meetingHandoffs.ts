@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
-import type { HandoffAction } from './HandoffRow.tsx';
+import type { HandoffAction } from './handoffOutcome.tsx';
 import { sessionRunMode } from './modelChoice.ts';
 import { watchRefresh } from './refresh.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -75,20 +75,22 @@ export function useMeetingHandoffs(sessionId: string, onRediscuss?: () => Promis
         commands.current.set(key, command);
         if (action === 'start') {
           const found = await api.receipt(receipt.sourceSessionId, receipt.commandId);
-          if (found.handoff && ['drafted', 'starting', 'uncertain'].includes(found.handoff.state)) {
+          if (found.handoff && ['drafted', 'uncertain'].includes(found.handoff.state)) {
             if (!command.targetHasDraft && hasUnsentInput(receipt.targetSessionId)) {
               setError(t('draftChanged'));
               return;
             }
             const next = await api.start(receipt.sourceSessionId, receipt.commandId, command);
             refreshHandoffs();
-            if (['starting', 'uncertain'].includes(next.handoff.state)) return;
+            if (next.handoff.state === 'uncertain') return;
           }
         } else {
           const result = await api.rediscuss(receipt.sourceSessionId, receipt.commandId, {
             commandId: command.commandId,
             mode: sessionRunMode(services.mode, services.live),
-            ...(askedId ? { ask: { participantId: askedId, question: t('askQuestion') } } : {}),
+            ...(askedId
+              ? { ask: { participantId: askedId, question: t('askQuestion') } }
+              : { question: t('resultQuestion') }),
           });
           if (!result.ok) {
             setError(result.message);

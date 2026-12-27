@@ -51,6 +51,17 @@ describe('demo replies', () => {
     expect(text).toContain('Compare two tools.');
   });
 
+  it('answer in Korean on a Korean screen, and a prepared answer stands alone', () => {
+    const korean = createDemoReply({ korean: () => true });
+    for (const turn of [1, 2]) {
+      const text = korean(turn, startInput(), permit(), []);
+      expect(text).toContain('시뮬레이션 응답입니다.');
+      expect(text.replace('Compare two tools.', '')).not.toMatch(/[A-Za-z]{3,}/);
+    }
+    const prepared = createDemoReply({ korean: () => true, example: () => '수정했습니다.' });
+    expect(prepared(2, startInput(), permit(), [])).toBe('수정했습니다.');
+  });
+
   it('a responder answers in its only request', () => {
     // The adapter gives a question one request, so that request carries the answer.
     const text = demoReply(

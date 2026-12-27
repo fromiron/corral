@@ -25,6 +25,7 @@ export interface ScriptedAgentOptions {
   ) => string;
   /** Append the collaboration notes after the reply as raw lines. Default on; demos write them. */
   appendNotes?: boolean;
+  writeReply?: (input: AgentStartInput) => boolean;
   /**
    * Takes over one execution when it returns a settlement (tests that need a specific move);
    * returning null leaves the default behaviour.
@@ -198,6 +199,7 @@ export class ScriptedAgentAdapter implements AgentAdapter {
         // the file first when it exists, as the broker requires, then writes it. A read-only investigation never writes.
         if (
           !delegated &&
+          (this.options.writeReply?.(input) ?? true) &&
           (input.agent.allowedWorkTools as readonly string[]).includes('write_file')
         ) {
           const path = `notes/${input.purpose}.md`;

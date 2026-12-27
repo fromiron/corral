@@ -2116,7 +2116,7 @@ async function followGit(shell: MountedShell, world: ShellWorld) {
 }
 
 it('폴더가 연결된 대화에서 이 대화 안의 링크가 panel=git을 가리킨다 → 변경 탭이 열리고 Git 보기가 앞에 있으며 주소는 panel=git이다; 커밋할 것이 없으면 포커스는 변경 탭에 있다', async () => {
-  const world = await createShellWorld({ folder: true });
+  const world = await createShellWorld({ server: true, folder: true });
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await followGit(shell, world);
 
@@ -2128,7 +2128,7 @@ it('폴더가 연결된 대화에서 이 대화 안의 링크가 panel=git을 �
 
 it('폴더가 연결되고 스테이징한 것이 있는 대화에서 이 대화 안의 링크가 panel=git을 가리킨다 → 포커스는 커밋 메시지 입력에 있다', async () => {
   gitStaged.on = true;
-  const world = await createShellWorld({ folder: true });
+  const world = await createShellWorld({ server: true, folder: true });
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await followGit(shell, world);
 
@@ -2138,7 +2138,7 @@ it('폴더가 연결되고 스테이징한 것이 있는 대화에서 이 대화
 });
 
 it('폴더가 연결된 대화의 변경 탭에서 Git 보기를 손으로 고른다 → 주소는 panel=git이다', async () => {
-  const world = await createShellWorld({ folder: true });
+  const world = await createShellWorld({ server: true, folder: true });
   remember(world.sessionId, [{ kind: 'changes' }], 'changes');
   const shell = await open(world, `/sessions/${world.sessionId}`);
   await until(() => buttons(messages.Review.more, side()).length > 0);

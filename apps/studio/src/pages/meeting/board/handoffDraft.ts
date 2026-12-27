@@ -4,8 +4,14 @@ import type {
   MeetingDecisionVersion,
   MeetingView,
 } from '@corral/contracts';
-import { activeMeetingDecision, boardRulings, meetingBoardDraft, sameWords } from '@corral/core';
-import { type DecisionField, meetingLanes } from './boardModel.ts';
+import {
+  activeMeetingDecision,
+  boardRulings,
+  meetingBoardDraft,
+  meetingCardLine,
+  sameWords,
+} from '@corral/core';
+import { type DecisionField, type MeetingLanes, meetingLanes } from './boardModel.ts';
 
 const REST_FIELDS = [
   'scope',
@@ -53,7 +59,7 @@ function restOf(view: MeetingView, content: MeetingDecisionContent, linked: Read
   const ruled = new Set(
     boardRulings(board).flatMap((ruling) => {
       const card = board.cards.find((c) => c.cardId === ruling.cardId);
-      return card ? [sameWords(card.text)] : [];
+      return card ? [sameWords(card.text), sameWords(meetingCardLine(board, card))] : [];
     }),
   );
   return {
@@ -72,9 +78,42 @@ function restOf(view: MeetingView, content: MeetingDecisionContent, linked: Read
 export const ruledCriteria = (view: MeetingView) =>
   meetingBoardDraft(NOTHING, boardOf(view)).content.acceptanceCriteria;
 
-const withRuled = (view: MeetingView, lines: readonly string[]) => [
-  ...new Set([...lines, ...ruledCriteria(view)]),
-];
+function withRuled(view: MeetingView, lines: readonly string[]) {
+  const { content } = meetingBoardDraft(
+    { ...NOTHING, acceptanceCriteria: [...lines] },
+    boardOf(view),
+  );
+  const unique = new Map<string, string>();
+  for (const line of content.acceptanceCriteria) {
+    const key = sameWords(line);
+    if (!unique.has(key)) unique.set(key, line);
+  }
+  return [...unique.values()];
+}
+
+const shortList = (names: readonly string[]) => {
+  const joined = names.join(', ').replace(/\s+/gu, ' ');
+  return joined.length > 90 ? joined.slice(0, 89).replace(/[\uD800-\uDBFF]$/, '') + '…' : joined;
+};
+
+export function chosenNames(view: MeetingView) {
+  const board = boardOf(view);
+  return shortList(
+    board.cardDispositions.flatMap((ruling) => {
+      if (
+        ruling.disposition !== 'adopted' ||
+        ruling.field === 'excludedScope' ||
+        ruling.field === 'rejectedAlternatives'
+      )
+        return [];
+      const card = board.cards.find((c) => c.cardId === ruling.cardId);
+      return card ? [card.title ?? card.text] : [];
+    }),
+  );
+}
+
+export const agreedNames = (lanes: MeetingLanes) =>
+  shortList(lanes.agreed.map(({ card }) => card.title ?? card.text));
 
 export function handoffBases(view: MeetingView, title: string): [HandoffBase, ...HandoffBase[]] {
   const active = activeDecision(view);
@@ -167,7 +206,7 @@ export function handoffContent(
   criteria: readonly string[],
 ): Adoption {
   const board = boardOf(view);
-  const dropped = new Set(ruledCriteria(view).filter((line) => !criteria.includes(line)));
+
   const { content, itemMetadata } = meetingBoardDraft(
     {
       ...base.rest,
@@ -175,20 +214,16 @@ export function handoffContent(
       acceptanceCriteria: [...criteria],
       remainingDissent: undecidedLines(view).map(({ line }) => line),
     },
-    {
-      ...board,
-      cardDispositions: board.cardDispositions.filter(
-        (ruling) =>
-          ruling.disposition === 'rejected' ||
-          ruling.field !== 'acceptanceCriteria' ||
-          !board.cards.some((card) => card.cardId === ruling.cardId && dropped.has(card.text)),
-      ),
-    },
+    board,
+  );
+  content.acceptanceCriteria = [...criteria];
+  const included = itemMetadata.filter(
+    (item) => item.field !== 'acceptanceCriteria' || item.index < criteria.length,
   );
   const active = activeDecision(view);
   return {
     content,
-    ...(itemMetadata.length ? { itemMetadata } : {}),
+    ...(included.length ? { itemMetadata: included } : {}),
     ...(base.minutesId && base.candidateId
       ? { minutesId: base.minutesId, candidateId: base.candidateId }
       : {}),

@@ -387,9 +387,11 @@ export function ArtifactsPanel({
 /** Checks: the agreed commands and their results, as on the review screen. */
 export function ChecksPanel({
   session,
+  runId,
   onAttach,
 }: {
   session: WorkSession;
+  runId?: string;
   onAttach: (attachment: TextAttachment, capture: AttachmentCapture) => void;
 }) {
   const tw = useTranslations('Workbench');
@@ -400,6 +402,7 @@ export function ChecksPanel({
     <>
       <Checks
         sessionId={session.sessionId}
+        runId={runId}
         projectId={session.projectId}
         binding={binding}
         folderFailed={failed}

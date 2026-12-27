@@ -178,11 +178,12 @@ async function mount(first: MeetingView, options: { layout?: PanelLayout } = {})
   return { container, send, on, show, entry, press, lane, footer };
 }
 
-it('files what waits for the person first, takes agreements as decided, and folds the rest', async () => {
+it('files what waits for the person first, keeps participant agreements separate, and folds the rest', async () => {
   const panel = await mount(meeting());
   expect(panel.lane('decide')).toEqual(['g', 'against']);
   expect(panel.lane('verify')).toEqual(['unsure']);
-  expect(panel.lane('settled')).toEqual(['agreed']);
+  expect(panel.lane('settled')).toEqual([]);
+  expect(panel.lane('agreed')).toEqual(['agreed']);
   const record = panel.container.querySelector<HTMLDetailsElement>('[data-meeting-record]');
   expect(record?.open).toBe(false);
   expect(
@@ -190,7 +191,7 @@ it('files what waits for the person first, takes agreements as decided, and fold
       node.getAttribute('data-decision'),
     ),
   ).toEqual(['issue', 'said']);
-  expect(panel.footer()).toContain('decidedCount(1) openCount(2)');
+  expect(panel.footer()).toContain('decidedCount(0) openCount(2)');
   await panel.press(panel.container.querySelector('footer')!, 'handOff');
   expect(panel.on.handOff).toHaveBeenCalledOnce();
 });
@@ -301,6 +302,7 @@ it('a challenge goes to those who did not say it, shows who is asked and leads t
   await panel.press(panel.entry('against'), 'challenge');
   expect(panel.send).toHaveBeenLastCalledWith({
     kind: 'challenge_card',
+    prompt: 'challengePrompt',
     cardId: 'against',
     participantIds: ['p2'],
     mode: 'mock',
@@ -411,9 +413,13 @@ it('over the conversation, Escape closes it; the three columns name what they ho
   const wide = await mount(meeting({ cards: [cards[2]], alternativeGroups: [] }), {
     layout: 'wide',
   });
+  expect(wide.container.textContent).not.toContain('allDecided');
+  expect(wide.lane('agreed')).toEqual(['agreed']);
   expect(wide.container.querySelector('[data-decision-lane="decide"]')?.textContent).toContain(
-    'allDecided',
+    'nothingToDecide',
   );
+  await wide.press(wide.container.querySelector('footer')!, 'handOff');
+  expect(wide.on.handOff).toHaveBeenCalledOnce();
   expect(wide.container.querySelector('[data-decision-lane="verify"]')?.textContent).toContain(
     'nothingToVerify',
   );

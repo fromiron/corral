@@ -17,6 +17,23 @@ export const RunStatus = z.enum([
 ]);
 export type RunStatus = z.infer<typeof RunStatus>;
 
+export const WorkPhase = z.enum([
+  'working',
+  'checking',
+  'reviewing',
+  'judging',
+  'awaiting_approval',
+  'revising',
+  'stopping',
+  'completed',
+  'needs_revision',
+  'unverified',
+  'cancelled',
+  'rejected',
+  'failed',
+]);
+export type WorkPhase = z.infer<typeof WorkPhase>;
+
 export const ExecutionStatus = z.enum([
   'queued',
   'ready',

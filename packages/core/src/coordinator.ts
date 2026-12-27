@@ -616,6 +616,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 import { type CompletionDeps, checkFeedback, WorkCompletion } from './work-completion.ts';
 
 export interface CoordinatorDeps {
+  compareChecks?: CompletionDeps['compareChecks'];
   failedCheckOutput?(check: WorkCheck): string | undefined;
   workChecks?(
     projection: RunProjection,
@@ -1154,6 +1155,7 @@ export class Coordinator {
     this.failedCheckOutput = deps.failedCheckOutput;
     this.workChecks = deps.workChecks;
     this.completion = new WorkCompletion({
+      compareChecks: deps.compareChecks,
       goals: this.goals,
       judge: deps.judgeGoal,
       review: deps.reviewWork,
@@ -5704,6 +5706,7 @@ export class Coordinator {
             this.completion.afterRun(
               tree ? { ...work, target: { ...work.target, tree } } : work,
               evidence,
+              run.snapshot.meetingHandoff?.automaticChecks,
             ),
           );
         }
@@ -6898,7 +6901,7 @@ export class Coordinator {
       });
       this.commit(run, prepared.drafts);
       const outcome = await this.launch(run, prepared, commandId);
-      if (!outcome.ok) return;
+      if (!outcome.ok && !run.snapshot.meetingHandoff?.automaticChecks) return;
     }
   }
 

@@ -8,6 +8,7 @@ const SECTIONS: readonly { title: string; fields: readonly Field[] }[] = [
   { title: 'scope', fields: ['scope'] },
   { title: 'acceptanceCriteria', fields: ['acceptanceCriteria'] },
   { title: 'actions', fields: ['actions'] },
+  { title: 'agreements', fields: ['agreements'] },
   { title: 'remainingDissent', fields: ['remainingDissent'] },
   { title: 'risks', fields: ['risks'] },
   { title: 'evidence', fields: ['evidence'] },
@@ -31,7 +32,7 @@ export function DecisionDocument({
     <div data-decision-document className="flex min-w-0 flex-col gap-3">
       {SECTIONS.map(({ title, fields }) => {
         const lines = fields.flatMap((field) =>
-          content[field].map((text, index) => ({
+          (content[field] ?? []).map((text, index) => ({
             text,
             key: `${field}:${index}`,
             here: focused?.field === field && focused.index === index,

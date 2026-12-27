@@ -614,7 +614,7 @@ export function planSessionEntry(
   if (entry.sentFrom !== undefined && (!entry.sentFrom || entry.intent !== 'queue'))
     return { ok: false, error: 'invalid', message: 'outside work requires a queued request' };
   const text = entry.text.trim();
-  if (!text || text.length > ENTRY_MAX)
+  if (!text || (!entry.meetingHandoff && text.length > ENTRY_MAX))
     return { ok: false, error: 'invalid', message: `A request has 1 to ${ENTRY_MAX} characters.` };
   if (
     entry.answerLayout !== undefined &&

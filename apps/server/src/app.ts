@@ -972,6 +972,7 @@ async function createCorralServer(
     comparisonPermission: permissionSettings.comparisonPermission,
     evidence,
     onRunStarted: () => backgroundChecks.runStarted(),
+    compareChecks: (work) => backgroundChecks.compareStart(work),
     failedCheckOutput: (check) => files.runEndEvidence.failedCheckOutput(check),
     workChecks: (projection, tree, selection, final) =>
       files.runEndEvidence.selectedChecks(projection, tree, selection, final),
@@ -2855,6 +2856,7 @@ async function createCorralServer(
   });
   const recordedStart = (commandId: string) => coordinator.startResult(commandId);
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
+    workspace: { files, harnesses, coordinator },
     registeredScenarioIds: (projectId) =>
       (files.projectTools.latest(projectId)?.visualScenarios ?? []).map((s) => s.scenarioId),
     clock,
@@ -2934,7 +2936,8 @@ async function createCorralServer(
           null,
       };
     },
-    discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
+    discuss: (sessionId, request, workResult) =>
+      meetings.send(sessionId, request, { quotedText: true, workResult }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
   registerMeetingBotRoutes(app, bots);

@@ -125,6 +125,7 @@ async function mount(
   source = false,
   meeting?: MeetingView,
   workspaces?: object,
+  transport?: object,
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.matchMedia ??= (() => ({
@@ -146,6 +147,7 @@ async function mount(
     live: false,
     meetingHandoffs: api,
     workspaces,
+    transport,
     repository: {
       list: vi.fn(async () => []),
       listSessions: vi.fn(async () => [
@@ -193,11 +195,42 @@ it('a work session links back to its source meeting and decision', async () => {
   expect(f.container.textContent).toContain('v1');
 });
 
+it('shows preparation in the target with cancellation available and no second start', async () => {
+  const f = await mount({ ...receipt, state: 'starting', preparingCopy: true });
+  expect(f.container.textContent).toContain('preparingCopy');
+  expect(f.button('retry')).toBeUndefined();
+  await act(async () => f.button('cancel').click());
+  expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
+});
+
+it.each(['worktree_failed', 'setup_failed'] as const)(
+  '%s says what happened and offers the start as the one action',
+  async (reason) => {
+    const f = await mount({ ...receipt, state: 'drafted', reason, detail: 'Server words' });
+    expect(f.container.textContent).toContain(`reason.${reason}`);
+    expect(f.container.textContent).not.toContain('Server words');
+    expect(f.button('cancel')).toBeUndefined();
+    f.api.receipt.mockResolvedValue({ handoff: receipt });
+    await act(async () => f.button('start').click());
+    expect(f.api.start).toHaveBeenCalledOnce();
+  },
+);
+
+it('asks again about an unconfirmed cancellation without offering to start or cancel anew', async () => {
+  const f = await mount({ ...receipt, state: 'uncertain', reason: 'cancelling' });
+  expect(f.container.textContent).toContain('reason.cancelling');
+  expect(f.container.textContent).not.toContain('state.uncertain');
+  expect(f.button('cancel')).toBeUndefined();
+  await act(async () => f.button('retry').click());
+  expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
+  expect(f.api.start).not.toHaveBeenCalled();
+});
+
 it('starting a saved handoff checks its receipt and keeps the target draft', async () => {
   writeDraft('work', 'Still editing');
   const f = await mount();
   f.api.receipt.mockResolvedValue({ handoff: receipt });
-  await act(async () => f.button('startDraft').click());
+  await act(async () => f.button('start').click());
   expect(f.api.receipt).toHaveBeenCalledWith('meeting', 'h');
   expect(f.api.start).toHaveBeenCalledWith(
     'meeting',
@@ -336,26 +369,32 @@ describe('what became of a handoff', () => {
   });
   const evidence = ({
     checks = [check()],
+    checkQueue = [] as object[],
     stale = false,
     worktree = { missing: false, removedAt: null } as object | null,
   } = {}) => {
     const passed = checks.filter((item) => item.verdict === 'pass').length;
+    const evaluatedTotal = checks.filter((item) => item.verdict !== 'not_evaluated').length;
     return {
       runResultBundle: vi.fn(async () => ({
         verdict: {
-          checks: checks.length
-            ? { kind: 'evaluated', passed, evaluatedTotal: checks.length, unconfiguredSiblings: 0 }
+          checks: evaluatedTotal
+            ? { kind: 'evaluated', passed, evaluatedTotal, unconfiguredSiblings: 0 }
             : { kind: 'unconfigured' },
         },
         checks,
-        checkQueue: [],
+        checkQueue,
       })),
       verifications: vi.fn(async () => checks.map((item) => ({ ...item, stale }))),
       worktree: vi.fn(async () => worktree),
     };
   };
-  const show = async (receipts: MeetingHandoffReceipt[], workspaces = evidence()) => {
-    const f = await mount(receipts, true, meeting, workspaces);
+  const show = async (
+    receipts: MeetingHandoffReceipt[],
+    workspaces = evidence(),
+    transport?: object,
+  ) => {
+    const f = await mount(receipts, true, meeting, workspaces, transport);
     const said = [...f.container.querySelectorAll('[data-handoff]')].map((row) =>
       [...row.querySelectorAll('[data-outcome]')]
         .filter((word) => word.getAttribute('data-outcome') !== 'age')
@@ -402,6 +441,22 @@ describe('what became of a handoff', () => {
     expect(f.said[0]).toEqual(['completed', 'checksPassed', 'filesChanged']);
   });
 
+  it('notices an edit after opening a completed handoff', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    cleanup.push(async () => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const f = await show([ended()]);
+    expect(f.container.textContent).not.toContain('filesChanged');
+    f.workspaces.verifications.mockResolvedValue([{ ...check(), stale: true }]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(f.container.textContent).toContain('filesChanged');
+  });
+
   it('does not call the files changed when there is no working copy to compare', async () => {
     for (const worktree of [null, { missing: true, removedAt: null }]) {
       const f = await show([ended()], evidence({ stale: true, worktree }));
@@ -409,12 +464,115 @@ describe('what became of a handoff', () => {
     }
   });
 
-  it('counts a failing check and says when nothing was checked', async () => {
-    const failing = [check(), check({ commandId: 'e2e', name: 'e2e', verdict: 'fail' })];
+  it('names the failing checks and says when nothing was checked', async () => {
+    const failing = [
+      check(),
+      ...['e2e', 'lint', 'types', 'build'].map((name) =>
+        check({ commandId: name, name, verdict: 'fail' }),
+      ),
+    ];
     expect((await show([ended()], evidence({ checks: failing }))).said[0]).toContain(
-      'checksFailed',
+      'checksFailed: e2e, lint, types +1',
     );
     expect((await show([ended()], evidence({ checks: [] }))).said[0]).toContain('checksNone');
+  });
+
+  it('names the command that a check could not find, instead of saying nothing was checked', async () => {
+    const checkQueue = [
+      {
+        commandId: 'unit',
+        name: 'Unit',
+        state: 'skipped',
+        reason: 'command_not_found',
+        missingCommand: 'pnpm',
+      },
+    ];
+    expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksMissing',
+    ]);
+    const other = check({ commandId: 'lint', name: 'lint' });
+    expect((await show([ended()], evidence({ checks: [other], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'checksMissing',
+    ]);
+  });
+
+  it('keeps a check that failed before the work apart from what the work failed', async () => {
+    const failed = (name: string, advisory?: string) =>
+      check({ commandId: name, name, verificationId: name, verdict: 'fail', advisory });
+    const before = failed('lint', 'already_failing');
+    const f = await show([ended()], evidence({ checks: [check(), before] }));
+    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'checksAlreadyFailing: lint']);
+    expect(f.container.querySelector('[data-outcome].text-warning')).toBeNull();
+    await act(async () => f.named('details').click());
+    const listed = [...f.container.querySelectorAll('li li')].map((row) => row.textContent);
+    expect(listed).toEqual(['unitpass', 'lintchecksAlreadyFailing']);
+
+    expect(
+      (
+        await show(
+          [ended()],
+          evidence({ checks: [failed('unit'), before, check({ commandId: 'e2e' })] }),
+        )
+      ).said[0],
+    ).toEqual(['completed', 'checksFailed: unit', 'checksAlreadyFailing: lint']);
+    expect((await show([ended()], evidence({ checks: [before] }))).said[0]).toEqual([
+      'completed',
+      'checksAlreadyFailing: lint',
+    ]);
+  });
+
+  it('says when it is not known whether a check failed before, or when it could not run', async () => {
+    const unknown = check({
+      commandId: 'types',
+      name: 'types',
+      verdict: 'fail',
+      advisory: 'baseline_unavailable',
+    });
+    const stopped = check({
+      commandId: 'smoke',
+      name: 'smoke',
+      state: 'error',
+      verdict: 'not_evaluated',
+      advisory: 'unavailable',
+    });
+    const words = async (checkQueue: object[] = []) =>
+      (await show([ended()], evidence({ checks: [unknown, stopped], checkQueue }))).said[0];
+    expect(await words()).toEqual([
+      'completed',
+      'checksNoBaseline: types',
+      'checksUnjudged: smoke',
+    ]);
+    const missing = {
+      commandId: 'smoke',
+      name: 'smoke',
+      state: 'skipped',
+      reason: 'command_not_found',
+      missingCommand: 'pnpm',
+    };
+    expect(await words([missing])).toEqual([
+      'completed',
+      'checksNoBaseline: types',
+      'checksMissing',
+    ]);
+  });
+
+  it('says that the work was fixed again on its own, only when it was', async () => {
+    const work = (round: number) => ({ getWorkRequest: vi.fn(async () => ({ round })) });
+    const asked = ended({ requestId: 'request_1' });
+    const repaired = work(2);
+    expect((await show([asked], evidence(), repaired)).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'automaticFixes',
+    ]);
+    expect(repaired.getWorkRequest).toHaveBeenCalledWith('request_1');
+    expect((await show([asked], evidence(), work(1))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+    ]);
   });
 
   it('reads no checks for unfinished work or a deleted conversation', async () => {
