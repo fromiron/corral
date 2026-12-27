@@ -1,6 +1,8 @@
 import type { VerificationResultView, WorkspacesApi, WorktreeView } from '@corral/client';
 import type { RunResultBundle } from '@corral/contracts';
+import { useRef } from 'react';
 import { useServices } from '../services.tsx';
+import { windowFocused } from './notifications.ts';
 import { checksWaiting } from './runResult.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
 
@@ -58,10 +60,15 @@ export async function readHandoffChecks(
 
 export function useHandoffChecks(sessionId: string, runId: string | null, phase: string) {
   const { workspaces } = useServices();
+  const idleTicks = useRef(0);
   return useWorkspaceReading(
     ['handoff-checks', sessionId, runId ?? ''],
     phase,
     async () => (workspaces && runId ? readHandoffChecks(workspaces, sessionId, runId) : null),
-    (checks) => checks?.kind === 'running' || checks?.kind === 'waiting',
+    (checks) => {
+      if (!windowFocused()) return false;
+      if (checks?.kind === 'evaluated') return ++idleTicks.current % 3 === 0;
+      return checks?.kind === 'running' || checks?.kind === 'waiting';
+    },
   );
 }

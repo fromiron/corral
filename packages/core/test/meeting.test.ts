@@ -350,6 +350,36 @@ it('names only an unnamed meeting and keeps each question separate from the mode
 });
 
 describe('local meeting participant selection', () => {
+  it('keeps ordinary words eligible for the judge and rotates if both selectors fail', async () => {
+    const judge = { kind: 'classifier', provider: 'openai', modelId: 'example' } as const;
+    const participants = CONFIG.participants.map((person, i) => ({
+      ...person,
+      name: ['아키텍트', '구현', '검증'][i] ?? person.name,
+    }));
+    const inputs: MeetingSelectionInput[] = [];
+    const f = await fixture({
+      config: { ...CONFIG, participants, judge },
+      persistent: true,
+      judgeParticipants: async ({ input }) => {
+        inputs.push(input);
+        if (inputs.length > 1) throw new Error('offline');
+        return { scores: [{ participantId: 'tester', score: 1 }] };
+      },
+      selectParticipants: async () => null,
+    });
+    const questions = ['검증 없이 배포해도 될까요?', 'Can everyone edit the file?'];
+    for (const [i, text] of questions.entries()) {
+      await f.send(`question_${i}`, text);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(inputs.map(({ message }) => message)).toEqual(questions);
+    expect(inputs[0]?.participants.map(({ name }) => name)).toEqual(['아키텍트', '구현', '검증']);
+    expect((await viewOf(f)).rounds).toMatchObject([
+      { participantIds: ['tester'], selection: { reason: 'top_score', judge: { applied: true } } },
+      { participantIds: ['builder'], selection: { reason: 'rotation', judge: { applied: false } } },
+    ]);
+  });
+
   it('keeps a bare probe with the last speaker and stops at a closing without paid calls', async () => {
     const judgeParticipants = vi.fn(async () => ({
       scores: [{ participantId: 'architect', score: 1 }],
@@ -1028,6 +1058,11 @@ describe('meeting address rules', () => {
     await f.send('others', 'Tester 빼고 다들 어때?');
     await f.meetings.idle(f.sessionId);
     expect(answered(f)).toEqual(['Architect', 'Builder', 'Builder']);
+    expect(MeetingView.parse(await viewOf(f)).rounds[1]?.selection).toEqual({
+      strategy: 'address',
+      reason: 'everyone',
+      exclusions: [{ participantIds: ['tester'], phrase: 'Tester 빼고' }],
+    });
   });
 
   it('reuses the stored recipients when a command is sent again', async () => {
@@ -1066,6 +1101,10 @@ describe('meeting address rules', () => {
     ]);
     expect(f.seen.at(-1)!.agent.name).not.toBe('Tester');
     expect(f.seen).toHaveLength(2);
+    expect((await viewOf(f)).rounds[1]?.selection).toMatchObject({
+      strategy: 'fallback',
+      exclusions: [{ participantIds: ['tester'], phrase: 'Tester 말고' }],
+    });
   });
 
   it('does not trust a selector that names a ruled-out participant', async () => {

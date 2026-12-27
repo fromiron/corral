@@ -2,14 +2,10 @@ import {
   MeetingHandoffReason,
   type MeetingHandoffReceipt,
   type MeetingView,
-  TERMINAL_WORK_PHASES,
-  type WorkPhase,
 } from '@corral/contracts';
-import { activeMeetingDecision, handoffSpeakers } from '@corral/core';
+import { activeMeetingDecision } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
-  AgentAvatar,
-  type AgentStatus,
   AgentStatusIcon,
   Button,
   Collapse,
@@ -23,92 +19,24 @@ import {
   MenuSeparator,
   MenuTrigger,
   Tooltip,
-  usePresenceWord,
 } from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type Ref, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { DecisionDocument } from './DecisionDocument.tsx';
-import { useHandoffChecks } from './handoffChecks.ts';
+import {
+  AskAgainButton,
+  OutcomeWords,
+  resultSpeakers,
+  useHandoffOutcome,
+} from './handoffOutcome.tsx';
 import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
-import { faceIn } from './meetingBots.ts';
 import { useSessionAge } from './useSessionAge.ts';
 
-const PHASE_ICON: Partial<Record<WorkPhase, AgentStatus>> = {
-  awaiting_approval: 'waiting',
-  completed: 'done',
-  cancelled: 'stopped',
-  failed: 'failed',
-  rejected: 'failed',
-  needs_revision: 'failed',
-  unverified: 'failed',
-};
-const STATE_ICON: Record<MeetingHandoffReceipt['state'], AgentStatus> = {
-  drafted: 'queued',
-  starting: 'running',
-  started: 'running',
-  refused: 'failed',
-  cancelled: 'stopped',
-  uncertain: 'waiting',
-};
 const UNFINISHED = new Set<MeetingHandoffReceipt['state']>(['drafted', 'starting', 'uncertain']);
-const NO_CHECKS_EXPECTED = new Set<WorkPhase>(['failed', 'cancelled']);
 
 export type HandoffAction = 'cancel' | 'rediscuss' | 'start';
-
-function useOutcome(receipt: MeetingHandoffReceipt, outgoing: boolean) {
-  const t = useTranslations('MeetingsHandoff');
-  const phases = useTranslations('WorkResult');
-  const status = usePresenceWord();
-  const { result } = receipt;
-  const phase = result?.phase;
-  const ended = Boolean(phase && TERMINAL_WORK_PHASES.has(phase));
-  const read = useHandoffChecks(
-    receipt.targetSessionId,
-    outgoing && ended && !receipt.targetDeleted ? (result?.runId ?? null) : null,
-    phase ?? receipt.state,
-  );
-  const checks = read.value ?? null;
-  const words: { key: string; text: string; alarm?: boolean }[] = [
-    {
-      key: 'state',
-      text: !result
-        ? t(`state.${receipt.state}`)
-        : result.phase === 'working'
-          ? status(result.status)
-          : phases(result.phase),
-    },
-  ];
-  if (outgoing && ended && phase && !receipt.targetDeleted) {
-    if (checks?.kind === 'evaluated') {
-      const failed = checks.total - checks.passed;
-      words.push({
-        key: 'checks',
-        text: failed
-          ? t('checksFailed', { count: checks.total, failed })
-          : t('checksPassed', { count: checks.total }),
-        alarm: failed > 0,
-      });
-      if (checks.files !== 'same')
-        words.push({
-          key: 'files',
-          text: t(checks.files === 'changed' ? 'filesChanged' : 'filesUnknown'),
-          alarm: checks.files === 'changed',
-        });
-    } else if (checks?.kind === 'running') words.push({ key: 'checks', text: t('checksRunning') });
-    else if (checks?.kind === 'waiting') words.push({ key: 'checks', text: t('checksWaiting') });
-    else if (read.state === 'failed') words.push({ key: 'checks', text: t('checksUnread') });
-    else if (checks?.kind === 'none' && !NO_CHECKS_EXPECTED.has(phase))
-      words.push({ key: 'checks', text: t('checksNone') });
-  }
-  return {
-    ended,
-    words,
-    rows: checks?.kind === 'evaluated' ? checks.rows : [],
-    icon: result ? (PHASE_ICON[result.phase] ?? 'running') : STATE_ICON[receipt.state],
-  };
-}
 
 export function useReason(receipt: MeetingHandoffReceipt | null) {
   const t = useTranslations('MeetingsHandoff');
@@ -152,7 +80,7 @@ export function HandoffRow({
     setShownFor(focusItem);
     if (focusItem) setOpen(true);
   }
-  const { ended, words, rows, icon } = useOutcome(receipt, outgoing);
+  const { ended, words, rows, icon } = useHandoffOutcome(receipt, outgoing);
   const gone = outgoing ? receipt.targetDeleted : receipt.sourceDeleted;
   const intact = !receipt.sourceDeleted && !receipt.targetDeleted;
   const other = (outgoing ? receipt.targetTitle : receipt.sourceTitle) || t('untitledSession');
@@ -165,13 +93,7 @@ export function HandoffRow({
   const runId = receipt.targetDeleted ? null : (receipt.result?.runId ?? receipt.runId);
   const artifact = runId ? receipt.result?.artifactVersionId : null;
   const askable = intact && outgoing && ended;
-  const speakers =
-    askable && meeting
-      ? handoffSpeakers(receipt, meeting).flatMap(
-          ({ participantId }) =>
-            meeting.config.participants.find((p) => p.participantId === participantId) ?? [],
-        )
-      : [];
+  const speakers = askable && meeting ? resultSpeakers(receipt, meeting) : [];
   const [first, ...rest] = speakers;
   const startable =
     intact &&
@@ -222,24 +144,13 @@ export function HandoffRow({
               </Link>
             )}
             <p className="flex min-w-0 flex-wrap gap-x-1.5 text-caption text-muted-foreground">
-              {[
-                ...(goal && goal !== other ? [{ key: 'goal', text: goal }] : []),
-                ...words,
-                { key: 'age', text: age(receipt.createdAt) },
-              ].map(({ key, text, ...word }, index, all) => (
-                <span key={key} className="flex min-w-0 gap-1.5">
-                  <span
-                    data-outcome={key}
-                    className={cn(
-                      'min-w-0 wrap-anywhere',
-                      'alarm' in word && word.alarm && 'text-warning',
-                    )}
-                  >
-                    {text}
-                  </span>
-                  {index < all.length - 1 ? <span aria-hidden>·</span> : null}
-                </span>
-              ))}
+              <OutcomeWords
+                words={[
+                  ...(goal && goal !== other ? [{ key: 'goal', text: goal }] : []),
+                  ...words,
+                  { key: 'age', text: age(receipt.createdAt) },
+                ]}
+              />
             </p>
             {why ? <p className="text-caption wrap-anywhere">{why}</p> : null}
           </div>
@@ -266,31 +177,13 @@ export function HandoffRow({
               {t('cancel')}
             </Button>
           ) : null}
-          {first && meeting ? (
-            <Button
-              variant="tertiary"
-              size="compact"
-              className="max-w-56 min-w-0 gap-1.5"
-              disabled={busy}
-              onClick={() => onAct('rediscuss', first.participantId)}
-            >
-              <AgentAvatar
-                name={first.name}
-                face={faceIn(meeting.config, first.participantId)}
-                size={18}
-                round
-              />
-              <span className="truncate">{t('askAgain', { name: first.name })}</span>
-            </Button>
-          ) : askable ? (
-            <Button
-              variant="tertiary"
-              size="compact"
-              disabled={busy}
-              onClick={() => onAct('rediscuss')}
-            >
-              {t('rediscuss')}
-            </Button>
+          {askable ? (
+            <AskAgainButton
+              speaker={first}
+              meeting={meeting}
+              busy={busy}
+              onAsk={(participantId) => onAct('rediscuss', participantId)}
+            />
           ) : null}
           {runId || first ? (
             <Menu>

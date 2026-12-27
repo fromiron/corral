@@ -248,6 +248,31 @@ it('keeps a cancelled recheck visible even though the last completed check passe
   expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
+it('names a missing command on the result line and in the skipped check', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checkQueue: [
+          {
+            commandId: 'unit',
+            name: 'Unit',
+            state: 'skipped',
+            reason: 'command_not_found',
+            missingCommand: 'node',
+            attempts: 0,
+          },
+        ],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('Errors.checkCommandNotFound{"command":"node"}');
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
+    'node',
+  );
+});
+
 it('says that checks wait for their turn until one of them runs', async () => {
   const queued = (state: 'waiting' | 'running') => ({
     commandId: `command_${state}`,
@@ -533,6 +558,17 @@ it('reads a direct-folder run from its commands’ snapshots like any run, sets 
   expect(container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-apply"]')).toBeNull();
   expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['worktree', 'changedWorktree'],
+  ['pr_review', 'changedWorktree'],
+  ['direct', 'changedProject'],
+] as const)('says which folder the files of a %s run were counted in', async (source, key) => {
+  const { container } = await mount(
+    server(async () => resultBundle({ source, verdict: { ...evaluated, changedFilesCount: 0 } })),
+  );
+  expect(line(container)?.textContent).toContain(`RunVerdict.${key}{"count":0}`);
 });
 
 it('says in one line why a direct-folder run has no snapshot', async () => {

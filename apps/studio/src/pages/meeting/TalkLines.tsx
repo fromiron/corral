@@ -1,9 +1,15 @@
-import type { MeetingBotFace, MeetingHandoffReceipt } from '@corral/contracts';
-import { AgentAvatar, cn, focusRing } from '@corral/react/components';
+import type { MeetingBotFace, MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
+import { AgentAvatar, AgentStatusIcon, cn, focusRing } from '@corral/react/components';
 import { Check, ChevronRight, CornerDownRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import {
+  AskAgainButton,
+  OutcomeWords,
+  resultSpeakers,
+  useHandoffOutcome,
+} from '../../workbench/handoffOutcome.tsx';
 import { type BoardEntry, conclusionOf, NOTE_KINDS, type RoundNote } from './board/boardModel.ts';
 import { semibold, useRulingWord } from './board/DecisionCards.tsx';
 
@@ -121,30 +127,69 @@ const handedWord = ({ action, state }: MeetingHandoffReceipt) =>
       ? 'draftSaved'
       : 'handed';
 
-export function HandedLine({ receipt }: { receipt: MeetingHandoffReceipt }) {
+interface HandedResult {
+  receipt: MeetingHandoffReceipt;
+  view: MeetingView;
+  busy: boolean;
+  onAsk: (participantId?: string) => void;
+}
+
+function HandedOutcome({ receipt, view, busy, onAsk }: HandedResult) {
+  const { ended, words, icon } = useHandoffOutcome(receipt, true);
+  const [first] = ended ? resultSpeakers(receipt, view) : [];
+  return (
+    <div
+      data-handed-outcome={receipt.commandId}
+      className="flex min-w-0 items-start gap-2 text-caption text-muted-foreground"
+    >
+      <span className="flex h-7 w-3.5 shrink-0 items-center justify-center">
+        <AgentStatusIcon status={icon} />
+      </span>
+      <div className="flex min-w-0 flex-wrap items-start gap-x-3">
+        <p role="status" className="m-0 flex min-w-0 flex-wrap gap-x-1.5 py-1.5">
+          <OutcomeWords words={words} />
+        </p>
+        {ended && !receipt.targetDeleted ? (
+          <AskAgainButton speaker={first} meeting={view} busy={busy} onAsk={onAsk} />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function HandedLine({
+  receipt,
+  result,
+}: {
+  receipt: MeetingHandoffReceipt;
+  result: Omit<HandedResult, 'receipt'> | null;
+}) {
   const talk = useTranslations('MeetingBoard.talk');
   const title = receipt.targetTitle ?? receipt.brief.trimStart().split('\n', 1)[0];
   return (
-    <p
+    <div
       data-handed-line={receipt.commandId}
-      className={cn(line, 'mb-4 ps-[calc(var(--answer-face)+12px)]')}
+      className="mb-4 min-w-0 ps-[calc(var(--answer-face)+12px)]"
     >
-      <CornerDownRight aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-      <span className="min-w-0">
-        {talk(handedWord(receipt))}{' '}
-        {receipt.targetDeleted ? (
-          <span style={semibold}>{title}</span>
-        ) : (
-          <Link
-            to="/sessions/$sessionId"
-            params={{ sessionId: receipt.targetSessionId }}
-            className="text-foreground hover:underline"
-            style={semibold}
-          >
-            {title}
-          </Link>
-        )}
-      </span>
-    </p>
+      <p className={cn(line, 'm-0')}>
+        <CornerDownRight aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+        <span className="min-w-0">
+          {talk(handedWord(receipt))}{' '}
+          {receipt.targetDeleted ? (
+            <span style={semibold}>{title}</span>
+          ) : (
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId: receipt.targetSessionId }}
+              className="text-foreground hover:underline"
+              style={semibold}
+            >
+              {title}
+            </Link>
+          )}
+        </span>
+      </p>
+      {result && receipt.result ? <HandedOutcome receipt={receipt} {...result} /> : null}
+    </div>
   );
 }

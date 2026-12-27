@@ -647,7 +647,21 @@ function MeetingRoom({
         order:
           (roundEnds[view.rounds.findLastIndex((round) => round.createdAt <= receipt.createdAt)] ??
             0) + 0.35,
-        content: <HandedLine receipt={receipt} />,
+        content: (
+          <HandedLine
+            receipt={receipt}
+            result={
+              shown
+                ? null
+                : {
+                    view,
+                    busy: handoffs.busy,
+                    onAsk: (participantId) =>
+                      void handoffs.act(receipt, 'rediscuss', participantId),
+                  }
+            }
+          />
+        ),
       })),
     ...limitLines(view).map(({ id, order, budget, chain, collaboration }) => ({
       id,
@@ -795,7 +809,7 @@ function MeetingRoom({
                   onReferenceUsed: () => setReference(null),
                   view,
                   mode,
-                  error: error || (shown ? '' : command.error),
+                  error: error || (shown ? '' : command.error || handoffs.error),
                   onReadStage: readStage,
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))

@@ -1129,7 +1129,7 @@ export class MeetingService {
         : undefined;
     if (address?.participantIds.length) {
       participantIds = address.participantIds;
-      selection = { strategy: 'address', reason: 'addressed' };
+      selection = { strategy: 'address', reason: address.everyone ? 'everyone' : 'addressed' };
     } else if (message && meeting.config.participants.length === 1) {
       selection = { strategy: 'fallback', reason: 'only_participant' };
     } else if (plain && previous && isClosing(plain)) {
@@ -1223,11 +1223,14 @@ export class MeetingService {
       participantIds = choice.participantIds;
       selection = {
         strategy: choice.strategy,
-        ...(requested ? { judge: { ...requested, applied: !!judged } } : {}),
+        ...(requested
+          ? { judge: { ...requested, applied: !!judged && choice.strategy === 'selector' } }
+          : {}),
         ...(choice.scores ? { scores: choice.scores } : {}),
         reason: choice.reason,
       };
     }
+    if (address?.exclusions.length) selection.exclusions = address.exclusions;
     for (let i = participantIds.length - 1; i > 0; i--) {
       const j = Math.floor(this.deps.random() * (i + 1));
       [participantIds[i], participantIds[j]] = [participantIds[j]!, participantIds[i]!];

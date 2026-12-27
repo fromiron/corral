@@ -186,6 +186,7 @@ import {
   type ContentScope,
   type ExecutionDecisions,
 } from '../repo-config/decisions.ts';
+import { FeatureError } from '../repo-config/routes.ts';
 import { type ReviewRequest, SharedConfig } from '../repo-config/service.ts';
 import { systemTimers } from '../runtime.ts';
 import { headAt, isGitImport, listAuthoredPaths, unixSeconds } from './authored-paths.ts';
@@ -847,9 +848,10 @@ export interface BackgroundCheckEntry {
 export interface BackgroundCheckEnd {
   report: VerificationReport | null;
   skip: CheckQueueReason | null;
+  missingCommand?: string;
 }
 export type BackgroundCheckPlan =
-  | { skip: CheckQueueReason }
+  | { skip: CheckQueueReason; missingCommand?: string }
   | { fingerprint: string; reuse: string }
   | {
       fingerprint: string;
@@ -7412,7 +7414,17 @@ export class WorkspaceService implements FileTools {
           'finish the working copy writer before checking',
         );
       const tree = await this.snapshotTree(row.worktree_path);
-      const launch = await launchFingerprint(row.worktree_path, revision, command);
+      const launch = await launchFingerprint(row.worktree_path, revision, command).catch(
+        (error) => {
+          if (error instanceof ExecutableMissing)
+            throw new FeatureError(
+              404,
+              'CHECK_COMMAND_NOT_FOUND',
+              'Command not found: ' + error.command,
+            );
+          throw error;
+        },
+      );
       if (this.writerBlocksCheck(sessionId))
         throw new WorkspaceError(
           'REVISION_CONFLICT',
@@ -8581,7 +8593,9 @@ export class WorkspaceService implements FileTools {
       entry.tree,
       entry.revision,
       command,
-    ).catch(() => null);
+    ).catch((error) => (error instanceof ExecutableMissing ? error : null));
+    if (launch instanceof ExecutableMissing)
+      return { skip: 'command_not_found', missingCommand: launch.command };
     if (!launch) return { skip: 'fingerprint_unavailable' };
     const finished = this.db
       .prepare<[string, string, string, string, number], { id: string }>(
@@ -8658,6 +8672,7 @@ export class WorkspaceService implements FileTools {
       },
     };
     let skip: CheckQueueReason | null = null;
+    let missingCommand: string | undefined;
     let copied = false;
     const accepted = (launchRoot: string) => {
       try {
@@ -8698,7 +8713,15 @@ export class WorkspaceService implements FileTools {
               copied = true;
               if (!this.binding(projectId))
                 throw new Error('the project folder is no longer linked');
-              const current = await checkLaunchFingerprint(directory, revision, command);
+              const current = await checkLaunchFingerprint(directory, revision, command).catch(
+                (error) => {
+                  if (error instanceof ExecutableMissing) {
+                    skip = 'command_not_found';
+                    missingCommand = error.command;
+                  }
+                  throw error;
+                },
+              );
               if (current.fingerprint !== fingerprint) {
                 skip = 'fingerprint_unavailable';
                 throw new Error('launch fingerprint changed');
@@ -8714,7 +8737,7 @@ export class WorkspaceService implements FileTools {
           (report): BackgroundCheckEnd => {
             if (report.state === 'error' && !tracked.reserved)
               skip ??= copied ? 'start_failed' : 'copy_unavailable';
-            return { report, skip };
+            return { report, skip, missingCommand };
           },
           (): BackgroundCheckEnd => {
             this.db

@@ -2698,6 +2698,27 @@ describe('the outline of a meeting', () => {
     expect(chatRows.placed).toEqual(['handoff:handoff_1']);
   });
 
+  it('says in the talk what became of the work, and asks again about it in one press', async () => {
+    const result = {
+      runId: 'run_1',
+      phase: 'needs_revision',
+      status: 'succeeded',
+      artifactVersionId: null,
+    };
+    const list = vi.fn(async () => ({ handoffs: [{ ...receipt, runId: 'run_1', result }] }));
+    const rediscuss = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
+    await mount(disputed(), {}, { extra: { meetingHandoffs: { list, rediscuss } } });
+    const outcome = () => document.querySelector('[data-handed-outcome="handoff_1"]');
+    await vi.waitFor(() => expect(outcome()?.textContent).toContain('needs_revision'));
+    await act(async () => outcome()?.querySelector('button')?.click());
+    expect(rediscuss).toHaveBeenCalledOnce();
+    expect(rediscuss.mock.calls[0]?.slice(0, 2)).toEqual(['session_1', 'handoff_1']);
+    // The open panel lists the same work, so the talk does not say it a second time.
+    await choose('dissent:d_board');
+    expect(panel()?.hidden).toBe(false);
+    expect(outcome()).toBeNull();
+  });
+
   it('keeps the other kinds when the handoffs cannot be read, and reads only them again', async () => {
     const list = vi.fn<() => Promise<unknown>>().mockRejectedValueOnce(new Error('offline'));
     list.mockResolvedValue({ handoffs: [receipt] });

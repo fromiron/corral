@@ -1108,6 +1108,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const traceRunId = readingTrace ? selectedTab.runId : (currentRunId ?? runIds?.at(-1));
   const changesFront =
     search.panel && PANEL_TAB_OF[search.panel] === 'changes' ? search.panel : undefined;
+  const checksRunId = sessionRuns.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
   const panelViews: Record<'files' | 'checks' | 'problems', (headEnd?: ReactNode) => ReactNode> = {
     files: (headEnd) => (
       <FilePanel
@@ -1123,7 +1124,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         headEnd={headEnd}
       />
     ),
-    checks: () => <ChecksPanel session={session} onAttach={handleAttachment} />,
+    checks: () => <ChecksPanel session={session} runId={checksRunId} onAttach={handleAttachment} />,
     problems: () => <ProblemsPanel sessionId={session.sessionId} />,
   };
   // The view in front inside 변경: one of its own, or its first.
@@ -1146,7 +1147,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         <div hidden={Boolean(auxiliary)} className="min-h-0 flex-1">
           <SessionChangesPanel
             session={session}
-            visible={onScreen && selectedKind === 'changes'}
+            visible={onScreen && selectedKind === 'changes' && !auxiliary}
+            checksRunId={checksRunId}
             copyChanged={runStates(runs)}
             reviewSearch={
               search.review && selectedKind === 'changes'

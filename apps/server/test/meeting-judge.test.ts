@@ -746,6 +746,8 @@ it('clarifies speaker priority, turn-taking subject vs topic, and floor handoffs
     ],
   });
   expect(context.questions.speaker.instructions).toMatch(/earlier proposal|author/i);
+  expect(context.questions.speaker.instructions).toMatch(/ordinary word/i);
+  expect(context.questions.speaker.instructions).toMatch(/everyone/i);
   expect(context.questions.needsReply.instructions).toMatch(/hand|floor|another speaker/i);
   expect(systemPrompt).toContain(context.questions.speaker.instructions);
 });

@@ -132,7 +132,7 @@ export interface MeetingSelectorResult {
 export const MEETING_SELECTION_REASONS = {
   explicit: ['composer_recipients', 'request_minutes', 'rebuttal', 'saved_recipients'],
   mention: ['mention', 'participant_mention'],
-  address: ['addressed', 'follow_up', 'closing'],
+  address: ['addressed', 'everyone', 'follow_up', 'closing'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
   fallback: [
     'reply_target',
@@ -151,6 +151,15 @@ export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrate
 export const MeetingSelection = z
   .strictObject({
     judge: MeetingJudgeUse.optional(),
+    exclusions: z
+      .array(
+        z.strictObject({
+          participantIds: z.array(Identifier).min(1).max(6),
+          phrase: z.string().min(1),
+        }),
+      )
+      .max(6)
+      .optional(),
     /** explicit: chosen by the person; mention: @mention; address: the message's address rules;
      * selector: selector scores and the policy; fallback: the fallback rule. */
     strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback']),
