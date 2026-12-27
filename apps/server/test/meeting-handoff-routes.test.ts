@@ -448,7 +448,7 @@ async function gitMeeting(
   const dbFile = join(root, 'state', '.corral-state', 'corral.db');
   let db = openDatabase(dbFile);
   const interrupt = async (gate: Gate) => {
-    const image = join(root, 'interrupted.sqlite');
+    const image = join(root, 'interrupted-' + attempt + '.sqlite');
     db.prepare('VACUUM INTO ?').run(image);
     await current.handoffs.cancel(id, request.commandId);
     gate.open();
@@ -810,6 +810,66 @@ it.each([
   20000,
 );
 
+it.each(['ask', 'accept_edits', 'accept_checks'] as const)(
+  'keeps the requested %s permission for the first write after a server restart',
+  async (permissionMode) => {
+    const f = await gitMeeting(null);
+    const before = f.pause(1);
+    const { handoff } = await f.handoffs.send(f.id, { ...f.request, permissionMode });
+    const copy = f.target(handoff.targetSessionId);
+    const first = await f.waitFor('started');
+    await vi.waitFor(() => expect(before.waiting).toBe(1), WAIT);
+    const { server, handoffs } = await f.interrupt(before);
+    const result = await vi.waitFor(async () => {
+      const { handoff } = await handoffs.receipt(f.id, first.commandId);
+      const result = handoff?.result;
+      expect(result?.runId).not.toBe(first.runId);
+      expect(['awaiting_user', 'succeeded']).toContain(result?.status);
+      return result!;
+    }, WAIT);
+    expect(existsSync(join(copy, 'notes/main.md'))).toBe(permissionMode !== 'ask');
+    expect(server.coordinator.getRunSnapshot(result.runId)).toMatchObject({
+      recoveryOf: { sourceRunId: first.runId, mode: 'fresh' },
+      permissionMode,
+      permissionModeSource: 'request',
+    });
+    if (permissionMode === 'ask') {
+      const { projection } = server.coordinator.getSnapshot(result.runId);
+      expect(projection.status).toBe('awaiting_user');
+      expect(Object.values(projection.toolCalls).at(-1)?.name).toBe('write_file');
+      await handoffs.cancel(f.id, first.commandId);
+    }
+  },
+  15000,
+);
+
+it('keeps the failed command and output through repeated restarts during a repair', async () => {
+  const f = await gitMeeting(null, true, ['lint', 'unit']);
+  const before = f.pause(1);
+  const repair = f.pause(3);
+  const resumed = f.pause(4);
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  f.target(handoff.targetSessionId);
+  await vi.waitFor(() => expect(before.waiting).toBe(1), WAIT);
+  await f.interrupt(before);
+  await vi.waitFor(() => expect(repair.waiting).toBe(1), WAIT);
+  await f.interrupt(repair);
+  await vi.waitFor(() => expect(resumed.waiting).toBe(1), WAIT);
+  const { server } = await f.interrupt(resumed);
+  await vi.waitFor(() => expect(f.replies).toHaveLength(2), WAIT);
+  expect(f.replies[1]?.revision).toContain('Failed checks: unit');
+  expect(f.replies[1]?.revision).toContain('fix missing');
+  expect(f.replies[1]?.revision).not.toContain('lint');
+  await vi.waitFor(
+    () => expect(server.coordinator.hasPendingWork(handoff.targetSessionId)).toBe(false),
+    WAIT,
+  );
+  const { result } = await f.waitFor('started');
+  expect(result).toMatchObject({ phase: 'completed', repairCount: 1 });
+  const snapshot = server.coordinator.getRunSnapshot(result!.runId)!;
+  expect(server.coordinator.getWorkRequest(snapshot.requestId)?.remainingContinuations).toBe(0);
+}, 20000);
+
 it('stops the active repair after a restart through the original handoff', async () => {
   const f = await gitMeeting(null, true, ['unit']);
   const before = f.pause(1);
@@ -1115,23 +1175,74 @@ it('keeps an existing target in its own mode and honors permission and explicit 
   await f.handoffs.cancel(f.id, 'ask');
 }, 15000);
 
-it('cancels while git creates a new copy without ever starting its setup or agent', async () => {
-  const f = await gitMeeting('echo ready >> ready');
+function pauseCopyCreation(afterCreation: boolean) {
   const gate = new Gate();
   const original = WorkspaceService.prototype.createWorktree;
   const paused = vi
     .spyOn(WorkspaceService.prototype, 'createWorktree')
     .mockImplementationOnce(async function (this: WorkspaceService, ...args) {
-      await gate.wait();
-      return original.apply(this, args);
+      if (!afterCreation) await gate.wait();
+      const copy = await original.apply(this, args);
+      if (afterCreation) await gate.wait();
+      return copy;
     });
+  cleanups.push(() => {
+    paused.mockRestore();
+  });
+  return gate;
+}
+
+it.each(['before creation', 'before setup', 'during setup'])(
+  'prepares the copy for the second saved handoff when the first is cancelled %s',
+  async (stage) => {
+    const f = await gitMeeting(
+      stage === 'during setup'
+        ? 'if test -f once; then echo ready >> ready; else touch once; sleep 15; fi'
+        : 'echo ready >> ready',
+    );
+    const { handoff: first } = await f.handoffs.send(f.id, { ...f.request, action: 'draft' });
+    const copy = f.target(first.targetSessionId);
+    const { handoff: second } = await f.handoffs.send(f.id, {
+      ...f.request,
+      commandId: 'second',
+      action: 'draft',
+      target: { kind: 'existing', sessionId: first.targetSessionId },
+    });
+    const gate = stage === 'during setup' ? null : pauseCopyCreation(stage === 'before setup');
+    try {
+      await f.handoffs.start(f.id, first.commandId, { commandId: 'start1', targetHasDraft: false });
+      await vi.waitFor(
+        () => expect(gate ? gate.waiting === 1 : existsSync(join(copy, 'once'))).toBe(true),
+        WAIT,
+      );
+      await f.handoffs.cancel(f.id, first.commandId);
+    } finally {
+      gate?.open();
+    }
+    expect((await f.waitFor('cancelled')).runId).toBeNull();
+    const { handoffs, server, workspaces } = await f.restart();
+    await handoffs.start(f.id, second.commandId, { commandId: 'start2', targetHasDraft: false });
+    const started = await f.waitFor('started', second.commandId);
+    await vi.waitFor(
+      () => expect(server.coordinator.hasPendingWork(started.targetSessionId)).toBe(false),
+      WAIT,
+    );
+    expect(f.replies).toEqual([{ ready: true, writable: true, revision: '' }]);
+    expect((await workspaces.worktree(started.targetSessionId))?.setup?.state).toBe('succeeded');
+    expect(readFileSync(join(copy, 'ready'), 'utf8')).toBe('ready\n');
+  },
+  15000,
+);
+
+it('cancels while git creates a new copy without ever starting its setup or agent', async () => {
+  const f = await gitMeeting('echo ready >> ready');
+  const gate = pauseCopyCreation(false);
   const sent = f.handoffs.send(f.id, f.request);
   try {
     await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
     await f.handoffs.cancel(f.id, 'handoff');
   } finally {
     gate.open();
-    paused.mockRestore();
   }
   expect((await sent).handoff.state).toBe('starting');
   const handoff = await f.waitFor('cancelled');

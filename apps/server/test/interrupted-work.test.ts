@@ -1142,7 +1142,7 @@ it('persists the workspace opt-out across a boot and does not start old work whe
   expect(after.runs(sessionId)).toHaveLength(1);
 });
 
-it('starts fresh after a direct-folder edit, with current permissions, a new restore point and the original request', async () => {
+it('starts fresh after a direct-folder edit, with the original permission mode and source, a new restore point and the original request', async () => {
   const before = await boot(workspace());
   const root = await repository(before);
   const id = await before.session();
@@ -1163,7 +1163,10 @@ it('starts fresh after a direct-folder edit, with current permissions, a new res
   );
   const next = after.attempts[0]!.input;
   expect(next.resumeContext).toBeUndefined();
-  expect(after.store.getRun(next.runId)?.snapshot.permissionMode).toBe('ask');
+  expect(after.store.getRun(next.runId)?.snapshot).toMatchObject({
+    permissionMode: 'auto',
+    permissionModeSource: 'builtin',
+  });
   expect(next.inputs.map((input) => input.text)).toContain('Gather the relevant evidence.');
   expect(next.inputs.find((input) => input.name === 'continuation_note')?.text).toBe(
     continuePrompt,
