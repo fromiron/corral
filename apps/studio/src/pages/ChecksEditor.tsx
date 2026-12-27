@@ -22,10 +22,10 @@ function parseCheck(line: string, ordinal: number): VerifyCommand | Problem {
   const { nameLength, argumentLength, parts } = PROJECT_TOOL_LIMITS;
   if (name.length > nameLength) return { reason: 'nameLength', max: nameLength };
   const argv: string[] = [];
-  for (const token of line.slice(at + 1).matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
+  for (const token of line.slice(at + 1).matchAll(/"((?:[^"]|"")*)"|'([^']*)'|(\S+)/g)) {
     const [, double, single, bare] = token;
     if (bare?.startsWith('"') || bare?.startsWith("'")) return { reason: 'quote' };
-    argv.push(double ?? single ?? bare ?? '');
+    argv.push(double?.replaceAll('""', '"') ?? single ?? bare ?? '');
   }
   if (!argv.length) return { reason: 'command' };
   if (argv.includes('')) return { reason: 'emptyArgument' };
@@ -55,10 +55,33 @@ function parseChecks(text: string): VerifyCommand[] | InvalidChecks {
     : commands;
 }
 
+function formatArgument(value: string) {
+  if (!/\s|^["']/.test(value)) return value;
+  if (value.includes('"') && !value.includes("'")) return `'${value}'`;
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
 const formatChecks = (checks: VerifyCommand[]) =>
-  checks
-    .map((c) => `${c.name} = ${c.argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`)
-    .join('\n');
+  checks.map((c) => `${c.name} = ${c.argv.map(formatArgument).join(' ')}`).join('\n');
+
+function keepSavedChecks(commands: VerifyCommand[], saved: VerifyCommand[]) {
+  const available = [...saved];
+  const retained = commands.map(({ name, argv }) => {
+    const index = available.findIndex(
+      (c) => c.name === name && JSON.stringify(c.argv) === JSON.stringify(argv),
+    );
+    return index < 0 ? null : available.splice(index, 1)[0];
+  });
+  const used = new Set(retained.map((c) => c?.id));
+  return commands.map((command, i) => {
+    const existing = retained[i];
+    if (existing) return existing;
+    let ordinal = i + 1;
+    while (used.has(command.id)) command.id = `check_${++ordinal}`;
+    used.add(command.id);
+    return command;
+  });
+}
 
 export function ChecksEditor({
   saved,
@@ -85,7 +108,7 @@ export function ChecksEditor({
   function save() {
     if (draft === null) return;
     const parsed = parseChecks(draft);
-    if (Array.isArray(parsed)) return onSave(parsed);
+    if (Array.isArray(parsed)) return onSave(keepSavedChecks(parsed, saved));
     setErrors(parsed);
     const lines = draft.split('\n');
     const start = lines
