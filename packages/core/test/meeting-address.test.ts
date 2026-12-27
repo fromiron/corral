@@ -22,6 +22,7 @@ describe('who is asked to speak in an ongoing meeting', () => {
     ['핀은 어디에 저장되나요?', judge],
     ['핀은 어떻게 보관하나요?', judge],
     ['검증 빼고 배포하면 어때?', judge],
+    ['Except Pin.', judge],
     ['Can we edit everything except Pin?', judge],
     ['Pin your message to the top.', judge],
     ['ピンはどこに保存されますか？', judge],
@@ -33,17 +34,26 @@ describe('who is asked to speak in an ongoing meeting', () => {
     ['검증님 빼고 구현이 답해줘', ['구현'], ['검증']],
     ['ピンは答えないで。', judge, ['핀']],
     ['사용자 각자 설정을 저장하면 어떨까요?', judge],
+    ['사용자 각자 설정은 어때요?', judge],
     ['사용자 각자 의견은 어디에 저장되나요?', judge],
     ['다들 설정을 바꿀 수 있나요?', judge],
     ['Can everyone edit the file?', judge],
+    ['Can everyone except Pin edit the file?', judge],
     ['みんなの設定を…', judge],
     ['みんなの設定を変えてもいいですか？', judge],
+    ['みんなの設定はどう思いますか？', judge],
     ['みんながそう思う理由は？', judge],
     ['검증 없이 배포해도 될지 각자 의견 줘', everyone],
+    ['다들 검증 없이 배포하면 어때요?', everyone],
+    ['다들 검증 빼고 배포하면 어때요?', everyone],
+    ['Everyone, please answer. Keep every file except Pin.', everyone],
+    ['여러분, 이 설계 어때요?', everyone],
+    ['다들 이 안에 동의해?', everyone],
     ['각자 생각은 어때?', everyone],
     ['Can everyone share their thoughts?', everyone],
     ['What does everyone except Pin think?', everyone.filter((name) => name !== '핀'), ['핀']],
     ['みんなはどう思う？', everyone],
+    ['みんな、この案はどう思いますか？', everyone],
     ['皆さんの意見を聞かせてください', everyone],
     ['감사합니다 👍', 'closing'],
     ['감사합니다^^', 'closing'],
@@ -62,6 +72,31 @@ describe('who is asked to speak in an ongoing meeting', () => {
     expect(address.excluded).toEqual(excluded);
     expect(address.participantIds).toEqual(expected === 'closing' ? [] : expected);
     expect(isClosing(text)).toBe(expected === 'closing');
+  });
+
+  it.each([
+    ['검증 말고 나머지는 각자 의견 주세요', '검증', '검증 말고'],
+    ['검증 빼고 다들 어때요?', '검증', '검증 빼고'],
+    ['다들 의견 주세요. 검증은 빼고요.', '검증', '검증은 빼고요'],
+    ['다들 이 안에 동의해, 검증 빼고?', '검증', '검증 빼고'],
+    ['이 안에 각자 의견 줘, 검증 빼고.', '검증', '검증 빼고'],
+    ['Everyone, answer the question except Pin.', '핀', 'except Pin'],
+    ['Everyone, please answer. Except Pin.', '핀', 'Except Pin'],
+    ['Everyone, please answer. Except Pin, please.', '핀', 'Except Pin'],
+    ['다들 의견 주세요. 핀은 제외해 주세요.', '핀', '핀은 제외'],
+    ['다들 의견 주세요. 핀은 빼 주세요.', '핀', '핀은 빼'],
+    ['다들 핀 빼고 답변하면 어때요?', '핀', '핀 빼고'],
+    ['Except Pin, can everyone share their thoughts?', '핀', 'Except Pin'],
+    ['ピン以外のみんな、この案はどう思いますか？', '핀', 'ピン以外'],
+    ['みんな、答えてください。ピン以外。', '핀', 'ピン以外'],
+    ['みんな、この案はどう思いますか、ピン以外。', '핀', 'ピン以外'],
+  ])('applies the exclusion to the group request in %s', (text, excluded, phrase) => {
+    expect(readMeetingAddress(text, roster)).toEqual({
+      participantIds: everyone.filter((name) => name !== excluded),
+      everyone: true,
+      excluded: [excluded],
+      exclusions: [{ participantIds: [excluded], phrase }],
+    });
   });
 });
 

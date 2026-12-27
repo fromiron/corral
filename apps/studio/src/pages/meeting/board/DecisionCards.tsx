@@ -30,6 +30,7 @@ import {
   cardName,
   conclusionOf,
   contestedName,
+  deferred,
   entryCards,
   letter,
   type PointEntry,
@@ -514,7 +515,7 @@ export function SettledCard({ entry, tools }: { entry: BoardEntry; tools: PanelT
   const point = entry.kind === 'point';
   const kept = point
     ? entry.chosen.length > 0
-    : entry.ruling?.disposition === 'adopted' && entry.ruling.field !== 'risks';
+    : entry.ruling?.disposition === 'adopted' && !deferred(entry);
   const label = point ? entry.topic : word(entry);
   const said = point ? (conclusionOf(entry) ?? t('none')) : entry.card.text;
   return (

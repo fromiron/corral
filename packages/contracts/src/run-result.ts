@@ -133,6 +133,7 @@ export interface CheckQueueEntry {
   name: string;
   state: 'waiting' | 'running' | 'skipped';
   reason: CheckQueueReason | null;
+  advisory?: 'unavailable';
   missingCommand?: string;
   attempts: number;
 }

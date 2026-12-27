@@ -95,7 +95,8 @@ async function setup(path = ':memory:') {
       runId,
       phase: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'working' : 'completed',
       status: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'running' : 'succeeded',
-      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 1 },
+      repairCount: 0,
+      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' } },
       artifactVersionId: 'version_1',
       text: 'The report.',
     }),
@@ -302,7 +303,8 @@ it('keeps a multiround cancellation pending until the runtime confirms cleanup',
   let stopped = false;
   f.deps.runResult = () => ({
     runId: 'run_2',
-    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 2 },
+    repairCount: 1,
+    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' } },
     phase: stopped ? 'cancelled' : 'stopping',
     status: stopped ? 'cancelled' : 'cancelling',
     artifactVersionId: null,
@@ -399,13 +401,22 @@ it('discusses the last revision while preserving the handoff start identity', as
     status: 'succeeded',
     artifactVersionId: 'version_2',
     text: 'Latest report.',
+    repairCount: 1,
     conditions: {
       options: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
-      round: 2,
       reason: 'repeated_failure',
       checks: [
         { runId: 'run_1', commandId: 'build', verdict: 'fail' },
+        { runId: 'run_1', commandId: 'lint', verdict: 'unverified', advisory: 'unavailable' },
+        {
+          runId: 'run_1',
+          commandId: 'timeout',
+          verdict: 'unverified',
+          advisory: 'unavailable',
+          verificationId: 'old_timeout',
+        },
         { runId: 'run_2', commandId: 'build', verdict: 'pass' },
+        { runId: 'run_2', commandId: 'types', verdict: 'unverified', advisory: 'unavailable' },
       ],
       judgements: [
         { runId: 'run_2', verdict: 'unmet', modelCallId: 'judge', inputTokens: 1, outputTokens: 1 },
@@ -445,7 +456,11 @@ it('discusses the last revision while preserving the handoff start identity', as
     phase: 'needs_revision',
     text: 'Latest report.',
     round: 2,
-    checks: [{ verdict: 'pass' }],
+    checks: [
+      { name: 'lint', verdict: 'unverified', reason: 'unavailable' },
+      { verdict: 'pass' },
+      { name: 'types', verdict: 'unverified', reason: 'unavailable' },
+    ],
     review: 'pass',
     goal: 'unmet',
     adoption: 'not decided',
@@ -469,6 +484,41 @@ it('shortens long work results separately from the localized question', async ()
     text: expect.stringMatching(/^start[\s\S]{0,19990}end$/),
   });
 });
+
+it.each(['queued', 'uncertain', 'missing receipt'] as const)(
+  'does not bypass %s work when starting a saved handoff',
+  async (blocker) => {
+    const f = await setup();
+    const id = f.source.sessionId;
+    const target = f.target.sessionId;
+    if (blocker === 'queued') {
+      const queued = await f.repository.addSessionEntry(target, {
+        intent: 'queue',
+        state: 'queued',
+        text: 'Keep this first',
+      });
+      expect(queued.ok).toBe(true);
+    } else {
+      if (blocker === 'uncertain') f.start.mockRejectedValueOnce(new Error('lost response'));
+      const sibling = await f.service.send(id, {
+        ...f.request,
+        commandId: 'sibling',
+        action: blocker === 'uncertain' ? 'start' : 'draft',
+      });
+      expect(sibling.state).toBe(blocker === 'uncertain' ? 'uncertain' : 'drafted');
+      if (blocker === 'missing receipt') f.db.prepare('DELETE FROM meeting_handoffs').run();
+    }
+    const draft = await f.service.send(id, f.request);
+    expect(draft).toMatchObject({ state: 'drafted', reason: 'pending_requests' });
+    expect(
+      await f.service.startDraft(id, draft.commandId, {
+        commandId: 'launch',
+        targetHasDraft: false,
+      }),
+    ).toMatchObject({ state: 'drafted', reason: 'target_busy', runId: null });
+    expect(f.starts.size).toBe(0);
+  },
+);
 
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
   const f = await setup();

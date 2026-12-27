@@ -11,6 +11,7 @@ import {
 import {
   applyCommand,
   applyRefusal,
+  checkCoverage,
   hasResult,
   planView,
   receiptView,
@@ -87,6 +88,16 @@ it('counts a run’s checks on its end content only, a failure first', () => {
   );
   expect(summary.checks).toEqual({ tone: 'fail', count: 1 });
   expect(summary.files).toEqual({ count: 2, additions: 42, deletions: 7, counted: true });
+});
+
+it('does not assign an earlier advisory to a different launch of the same command', () => {
+  const checks = [
+    bundleCheck('lint', 'fail', { advisory: 'already_failing' }),
+    bundleCheck('lint', 'fail', { verificationId: 'changed', fingerprint: 'c'.repeat(64) }),
+  ];
+  const bundle = resultBundle({ checks });
+  expect(checkCoverage(bundle)).toMatchObject({ fail: 1, advised: [] });
+  expect(resultSummary(bundle).checks).toEqual({ tone: 'fail', count: 1 });
 });
 
 it('says a run with a copy was not checked, and says nothing of checks without one', () => {

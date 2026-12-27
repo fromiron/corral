@@ -6020,7 +6020,7 @@
       "files": "파일 {count, number}개 변경",
       "checksFailed": "검사 실패",
       "unapplied": "반영 전",
-      "checksPartial": "검사 일부만 통과",
+      "checksPartial": "미확인 검사 있음",
       "checksWaiting": "검사 대기",
       "checksPassed": "검사 통과"
     }
@@ -6309,10 +6309,11 @@
     "undecided": "정하지 않은 것",
     "editCriteria": "완료 기준 고치기",
     "criteriaPlaceholder": "한 줄에 하나씩",
-    "rest": "초안의 나머지 {count}줄도 함께 넘깁니다",
+    "rest": "초안의 나머지와 배경 {count}줄도 함께 넘깁니다",
+    "background": "배경 {count}줄도 함께 넘깁니다",
     "restLeftOut": "초안의 나머지 {count}줄은 넘기지 않습니다",
-    "leaveOutRest": "빼기",
-    "keepRest": "함께 넘기기",
+    "leaveOutRest": "초안의 나머지 {count}줄 빼기",
+    "keepRest": "초안의 나머지 {count}줄 함께 넘기기",
     "options": "세부 설정",
     "noScenario": "없음",
     "showAll": "{count}개 모두 보기"

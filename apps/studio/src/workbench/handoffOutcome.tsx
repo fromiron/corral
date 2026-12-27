@@ -18,11 +18,9 @@ import {
   usePresenceWord,
 } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
-import { useServices } from '../services.tsx';
 import { useHandoffChecks } from './handoffChecks.ts';
 import { faceIn } from './meetingBots.ts';
 import type { CheckAdvisory } from './runResult.ts';
-import { useWorkspaceReading } from './workspaceReading.ts';
 
 const PHASE_ICON: Partial<Record<WorkPhase, AgentStatus>> = {
   awaiting_approval: 'waiting',
@@ -123,17 +121,6 @@ export interface OutcomeWord {
   alarm?: boolean;
 }
 
-function useAutomaticFixCount(receipt: MeetingHandoffReceipt, ended: boolean) {
-  const { transport } = useServices();
-  const requestId = ended ? receipt.requestId : undefined;
-  const read = useWorkspaceReading(
-    ['handoff-round', requestId ?? ''],
-    receipt.result?.runId ?? '',
-    async () => (requestId ? ((await transport?.getWorkRequest(requestId))?.round ?? null) : null),
-  );
-  return Math.max(0, (read.value ?? 1) - 1);
-}
-
 export const phaseIcon = (phase: WorkPhase): AgentStatus => PHASE_ICON[phase] ?? 'running';
 
 export function useWorkWords() {
@@ -211,7 +198,6 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     readable ? (result?.runId ?? null) : null,
     phase ?? receipt.state,
   );
-  const fixes = useAutomaticFixCount(receipt, readable);
   const checks = read.value ?? null;
   const why = useReason(receipt);
   const words: OutcomeWord[] =
@@ -240,7 +226,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     else if (advised.length) words.push(...say.advised(advised));
     else if (checks?.kind === 'none' && !missing.length && !NO_CHECKS_EXPECTED.has(phase))
       words.push({ key: 'checks', text: t('checksNone') });
-    words.push(...say.missing(missing), ...say.fixes(fixes));
+    words.push(...say.missing(missing), ...say.fixes(result.repairCount));
   }
   return {
     ended,

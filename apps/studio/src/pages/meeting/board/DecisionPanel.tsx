@@ -29,7 +29,9 @@ import { reveal } from '../../../workbench/reviewNavigation.ts';
 import { useSessionAge } from '../../../workbench/useSessionAge.ts';
 import {
   type BoardCard,
+  type CardEntry,
   conclusionOf,
+  deferred,
   inRecord,
   type MeetingLanes,
   type PointEntry,
@@ -42,6 +44,7 @@ import {
   RecordCards,
   SettledCard,
   semibold,
+  useRulingWord,
 } from './DecisionCards.tsx';
 import type { useBoardCommand } from './useBoardCommand.ts';
 
@@ -95,6 +98,7 @@ export function DecisionPanel({
   onHandOff?: (() => void) | undefined;
 }) {
   const t = useTranslations('MeetingBoard');
+  const word = useRulingWord();
   const people = useMeetingPeople(view.config);
   const headingId = useId();
   const root = useRef<HTMLElement>(null);
@@ -212,7 +216,7 @@ export function DecisionPanel({
   );
   const list = 'flex min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain scroll-py-3';
   const lane = 'min-h-0 rounded-xl bg-hover px-1.5 pt-2.5 pb-1.5';
-  const copy = () => navigator.clipboard.writeText(decidedText(lanes)).catch(() => {});
+  const copy = () => navigator.clipboard.writeText(decidedText(lanes, word)).catch(() => {});
 
   return (
     <section
@@ -361,20 +365,14 @@ export function DecisionPanel({
 
 const lineOf = (point: PointEntry) => `${point.topic}: ${conclusionOf(point) ?? '—'}`;
 
-export const decidedLines = (lanes: MeetingLanes) =>
-  lanes.settled.flatMap((entry) =>
-    entry.kind === 'point'
-      ? entry.chosen.length
-        ? [{ id: entry.id, text: lineOf(entry) }]
-        : []
-      : entry.ruling?.disposition === 'rejected'
-        ? []
-        : [{ id: entry.id, text: entry.card.text }],
-  );
-
-const decidedText = (lanes: MeetingLanes) =>
-  decidedLines(lanes)
-    .map(({ text }) => `- ${text}`)
+const decidedText = (lanes: MeetingLanes, word: (entry: CardEntry) => string) =>
+  lanes.settled
+    .flatMap((entry) => {
+      if (entry.kind === 'point') return entry.chosen.length ? [lineOf(entry)] : [];
+      if (entry.ruling?.disposition === 'rejected') return [];
+      return [deferred(entry) ? `${word(entry)}: ${entry.card.text}` : entry.card.text];
+    })
+    .map((text) => `- ${text}`)
     .join('\n');
 
 export function noting(view: MeetingView) {

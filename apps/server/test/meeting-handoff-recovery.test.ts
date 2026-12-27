@@ -89,9 +89,9 @@ async function fixture() {
       runId,
       phase: cancelled ? ('cancelled' as const) : ('working' as const),
       status: cancelled ? ('cancelled' as const) : ('running' as const),
+      repairCount: 0,
       conditions: {
         options: { mode: 'mock' as const, choice: { modelProfile: 'model-a' } },
-        round: 1,
       },
       artifactVersionId: null,
       text: null,

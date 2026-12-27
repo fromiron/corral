@@ -7,6 +7,7 @@ import {
   type AdvisedCheck,
   advisedChecks,
   checksWaiting,
+  latestChecks,
   missingCheckCommands,
 } from './runResult.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
@@ -58,17 +59,17 @@ export async function readHandoffChecks(
     workspaces.verifications(sessionId).catch(() => []),
     workspaces.worktree(sessionId).catch(() => null),
   ]);
-  const checks = bundle.checks.filter(isEvaluated);
-  const latest = new Map(checks.map((check) => [check.commandId, check]));
-  const excused = advised.filter(({ commandId }) => latest.delete(commandId)).length;
+  const checks = latestChecks(bundle.checks).filter(
+    (check) => isEvaluated(check) && !check.advisory,
+  );
   return {
     kind: 'evaluated',
     missing,
     advised,
     passed: rollup.passed,
-    total: rollup.evaluatedTotal - excused,
+    total: rollup.evaluatedTotal,
     files: filesSince(checks, now, worktree),
-    rows: [...latest.values()],
+    rows: checks,
   };
 }
 
@@ -81,7 +82,8 @@ export function useHandoffChecks(sessionId: string, runId: string | null, phase:
     async () => (workspaces && runId ? readHandoffChecks(workspaces, sessionId, runId) : null),
     (checks) => {
       if (!windowFocused()) return false;
-      if (checks?.kind === 'evaluated') return ++idleTicks.current % 3 === 0;
+      if (checks?.kind === 'evaluated' || checks?.advised?.length)
+        return ++idleTicks.current % 3 === 0;
       return checks?.kind === 'running' || checks?.kind === 'waiting';
     },
   );

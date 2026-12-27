@@ -16,7 +16,7 @@ import { useCheckVerdict } from './handoffOutcome.tsx';
 import { useSettingsNavigation } from './navigation.ts';
 import { windowFocused } from './notifications.ts';
 import { watchRefresh } from './refresh.ts';
-import { advisedChecks, missingCheckCommands } from './runResult.ts';
+import { missingCheckCommands } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
 import { CHECKS_CHANGED, readWorkspaceAgain, useChecksVersion } from './workspaceEvents.ts';
 
@@ -101,17 +101,10 @@ export function Checks({
   const missing = bundle ? missingCheckCommands(bundle) : [];
   const word = useCheckVerdict();
   const advised = new Map(
-    bundle
-      ? advisedChecks(bundle).map(({ commandId, advisory }) => [commandId, advisory] as const)
-      : [],
+    bundle?.checks.flatMap(({ matchesFinalTree, verificationId, advisory }) =>
+      matchesFinalTree && advisory ? [[verificationId, word(advisory)] as const] : [],
+    ),
   );
-  const advisedWord = ({ verificationId, commandId }: VerificationResultView) => {
-    const here = bundle?.checks.some(
-      (check) => check.verificationId === verificationId && check.matchesFinalTree,
-    );
-    const advisory = here ? advised.get(commandId) : undefined;
-    return advisory ? word(advisory) : null;
-  };
   const navigation = useSettingsNavigation();
   const { workspaces, mode, workspaceId } = useServices();
   const source = useMemo(
@@ -387,8 +380,8 @@ export function Checks({
               <span style={{ fontVariationSettings: fontWeights.semibold }}>{r.name}</span>
               {/* The outcome carries the colour: a report's verdict, or the state of a record
                   without one. How the run went is named only when it did not complete. */}
-              {advisedWord(r) ? (
-                <Outcome tone={null}>{advisedWord(r)}</Outcome>
+              {advised.has(r.verificationId) ? (
+                <Outcome tone={null}>{advised.get(r.verificationId)}</Outcome>
               ) : r.report ? (
                 <>
                   {r.report.state === 'completed' ? null : (

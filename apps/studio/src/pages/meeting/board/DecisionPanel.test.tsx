@@ -424,3 +424,18 @@ it('over the conversation, Escape closes it; the three columns name what they ho
     'nothingToVerify',
   );
 });
+
+it('copies a card put off for later under its own word, not as something decided', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  cleanup.push(async () => void Reflect.deleteProperty(navigator, 'clipboard'));
+  const panel = await mount(
+    meeting({ cardDispositions: [ruled('against', 'scope'), ruled('unsure', 'risks')] }),
+  );
+  await panel.press(panel.container, 'panelActions');
+  await panel.press(document, 'copyDecided');
+  const copied = writeText.mock.calls[0]?.[0].split('\n');
+  expect(copied).toHaveLength(2);
+  expect(copied).toContain(`- ${cards.find((c) => c.cardId === 'against')?.text}`);
+  expect(copied).toContain(`- ruled.later: ${cards.find((c) => c.cardId === 'unsure')?.text}`);
+});

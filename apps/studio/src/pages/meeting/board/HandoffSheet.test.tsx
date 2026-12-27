@@ -11,7 +11,6 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readDraft, writeDraft } from '../../../workbench/sessionDraft.ts';
-import { meetingLanes } from './boardModel.ts';
 import { handoffBases } from './handoffDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -213,7 +212,6 @@ async function mount(first: MeetingView = meeting(), sessions: object[] = []) {
         <HandoffSheet
           session={{ sessionId: 'meeting', projectId: 'project', title: 'Recovery' } as WorkSession}
           view={view}
-          lanes={meetingLanes(view)}
           mode="mock"
           open
           onOpen={onOpen}
@@ -312,12 +310,13 @@ it('opens with the start in hand, and nothing left to fill in', async () => {
   await sheet.write('criteria', 'A lost draft opens');
   await sheet.press('start');
   expect(sheet.adopt.mock.calls[0]?.[1].content.acceptanceCriteria).toEqual(['A lost draft opens']);
+  expect(sheet.adopt.mock.calls[0]?.[1].generatedGoal).toBe(true);
 });
 
 it('hands off what the panel shows: the choices, the agreements and what is still open', async () => {
   const sheet = await mount();
   expect(sheet.field('goal').value).toBe('decidedGoal Server first');
-  expect(sheet.lines('decided')).toEqual(['Copies: Server first']);
+  expect(sheet.lines('decided')).toEqual(['Which copy wins?: Server first (Text of a)']);
   expect(sheet.lines('agreed')).toEqual(['Safety (Never overwrite)']);
   expect(sheet.lines('undecided')).toEqual(['Clocks agree']);
   await sheet.write('goal', 'Bring lost text back');
@@ -333,6 +332,7 @@ it('hands off what the panel shows: the choices, the agreements and what is stil
     agreements: ['Safety (Never overwrite)'],
   });
   expect(adopted?.minutesId).toBeUndefined();
+  expect(adopted?.generatedGoal).toBeUndefined();
   const sent = sheet.api.send.mock.calls[0]?.[1];
   expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
   expect(sent).toMatchObject({
@@ -600,9 +600,9 @@ it('a criterion undone after a handoff does not come back in the next, and words
       withdrawn: null,
     },
   ];
-  const [base] = handoffBases(meeting({ decisions }), 'Title');
+  const [base] = handoffBases(meeting({ decisions }), () => 'Title');
   expect(base.criteria).toEqual(['My criterion']);
-  const [kept] = handoffBases({ ...ruled, decisions }, 'Title');
+  const [kept] = handoffBases({ ...ruled, decisions }, () => 'Title');
   expect(kept.criteria).toEqual(['My criterion', 'Survives a restart']);
 });
 
@@ -659,4 +659,215 @@ it('a definite rejection with no receipt unlocks the sheet', async () => {
   expect(sheet.api.receipt).toHaveBeenCalledOnce();
   expect(sheet.button('start').disabled).toBe(false);
   expect(sheet.alert()).toBe('invalid');
+});
+
+const ruled = (cardId: string, field?: string) => ({
+  cardId,
+  itemId: `i${cardId}`,
+  ...(field ? { disposition: 'adopted', field } : { disposition: 'rejected' }),
+});
+const deciding = (...cardDispositions: object[]) =>
+  meeting({ board: { ...board, cardDispositions } });
+const handedOff = (sheet: Awaited<ReturnType<typeof mount>>, versionId = 'v1') => {
+  const { commandId: _command, ...adopted } = sheet.adopt.mock.calls.at(-1)![1];
+  return { ...adopted, versionId, createdAt: '2026-12-23T01:00:00.000Z' };
+};
+
+it.each([['risks'], ['evidence'], ['remainingDissent'], ['excludedScope']])(
+  'never asks for a card filed under %s as the work to do',
+  async (field) => {
+    const sheet = await mount(deciding(ruled('unsure', field)));
+    expect(sheet.field('goal').value).toBe('agreedGoal Safety');
+    await sheet.show(
+      meeting({
+        board: {
+          ...board,
+          cards: board.cards.slice(3),
+          cardDispositions: [ruled('unsure', field)],
+        },
+      }),
+    );
+    expect(sheet.field('goal').value).toBe('Recovery');
+    await sheet.show(deciding(ruled('a', 'scope'), ruled('b'), ruled('unsure', field)));
+    expect(sheet.field('goal').value).toBe('decidedGoal Server first');
+  },
+);
+
+it.each([
+  ['a choice', [ruled('a', 'scope'), ruled('b')]],
+  ['the agreements', []],
+])('a goal made from %s follows the board after a handoff', async (_from, before) => {
+  const sheet = await mount(deciding(...before));
+  await sheet.press('start');
+  const decisions = [handedOff(sheet)];
+  const later = deciding(ruled('a'), ruled('b', 'scope'));
+  await sheet.show({ ...later, decisions } as MeetingView);
+  expect(sheet.field('goal').value).toBe('decidedGoal Device first');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[1]?.[1]).toMatchObject({
+    supersedesVersionId: 'v1',
+    generatedGoal: true,
+    content: {
+      goal: 'decidedGoal Device first',
+      scope: ['Which copy wins?: Device first (Text of b)'],
+    },
+  });
+});
+
+it('refreshes a generated goal when a card is renamed or the language changes', async () => {
+  const sheet = await mount();
+  await sheet.press('start');
+  const decisions = [handedOff(sheet)];
+  const renamed = meeting({
+    decisions,
+    board: { ...board, cards: [card('a', { title: 'Remote first' }), ...board.cards.slice(1)] },
+  });
+  await sheet.show(renamed);
+  expect(sheet.field('goal').value).toBe('decidedGoal Remote first');
+  const [translated] = handoffBases(
+    meeting({ decisions }),
+    ({ chosen }) => `선택한 안은 ${chosen}`,
+  );
+  expect(translated.goal).toBe('선택한 안은 Server first');
+});
+
+it('updates a generated meeting title when the meeting is renamed', async () => {
+  const sheet = await mount(meeting({ board: undefined }));
+  await sheet.press('start');
+  const view = meeting({ board: undefined, decisions: [handedOff(sheet)] });
+  expect(handoffBases(view, () => 'Renamed meeting')[0].goal).toBe('Renamed meeting');
+});
+
+it('preserves a secretary goal even when it matches the previous suggestion', async () => {
+  const sheet = await mount(meeting({ minutes: [minutes('m', 'decidedGoal Server first')] }));
+  await sheet.press('start');
+  const decision = handedOff(sheet);
+  expect(decision.generatedGoal).toBeUndefined();
+  const later = deciding(ruled('a'), ruled('b', 'scope'));
+  await sheet.show({ ...later, decisions: [decision] } as MeetingView);
+  expect(sheet.field('goal').value).toBe('decidedGoal Server first');
+});
+
+it('keeps an edited goal even if the person restores the suggested wording', async () => {
+  const sheet = await mount();
+  await sheet.press('start');
+  await sheet.show(meeting({ decisions: [handedOff(sheet)] }));
+  await sheet.write('goal', 'My words');
+  await sheet.write('goal', 'decidedGoal Server first');
+  await sheet.press('start');
+  expect(sheet.adopt.mock.calls[1]?.[1]?.supersedesVersionId).toBe('v1');
+  expect(handedOff(sheet, 'v2').generatedGoal).toBeUndefined();
+});
+
+it('a goal the person wrote outlives a changed choice, before and after a handoff', async () => {
+  const sheet = await mount();
+  await sheet.write('goal', 'My own words');
+  const later = deciding(ruled('a'), ruled('b', 'scope'));
+  await sheet.show(later);
+  expect(sheet.field('goal').value).toBe('My own words');
+  await sheet.press('start');
+  await sheet.show(meeting({ decisions: [handedOff(sheet)] }));
+  expect(sheet.field('goal').value).toBe('My own words');
+});
+
+it('shows every line it sends, the decision first and the rest as background', async () => {
+  const view = meeting({
+    board: {
+      ...board,
+      cards: [
+        ...board.cards,
+        card('later', {
+          kind: 'unverified',
+          title: 'Drop the table',
+          text: 'Delete the live data',
+        }),
+        card('c', { title: 'Hourly' }),
+        card('d', { title: 'Nightly' }),
+      ],
+      alternativeGroups: [
+        ...board.alternativeGroups,
+        { groupId: 'h', label: 'How often?', cardIds: ['c', 'd'] },
+      ],
+      cardDispositions: [...board.cardDispositions, ruled('later', 'risks')],
+    },
+    minutes: [
+      minutes('m', 'Goal', ['Works offline'], {
+        scope: ['Text of a', 'Settings page'],
+        excludedScope: ['Billing'],
+        actions: ['Write a guide'],
+        evidence: ['A crash log'],
+      }),
+    ],
+  });
+  const sheet = await mount(view);
+  const shown = () =>
+    Object.fromEntries(
+      [...document.querySelectorAll<HTMLElement>('[data-handoff-lines]')].map((part) => [
+        part.dataset['handoffLines'],
+        sheet.lines(part.dataset['handoffLines']!),
+      ]),
+    );
+  const background = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-draft-rest] [data-handoff-lines]')].map(
+      (part) => part.dataset['handoffLines'],
+    );
+  const before = shown();
+  await sheet.press('start');
+  const sent = sheet.adopt.mock.calls[0]![1].content;
+  expect(before).toEqual({
+    decided: ['Which copy wins?: Server first (Text of a)'],
+    agreed: sent.agreements,
+    criteria: sent.acceptanceCriteria,
+    scope: ['Settings page'],
+    actions: sent.actions,
+    undecided: sent.remainingDissent,
+    risks: sent.risks,
+    evidence: sent.evidence,
+    excludedScope: sent.excludedScope,
+    rejectedAlternatives: sent.rejectedAlternatives,
+  });
+  expect(sent.scope.toSorted()).toEqual([...before['decided']!, ...before['scope']!].toSorted());
+  expect(sent.risks).toEqual(['Drop the table (Delete the live data)']);
+  expect(sent.remainingDissent).toEqual(['How often? (Hourly / Nightly)', 'Clocks agree']);
+  expect(background()).toEqual([
+    'scope',
+    'actions',
+    'undecided',
+    'risks',
+    'evidence',
+    'excludedScope',
+    'rejectedAlternatives',
+  ]);
+  await sheet.press('leaveOutRest');
+  const without = shown();
+  await sheet.press('start');
+  const lean = sheet.adopt.mock.calls[1]![1].content;
+  expect(lean).toMatchObject({ actions: [], evidence: [], excludedScope: [] });
+  expect(without).toEqual({
+    decided: lean.scope,
+    agreed: lean.agreements,
+    criteria: lean.acceptanceCriteria,
+    undecided: lean.remainingDissent,
+    risks: lean.risks,
+    rejectedAlternatives: lean.rejectedAlternatives,
+  });
+});
+
+it('an unconfirmed handoff shows and repeats what was sent after the board has changed', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockRejectedValueOnce(new Error('connection lost'));
+  sheet.api.receipt.mockRejectedValueOnce(new Error('offline'));
+  await sheet.press('start');
+  const decisions = [handedOff(sheet)];
+  const later = deciding(ruled('a'), ruled('b', 'scope'), ruled('unsure', 'risks'));
+  await sheet.show({ ...later, decisions } as MeetingView);
+  expect(sheet.field('goal').value).toBe('decidedGoal Server first');
+  expect(sheet.lines('decided')).toEqual(['Which copy wins?: Server first (Text of a)']);
+  expect(sheet.lines('undecided')).toEqual(['Clocks agree']);
+  expect(sheet.lines('rejectedAlternatives')).toEqual([
+    'Which copy wins?: Device first (Text of b)',
+  ]);
+  await sheet.press('retry');
+  expect(sheet.api.send.mock.calls[1]?.[1]).toEqual(sheet.api.send.mock.calls[0]?.[1]);
+  expect(sheet.adopt).toHaveBeenCalledOnce();
 });

@@ -125,7 +125,6 @@ async function mount(
   source = false,
   meeting?: MeetingView,
   workspaces?: object,
-  transport?: object,
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.matchMedia ??= (() => ({
@@ -147,7 +146,6 @@ async function mount(
     live: false,
     meetingHandoffs: api,
     workspaces,
-    transport,
     repository: {
       list: vi.fn(async () => []),
       listSessions: vi.fn(async () => [
@@ -246,7 +244,7 @@ it.each(['paused', 'awaiting_user'] as const)(
       ...receipt,
       state: 'started',
       runId: 'run1',
-      result: { runId: 'run1', phase: 'working', status, artifactVersionId: null },
+      result: { runId: 'run1', repairCount: 0, phase: 'working', status, artifactVersionId: null },
     });
     await act(async () => f.button('cancel').click());
     expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
@@ -261,6 +259,7 @@ it('links to the correction and offers cancellation while the result is awaiting
       runId: 'run1',
       result: {
         runId: 'run2',
+        repairCount: 1,
         phase: 'awaiting_approval',
         status: 'succeeded',
         artifactVersionId: 'artifact_2',
@@ -282,7 +281,13 @@ it('a failed result without an artifact can be explicitly discussed again', asyn
       ...receipt,
       state: 'started',
       runId: 'run1',
-      result: { runId: 'run1', phase: 'failed', status: 'failed', artifactVersionId: null },
+      result: {
+        runId: 'run1',
+        repairCount: 0,
+        phase: 'failed',
+        status: 'failed',
+        artifactVersionId: null,
+      },
     },
     true,
   );
@@ -308,7 +313,13 @@ it('asks the one who raised a criterion, and repeats the same command after a lo
           sourceRefs: [{ roundId: 'round_1', participantId: 'p2' }],
         },
       ],
-      result: { runId: 'run1', phase: 'completed', status: 'succeeded', artifactVersionId: null },
+      result: {
+        runId: 'run1',
+        repairCount: 0,
+        phase: 'completed',
+        status: 'succeeded',
+        artifactVersionId: null,
+      },
     },
     true,
     {
@@ -336,7 +347,13 @@ describe('what became of a handoff', () => {
       state: 'started',
       runId: 'run1',
       targetTitle: 'Payment fixes',
-      result: { runId: 'run1', phase: 'completed', status: 'succeeded', artifactVersionId: null },
+      result: {
+        runId: 'run1',
+        repairCount: 0,
+        phase: 'completed',
+        status: 'succeeded',
+        artifactVersionId: null,
+      },
       ...change,
     }) as MeetingHandoffReceipt;
   const meeting = {
@@ -374,13 +391,15 @@ describe('what became of a handoff', () => {
     worktree = { missing: false, removedAt: null } as object | null,
   } = {}) => {
     const passed = checks.filter((item) => item.verdict === 'pass').length;
-    const evaluatedTotal = checks.filter((item) => item.verdict !== 'not_evaluated').length;
+    const evaluatedTotal = checks.filter(
+      (item) => item.verdict !== 'not_evaluated' && !('advisory' in item && item.advisory),
+    ).length;
     return {
       runResultBundle: vi.fn(async () => ({
         verdict: {
           checks: evaluatedTotal
             ? { kind: 'evaluated', passed, evaluatedTotal, unconfiguredSiblings: 0 }
-            : { kind: 'unconfigured' },
+            : { kind: checks.length ? 'not_run' : 'unconfigured' },
         },
         checks,
         checkQueue,
@@ -389,12 +408,8 @@ describe('what became of a handoff', () => {
       worktree: vi.fn(async () => worktree),
     };
   };
-  const show = async (
-    receipts: MeetingHandoffReceipt[],
-    workspaces = evidence(),
-    transport?: object,
-  ) => {
-    const f = await mount(receipts, true, meeting, workspaces, transport);
+  const show = async (receipts: MeetingHandoffReceipt[], workspaces = evidence()) => {
+    const f = await mount(receipts, true, meeting, workspaces);
     const said = [...f.container.querySelectorAll('[data-handoff]')].map((row) =>
       [...row.querySelectorAll('[data-outcome]')]
         .filter((word) => word.getAttribute('data-outcome') !== 'age')
@@ -455,6 +470,29 @@ describe('what became of a handoff', () => {
       await vi.advanceTimersByTimeAsync(15000);
     });
     expect(f.container.textContent).toContain('filesChanged');
+  });
+
+  it('notices a pass after an advisory-only result without polling an empty handoff', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    cleanup.push(async () => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const empty = await show([ended()], evidence({ checks: [] }));
+    const f = await show(
+      [ended()],
+      evidence({ checks: [check({ verdict: 'fail', advisory: 'already_failing' })] }),
+    );
+    expect(f.said[0]).toContain('checksAlreadyFailing: unit');
+    f.workspaces.runResultBundle.mockImplementation(evidence().runResultBundle);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(empty.workspaces.runResultBundle).toHaveBeenCalledOnce();
+    expect(f.container.textContent).toContain('checksPassed');
+    expect(f.container.textContent).not.toContain('checksAlreadyFailing');
+    expect(f.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
   });
 
   it('does not call the files changed when there is no working copy to compare', async () => {
@@ -524,6 +562,30 @@ describe('what became of a handoff', () => {
     ]);
   });
 
+  it('names a dropped check in the summary and details until it runs on the final files', async () => {
+    const skipped = { state: 'skipped', reason: 'untrusted_content', attempts: 0 };
+    const checkQueue = [
+      { ...skipped, commandId: 'lint', name: 'Lint scripts', advisory: 'unavailable' },
+      { ...skipped, commandId: 'other', name: 'Not selected' },
+    ];
+    const f = await show([ended()], evidence({ checkQueue }));
+    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'checksUnjudged: Lint scripts']);
+    await act(async () => f.named('details').click());
+    expect([...f.container.querySelectorAll('li li')].map((row) => row.textContent)).toEqual([
+      'unitpass',
+      'Lint scriptsunverified',
+    ]);
+    expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksUnjudged: Lint scripts',
+    ]);
+    const lint = check({ name: 'Lint scripts', commandId: 'lint' });
+    expect((await show([ended()], evidence({ checks: [lint], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+    ]);
+  });
+
   it('says when it is not known whether a check failed before, or when it could not run', async () => {
     const unknown = check({
       commandId: 'types',
@@ -560,24 +622,28 @@ describe('what became of a handoff', () => {
   });
 
   it('says that the work was fixed again on its own, only when it was', async () => {
-    const work = (round: number) => ({ getWorkRequest: vi.fn(async () => ({ round })) });
     const asked = ended({ requestId: 'request_1' });
-    const repaired = work(2);
-    expect((await show([asked], evidence(), repaired)).said[0]).toEqual([
+    const repaired = ended({
+      ...asked,
+      result: { ...asked.result!, runId: 'recovered', repairCount: 1 },
+    });
+    expect((await show([repaired])).said[0]).toEqual([
       'completed',
       'checksPassed',
       'automaticFixes',
     ]);
-    expect(repaired.getWorkRequest).toHaveBeenCalledWith('request_1');
-    expect((await show([asked], evidence(), work(1))).said[0]).toEqual([
-      'completed',
-      'checksPassed',
-    ]);
+    expect((await show([asked])).said[0]).toEqual(['completed', 'checksPassed']);
   });
 
   it('reads no checks for unfinished work or a deleted conversation', async () => {
     const working = ended({
-      result: { runId: 'run1', phase: 'checking', status: 'running', artifactVersionId: null },
+      result: {
+        runId: 'run1',
+        repairCount: 0,
+        phase: 'checking',
+        status: 'running',
+        artifactVersionId: null,
+      },
     });
     const f = await show([working, ended({ commandId: 'h2', targetDeleted: true })]);
     expect(f.workspaces.runResultBundle).not.toHaveBeenCalled();

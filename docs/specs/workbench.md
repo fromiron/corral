@@ -204,6 +204,8 @@ PR 검토는 생성과 head 갱신 시 자동 준비의 실행 조건을 확인�
 
 [다시 쓴 이력 올리기](../../apps/server/src/files/user-git-lease.ts)는 Corral이 완료한 rebase에만 제공한다. 작업 ID·사본 세대·브랜치·시작과 완료 HEAD·onto·실제 목적지·시작 직전의 추적 OID를 보존한다. 마지막 continue도 같은 시작 기록을 쓴다. 터미널에서 한 rebase나 reset만으로 이 권한이 생기지 않는다.
 
+이 기능에는 Git 2.46 이상이 필요하다. 서버는 [`supportsPinnedOrigin`](../../apps/server/src/files/user-git-write.ts)으로 기존 전송 주소 목록을 비우고 확인한 주소 하나만 지정할 수 있는지 검사한다. 이 동작을 지원하지 않으면 `unsupported_push_config`로 거절한다.
+
 1. 일반 사본의 단일 `origin`만 허용한다. 다른 원격을 추적하는 브랜치, 원격 기본 브랜치, PR 검토, 진행 중인 Git 작업, 미확인 쓰기, 불완전한 이력, 태그·mirror·여러 목적지는 제외한다.
 2. 시작 때와 현재의 추적 OID가 모두 시작 HEAD에 포함돼야 한다. 새로 가져온 OID라도 포함하면 다시 확인할 수 있다. 포함하지 않으면 `remote_ahead_unincorporated`로 거절한다. 제출 HEAD는 완료 HEAD를 포함하고 시작 HEAD는 포함하지 않아야 한다.
 3. 사람이 교체할 두 OID와 원격 커밋 수를 확인한다. 접수할 때 세대·브랜치·목적지와 두 OID를 다시 대조한다. 검증한 전송 URL에 `--force-with-lease=refs/heads/<branch>:<expectedRemoteOid>`와 `<submittedHead>:refs/heads/<branch>`를 명시한다. 목록의 다른 push URL을 배제할 수 없으면 거절한다. 확인 뒤 원격이 바뀌면 lease가 쓰기를 막는다.

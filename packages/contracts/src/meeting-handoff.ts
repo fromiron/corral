@@ -134,6 +134,7 @@ export const MeetingHandoffReceipt = z.strictObject({
     .strictObject({
       runId: Identifier,
       phase: WorkPhase,
+      repairCount: z.int().nonnegative(),
       status: RunStatus,
       artifactVersionId: Identifier.nullable(),
     })

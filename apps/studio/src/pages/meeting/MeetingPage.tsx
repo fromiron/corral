@@ -761,7 +761,6 @@ function MeetingRoom({
         <HandoffSheet
           session={session}
           view={view}
-          lanes={lanes}
           mode={mode}
           open={sheet}
           onOpen={(open, done) => {
