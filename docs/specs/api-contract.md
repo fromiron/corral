@@ -7,7 +7,7 @@
 아래 상대 경로는 `/api/v1` 기준이다. 로컬 서버도 Host와 Origin을 확인한다. 연결 상태 조회와 세션 발급을 제외한 API는 유효한 세션을 요구한다. 변경 요청은 세션에 맞는 `X-Corral-CSRF`를 보낸다. URL의 쿼리에 토큰이나 비밀을 넣지 않는다. 인증 실패와 로컬 요청 빈도 제한을 모델의 사용량 한도로 처리하지 않는다.
 
 - [요청 준비](../../packages/contracts/src/commands.ts)는 선택한 실행에 필요한 자원만 확인한다. `POST /runs/prepare`의 통과는 자원 예약, 실행 또는 승인으로 이어지지 않는다. `POST /runs`에서 접수할 때 대상을 다시 확인한다.
-- 같은 명령 ID에는 정규화한 동일 입력을 쓴다. 같은 범위에서 다른 입력으로 재사용하면 `409 IDEMPOTENCY_CONFLICT`다. 승인·취소·작업 시작에 대한 브라우저 시간 초과는 서버 실패의 증거가 아니다.
+- 같은 명령 ID에는 정규화한 동일 입력을 쓴다. 실행 시작과 회의 메시지 전송에서 이미 접수한 명령 ID를 같은 범위에서 다른 입력으로 재사용하면 `409 IDEMPOTENCY_CONFLICT`다. 승인·취소·작업 시작에 대한 브라우저 시간 초과는 서버 실패의 증거가 아니다.
 - 시작은 `GET /start-commands/:commandId`, Run 제어는 `GET /runs/:runId/commands/:commandId`에서 먼저 확인한다. 미확정 상태에서 새 ID를 발급해 같은 효과를 반복하지 않는다. 작업 공간마다 복구 기록을 분리하고, 다른 탭의 수정으로 기준 판이 달라졌으면 다시 읽는다.
 - 요청 전체의 [중지와 결과 채택](execution-and-safety.md)은 해당 요청에, 실행 중 지시는 현재 시도에 적용한다. `POST /work-requests/:requestId/commands`와 `POST /runs/:runId/commands`의 대상은 서로 대체할 수 없다. HTTP 접수만으로 적용·전달·종료를 표시하지 않는다.
 
@@ -16,12 +16,12 @@
 | 요청 | 외부 계약 |
 |---|---|
 | `GET /model-profiles`, `GET /model-catalog` | 프로필은 저장 순서를 유지하고 연결 모델은 공급자별로 [최근 모델부터](llm-runtime.md#연결과-선택) 반환한다. 프로필과 판정 후보의 선택적 `releaseDate`는 정렬용 연월 또는 날짜다. |
-| `GET /meeting-judges` | 연결된 채팅 프로필과 전용 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
+| [`GET /meeting-judges`](../../apps/server/src/meeting-routes.ts) | 연결된 채팅 프로필과 전용 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
 | `GET`, `PUT /settings/meeting-judge` | 새 회의 기본값을 읽거나 저장한다. 저장할 때 `choice`와 작업공간 설정의 `expectedRevision`을 보낸다. `null`은 로컬 방식이다. |
 | `PUT /sessions/:sessionId/meeting/judge` | `judge`와 해당 세션의 `expectedRevision`을 보낸다. `null`로 로컬 방식으로 돌아간다. 새 회의 기본값은 바뀌지 않는다. |
 | `POST /runs/branch/preview` | [MessageBranchPoint](../../packages/contracts/src/session-continuity.ts)로 원래 요청 시작점이나 결과 버전 하나를 고른다. 사본을 만들거나 실행하지 않는다. |
 | `POST /runs/branch` | 검토한 지점에 명령 ID와 미리보기의 `expectedHash`를 함께 보낸다. 기준이 바뀌면 새로 확인한다. |
-| `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 개별 시작 실패를 전체 미접수로 해석하지 않는다. |
+| `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 일부 후보만 시작했다면 같은 명령 ID와 입력으로 [재시도](../../apps/server/src/compare-launch.ts)한다. 서버는 시작 영수증이 있는 후보의 기존 결과를 돌려주고, 누락된 대화 항목은 같은 실행 ID로 다시 기록한다. 이미 접수한 명령 ID로 입력을 바꾸면 `409 REVISION_CONFLICT`다. |
 | `GET /sessions/:sessionId/shared-config` | 실행 대상의 공유 설정을 조회한다. 검토한 [해시](../../packages/contracts/src/repo-config.ts)로 `POST /sessions/:sessionId/shared-config/trust`를 호출한다. `POST /sessions/:sessionId/shared-config/revoke`는 현재 범위의 신뢰를 거둔다. |
 | `POST /sessions/:sessionId/verifications` | 수동 검사에서 실행 파일을 찾지 못하면 `404 CHECK_COMMAND_NOT_FOUND`와 명령 이름을 돌려준다. 실행 경로와 인자는 오류에 넣지 않는다. [자동 검사 기록](harness-contract.md#등록-검사와-회귀-근거)은 결과 묶음에서 읽는다. |
 | `GET /sessions/:id/permission-grants` | 실제 대화의 허용만 조회한다. [개별 철회](../../apps/server/src/permission-settings.ts)는 `DELETE /sessions/:id/permission-grants/:originRunId/:approvalId`이며 반복해도 204다. |

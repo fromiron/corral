@@ -17,8 +17,6 @@ import {
   type Clock,
   CommandError,
   CompareLaunchRequest,
-  type CompareLaunchSide,
-  type ComparisonExternalAgent,
   ComparisonSearch,
   ContentHash,
   ContentSearch,
@@ -27,7 +25,6 @@ import {
   CreateRunRequest,
   CreateSessionWorktree,
   canonicalJson,
-  comparisonGroupId,
   DefineProjectTask,
   DocumentCommand,
   type ErrorCode,
@@ -56,13 +53,8 @@ import {
   isHtmlDocument,
   MarkBriefRead,
   MarkSessionUnread,
-  MeetingAdoptDecisionRequest,
-  MeetingBoardRequest,
   MeetingConfig,
   MeetingJudge,
-  MeetingJudgeUpdate,
-  MeetingRoundRequest,
-  MeetingWithdrawDecisionRequest,
   MessageBranchPoint,
   MessageBranchRequest,
   ModelChoice,
@@ -80,7 +72,6 @@ import {
   PullRequestImagesConfig,
   PullRequestMergeCommand,
   PullRequestPushCheck,
-  QueuedMeetingMessage,
   type Receipt,
   ReclaimWorktree,
   RefreshPrReviewSessionRequest,
@@ -137,7 +128,6 @@ import {
   MeetingBudgets,
   MeetingDecisionsService,
   type MeetingNotesRequest,
-  type MeetingResult,
   MeetingService,
   mainAgent,
   modelShownNames,
@@ -208,6 +198,7 @@ import { BackgroundChecks } from './background-checks/scheduler.ts';
 import { CliStart, startCliRun } from './cli-runs.ts';
 import { CliSessionImport, type CliSessionImportOptions } from './cli-session-import.ts';
 import { clientErrorHandler } from './client-errors.ts';
+import { launchComparison } from './compare-launch.ts';
 import { type ContextPinDeps, listGitHubCandidates, pinContext } from './context-pins.ts';
 import { ConversationDrafts } from './conversation-drafts.ts';
 import { GoalRunner } from './conversation-goals.ts';
@@ -249,6 +240,7 @@ import { RunContinuations } from './interrupted-work.ts';
 import { meetingBotFile, registerMeetingBotRoutes } from './meeting-bots.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { installedPets, petSheets, registerMeetingPetRoutes } from './meeting-pets.ts';
+import { registerMeetingRoutes } from './meeting-routes.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
 import { registerModelImportRoutes } from './models/import-routes.ts';
@@ -296,6 +288,7 @@ import { drainRejectedBody } from './rejected-body.ts';
 import { ContentReviewRequired } from './repo-config/decisions.ts';
 import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
+import { createRunFollowups } from './run-followups.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
 import { registerScheduleRoutes } from './schedules/routes.ts';
@@ -325,12 +318,7 @@ import { SessionTriage } from './session-triage.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
 import { publishStudio, studioWorkingFolders } from './studio-runtime.ts';
-import {
-  openComparison,
-  openSubSession,
-  recordBranchRequest,
-  recordComparisonMembers,
-} from './sub-sessions.ts';
+import { openSubSession, recordBranchRequest } from './sub-sessions.ts';
 import { beginWorkReview, reviewOnce, reviewTarget } from './work-review.ts';
 import {
   configRevision,
@@ -972,7 +960,15 @@ async function createCorralServer(
     permissionDefaults: permissionSettings.defaults,
     comparisonPermission: permissionSettings.comparisonPermission,
     evidence,
-    onRunStarted: () => backgroundChecks.runStarted(),
+    ...createRunFollowups({
+      evidence,
+      backgroundChecks,
+      goalEnded: (id) => goalRunner?.ended(id),
+      queueEnded: (id) => sessionQueue?.onRunEnded(id),
+      findRunSummary: (id) => coordinator.findRunSummary(id),
+      refreshWatch: (id) => pullRequestWatch?.onRunEnded(id),
+      nameAfterAnswer,
+    }),
     compareChecks: (work) => backgroundChecks.compareStart(work),
     failedCheckOutput: (check) => files.runEndEvidence.failedCheckOutput(check),
     workChecks: (projection, tree, selection, final) =>
@@ -993,17 +989,6 @@ async function createCorralServer(
           : { status: 'unavailable' };
       if (evidence.endTree !== (work.target?.tree ?? null)) return { status: 'target_changed' };
       return files.runEndEvidence.withCurrentRunEndTarget(evidence.observationId, commit);
-    },
-    onRunEnded: (runId) => {
-      evidence.ended(runId);
-      backgroundChecks.runEnded(runId);
-      goalRunner?.ended(runId);
-      void sessionQueue?.onRunEnded(runId);
-      const run = coordinator.findRunSummary(runId);
-      if (run?.sessionId) {
-        void pullRequestWatch?.onRunEnded(run.sessionId);
-        if (run.status === 'succeeded') void nameAfterAnswer(run.sessionId, runId).catch(() => {});
-      }
     },
     onDirectivesExpired: (runId, projection) =>
       void sessionQueue?.onDirectivesExpired(runId, projection),
@@ -5375,205 +5360,25 @@ async function createCorralServer(
   app.post<SessionParams>('/api/v1/sessions/:sessionId/compare-launch', async (request, reply) => {
     const body = parse(CompareLaunchRequest, request, reply);
     if (!body) return reply;
-    const parentId = request.params.sessionId;
-    const references = body.references ?? [];
-    const attachedImages = references.filter((ref) => ref.kind === 'image_attachment');
-    const entryInputs = {
-      references: references.filter(
-        (ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment',
-      ),
-      attachments: references.filter((ref) => ref.kind === 'text_attachment'),
-      images: attachedImages,
-    };
-    type SideInput = Pick<SessionRunBody, 'commandId' | 'sessionId' | 'choice'>;
-    const sideRequest = ({ commandId, sessionId, choice }: SideInput): SessionRunBody => ({
-      schemaVersion: SCHEMA_VERSION,
-      commandId,
-      sessionId,
-      brief: body.prompt,
-      mode: body.mode,
-      choice,
-      ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
-      ...(body.checkIds ? { checkIds: body.checkIds } : {}),
-      ...(body.userApproval !== undefined ? { userApproval: body.userApproval } : {}),
-      ...(body.maxContinuations !== undefined ? { maxContinuations: body.maxContinuations } : {}),
-      ...(body.reviewer ? { reviewer: body.reviewer } : {}),
-      ...(body.harness ? { harness: body.harness } : {}),
-      ...(body.invokedSkill ? { invokedSkill: body.invokedSkill } : {}),
-      ...(body.taskScope ? { taskScope: body.taskScope } : {}),
-      ...(body.verificationScope ? { verificationScope: body.verificationScope } : {}),
-      ...(references.length ? { references } : {}),
-    });
-    const prepareChoices = (sides: readonly SideInput[], projectId: string, copy: boolean) => {
-      const models: Record<string, ModelProfileSnapshot> = {};
-      const agents = new Map<string, Omit<ComparisonExternalAgent, 'modelId'>>();
-      let checkIds: string[] = [];
-      const mode = copy ? 'copy' : files.sessionFiles(parentId).mode;
-      for (const side of sides) {
-        const selected = workStarter.preflight(sideRequest(side), {
-          newSession: { projectId, mode },
-          preparedModels: models,
-        });
-        if (!selected.ok) throw new ToolRefusal(selected.error.code, selected.error.message);
-        checkIds = selected.body.options.checkIds ?? [];
-        if (selected.models && selected.models !== models) Object.assign(models, selected.models);
-        const { externalAgent } = side.choice;
-        if (!externalAgent || agents.has(externalAgent.agentId)) continue;
-        try {
-          const { agentId, name, preset } = externalAgents.get(externalAgent.agentId);
-          agents.set(agentId, { agentId, name, preset });
-        } catch (error) {
-          if (error instanceof FeatureError)
-            throw new ToolRefusal('CAPABILITY_DENIED', error.message);
-          throw error;
-        }
-      }
-      return { models, agents, checkIds };
-    };
     try {
-      const comparison = await openComparison(
-        db,
-        clock,
-        files,
-        parentId,
-        body,
-        (sides, projectId, copy) => {
-          const prepared = prepareChoices(sides, projectId, copy);
-          if (attachedImages.some((ref) => !images.read(parentId, ref)))
-            throw new WorkspaceError('TARGET_NOT_FOUND', 'an attached image is unavailable');
-          return prepared;
+      const { created, result } = await launchComparison(
+        {
+          db,
+          clock,
+          files,
+          images,
+          corrals,
+          store,
+          externalAgents,
+          coordinator,
+          workStarter,
+          startSessionRun,
+          shutdown: compareShutdown.signal,
         },
-        () => coordinator.resolvePermissionMode(parentId, body.permissionMode),
+        request.params.sessionId,
+        body,
       );
-      const previous = comparison.sides.map(({ commandId }) => coordinator.startResult(commandId));
-      const outstanding = comparison.sides.filter(({ side }) => !previous[side]);
-      let prepared = comparison.models;
-      let modelError: CommandError | undefined;
-      if (!prepared && outstanding.length) {
-        try {
-          const parent = corrals.session(parentId);
-          if (!parent)
-            throw new ToolRefusal('TARGET_NOT_FOUND', 'The parent conversation is unavailable.');
-          const selected = prepareChoices(outstanding, parent.projectId, !!comparison.source);
-          if (comparison.source && selected.checkIds.length)
-            await files.sharedConfig.previewCopyChecks(
-              parent.projectId,
-              comparison.source.tree,
-              selected.checkIds,
-            );
-          prepared = selected.models;
-        } catch (error) {
-          if (!(error instanceof ToolRefusal)) throw error;
-          modelError = { code: error.code, message: error.message };
-        }
-      }
-      const start = async ({
-        sessionId,
-        choice,
-        externalAgent,
-        commandId,
-        side: index,
-      }: (typeof comparison.sides)[number]): Promise<CompareLaunchSide> => {
-        const side = {
-          sessionId,
-          modelProfile: choice.modelProfile,
-          ...(externalAgent ? { externalAgent } : {}),
-        };
-        const refused = (error: CommandError): CompareLaunchSide => ({
-          ...side,
-          runId: null,
-          error,
-        });
-        let result = previous[index];
-        if (!result) {
-          if (modelError) return refused(modelError);
-          try {
-            const current = await corrals.getSession(sessionId);
-            if (!current || current.archivedAt)
-              return refused({
-                code: 'TARGET_NOT_FOUND',
-                message: 'the comparison session is unavailable',
-              });
-            if (comparison.source && !coordinator.hasStartCommand(commandId))
-              await files.prepareComparisonCopy(
-                parentId,
-                sessionId,
-                current.title,
-                comparison.source,
-                compareShutdown.signal,
-              );
-            compareShutdown.signal.throwIfAborted();
-            for (const ref of attachedImages) {
-              const image = images.read(parentId, ref);
-              if (!image)
-                throw new WorkspaceError('TARGET_NOT_FOUND', 'an attached image is unavailable');
-              images.put(sessionId, ref.name, Buffer.from(image.data, 'base64'), ref);
-            }
-            const controller = new AbortController();
-            const started = await startSessionRun(
-              sideRequest({ commandId, sessionId, choice }),
-              controller.signal,
-              controller,
-              prepared,
-            );
-            if (!started.ok) return refused({ code: started.code, message: started.message });
-            result = started.result;
-          } catch (error) {
-            result = coordinator.startResult(commandId);
-            if (!result)
-              return refused(
-                error instanceof WorkspaceError ||
-                  error instanceof ToolRefusal ||
-                  error instanceof ImageRefusal
-                  ? { code: error.code, message: error.message }
-                  : {
-                      code: 'STORAGE_UNAVAILABLE',
-                      message: 'the comparison start could not be confirmed',
-                    },
-              );
-          }
-        }
-        const { runId, receipt } = result;
-        if (!runId)
-          return refused(
-            receipt.error ?? {
-              code: receipt.status === 'cancelled' ? 'TARGET_TERMINAL' : 'REQUEST_OUTCOME_UNKNOWN',
-              message: 'the comparison run did not start',
-            },
-          );
-        try {
-          const requestId = coordinator.getRunSnapshot(runId)?.requestId;
-          const start = requestId && store.getWorkRequest(requestId)?.options;
-          const saved = await corrals.addSessionEntry(sessionId, {
-            intent: 'next',
-            state: 'started',
-            text: body.prompt,
-            ...(start ? { start } : {}),
-            commandId,
-            runId,
-            ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
-            ...(entryInputs.references.length ? { references: entryInputs.references } : {}),
-            ...(entryInputs.attachments.length ? { attachments: entryInputs.attachments } : {}),
-            ...(entryInputs.images.length ? { images: entryInputs.images } : {}),
-          });
-          if (!saved.ok) throw new Error('the comparison request could not be recorded');
-          return { ...side, runId };
-        } catch {
-          return {
-            ...side,
-            runId,
-            entryError: {
-              code: 'STORAGE_UNAVAILABLE',
-              message: 'the comparison request could not be recorded',
-            },
-          };
-        }
-      };
-      const sides = await Promise.all(comparison.sides.map(start));
-      recordComparisonMembers(db, body.commandId, sides);
-      return reply
-        .code(comparison.created ? 201 : 200)
-        .send({ groupId: comparisonGroupId(body.commandId), sides });
+      return reply.code(created ? 201 : 200).send(result);
     } catch (error) {
       return workspaceFail(reply, error);
     }
@@ -5864,112 +5669,7 @@ async function createCorralServer(
     await external.closeSession(sessionId);
     return reply.code(204).send();
   });
-  // ── Meetings ──────────────────────────────────────────────────────
-  const meetingReply = async (
-    reply: FastifyReply,
-    sessionId: string,
-    result: { ok: true } | Extract<MeetingResult, { ok: false }>,
-  ) => {
-    if (!result.ok)
-      return fail(
-        reply,
-        result.error === 'not_found'
-          ? 'TARGET_NOT_FOUND'
-          : result.error === 'busy'
-            ? 'RUN_ALREADY_ACTIVE'
-            : result.error === 'conflict'
-              ? 'IDEMPOTENCY_CONFLICT'
-              : result.error === 'storage_unavailable'
-                ? 'STORAGE_UNAVAILABLE'
-                : 'SCHEMA_INVALID',
-        result.message,
-      );
-    return reply.send({ ...result, view: await meetings.view(sessionId) });
-  };
-  app.get('/api/v1/meeting-judges', async () => registry?.meetingJudges() ?? []);
-  app.put<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/judge',
-    async (request, reply) => {
-      const body = parse(MeetingJudgeUpdate, request, reply);
-      if (!body) return reply;
-      if (body.judge && !(await registry?.canJudge(body.judge)))
-        return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.setJudge(sessionId, body));
-    },
-  );
-  app.get<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting',
-    async (request, reply) =>
-      (await meetings.view(request.params.sessionId)) ??
-      fail(reply, 'TARGET_NOT_FOUND', 'no such meeting'),
-  );
-  app.post<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/rounds',
-    async (request, reply) => {
-      const body = parse(MeetingRoundRequest, request, reply);
-      if (!body) return reply;
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.send(sessionId, body));
-    },
-  );
-  app.post<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/board',
-    async (request, reply) => {
-      const body = parse(MeetingBoardRequest, request, reply);
-      if (!body) return reply;
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.board(sessionId, body));
-    },
-  );
-  app.post<{ Params: { sessionId: string; roundId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/rounds/:roundId/stop',
-    async (request, reply) => {
-      const { sessionId, roundId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.stop(sessionId, roundId));
-    },
-  );
-  app.post<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/queued/send',
-    async (request, reply) => {
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.sendQueued(sessionId));
-    },
-  );
-  app.delete<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/queued',
-    async (request, reply) => {
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.dropQueued(sessionId));
-    },
-  );
-  app.patch<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/queued',
-    async (request, reply) => {
-      const body = parse(QueuedMeetingMessage, request, reply);
-      if (!body) return reply;
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetings.editQueued(sessionId, body));
-    },
-  );
-  app.post<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/decisions',
-    async (request, reply) => {
-      const body = parse(MeetingAdoptDecisionRequest, request, reply);
-      if (!body) return reply;
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetingDecisions.adopt(sessionId, body));
-    },
-  );
-  app.post<{ Params: { sessionId: string } }>(
-    '/api/v1/sessions/:sessionId/meeting/decisions/withdraw',
-    async (request, reply) => {
-      const body = parse(MeetingWithdrawDecisionRequest, request, reply);
-      if (!body) return reply;
-      const { sessionId } = request.params;
-      return meetingReply(reply, sessionId, await meetingDecisions.withdraw(sessionId, body));
-    },
-  );
+  registerMeetingRoutes(app, { meetings, meetingDecisions, registry, parse, fail });
   app.post<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/entries',
     async (request, reply) => {
