@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -330,6 +338,14 @@ async function gitMeeting(
   const token = 'test-handoff-token-0123456789abcdef';
   let copy = '';
   const replies: { ready: boolean; writable: boolean; revision: string }[] = [];
+  const barriers = new Map<number, Gate>();
+  let attempt = 0;
+  const pause = (n: number) => {
+    const gate = new Gate();
+    barriers.set(n, gate);
+    cleanups.push(() => gate.open());
+    return gate;
+  };
   const connect = async () => {
     const server = await startCorralServer({
       workspace: join(root, 'state'),
@@ -340,6 +356,7 @@ async function gitMeeting(
         turns: 1,
         collaborate: false,
         appendNotes: false,
+        beforeReply: async () => barriers.get(++attempt)?.wait(),
         reply: (_turn, input) => {
           const revision =
             input.inputs.find((item) => item.name === 'Revision request')?.text ?? '';
@@ -428,7 +445,20 @@ async function gitMeeting(
     mode: 'mock',
   };
   const target = (sessionId: string) => (copy = join(copies, binding.bindingId, sessionId));
-  const db = openDatabase(join(root, 'state', '.corral-state', 'corral.db'));
+  const dbFile = join(root, 'state', '.corral-state', 'corral.db');
+  let db = openDatabase(dbFile);
+  const interrupt = async (gate: Gate) => {
+    const image = join(root, 'interrupted.sqlite');
+    db.prepare('VACUUM INTO ?').run(image);
+    await current.handoffs.cancel(id, request.commandId);
+    gate.open();
+    await current.server.close();
+    db.close();
+    copyFileSync(image, dbFile);
+    db = openDatabase(dbFile);
+    current = await connect();
+    return current;
+  };
   cleanups.push(() => {
     db.close();
   });
@@ -454,7 +484,11 @@ async function gitMeeting(
     git,
     restart,
     copies,
-    db,
+    get db() {
+      return db;
+    },
+    pause,
+    interrupt,
   };
 }
 
@@ -573,6 +607,93 @@ it.each([
   },
   30000,
 );
+
+it.each([
+  { pauseAt: 1, commands: ['lint'], repairs: 0, phase: 'completed' },
+  { pauseAt: 1, commands: ['lint', 'unit'], repairs: 1, phase: 'completed' },
+  { pauseAt: 2, commands: ['broken'], repairs: 1, phase: 'needs_revision' },
+])(
+  'follows only the linked handoff after interrupting reply $pauseAt with $commands',
+  async ({ pauseAt, commands, repairs, phase }) => {
+    const f = await gitMeeting(null, true, commands);
+    const gate = f.pause(pauseAt);
+    const { handoff } = await f.handoffs.send(f.id, f.request);
+    const copy = f.target(handoff.targetSessionId);
+    const first = await f.waitFor('started');
+    await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
+    if (commands.includes('unit')) {
+      mkdirSync(join(copy, 'notes'), { recursive: true });
+      writeFileSync(join(copy, 'notes/main.md'), 'unfinished');
+    }
+    const { server, handoffs, options } = await f.interrupt(gate);
+    const { coordinator } = server;
+    const snapshot = await vi.waitFor(() => {
+      const successor = coordinator
+        .listRuns()
+        .map((r) => coordinator.getRunSnapshot(r.runId))
+        .find((run) => run?.recoveryOf);
+      expect(successor).toBeDefined();
+      expect(coordinator.hasPendingWork(first.targetSessionId)).toBe(false);
+      return successor!;
+    }, WAIT);
+    expect(snapshot.meetingHandoff).toEqual(
+      coordinator.getRunSnapshot(first.runId!)!.meetingHandoff,
+    );
+    const work = coordinator.getWorkRequest(snapshot.requestId)!;
+    expect(work).toMatchObject({ phase, remainingContinuations: 1 - repairs });
+    expect(f.replies).toHaveLength(1 + repairs);
+    if (commands.includes('lint'))
+      expect(work.checks).toContainEqual(
+        expect.objectContaining({ commandId: 'lint', advisory: 'already_failing' }),
+      );
+    const later = await handoffs.send(f.id, {
+      ...f.request,
+      commandId: 'later',
+      target: { kind: 'existing', sessionId: first.targetSessionId },
+      execution: { ...f.request.execution, checkIds: [] },
+    });
+    expect(later.handoff.runId).toBeTruthy();
+    const result = { runId: work.currentRunId, phase, repairCount: repairs };
+    expect((await handoffs.cancel(f.id, first.commandId)).handoff).toMatchObject({
+      runId: first.runId,
+      result,
+    });
+    await handoffs.rediscuss(f.id, first.commandId, { commandId: 'discuss', mode: 'mock' });
+    const meeting = await new MeetingsApi(options).view(f.id);
+    expect(meeting?.rounds.at(-1)?.workResult).toMatchObject({
+      diagnostics: { runId: work.currentRunId },
+      phase,
+      round: repairs + 1,
+    });
+    await vi.waitFor(
+      () =>
+        expect(coordinator.getSnapshot(later.handoff.runId!).projection.status).toBe('succeeded'),
+      WAIT,
+    );
+  },
+  20000,
+);
+
+it('stops the active repair after a restart through the original handoff', async () => {
+  const f = await gitMeeting(null, true, ['unit']);
+  const before = f.pause(1);
+  const repair = f.pause(3);
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  f.target(handoff.targetSessionId);
+  const first = await f.waitFor('started');
+  await vi.waitFor(() => expect(before.waiting).toBe(1), WAIT);
+  const { handoffs } = await f.interrupt(before);
+  await vi.waitFor(() => expect(repair.waiting).toBe(1), WAIT);
+  const active = (await f.waitFor('started')).result!;
+  expect(active).toMatchObject({ phase: 'working', repairCount: 1 });
+  expect(active.runId).not.toBe(first.runId);
+  await handoffs.cancel(f.id, first.commandId);
+  repair.open();
+  expect((await f.waitFor('cancelled')).result).toMatchObject({
+    runId: active.runId,
+    phase: 'cancelled',
+  });
+}, 20000);
 
 it('compares with the prepared start tree and treats inconclusive baselines as advisory', async () => {
   const f = await gitMeeting('touch ready', true, ['setup-lint', 'inconclusive']);

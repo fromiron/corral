@@ -48,11 +48,12 @@ export interface MeetingHandoffStart {
 type StartResult = { runId: string | null; receipt: Receipt; requestId?: string };
 type ResultConditions = Pick<
   WorkRequest,
-  'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
+  'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
 >;
 function resultConditions(
   runId: string,
   work: ResultConditions,
+  repairCount: number,
 ): Pick<MeetingWorkResult, 'round' | 'checks' | 'review' | 'goal' | 'adoption' | 'reason'> {
   const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
   const names = new Set([
@@ -62,7 +63,7 @@ function resultConditions(
   const review = work.reviews?.findLast((item) => item.target.runId === runId);
   const goal = work.judgements?.findLast((item) => item.runId === runId);
   return {
-    round: work.round,
+    round: repairCount + 1,
     checks: [...names].map((id) => {
       const check = checks.findLast((c) => c.commandId === id);
       return {
@@ -934,7 +935,7 @@ export class MeetingHandoffService {
       status: result.status,
       phase: result.phase,
       points: speaker ? [...new Set([...speaker.raised, ...speaker.objected])] : [],
-      ...resultConditions(result.runId, result.conditions),
+      ...resultConditions(result.runId, result.conditions, result.repairCount),
       shortened,
       text:
         shortened && result.text
@@ -1045,6 +1046,7 @@ export class MeetingHandoffService {
         ? {
             runId: result.runId,
             phase: result.phase,
+            repairCount: result.repairCount,
             status: result.status,
             artifactVersionId: result.artifactVersionId,
           }

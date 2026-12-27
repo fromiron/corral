@@ -2855,6 +2855,19 @@ async function createCorralServer(
     },
   });
   const recordedStart = (commandId: string) => coordinator.startResult(commandId);
+  const handoffWork = (firstRunId: string) => {
+    let runId = firstRunId;
+    let repairCount = 0;
+    for (;;) {
+      const snapshot = coordinator.getRunSnapshot(runId);
+      const work = snapshot && coordinator.getWorkRequest(snapshot.requestId);
+      if (!work) return null;
+      repairCount += work.round - 1;
+      const recovery = continuations.read(work.currentRunId);
+      if (recovery?.status !== 'continued') return { work, repairCount };
+      runId = recovery.successorRunId;
+    }
+  };
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
     workspace: { files, harnesses, coordinator },
     registeredScenarioIds: (projectId) =>
@@ -2893,7 +2906,7 @@ async function createCorralServer(
       handoffStarts.get(commandId)?.controller.abort();
       if (result.receipt.error) throw new Error(result.receipt.error.message);
       if (!result.runId) return;
-      const work = result.requestId && coordinator.getWorkRequest(result.requestId);
+      const work = handoffWork(result.runId)?.work;
       if (!work || work.sessionId !== sessionId)
         throw new Error('The target request is unavailable.');
       if (TERMINAL_WORK_PHASES.has(work.phase) || work.phase === 'stopping') return;
@@ -2918,9 +2931,9 @@ async function createCorralServer(
       if (cancellation.error) throw new Error(cancellation.error.message);
     },
     runResult: (firstRunId) => {
-      const first = coordinator.getRunSnapshot(firstRunId);
-      const work = first && coordinator.getWorkRequest(first.requestId);
-      if (!work) return null;
+      const current = handoffWork(firstRunId);
+      if (!current) return null;
+      const { work, repairCount } = current;
       const runId = work.currentRunId;
       const { projection } = coordinator.getSnapshot(runId);
       const artifactVersionId = projection.output?.artifactVersionIds[0] ?? null;
@@ -2929,6 +2942,7 @@ async function createCorralServer(
         phase: work.phase,
         status: projection.status,
         artifactVersionId,
+        repairCount,
         conditions: work,
         text:
           (artifactVersionId ? coordinator.getArtifactText(runId, artifactVersionId) : null) ??

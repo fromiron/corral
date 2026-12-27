@@ -95,7 +95,8 @@ async function setup(path = ':memory:') {
       runId,
       phase: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'working' : 'completed',
       status: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'running' : 'succeeded',
-      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 1 },
+      repairCount: 0,
+      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' } },
       artifactVersionId: 'version_1',
       text: 'The report.',
     }),
@@ -302,7 +303,8 @@ it('keeps a multiround cancellation pending until the runtime confirms cleanup',
   let stopped = false;
   f.deps.runResult = () => ({
     runId: 'run_2',
-    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 2 },
+    repairCount: 1,
+    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' } },
     phase: stopped ? 'cancelled' : 'stopping',
     status: stopped ? 'cancelled' : 'cancelling',
     artifactVersionId: null,
@@ -399,9 +401,9 @@ it('discusses the last revision while preserving the handoff start identity', as
     status: 'succeeded',
     artifactVersionId: 'version_2',
     text: 'Latest report.',
+    repairCount: 1,
     conditions: {
       options: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
-      round: 2,
       reason: 'repeated_failure',
       checks: [
         { runId: 'run_1', commandId: 'build', verdict: 'fail' },

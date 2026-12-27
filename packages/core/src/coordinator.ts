@@ -3024,7 +3024,11 @@ export class Coordinator {
           phase: 'working',
           paused: false,
           maxContinuations: limit,
-          remainingContinuations: limit,
+          remainingContinuations:
+            continuation && handoff
+              ? this.store.getWorkRequest(continuation.source.snapshot.requestId)!
+                  .remainingContinuations
+              : limit,
         };
     const writesFiles =
       (!meeting && externalAccess?.writer === true) ||
@@ -5932,6 +5936,7 @@ export class Coordinator {
               ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
               : undefined,
             continuation: { source, work, mode },
+            handoff: source.snapshot.meetingHandoff,
           },
         );
         if (!started.runId) reason = 'admission_refused';
