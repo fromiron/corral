@@ -407,7 +407,16 @@ it('discusses the last revision while preserving the handoff start identity', as
       reason: 'repeated_failure',
       checks: [
         { runId: 'run_1', commandId: 'build', verdict: 'fail' },
+        { runId: 'run_1', commandId: 'lint', verdict: 'unverified', advisory: 'unavailable' },
+        {
+          runId: 'run_1',
+          commandId: 'timeout',
+          verdict: 'unverified',
+          advisory: 'unavailable',
+          verificationId: 'old_timeout',
+        },
         { runId: 'run_2', commandId: 'build', verdict: 'pass' },
+        { runId: 'run_2', commandId: 'types', verdict: 'unverified', advisory: 'unavailable' },
       ],
       judgements: [
         { runId: 'run_2', verdict: 'unmet', modelCallId: 'judge', inputTokens: 1, outputTokens: 1 },
@@ -447,7 +456,11 @@ it('discusses the last revision while preserving the handoff start identity', as
     phase: 'needs_revision',
     text: 'Latest report.',
     round: 2,
-    checks: [{ verdict: 'pass' }],
+    checks: [
+      { name: 'lint', verdict: 'unverified', reason: 'unavailable' },
+      { verdict: 'pass' },
+      { name: 'types', verdict: 'unverified', reason: 'unavailable' },
+    ],
     review: 'pass',
     goal: 'unmet',
     adoption: 'not decided',

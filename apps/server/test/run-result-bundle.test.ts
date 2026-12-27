@@ -646,6 +646,51 @@ async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable') 
   return { read, again, failure };
 }
 
+it('keeps a dropped check with its request across repairs and lets a final-tree pass supersede it', async () => {
+  const s = await setup();
+  await registerChecks(s, { unit: 'process.exit(0)' });
+  const runId = await s.finishRun({ 'unit.cjs': 'process.exit(1)' });
+  const read = async () => {
+    const result = await s.ws.runResultBundle!(s.sessionId, runId);
+    const status = (await (await s.call(s.api + '/assistant/status')).json()) as WorkspaceStatus;
+    const list = status.finished.rows.find((row) => row.runId === runId)?.result?.checks;
+    return { list, queue: result.checkQueue, summary: result.verdict?.checks };
+  };
+  const skipped = {
+    commandId: 'unit',
+    name: 'Check unit',
+    state: 'skipped',
+    reason: 'untrusted_content',
+  };
+  await vi.waitFor(async () => expect((await read()).queue).toMatchObject([skipped]), {
+    timeout: 5000,
+  });
+  const dropped = {
+    runId: 'first_round',
+    commandId: 'unit',
+    verdict: 'unverified',
+    advisory: 'unavailable',
+  };
+  s.db
+    .prepare(`UPDATE work_requests SET record_json=json_set(record_json,
+    '$.checks',json(?), '$.round',2, '$.runIds',json_array('first_round',?))
+    WHERE request_id=(SELECT request_id FROM runs WHERE id=?)`)
+    .run(JSON.stringify([dropped]), runId, runId);
+  expect(await read()).toMatchObject({
+    list: 'partial',
+    queue: [{ ...skipped, advisory: 'unavailable' }],
+    summary: { kind: 'not_run' },
+  });
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  assert(tree);
+  seedCheck(s, 'manual', tree, { kind: 'manual', sessionId: s.sessionId });
+  expect(await read()).toMatchObject({ list: 'pass', summary: { passed: 1, evaluatedTotal: 1 } });
+  const other = await s.finishRun();
+  const unrelated = await s.ws.runResultBundle!(s.sessionId, other);
+  expect(unrelated.checkQueue).toMatchObject([skipped]);
+  expect(unrelated.checkQueue[0]!.advisory).toBeUndefined();
+});
+
 it('keeps a pre-existing failure on an identical manual recheck until a pass', async () => {
   const { read, again } = await advisedRun('already_failing');
   const advised = {

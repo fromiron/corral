@@ -562,6 +562,30 @@ describe('what became of a handoff', () => {
     ]);
   });
 
+  it('names a dropped check in the summary and details until it runs on the final files', async () => {
+    const skipped = { state: 'skipped', reason: 'untrusted_content', attempts: 0 };
+    const checkQueue = [
+      { ...skipped, commandId: 'lint', name: 'Lint scripts', advisory: 'unavailable' },
+      { ...skipped, commandId: 'other', name: 'Not selected' },
+    ];
+    const f = await show([ended()], evidence({ checkQueue }));
+    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'checksUnjudged: Lint scripts']);
+    await act(async () => f.named('details').click());
+    expect([...f.container.querySelectorAll('li li')].map((row) => row.textContent)).toEqual([
+      'unitpass',
+      'Lint scriptsunverified',
+    ]);
+    expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksUnjudged: Lint scripts',
+    ]);
+    const lint = check({ name: 'Lint scripts', commandId: 'lint' });
+    expect((await show([ended()], evidence({ checks: [lint], checkQueue }))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+    ]);
+  });
+
   it('says when it is not known whether a check failed before, or when it could not run', async () => {
     const unknown = check({
       commandId: 'types',
