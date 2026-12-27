@@ -6273,6 +6273,7 @@
     "checks": "검사",
     "checksPassed": "검사 {count, number}개 통과",
     "checksFailed": "검사 {count, number}개 중 {failed, number}개 실패",
+    "automaticFixes": "자동 보완 {count, number}회",
     "checksRunning": "검사 중",
     "checksWaiting": "검사 대기 중",
     "checksNone": "검사 기록 없음",
