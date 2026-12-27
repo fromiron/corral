@@ -192,7 +192,7 @@ export type PanelEvent =
       readonly search: SessionSearch;
       readonly source: 'in-app' | 'outside';
     }
-  | { readonly type: 'history'; readonly search: SessionSearch }
+  | { readonly type: 'history'; readonly search: SessionSearch; readonly returnToChat?: boolean }
   /** A tab dragged or moved by key to `toIndex` in the strip; the selection stays. */
   | { readonly type: 'reorder'; readonly key: TabKey; readonly toIndex: number }
   /** A terminal's tab dragged in from the bottom dock, let go before the tab at `index`. */
@@ -804,7 +804,13 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
     case 'follow':
       return followed(state, event, ctx);
     case 'history':
-      return travelled(state, event.search, ctx);
+      return travelled(
+        event.returnToChat && !ctx.room && state.presentation === 'drawer'
+          ? presented(state, 'withdrawn')
+          : state,
+        event.search,
+        ctx,
+      );
     case 'reorder':
       return reordered(state, event.key, event.toIndex);
     case 'moveIn': {

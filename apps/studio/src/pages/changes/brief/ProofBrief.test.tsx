@@ -683,19 +683,21 @@ it('opens at the criterion a result row named, and at the top again when opened 
       counterFindings: [],
       linkedChecks: [],
     });
+    const criteriaRef = { runId: 'run_1', versionId: 'version_1' };
+    const target = (criterion: number) => ({ ...criteriaRef, number: 1, criterion });
     services({
       proofBrief: vi.fn(async () =>
-        briefView({ criteriaMatrix: criteriaBlock({ rows: [rowOf(1), rowOf(2)] }) }),
+        briefView({ criteriaRef, criteriaMatrix: criteriaBlock({ rows: [rowOf(1), rowOf(2)] }) }),
       ),
     });
-    await act(async () => anchorBrief('session', 2));
+    await act(async () => anchorBrief('session', target(2)));
     const { container, rerender } = await render(<ProofBriefPanel session={session} shown />);
     expect(new Set(brought)).toEqual(new Set(['2']));
     const before = brought.length;
-    await act(async () => anchorBrief('another_session', 1));
+    await act(async () => anchorBrief('another_session', target(1)));
     expect(brought).toHaveLength(before);
     await rerender(<ProofBriefPanel session={session} shown={false} />);
-    await act(async () => anchorBrief('session', 1));
+    await act(async () => anchorBrief('session', target(1)));
     expect(brought).toHaveLength(before);
     await rerender(<ProofBriefPanel session={session} shown />);
     for (let i = 0; i < 3; i++) await act(async () => {});

@@ -27,10 +27,12 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { FilePath } from '../../workbench/RunApply.tsx';
+import { RunResultChecks } from '../../workbench/RunResult.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
 import { isAbsent } from '../../workbench/runResult.ts';
+import type { ReviewOpening } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
@@ -104,6 +106,7 @@ function scopeFromSearch(search: ReviewSearch, git: GitRange): ReviewScope | nul
 export function ReviewContent({
   session,
   search,
+  opening,
   onSearch,
   onPrepareCopy,
   onSessionChange,
@@ -120,6 +123,7 @@ export function ReviewContent({
   onOpenView?: ((view: 'git' | 'checks') => void) | undefined;
   session: WorkSession;
   search: ReviewSearch;
+  opening?: ReviewOpening | undefined;
   onSearch: (patch: Partial<ReviewSearch>) => void;
   onPrepareCopy?: () => void;
   onSessionChange?: () => void | Promise<void>;
@@ -220,13 +224,17 @@ export function ReviewContent({
     window.addEventListener(WORKSPACE_CHANGED, changed);
     return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
   }, []);
-  const [seen, setSeen] = useState({ shown, copyChanged });
-  if (seen.shown !== shown || seen.copyChanged !== copyChanged) {
-    if ((shown && !seen.shown) || seen.copyChanged !== copyChanged) {
+  const [seen, setSeen] = useState({ shown, copyChanged, opening });
+  if (seen.shown !== shown || seen.copyChanged !== copyChanged || seen.opening !== opening) {
+    if (
+      (shown && !seen.shown) ||
+      seen.copyChanged !== copyChanged ||
+      (opening !== undefined && seen.opening !== opening)
+    ) {
       setVersion((value) => value + 1);
       setRunTick((tick) => tick + 1);
     }
-    setSeen({ shown, copyChanged });
+    setSeen({ shown, copyChanged, opening });
   }
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const folderPending = binding === undefined && folderFailed === null;
@@ -630,6 +638,25 @@ export function ReviewContent({
     return null;
   const noFiles = Boolean(changes) && (Boolean(changes?.unavailable) || !changes?.files.length);
   const pinned = Boolean(changes?.from && changes.to);
+  let opened: ReviewOpening | null = null;
+  if (
+    opening?.sessionId === session.sessionId &&
+    pinned &&
+    !changes?.unavailable &&
+    !error &&
+    !noCopy
+  ) {
+    if (opening.notice !== 'changed') {
+      if (scope?.kind === 'session') opened = opening;
+    } else if (
+      scope?.kind === 'run' &&
+      scope.runId === opening.runId &&
+      changes?.from === opening.from &&
+      changes.to === opening.to
+    )
+      opened = opening;
+  }
+  const cannotCompare = opened?.notice === 'unknown' || opened?.notice === 'replaced';
   const idleFor = (file: (typeof listed)[number] | undefined) => {
     const hash = file && !pinned ? (file.afterBlob ?? file.beforeBlob) : null;
     return !changes
@@ -803,6 +830,11 @@ export function ReviewContent({
   const waiting = sent.filter((c) => c.state === 'submitted').length;
   const records = (
     <>
+      {opened?.notice === 'changed' && (opened.checks.length || opened.checkQueue.length) ? (
+        <div data-evidence="checks" className="px-3 py-1.5 text-caption">
+          <RunResultChecks checks={opened.checks} queue={opened.checkQueue} commandSaid={false} />
+        </div>
+      ) : null}
       {sent.length ? (
         <EvidenceRow
           name="comments"
@@ -883,6 +915,17 @@ export function ReviewContent({
               {summary}
               {tools}
             </header>
+          ) : null}
+          {opened?.notice ? (
+            <p
+              role="status"
+              className={cn(
+                'm-0 shrink-0 px-3 py-1.5 text-caption wrap-anywhere',
+                cannotCompare ? 'text-warning' : 'text-muted-foreground',
+              )}
+            >
+              {tc(`opening.${opened.notice}`)}
+            </p>
           ) : null}
           {runsLost ? (
             <p role="alert" className="m-0 p-3 text-body text-destructive">
@@ -1080,7 +1123,11 @@ export function ReviewContent({
                   linked={Boolean(binding)}
                   folderFailed={folderFailed}
                   active={active}
-                  runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
+                  runId={
+                    cannotCompare
+                      ? undefined
+                      : numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId
+                  }
                   runNumber={(runId) => runNumber(runId) || undefined}
                   staleEvidence={staleEvidence}
                   composing={composing}

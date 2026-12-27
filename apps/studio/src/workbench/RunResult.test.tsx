@@ -6,6 +6,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { CriterionTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
@@ -60,7 +61,7 @@ function Ended({
   outcome,
 }: {
   outcome: WorkOutcome | null;
-  onOpenBrief: (criterion?: number | 'guide') => void;
+  onOpenBrief: (criterion?: CriterionTarget | 'guide') => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
   onOpenChanges: (review: ReviewSearch) => void;
   onInspect: () => void;
@@ -144,6 +145,157 @@ const evaluated: NonNullable<RunResultBundle['verdict']> = {
   evidenceAuthority: 'host_verified',
   nextAction: 'review_changes',
 };
+function reviewButton(view: HTMLElement) {
+  const button = [...view.querySelectorAll('button')].find(
+    (item) => item.textContent === 'RunVerdict.review',
+  );
+  if (!button) throw new Error('Missing review button');
+  return button;
+}
+
+function reviewWorkspace() {
+  const target = wholeCopyPlan([]).target;
+  const bundle = resultBundle({
+    target,
+    verdict: evaluated,
+    checks: [bundleCheck('lint', 'pass')],
+  });
+  return {
+    ...server(async () => bundle),
+    worktree: vi.fn(async () => ({ ...target, missing: false })),
+    changes: vi.fn(async () => ({
+      from: 'a'.repeat(40),
+      to: 'b'.repeat(40),
+      unavailable: null as string | null,
+    })),
+  };
+}
+
+it('compares the files on press, forgets a later edit once restored and names earlier changes separately', async () => {
+  const api = reviewWorkspace();
+  const { container, onOpenChanges } = await mount(api);
+  expect(api.changes).not.toHaveBeenCalled();
+  expect(api.worktree).not.toHaveBeenCalled();
+  const button = reviewButton(container);
+  const file = 'src/notes/summary.md';
+  api.changes.mockResolvedValueOnce({
+    from: 'a'.repeat(40),
+    to: 'c'.repeat(40),
+    unavailable: null,
+  });
+  await act(async () => button.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'run', runId: 'run_2', file },
+    expect.objectContaining({ notice: 'changed', checks: [bundleCheck('lint', 'pass')] }),
+  );
+  await act(async () => button.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session', file },
+    expect.objectContaining({ notice: null }),
+  );
+  api.changes.mockResolvedValueOnce({
+    from: 'd'.repeat(40),
+    to: 'b'.repeat(40),
+    unavailable: null,
+  });
+  await act(async () => button.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session', file },
+    expect.objectContaining({ notice: 'earlier' }),
+  );
+  expect(api.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it.each(['replaced', 'missing', 'lookup', 'unknownTree', 'differentTarget'] as const)(
+  'opens the current conversation without the old file when comparison is unavailable (%s)',
+  async (cause) => {
+    const api = reviewWorkspace();
+    const { container, onOpenChanges } = await mount(api);
+    if (cause === 'replaced')
+      api.worktree.mockResolvedValueOnce({
+        ...wholeCopyPlan([]).target,
+        copyGeneration: 2,
+        missing: false,
+      });
+    if (cause === 'missing')
+      api.runResultBundle.mockResolvedValueOnce(
+        resultBundle({
+          target: wholeCopyPlan([]).target,
+          changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+        }),
+      );
+    if (cause === 'lookup') api.changes.mockRejectedValueOnce(new Error('offline'));
+    if (cause === 'unknownTree')
+      api.changes.mockResolvedValueOnce({ from: '', to: '', unavailable: 'snapshot_missing' });
+    if (cause === 'differentTarget')
+      api.runResultBundle.mockResolvedValueOnce(
+        resultBundle({ target: { ...wholeCopyPlan([]).target, bindingId: 'another' } }),
+      );
+    await act(async () => reviewButton(container).click());
+    expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith(
+      { scope: 'session' },
+      expect.objectContaining({ notice: cause === 'replaced' ? 'replaced' : 'unknown' }),
+    );
+  },
+);
+
+it('still offers the current changes after an answer reloads without its end record', async () => {
+  const api = reviewWorkspace();
+  api.runResultBundle.mockResolvedValue(
+    resultBundle({
+      target: wholeCopyPlan([]).target,
+      verdict: { ...evaluated, nextAction: 'none', changedFilesCount: null },
+      changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+    }),
+  );
+  const { container, onOpenChanges } = await mount(api);
+  await act(async () => reviewButton(container).click());
+  expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith(
+    { scope: 'session' },
+    expect.objectContaining({ notice: 'unknown' }),
+  );
+});
+
+it('keeps the same review control busy, ignores repeats and never opens a late result over another action', async () => {
+  const api = reviewWorkspace();
+  const { container, onOpenChanges } = await mount(api);
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.changes>>>();
+  api.changes.mockReturnValueOnce(pending.promise);
+  const button = reviewButton(container);
+  button.focus();
+  await act(async () => button.click());
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  expect(reviewButton(container)).toBe(button);
+  expect(document.activeElement).toBe(button);
+  await act(async () => button.click());
+  expect(api.changes).toHaveBeenCalledTimes(1);
+  await open(container);
+  const file = fileRows(container)[1];
+  if (!file) throw new Error('Missing second file');
+  file.focus();
+  await act(async () => file.click());
+  await act(async () =>
+    pending.resolve({ from: 'a'.repeat(40), to: 'b'.repeat(40), unavailable: null }),
+  );
+  expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith({
+    scope: 'run',
+    runId: 'run_2',
+    file: 'src/app.ts',
+  });
+  expect(button.getAttribute('aria-busy')).not.toBe('true');
+});
+
+it.each(['direct', 'pr_review'] as const)(
+  'keeps %s review on this run without comparing the worktree',
+  async (source) => {
+    const api = reviewWorkspace();
+    api.runResultBundle.mockResolvedValue(resultBundle({ source, verdict: evaluated }));
+    const { container, onOpenChanges } = await mount(api);
+    await act(async () => reviewButton(container).click());
+    expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith({ scope: 'run', runId: 'run_2' });
+    expect(api.changes).not.toHaveBeenCalled();
+  },
+);
 it.each(['no_workspace', 'no_command', 'unchanged'] as const)(
   'skips the duplicate success footer on a plain answer with %s',
   async (reason) => {
@@ -547,7 +699,12 @@ it('links a meeting criterion to its dissent with the exact handoff wording, pre
   await act(async () =>
     criteria?.querySelector<HTMLButtonElement>('[data-criterion="1"]')?.click(),
   );
-  expect(onOpenBrief).toHaveBeenCalledWith(1);
+  expect(onOpenBrief).toHaveBeenCalledWith({
+    criterion: 1,
+    runId: 'run_2',
+    versionId: 'edited',
+    number: 2,
+  });
 });
 const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
@@ -690,7 +847,12 @@ it('says a finished run’s result in one line and reads no plan until the perso
       .querySelector<HTMLElement>('[data-testid="run-result-criteria"] button[data-criterion="1"]')
       ?.click(),
   );
-  expect(onOpenBrief).toHaveBeenLastCalledWith(1);
+  expect(onOpenBrief).toHaveBeenLastCalledWith({
+    criterion: 1,
+    runId: 'run_2',
+    versionId: null,
+    number: 2,
+  });
 });
 
 it('says on the result line that the run wrote beside an owner or write whose end is unconfirmed', async () => {

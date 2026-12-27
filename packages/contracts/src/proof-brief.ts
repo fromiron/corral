@@ -385,6 +385,7 @@ export const MeetingCriteriaSource = z.strictObject({
 export type MeetingCriteriaSource = z.infer<typeof MeetingCriteriaSource>;
 export const ProofBriefView = z.strictObject({
   authProfiles: z.array(ProofAuthProfile).max(16).optional(),
+  criteriaRef: z.strictObject({ runId: Identifier, versionId: Identifier }).optional(),
   criteriaSource: MeetingCriteriaSource.optional(),
   reviewComparison: z
     .strictObject({
@@ -430,6 +431,7 @@ export const ProofBriefView = z.strictObject({
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
   authProfiles: true,
+  criteriaRef: true,
   criteriaSource: true,
   reviewGuide: true,
   guideContext: true,

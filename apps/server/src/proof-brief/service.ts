@@ -115,7 +115,14 @@ export class ProofBriefService {
           (id) => store.getArtifactText(run.runId, id),
           store.getWorkRequest(run.snapshot.requestId),
         )
-      : { lines: [], findings: [], verdict: null, itemMap: [], defaultCriteria: false };
+      : {
+          version: null,
+          lines: [],
+          findings: [],
+          verdict: null,
+          itemMap: [],
+          defaultCriteria: false,
+        };
     return { run, inputs };
   }
   generateReviewGuide(sessionId: string, input?: ReviewGuideRequest) {
@@ -284,6 +291,9 @@ export class ProofBriefService {
       latestVerdict: criteria.latestVerdict,
       overallProvenance: provenance,
       criteriaMatrix: criteria,
+      ...(run && inputs.version
+        ? { criteriaRef: { runId: run.runId, versionId: inputs.version } }
+        : {}),
       criteriaSource: meetingCriteriaSource(db, run?.projection.meetingHandoff, criteria.rows),
       checksCompare: checks,
       visualCompare: visual,

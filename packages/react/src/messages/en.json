@@ -8333,6 +8333,12 @@
     }
   },
   "ReviewScope": {
+    "opening": {
+      "earlier": "These are all changes in this conversation, including files changed before this run.",
+      "changed": "These are this run’s changes. Worktree files have changed since.",
+      "replaced": "The worktree was recreated after this run, so its changes can’t be read. Showing the conversation’s current changes.",
+      "unknown": "We couldn’t confirm whether the files still match the end of this run. Showing the conversation’s current changes."
+    },
     "backToTrace": "Back to Trace",
     "backToComparison": "Back to comparison",
     "confirmedFiles": "Confirmed file changes",
@@ -8688,6 +8694,10 @@
     "cancelExecutionNamed": "Cancel: {name}"
   },
   "ReviewEvidence": {
+    "criteriaAtRun": "Criteria from Run #{number}",
+    "criteriaAtThisRun": "Criteria from the selected run",
+    "criteriaUnavailable": "This run’s criteria can’t be read. Showing the current criteria.",
+    "criteriaUnavailableEmpty": "This run’s criteria can’t be read.",
     "heading": "Evidence",
     "reading": "Reading the evidence…",
     "readFailed": "Could not read the evidence: {message}",

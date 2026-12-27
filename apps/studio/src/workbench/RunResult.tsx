@@ -25,6 +25,7 @@ import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import type { CriterionTarget } from './briefAnchor.ts';
 import { CheckChanges } from './CheckChanges.tsx';
 import { useCheckVerdict } from './handoffOutcome.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
@@ -45,6 +46,7 @@ import {
   shownCriteria,
 } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
+import { type ReviewOpening, reviewFromAnswer } from './runReview.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
 import { useChecksVersion } from './workspaceEvents.ts';
 
@@ -140,9 +142,9 @@ export function RunResult({
   held: boolean;
   latest: boolean;
   runNumber?: RunNumber | undefined;
-  onOpenBrief: (criterion?: number | 'guide') => void;
+  onOpenBrief: (criterion?: CriterionTarget | 'guide') => void;
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
-  onOpenChanges: (review: ReviewSearch) => void;
+  onOpenChanges: (review: ReviewSearch, opening?: ReviewOpening) => void;
   onInspect?: () => void;
 }) {
   const t = useTranslations('RunResult');
@@ -153,6 +155,7 @@ export function RunResult({
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
   const { workspaces } = useServices();
+  const [comparing, setComparing] = useState(false);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const id = useId();
@@ -204,6 +207,11 @@ export function RunResult({
     );
   }
   const { verdict } = bundle;
+  const missingReview =
+    bundle.source === 'worktree' &&
+    verdict?.nextAction === 'none' &&
+    bundle.changes.kind === 'unavailable' &&
+    (bundle.changes.reason === 'snapshot_missing' || bundle.changes.reason === 'copy_replaced');
   const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
   const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
@@ -276,22 +284,21 @@ export function RunResult({
               {verdictLabel('openChecks')}
             </Button>
           ) : null}
-          {bundle.verdict?.nextAction === 'review_changes' ? (
+          {verdict?.nextAction === 'review_changes' || missingReview ? (
             <Button
               variant="secondary"
               size="compact"
-              onClick={() =>
-                onOpenChanges(
-                  bundle.source === 'worktree'
-                    ? {
-                        scope: 'session',
-                        ...(bundle.changes.kind === 'snapshot' && bundle.changes.files[0]
-                          ? { file: bundle.changes.files[0].path }
-                          : {}),
-                      }
-                    : { scope: 'run', runId },
-                )
-              }
+              aria-busy={comparing || undefined}
+              onClick={async ({ currentTarget }) => {
+                if (comparing) return;
+                if (bundle.source !== 'worktree') return onOpenChanges({ scope: 'run', runId });
+                currentTarget.focus({ preventScroll: true });
+                setComparing(true);
+                const destination = await reviewFromAnswer(workspaces, bundle);
+                setComparing(false);
+                if (currentTarget.isConnected && document.activeElement === currentTarget)
+                  onOpenChanges(...destination);
+              }}
             >
               {verdictLabel('review')}
             </Button>
@@ -347,7 +354,20 @@ export function RunResult({
               queue={bundle.checkQueue.filter((row) => !outcome?.checkIds.includes(row.commandId))}
               commandSaid={Boolean(bundle.verdict) && !checksAbove}
             />
-            <Criteria criteria={bundle.criteria} onOpen={briefed ? onOpenBrief : undefined} />
+            <Criteria
+              criteria={bundle.criteria}
+              onOpen={
+                briefed
+                  ? (criterion) =>
+                      onOpenBrief({
+                        criterion,
+                        runId,
+                        versionId: bundle.criteria.versionId,
+                        number,
+                      })
+                  : undefined
+              }
+            />
             <Proposals bundle={bundle} />
             <ConversationReview bundle={bundle} onOpenPanel={onOpenPanel} />
             {bundle.source === 'worktree' ? (

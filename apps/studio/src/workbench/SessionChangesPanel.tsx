@@ -28,6 +28,7 @@ import { PaddockSetupStatus, setupWord } from './PaddockSetupStatus.tsx';
 import { PullRequestRow, useFetchLatest } from './PullRequestRow.tsx';
 import type { ReviewSearch } from './panels/routes.ts';
 import { ReviewSetup } from './ReviewSetup.tsx';
+import type { ReviewOpening } from './runReview.ts';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 export type ChangesView = 'review' | 'git' | 'checkpoints' | 'checks';
@@ -241,6 +242,7 @@ export function SessionChangesPanel({
   session,
   checksRunId,
   reviewSearch,
+  opening,
   requestedView,
   onReviewChange,
   onViewChange,
@@ -258,6 +260,7 @@ export function SessionChangesPanel({
   /** Changes whenever a run of the session starts or ends, which may change the copy. */
   copyChanged?: string | undefined;
   reviewSearch?: ReviewSearch | undefined;
+  opening?: ReviewOpening | undefined;
   requestedView?: ChangesView | 'brief' | undefined;
   onReviewChange(search: ReviewSearch | undefined): void;
   onViewChange?: ((view: Exclude<ChangesView, 'review'>) => void) | undefined;
@@ -498,6 +501,7 @@ export function SessionChangesPanel({
           <ReviewContent
             session={session}
             search={search}
+            opening={opening}
             onSearch={(patch) => onReviewChange({ ...search, ...patch })}
             rangeSlot={rangeSlot}
             onPrepareCopy={() => choose('git')}

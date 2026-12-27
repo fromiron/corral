@@ -485,6 +485,7 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
     criteria: {
       versionId: version ?? null,
       rows: [{ text: 'First criterion' }],
+      provenance: { kind: 'observed', tree: scope.to },
       latestVerdict: null,
     },
     captures: [pair],

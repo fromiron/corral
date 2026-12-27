@@ -14,7 +14,6 @@ import {
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useRef } from 'react';
 import { useTranslations } from 'use-intl';
-import type { BriefAnchor } from '../../../workbench/briefAnchor.ts';
 import { MeetingCriterion } from '../../../workbench/MeetingCriterion.tsx';
 import { BriefBlock, NoFinding, UnavailableNotice } from './BriefBlock.tsx';
 
@@ -28,6 +27,7 @@ const findingsOf = (row: CriterionRow) => row.reviewFindings.length + row.counte
 
 export function CriteriaMatrix({
   block,
+  title,
   sessionId,
   source,
   renderCriterionEnd,
@@ -35,11 +35,12 @@ export function CriteriaMatrix({
   anchor = null,
 }: {
   block: CriteriaMatrixBlock;
+  title?: string | undefined;
   sessionId: string;
   source?: MeetingCriteriaSource | undefined;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
-  anchor?: BriefAnchor | null;
+  anchor?: { at: number; criterion?: number } | null;
 }) {
   const t = useTranslations('ProofBrief.criteria');
   const tp = useTranslations('Projects.column');
@@ -95,8 +96,9 @@ export function CriteriaMatrix({
         ),
     }));
   return (
-    <BriefBlock title={t('title')} provenance={block.provenance} testId="brief-criteria">
-      {block.provenance.kind === 'unavailable' ? (
+    <BriefBlock title={title ?? t('title')} provenance={block.provenance} testId="brief-criteria">
+      {block.provenance.kind === 'unavailable' &&
+      (!block.rows.length || block.provenance.reason !== 'not_run') ? (
         <UnavailableNotice provenance={block.provenance} block="criteria" />
       ) : (
         <>

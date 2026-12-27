@@ -108,18 +108,17 @@ export function FileList({
   const listed = sections ? sections.flatMap(({ rows }) => rows) : flat;
   const every = [...listed, ...pulledIn, ...generated];
 
-  const wanted = selected === null ? null : `${selected}\n${revealed ?? ''}`;
+  const selectedRow = detail && every.find(({ file }) => file.path === selected);
+  const wanted = selectedRow ? `${selectedRow.key}\n${revealed ?? ''}` : null;
   const [held, setHeld] = useState<{ wanted: string | null; open: ReadonlySet<string> }>({
     wanted: null,
     open: new Set(),
   });
   let open = held.open;
-  if (detail && wanted !== held.wanted) {
-    const own = every.filter(({ file }) => file.path === selected);
-    if (own[0]) {
-      if (!own.some(({ key }) => open.has(key))) open = new Set([...open, own[0].key]);
-      setHeld({ wanted, open });
-    }
+  if (selectedRow && wanted !== held.wanted) {
+    if (!every.some(({ key, file }) => file.path === selected && open.has(key)))
+      open = new Set([...open, selectedRow.key]);
+    setHeld({ wanted, open });
   }
   const setOpen = (next: Iterable<string>) => setHeld({ ...held, open: new Set(next) });
   const toggle = (row: Row) => {

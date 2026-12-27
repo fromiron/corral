@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage } from '@corral/server/testing';
@@ -307,6 +307,113 @@ test('a session works in its own copy, and its changes are reviewed and checked'
         .filter({ hasText: 'Before checkpoint restore' })
         .filter({ hasText: 'Worktree' }),
     ).toBeVisible();
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
+test('reviewing an older answer keeps its files and criteria apart from the current ones', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/');
+    const url = corral.server.url;
+    const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+    const send = async (path: string, data: object, method = 'POST') => {
+      const response = await page.request.fetch(`${url}/api/v1${path}`, {
+        method,
+        headers: { origin: url, 'x-corral-csrf': csrfToken },
+        data,
+      });
+      expect(response.ok(), path).toBe(true);
+      return response.json();
+    };
+    const { binding } = await send('/projects/default/workspace', { path: original }, 'PUT');
+    const { session } = await send('/sessions', {
+      projectId: 'default',
+      title: 'Notes',
+      criteria: ['Include a heading'],
+    });
+    const { sessionId } = session;
+    const path = `/sessions/${sessionId}`;
+    await send(`${path}/worktree`, {});
+    const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
+    mkdirSync(join(copy, 'notes'));
+    const write = async (commandId: string) => {
+      const { runId } = await send('/runs', {
+        schemaVersion: '0.1',
+        commandId,
+        sessionId,
+        brief: 'Write the notes',
+        choice: { modelProfile: 'model-a' },
+        mode: 'mock',
+      });
+      await expect
+        .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+        .toBe('succeeded');
+      return runId;
+    };
+    const firstId = await write('review_first');
+    const notes = join(copy, 'notes/main.md');
+    const saved = readFileSync(notes);
+    const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
+    await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
+    await write('review_second');
+    expect(readFileSync(notes)).not.toEqual(saved);
+    await page.goto(url + path);
+    const first = page.getByTestId('chat-timeline').getByTestId('run-result').first();
+    const review = first.getByRole('button', { name: 'Review changes', exact: true });
+    await review.press('Enter');
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get('scope') === 'run' &&
+        searchParams.get('runId') === firstId &&
+        searchParams.get('file') === 'notes/main.md',
+    );
+    const notice = page
+      .getByRole('status')
+      .filter({ hasText: 'Worktree files have changed since.' });
+    await expect(notice).toBeVisible();
+    await expect(page.getByTestId('file-diff')).toBeVisible();
+    await expect(page.getByTestId('review-actions').getByTestId('apply-original')).toHaveCount(0);
+    await page.goBack();
+    await expect(review).toBeFocused();
+    rmSync(notes);
+    const other = join(copy, 'cart.ts');
+    writeFileSync(other, 'export const count = 2;\n');
+    await review.click();
+    await expect(notice).toBeVisible();
+    await page.getByRole('button', { name: 'View all changes', exact: true }).click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'session');
+    await expect(notice).toHaveCount(0);
+    const list = page.getByRole('navigation', { name: 'Review changes', exact: true });
+    await expect(list.locator('[data-review-file="cart.ts"]')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(list.locator('[data-review-file="notes/main.md"]')).toHaveCount(0);
+    await closePanel(page);
+    await first.getByTestId('run-result-line').click();
+    await first.getByRole('button', { name: /Include a heading/ }).click();
+    const evidence = page.getByTestId('review-evidence');
+    await expect(evidence.getByRole('button', { name: /Criteria from Run #1/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(evidence.locator('[aria-current="true"]:visible')).toContainText(
+      'Include a heading',
+    );
+    await expect(evidence).not.toContainText('Include a summary');
+    await closePanel(page);
+    rmSync(other);
+    writeFileSync(notes, saved);
+    await review.click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'session');
+    await expect(page.getByTestId('review-actions').getByTestId('apply-original')).toBeVisible();
+    await expect(evidence.getByRole('button', { name: /Criteria from Run #1/ })).toHaveCount(0);
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });

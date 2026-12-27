@@ -484,6 +484,8 @@ it('invalidates c1 on the same tree when a criteria patch changes the applied or
   const changed = await workspaces.proofBrief(sessionId);
   expect(changed.headTree).toBe(guide.comparison.headTree);
   expect(changed.criteriaMatrix.rows[0]?.text).toBe('Track errors');
+  expect(changed.criteriaRef).toEqual({ runId, versionId: 'criteria_next' });
+  expect(publicProof(changed)).not.toHaveProperty('criteriaRef');
   expect(changed.reviewGuide).toMatchObject({
     guideId: guide.guideId,
     status: 'stale',

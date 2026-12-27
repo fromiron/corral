@@ -1,20 +1,27 @@
 import { useSyncExternalStore } from 'react';
 
+export type CriterionTarget = {
+  criterion: number;
+  runId: string;
+  versionId: string | null;
+  number: number | undefined;
+};
 export type BriefAnchor =
-  { criterion: number; at: number } | { criterion?: never; guide: true; at: number };
+  (CriterionTarget & { at: number }) | { criterion?: never; guide: true; at: number };
 
 let held: { sessionId: string; anchor: BriefAnchor } | null = null;
 let opened = 0;
 const listeners = new Set<() => void>();
 
-export function anchorBrief(sessionId: string, criterion: number | 'guide' | undefined) {
+export function anchorBrief(sessionId: string, criterion: CriterionTarget | 'guide' | undefined) {
   opened += 1;
   held =
     criterion === undefined
       ? null
       : {
           sessionId,
-          anchor: criterion === 'guide' ? { guide: true, at: opened } : { criterion, at: opened },
+          anchor:
+            criterion === 'guide' ? { guide: true, at: opened } : { ...criterion, at: opened },
         };
   for (const listener of listeners) listener();
 }

@@ -19,7 +19,6 @@ import {
 } from '@corral/react/icons';
 import { lazy, type ReactNode, Suspense, useContext } from 'react';
 import { useTranslations } from 'use-intl';
-import { type BriefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import {
   CriterionHarnessActions,
   useHarnessActionsShown,
@@ -33,7 +32,7 @@ import {
   ReviewGuideSection,
   useGuideTranslations,
 } from './ReviewGuideSection.tsx';
-import type { ProofBriefReading } from './useProofBrief.tsx';
+import { type ProofBriefReading, useBriefSelection } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const AnswerBlocks = lazy(() =>
@@ -120,8 +119,9 @@ export function BriefEvidence({
 }) {
   const t = useTranslations('ReviewEvidence');
   const tf = useTranslations('Files');
-  const { read, again, brief } = reading;
-  const anchor = useBriefAnchor(sessionId);
+  const { read, again } = reading;
+  const selection = useBriefSelection(sessionId, reading.brief, shown && !!reading.current);
+  const { brief } = selection;
   const absent = read.state === 'failed' && read.error?.code === 'TARGET_NOT_FOUND' && !brief;
   return (
     <>
@@ -141,7 +141,7 @@ export function BriefEvidence({
         <BriefRows
           brief={brief}
           reading={reading}
-          anchor={shown && reading.current ? anchor : null}
+          selection={selection}
           onOpenChecks={onOpenChecks}
         />
       ) : read.state === 'loading' ? (
@@ -178,15 +178,16 @@ function AbsentEvidence({ brief, setupAction }: { brief: ProofBriefView; setupAc
 function BriefRows({
   brief,
   reading,
-  anchor,
+  selection,
   onOpenChecks,
 }: {
   brief: ProofBriefView;
   reading: ProofBriefReading;
-  anchor: BriefAnchor | null;
+  selection: ReturnType<typeof useBriefSelection>;
   onOpenChecks?: (() => void) | undefined;
 }) {
   const t = useTranslations('ReviewEvidence');
+  const { anchor, historical, opened, unavailable } = selection;
   const tb = useTranslations('ProofBrief');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
@@ -285,12 +286,21 @@ function BriefRows({
           ) : null}
         </div>
       </EvidenceRow>
+      {unavailable ? (
+        <p
+          role="status"
+          data-evidence="criteria-unavailable"
+          className="m-0 px-3 py-1.5 text-caption text-warning"
+        >
+          {t(criteriaMatrix.rows.length ? 'criteriaUnavailable' : 'criteriaUnavailableEmpty')}
+        </p>
+      ) : null}
       {criteriaEmpty ? null : (
         <EvidenceRow
           name="criteria"
           icon={<ListChecks />}
-          title={t('criteria')}
-          opened={anchor && 'criterion' in anchor ? anchor.at : undefined}
+          title={historical ?? t('criteria')}
+          opened={opened}
           tone={flagged ? 'warn' : 'quiet'}
           result={
             flagged
@@ -309,7 +319,7 @@ function BriefRows({
               sessionId={brief.sessionId}
               source={brief.criteriaSource}
               criterionActions={
-                harnessShown
+                harnessShown && !historical
                   ? (row: CriterionRow) => (
                       <CriterionHarnessActions sessionId={brief.sessionId} row={row} />
                     )

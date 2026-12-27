@@ -215,6 +215,7 @@ export interface RunResultBundle {
   })[];
   criteria: Pick<CriteriaMatrixBlock, 'rows' | 'latestVerdict'> & {
     source?: MeetingCriteriaSource | undefined;
+    provenance?: CriteriaMatrixBlock['provenance'];
     versionId: string | null;
     candidateVersionId: string | null;
     review?: ReviewSubmission;

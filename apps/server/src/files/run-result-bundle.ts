@@ -413,6 +413,7 @@ export class ResultBundles {
         versionId: criteria.version ?? null,
         candidateVersionId,
         rows: matrix.rows,
+        provenance: matrix.provenance,
         latestVerdict: matrix.latestVerdict,
         ...(earlierReviews ? { earlierReviews } : {}),
         ...(criteria.review ? { review: criteria.review } : {}),

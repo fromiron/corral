@@ -11,10 +11,77 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
+import { useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
+import { shownCriteria } from '../../../workbench/runResult.ts';
 import { readWorkspaceAgain, useWorkspaceVersion } from '../../../workbench/workspaceEvents.ts';
 import type { GuideActions } from './ReviewGuideSection.tsx';
+
+export function useBriefSelection(
+  sessionId: string,
+  brief: ProofBriefView | null,
+  active: boolean,
+) {
+  const t = useTranslations('ReviewEvidence');
+  const { workspaces } = useServices();
+  const held = useBriefAnchor(sessionId);
+  const anchor = active ? held : null;
+  const requested = anchor?.criterion !== undefined ? anchor : null;
+  const current =
+    requested &&
+    brief?.criteriaRef?.runId === requested.runId &&
+    brief.criteriaRef.versionId === requested.versionId;
+  const past = requested?.versionId && !current ? requested : null;
+  const read = useReading(JSON.stringify([sessionId, past?.at]), '', async () => {
+    if (!past) return null;
+    const run = await workspaces?.runResultBundle?.(sessionId, past.runId);
+    if (
+      !run ||
+      run.sessionId !== sessionId ||
+      run.runId !== past.runId ||
+      run.criteria.versionId !== past.versionId
+    )
+      return null;
+    return run.criteria;
+  });
+  const saved = past && read.state === 'ready' ? read.value : null;
+  const matrix = saved ?? (current ? brief?.criteriaMatrix : null);
+  const matched =
+    requested &&
+    matrix &&
+    shownCriteria(matrix.rows).some((row) => row.index === requested.criterion);
+  const earlier =
+    saved && matched && brief && past && saved.versionId
+      ? {
+          ...brief,
+          criteriaRef: { runId: past.runId, versionId: saved.versionId },
+          latestVerdict: saved.latestVerdict,
+          criteriaSource: saved.source,
+          criteriaMatrix: {
+            kind: 'criteria_matrix' as const,
+            rows: saved.rows,
+            unlinkedChecks: [],
+            latestVerdict: saved.latestVerdict,
+            provenance: saved.provenance ?? {
+              kind: 'unavailable' as const,
+              reason: 'not_run' as const,
+            },
+          },
+        }
+      : null;
+  return {
+    brief: earlier ?? brief,
+    anchor: requested && !matched ? null : anchor,
+    opened: past && read.state === 'loading' ? undefined : requested?.at,
+    historical: earlier
+      ? requested?.number
+        ? t('criteriaAtRun', { number: requested.number })
+        : t('criteriaAtThisRun')
+      : undefined,
+    unavailable: Boolean(requested && !matched && !(past && read.state === 'loading')),
+  };
+}
 
 interface Loaded {
   reports: ReadonlyMap<string, VerificationResultView>;
